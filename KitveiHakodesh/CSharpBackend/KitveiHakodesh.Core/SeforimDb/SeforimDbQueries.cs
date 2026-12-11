@@ -1917,13 +1917,13 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>Raw rows (id, title) of the books whose title contains the text, in stored tree
         /// order, at most limit, minus books under the excluded root categories. Needs the companion attached.</summary>
-        internal List<CatalogBookRow> ReadCatalogBooksByTitleText(string text, int limit, IReadOnlyCollection<int> excludedRootCategoryIds)
+        internal List<CatalogBookRow> ReadCatalogBooksByTitleText(string text, bool prefix, int limit, IReadOnlyCollection<int> excludedRootCategoryIds)
         {
             var list = new List<CatalogBookRow>();
             var excluded = excludedRootCategoryIds.ToList();
             using var conn = Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.FindCatalogBooksByTitleText(excluded.Count);
+            cmd.CommandText = SeforimDbSqlStrings.FindCatalogBooksByTitleText(excluded.Count, prefix);
             cmd.Parameters.AddWithValue("@query", text);
             cmd.Parameters.AddWithValue("@limit", limit);
             BindList(cmd, "h", excluded);

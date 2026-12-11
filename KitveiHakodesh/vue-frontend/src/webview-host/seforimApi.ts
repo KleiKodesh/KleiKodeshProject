@@ -1033,9 +1033,9 @@ export async function getBookSummaries(bookIds: number[]): Promise<BookSummary[]
   return (await seforimOp<{ rows: BookSummary[] }>('getBookSummaries', { bookIds })).rows
 }
 
-/** Catalog books whose title contains `query` (exact, case-sensitive; '' = all), in catalog tree order, at most `limit` (<= 200). Hidden shelf excluded. */
-export async function findCatalogBooks(query: string, limit: number): Promise<{ id: number; title: string }[]> {
-  return (await seforimOp<{ rows: { id: number; title: string }[] }>('findCatalogBooks', { query, limit })).rows
+/** Catalog books whose title contains `query` - or, with `prefix`, starts with it - (exact, case-sensitive; '' = all), in catalog tree order, at most `limit` (<= 200). Hidden shelf excluded. */
+export async function findCatalogBooks(query: string, limit: number, prefix = false): Promise<{ id: number; title: string }[]> {
+  return (await seforimOp<{ rows: { id: number; title: string }[] }>('findCatalogBooks', { query, limit, prefix })).rows
 }
 
 /** One catalog book by id, or else by exact title (first in catalog tree order); null when missing or on the hidden shelf. */

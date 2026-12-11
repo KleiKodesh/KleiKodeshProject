@@ -17,6 +17,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import RecentSearchesDropdown from '@/components/common/RecentSearchesDropdown.vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useRecentSearches } from '@/composables/useRecentSearches'
+import { atPartAtCaret, useAtBookSuggestions } from './useAtBookSuggestions'
 import type { FullTextSearchSortOrder } from './fullTextSearchTypes'
 import type { IndexBookOrder } from './useFullTextSearchIndexingStatus'
 
@@ -59,6 +60,8 @@ const props = withDefaults(defineProps<{
   sortOptions?: { value: FullTextSearchSortOrder; label: string }[]
   /** Show the sort menu while results still stream in (the page keeps the order stable itself). */
   sortWhileSearching?: boolean
+  /** Suggest library book names for the '@' part being typed (the library search only). */
+  suggestAtBooks?: boolean
 }>(), { indexSortOrder: 'catalogOrder', historyKey: 'fts-search' })
 const emit = defineEmits<{
   search: [string]
@@ -82,6 +85,21 @@ const optionsBtnRef = ref<HTMLElement | null>(null)
 const recents = useRecentSearches({ key: props.historyKey, onSelect: () => handleSearch() })
 const localQuery = recents.query
 localQuery.value = props.searchQuery
+// Book names for the '@' part being typed; while they show, the recent searches stay closed.
+const atBooks = useAtBookSuggestions(localQuery, recents.inputEl)
+watch(atBooks.open, (isOpen) => { if (isOpen) recents.onBlur() })
+/** The caret completes an '@' part: book names, not past queries, are the suggestions. */
+function completingAtPart() {
+  const el = recents.inputEl.value
+  return !!props.suggestAtBooks && !!el && atPartAtCaret(localQuery.value, el.selectionStart) !== null
+}
+function onFieldInput() {
+  if (completingAtPart()) recents.onBlur()
+  else recents.onInput()
+}
+function onFieldCaretMove() {
+  if (props.suggestAtBooks) atBooks.onCaretMove()
+}
 
 // ── Sort dropdown ─────────────────────────────────────────────────────────────
 const LIBRARY_SORT_OPTIONS: { value: FullTextSearchSortOrder; label: string }[] = [
@@ -208,6 +226,10 @@ function onNativeSearch() {
 function onInputKeydown(e: KeyboardEvent) {
   // Read before anything runs: the dropdown's own handler closes it as it goes, and
   // the order must be decided by the state the key ARRIVED in.
+  if (props.suggestAtBooks && atBooks.open.value) {
+    atBooks.onKeydown(e)
+    if (e.defaultPrevented) return
+  }
   const dropdownWasOpen = recents.open.value
   if (dropdownWasOpen) {
     recents.onKeydown(e)
@@ -260,8 +282,10 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
         spellcheck="true"
         autocomplete="off"
         @focus="recents.onFocus"
-        @input="recents.onInput"
-        @blur="recents.onBlur"
+        @input="onFieldInput"
+        @click="onFieldCaretMove"
+        @keyup="onFieldCaretMove"
+        @blur="recents.onBlur(); atBooks.onBlur()"
         @keydown="onInputKeydown"
         @search="onNativeSearch"
       />
@@ -270,6 +294,7 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
     <InputSpinner :active="isSearching" />
 
     <RecentSearchesDropdown :controller="recents" />
+    <RecentSearchesDropdown v-if="suggestAtBooks" :controller="atBooks" :title="$t('fullTextSearch.bar.atBookSuggestions')" :typed="atBooks.typed.value" />
     <template #right>
       <!-- Sort dropdown — shown only after results finish streaming in (hidden while
            searching / when there are no results), so it never reorders a partial set. -->

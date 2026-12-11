@@ -23,7 +23,13 @@ import { onNativeChromePressed } from '@/webview-host/nativeChromePress'
 import { IconDismiss12Regular } from '@iconify-prerendered/vue-fluent'
 import type { RecentSearchesController } from '@/composables/useRecentSearches'
 
-const props = defineProps<{ controller: RecentSearchesController }>()
+const props = defineProps<{
+  controller: RecentSearchesController
+  /** Header text; absent = "recent searches". */
+  title?: string
+  /** The typed text each suggestion completes (drawn normal, the rest bold); absent = the whole query. */
+  typed?: string
+}>()
 const recents = props.controller
 
 const inputElRef = computed(() => recents.inputEl.value)
@@ -65,7 +71,7 @@ const style = computed(() => {
 })
 
 // Bold the un-typed completion: prefix (what you typed) normal, remainder bold.
-const typedLen = computed(() => recents.query.value.trim().length)
+const typedLen = computed(() => (props.typed ?? recents.query.value.trim()).length)
 function head(item: string) {
   return typedLen.value ? item.slice(0, typedLen.value) : item
 }
@@ -103,7 +109,7 @@ const hostWindow = useHostWindow()
       :style="style"
     >
       <div class="recents-header">
-        <span class="recents-title">{{ $t('components.recentSearches') }}</span>
+        <span class="recents-title">{{ title ?? $t('components.recentSearches') }}</span>
         <button
           class="recents-close"
           type="button"

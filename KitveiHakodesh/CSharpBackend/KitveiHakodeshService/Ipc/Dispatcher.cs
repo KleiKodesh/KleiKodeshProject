@@ -1641,7 +1641,7 @@ public sealed class Dispatcher(
                 case "findCatalogBooks":
                 {
                     var a = MsgPack.De<FindCatalogBooksArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new CatalogBooksResult { Rows = seforim.Queries.FindCatalogBooks(a.Query, a.Limit) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new CatalogBooksResult { Rows = seforim.Queries.FindCatalogBooks(a.Query, a.Limit, a.Prefix) }));
                 }
 
                 case "resolveCatalogBook":

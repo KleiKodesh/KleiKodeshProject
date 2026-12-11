@@ -1,5 +1,6 @@
 {
   "bar": {
+    "atBookSuggestions": "Books",
     "sortCatalogOrder": "Catalog order",
     "sortRelevance": "Relevance",
     "sortBookName": "Book name",
