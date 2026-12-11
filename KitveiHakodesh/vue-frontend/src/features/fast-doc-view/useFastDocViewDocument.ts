@@ -5,13 +5,12 @@ import {
   type FastDocViewBlock,
   type FastDocViewHeading,
   type FastDocViewNote,
-  type FastDocViewScanState,
   type FastDocViewSection,
   type FastDocViewSummary,
 } from '@/webview-host/fastDocViewApi'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import { logged } from '@/utils/errorLog'
-import { acquireSharedOpen, cancelSharedOpen, releaseSharedOpen, retireSharedOpen } from './fastDocViewSharedOpens'
+import { acquireSharedOpen, cancelSharedOpen, summaryWithScanState, type SharedOpenHandle } from './fastDocViewSharedOpens'
 
 /** Blocks kept near the window. A window is a few dozen blocks; this is several windows. */
 export const FAST_DOC_VIEW_BLOCK_CACHE_CAPACITY = 800
@@ -86,8 +85,9 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   const inFlight = new Set<InFlightSpan>()
 
   let openedPath: string | null = null
-  /** This view attached to a copy another view opened (fastDocViewSharedOpens). */
-  let attachedCopy = false
+  /** This view's hold on the shared service copy shown (fastDocViewSharedOpens); null while none is shown. */
+  let copy: SharedOpenHandle | null = null
+  let stopFollowingCopy: (() => void) | null = null
   let openGeneration = 0
   let reopening: Promise<void> | null = null
   /** Block fetches in flight: the index scan waits while any is pending, so the screen comes first. */
@@ -146,38 +146,70 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     error.value = null
     readError.value = null
     readErrorNeedsReopen = false
+    // held until shown: every way out before that (a newer open, a failed scan) lets it go
+    let acquired: SharedOpenHandle | null = null
+    /** The id the last pre-show scan ran under: a failure there after the handle moved on (a save) is no news about the copy. */
+    let scannedId: string | null = null
     try {
-      const opened = await openInService(path)
-      if (generation !== openGeneration) {
-        void releaseSharedOpen(api, opened.documentId).catch(logged('useFastDocViewDocument: api.close'))
-        return
-      }
-      let summaryToShow: FastDocViewSummary = opened
+      acquired = await openInService(path)
+      if (generation !== openGeneration) return
+      // the handle's summary, which these scans feed: a save by another holder meanwhile (a new id) is followed too
       const reachIndex = openOptions.reachIndex ?? 0
-      let complete = opened.isIndexComplete
-      let known = opened.blockCount
-      while (!complete && known <= reachIndex) {
-        const state = await api.scan(opened.documentId, FAST_DOC_VIEW_INDEX_BLOCKS_PER_SCAN)
-        if (generation !== openGeneration) {
-          void releaseSharedOpen(api, opened.documentId).catch(logged('useFastDocViewDocument: api.close'))
-          return
+      while (!acquired.summary.isIndexComplete && acquired.summary.knownBlockCount <= reachIndex) {
+        scannedId = acquired.documentId
+        let state
+        try {
+          state = await api.scan(scannedId, FAST_DOC_VIEW_INDEX_BLOCKS_PER_SCAN, acquired.summary.sectionsVersion)
+        } catch (caught) {
+          // the copy was saved under a new id while this scan ran: the old id's error is stale, scan the new one
+          if (generation === openGeneration && acquired.documentId !== scannedId) continue
+          throw caught
         }
-        complete = state.isIndexComplete
-        known = Math.max(known, state.knownBlockCount)
-        summaryToShow = withScanState(summaryToShow, state)
+        if (generation !== openGeneration) return
+        if (acquired.documentId === scannedId) acquired.noteScanState(state)
       }
-      applySummary(summaryToShow)
-      attachedCopy = opened.attached
-      if (attachedCopy) void loadSharedSections(opened.documentId, generation)
-      void loadOutline(opened.documentId, generation)
-      if (!summaryToShow.isIndexComplete) void buildIndexInBackground(opened.documentId, generation)
+      showCopy(acquired, acquired.summary, generation)
+      acquired = null
     } catch (caught) {
-      // changed on disk while the first open scanned to the restored block: open it again, once
+      // changed on disk while the first open scanned to the restored block: that copy is stale (the retry must not
+      // attach to it again); open it again, once
+      if (acquired && isFastDocViewSourceChangedError(caught) && (scannedId == null || acquired.documentId === scannedId)) acquired.retire()
+      void acquired?.release().catch(logged('useFastDocViewDocument: api.close'))
+      acquired = null
       if (generation === openGeneration && !isRetry && isFastDocViewSourceChangedError(caught)) return await open(path, openOptions, true)
       if (generation === openGeneration) error.value = caught
     } finally {
+      void acquired?.release().catch(logged('useFastDocViewDocument: api.close'))
       if (generation === openGeneration) isLoading.value = false
     }
+  }
+
+  /** `held` becomes the copy shown, with `shown` (its summary, maybe scanned further); the outline loads, the index keeps building. */
+  function showCopy(held: SharedOpenHandle, shown: FastDocViewSummary, generation: number) {
+    stopFollowingCopy?.()
+    copy = held
+    stopFollowingCopy = held.onReplaced((saved) => followSavedCopy(held, saved))
+    applySummary(shown)
+    void loadOutline(shown.documentId, generation)
+    if (!shown.isIndexComplete) void buildIndexInBackground(shown.documentId, generation)
+  }
+
+  /**
+   * Another holder saved the shared copy: the saved file is the copy now, under a new id. This view goes on with it -
+   * the same blocks, nothing redrawn, no reopen; fetches still out under the old id are asked again.
+   */
+  function followSavedCopy(held: SharedOpenHandle, saved: FastDocViewSummary) {
+    if (copy !== held) return
+    const generation = openGeneration
+    summary.value = saved
+    if (saved.blockCount > blockCount.value || saved.isIndexComplete) blockCount.value = saved.blockCount
+    const completed = saved.isIndexComplete && !isIndexComplete.value
+    isIndexComplete.value = saved.isIndexComplete
+    // the saved copy's index is final: blocks drawn provisionally are fetched again, as the index build does
+    if (completed) refetchProvisionalBlocks()
+    if (saved.sections?.length && !sameSections(saved.sections, sections.value)) sections.value = saved.sections
+    void loadOutline(saved.documentId, generation)
+    if (!saved.isIndexComplete) void buildIndexInBackground(saved.documentId, generation)
   }
 
   function applySummary(opened: FastDocViewSummary) {
@@ -189,17 +221,6 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     cache.clear()
   }
 
-  /** A shared copy: a scan tells new sections once per copy (to whichever view scanned), so each view asks for them. */
-  async function loadSharedSections(documentId: string, generation: number) {
-    try {
-      const loaded = await api.sections(documentId)
-      if (generation !== openGeneration || summary.value?.documentId !== documentId) return
-      if (loaded.length && !sameSections(loaded, sections.value)) sections.value = loaded
-    } catch (caught) {
-      void reopenIfSourceChanged(caught, documentId)
-    }
-  }
-
   async function loadOutline(documentId: string, generation: number) {
     try {
       // Sections (the margins) are not fetched here: they arrive with the open and scan replies.
@@ -209,6 +230,12 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       if (generation !== openGeneration || summary.value?.documentId !== documentId) return
       headings.value = loadedHeadings
       weights.value = loadedWeights
+      // the complete index's heading count (the open reply's counted only the part indexed then): for this view and
+      // for every view that attaches later
+      if (summary.value.isIndexComplete && summary.value.headingCount !== loadedHeadings.length) {
+        summary.value = { ...summary.value, headingCount: loadedHeadings.length }
+        if (copy?.documentId === documentId) copy.noteHeadingCount(loadedHeadings.length)
+      }
     } catch (caught) {
       // The outline is a convenience: the text reads without it. A changed file reopens (which loads it again).
       void reopenIfSourceChanged(caught, documentId)
@@ -230,23 +257,6 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     })
   }
 
-  function withScanState(current: FastDocViewSummary, state: FastDocViewScanState): FastDocViewSummary {
-    // nothing new (most scan steps of a big file add blocks only below the known count's next change): the same object,
-    // so nothing that reads the summary runs again
-    const sectionsChanged = !!state.sections?.length && !sameSections(state.sections, current.sections)
-    if (!sectionsChanged && state.knownBlockCount <= current.knownBlockCount && state.isIndexComplete === current.isIndexComplete &&
-        state.footnoteCount === current.footnoteCount && state.endnoteCount === current.endnoteCount) return current
-    return {
-      ...current,
-      blockCount: Math.max(current.blockCount, state.knownBlockCount),
-      knownBlockCount: Math.max(current.knownBlockCount, state.knownBlockCount),
-      isIndexComplete: state.isIndexComplete,
-      footnoteCount: state.footnoteCount,
-      endnoteCount: state.endnoteCount,
-      sections: state.sections?.length ? state.sections : current.sections,
-    }
-  }
-
   async function buildIndexInBackground(documentId: string, generation: number) {
     const isCurrent = () => generation === openGeneration && summary.value?.documentId === documentId
     indexBuildFailed.value = false
@@ -257,7 +267,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       if (!isCurrent()) return
       let state
       try {
-        state = await api.scan(documentId, FAST_DOC_VIEW_INDEX_BLOCKS_PER_SCAN)
+        state = await api.scan(documentId, FAST_DOC_VIEW_INDEX_BLOCKS_PER_SCAN, summary.value?.sectionsVersion)
         failures = 0
       } catch (caught) {
         // A changed file (or a forgotten id) reopens, which starts a new build; anything
@@ -278,19 +288,19 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       if (!isCurrent()) return
       // The count only grows: never move it back for a stale answer. Note counts grow too.
       if (state.knownBlockCount > blockCount.value) blockCount.value = state.knownBlockCount
+      // kept in the shared copy's summary too, so a view attaching later starts from these facts
+      if (copy?.documentId === documentId) copy.noteScanState(state)
       if (summary.value) {
-        const next = withScanState(summary.value, state)
+        const next = summaryWithScanState(summary.value, state)
         if (next !== summary.value) summary.value = next
       }
-      // the service sends sections only when they changed since its last reply (else an empty list)
+      // the service sends sections only when newer than the version this view holds (else an empty list)
       if (state.sections?.length && !sameSections(state.sections, sections.value)) sections.value = state.sections
       if (state.isIndexComplete) {
         isIndexComplete.value = true
         // Blocks drawn with what only the final index knows: marked stale, so the scroller asks for
         // the ones on screen again (only those - the rest are fetched when scrolled to).
         refetchProvisionalBlocks()
-        // the copy may be shared: another view's scans can have taken its section news, so every view asks for the final sections
-        void loadSharedSections(documentId, generation)
         await loadOutline(documentId, generation)
       }
     }
@@ -304,20 +314,21 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     reopening = (async () => {
       try {
         if (!path) return
-        const staleDocumentId = summary.value?.documentId
-        if (staleDocumentId) retireSharedOpen(api, staleDocumentId)
+        const stale = copy
+        stale?.retire()
         const opened = await openInService(path)
         if (generation !== openGeneration) {
-          void releaseSharedOpen(api, opened.documentId).catch(logged('useFastDocViewDocument: api.close'))
+          void opened.release().catch(logged('useFastDocViewDocument: api.close'))
           return
         }
-        if (staleDocumentId) void releaseSharedOpen(api, staleDocumentId).catch(logged('useFastDocViewDocument: api.close'))
-        applySummary(opened)
-        attachedCopy = opened.attached
-        if (attachedCopy) void loadSharedSections(opened.documentId, generation)
+        if (copy === stale) {
+          stopFollowingCopy?.()
+          stopFollowingCopy = null
+          copy = null
+          void stale?.release().catch(logged('useFastDocViewDocument: api.close'))
+        }
+        showCopy(opened, opened.summary, generation)
         contentVersion.value++
-        void loadOutline(opened.documentId, generation)
-        if (!opened.isIndexComplete) void buildIndexInBackground(opened.documentId, generation)
       } finally {
         reopening = null
       }
@@ -366,17 +377,31 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     return Promise.all(requests).then((parts) => parts.flat())
   }
 
+  /**
+   * A fetch made under an id no longer shown. A save that renamed the copy kept the cache and bumped nothing: the
+   * scroller is told to ask for its window again (refetchVersion) - only the blocks still missing are fetched.
+   */
+  function staleFetch(): FastDocViewStaleFetchError {
+    if (summary.value) refetchVersion.value++
+    return new FastDocViewStaleFetchError('FastDocView: document replaced')
+  }
+
   async function fetchRequest(documentId: string, start: number, count: number, focus: readonly [number, number]): Promise<FastDocViewBlock[]> {
     beginFetch()
     let fetched
     try {
       fetched = await api.blocks(documentId, start, count)
+    } catch (caught) {
+      // asked under an id no longer shown (a save gave the copy a new one, a reopen, a close): its "source changed" is
+      // not news about the copy shown - never a reopen; the scroller asks again
+      if (summary.value?.documentId !== documentId) throw staleFetch()
+      throw caught
     } finally {
       endFetch()
     }
     // Reopened or closed meanwhile: these blocks belong to the old document. The
     // reopen bumps contentVersion, so the scroller asks for its window again.
-    if (summary.value?.documentId !== documentId) throw new FastDocViewStaleFetchError('FastDocView: document replaced')
+    if (summary.value?.documentId !== documentId) throw staleFetch()
     cache.store(fetched, focus, options.retainedRanges?.() ?? [])
     // a fetch begun before the index completed may still bring provisional blocks: those (only) are fetched again
     if (isIndexComplete.value) {
@@ -482,7 +507,19 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       try {
         await fetchMissing()
         readAhead(start, clampedEnd, isGoingBack, focus, generation)
-      } catch (caught) {
+      } catch (first) {
+        let caught = first
+        // asked under an id a save just replaced (another holder's): asked again once, under the copy's new id;
+        // a retry that finds the file changed on disk falls through to the reopen below
+        if (caught instanceof FastDocViewStaleFetchError && generation === openGeneration && summary.value) {
+          try {
+            await fetchMissing()
+            readAhead(start, clampedEnd, isGoingBack, focus, generation)
+            return
+          } catch (again) {
+            caught = again
+          }
+        }
         if (!isFastDocViewSourceChangedError(caught)) throw caught
         try {
           await reopen()
@@ -592,7 +629,10 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   )
 
   async function closeCurrent() {
-    const documentId = summary.value?.documentId
+    const held = copy
+    copy = null
+    stopFollowingCopy?.()
+    stopFollowingCopy = null
     summary.value = null
     headings.value = []
     weights.value = null
@@ -601,7 +641,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     isIndexComplete.value = true
     indexBuildFailed.value = false
     cache.clear()
-    if (documentId) await releaseSharedOpen(api, documentId).catch(logged('useFastDocViewDocument: api.close'))
+    if (held) await held.release().catch(logged('useFastDocViewDocument: api.close'))
   }
 
   onScopeDispose(() => {

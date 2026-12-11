@@ -4,11 +4,14 @@ import { vFastDocViewFontwork } from './fastDocViewFontwork'
 import { vFastDocViewShapeText } from './fastDocViewShapeText'
 import { vFastDocViewMath } from './fastDocViewMath'
 import { vFastDocViewTabs } from './fastDocViewTabs'
+import { FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE } from './fastDocViewEditableParts'
 
 /**
  * One FastDocView block as the reader draws it: its column (the section's text width) and its text
- * (useFastDocViewBlockHtml's HTML, laid out at the document's sizes and zoomed). `editable` makes the
- * text contenteditable; the HTML then comes with its drawn-only parts locked (useFastDocViewBlockHtml).
+ * (useFastDocViewBlockHtml's HTML, laid out at the document's sizes and zoomed). A row is never its own editing
+ * host (the caret must cross rows; a changed html would reset it): `editable` only marks the text element as the
+ * block's text root, for the scroller's row container to be the one host (fastDocViewEditableParts). The HTML then
+ * comes with its drawn-only parts locked, and the tabs directive locks the spans it adds.
  */
 defineProps<{
   html: string
@@ -20,7 +23,7 @@ defineProps<{
 
 <template>
   <div class="reading-column-line fast-doc-view-block" :style="columnStyle">
-    <div v-fast-doc-view-tabs v-fast-doc-view-fontwork v-fast-doc-view-shape-text v-fast-doc-view-math class="fast-doc-view-block-text word-document" :style="textStyle" :contenteditable="editable ? 'true' : undefined" v-html="html" />
+    <div v-fast-doc-view-tabs v-fast-doc-view-fontwork v-fast-doc-view-shape-text v-fast-doc-view-math class="fast-doc-view-block-text word-document" :style="textStyle" :[FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE]="editable ? '' : undefined" v-html="html" />
   </div>
 </template>
 

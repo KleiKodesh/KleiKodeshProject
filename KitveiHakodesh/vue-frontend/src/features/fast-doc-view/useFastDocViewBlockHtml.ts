@@ -4,6 +4,7 @@ import { markReadAloudWord, type ReadAloudWordMark } from '@/composables/readAlo
 import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
 import { highlightFastDocViewSearchMatches } from './fastDocViewSearchHighlight'
 import type { useFastDocViewPictures } from './useFastDocViewPictures'
+import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR } from './fastDocViewEditableParts'
 
 /** The search marks a block shows: the shown results' query (empty: none) and, for a language search, its words. */
 export type FastDocViewBlockSearchMarks = { query: string; words: readonly string[] | null }
@@ -13,21 +14,10 @@ export type FastDocViewBlockHtmlOptions = {
   pictures: Pick<ReturnType<typeof useFastDocViewPictures>, 'sourcesFor' | 'withPictureSources'>
   searchMarksFor?: (index: number) => FastDocViewBlockSearchMarks
   readAloudWordFor?: (index: number) => ReadAloudWordMark | null
-  /** Editable blocks: the parts the library draws (fields, note marks, list labels, pictures...) get contenteditable="false". */
+  /** Editable text: the parts the library draws (fields, note marks, list labels, pictures...) get contenteditable="false"
+   * (fastDocViewEditableParts: the row container, not the row, is the editing host). */
   editable?: () => boolean
 }
-
-/**
- * The parts of a block's HTML that are drawn, not typed: field results, note marks, list labels, tab fills,
- * pictures, shapes, charts, math, form controls, breaks. In an editable block the caret never enters them.
- */
-const FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR = [
-  '[data-field]', '[class^="field-"]', '[class*=" field-"]',
-  '.note-reference', '.note-mark', '.footnote-marker', '.list-marker', '.te-label', '.tab', '.toc-leader',
-  'img', 'svg', '.word-picture', '.word-shape', '.word-chart', '.word-art', '[data-fontwork]', '[data-autogrow]',
-  '.omath', '.odf-formula', '.form-checkbox', '.image-placeholder', '.unsupported',
-  '.page-break', '.column-break', '.section-break',
-].join(',')
 
 const EMPTY_SEARCH_MARKS: FastDocViewBlockSearchMarks = { query: '', words: null }
 

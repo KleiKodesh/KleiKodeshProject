@@ -1,5 +1,6 @@
 import type { VNode } from 'vue'
 import { isFastDocViewBlockUnchanged } from './fastDocViewBlockUnchanged'
+import { FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, lockDrawnPartsIfEditable, syncDrawnPartLocks } from './fastDocViewEditableParts'
 /**
  * Tab stops laid out as Word (.docx / .doc / RTF) and LibreOffice (.odt) lay them out, with the browser's text metrics - what the
  * library's HTML writer cannot know. The library marks each paragraph that needs it with `data-tabs` (FastDocView
@@ -176,6 +177,15 @@ function isTabBreak(node: Node | null): node is HTMLElement {
  * tab's own place depends only on what comes before it), so it ends after at most one round per tab.
  */
 export function layoutTabs(root: Element) {
+  placeTabs(root)
+  // editable text: the spans placed here are drawn, not typed
+  lockDrawnPartsIfEditable(root, TAB_SPANS)
+}
+
+/** The spans the tab layout adds: drawn, not typed. */
+const TAB_SPANS = '.tab-space, .tab-bar, .tab-break'
+
+function placeTabs(root: Element) {
   const paragraphs: Paragraph[] = []
   const candidates = new Set<HTMLElement>(root.querySelectorAll<HTMLElement>('[data-tabs]'))
   for (const ptab of root.querySelectorAll<HTMLElement>('[data-ptab]')) { const owner = ptab.closest<HTMLElement>(PARAGRAPH_SELECTOR); if (owner) candidates.add(owner) }
@@ -298,7 +308,11 @@ function underlineOf(span: HTMLElement, paragraph: HTMLElement): Underline | nul
 /** `v-fast-doc-view-tabs` on the element that holds block HTML: lays out its tabs after each render and when its width changes. */
 export const vFastDocViewTabs = {
   mounted(element: HTMLElement) { run(element) },
-  updated(element: HTMLElement, _binding: unknown, vnode: VNode, previous: VNode) { if (!isFastDocViewBlockUnchanged(vnode, previous)) run(element) },
+  updated(element: HTMLElement, _binding: unknown, vnode: VNode, previous: VNode) {
+    if (!isFastDocViewBlockUnchanged(vnode, previous)) run(element)
+    // the same HTML, `editable` switched: the tab spans follow it
+    else if (vnode.props?.[FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE] !== previous.props?.[FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE]) syncDrawnPartLocks(element, TAB_SPANS)
+  },
   unmounted(element: HTMLElement) { widthObserverFor(element).unobserve(element); widths.delete(element) },
 }
 

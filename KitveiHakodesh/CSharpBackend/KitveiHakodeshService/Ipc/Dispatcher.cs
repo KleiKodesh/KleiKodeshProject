@@ -352,7 +352,7 @@ public sealed class Dispatcher(
                 case "fastDocViewScan":
                 {
                     var a = MsgPack.De<FastDocViewScanArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Scan(a.DocumentId, a.Blocks)));
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Scan(a.DocumentId, a.Blocks, a.SectionsVersion)));
                 }
                 case "fastDocViewProperties":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Properties(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
