@@ -21,6 +21,10 @@ export interface FastDocViewEditResult {
   recovered: boolean
   /** `start`: unsaved edits of an earlier session were dropped (the file was changed outside since). */
   droppedEdits: boolean
+  /** 'format': runs left unformatted (inside links, content controls, ...: not formatted yet); tell the user when > 0 */
+  unformattedRuns: number
+  /** 'format': tables in the range, left unformatted (not formatted yet); tell the user when > 0 */
+  skippedTables: number
 }
 
 /** A save: the saved file opened again, or `changedOutside` (nothing written, the edits kept: ask the user). */
@@ -35,6 +39,11 @@ export interface FastDocViewSaveResult {
 
 /** The service's error when the file changed on disk while unsaved edits are held (the copy stays open). */
 export const FAST_DOC_VIEW_CHANGED_OUTSIDE = 'FastDocViewChangedOutside'
+/**
+ * The service's error when a format / style edit was refused: `FastDocViewEditRefused:<reason>: detail`, reason one of
+ * Field (a field's code), TrackedChange (a tracked deletion), Style (a style the document lacks), Other.
+ */
+export const FAST_DOC_VIEW_EDIT_REFUSED = 'FastDocViewEditRefused'
 /** The service's error when a save could not write the file: Word holds it without sharing (try again later). */
 export const FAST_DOC_VIEW_FILE_BUSY = 'FastDocViewFileBusy'
 
@@ -47,6 +56,30 @@ export type FastDocViewEditAction =
   | { action: 'join'; block: number }
   /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
   | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[] }
+  /** run formatting over [block offset, endBlock endOffset), one undo step; a field left out is not touched */
+  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number } & FastDocViewRunFormat)
+  /** paragraph style on paragraphs block..endBlock; styleId null = Normal */
+  | { action: 'style'; block: number; endBlock: number; styleId: FastDocViewParagraphStyleId | null }
+
+/** Paragraph styles the notebook template defines (NotebookTemplate.cs). */
+export type FastDocViewParagraphStyleId = 'Normal' | 'Heading1' | 'Heading2' | 'Heading3'
+
+/** Word's highlight colors (ECMA-376 ST_HighlightColor); 'none' removes the highlight. */
+export type FastDocViewHighlight =
+  | 'black' | 'blue' | 'cyan' | 'green' | 'magenta' | 'red' | 'yellow' | 'white' | 'darkBlue' | 'darkCyan'
+  | 'darkGreen' | 'darkMagenta' | 'darkRed' | 'darkYellow' | 'darkGray' | 'lightGray' | 'none'
+
+/** true / false sets on / off (the page toggles from what the selection shows). */
+export interface FastDocViewRunFormat {
+  bold?: boolean
+  italic?: boolean
+  underline?: boolean
+  /** RRGGBB (no '#') or 'auto'; '' removes it */
+  color?: string
+  highlight?: FastDocViewHighlight
+  /** half-points (24 = 12 pt); 0 removes it */
+  fontSizeHalfPoints?: number
+}
 
 /** The book's notebook under `folder` (the catalog's folders, the book's title); `create` makes it (folders + empty notebook). */
 export async function notebookFile(folder: string, categoryPath: string[], title: string, create: boolean): Promise<NotebookFile> {
@@ -68,4 +101,19 @@ export async function fastDocViewParagraphText(documentId: string, block: number
  */
 export async function fastDocViewSaveEdits(documentId: string, overwrite = false): Promise<FastDocViewSaveResult> {
   return (await serviceCall<FastDocViewSaveResult>('fastDocViewSaveEdits', { documentId, overwrite }))!
+}
+
+export interface FastDocViewSaveCopyResult {
+  /** the new file, beside the notebook: "<name> (my version).docx" (a number added when taken) */
+  path: string
+  /** the file changed outside so this version no longer fits its other parts: only the text was kept */
+  textOnly: boolean
+}
+
+/**
+ * The rescue when this version cannot be saved over the file (`cannotOverwrite`): writes the held edited version to a
+ * new file beside the notebook; the original is not touched and the edits stay held.
+ */
+export async function fastDocViewSaveEditsAsCopy(documentId: string): Promise<FastDocViewSaveCopyResult> {
+  return (await serviceCall<FastDocViewSaveCopyResult>('fastDocViewSaveEditsAsCopy', { documentId }))!
 }

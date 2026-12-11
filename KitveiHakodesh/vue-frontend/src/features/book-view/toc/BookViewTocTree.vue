@@ -1,24 +1,22 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
+import type { AltTocPane } from './useBookViewToc'
 import type { TocPersistState } from '../bookViewTypes'
 import type { TocEntry } from '@/webview-host/queries.types'
+import { SearchableTree } from './tocSearchUtils'
 import type { TreeSearcher } from '@/utils/segmentSearchTree'
-import { searchBookToc, type BookTocOutline, type BookTocTitles, type BookTocSearchHit } from '@/webview-host/seforimApi'
 import TocTreeSection from '@/components/TocTreeSection.vue'
 import TocTreeLayout from '@/components/TocTreeLayout.vue'
 import SplitPane from '@/components/SplitPane.vue'
-import BookTocLazyTree from './BookTocLazyTree.vue'
 
 const props = defineProps<{
-  bookId: number
-  /** The panes' sizes and alt structures; null until loaded. */
-  outline: BookTocOutline | null
-  /** The alt structures' pane titles, sent with every TOC call. */
-  titles?: BookTocTitles
   activeTocEntryId?: number
   activeAltTocEntryId?: number
+  tocEntries: TocEntry[]
+  altTocPane: AltTocPane | null
   loading: boolean
   error: string | null
+  tocSearchTree?: SearchableTree
   /**
    * The saved state of a restored session, given BEFORE the trees exist: each tree
    * is created at its saved row with its saved expanded ids, the search box with its query.
@@ -28,58 +26,69 @@ const props = defineProps<{
 
 const emit = defineEmits<{ select: [TocEntry]; altSelect: [TocEntry] }>()
 
-const tocSectionRef = ref<InstanceType<typeof BookTocLazyTree> | null>(null)
-const altSectionRef = ref<InstanceType<typeof BookTocLazyTree> | null>(null)
-const resultsSectionRef = ref<InstanceType<typeof TocTreeSection> | null>(null)
+const tocSectionRef = ref<InstanceType<typeof TocTreeSection> | null>(null)
+const altSectionRef = ref<InstanceType<typeof TocTreeSection> | null>(null)
+const mergedSectionRef = ref<InstanceType<typeof TocTreeSection> | null>(null)
 const searchQuery = ref(props.initialState?.searchQuery ?? '')
 
+// Focusing the search box on open / after loading lives in TocTreeLayout.
+
 function focusTocList() {
-  const el = resultsSectionRef.value?.containerRef?.() ?? tocSectionRef.value?.containerRef ?? altSectionRef.value?.containerRef
+  const el = (mergedSectionRef.value ?? tocSectionRef.value)?.containerRef?.()
   el?.focus()
 }
 
-const hasToc = computed(() => (props.outline?.mainCount ?? 0) > 0)
-const hasAlt = computed(() => (props.outline?.altCount ?? 0) > 0)
-/** Changes when the book's alt structures change - keys the alt tree. */
-const altKey = computed(() => props.outline?.structures.map((s) => s.id).join(',') ?? '')
+const hasToc = computed(() => props.tocEntries.length > 0)
+const hasAlt = computed(() => props.altTocPane != null)
 
-// ── Search: in the service, over both panes as one list (at most 100 rows) ──
-// Alt ids may collide with main TOC ids, so alt result rows get negative ids and are
-// mapped back to their own entry on select.
-
-const altId = (id: number) => -id - 1
-const results = ref<{ query: string; entries: TocEntry[]; hits: Map<number, BookTocSearchHit> } | null>(null)
-let searchAsk = 0
-
-watch(
-  () => [searchQuery.value, props.bookId, props.outline] as const,
-  async ([query]) => {
-    const asked = ++searchAsk
-    if (!query.trim() || !props.outline) { results.value = null; return }
-    const hits = await searchBookToc(props.bookId, query, 100, props.titles).catch(() => [] as BookTocSearchHit[])
-    if (asked !== searchAsk) return
-    const byId = new Map<number, BookTocSearchHit>()
-    const entries = hits.map((h) => {
-      const id = h.pane === 1 ? altId(h.entry.id) : h.entry.id
-      byId.set(id, h)
-      return { ...h.entry, id, parentId: null }
-    })
-    results.value = { query, entries, hits: byId }
-  },
-  { immediate: true },
+// The alt pane's search tree. It builds nothing until it is first searched.
+const altSearchTree = computed(() =>
+  props.altTocPane ? (props.altTocPane.searchTree ?? new SearchableTree(props.altTocPane.entries)) : null,
 )
 
-/** The service already ranked the rows; the tree shows them as they are, with their paths. */
-const resultsSearcher = computed<TreeSearcher>(() => ({
-  search: (nodes) => nodes,
-  displayPaths: { get: (id) => results.value?.hits.get(id)?.path },
-}))
+// The two panes are only a display split. A search runs over both structures and shows
+// ONE result list, searching the two trees together (no combined copy of both). Alt ids
+// may collide with main TOC ids, so alt result rows get negative ids and are mapped back
+// to their own entry on select.
+const searching = computed(() => searchQuery.value.length > 0 && hasToc.value && hasAlt.value)
+const altId = (id: number) => -id - 1
+const merged = computed(() => {
+  if (!searching.value || !props.tocSearchTree || !altSearchTree.value) return null
+  const mainTree = props.tocSearchTree
+  const altTree = altSearchTree.value
+  const altEntries = props.altTocPane!.entries
+  /** The alt entries behind the alt rows of the latest results. */
+  const altById = new Map<number, TocEntry>()
+  const searcher: TreeSearcher = {
+    search: (_nodes, query, limit) => {
+      altById.clear()
+      const hits = SearchableTree.searchAcross(
+        [{ tree: mainTree, nodes: props.tocEntries }, { tree: altTree, nodes: altEntries }],
+        query,
+        limit,
+      )
+      return hits.map(({ node, part }) => {
+        if (part === 0) return node
+        const e = node as TocEntry
+        const id = altId(e.id)
+        altById.set(id, e)
+        return { ...e, id, parentId: e.parentId == null ? null : altId(e.parentId) }
+      })
+    },
+    displayPaths: {
+      get: (id) => {
+        const alt = altById.get(id)
+        return alt ? altTree.displayPaths.get(alt.id) : mainTree.displayPaths.get(id)
+      },
+    },
+  }
+  return { entries: props.tocEntries, altById, searcher }
+})
 
-function onResultSelect(entry: TocEntry) {
-  const hit = results.value?.hits.get(entry.id)
-  if (!hit) return
-  if (hit.pane === 1) emit('altSelect', hit.entry)
-  else emit('select', hit.entry)
+function onMergedSelect(entry: TocEntry) {
+  const alt = merged.value?.altById.get(entry.id)
+  if (alt) emit('altSelect', alt)
+  else emit('select', entry)
 }
 
 // ── Persistence ─────────────────────────────────────────────────────────────
@@ -90,8 +99,8 @@ function onResultSelect(entry: TocEntry) {
 function snapshotState(): Omit<TocPersistState, 'visible'> {
   return {
     searchQuery: searchQuery.value,
-    expanded: tocSectionRef.value?.getExpanded() ?? props.initialState?.expanded ?? [],
-    altExpanded: altSectionRef.value?.getExpanded() ?? props.initialState?.altExpanded ?? [],
+    expanded: tocSectionRef.value?.getExpanded() ?? [],
+    altExpanded: altSectionRef.value?.getExpanded() ?? [],
     scroll: tocSectionRef.value?.getScrollPosition() ?? null,
     altScroll: altSectionRef.value?.getScrollPosition() ?? null,
   }
@@ -117,42 +126,44 @@ defineExpose({ snapshotState })
     @reset="resetTrees"
   >
     <TocTreeSection
-      v-if="searchQuery && results"
-      ref="resultsSectionRef"
+      v-if="merged"
+      ref="mergedSectionRef"
       class="toc-body"
       :title="null"
-      :entries="results.entries"
-      :filter="results.query"
-      :search-tree="resultsSearcher"
-      @select="onResultSelect($event as TocEntry)"
+      :entries="merged.entries"
+      :filter="searchQuery"
+      :search-tree="merged.searcher"
+      @select="onMergedSelect($event as TocEntry)"
     />
-    <SplitPane v-show="!searchQuery" :bottom-visible="hasToc && hasAlt" class="toc-body">
+    <SplitPane v-show="!merged" :bottom-visible="hasToc && hasAlt" class="toc-body">
       <template #top>
-        <BookTocLazyTree
-          v-if="hasToc"
+        <TocTreeSection
           ref="tocSectionRef"
-          :book-id="bookId"
-          :pane="0"
-          :titles="titles"
-          :active-node-id="activeTocEntryId"
+          v-if="hasToc"
+          :title="null"
+          :entries="tocEntries"
+          :filter="merged ? '' : searchQuery"
+          :active-entry-id="activeTocEntryId"
           :initial-expanded="initialState?.expanded"
           :initial-position="initialState?.scroll"
-          @select="$emit('select', $event)"
+          :search-tree="tocSearchTree"
+          @select="$emit('select', $event as TocEntry)"
         />
       </template>
       <template #bottom>
-        <BookTocLazyTree
-          v-if="hasAlt"
-          :key="altKey"
+        <TocTreeSection
           ref="altSectionRef"
-          :book-id="bookId"
-          :pane="1"
-          :titles="titles"
-          :active-node-id="activeAltTocEntryId"
+          v-if="altTocPane"
+          :key="altTocPane.key"
+          :title="null"
+          :entries="altTocPane.entries"
+          :active-entry-id="activeAltTocEntryId"
           :initial-expanded="initialState?.altExpanded"
           :initial-position="initialState?.altScroll"
-          :level-offset="outline?.altLevelOffset ?? 0"
-          @select="$emit('altSelect', $event)"
+          :level-offset="altTocPane.levelOffset"
+          :filter="merged ? '' : searchQuery"
+          :search-tree="altSearchTree ?? undefined"
+          @select="$emit('altSelect', $event as TocEntry)"
         />
       </template>
     </SplitPane>

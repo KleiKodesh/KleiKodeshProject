@@ -47,6 +47,8 @@ public sealed class FastDocViewScanArgs
 {
     public string DocumentId { get; set; } = "";
     public int Blocks { get; set; }
+    /// <summary>The sections version the page holds (0 = none): the reply carries the sections only when it differs.</summary>
+    public int SectionsVersion { get; set; }
 }
 
 /// <summary>What <c>fastDocViewOpen</c> returns. <see cref="BlockCount"/> is the blocks known so far:
@@ -67,6 +69,8 @@ public sealed class FastDocViewSummary
     public string? Title { get; set; }
     /// <summary>Page text width per section known so far, so the first paint already has the margins (grows with the index).</summary>
     public List<FastDocViewSection> Sections { get; set; } = [];
+    /// <summary>The version of <see cref="Sections"/> (1 at the open); a scan takes it back to send only newer sections.</summary>
+    public int SectionsVersion { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -229,9 +233,11 @@ public sealed class FastDocViewScanResult
     /// <summary>Note counts grow with the index, like the block count.</summary>
     public int FootnoteCount { get; set; }
     public int EndnoteCount { get; set; }
-    /// <summary>Page text width per section known so far - a scan can find new sections. Empty when unchanged since the
-    /// document's last open / scan reply (the page keeps the sections it has).</summary>
+    /// <summary>Page text width per section known so far - a scan can find new sections. Empty when the caller already
+    /// holds <see cref="SectionsVersion"/> (it keeps the sections it has).</summary>
     public List<FastDocViewSection> Sections { get; set; } = [];
+    /// <summary>The version of the copy's current sections (each view of a shared copy keeps its own).</summary>
+    public int SectionsVersion { get; set; }
 }
 
 /// <summary>What <c>fastDocViewProperties</c> returns: the document's own properties (FastDocView

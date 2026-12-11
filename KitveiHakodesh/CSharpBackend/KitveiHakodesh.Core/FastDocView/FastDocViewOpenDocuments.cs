@@ -66,7 +66,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         {
             (int footnotes, int endnotes) = document.NoteCounts;
             List<FastDocViewSection> sections = SectionsOf(document);
-            _sentSections[id] = sections;
+            _sections[id] = (sections, 1);
             return new FastDocViewSummary
             {
                 DocumentId = id,
@@ -80,12 +80,14 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
                 EndnoteCount = endnotes,
                 Title = (document as global::FastDocView.IWordDocumentWithTitle)?.DocumentTitle,
                 Sections = sections,
+                SectionsVersion = 1,
             };
         });
     }
 
-    /// <summary>Per open document: the sections its last open / scan reply sent. A scan sends them again only when they changed.</summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<FastDocViewSection>> _sentSections = new(StringComparer.Ordinal);
+    /// <summary>Per open document: its sections as last computed and their version (1 at the open, +1 at each change). A scan
+    /// sends the sections only to a caller holding another version, so every view of a shared copy gets every change.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (List<FastDocViewSection> Sections, int Version)> _sections = new(StringComparer.Ordinal);
 
     /// <summary>Per open document: the query language compiled for its last few searches, so a search's steps (and the
     /// provisional recount) reuse one compiled query instead of compiling it per call. Small and bounded; dropped on close.</summary>
@@ -403,24 +405,28 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
 
     /// <summary>Builds up to <paramref name="blocks"/> more of the index, stopping once
     /// <see cref="ScanTimeBudget"/> is spent; renders nothing, returns only counts. The page calls
-    /// again until complete, and block fetches get the lock between calls.</summary>
-    public FastDocViewScanResult Scan(string documentId, int blocks) =>
+    /// again until complete, and block fetches get the lock between calls. <paramref name="sectionsVersion"/> is the
+    /// sections version the caller holds (0 = none): the reply carries the sections only when it is not the current one.</summary>
+    public FastDocViewScanResult Scan(string documentId, int blocks, int sectionsVersion = 0) =>
         Use(documentId, document =>
         {
             document.ScanFor(Math.Clamp(blocks, 1, MaxBlocksPerScan), ScanTimeBudget);
             (int footnotes, int endnotes) = document.NoteCounts;
-            // the sections only when they changed since the last reply (else empty: the page keeps what it has), so a
-            // scan step that found no new section redraws nothing on the page
+            // the sections only when the caller holds another version (else empty: the page keeps what it has), so a
+            // scan step that found no new section redraws nothing on the page; inside the document's lock (Use)
             List<FastDocViewSection> sections = SectionsOf(document);
-            bool changed = !_sentSections.TryGetValue(documentId, out List<FastDocViewSection>? sent) || !SameSections(sent, sections);
-            if (changed) _sentSections[documentId] = sections;
+            _sections.TryGetValue(documentId, out var known);
+            int version = known.Sections is null ? 1 : SameSections(known.Sections, sections) ? known.Version : known.Version + 1;
+            // only over the entry the open made: a scan racing a close (which removed it) adds nothing back
+            if (known.Sections is not null && version != known.Version) _sections.TryUpdate(documentId, (sections, version), known);
             return new FastDocViewScanResult
             {
                 KnownBlockCount = document.KnownBlockCount,
                 IsIndexComplete = document.IsIndexComplete,
                 FootnoteCount = footnotes,
                 EndnoteCount = endnotes,
-                Sections = changed ? sections : [],
+                Sections = sectionsVersion == version ? [] : sections,
+                SectionsVersion = version,
             };
         });
 
@@ -463,7 +469,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
 
     public void Close(string documentId)
     {
-        _sentSections.TryRemove(documentId, out _);
+        _sections.TryRemove(documentId, out _);
         _compiledQueries.TryRemove(documentId, out _);
         _documents.Close(documentId);
     }

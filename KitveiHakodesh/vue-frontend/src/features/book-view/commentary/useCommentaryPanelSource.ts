@@ -21,7 +21,7 @@ import type { CommentarySlot } from '../bookViewTypes'
 import { createCommentarySyncFollower, type CommentarySyncFollower, type CommentarySyncMode, type CommentarySyncRegistry } from '../useBookViewScrollSync'
 import { logged } from '@/utils/errorLog'
 import type { TocEntry } from '@/webview-host/queries.types'
-import type { BookTocTitles } from '@/webview-host/seforimApi'
+import type { SearchableTree } from '../toc/tocSearchUtils'
 
 type SectionRange = { fromIndex: number; toIndex: number }
 
@@ -48,17 +48,11 @@ export interface LiveCommentarySource {
   /** A range's line ids, null until all of them are loaded (ensureLineIds fetches them). */
   sectionLineIdsIn: (range: SectionRange | null) => number[] | null
   ensureLineIds: (start: number, end: number) => Promise<void>
-  /** The book's TOC (in the service): a panel's TOC tree loads the commentary of one section. */
-  toc: CommentaryPanelToc
+  /** The book's TOC: a panel's TOC tree loads the commentary of one section. */
+  tocEntries: () => TocEntry[]
+  tocSearchTree: () => SearchableTree | undefined
   /** Selects a TOC entry's line in the book, as a click on it would (no scroll). */
   selectTocEntryLine: (entry: TocEntry) => void
-}
-
-/** What a panel's TOC tab needs of the book's TOC; the rows come from the service by window. */
-export interface CommentaryPanelToc {
-  hasToc: () => boolean
-  titles: () => BookTocTitles | undefined
-  entryByLineId: (lineId: number) => Promise<TocEntry | null>
 }
 
 /** A panel's own line, held while it does not share the book's. */
@@ -240,8 +234,8 @@ export function useCommentaryPanelSource(
     generation,
     start,
     loadTocEntry,
-    bookId,
-    toc: live.toc,
+    tocEntries: live.tocEntries,
+    tocSearchTree: live.tocSearchTree,
     /** The TOC entry's heading line picked in this panel, while it shows that section. */
     tocPickLineId,
   }

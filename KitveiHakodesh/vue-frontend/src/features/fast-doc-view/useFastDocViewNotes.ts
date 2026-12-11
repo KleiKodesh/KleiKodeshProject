@@ -104,7 +104,9 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
       const summary = options.summary.value
       return summary ? [summary.documentId, summary.footnoteCount + summary.endnoteCount, summary.isIndexComplete] as const : null
     },
-    (state) => {
+    (state, previous) => {
+      // a new summary object with the same three facts (a heading count corrected, a save's new copy elsewhere): nothing to do
+      if (state && previous && state.every((fact, i) => fact === previous[i])) return
       if (!state) {
         reset()
         return

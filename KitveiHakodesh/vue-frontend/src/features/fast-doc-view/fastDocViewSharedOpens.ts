@@ -1,4 +1,4 @@
-import type { FastDocViewApi, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
+import type { FastDocViewApi, FastDocViewScanState, FastDocViewSection, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { fastDocViewFileKey } from './fastDocViewFileKey'
 import { logged } from '@/utils/errorLog'
 
@@ -9,20 +9,47 @@ import { logged } from '@/utils/errorLog'
  * the service forgot the id) is `retire`d: the next open of that file opens a fresh copy, and the
  * stale one closes once its last holder lets go.
  *
+ * Each holder gets its own `SharedOpenHandle`: it releases exactly once, and it follows the copy when a save gives it
+ * a new id. The copy's summary is kept current by its holders (scan states, the heading count, a save), so a view
+ * attaching later starts from today's facts, not the first open's.
+ *
  * `group` keeps copies apart that must not mix (a notebook's editing copy vs read-only views).
  */
 interface SharedOpen {
   key: string
   /** The open still running, or done. */
-  opened: Promise<FastDocViewSummary>
-  documentId: string | null
+  opened: Promise<void>
+  /** The copy's facts as last known (null until the open resolves). */
+  summary: FastDocViewSummary | null
   /** Views holding (or waiting for) this copy. */
   holders: number
+  /** The handles given out and not released: told when the copy gets a new id. */
+  handles: Set<SharedOpenHandleImpl>
   /** openIds of the waiters, for cancelling the service's open when every waiter gave up. */
   openIds: Set<string>
   /** The openId the service's open runs under (the one `cancelOpen` must name). */
   creatorOpenId: string
   retired: boolean
+}
+
+/** One holder's hold on a shared copy. */
+export interface SharedOpenHandle {
+  /** The copy's id now (a save changes it). */
+  readonly documentId: string
+  /** The copy's facts as last known by any of its holders. */
+  readonly summary: FastDocViewSummary
+  /** Called when another holder's save gave the copy a new id; `summary` is the saved file's. Returns the unsubscribe. */
+  onReplaced(listener: (summary: FastDocViewSummary) => void): () => void
+  /** A scan step's state: kept in the copy's summary (counts only grow, newer sections win). Returns the merged summary. */
+  noteScanState(state: FastDocViewScanState): FastDocViewSummary
+  /** The heading count the complete index knows (the open reply's may be partial). */
+  noteHeadingCount(count: number): void
+  /** A save opened the saved file again: the copy is that one now, under `summary.documentId`; every other holder is told. */
+  replace(summary: FastDocViewSummary): void
+  /** The copy is stale: the next open of its file opens a fresh one. */
+  retire(): void
+  /** Lets go (once; later calls do nothing). The last holder closes the copy in the service. */
+  release(): Promise<void>
 }
 
 const registries = new WeakMap<FastDocViewApi, { byKey: Map<string, SharedOpen>; byId: Map<string, SharedOpen> }>()
@@ -33,18 +60,112 @@ function registryOf(api: FastDocViewApi) {
   return registry
 }
 
-/** Opens `path` or attaches to its open copy. Every resolved open must be matched by one `releaseSharedOpen`. */
-export function acquireSharedOpen(api: FastDocViewApi, path: string, openId: string, group = ''): Promise<FastDocViewSummary & { attached: boolean }> {
+function sameSections(first: readonly FastDocViewSection[] | undefined, second: readonly FastDocViewSection[] | undefined): boolean {
+  if (!first || !second || first.length !== second.length) return false
+  return first.every((section, i) => {
+    const other = second[i]!
+    return section.firstBlockIndex === other.firstBlockIndex && section.textWidthTwips === other.textWidthTwips &&
+      section.topMarginTwips === other.topMarginTwips && section.bottomMarginTwips === other.bottomMarginTwips
+  })
+}
+
+/**
+ * `current` with a scan step's state in it. Nothing new (most scan steps of a big file): the same object, so nothing that
+ * reads the summary runs again. Counts only grow; the state's sections replace the held ones when it carries some
+ * (the service sends them only to a caller holding another version).
+ */
+export function summaryWithScanState(current: FastDocViewSummary, state: FastDocViewScanState): FastDocViewSummary {
+  // a versioned reply carries sections only when newer than what the caller holds; an unversioned one (a rig) is compared
+  const takeSections = !!state.sections?.length && (state.sectionsVersion != null && current.sectionsVersion != null
+    ? state.sectionsVersion > current.sectionsVersion
+    : !sameSections(state.sections, current.sections))
+  if (!takeSections && state.knownBlockCount <= current.knownBlockCount && (current.isIndexComplete || !state.isIndexComplete) &&
+      state.footnoteCount <= current.footnoteCount && state.endnoteCount <= current.endnoteCount) return current
+  return {
+    ...current,
+    blockCount: Math.max(current.blockCount, state.knownBlockCount),
+    knownBlockCount: Math.max(current.knownBlockCount, state.knownBlockCount),
+    isIndexComplete: current.isIndexComplete || state.isIndexComplete,
+    footnoteCount: Math.max(current.footnoteCount, state.footnoteCount),
+    endnoteCount: Math.max(current.endnoteCount, state.endnoteCount),
+    sections: takeSections ? state.sections : current.sections,
+    sectionsVersion: takeSections ? state.sectionsVersion : current.sectionsVersion,
+  }
+}
+
+class SharedOpenHandleImpl implements SharedOpenHandle {
+  private released = false
+  private readonly listeners = new Set<(summary: FastDocViewSummary) => void>()
+
+  constructor(private readonly api: FastDocViewApi, private readonly entry: SharedOpen) {}
+
+  get documentId(): string { return this.entry.summary!.documentId }
+  get summary(): FastDocViewSummary { return this.entry.summary! }
+
+  onReplaced(listener: (summary: FastDocViewSummary) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  /** Told by the registry: another holder's save renamed the copy. */
+  tellReplaced(summary: FastDocViewSummary): void {
+    for (const listener of [...this.listeners]) listener(summary)
+  }
+
+  noteScanState(state: FastDocViewScanState): FastDocViewSummary {
+    if (!this.released) this.entry.summary = summaryWithScanState(this.entry.summary!, state)
+    return this.entry.summary!
+  }
+
+  noteHeadingCount(count: number): void {
+    if (this.released || this.entry.summary!.headingCount === count) return
+    this.entry.summary = { ...this.entry.summary!, headingCount: count }
+  }
+
+  replace(summary: FastDocViewSummary): void {
+    if (this.released) return
+    const registry = registryOf(this.api)
+    const oldId = this.entry.summary!.documentId
+    if (registry.byId.get(oldId) === this.entry) registry.byId.delete(oldId)
+    this.entry.summary = summary
+    registry.byId.set(summary.documentId, this.entry)
+    for (const other of this.entry.handles) if (other !== this) other.tellReplaced(summary)
+  }
+
+  retire(): void {
+    if (this.released || this.entry.retired) return
+    this.entry.retired = true
+    const registry = registryOf(this.api)
+    if (registry.byKey.get(this.entry.key) === this.entry) registry.byKey.delete(this.entry.key)
+  }
+
+  release(): Promise<void> {
+    if (this.released) return Promise.resolve()
+    this.released = true
+    this.listeners.clear()
+    this.entry.handles.delete(this)
+    if (--this.entry.holders > 0) return Promise.resolve()
+    const registry = registryOf(this.api)
+    if (registry.byKey.get(this.entry.key) === this.entry) registry.byKey.delete(this.entry.key)
+    const documentId = this.entry.summary!.documentId
+    if (registry.byId.get(documentId) === this.entry) registry.byId.delete(documentId)
+    return this.api.close(documentId)
+  }
+}
+
+/** Opens `path` or attaches to its open copy. Every resolved handle must be released once. */
+export function acquireSharedOpen(api: FastDocViewApi, path: string, openId: string, group = ''): Promise<SharedOpenHandle> {
   const registry = registryOf(api)
   const key = `${group}\u0000${fastDocViewFileKey(path)}`
   let entry = registry.byKey.get(key)
   if (!entry) {
-    const created: SharedOpen = { key, opened: null!, documentId: null, holders: 0, openIds: new Set(), creatorOpenId: openId, retired: false }
+    const created: SharedOpen = {
+      key, opened: null!, summary: null, holders: 0, handles: new Set(), openIds: new Set(), creatorOpenId: openId, retired: false,
+    }
     created.opened = api.open(path, openId).then(
       (summary) => {
-        created.documentId = summary.documentId
+        created.summary = summary
         registry.byId.set(summary.documentId, created)
-        return summary
       },
       (error: unknown) => {
         if (registry.byKey.get(key) === created) registry.byKey.delete(key)
@@ -58,11 +179,11 @@ export function acquireSharedOpen(api: FastDocViewApi, path: string, openId: str
   shared.holders++
   shared.openIds.add(openId)
   return shared.opened.then(
-    (summary) => {
+    () => {
       shared.openIds.delete(openId)
-      // a later view attaching to a copy already open: its sections may have grown since the open reply
-      // (a scan reports them once per copy), so it asks for them
-      return { ...summary, attached: shared.creatorOpenId !== openId }
+      const handle = new SharedOpenHandleImpl(api, shared)
+      shared.handles.add(handle)
+      return handle
     },
     (error: unknown) => { shared.openIds.delete(openId); shared.holders--; throw error },
   )
@@ -70,56 +191,20 @@ export function acquireSharedOpen(api: FastDocViewApi, path: string, openId: str
 
 /**
  * A waiter gives up on an open still running (another file opened, the page went away). The service's open is
- * cancelled only when no other view waits for it. The waiter's promise still settles: a resolved one is released.
+ * cancelled only when no other view waits for it. The waiter's promise still settles: a resolved handle is released.
  */
 export function cancelSharedOpen(api: FastDocViewApi, openId: string): void {
   const registry = registryOf(api)
   for (const entry of registry.byKey.values()) {
     if (!entry.openIds.has(openId)) continue
     entry.openIds.delete(openId)
-    if (entry.openIds.size === 0 && entry.documentId == null) {
+    if (entry.openIds.size === 0 && entry.summary == null) {
       // every waiter gave up: the service's open stops, and the next open of the file starts afresh
       registry.byKey.delete(entry.key)
       void api.cancelOpen?.(entry.creatorOpenId).catch(logged('fastDocViewSharedOpens: cancelOpen'))
     }
     return
   }
-}
-
-/** One holder lets go of `documentId`; the last one closes it in the service. */
-export function releaseSharedOpen(api: FastDocViewApi, documentId: string): Promise<void> {
-  const entry = registryOf(api).byId.get(documentId)
-  if (!entry) return api.close(documentId)   // not opened through here
-  if (--entry.holders > 0) return Promise.resolve()
-  return closeEntry(api, entry)
-}
-
-/** The copy behind `documentId` is stale: the next open of its file opens a fresh one. */
-export function retireSharedOpen(api: FastDocViewApi, documentId: string): void {
-  const registry = registryOf(api)
-  const entry = registry.byId.get(documentId)
-  if (!entry || entry.retired) return
-  entry.retired = true
-  if (registry.byKey.get(entry.key) === entry) registry.byKey.delete(entry.key)
-}
-
-function closeEntry(api: FastDocViewApi, entry: SharedOpen): Promise<void> {
-  const registry = registryOf(api)
-  if (registry.byKey.get(entry.key) === entry) registry.byKey.delete(entry.key)
-  if (entry.documentId == null) return Promise.resolve()
-  registry.byId.delete(entry.documentId)
-  return api.close(entry.documentId)
-}
-
-/** A save handed the copy a new id (the saved file opened again): holders keep it under that id. */
-export function replaceSharedOpenId(api: FastDocViewApi, oldId: string, newId: string): void {
-  const registry = registryOf(api)
-  const entry = registry.byId.get(oldId)
-  if (!entry || oldId === newId) return
-  registry.byId.delete(oldId)
-  entry.documentId = newId
-  entry.opened = entry.opened.then((summary) => ({ ...summary, documentId: newId }))
-  registry.byId.set(newId, entry)
 }
 
 /** For tests: how many views hold the copy of `documentId` (0 when it is closed). */

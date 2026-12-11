@@ -24,6 +24,8 @@ export interface FastDocViewSummary {
   title?: string | null
   /** Page text width per section known so far, so the first paint already has the margins. */
   sections?: FastDocViewSection[]
+  /** The version of `sections` (1 at the open, +1 per change); a scan takes it back so it sends only newer sections. */
+  sectionsVersion?: number
 }
 
 /**
@@ -90,9 +92,11 @@ export interface FastDocViewScanState {
   /** Note counts grow with the index, like the block count. */
   footnoteCount: number
   endnoteCount: number
-  /** Page text width per section known so far - a scan can find new sections. Empty when unchanged since the last
-   * open / scan reply of this document (keep the sections already held). */
+  /** Page text width per section known so far - a scan can find new sections. Empty when the caller already holds
+   * `sectionsVersion` (keep the sections already held). */
   sections?: FastDocViewSection[]
+  /** The version of the copy's current sections: every view of a shared copy passes back the one it holds. */
+  sectionsVersion?: number
 }
 
 export interface FastDocViewHeading {
@@ -176,8 +180,9 @@ export interface FastDocViewApi {
   sections(documentId: string): Promise<FastDocViewSection[]>
   /** One weight (estimated text length) per block. */
   weights(documentId: string): Promise<Int32Array>
-  /** Builds `blocks` more of the index (renders nothing) and returns the new state. */
-  scan(documentId: string, blocks: number): Promise<FastDocViewScanState>
+  /** Builds `blocks` more of the index (renders nothing) and returns the new state; its sections only when they are
+   * newer than `sectionsVersion` (the version the caller holds; 0 or absent = none). */
+  scan(documentId: string, blocks: number, sectionsVersion?: number): Promise<FastDocViewScanState>
   /**
    * An <img> source for picture `pictureId` (a block's `data-word-picture`): a URL the browser
    * fetches when the image comes into view (dev: the service's GET endpoint), or an object URL
@@ -330,7 +335,8 @@ export const fastDocViewApi: FastDocViewApi = {
     (await serviceCall<FastDocViewSection[]>('fastDocViewSections', { documentId })) ?? [],
   weights: async (documentId) =>
     decodeFastDocViewWeights(await serviceCall<Uint8Array>('fastDocViewWeights', { documentId })),
-  scan: (documentId, blocks) => serviceCall<FastDocViewScanState>('fastDocViewScan', { documentId, blocks }),
+  scan: (documentId, blocks, sectionsVersion) =>
+    serviceCall<FastDocViewScanState>('fastDocViewScan', { documentId, blocks, sectionsVersion: sectionsVersion ?? 0 }),
   pictureSource: async (documentId, pictureId) => {
     const url = await serviceGetUrl(fastDocViewPicturePath(documentId, pictureId))
     if (url) return url

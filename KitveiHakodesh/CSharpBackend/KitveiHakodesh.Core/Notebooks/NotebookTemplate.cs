@@ -13,6 +13,46 @@ internal static class NotebookTemplate
 {
     private const string W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
+    /// <summary>
+    /// The definition of a paragraph style the notebook editor uses (Heading1-3), whole, with its namespace declared on it:
+    /// for a notebook made before the template had it (FastDocView adds it to the styles part with the style edit), based on
+    /// and followed by <paramref name="basedOnStyleId"/> (the document's default paragraph style; none when null). Null for
+    /// other ids (Normal is in every notebook).
+    /// </summary>
+    public static string? StyleDefinition(string? styleId, string? basedOnStyleId) => styleId switch
+    {
+        "Heading1" => HeadingStyle(1, prefixDeclared: false, basedOnStyleId),
+        "Heading2" => HeadingStyle(2, prefixDeclared: false, basedOnStyleId),
+        "Heading3" => HeadingStyle(3, prefixDeclared: false, basedOnStyleId),
+        _ => null,
+    };
+
+    /// <summary>
+    /// The Word name of a notebook style the page names by id: "Normal", "heading 1".."heading 3" (Word's built-in names, which
+    /// a localized Word keeps while it changes the ids); null / "" = Normal. Other ids are passed on as names.
+    /// </summary>
+    public static string? StyleName(string? styleId) => styleId switch
+    {
+        null or "" or "Normal" => "Normal",
+        "Heading1" => "heading 1",
+        "Heading2" => "heading 2",
+        "Heading3" => "heading 3",
+        _ => styleId,
+    };
+
+    /// <summary>Word's built-in "heading N" (id HeadingN, outline level N-1) in the notebook's look: bold, larger, kept with the next paragraph.</summary>
+    private static string HeadingStyle(int level, bool prefixDeclared, string? basedOnStyleId)
+    {
+        int size = level switch { 1 => 36, 2 => 32, _ => 28 };
+        int before = level == 1 ? 360 : 240;
+        string namespaceDeclaration = prefixDeclared ? "" : $" xmlns:w=\"{W}\"";
+        return $"<w:style{namespaceDeclaration} w:type=\"paragraph\" w:styleId=\"Heading{level}\"><w:name w:val=\"heading {level}\"/>"
+               + (basedOnStyleId is null ? "" : $"<w:basedOn w:val=\"{System.Security.SecurityElement.Escape(basedOnStyleId)}\"/><w:next w:val=\"{System.Security.SecurityElement.Escape(basedOnStyleId)}\"/>")
+               + "<w:qFormat/>"
+               + $"<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before=\"{before}\" w:after=\"120\"/><w:outlineLvl w:val=\"{level - 1}\"/></w:pPr>"
+               + $"<w:rPr><w:b/><w:bCs/><w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/></w:rPr></w:style>";
+    }
+
     /// <summary>Temporaries a crash left (older than an hour, so a write running now keeps its own); a held one stays.</summary>
     private static void DeleteLeftoverTemporaries(string folder)
     {
@@ -60,6 +100,7 @@ internal static class NotebookTemplate
                     + "<w:pPrDefault><w:pPr><w:bidi/><w:spacing w:after=\"120\" w:line=\"300\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault>"
                     + "</w:docDefaults>"
                     + "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style>"
+                    + HeadingStyle(1, prefixDeclared: true, "Normal") + HeadingStyle(2, prefixDeclared: true, "Normal") + HeadingStyle(3, prefixDeclared: true, "Normal")
                     + "</w:styles>");
                 Entry(zip, "word/document.xml",
                     $"<w:document xmlns:w=\"{W}\"><w:body>"

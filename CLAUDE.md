@@ -67,6 +67,13 @@ list into memory to then serve windows from it - that is NOT lazy loading, do no
 Small metadata (counts, ids) may be fetched when needed, but nothing may rely on holding the whole
 data set. If a full read is truly unavoidable for one feature (e.g. a search), say so plainly up front.
 
+# Do what was asked; claim only what was checked (VITAL, user 2026-12-11)
+
+- Do what the user asked. Never swap in another design on your own (e.g. a port instead of the
+  index the user named); if the asked way seems wrong, say why and ASK before doing anything else.
+- Never state a fact about the code, data or tools ("X can't do Y", "it's lazy", "it's instant")
+  unless you checked it in the code or measured it in this session. Unchecked = say "not checked".
+
 # Shabbat (VITAL)
 
 - No work on Friday after candle lighting (הדלקת נרות) in Jerusalem (user, 2026-12-04), nor on Shabbat until it ends.

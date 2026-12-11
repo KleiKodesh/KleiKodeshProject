@@ -39,8 +39,6 @@ string? exhaustiveOut = null;
 string? goldenDir = null, goldenTag = null, goldenCold = null, goldenExplain = null;
 int exhLevels = 2, exhEvery = 1, exhShard = 0, exhShards = 1;
 // Chronology rules (Core SeforimDbChronology): pure, no database needed.
-if (args.Length > 0 && args[0] == "--book-toc-selftest") return KitveiHakodeshService.Tests.BookTocSearchCheck.Run(args.Length > 1 ? args[1] : null);
-if (args.Length > 0 && args[0] == "--book-toc-consumers-selftest") return KitveiHakodeshService.Tests.BookTocConsumersCheck.Run(args.Length > 1 ? args[1] : null);
 if (args.Length > 0 && args[0] == "--chronology") return KitveiHakodeshService.Tests.ChronologyCheck.Run();
 // Daily-learning findBooksByName: old whole-catalog lookup vs new candidate-SQL lookup.
 // --daily-learning-parity --db <seforim.db> --groups <groups.json> [--all-titles]
@@ -105,6 +103,8 @@ for (int i = 0; i < args.Length; i++)
         case "--golden-cold": goldenDir = args[++i]; goldenTag = args[++i]; goldenCold = args[++i]; break;
         case "--golden-explain": goldenDir = args[++i]; goldenTag = args[++i]; goldenExplain = args[++i]; break;
         case "--exhaustive": exhaustiveOut = args[++i]; break;
+        case "--fastdocview-notebook-start-big": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunBig(args[++i]);
+        case "--fastdocview-notebook-start": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.Run(args[++i]);
         case "--fastdocview-cancel-open": cancelOpenFile = args[++i]; break;
         case "--fastdocview-picture-rpc": while (i + 1 < args.Length && !args[i + 1].StartsWith("--")) pictureRpcFiles.Add(args[++i]); break;
         case "--exh-levels": exhLevels = int.Parse(args[++i]); break;

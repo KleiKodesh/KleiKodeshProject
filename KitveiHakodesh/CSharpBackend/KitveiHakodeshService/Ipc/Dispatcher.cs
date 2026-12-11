@@ -236,6 +236,8 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewParagraphTextArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.ParagraphText(a.DocumentId, a.Block)));
                 }
+                case "fastDocViewSaveEditsAsCopy":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SaveEditsAsCopy(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSaveCopyArgs>(req.Args))));
                 case "fastDocViewSaveEdits":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SaveEdits(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSaveEditsArgs>(req.Args))));
                 // A book's notebook file under the user's notebooks folder; made (folders + empty notebook) on the first typed character.
@@ -352,7 +354,7 @@ public sealed class Dispatcher(
                 case "fastDocViewScan":
                 {
                     var a = MsgPack.De<FastDocViewScanArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Scan(a.DocumentId, a.Blocks)));
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Scan(a.DocumentId, a.Blocks, a.SectionsVersion)));
                 }
                 case "fastDocViewProperties":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Properties(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
@@ -1343,187 +1345,6 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<TocByBookArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(AltTocForBookResult.From(seforim.Queries.GetAltTocForBook(a.BookId))));
-                }
-
-                // ── Seforim DB — TOC by window (the book view) ─────────────────
-                case "tocOutline":
-                {
-                    var a = MsgPack.De<BookTocArgs>(req.Args);
-                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
-                    return RpcResponse.Ok(MsgPack.Ser(new BookTocOutlineResult
-                    {
-                        MainCount = view.Main.Count, AltCount = view.Alt?.Count ?? 0,
-                        AltLevelOffset = view.AltLevelOffset, Structures = view.AltStructures,
-                    }));
-                }
-
-                case "tocRows":
-                case "tocReveal":
-                {
-                    var a = MsgPack.De<BookTocRowsArgs>(req.Args);
-                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
-                    var pane = a.Pane == 0 ? view.Main : view.Alt;
-                    var result = new BookTocRowsResult();
-                    if (pane != null)
-                    {
-                        var expanded = new HashSet<long>(a.Expanded);
-                        int from = a.From, to = a.To;
-                        if (req.Op == "tocReveal")
-                        {
-                            result.RevealIndex = pane.RevealIndex(a.RevealId, expanded);
-                            result.Expanded = [.. expanded];
-                            int size = Math.Max(0, a.To - a.From);
-                            from = Math.Max(0, result.RevealIndex - size / 2);
-                            to = from + size;
-                        }
-                        if (a.PreviousExpanded != null)
-                        {
-                            result.Spans = new();
-                            foreach (var span in pane.ChangedSpans(new HashSet<long>(a.PreviousExpanded), expanded))
-                                result.Spans.Add(new BookTocRowSpan { At = span.At, Removed = span.Removed, Inserted = span.Inserted });
-                        }
-                        var (total, rows) = pane.VisibleRows(expanded, from, to);
-                        result.Total = total;
-                        foreach (var r in rows) result.Rows.Add(new BookTocVisibleRow { Node = r.Node, Expanded = r.Expanded });
-                    }
-                    return RpcResponse.Ok(MsgPack.Ser(result));
-                }
-
-                case "tocHeaderPath":
-                {
-                    var a = MsgPack.De<BookTocRowsArgs>(req.Args);
-                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
-                    var pane = a.Pane == 0 ? view.Main : view.Alt;
-                    var result = new BookTocHeaderPathResult();
-                    if (pane != null)
-                        foreach (var (node, index) in pane.AncestorsOfRow(new HashSet<long>(a.Expanded), a.RowIndex))
-                            result.Path.Add(new BookTocIndexedNode { Node = node, Index = index });
-                    return RpcResponse.Ok(MsgPack.Ser(result));
-                }
-
-                case "tocSectionAt":
-                case "tocHeadingSection":
-                case "tocEntryById":
-                case "tocEntryByLineId":
-                case "tocAdjacent":
-                case "tocCommentaryCandidates":
-                case "tocLandmarks":
-                case "tocBreadcrumb":
-                case "tocLabels":
-                case "tocScannedMatch":
-                case "tocPath":
-                {
-                    var a = MsgPack.De<BookTocLookupArgs>(req.Args);
-                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
-                    switch (req.Op)
-                    {
-                        case "tocSectionAt":
-                        {
-                            var (entry, level) = BookTocLookups.SectionAt(view, a.LineIndex, a.AnchorLineId, a.FollowedLevel);
-                            return RpcResponse.Ok(MsgPack.Ser(new BookTocSectionAtResult { Entry = entry, Level = level }));
-                        }
-                        case "tocHeadingSection":
-                        {
-                            var range = a.LineId is long lineId ? BookTocLookups.HeadingSection(view, lineId) : null;
-                            return RpcResponse.Ok(MsgPack.Ser(range is { } r
-                                ? new BookTocHeadingSectionResult { Found = true, FromIndex = r.From, ToIndex = r.To }
-                                : new BookTocHeadingSectionResult()));
-                        }
-                        case "tocEntryById":
-                        {
-                            var pane = a.Pane == 0 ? view.Main : view.Alt;
-                            return RpcResponse.Ok(MsgPack.Ser(new BookTocEntryResult { Entry = a.Id is long id ? pane?.NodeById(id) : null }));
-                        }
-                        case "tocEntryByLineId":
-                            return RpcResponse.Ok(MsgPack.Ser(new BookTocEntryResult { Entry = a.LineId is long entryLineId ? BookTocLookups.EntryByLineId(view, entryLineId) : null }));
-                        case "tocAdjacent":
-                            return RpcResponse.Ok(MsgPack.Ser(new BookTocEntryResult { Entry = BookTocLookups.Adjacent(view, a.Id, a.Direction != "previous") }));
-                        case "tocCommentaryCandidates":
-                        {
-                            var result = new BookTocCommentaryCandidatesResult();
-                            var list = a.LineId is long candidateLineId ? BookTocLookups.CommentarySectionCandidates(view, candidateLineId, a.Direction != "previous") : null;
-                            if (list != null)
-                            {
-                                result.Found = true;
-                                foreach (var (entry, end) in list) result.Candidates.Add(new BookTocCommentaryCandidate { Entry = entry, SectionEnd = end });
-                            }
-                            return RpcResponse.Ok(MsgPack.Ser(result));
-                        }
-                        case "tocLandmarks":
-                        {
-                            var result = new BookTocLandmarksResult();
-                            foreach (var (level, lines) in BookTocLookups.Landmarks(view)) result.Tiers.Add(new BookTocLandmarkTier { Level = level, LineIndexes = lines });
-                            return RpcResponse.Ok(MsgPack.Ser(result));
-                        }
-                        case "tocBreadcrumb":
-                        {
-                            var result = new BookTocBreadcrumbResult { Roots = BookTocLookups.Roots(view) };
-                            foreach (var seg in BookTocLookups.Breadcrumb(view, a.Labels ?? []))
-                                result.Segments.Add(new BookTocBreadcrumbSegmentWire { Label = seg.Label, Entry = seg.Entry, Siblings = seg.Siblings, Children = seg.Children, IsActive = seg.IsActive });
-                            return RpcResponse.Ok(MsgPack.Ser(result));
-                        }
-                        case "tocLabels":
-                            return RpcResponse.Ok(MsgPack.Ser(new BookTocLabelsResult { Lines = seforim.Queries.GetBookTocLabels(view, a.FromLine, a.ToLine) }));
-                        case "tocScannedMatch":
-                        {
-                            var matched = BookTocLookups.ScannedMatch(view, a.OutlineTexts ?? []);
-                            return RpcResponse.Ok(MsgPack.Ser(matched == null ? new BookTocScannedMatchResult() : new BookTocScannedMatchResult { Matched = true, Entries = matched }));
-                        }
-                        default: // tocPath
-                        {
-                            var pane = a.Pane == 0 ? view.Main : view.Alt;
-                            var result = new BookTocPathResult();
-                            if (pane != null && a.Id is long id)
-                            {
-                                result.Path = pane.DisplayPath(id);
-                                result.Chain = pane.Chain(id);
-                            }
-                            return RpcResponse.Ok(MsgPack.Ser(result));
-                        }
-                    }
-                }
-
-                case "tocSearch":
-                {
-                    var a = MsgPack.De<BookTocSearchArgs>(req.Args);
-                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
-                    var result = new BookTocSearchResult();
-                    foreach (var h in view.Search(a.Query, a.Limit <= 0 ? 100 : a.Limit))
-                        result.Hits.Add(new BookTocSearchHit { Pane = h.Pane, Node = h.Node, Path = h.Path });
-                    return RpcResponse.Ok(MsgPack.Ser(result));
-                }
-
-                case "tocAtLine":
-                {
-                    var a = MsgPack.De<BookTocAtLineArgs>(req.Args);
-                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
-                    var result = new BookTocAtLineResult { Main = view.Main.EntryAtLineInRowOrder(a.LineIndex) };
-                    if (result.Main != null) result.MainChain = view.Main.Chain(result.Main.Id);
-                    if (view.AltSections.Count > 0) result.Alt = view.AltSections[0].EntryAtLineSorted(a.LineIndex);
-                    foreach (var section in view.AltSections)
-                    {
-                        if (section.EntryAtLineSorted(a.LineIndex) is not { } e) continue;
-                        var parts = section.Chain(e.Id).ConvertAll(n => n.Text).FindAll(t => t.Length > 0);
-                        if (parts.Count > 0) result.AltPaths.Add(string.Join(" · ", parts));
-                    }
-                    return RpcResponse.Ok(MsgPack.Ser(result));
-                }
-
-                case "tocInLineRange":
-                {
-                    var a = MsgPack.De<BookTocLineRangeArgs>(req.Args);
-                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
-                    var result = new BookTocLineRangeResult { Main = view.Main.RowsInLineRange(a.FromLine, a.ToLine) };
-                    foreach (var section in view.AltSections) result.Alt.Add(section.RowsInLineRange(a.FromLine, a.ToLine));
-                    return RpcResponse.Ok(MsgPack.Ser(result));
-                }
-
-                case "tocChildren":
-                {
-                    var a = MsgPack.De<BookTocChildrenArgs>(req.Args);
-                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
-                    var pane = a.Pane == 0 ? view.Main : view.Alt;
-                    return RpcResponse.Ok(MsgPack.Ser(new BookTocChildrenResult { Rows = pane?.Children(a.ParentId) ?? new() }));
                 }
 
                 // ── Seforim DB — commentary/links ──────────────────────────────

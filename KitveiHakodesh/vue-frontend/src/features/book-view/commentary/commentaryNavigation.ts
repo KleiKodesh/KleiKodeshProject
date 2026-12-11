@@ -28,28 +28,55 @@ export async function findPrevCommentarySection(
   return rows[0] ?? null
 }
 
-/** A TOC entry at the selected line's level, with its section's end line (999999999: the book's end). */
-export interface TocSectionCandidate {
-  entry: TocEntry & { lineIndex: number }
-  sectionEnd: number
+function getSectionEnd(tocEntry: TocEntry, allEntries: TocEntry[]): number {
+  const idx = allEntries.indexOf(tocEntry)
+  const next = allEntries
+    .slice(idx + 1)
+    .find((e) => e.lineIndex != null && e.level <= tocEntry.level)
+  return next?.lineIndex ?? 999999999
 }
 
-/**
- * The first candidate section (in the given order: after the line for next, before it
- * nearest first for previous) that has commentary from the book.
- */
-export async function findTocCommentarySection(
+export async function findNextTocCommentarySection(
   mainBookId: number,
   commentaryBookId: number,
-  direction: 'next' | 'previous',
-  candidates: TocSectionCandidate[],
+  currentTocEntry: TocEntry,
+  allEntries: TocEntry[],
 ): Promise<TocEntry | null> {
+  const idx = allEntries.indexOf(currentTocEntry)
+  const candidates = allEntries
+    .slice(idx + 1)
+    .filter((e): e is TocEntry & { lineIndex: number } => e.level === currentTocEntry.level && e.lineIndex != null)
   if (!candidates.length) return null
-  // Flat (sectionStart, sectionEnd) pairs for all candidates in one batch query.
-  const rangePairs = candidates.flatMap((c) => [c.entry.lineIndex, c.sectionEnd])
-  const fetch = direction === 'next' ? getNextTocSectionWithCommentary : getPrevTocSectionWithCommentary
-  const rows = await fetch(mainBookId, commentaryBookId, rangePairs)
+
+  // Build flat (sectionStart, sectionEnd) pairs for all candidates in one batch query.
+  // Bind order: interleaved pairs first, then mainBookId + commentaryBookId at the end
+  // (matching the correlated subquery param order in the SQL).
+  const rangePairs = candidates.flatMap((entry) => [entry.lineIndex, getSectionEnd(entry, allEntries)])
+  const rows = await getNextTocSectionWithCommentary(mainBookId, commentaryBookId, rangePairs)
   if (!rows.length) return null
+
   const matchingStart = rows[0]!.sectionStart
-  return candidates.find((c) => c.entry.lineIndex === matchingStart)?.entry ?? null
+  return candidates.find((e) => e.lineIndex === matchingStart) ?? null
+}
+
+export async function findPrevTocCommentarySection(
+  mainBookId: number,
+  commentaryBookId: number,
+  currentTocEntry: TocEntry,
+  allEntries: TocEntry[],
+): Promise<TocEntry | null> {
+  const idx = allEntries.indexOf(currentTocEntry)
+  const candidates = allEntries
+    .slice(0, idx)
+    .filter((e): e is TocEntry & { lineIndex: number } => e.level === currentTocEntry.level && e.lineIndex != null)
+    .reverse()
+  if (!candidates.length) return null
+
+  // Same batch approach as findNextTocCommentarySection — single query for all candidates.
+  const rangePairs = candidates.flatMap((entry) => [entry.lineIndex, getSectionEnd(entry, allEntries)])
+  const rows = await getPrevTocSectionWithCommentary(mainBookId, commentaryBookId, rangePairs)
+  if (!rows.length) return null
+
+  const matchingStart = rows[0]!.sectionStart
+  return candidates.find((e) => e.lineIndex === matchingStart) ?? null
 }
