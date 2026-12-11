@@ -122,6 +122,7 @@ const menuItems = computed<ContextMenuItem[]>(() => {
     { label: t('layout.tabStrip.closeOthers'), disabled: tabsWhere((i, c) => i !== c).length === 0, action: () => closeWhere((i, c) => i !== c) },
     { label: t('layout.tabStrip.closeToStart'), disabled: tabsWhere((i, c) => i < c).length === 0, action: () => closeWhere((i, c) => i < c) },
     { label: t('layout.tabStrip.closeToEnd'), disabled: tabsWhere((i, c) => i > c).length === 0, action: () => closeWhere((i, c) => i > c) },
+    { label: t('layout.tabStrip.closeAll'), shortcut: shortcuts.textFor('tabs.closeAll') || undefined, action: () => tabStore.closeAllTabs(windowKey) },
     { type: 'separator' },
     { label: t('layout.tabStrip.reopenClosedTab'), icon: IconArrowUndo20Regular, disabled: tabStore.closedTabs.length === 0, action: () => tabStore.reopenClosedTab() },
   ]

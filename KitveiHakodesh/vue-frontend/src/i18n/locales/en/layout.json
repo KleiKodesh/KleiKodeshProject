@@ -155,6 +155,7 @@
     "scrollToStart": "Scroll tabs to the start",
     "scrollToEnd": "Scroll tabs to the end",
     "closeToStart": "Close tabs to the start",
-    "closeToEnd": "Close tabs to the end"
+    "closeToEnd": "Close tabs to the end",
+    "closeAll": "Close all tabs"
   }
 }

@@ -1524,13 +1524,12 @@ export const useTabStore = defineStore('tabs', () => {
     activeTabId.value = id
   }
 
-  function closeAllTabs() {
-    // The tabs of the window the reader is working in; other windows keep theirs.
-    const windowKey = focusedWindow.value
+  function closeAllTabs(windowKey = focusedWindow.value) {
+    // The tabs of one window (by default the one the reader is working in); other windows keep theirs.
     const closing = tabsIn(windowKey)
     // Their second panes go too (reconcileSplitPanes): their unsaved PDF edits ask with them.
     const panes = closing.map((t) => splitPaneOf(t.id)).filter((p): p is Tab => !!p)
-    if (guardPdfClose([...closing, ...panes], () => closeAllTabs())) return
+    if (guardPdfClose([...closing, ...panes], () => closeAllTabs(windowKey))) return
     for (const pane of panes) releasePdfCloseState(pane.id)
     for (const tab of closing) {
       releasePdfCloseState(tab.id)
