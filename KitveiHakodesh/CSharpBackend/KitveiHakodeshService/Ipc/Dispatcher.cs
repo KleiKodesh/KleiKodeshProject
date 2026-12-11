@@ -1441,7 +1441,7 @@ public sealed class Dispatcher(
                         case "tocCommentaryCandidates":
                         {
                             var result = new BookTocCommentaryCandidatesResult();
-                            var list = a.LineId is long l ? BookTocLookups.CommentarySectionCandidates(view, l, a.Direction != "previous") : null;
+                            var list = a.LineId is long fromLine ? BookTocLookups.CommentarySectionCandidates(view, fromLine, a.Direction != "previous") : null;
                             if (list != null)
                             {
                                 result.Found = true;
