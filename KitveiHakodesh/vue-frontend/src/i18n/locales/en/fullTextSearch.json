@@ -130,6 +130,9 @@
     "update": "Update ({size})",
     "check": "Check for updates",
     "cancel": "Cancel",
+    "remove": "Remove ({size})",
+    "removeConfirm": "Remove semantic search? This deletes its files ({size}). You can download it again later.",
+    "removed": "Removed, {size} freed",
     "upToDate": "Up to date",
     "available": "Available: {tag}",
     "phase": {
@@ -143,6 +146,7 @@
       "failed": "Failed: {error}",
       "cancelled": "Cancelled",
       "uptodate": "Up to date",
+      "removed": "Removed",
       "none": "No pack for this library release"
     },
     "feedback": "Grading",

@@ -905,6 +905,13 @@ public sealed class Dispatcher(
                     if (folder != null) global::KitveiHakodesh.Core.SemanticSearch.SemanticSearchLibrary.SetFolder(folder);
                     return RpcResponse.Ok(MsgPack.Ser(semantic.Status()));
                 }
+                case "semanticRemove":
+                {
+                    var r = new SemanticRemoveResult();
+                    try { r.Freed = await Task.Run(semantic.Remove, ct); }
+                    catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException) { r.Error = ex.Message; }
+                    return RpcResponse.Ok(MsgPack.Ser(r));
+                }
                 case "semanticResetFolder":
                     global::KitveiHakodesh.Core.SemanticSearch.SemanticSearchLibrary.SetFolder(null);
                     return RpcResponse.Ok(MsgPack.Ser(semantic.Status()));

@@ -957,3 +957,11 @@ public sealed class SemanticFeedbackSendResult
     public int Sent { get; set; }
     public string Error { get; set; } = "";
 }
+
+/// <summary>The semantic pack was deleted: bytes freed, or why not.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class SemanticRemoveResult
+{
+    public long Freed { get; set; }
+    public string Error { get; set; } = "";
+}

@@ -79,6 +79,13 @@ public sealed class SemanticSearchService(HttpClient http, FullTextSearchService
 
     public void CancelInstall() => _library.CancelInstall();
 
+    public long Remove()
+    {
+        long freed = _library.Remove(DbPath);
+        logger.LogInformation("Semantic pack removed, {Mb} MB freed", freed >> 20);
+        return freed;
+    }
+
     public Task<int> SendFeedbackAsync() =>
         _library.Feedback.SendAsync(http, typeof(SemanticSearchService).Assembly.GetName().Version?.ToString(),
             SemanticPackLocation.DbRelease(DbPath), _stopping);

@@ -130,6 +130,9 @@
     "update": "עדכן ({size})",
     "check": "בדוק עדכונים",
     "cancel": "בטל",
+    "remove": "הסר ({size})",
+    "removeConfirm": "להסיר את החיפוש לפי משמעות? הקבצים שלו יימחקו ({size}). אפשר להוריד אותו שוב בהמשך.",
+    "removed": "הוסר, התפנו {size}",
     "upToDate": "מעודכן",
     "available": "זמין: {tag}",
     "phase": {
@@ -143,6 +146,7 @@
       "failed": "נכשל: {error}",
       "cancelled": "בוטל",
       "uptodate": "מעודכן",
+      "removed": "הוסר",
       "none": "אין חבילה לגרסת ספרייה זו"
     },
     "feedback": "דירוג",

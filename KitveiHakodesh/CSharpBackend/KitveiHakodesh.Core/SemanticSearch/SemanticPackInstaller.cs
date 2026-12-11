@@ -112,6 +112,17 @@ public sealed class SemanticPackInstaller
         if (TrySwap(folder, modelOnly)) File.Delete(marker);
     }
 
+    /// <summary>The installer's own work folders in <paramref name="folder"/> (downloads, staging, old pack).</summary>
+    public static string[] WorkDirs(string folder) =>
+        [Path.Combine(folder, DownloadName), Path.Combine(folder, StagingName), Path.Combine(folder, OldName)];
+
+    /// <summary>Drops a staged swap (its staging folder is gone).</summary>
+    public static void ClearPending(string folder)
+    {
+        string marker = Path.Combine(folder, PendingMarker);
+        if (File.Exists(marker)) File.Delete(marker);
+    }
+
     private bool TrySwap(bool modelOnly) => TrySwap(_folder, modelOnly);
 
     /// <summary>Moves the live folders to <c>.old</c> and the staged ones in; on any failure puts back what it

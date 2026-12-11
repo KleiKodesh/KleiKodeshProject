@@ -24,6 +24,8 @@ public sealed class SemanticSearchStatus
     /// <summary>Why no pack can serve this library (e.g. Otzaria's vectors are not supported yet).</summary>
     public string? Unsupported { get; set; }
     public bool Ready { get; set; }
+    /// <summary>The pack is ours to delete (see <see cref="SemanticSearchLibrary.CanRemove"/>).</summary>
+    public bool CanRemove { get; set; }
     public string ModelAttribution { get; set; } = "";
     public SemanticPackProgress Progress { get; set; } = new();
     public SemanticFeedbackState Feedback { get; set; } = new();
@@ -117,6 +119,7 @@ public sealed class SemanticSearchLibrary : IDisposable
             FreeBytes = SemanticPackInstaller.FreeBytes(Directory.Exists(root) ? root : Path.GetPathRoot(Path.GetFullPath(root))!),
             Progress = _progress, Feedback = Feedback.State(), ModelAttribution = OtzariaSemanticPack.Attribution,
         };
+        s.CanRemove = CanRemove(dbPath, pack);
         if (_fts() == null) s.Unsupported = "noFullTextIndex";
         var release = _otzariaRelease;
         if (release != null && release.LibraryVersion == OtzariaSemanticPack.LibraryVersion(dbPath))
@@ -140,7 +143,7 @@ public sealed class SemanticSearchLibrary : IDisposable
             LibraryKind = LibraryKind(dbPath), DbPath = dbPath, Pack = pack, Folder = folder,
             FolderIsDefault = string.Equals(folder, DefaultFolderFor(dbPath), StringComparison.OrdinalIgnoreCase),
             FreeBytes = SemanticPackInstaller.FreeBytes(Directory.Exists(folder) ? folder : Path.GetPathRoot(Path.GetFullPath(folder))!),
-            Progress = _progress, Feedback = Feedback.State(),
+            Progress = _progress, Feedback = Feedback.State(), CanRemove = IsManaged(pack, folder),
         };
         if (dbRelease.Length == 0 && !pack.Fits)
             s.Unsupported = s.LibraryKind == "otzaria" ? "otzariaLibrary" : "noLibraryRelease";
@@ -291,6 +294,57 @@ public sealed class SemanticSearchLibrary : IDisposable
     }
 
     public void CancelInstall() => _installCts?.Cancel();
+
+    /// <summary>
+    /// True when the library's pack is one this app may delete: a pack in our download folder, or Otzaria's
+    /// vectors beside the library this app downloads itself. Never another app's own copy.
+    /// </summary>
+    public static bool CanRemove(string dbPath, SemanticPackStatus pack) =>
+        IsOtzariaLibrary(dbPath)
+            ? LibraryKind(dbPath) == "own" && (pack.Installed || Directory.Exists(OtzariaSemanticPack.DownloadDir(dbPath)))
+            : IsManaged(pack, FolderFor(dbPath));
+
+    /// <summary>
+    /// Deletes the library's pack (vectors, model, half-done downloads) to free the disk; it can be downloaded
+    /// again. Throws when a download runs or the pack is not ours to delete. Returns the bytes freed.
+    /// </summary>
+    public long Remove(string dbPath)
+    {
+        // Under the lock for the whole delete: no install starts and no search reopens the pack meanwhile.
+        lock (_lock)
+        {
+            if (_install is { IsCompleted: false }) throw new InvalidOperationException("A semantic pack download is running");
+            bool otzaria = IsOtzariaLibrary(dbPath);
+            string folder = otzaria ? OtzariaSemanticPack.Root(dbPath) : FolderFor(dbPath);
+            var pack = otzaria ? OtzariaSemanticPack.Status(dbPath) : SemanticPackLocation.Find(dbPath, folder);
+            if (!CanRemove(dbPath, pack)) throw new InvalidOperationException("This semantic pack belongs to another app and is not removed here");
+            string[] dirs = otzaria
+                ? [OtzariaSemanticPack.VectorsDir(dbPath), OtzariaSemanticPack.ModelDir(dbPath), OtzariaSemanticPack.DownloadDir(dbPath)]
+                : [pack.IndexDir, pack.ModelDir, .. SemanticPackInstaller.WorkDirs(folder)];
+            string root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            foreach (string dir in dirs)
+                if (dir.Length > 0 && !Path.GetFullPath(dir).StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Not removed: {dir} is outside the semantic pack folder {folder}");
+            CloseSearcher();
+            if (otzaria) _fts()?.CloseOtzariaVectors();
+            long freed = 0;
+            try
+            {
+                foreach (string dir in dirs.Where(d => d.Length > 0 && Directory.Exists(d)))
+                {
+                    long bytes = new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length);
+                    Directory.Delete(dir, true);
+                    freed += bytes;
+                }
+            }
+            finally
+            {
+                if (!otzaria) SemanticPackInstaller.ClearPending(folder);
+            }
+            Report(new SemanticPackProgress { Phase = "removed" });
+            return freed;
+        }
+    }
 
     /// <summary>Otzaria's model and the vectors of the library's version, where Otzaria keeps them.</summary>
     private async Task InstallOtzariaAsync(string dbPath, CancellationToken ct)

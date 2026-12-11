@@ -59,6 +59,8 @@ export interface SemanticSearchStatus {
   /** otzariaLibrary | noLibraryRelease | null */
   unsupported?: string | null
   ready: boolean
+  /** The pack is this app's to delete (never another app's own copy). */
+  canRemove: boolean
   modelAttribution: string
   progress: SemanticPackProgress
   feedback: SemanticFeedbackState
@@ -79,6 +81,8 @@ export const semanticCheckUpdates = () => serviceCall<SemanticSearchStatus>('sem
 export const semanticInstall = () => serviceCall<SemanticPackProgress>('semanticInstall')
 export const semanticCancelInstall = () => serviceCall<SemanticPackProgress>('semanticCancelInstall')
 export const semanticPickFolder = () => serviceCall<SemanticSearchStatus>('semanticPickFolder')
+/** Deletes the pack to free the disk; it can be downloaded again. */
+export const semanticRemove = () => serviceCall<{ freed: number, error: string }>('semanticRemove')
 export const semanticResetFolder = () => serviceCall<SemanticSearchStatus>('semanticResetFolder')
 
 export function semanticSearch(query: string, selection: BookSelectionRule[], atBookIds: number[] | null) {

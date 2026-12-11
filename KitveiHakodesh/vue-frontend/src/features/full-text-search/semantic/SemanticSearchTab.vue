@@ -9,19 +9,22 @@ import { computed, onMounted, onScopeDispose, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import {
   semanticStatus, semanticCheckUpdates, semanticInstall, semanticCancelInstall, semanticPickFolder,
-  semanticResetFolder, semanticProgressStream, semanticSetConsent, semanticSendFeedback, semanticDeleteFeedback,
+  semanticResetFolder, semanticRemove, semanticProgressStream, semanticSetConsent, semanticSendFeedback, semanticDeleteFeedback,
   type SemanticSearchStatus, type SemanticPackProgress,
 } from '@/webview-host/semanticApi'
 
 const emit = defineEmits<{ changed: [] }>()
 const { t } = useI18n()
+const hostWindow = useHostWindow()
 const { searchSemantic } = storeToRefs(useSettingsStore())
 
 const status = ref<SemanticSearchStatus | null>(null)
 const progress = ref<SemanticPackProgress | null>(null)
 const message = ref('')
+const removeMessage = ref('')
 const busy = computed(() => ['listing', 'downloading', 'verifying', 'unpacking'].includes(progress.value?.phase ?? ''))
 
 function mb(bytes: number): string {
@@ -72,6 +75,16 @@ async function download() { progress.value = await semanticInstall() }
 async function cancel() { progress.value = await semanticCancelInstall() }
 async function pickFolder() { status.value = await semanticPickFolder() }
 async function resetFolder() { status.value = await semanticResetFolder() }
+
+async function remove() {
+  if (!status.value) return
+  if (!hostWindow.confirm(t('fullTextSearch.semantic.removeConfirm', { size: mb(status.value.pack.bytes) }))) return
+  const r = await semanticRemove()
+  if (r.error) console.error('[SemanticSearchTab] remove failed:', r.error)
+  else if (searchSemantic.value) toggleUse(false)
+  removeMessage.value = r.error || t('fullTextSearch.semantic.removed', { size: mb(r.freed) })
+  await refresh()
+}
 
 async function setConsent(consent: boolean, publish: boolean) {
   const f = await semanticSetConsent(consent, publish)
@@ -137,7 +150,9 @@ async function deleteSent() {
           </button>
           <button v-if="busy" @click="cancel">{{ t('fullTextSearch.semantic.cancel') }}</button>
           <button v-if="!busy" @click="refresh(true)">{{ t('fullTextSearch.semantic.check') }}</button>
+          <button v-if="!busy && status.canRemove" @click="remove">{{ t('fullTextSearch.semantic.remove', { size: mb(status.pack.bytes) }) }}</button>
         </div>
+        <div v-if="removeMessage" class="dim">{{ removeMessage }}</div>
         <div v-if="phaseText" class="progress">
           <span>{{ phaseText }}</span>
           <span v-if="progress && progress.total > 0 && busy"> {{ percent }}% · {{ mb(progress.done) }} / {{ mb(progress.total) }}</span>
