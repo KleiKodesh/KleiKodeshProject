@@ -53,7 +53,7 @@ watch(
 const tocQuery = ref('')
 const results = ref<{ query: string; entries: TocEntry[]; paths: Map<number, string> } | null>(null)
 let searchAsk = 0
-watch(tocQuery, async (query) => {
+watch([tocQuery, () => source.value.bookId], async ([query]) => {
   const asked = ++searchAsk
   const bookId = source.value.bookId
   if (!query.trim() || bookId == null) { results.value = null; return }
