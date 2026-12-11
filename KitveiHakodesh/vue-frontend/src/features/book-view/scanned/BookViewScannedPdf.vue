@@ -33,7 +33,8 @@ const props = defineProps<{
   /** The book's section the PDF opens at (a breadcrumb path, matched to the PDF's outline). */
   outlineTarget: string | null
   book: BookPdfControls
-  tocEntries: readonly TocEntry[]
+  /** The PDF's outline rows matched to the book's TOC by the service: per row its entry; null when the outline is not the book's TOC. */
+  matchOutline: (outlineTexts: string[]) => Promise<(TocEntry | null)[] | null>
 }>()
 
 const emit = defineEmits<{
@@ -189,48 +190,26 @@ const barLabel = computed(() => (!url.value && talmudDownloading.value ? library
 
 // ── The PDF's outline as the book's TOC ───────────────────────────────────────
 const view = shallowRef<InstanceType<typeof PdfReaderView> | null>(null)
-/** A title as both lists can agree on it: the Hebrew letters and the amud marks only (spaces, quotes, numbering dropped). */
-function titleKey(text: string): string {
-  return text.replace(/[^א-ת.:]/g, '')
-}
-function sameTitle(a: string, b: string): boolean {
-  if (!a || !b) return false
-  // one may carry more words (the tractate's name, "daf") before the same daf and amud
-  return a === b || (b.length >= 2 && a.endsWith(b)) || (a.length >= 2 && b.endsWith(a))
-}
-/** How far ahead an entry may find its row (a few rows one list has and the other has not). */
-const MATCH_LOOKAHEAD = 6
-/** The share of TOC entries that must find their row for the PDF to count as this book's. */
-const MATCH_MIN_SHARE = 0.9
-
-/** The outline row id of each TOC entry, index for index (null: no row); null when the PDF's outline is not the book's TOC. */
-const matchedIds = computed<(number | null)[] | null>(() => {
-  const nodes = view.value?.outlineNodes ?? []
-  const entries = props.tocEntries
-  if (!nodes.length || !entries.length) return null
-  const nodeKeys = nodes.map((node) => titleKey(node.text))
-  const ids: (number | null)[] = []
-  let next = 0
-  let found = 0
-  for (const entry of entries) {
-    const key = titleKey(entry.text)
-    let hit = -1
-    for (let k = next; k < Math.min(nodes.length, next + MATCH_LOOKAHEAD); k++) {
-      if (sameTitle(nodeKeys[k]!, key)) { hit = k; break }
-    }
-    if (hit < 0) { ids.push(null); continue }
-    ids.push(nodes[hit]!.id as number)
-    next = hit + 1
-    found++
-  }
-  return found >= MATCH_MIN_SHARE * Math.min(entries.length, nodes.length) ? ids : null
-})
+/** Per outline row id, its TOC entry (the service matches them); null while the outline is not the book's TOC. */
+const entryByRowId = shallowRef<Map<number, TocEntry> | null>(null)
+watch(
+  () => view.value?.outlineNodes ?? [],
+  async (nodes) => {
+    if (!nodes.length) { entryByRowId.value = null; return }
+    const matched = await props.matchOutline(nodes.map((node) => node.text)).catch(() => null)
+    if (nodes !== (view.value?.outlineNodes ?? [])) return
+    if (!matched) { entryByRowId.value = null; return }
+    const map = new Map<number, TocEntry>()
+    matched.forEach((entry, i) => { if (entry) map.set(nodes[i]!.id as number, entry) })
+    entryByRowId.value = map
+  },
+  { immediate: true },
+)
 const currentEntry = computed<TocEntry | null>(() => {
-  const ids = matchedIds.value
+  const map = entryByRowId.value
   const active = view.value?.activeOutlineNodeId
-  if (!ids || active == null) return null
-  const index = ids.indexOf(active as number)
-  return index < 0 ? null : props.tocEntries[index] ?? null
+  if (!map || active == null) return null
+  return map.get(active as number) ?? null
 })
 watch(currentEntry, (entry) => emit('section', entry), { immediate: true })
 

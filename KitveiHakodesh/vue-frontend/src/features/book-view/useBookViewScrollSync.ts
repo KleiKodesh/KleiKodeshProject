@@ -88,6 +88,21 @@ export function createCommentarySyncFollower(
   return follower
 }
 
+/** What the scroll sync asks of the TOC; every answer comes from the service. */
+export interface ScrollSyncToc {
+  /** The main entry at a line (with its chain) and the preferred alt entry. */
+  ensureAtLine: (lineIndex: number) => Promise<{ main: TocEntry | null; alt: TocEntry | null }>
+  ensureTocPath: (entry: TocEntry) => Promise<string>
+  entryById: (id: number) => Promise<TocEntry | null>
+  /** See getBookTocSectionAt. */
+  sectionAt: (lineIndex: number, anchorLineId: number | null, followedLevel: number | null) => Promise<{ entry: TocEntry; level: number } | null>
+  /** The ids of the TOC heading lines among the lines [fromIndex, toIndex]. */
+  headingLineIds: (fromIndex: number, toIndex: number) => Promise<Set<number>>
+}
+
+/** How far ahead a reader scroll looks for the first line that is no TOC heading. */
+const HEADING_SKIP_LOOKAHEAD = 64
+
 export function useBookViewScrollSync(
   lines: () => LinesTable,
   activeTocEntryId: Ref<number | undefined>,
@@ -95,10 +110,8 @@ export function useBookViewScrollSync(
   sync: CommentarySyncRegistry,
   /** The book's own follower: its commit is not a reader's choice (lastLiveCommit). */
   liveFollower: CommentarySyncFollower,
-  getActiveTocEntry: (lineIndex: number) => TocEntry | null,
-  getTocEntryById: (id: number) => TocEntry | null,
-  getActiveAltTocEntry: (lineIndex: number) => TocEntry | null,
-  getTocPath: (entry: TocEntry) => string,
+  /** The TOC lookups, answered by the service (useToc and the getBookToc* ops). */
+  toc: ScrollSyncToc,
   /**
    * Fresh read of which line is at the top of the book view RIGHT NOW, straight
    * from the scroller — null while it has no rendered rows. The settle pass below
@@ -106,7 +119,6 @@ export function useBookViewScrollSync(
    * where the jump came to rest (see readCurrentPosition in useBookViewLinesScroll).
    */
   readLivePosition: () => { lineIndex: number; fullLineIndex: number } | null,
-  tocEntries: () => TocEntry[],
 ) {
   const paneNavigation = usePaneNavigation()
 
@@ -127,10 +139,11 @@ export function useBookViewScrollSync(
    * auto-select now loads the commentary where they stopped.
    */
   function onLinesMoveEnd() {
+    scrollStopped = true
     if (isJumpPending) {
       isJumpPending = false
       const live = readLivePosition()
-      if (live) applyPositionSync(live.lineIndex, live.fullLineIndex, false)
+      if (live) void applyPositionSync(live.lineIndex, live.fullLineIndex, false)
     }
     for (const follower of sync.followers) commitPending(follower)
   }
@@ -154,9 +167,9 @@ export function useBookViewScrollSync(
    * the reader's current entry shares the derived entry's line, their choice
    * stands.
    */
-  function derivedEntrySupersedesActive(derived: TocEntry): boolean {
+  async function derivedEntrySupersedesActive(derived: TocEntry): Promise<boolean> {
     if (activeTocEntryId.value == null) return true
-    const active = getTocEntryById(activeTocEntryId.value)
+    const active = await toc.entryById(activeTocEntryId.value)
     return !(active && active.lineIndex != null && active.lineIndex === derived.lineIndex)
   }
 
@@ -172,40 +185,18 @@ export function useBookViewScrollSync(
    * again (followedLevel). A follower anchored on a plain line follows the deepest
    * entry the line is in.
    */
-  function sectionAt(follower: CommentarySyncFollower, lineIndex: number): { entry: TocEntry; level: number } | null {
+  function sectionAt(follower: CommentarySyncFollower, lineIndex: number): Promise<{ entry: TocEntry; level: number } | null> {
     const anchorId = follower.pending ?? follower.commentaryLineId.value
-    const entries = tocEntries()
-    const anchor = anchorId == null ? undefined : entries.find((e) => e.lineId === anchorId)
-    const level = anchor
-      ? (follower.followedLevel?.lineId === anchorId ? follower.followedLevel.level : anchor.level)
-      : getActiveTocEntry(lineIndex)?.level
-    if (level == null) return null
-    let found: TocEntry | null = null
-    for (const e of entries) {
-      if (e.lineIndex == null || e.lineIndex > lineIndex) continue
-      if (e.level <= level) found = e
-    }
-    return found ? { entry: found, level } : null
-  }
-
-  // The ids of the lines that are TOC entries, rebuilt only when the TOC changes.
-  let tocLineIdsFor: TocEntry[] | null = null
-  let tocLineIdSet = new Set<number>()
-  function tocLineIds(): Set<number> {
-    const entries = tocEntries()
-    if (entries !== tocLineIdsFor) {
-      tocLineIdsFor = entries
-      tocLineIdSet = new Set(entries.flatMap((e) => (e.lineId != null ? [e.lineId] : [])))
-    }
-    return tocLineIdSet
+    const followedLevel = anchorId != null && follower.followedLevel?.lineId === anchorId ? follower.followedLevel.level : null
+    return toc.sectionAt(lineIndex, anchorId, followedLevel)
   }
 
   /** The line a follower in this mode moves to for the top line `lineIndex`; null when none. */
-  function targetFor(follower: CommentarySyncFollower, lineIndex: number, fullLineIndex: number, isUserScroll: boolean): number | null {
+  async function targetFor(follower: CommentarySyncFollower, lineIndex: number, fullLineIndex: number, isUserScroll: boolean): Promise<number | null> {
     if (follower.mode() === 'section') {
       // The commentary stays on the section until the text crosses into another entry,
       // then moves to THAT entry - never to a single line.
-      const section = sectionAt(follower, lineIndex)
+      const section = await sectionAt(follower, lineIndex)
       const lineId = section?.entry.lineId
       if (section && lineId != null) {
         follower.followedLevel = { lineId, level: section.level }
@@ -216,7 +207,9 @@ export function useBookViewScrollSync(
     // By line: while the READER scrolls, a TOC line is skipped - passing over a heading
     // must not load its whole section. A jump that comes to rest ON a TOC line (a click
     // in the TOC panel) is the opposite: the reader chose that entry.
-    const headingIds = tocLineIds()
+    const headingIds = isUserScroll
+      ? await toc.headingLineIds(fullLineIndex, fullLineIndex + HEADING_SKIP_LOOKAHEAD)
+      : new Set<number>()
     let line = lines().at(fullLineIndex)
     for (let i = fullLineIndex + 1; line && isUserScroll && headingIds.has(line.id) && i < lines().length; i++) {
       line = lines().at(i)
@@ -225,34 +218,47 @@ export function useBookViewScrollSync(
     return line.id
   }
 
+  /** Each sync's number: an answer that arrives after a newer sync started is dropped. */
+  let syncSequence = 0
+  /** The scroller stopped (moveend) after the last reader scroll: an owed load is due at once. */
+  let scrollStopped = true
+
   /** Sync everything that tracks the reading position to this line index. */
-  function applyPositionSync(lineIndex: number, fullLineIndex: number, isUserScroll: boolean) {
-    const entry = getActiveTocEntry(lineIndex)
-    if (entry && entry.id !== activeTocEntryId.value && derivedEntrySupersedesActive(entry)) {
+  async function applyPositionSync(lineIndex: number, fullLineIndex: number, isUserScroll: boolean) {
+    const sequence = ++syncSequence
+    const stale = () => sequence !== syncSequence
+    const { main: entry, alt: altEntry } = await toc.ensureAtLine(lineIndex)
+    if (stale()) return
+    if (entry && entry.id !== activeTocEntryId.value && await derivedEntrySupersedesActive(entry)) {
+      if (stale()) return
       activeTocEntryId.value = entry.id
-      paneNavigation.updateActiveTab({ tocPath: getTocPath(entry) })
+      const tocPath = await toc.ensureTocPath(entry)
+      if (stale()) return
+      paneNavigation.updateActiveTab({ tocPath })
     } else if (!entry && activeTocEntryId.value != null) {
       // Above the first heading (Home on a book with an intro): no entry covers
       // this line, so the old highlight must go rather than linger.
       activeTocEntryId.value = undefined
       paneNavigation.updateActiveTab({ tocPath: undefined })
     }
+    if (stale()) return
 
     // The alt tree tracks the reader independently — it has its own entries, so
     // the main entry's id means nothing to it. The breadcrumb stays on the main TOC.
-    const altEntry = getActiveAltTocEntry(lineIndex)
     if (altEntry?.id !== activeAltTocEntryId.value) {
       activeAltTocEntryId.value = altEntry?.id
     }
 
-    for (const follower of sync.followers) {
+    for (const follower of [...sync.followers]) {
       if (follower.mode() === 'off') continue
-      const lineId = targetFor(follower, lineIndex, fullLineIndex, isUserScroll)
+      const lineId = await targetFor(follower, lineIndex, fullLineIndex, isUserScroll)
+      if (stale()) return
       if (lineId == null) continue
       follower.pending = lineId
-      // A reader scroll loads where it stops (onLinesMoveEnd); a programmatic
-      // jump reaches here only once it has settled, so it IS the stop.
-      if (!isUserScroll) commitPending(follower)
+      // A reader scroll loads where it stops (onLinesMoveEnd, or now when the scroller
+      // already stopped while this answer was on its way); a programmatic jump reaches
+      // here only once it has settled, so it IS the stop.
+      if (!isUserScroll || scrollStopped) commitPending(follower)
     }
   }
 
@@ -263,10 +269,11 @@ export function useBookViewScrollSync(
     if (!live) return
     follower.pending = null
     follower.followedLevel = null
-    const lineId = targetFor(follower, live.lineIndex, live.fullLineIndex, true)
-    if (lineId == null) return
-    follower.pending = lineId
-    commitPending(follower)
+    void targetFor(follower, live.lineIndex, live.fullLineIndex, true).then((lineId) => {
+      if (lineId == null || follower.mode() === 'off') return
+      follower.pending = lineId
+      commitPending(follower)
+    })
   }
 
   function onLinesScrolled(lineIndex: number, fullLineIndex: number, isUserScroll = false) {
@@ -279,7 +286,8 @@ export function useBookViewScrollSync(
     if (isUserScroll) {
       userScrollTick.value++
       isJumpPending = false
-      applyPositionSync(lineIndex, fullLineIndex, true)
+      scrollStopped = false
+      void applyPositionSync(lineIndex, fullLineIndex, true)
       return
     }
 
@@ -306,12 +314,16 @@ export function useBookViewScrollSync(
     const live = readLivePosition()
     const landed = live != null && live.lineIndex >= savedLineIndex && live.lineIndex <= savedLineIndex + 1
     const lineIndex = landed ? live.lineIndex : savedLineIndex
-    const entry = getActiveTocEntry(lineIndex)
-    if (entry) {
-      activeTocEntryId.value = entry.id
-      paneNavigation.updateActiveTab({ tocPath: getTocPath(entry) })
-    }
-    activeAltTocEntryId.value = getActiveAltTocEntry(lineIndex)?.id
+    const sequence = ++syncSequence
+    void toc.ensureAtLine(lineIndex).then(async ({ main: entry, alt }) => {
+      if (sequence !== syncSequence) return
+      if (entry) {
+        activeTocEntryId.value = entry.id
+        const tocPath = await toc.ensureTocPath(entry)
+        if (sequence === syncSequence) paneNavigation.updateActiveTab({ tocPath })
+      }
+      if (sequence === syncSequence) activeAltTocEntryId.value = alt?.id
+    })
   }
 
   /**

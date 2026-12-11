@@ -3,13 +3,14 @@
  * its matching entry and the sibling list needed for the chevron dropdowns.
  *
  * Handles two route types:
- * - /book-view: reads TocEntry tree from the TocBridge registered in bookViewStore
+ * - /book-view: asks the TocBridge registered in bookViewStore, which asks the service (the
+ *   book's TOC is never held whole in the page)
  * - /pdf-view, /fast-doc-view: reads the PdfOutlineEntry list from the outline bridge the view registers
  *   in bookViewStore (PdfReaderView's PdfBridge, FastDocViewPage's OutlineBridge)
  *
  * Only produces non-empty segments when the bridge is registered.
  */
-import { computed } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import type { ComputedRef } from 'vue'
 import type { TocEntry } from '@/webview-host/queries.types'
 import type { TocBridge, OutlineBridge, PdfOutlineEntry } from '@/stores/bookViewStore'
@@ -49,49 +50,6 @@ export function isTocBreadcrumbSegment(s: BreadcrumbSegment): s is TocBreadcrumb
  */
 function splitTocPath(tocPath: string): string[] {
   return tocPath.split(' · ').filter((label) => label !== '')
-}
-
-/**
- * Given a flat TocEntry list and a segment label path, resolve each segment
- * to its TocEntry by walking the tree from root to leaf, matching by text at
- * each depth level.
- */
-function resolveTocSegments(
-  entries: TocEntry[],
-  labels: string[],
-): TocBreadcrumbSegment[] {
-  if (!entries.length || !labels.length) return []
-
-  // Build children map: parentId → TocEntry[]
-  const childrenByParentId = new Map<number | null, TocEntry[]>()
-  for (const entry of entries) {
-    const key = entry.parentId ?? null
-    if (!childrenByParentId.has(key)) childrenByParentId.set(key, [])
-    childrenByParentId.get(key)!.push(entry)
-  }
-
-  const segments: TocBreadcrumbSegment[] = []
-  let currentParentId: number | null = null
-
-  for (let segmentIndex = 0; segmentIndex < labels.length; segmentIndex++) {
-    const label = labels[segmentIndex]!
-    const siblings: TocEntry[] = childrenByParentId.get(currentParentId) ?? []
-    const matched: TocEntry | null = siblings.find((entry: TocEntry) => entry.text === label) ?? null
-    const children = matched ? (childrenByParentId.get(matched.id) ?? []) : []
-
-    segments.push({
-      label,
-      tocEntry: matched,
-      siblings,
-      children,
-      isActive: segmentIndex === labels.length - 1,
-    })
-
-    if (matched == null) break
-    currentParentId = matched.id
-  }
-
-  return segments
 }
 
 /**
@@ -161,6 +119,31 @@ export function useAppTitleBarTocBreadcrumb(
   rootPdfEntries: ComputedRef<PdfOutlineEntry[]>
   plainSegmentLabels: ComputedRef<string[]>
 } {
+  /** The book view's breadcrumb, as the service resolved it for a tab and path. */
+  const bookCrumb = shallowRef<{ tabId: string; tocPath: string; segments: TocBreadcrumbSegment[]; roots: TocEntry[] } | null>(null)
+  let bookCrumbAsk = 0
+  watch(
+    () => {
+      const route = activeTabRoute()
+      const tabId = activeTabId()
+      return { route, tabId, tocPath: activeTabTocPath() ?? '', bridge: route === '/book-view' ? getTocBridge(tabId) : null }
+    },
+    async ({ tabId, tocPath, bridge }) => {
+      const asked = ++bookCrumbAsk
+      if (!bridge) { bookCrumb.value = null; return }
+      const labels = splitTocPath(tocPath)
+      const answer = await bridge.breadcrumb(labels).catch(() => null)
+      if (asked !== bookCrumbAsk) return
+      bookCrumb.value = answer ? { tabId, tocPath, segments: labels.length ? answer.segments : [], roots: answer.roots } : null
+    },
+    { immediate: true },
+  )
+  /** The book view's answer for this tab (the last one while a new path is on its way, so the bar does not blink). */
+  const bookCrumbForTab = () => {
+    const crumb = bookCrumb.value
+    return crumb && crumb.tabId === activeTabId() ? crumb : null
+  }
+
   const segments = computed<BreadcrumbSegment[]>(() => {
     const route = activeTabRoute()
     const tocPath = activeTabTocPath()
@@ -169,10 +152,8 @@ export function useAppTitleBarTocBreadcrumb(
     const currentTabId = activeTabId()
 
     if (route === '/book-view') {
-      const bridge = getTocBridge(currentTabId)
-      if (!bridge) return []
-      const labels = splitTocPath(tocPath)
-      return resolveTocSegments(bridge.tocEntries, labels)
+      if (!getTocBridge(currentTabId)) return []
+      return bookCrumbForTab()?.segments ?? []
     }
 
     if (route !== undefined && OUTLINE_ROUTES.includes(route)) {
@@ -192,9 +173,8 @@ export function useAppTitleBarTocBreadcrumb(
   const rootTocEntries = computed<TocEntry[]>(() => {
     const route = activeTabRoute()
     if (route !== '/book-view') return []
-    const bridge = getTocBridge(activeTabId())
-    if (!bridge || !bridge.tocEntries.length) return []
-    return bridge.tocEntries.filter((entry) => entry.parentId == null)
+    if (!getTocBridge(activeTabId())) return []
+    return bookCrumbForTab()?.roots ?? []
   })
 
   /**

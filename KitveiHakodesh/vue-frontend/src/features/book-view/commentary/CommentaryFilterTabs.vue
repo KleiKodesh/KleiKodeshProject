@@ -5,16 +5,19 @@
  * commentary in this panel only (the book does not move). The dropdown's place and
  * frame belong to whoever renders it (CommentaryPanelHost, BookViewPage for 'bottom').
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { IconFilter16Regular, IconTextBulletListTree16Regular } from '@iconify-prerendered/vue-fluent'
 import ReaderSideModes from '@/components/sideBar/ReaderSideModes.vue'
 import type { ReaderSideMode } from '@/components/sideBar/readerSideBarTypes'
 import TocTreeLayout from '@/components/TocTreeLayout.vue'
 import TocTreeSection from '@/components/TocTreeSection.vue'
+import BookTocLazyTree from '../toc/BookTocLazyTree.vue'
 import CommentaryTreePanel from './CommentaryTreePanel.vue'
 import type { CommentaryPanel, CommentaryFilterTab } from './useCommentaryPanelSlot'
 import type { CommentaryGroup } from './useCommentary'
 import type { TocEntry } from '@/webview-host/queries.types'
+import type { TreeSearcher } from '@/utils/segmentSearchTree'
+import { searchBookToc, type BookTocSearchHit } from '@/webview-host/seforimApi'
 
 const props = defineProps<{
   panel: CommentaryPanel
@@ -22,23 +25,53 @@ const props = defineProps<{
   scrollToBook: (bookId: number) => void
 }>()
 
-const tocEntries = computed(() => props.panel.source.tocEntries())
+const source = computed(() => props.panel.source)
+const hasToc = computed(() => source.value.bookId != null && source.value.toc.hasToc())
 const modes = computed<ReaderSideMode<CommentaryFilterTab>[]>(() => [
   { id: 'tree', icon: IconFilter16Regular, label: 'bookView.commentary.tree' },
-  ...(tocEntries.value.length
+  ...(hasToc.value
     ? [{ id: 'toc' as const, icon: IconTextBulletListTree16Regular, label: 'bookView.commentary.toc', iconClass: 'dir-icon-ltr' }]
     : []),
 ])
 const tab = computed<CommentaryFilterTab>({
-  get: () => (props.panel.filterTab.value === 'toc' && tocEntries.value.length ? 'toc' : 'tree'),
+  get: () => (props.panel.filterTab.value === 'toc' && hasToc.value ? 'toc' : 'tree'),
   set: (value) => { props.panel.filterTab.value = value },
 })
 
+/** The entry of the heading line picked in this panel (asked of the service). */
+const activeTocEntryId = ref<number | undefined>(undefined)
+watch(
+  () => source.value.tocPickLineId.value,
+  async (lineId) => {
+    const entry = lineId == null ? null : await source.value.toc.entryByLineId(lineId).catch(() => null)
+    if (lineId === source.value.tocPickLineId.value) activeTocEntryId.value = entry?.id
+  },
+  { immediate: true },
+)
+
+// ── Search: the service's TOC search, the main TOC's rows only ──
 const tocQuery = ref('')
-const activeTocEntryId = computed(() => {
-  const lineId = props.panel.source.tocPickLineId.value
-  return lineId == null ? undefined : tocEntries.value.find((e) => e.lineId === lineId)?.id
+const results = ref<{ query: string; entries: TocEntry[]; paths: Map<number, string> } | null>(null)
+let searchAsk = 0
+watch(tocQuery, async (query) => {
+  const asked = ++searchAsk
+  const bookId = source.value.bookId
+  if (!query.trim() || bookId == null) { results.value = null; return }
+  const hits = await searchBookToc(bookId, query, 100, source.value.toc.titles()).catch(() => [] as BookTocSearchHit[])
+  if (asked !== searchAsk) return
+  const main = hits.filter((h) => h.pane === 0)
+  results.value = {
+    query,
+    entries: main.map((h) => ({ ...h.entry, parentId: null })),
+    paths: new Map(main.map((h) => [h.entry.id, h.path])),
+  }
 })
+/** The service already ranked the rows; the tree shows them as they are, with their paths. */
+const resultsSearcher = computed<TreeSearcher>(() => ({
+  search: (nodes) => nodes,
+  displayPaths: { get: (id) => results.value?.paths.get(id) },
+}))
+
 function onTocSelect(entry: TocEntry) {
   if (entry.lineId == null) return
   props.panel.source.loadTocEntry(entry)
@@ -60,13 +93,22 @@ function onTocSelect(entry: TocEntry) {
     />
     <TocTreeLayout v-else v-model:query="tocQuery" class="tab-body toc-tab">
       <TocTreeSection
+        v-if="tocQuery && results"
         class="toc-body"
         :title="null"
-        :entries="tocEntries"
-        :filter="tocQuery"
-        :active-entry-id="activeTocEntryId"
-        :search-tree="panel.source.tocSearchTree()"
+        :entries="results.entries"
+        :filter="results.query"
+        :search-tree="resultsSearcher"
         @select="onTocSelect($event as TocEntry)"
+      />
+      <BookTocLazyTree
+        v-else-if="source.bookId != null"
+        class="toc-body"
+        :book-id="source.bookId"
+        :pane="0"
+        :titles="source.toc.titles()"
+        :active-node-id="activeTocEntryId"
+        @select="onTocSelect($event)"
       />
     </TocTreeLayout>
   </div>
