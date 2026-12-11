@@ -103,7 +103,10 @@ namespace DocDesignTaskPane.Columns
             Page page = pane.Pages[pageNumber];
             var cols = new List<Column>();
             var lowerTops = new List<(float left, float right, float top)>();
+            // A page can hold the end of one section and the start of the next (continuous break, e.g. a one-column
+            // heading above two-column text). Only the page's last section is snapped: its columns reach the bottom.
             Section section = null;
+            var mains = new List<(Rectangle r, int sec)>();
             foreach (Rectangle r in page.Rectangles)
             {
                 WdStoryType story;
@@ -115,7 +118,14 @@ namespace DocDesignTaskPane.Columns
                         lowerTops.Add((r.Left, r.Left + r.Width, r.Top));
                     continue;
                 }
-                if (section == null) section = r.Range.Sections[1];
+                Sections ss = r.Range.Sections;
+                Section s = ss[ss.Count];
+                if (section == null || s.Index > section.Index) section = s;
+                mains.Add((r, s.Index));
+            }
+            foreach (var (r, sec) in mains)
+            {
+                if (sec != section.Index) continue;
                 Column col = cols.FirstOrDefault(c => Math.Abs(c.Left - r.Left) < 2);
                 if (col == null) { col = new Column { Left = r.Left, Right = r.Left + r.Width }; cols.Add(col); }
                 foreach (Line l in r.Lines)
@@ -188,10 +198,14 @@ namespace DocDesignTaskPane.Columns
                 var whole = new HashSet<int>();
                 foreach (var g in c.Lines.GroupBy(l => l.ParaStart))
                     if (g.Any(l => l.Start <= l.ParaStart) && g.Any(l => l.End >= l.ParaEnd)) whole.Add(g.Key);
+                // Stretched line spacing makes every line of the paragraph taller, its first and last too, so each such
+                // line takes one unit; each gap between paragraphs takes two.
                 int lineGaps = 0, paraGaps = 0;
-                for (int i = 1; i < c.Lines.Count; i++)
-                    if (c.Lines[i].ParaStart != c.Lines[i - 1].ParaStart) paraGaps++;
-                    else if (lines && whole.Contains(c.Lines[i].ParaStart)) lineGaps++;
+                for (int i = 0; i < c.Lines.Count; i++)
+                {
+                    if (i > 0 && c.Lines[i].ParaStart != c.Lines[i - 1].ParaStart) paraGaps++;
+                    if (lines && whole.Contains(c.Lines[i].ParaStart) && c.Lines.Count(l => l.ParaStart == c.Lines[i].ParaStart) > 1) lineGaps++;
+                }
                 if (lineGaps + paraGaps == 0) continue;
                 float unit = gap / (lineGaps + 2f * paraGaps);
 
@@ -200,7 +214,9 @@ namespace DocDesignTaskPane.Columns
                     LineInfo cur = c.Lines[i], prev = c.Lines[i - 1];
                     if (cur.ParaStart != prev.ParaStart)
                     {
-                        cur.Para.SpaceBefore = cur.Para.SpaceBefore + 2f * unit;
+                        // Word uses the larger of the space after above and the space before below (they do not add:
+                        // VERIFIED on bug.docx, 2026-12-11), so the addition goes on top of the larger one.
+                        cur.Para.SpaceBefore = Math.Max(prev.Para.SpaceAfter, cur.Para.SpaceBefore) + 2f * unit;
                     }
                     else if (lines && whole.Contains(cur.ParaStart) && !done.Contains(cur.ParaStart))
                     {
