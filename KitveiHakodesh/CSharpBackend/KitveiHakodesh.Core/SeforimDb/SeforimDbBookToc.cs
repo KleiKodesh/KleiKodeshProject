@@ -99,11 +99,17 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>The inline alt-TOC labels of the lines in [fromLine, toLine] (BookTocLookups.Labels),
         /// the printed-numbering check reading its sampled lines through GetLineContentsAcrossLibraries.</summary>
         public List<BookTocLineLabels> GetBookTocLabels(BookTocView view, int fromLine, int toLine) =>
-            BookTocLookups.Labels(view, fromLine, toLine, ids =>
-            {
-                var map = new Dictionary<long, string>();
-                foreach (var row in GetLineContentsAcrossLibraries(ids)) map[row.Id] = row.Content;
-                return map;
-            });
+            BookTocLookups.Labels(view, fromLine, toLine, LineContentsById);
+
+        /// <summary>GetBookTocLabels over the by-index view (no main TOC read).</summary>
+        public List<BookTocLineLabels> GetBookTocLabels(BookTocLazyView view, int fromLine, int toLine) =>
+            view.Labels(fromLine, toLine, LineContentsById);
+
+        private IReadOnlyDictionary<long, string> LineContentsById(List<long> ids)
+        {
+            var map = new Dictionary<long, string>();
+            foreach (var row in GetLineContentsAcrossLibraries(ids)) map[row.Id] = row.Content;
+            return map;
+        }
     }
 }

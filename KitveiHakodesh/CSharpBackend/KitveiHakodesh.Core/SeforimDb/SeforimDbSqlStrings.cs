@@ -1710,21 +1710,23 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         internal const string BookTocMainChildIndex = "SELECT COUNT(*) FROM tocEntry WHERE parentId = @p AND id < @id";
 
-        internal const string BookTocMainById = BookTocMainSelect + " WHERE te.id = @id AND te.bookId = @b";
+        internal const string BookTocMainById = BookTocMainSelect + " WHERE te.id = @id AND +te.bookId = @b";
 
         internal const string BookTocMainCount = "SELECT COUNT(*) FROM tocEntry WHERE bookId = @b";
 
-        internal const string BookTocMainOnLine = BookTocMainSelect + " WHERE te.lineId = @l AND te.bookId = @b ORDER BY te.id";
+        internal const string BookTocMainOnLine = BookTocMainSelect + " WHERE te.lineId = @l AND +te.bookId = @b ORDER BY te.id";
 
-        /// <summary>The main entry on the last line at or before @L (one main entry per line), @skip left out.</summary>
+        /// <summary>The main entry on the last line at or before @L (one main entry per line), @skip left out.
+        /// Walks idx_line_book_index back from @L into idx_toc_line; "+te.bookId" keeps SQLite off
+        /// idx_toc_book (a scan of the whole TOC) - a book's lines only head its own entries.</summary>
         internal const string BookTocMainAtLine = @"
             SELECT te.id FROM line l JOIN tocEntry te ON te.lineId = l.id
-            WHERE l.bookId = @b AND te.bookId = @b AND l.lineIndex <= @L AND te.id != @skip
+            WHERE l.bookId = @b AND +te.bookId = @b AND l.lineIndex <= @L AND te.id != @skip
             ORDER BY l.lineIndex DESC, te.id DESC LIMIT 1";
 
         internal const string BookTocMainInLineRange = BookTocMainSelect + @"
             WHERE te.id IN (SELECT te2.id FROM line l2 JOIN tocEntry te2 ON te2.lineId = l2.id
-                            WHERE l2.bookId = @b AND te2.bookId = @b AND l2.lineIndex BETWEEN @f AND @t)
+                            WHERE l2.bookId = @b AND +te2.bookId = @b AND l2.lineIndex BETWEEN @f AND @t)
             ORDER BY te.id";
 
         /// <summary>The scrollbar's landmarks: (level, lineIndex, id) of every main entry with a line - ints only.</summary>
@@ -1737,7 +1739,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             SELECT a.id, e.id, CASE WHEN et.text = at.text THEN 1 ELSE 0 END
             FROM alt_toc_entry a JOIN tocText at ON at.id = a.textId
             LEFT JOIN tocEntry e ON e.id = (SELECT e2.id FROM tocEntry e2
-                WHERE e2.lineId = a.lineId AND e2.bookId = @b AND e2.hasChildren = 0 ORDER BY e2.id DESC LIMIT 1)
+                WHERE e2.lineId = a.lineId AND +e2.bookId = @b AND e2.hasChildren = 0 ORDER BY e2.id DESC LIMIT 1)
             LEFT JOIN tocText et ON et.id = e.textId
             WHERE a.structureId = @s AND a.hasChildren = 1 ORDER BY a.id";
 

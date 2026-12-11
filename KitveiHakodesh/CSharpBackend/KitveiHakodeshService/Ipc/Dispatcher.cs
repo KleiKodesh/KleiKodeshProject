@@ -1415,7 +1415,7 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<BookTocLookupArgs>(req.Args);
                     // Read by index: what the view asks on open and while reading.
-                    if (req.Op is "tocEntryById" or "tocEntryByLineId" or "tocLandmarks" or "tocBreadcrumb" or "tocPath")
+                    if (req.Op is "tocEntryById" or "tocEntryByLineId" or "tocLandmarks" or "tocBreadcrumb" or "tocPath" or "tocLabels")
                     {
                         var byIndex = seforim.Queries.GetBookTocLazyView(a.BookId, a.TitleMap());
                         switch (req.Op)
@@ -1427,6 +1427,8 @@ public sealed class Dispatcher(
                             }
                             case "tocEntryByLineId":
                                 return RpcResponse.Ok(MsgPack.Ser(new BookTocEntryResult { Entry = a.LineId is long entryLineId ? byIndex.MainOnLine(entryLineId) : null }));
+                            case "tocLabels":
+                                return RpcResponse.Ok(MsgPack.Ser(new BookTocLabelsResult { Lines = seforim.Queries.GetBookTocLabels(byIndex, a.FromLine, a.ToLine) }));
                             case "tocLandmarks":
                             {
                                 var result = new BookTocLandmarksResult();
@@ -1453,7 +1455,7 @@ public sealed class Dispatcher(
                             }
                         }
                     }
-                    // The whole TOC (BookTocView): the section steps, labels and the scanned-PDF match.
+                    // The whole TOC (BookTocView): the section steps and the scanned-PDF match.
                     var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
                     switch (req.Op)
                     {
@@ -1482,8 +1484,6 @@ public sealed class Dispatcher(
                             }
                             return RpcResponse.Ok(MsgPack.Ser(result));
                         }
-                        case "tocLabels":
-                            return RpcResponse.Ok(MsgPack.Ser(new BookTocLabelsResult { Lines = seforim.Queries.GetBookTocLabels(view, a.FromLine, a.ToLine) }));
                         default: // tocScannedMatch
                         {
                             var matched = BookTocLookups.ScannedMatch(view, a.OutlineTexts ?? []);

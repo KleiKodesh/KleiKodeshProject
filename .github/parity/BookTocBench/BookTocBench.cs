@@ -70,8 +70,9 @@ foreach (var id in biggest.Take(1).Concat(biggest))
     });
     var landmarks = Time("landmarks (ints)", () => view.Landmarks());
     var crumb = Time("breadcrumb", () => view.Breadcrumb(at == null ? new List<string>() : view.Main.Chain(at.Id).ConvertAll(n => n.Text)));
+    var labels = Time("labels (alt structures read whole)", () => db.GetBookTocLabels(view, 0, int.MaxValue));
     if (warm) { warm = false; worst.Clear(); continue; }
-    Console.WriteLine($"BOOK {id} rows={view.MainCount} open={open:F1}ms window={window:F2}ms atLine={atLine:F2}ms reveal={reveal:F2}ms header={header:F2}ms expand={expand:F2}ms landmarks={landmarks:F1}ms breadcrumb={crumb:F2}ms");
+    Console.WriteLine($"BOOK {id} rows={view.MainCount} open={open:F1}ms window={window:F2}ms atLine={atLine:F2}ms reveal={reveal:F2}ms header={header:F2}ms expand={expand:F2}ms landmarks={landmarks:F1}ms breadcrumb={crumb:F2}ms labels={labels:F1}ms");
 }
 Console.WriteLine();
 foreach (var kv in worst) Console.WriteLine($"WORST {kv.Key}: {kv.Value:F2} ms");
@@ -193,6 +194,8 @@ foreach (var id in checkedBooks)
             string.Join("|", lazy.Breadcrumb(labels).Select(x => $"{x.Label}/{x.Entry?.Id}/{string.Join(",", x.Siblings.Select(y => y.Id))}/{string.Join(",", x.Children.Select(y => y.Id))}/{x.IsActive}")));
     }
     Check(id, "roots", Nodes(BookTocLookups.Roots(whole)), Nodes(lazy.Roots()));
+    string Labels(List<BookTocLineLabels> ls) => string.Join("|", ls.Select(l => $"{l.LineIndex}:{string.Join(",", l.Breaks)}/{string.Join(",", l.Inlines)}"));
+    Check(id, "labels", Labels(shared.GetBookTocLabels(whole, int.MinValue, int.MaxValue)), Labels(shared.GetBookTocLabels(lazy, int.MinValue, int.MaxValue)));
 }
 Console.WriteLine($"PARITY {ok} identical, {bad} different, {books} books ({notTreeOrder} panes not in tree order, skipped); books with a difference: {string.Join(",", badBooks)}");
 return bad == 0 ? 0 : 1;

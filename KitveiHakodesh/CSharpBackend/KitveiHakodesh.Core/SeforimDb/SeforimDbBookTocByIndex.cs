@@ -259,6 +259,25 @@ namespace KitveiHakodesh.Core.SeforimDb
             return levels.ConvertAll(l => { var t = byLevel[l]; t.Sort(); return (l, t); });
         }
 
+        /// <summary>mergedAltTocSections' rows of the merged Seifim structure: the simanim's twins (row
+        /// order), then the seifim (row order) - the whole structure is read (the inline labels'
+        /// statistics need every row). Null when nothing is merged.</summary>
+        public (int StructureId, List<BookTocNode> Rows)? MergedSection()
+        {
+            if (_seifimId is not int sid || _simanOfTwin.Count == 0) return null;
+            var seifs = new List<(long Twin, long Id, BookTocNode Node)>();
+            foreach (var r in _db.GetAllAltTocEntries(sid))
+                if (SeifNode(r) is { } n) seifs.Add((n.ParentId!.Value, r.Id, n));
+            if (seifs.Count == 0) return null;
+            seifs.Sort((a, b) => a.Twin != b.Twin ? a.Twin.CompareTo(b.Twin) : a.Id.CompareTo(b.Id));
+            var twins = new SortedSet<long>();
+            foreach (var s in seifs) twins.Add(s.Twin);
+            var rows = new List<BookTocNode>();
+            foreach (var twin in twins) if (Node(twin) is { } t) rows.Add(t);
+            foreach (var s in seifs) rows.Add(s.Node);
+            return (sid, rows);
+        }
+
         /// <summary>The pane's row count (BookTocView's Main.Count).</summary>
         public int Count()
         {
@@ -433,6 +452,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             return chain;
         }
 
+        /// <summary>Every row of one structure, in id order - read whole (the inline labels' statistics).</summary>
+        public List<BookTocNode> SectionAll(int section)
+        {
+            int sid = _structures[section].Id;
+            return _db.GetAllAltTocEntries(sid).ConvertAll(r => ToNode(r, sid));
+        }
+
         public List<BookTocNode> SectionInLineRange(int section, int fromLine, int toLine)
         {
             var list = _db.ReadBookTocAltInLineRange(_bookId, _structures[section].Id, fromLine, toLine).ConvertAll(x => ToNode(x.Row, x.StructureId));
@@ -537,6 +563,29 @@ namespace KitveiHakodesh.Core.SeforimDb
         public List<(int Level, List<int> LineIndexes)> Landmarks()
         {
             lock (Sync) return _whole != null ? BookTocLookups.Landmarks(_whole) : _mainRows!.Landmarks();
+        }
+
+        private Dictionary<int, BookTocLineLabels>? _labels;
+
+        /// <summary>
+        /// BookTocLookups.Labels: the inline alt-TOC labels of lines [fromLine, toLine]. Built once per
+        /// view from every alt structure and the merged seifim, read whole (a label's kind comes from
+        /// its whole structure's statistics) - the main TOC is not read.
+        /// </summary>
+        public List<BookTocLineLabels> Labels(int fromLine, int toLine, Func<List<long>, IReadOnlyDictionary<long, string>> contents)
+        {
+            if (_whole != null) return BookTocLookups.Labels(_whole, fromLine, toLine, contents);
+            lock (Sync)
+            {
+                if (_labels == null)
+                {
+                    var sections = new List<(int, IReadOnlyList<BookTocNode>)>();
+                    for (int i = 0; i < (_altRows?.SectionCount ?? 0); i++) sections.Add((AltStructures[i].Id, _altRows!.SectionAll(i)));
+                    if (_mainRows!.MergedSection() is { } merged) sections.Add((merged.StructureId, merged.Rows));
+                    _labels = BookTocLookups.BuildLabels(sections, BookTocLookups.PrintingSections(sections, contents));
+                }
+                return BookTocLookups.LabelsInRange(_labels, fromLine, toLine);
+            }
         }
 
         /// <summary>The main TOC's roots (the book-title dropdown).</summary>
