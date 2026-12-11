@@ -43,7 +43,6 @@ import type { WindowedScrollerApi, WindowedScrollerMoveSource } from 'vue-window
 import { slotForSearchMode, type CommentarySlot, type SearchMode } from '@/components/readingSearchModes'
 import { useFastDocViewSearch } from './useFastDocViewSearch'
 import { useFastDocViewSearchResults } from './useFastDocViewSearchResults'
-import { highlightFastDocViewSearchMatches } from './fastDocViewSearchHighlight'
 import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
 import { useFastDocViewCopy } from './useFastDocViewCopy'
 import ContextMenu from '@/components/ContextMenu.vue'
@@ -54,21 +53,18 @@ import WordLinkTooltip from '@/features/book-view/lines/WordLinkTooltip.vue'
 import { useLinkPreviewTooltip } from '@/features/book-view/lines/useWordLinkTooltip'
 import FastDocViewNotesPane, { fastDocViewNoteKey } from './FastDocViewNotesPane.vue'
 import FastDocViewPagedView from './FastDocViewPagedView.vue'
+import FastDocViewBlock from './FastDocViewBlock.vue'
+import { useFastDocViewBlockHtml } from './useFastDocViewBlockHtml'
 import PagedThumbnails from '@/components/pagedView/PagedThumbnails.vue'
 import IconPdfThumbnails from '@/features/pdf-reader/icons/IconPdfThumbnails.vue'
 import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import { useFastDocViewPictures } from './useFastDocViewPictures'
-import { vFastDocViewFontwork } from './fastDocViewFontwork'
-import { vFastDocViewShapeText } from './fastDocViewShapeText'
-import { vFastDocViewMath } from './fastDocViewMath'
-import { vFastDocViewTabs } from './fastDocViewTabs'
 import { isSavedForFile } from './fastDocViewFileKey'
 import { useFastDocViewNotes, type FastDocViewIndexedNote } from './useFastDocViewNotes'
 import { logged } from '@/utils/errorLog'
 import ReadAloudPanel from '@/components/readAloud/ReadAloudPanel.vue'
 import { useReadAloud } from '@/composables/readAloud/useReadAloud'
 import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighlight'
-import { markReadAloudWord } from '@/composables/readAloud/readAloudWordMark'
 // The window this is drawn in (an extra app window draws its own, hostWindow.ts).
 const hostWindow = useHostWindow()
 
@@ -488,40 +484,22 @@ async function onSearchStep(direction: 'forward' | 'backward') {
 const pictures = useFastDocViewPictures(fastDocViewApi, () => fastDocument.summary.value?.documentId, (documentId) => {
   void fastDocViewApi.sections(documentId).catch((caught: unknown) => fastDocument.reopenIfSourceChanged(caught, documentId))
 }, () => /toratemet/i.test(filePath ?? ''))   // a Torat Emet book's own pictures (relative to its install's Pics folder)
-/** What a block's shown HTML was made from, and the HTML: rebuilt only when one of them changed (blockHtml). */
-type ShownBlockHtml = {
-  cleanTextFlags: unknown; censorKey: unknown; query: string; words: readonly string[] | null
-  word: unknown; pictureSources: unknown; html: string
-}
-// Keyed by the block object itself: a new copy of the block (a fetch) makes its entry go with the old one.
-const shownBlockHtml = new WeakMap<object, ShownBlockHtml>()
-function blockHtml(index: number): string {
-  const block = fastDocument.blockAt(index)
-  if (!block) return ''
-  // Every reactive input is read on each call (so the row still follows them); the work runs only when one changed -
-  // the row's v-html and its directives then see the very same HTML.
-  const cleanTextFlags = settingsStore.cleanTextFlags
-  const censorKey = settingsStore.censorCacheKey
-  // The query the shown results belong to (never the text still being typed), and only on a block that has matches.
-  const resultsQuery = search.resultsQuery.value
-  const query = resultsQuery.trim() && contentSearchShown.value && search.matches.value.has(index) ? resultsQuery : ''
-  const words = query && search.isLanguageSearch.value ? search.markWords.value : null
-  const spokenWord = readAloudWord.value
-  const word = spokenWord && spokenWord.lineIndex === index ? spokenWord : null
-  const pictureSources = pictures.sourcesFor(block.html)
-  const shown = shownBlockHtml.get(block)
-  if (shown && shown.cleanTextFlags === cleanTextFlags && shown.censorKey === censorKey && shown.query === query && shown.words === words &&
-      shown.word === word && shown.pictureSources === pictureSources) return shown.html
-  // The book view's clean-text (Ctrl+D, global setting) first, then the search marks, as its line renderer;
-  // the picture sources last (never searched or cleaned).
-  const html = fastDocViewDisplayHtml(block.html ?? '')
-  const marked = query ? highlightFastDocViewSearchMatches(html, query, words) : html
-  // The word being read aloud, as the book view marks it in its line.
-  const spoken = word ? markReadAloudWord(marked, word) : marked
-  const result = pictures.withPictureSources(spoken)
-  shownBlockHtml.set(block, { cleanTextFlags, censorKey, query, words, word, pictureSources, html: result })
-  return result
-}
+// A block's HTML as drawn (FastDocViewBlock): clean text, search marks (only while searching, only on blocks with
+// matches), the word read aloud and picture sources; rebuilt only when one of them changed.
+const { blockHtml } = useFastDocViewBlockHtml({
+  blockAt: fastDocument.blockAt,
+  pictures,
+  searchMarksFor(index) {
+    // The query the shown results belong to (never the text still being typed), and only on a block that has matches.
+    const resultsQuery = search.resultsQuery.value
+    const query = resultsQuery.trim() && contentSearchShown.value && search.matches.value.has(index) ? resultsQuery : ''
+    return { query, words: query && search.isLanguageSearch.value ? search.markWords.value : null }
+  },
+  readAloudWordFor(index) {
+    const spokenWord = readAloudWord.value
+    return spokenWord && spokenWord.lineIndex === index ? spokenWord : null
+  },
+})
 
 onMounted(async () => {
   scrollerElement.value = windowedScroller.value?.scrollerElement ?? null
@@ -1532,13 +1510,12 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
                 @contextmenu="contextMenuRef?.show($event)"
               >
                 <template #row="{ index }">
-                  <div
+                  <FastDocViewBlock
                     v-if="fastDocument.blockAt(index)"
-                    class="reading-column-line fast-doc-view-block"
-                    :style="blockColumnStyle(index)"
-                  >
-                    <div v-fast-doc-view-tabs v-fast-doc-view-fontwork v-fast-doc-view-shape-text v-fast-doc-view-math class="fast-doc-view-block-text word-document" :style="blockTextStyle" v-html="blockHtml(index)" />
-                  </div>
+                    :column-style="blockColumnStyle(index)"
+                    :text-style="blockTextStyle"
+                    :html="blockHtml(index)"
+                  />
                 </template>
               </WindowedScroller>
             </div>
@@ -1629,61 +1606,15 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
   --fdv-table-border: color-mix(in srgb, var(--text-primary) 45%, var(--bg-primary));
   --fdv-frame-border: var(--border-color);
 }
-.fast-doc-view-block {
-  padding-inline: var(--fast-doc-view-column-padding);
-  max-width: var(--fast-doc-view-column-max-width, none);
-}
-/* The library's stylesheet (scoped above) styles everything inside `.word-document`: list labels as
-   inline-blocks reaching their tab stop, paragraph margins, tables, pictures. Its text colour, family
-   and base leading are the page's (theme, reading font, line height setting). */
-.fast-doc-view-block-text.word-document {
-  /* a floating picture stays inside its own block (rows are laid out one by one, windowed) */
-  display: flow-root;
-  color: inherit;
-  font-family: inherit;
-  line-height: inherit;
-}
 /* The scroller's class lands on its inner viewport (not the component root), which carries no scope
    attribute: anchor on this page's own element instead. */
 .fast-doc-view-content :deep(.fast-doc-view-scroller > .windowed-scroller-content) {
   padding-block-start: var(--fast-doc-view-scroller-start-padding, 24px);
   padding-block-end: var(--fast-doc-view-scroller-end-padding, 24px);
 }
-/* An empty paragraph keeps one line, as in Word (and an empty block is one line too): a
-   zero-height row could never be scrolled into view, so the document's last rows - often
-   empty - looked cut off at the end. */
-/* note references in the text: clickable (they open their note in the notes pane) */
-.fast-doc-view-block :deep(.note-reference) {
-  cursor: pointer;
-  color: var(--accent-color);
-}
 .fast-doc-view-content :deep(.note-reference--current) {
   background: color-mix(in srgb, var(--accent-color) 25%, transparent);
   border-radius: 2px;
-}
-.fast-doc-view-block-text:empty::before,
-.fast-doc-view-block :deep(:is(p, h1, h2, h3, h4, h5, h6):empty::before) {
-  content: '\200b';
-}
-/* A text file's line can be an empty run (<div class="text-line"><b></b></div>), which
-   :empty does not catch: a zero-width space at its end gives it a line's height and adds
-   nothing to a line that has text. */
-/* A line whose whole text sits inside <small> (a Torat Emet note line, nested down to 5 px): the glyphs shrink but the
-   line's own strut keeps the full size, so a one-line row stood 40 px tall around 5 px text (big gaps). The strut is
-   dropped (line-height 0 on the line) and the <small> sets its own leading, so the line follows its text. */
-.fast-doc-view-block :deep(.text-line:has(> small:only-child):has([data-te-block])) {
-  line-height: 0;
-}
-.fast-doc-view-block :deep(.text-line:has(> small:only-child):has([data-te-block]) small) {
-  line-height: var(--line-height, 1.6);
-}
-/* only the <small> that carries the text (data-te-block) keeps leading: the wrappers around it stay open around the line's end, and each with its own leading
-   made a phantom empty line under the text */
-.fast-doc-view-block :deep(.text-line:has(> small:only-child):has([data-te-block]) small:has(> small:only-child):not([data-te-block])) {
-  line-height: 0;
-}
-.fast-doc-view-block :deep(.text-line::after) {
-  content: '\200b';
 }
 /* The separator between the text and its notes: hairline + soft shadow cast onto the text
    (user-approved). The notes start 6px under it. The app sash's 8px grab band, hover / drag

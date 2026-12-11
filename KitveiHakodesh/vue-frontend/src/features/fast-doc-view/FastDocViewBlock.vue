@@ -1,0 +1,74 @@
+<script setup lang="ts">
+import type { StyleValue } from 'vue'
+import { vFastDocViewFontwork } from './fastDocViewFontwork'
+import { vFastDocViewShapeText } from './fastDocViewShapeText'
+import { vFastDocViewMath } from './fastDocViewMath'
+import { vFastDocViewTabs } from './fastDocViewTabs'
+
+/**
+ * One FastDocView block as the reader draws it: its column (the section's text width) and its text
+ * (useFastDocViewBlockHtml's HTML, laid out at the document's sizes and zoomed). `editable` makes the
+ * text contenteditable; the HTML then comes with its drawn-only parts locked (useFastDocViewBlockHtml).
+ */
+defineProps<{
+  html: string
+  columnStyle?: StyleValue
+  textStyle?: StyleValue
+  editable?: boolean
+}>()
+</script>
+
+<template>
+  <div class="reading-column-line fast-doc-view-block" :style="columnStyle">
+    <div v-fast-doc-view-tabs v-fast-doc-view-fontwork v-fast-doc-view-shape-text v-fast-doc-view-math class="fast-doc-view-block-text word-document" :style="textStyle" :contenteditable="editable ? 'true' : undefined" v-html="html" />
+  </div>
+</template>
+
+<style scoped>
+.fast-doc-view-block {
+  padding-inline: var(--fast-doc-view-column-padding);
+  max-width: var(--fast-doc-view-column-max-width, none);
+}
+/* The library's stylesheet (scoped by the page) styles everything inside `.word-document`: list labels as
+   inline-blocks reaching their tab stop, paragraph margins, tables, pictures. Its text colour, family
+   and base leading are the page's (theme, reading font, line height setting). */
+.fast-doc-view-block-text.word-document {
+  /* a floating picture stays inside its own block (rows are laid out one by one, windowed) */
+  display: flow-root;
+  color: inherit;
+  font-family: inherit;
+  line-height: inherit;
+}
+/* note references in the text: clickable (they open their note in the notes pane) */
+.fast-doc-view-block :deep(.note-reference) {
+  cursor: pointer;
+  color: var(--accent-color);
+}
+/* An empty paragraph keeps one line, as in Word (and an empty block is one line too): a
+   zero-height row could never be scrolled into view, so the document's last rows - often
+   empty - looked cut off at the end. */
+.fast-doc-view-block-text:empty::before,
+.fast-doc-view-block :deep(:is(p, h1, h2, h3, h4, h5, h6):empty::before) {
+  content: '\200b';
+}
+/* A line whose whole text sits inside <small> (a Torat Emet note line, nested down to 5 px): the glyphs shrink but the
+   line's own strut keeps the full size, so a one-line row stood 40 px tall around 5 px text (big gaps). The strut is
+   dropped (line-height 0 on the line) and the <small> sets its own leading, so the line follows its text. */
+.fast-doc-view-block :deep(.text-line:has(> small:only-child):has([data-te-block])) {
+  line-height: 0;
+}
+.fast-doc-view-block :deep(.text-line:has(> small:only-child):has([data-te-block]) small) {
+  line-height: var(--line-height, 1.6);
+}
+/* only the <small> that carries the text (data-te-block) keeps leading: the wrappers around it stay open around the line's end, and each with its own leading
+   made a phantom empty line under the text */
+.fast-doc-view-block :deep(.text-line:has(> small:only-child):has([data-te-block]) small:has(> small:only-child):not([data-te-block])) {
+  line-height: 0;
+}
+/* A text file's line can be an empty run (<div class="text-line"><b></b></div>), which
+   :empty does not catch: a zero-width space at its end gives it a line's height and adds
+   nothing to a line that has text. */
+.fast-doc-view-block :deep(.text-line::after) {
+  content: '\200b';
+}
+</style>
