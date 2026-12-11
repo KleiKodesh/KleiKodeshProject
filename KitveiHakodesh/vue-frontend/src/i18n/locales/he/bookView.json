@@ -168,7 +168,8 @@
     "suggestedFix": "הצעת נוסח מתוקן",
     "title": "דיווח על טעות בספר",
     "unverified": "לא ניתן לאמת את השורה מול הספריה, ולכן ההצעה תישלח כתיאור בלבד ולא כתיקון שניתן להחיל אוטומטית.",
-    "whatIsWrong": "מה הטעות?"
+    "whatIsWrong": "מה הטעות?",
+    "thanks": "כל הכבוד! הדיווח נשלח. זה הדיווח ה־{count} שלך — תודה שאתה עוזר לתקן את הספרים!"
   },
   "search": {
     "placeholderCommentary": "חיפוש במפרשים...",
@@ -374,5 +375,23 @@
   "otzariaNotesDiscard": "מחיקה",
   "otzariaNotesDiscardFailed": "מחיקת ההערות הישנות נכשלה",
   "otzariaNotesMoved": "{count} הערות הועברו לאוצריא",
-  "otzariaNotesMoveFailed": "העברת ההערות לאוצריא נכשלה; ההערות נשארו כאן"
+  "otzariaNotesMoveFailed": "העברת ההערות לאוצריא נכשלה; ההערות נשארו כאן",
+  "reports": {
+    "title": "הדיווחים שלך",
+    "total": "סך הכל דיווחים ששלחת: {count}",
+    "pendingTab": "שמורים ({count})",
+    "sentTab": "נשלחו ({count})",
+    "noPending": "אין דיווחים שמורים",
+    "noSent": "עדיין לא נשלחו דיווחים מהמחשב הזה",
+    "edit": "עריכה",
+    "save": "שמור",
+    "cancelReport": "ביטול הדיווח",
+    "refusedOnce": "השרת דחה את הדיווח. ניתן לערוך ולשלוח שוב ידנית.",
+    "clearSent": "ניקוי הרשימה",
+    "status": {
+      "sent": "נשלח",
+      "duplicate": "כבר דווח קודם",
+      "rejected": "נדחה על ידי השרת"
+    }
+  }
 }

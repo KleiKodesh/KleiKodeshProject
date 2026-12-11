@@ -7,7 +7,7 @@
  * saying "this is wrong and will stay wrong" (a 4xx that isn't the id conflict) drops it.
  */
 
-import { ref, computed, watch } from 'vue'
+import { ref, computed, readonly, watch } from 'vue'
 import { useOnline } from '@vueuse/core'
 import { lsGet, lsSet, registerLocalStorageReclaimer } from '@/utils/persistence'
 import {
@@ -46,6 +46,8 @@ export interface ErrorReportResult {
   needsManualResend?: boolean
   /** The server's answer to "can I apply a textCorrection automatically?", when it said. */
   correctionSupported?: boolean
+  /** After a 'sent' or 'duplicate': how many reports this user has sent so far, this one included. */
+  sentTotal?: number
 }
 
 /** The 200 body both apps' collectors answer with. Everything in it is optional. */
@@ -142,6 +144,65 @@ const MAX_FLUSH_PER_RUN = 6
 /** How often a pending queue is retried while the app is running. */
 const FLUSH_INTERVAL_MS = 5 * 60 * 1000
 
+// ── Sent history (this device only) ───────────────────────────────────────────
+
+const SENT_HISTORY_KEY = 'errorReport.sentHistory'
+const SENT_TOTAL_KEY = 'errorReport.sentTotal'
+/** The history list is capped; the total keeps counting past it. */
+const MAX_SENT_HISTORY = 100
+
+/** What the device remembers of a report that went out (or was refused). Never synced. */
+export interface SentErrorReportEntry {
+  report_id: string
+  book_title: string
+  current_ref: string
+  selected_text: string
+  error_details: string
+  proposed_text: string | null
+  /** ISO8601 UTC, when the server answered. */
+  sent_at: string
+  /** 'rejected' = the server refused it; there is no later status from the team. */
+  status: 'sent' | 'duplicate' | 'rejected'
+}
+
+function readSentHistory(): SentErrorReportEntry[] {
+  const stored = lsGet<SentErrorReportEntry[]>(SENT_HISTORY_KEY)
+  return Array.isArray(stored)
+    ? stored.filter((e) => typeof e === 'object' && e !== null && typeof e.report_id === 'string')
+    : []
+}
+
+const sentHistory = ref<SentErrorReportEntry[]>(readSentHistory())
+const sentTotal = ref<number>(Math.max(Number(lsGet<number>(SENT_TOTAL_KEY)) || 0, 0))
+
+registerLocalStorageReclaimer(() => {
+  if (sentHistory.value.length < 2) return
+  sentHistory.value = sentHistory.value.slice(0, Math.floor(sentHistory.value.length / 2))
+  lsSet(SENT_HISTORY_KEY, sentHistory.value)
+})
+
+/** Newest first. Returns the running total after a successful send. */
+function recordSent(payload: ErrorReportPayload, status: SentErrorReportEntry['status']): number {
+  const entry: SentErrorReportEntry = {
+    report_id: payload.report_id,
+    book_title: payload.book_title,
+    current_ref: payload.current_ref,
+    selected_text: payload.selected_text,
+    error_details: payload.error_details,
+    proposed_text: payload.correction?.proposed_text ?? null,
+    sent_at: new Date().toISOString(),
+    status,
+  }
+  sentHistory.value = [entry, ...sentHistory.value.filter((e) => e.report_id !== entry.report_id)]
+    .slice(0, MAX_SENT_HISTORY)
+  lsSet(SENT_HISTORY_KEY, sentHistory.value)
+  if (status !== 'rejected') {
+    sentTotal.value += 1
+    lsSet(SENT_TOTAL_KEY, sentTotal.value)
+  }
+  return sentTotal.value
+}
+
 // ── The POST ──────────────────────────────────────────────────────────────────
 
 /**
@@ -228,6 +289,11 @@ export async function sendErrorReport(payload: ErrorReportPayload): Promise<Erro
   else if (result.needsManualResend) enqueue({ ...sent, manualResendOnly: true })
   else dequeue(sent.report_id)
   if (sent.report_id !== payload.report_id) dequeue(payload.report_id)
+  if (result.outcome === 'sent' || result.outcome === 'duplicate') {
+    result.sentTotal = recordSent(sent, result.outcome)
+  } else if (result.outcome === 'rejected' && !result.needsManualResend) {
+    recordSent(sent, 'rejected')
+  }
   return result
 }
 
@@ -239,7 +305,58 @@ export function queueErrorReport(payload: ErrorReportPayload): void {
 /** How many reports are still waiting. For a UI that wants to say so. */
 export const pendingErrorReportCount = computed(() => pendingReports.value.length)
 
+/** The saved (not yet sent) reports, oldest first. Change them only through the functions below. */
+export const pendingErrorReportList = readonly(pendingReports)
+/** Reports this device sent, newest first (capped at MAX_SENT_HISTORY). */
+export const sentErrorReportList = readonly(sentHistory)
+/** Every report this user ever sent from this device; not reduced by clearing the list. */
+export const sentErrorReportTotal = readonly(sentTotal)
+
+/** Cancel a saved report: it is never sent. */
+export function removePendingErrorReport(reportId: string): void {
+  dequeue(reportId)
+}
+
+/**
+ * Edit a saved report's description, and its proposed fix when it carries one. The
+ * fix stays a string (an edited correction is still a correction), so report_kind holds.
+ */
+export function updatePendingErrorReport(
+  reportId: string,
+  changes: { errorDetails: string; proposedText?: string },
+): void {
+  const report = pendingReports.value.find((p) => p.report_id === reportId)
+  if (!report) return
+  const updated: ErrorReportPayload = { ...report, error_details: changes.errorDetails }
+  if (report.correction && changes.proposedText !== undefined) {
+    updated.correction = { ...report.correction, proposed_text: changes.proposedText }
+  }
+  enqueue(updated)
+}
+
+/** Send one saved report now (also the way to resend one the server refused under its old id). */
+export async function sendPendingErrorReport(reportId: string): Promise<ErrorReportResult | null> {
+  const report = pendingReports.value.find((p) => p.report_id === reportId)
+  if (!report) return null
+  if (inFlight.has(reportId)) return null
+  const { manualResendOnly: _ignored, ...payload } = report
+  inFlight.add(reportId)
+  try {
+    return await sendErrorReport(payload)
+  } finally {
+    inFlight.delete(reportId)
+  }
+}
+
+/** Forget the sent list on this device. The total stays. */
+export function clearSentErrorReportHistory(): void {
+  sentHistory.value = []
+  lsSet(SENT_HISTORY_KEY, sentHistory.value)
+}
+
 let flushing = false
+/** Ids being posted right now (by a flush or by "send now"), so one report never goes out twice. */
+const inFlight = new Set<string>()
 
 /**
  * Try the pending reports, oldest first, up to MAX_FLUSH_PER_RUN.
@@ -258,7 +375,9 @@ export async function flushPendingErrorReports(): Promise<void> {
       .filter((p) => !p.manualResendOnly)
       .slice(0, MAX_FLUSH_PER_RUN)
     for (const payload of sweepable) {
+      if (inFlight.has(payload.report_id)) continue
       let posted: Awaited<ReturnType<typeof postReport>>
+      inFlight.add(payload.report_id)
       try {
         posted = await postReport(payload)
       } catch (err) {
@@ -267,8 +386,22 @@ export async function flushPendingErrorReports(): Promise<void> {
         console.warn('[errorReport] dropping a queued report that cannot be sent:', err)
         dequeue(payload.report_id)
         continue
+      } finally {
+        inFlight.delete(payload.report_id)
       }
       const { sent, outcome, needsManualResend } = posted
+      // Edited while this send was in flight: the old text went out; keep the edit saved.
+      const edited = pendingReports.value.find((p) => p.report_id === payload.report_id) !== payload
+      if (edited && outcome !== 'queued') {
+        if (outcome === 'sent' || outcome === 'duplicate') recordSent(sent, outcome)
+        // The kept edit needs its own id: the server already has this one with the old text.
+        const kept = pendingReports.value.find((p) => p.report_id === payload.report_id)
+        if (kept) {
+          dequeue(payload.report_id)
+          enqueue(reissueReportId(kept))
+        }
+        continue
+      }
       // A reissued id replaces the queued entry rather than joining it, so a report
       // that keeps failing transiently does not accumulate one copy per 409.
       if (needsManualResend) {
@@ -282,6 +415,7 @@ export async function flushPendingErrorReports(): Promise<void> {
       } else {
         dequeue(payload.report_id)
         dequeue(sent.report_id)
+        recordSent(sent, outcome === 'rejected' ? 'rejected' : outcome)
       }
     }
   } finally {

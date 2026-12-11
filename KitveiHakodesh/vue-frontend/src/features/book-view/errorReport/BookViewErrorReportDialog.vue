@@ -11,6 +11,7 @@ import {
   ERROR_REPORT_LIMITS,
 } from './errorReportPayload'
 import { queueErrorReport, sendErrorReport } from './errorReportService'
+import { showErrorReportThanks } from './errorReportThanks'
 import { hasErrorReportEndpoint } from './errorReportEndpoint'
 import { UNKNOWN_LIBRARY_VERSION, type ErrorReportSource } from './errorReportSource'
 import MessageBanner from '@/components/MessageBanner.vue'
@@ -164,7 +165,7 @@ async function onSendNow(): Promise<void> {
     await props.awaitSource()
     const result = await sendErrorReport(buildPayload())
     rememberSenderEmail()
-    if (result.outcome === 'sent') showToast(t('bookView.report.sent'), { variant: 'success' })
+    if (result.outcome === 'sent' && result.sentTotal) showErrorReportThanks(result.sentTotal)
     else if (result.outcome === 'duplicate') showToast(t('bookView.report.duplicate'), { variant: 'success' })
     else if (result.outcome === 'queued') showToast(t('bookView.report.queuedOffline'))
     else showToast(t('bookView.report.rejected'), { variant: 'error' })
