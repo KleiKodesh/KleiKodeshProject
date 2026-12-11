@@ -13,7 +13,6 @@ import {
   IconMoreHorizontal20Regular,
   IconTimeline20Regular,
   IconTimeline20Filled,
-  IconTextBulletListTree20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import type { CommentarySyncMode } from '../useBookViewScrollSync'
 import type { CommentaryGroup } from './useCommentary'
@@ -32,10 +31,6 @@ const props = defineProps<{
   scrollToGroup: (bookId: number, sectionLabel?: string, subSectionLabel?: string, reason?: string) => void
   activePinnedGroup: PinnedCommentaryGroup | null
   filterVisible?: boolean
-  /** The panel's TOC tree is open. */
-  tocVisible?: boolean
-  /** The book has a TOC (the TOC button shows only then). */
-  hasToc?: boolean
   activeTocPath?: string
   /** The panel is shown in its own window. */
   detached?: boolean
@@ -48,7 +43,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   'navigate-section': [direction: 'next' | 'prev', bookId: number]
   'toggle-filter': []
-  'toggle-toc': []
   'toggle-search': []
   'open-book': [bookId: number, lineIndex: number]
   'toggle-detached': []
@@ -57,10 +51,9 @@ const emit = defineEmits<{
 }>()
 
 const filterBtnRef = ref<HTMLElement | null>(null)
-const tocBtnRef = ref<HTMLElement | null>(null)
 const inputRef = ref<HTMLInputElement | null>(null)
 
-defineExpose({ filterBtnRef, tocBtnRef })
+defineExpose({ filterBtnRef })
 
 // ── Overflow ──────────────────────────────────────────────────────────────────
 // A narrow panel cannot hold every button: they collapse into a "more" menu, worst-first, the way the
@@ -78,15 +71,15 @@ const contentWidth = computed(() => {
   const style = hostWindow.getComputedStyle(el)
   return el.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
 })
-type OverflowKey = 'detach' | 'follow' | 'sync' | 'toc' | 'open-book' | 'sections' | 'groups'
-const COLLAPSE_ORDER: OverflowKey[] = ['detach', 'follow', 'sync', 'toc', 'open-book', 'sections', 'groups']
-const ITEM_WIDTH: Record<OverflowKey, number> = { detach: 26, follow: 26, sync: 26, toc: 26, 'open-book': 26, sections: 52 + 20, groups: 52 + 20 }
+type OverflowKey = 'detach' | 'follow' | 'sync' | 'open-book' | 'sections' | 'groups'
+const COLLAPSE_ORDER: OverflowKey[] = ['detach', 'follow', 'sync', 'open-book', 'sections', 'groups']
+const ITEM_WIDTH: Record<OverflowKey, number> = { detach: 26, follow: 26, sync: 26, 'open-book': 26, sections: 52 + 20, groups: 52 + 20 }
 const MIN_SEARCH = 70
 const FIXED_WIDTH = 26 + 20 // the filter button, its separator and gaps
 const MORE_WIDTH = 26 // the more button: only counted once something has to collapse
 const collapsedKeys = computed<Set<OverflowKey>>(() => {
   const collapsed = new Set<OverflowKey>()
-  const present = COLLAPSE_ORDER.filter((key) => (key !== 'follow' || props.detached) && (key !== 'toc' || props.hasToc))
+  const present = COLLAPSE_ORDER.filter((key) => key !== 'follow' || props.detached)
   if (!contentWidth.value) return collapsed
   let used = FIXED_WIDTH + MIN_SEARCH + present.reduce((sum, key) => sum + ITEM_WIDTH[key], 0)
   // Nothing collapses (and no more button shows) until the row really does not fit.
@@ -120,8 +113,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     { icon: IconChevronRight20Regular, label: t('bookView.commentary.prevSection'), disabled: !props.activePinnedGroup, action: () => props.activePinnedGroup && emit('navigate-section', 'prev', props.activePinnedGroup.bookId) },
     { icon: IconChevronLeft20Regular, label: t('bookView.commentary.nextSection'), disabled: !props.activePinnedGroup, action: () => props.activePinnedGroup && emit('navigate-section', 'next', props.activePinnedGroup.bookId) },
   ])
-  if (collapsed.has('toc')) group([{ type: 'checkbox', icon: IconTextBulletListTree20Regular, label: t('bookView.commentary.toc'), checked: !!props.tocVisible, onChange: () => { moreMenu.value?.hide(); emit('toggle-toc') } }])
-  if (collapsed.has('open-book')) group([{ icon: IconBookOpen20Regular, label: openBookTooltip.value, action: openActiveBook }])
+  if (collapsed.has('open-book')) group([{ icon: IconBookOpen20Regular, label: t('bookView.commentary.openInNewTab'), action: openActiveBook }])
   if (collapsed.has('follow')) group([{ icon: props.followsBook ? IconLink20Regular : IconLinkDismiss20Regular, label: props.followsBook ? t('bookView.commentary.followBookStop') : t('bookView.commentary.followBookStart'), action: () => emit('toggle-follows-book') }])
   if (collapsed.has('sync')) group([{ type: 'submenu', icon: syncIcon.value, label: t('bookView.commentary.sync'), items: syncMenuItems.value }])
   if (collapsed.has('detach')) group([{ icon: DetachGlyph, label: props.detached ? t('bookView.commentary.attach') : t('bookView.commentary.detach'), action: () => emit('toggle-detached') }])
@@ -261,7 +253,7 @@ function handleKeydown(e: KeyboardEvent) {
       ref="filterBtnRef"
       class="btn c-pointer hover-bg"
       :class="{ active: filterVisible }"
-      :title="$t('bookView.commentary.tree')"
+      :title="$t('bookView.commentary.filterPanel')"
       @click.stop="emit('toggle-filter')"
     >
       <IconFilter20Regular />
@@ -321,17 +313,6 @@ function handleKeydown(e: KeyboardEvent) {
     </button>
     <div class="sep" />
     </template>
-    <button
-      v-if="hasToc && !collapsedKeys.has('toc')"
-      ref="tocBtnRef"
-      class="btn c-pointer hover-bg"
-      :class="{ active: tocVisible }"
-      data-testid="commentary-toc"
-      :title="$t('bookView.commentary.toc')"
-      @click.stop="emit('toggle-toc')"
-    >
-      <IconTextBulletListTree20Regular />
-    </button>
     <button
       v-if="!collapsedKeys.has('open-book')"
       class="btn c-pointer hover-bg"

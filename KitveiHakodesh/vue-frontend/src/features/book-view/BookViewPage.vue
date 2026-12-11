@@ -43,7 +43,7 @@ import { IconTextBulletListTree16Regular, IconBookmark16Regular, IconSearch16Reg
 import { useBookViewSearchResults } from './useBookViewSearchResults'
 import type { BookViewSideMode } from './useBookViewSidePanel'
 import BookViewTocTree from './toc/BookViewTocTree.vue'
-import CommentaryTreePanel from './commentary/CommentaryTreePanel.vue'
+import CommentaryFilterTabs from './commentary/CommentaryFilterTabs.vue'
 import CommentaryPanelHost from './commentary/CommentaryPanelHost.vue'
 import DetachedWindow from '@/components/DetachedWindow.vue'
 import { cancelWordExport, isVstoEnvironment } from '@/webview-host/bridge'
@@ -1233,11 +1233,9 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
               '--bottom-filter-offset': `${bottomFilterInlineStart}px`,
             }"
           >
-            <CommentaryTreePanel
+            <CommentaryFilterTabs
+              :panel="panels.bottom"
               :groups="filterGroups"
-              :live-book-ids="panels.bottom.liveBookIds.value"
-              :tree-state="panels.bottom.treeState"
-              :scope-key="panels.bottom.scopeKey"
               :scroll-to-book="scrollBottomTreeSelectionIntoView"
             />
           </div>

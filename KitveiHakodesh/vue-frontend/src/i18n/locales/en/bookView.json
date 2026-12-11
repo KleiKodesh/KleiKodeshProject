@@ -54,7 +54,8 @@
     "syncByLine": "By line",
     "syncBySection": "By table of contents",
     "syncOff": "Don't sync",
-    "toc": "Table of contents - load its commentary",
+    "filterPanel": "Filter and navigate",
+    "toc": "Navigate",
     "sync": "Sync with the text"
   },
   "copy": {

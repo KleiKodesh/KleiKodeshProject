@@ -18,11 +18,8 @@
  */
 import { computed, ref } from 'vue'
 import CommentaryView from './CommentaryView.vue'
-import CommentaryTreePanel from './CommentaryTreePanel.vue'
+import CommentaryFilterTabs from './CommentaryFilterTabs.vue'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
-import TocTreeLayout from '@/components/TocTreeLayout.vue'
-import TocTreeSection from '@/components/TocTreeSection.vue'
-import type { TocEntry } from '@/webview-host/queries.types'
 import { useCommentaryPanelFind } from './useCommentaryPanelFind'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { searchModeForSlot } from '../bookViewTypes'
@@ -112,30 +109,6 @@ function onToggleFilter() {
   props.panel.toggleFilter()
 }
 
-// ── This panel's TOC tree ───────────────────────────────────────────────────
-// The book's TOC as a dropdown over this panel, in every slot: an entry picked there
-// loads its section's commentary in this panel only.
-const tocPopupRef = ref<HTMLElement | null>(null)
-const tocQuery = ref('')
-const { justClosed: tocJustClosed } = useDropdownClose(tocPopupRef, () => props.panel.closeToc(), {
-  toggleButton: computed(() => view.value?.getTocButtonEl?.() ?? null),
-  closeOnBlur: false,
-})
-function onToggleToc() {
-  if (tocJustClosed.value) return
-  props.panel.toggleToc()
-}
-const tocEntries = computed(() => props.panel.source.tocEntries())
-const activeTocEntryId = computed(() => {
-  const lineId = props.panel.source.tocPickLineId.value
-  return lineId == null ? undefined : tocEntries.value.find((e) => e.lineId === lineId)?.id
-})
-function onTocSelect(entry: TocEntry) {
-  if (entry.lineId == null) return
-  props.panel.source.loadTocEntry(entry)
-  props.panel.closeToc()
-}
-
 /** Clicking a book in this panel's tree scrolls THIS panel to it. */
 function scrollToBook(targetBookId: number) {
   view.value?.scrollToGroup(targetBookId)
@@ -193,9 +166,6 @@ defineExpose({ view })
       :sync-mode="panel.syncMode.value"
       @set-sync-mode="panel.setSyncMode"
       :filter-visible="panel.filterOpen.value"
-      :toc-visible="panel.tocOpen.value"
-      :has-toc="panel.hasToc.value"
-      @toggle-toc-panel="onToggleToc"
       :get-highlights-for-line="getHighlightsForLine"
       :apply-highlight="applyHighlight"
       :clear-highlight="clearHighlight"
@@ -250,26 +220,7 @@ defineExpose({ view })
       />
     </div>
     <div v-if="showFilterPopup" ref="popupRef" class="filter-popup">
-      <CommentaryTreePanel
-        :groups="filterGroups"
-        :live-book-ids="panel.liveBookIds.value"
-        :tree-state="panel.treeState"
-        :scope-key="panel.scopeKey"
-        :scroll-to-book="scrollToBook"
-      />
-    </div>
-    <div v-if="panel.tocOpen.value" ref="tocPopupRef" class="filter-popup toc-popup">
-      <TocTreeLayout v-model:query="tocQuery">
-        <TocTreeSection
-          class="toc-body"
-          :title="null"
-          :entries="tocEntries"
-          :filter="tocQuery"
-          :active-entry-id="activeTocEntryId"
-          :search-tree="panel.source.tocSearchTree()"
-          @select="onTocSelect($event as TocEntry)"
-        />
-      </TocTreeLayout>
+      <CommentaryFilterTabs :panel="panel" :groups="filterGroups" :scroll-to-book="scrollToBook" />
     </div>
   </div>
 </template>
@@ -329,12 +280,5 @@ defineExpose({ view })
   border-radius: 8px;
   box-shadow: 0 4px 16px rgb(0 0 0 / 24%);
   --tree-bg: var(--bg-secondary);
-}
-.toc-popup {
-  width: 280px;
-}
-.toc-body {
-  flex: 1;
-  min-height: 0;
 }
 </style>

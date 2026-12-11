@@ -83,6 +83,9 @@ type CommentaryViewInstance = {
   captureScrollPos?: () => { scrollIndex: number; scrollOffset: number } | null
 }
 
+/** The tabs of a panel's filter dropdown. */
+export type CommentaryFilterTab = 'tree' | 'toc'
+
 /** The fetch layer and line-level annotations both panels read from. */
 export interface SharedCommentaryDeps extends LiveCommentarySource {
   bookId: number | undefined
@@ -206,7 +209,6 @@ export function useCommentaryPanelSlot(
     // A closed panel has no tree to filter. Same guard the shared side panel had.
     if (!panel.commentaryVisible.value) return
     filterOpen.value = !filterOpen.value
-    if (filterOpen.value) tocOpen.value = false
     // The full book list is only worth fetching once a tree actually opens.
     if (filterOpen.value) shared.ensureStaticFilterGroupsLoaded()
   }
@@ -215,21 +217,8 @@ export function useCommentaryPanelSlot(
     filterOpen.value = false
   }
 
-  // ── This panel's TOC tree ──────────────────────────────────────────────────
-  // The book's TOC, as a dropdown over this panel: a picked entry loads that section's
-  // commentary here only (source.loadTocEntry). One dropdown at a time.
-  const tocOpen = ref(false)
-  const hasToc = computed(() => shared.tocEntries().length > 0)
-
-  function toggleToc() {
-    if (!panel.commentaryVisible.value) return
-    tocOpen.value = !tocOpen.value
-    if (tocOpen.value) filterOpen.value = false
-  }
-
-  function closeToc() {
-    tocOpen.value = false
-  }
+  // The dropdown's tab: the commentary tree, or the book's TOC (CommentaryFilterTabs).
+  const filterTab = ref<CommentaryFilterTab>('tree')
 
   // Closing the panel takes its tree with it, whatever closed it: the header's
   // close button, a line with no commentary at all (hasCommentaries), or a pane
@@ -241,7 +230,6 @@ export function useCommentaryPanelSlot(
   watch(panel.commentaryVisible, (visible) => {
     if (visible) return
     filterOpen.value = false
-    tocOpen.value = false
     detachment.attach()
   })
 
@@ -271,10 +259,7 @@ export function useCommentaryPanelSlot(
     filterOpen,
     toggleFilter,
     closeFilter,
-    tocOpen,
-    hasToc,
-    toggleToc,
-    closeToc,
+    filterTab,
     fraction,
     detachment,
     syncMode,
