@@ -50,7 +50,6 @@ import ContextMenu from '@/components/ContextMenu.vue'
 import SelectionToolbar from '@/components/SelectionToolbar.vue'
 import { useContextMenuLongPress } from '@/composables/useContextMenuLongPress'
 import { useFastDocViewContextMenu } from './useFastDocViewContextMenu'
-import { useSidePanelLayout } from '@/composables/useSidePanelLayout'
 import WordLinkTooltip from '@/features/book-view/lines/WordLinkTooltip.vue'
 import { useLinkPreviewTooltip } from '@/features/book-view/lines/useWordLinkTooltip'
 import FastDocViewNotesPane, { fastDocViewNoteKey } from './FastDocViewNotesPane.vue'
@@ -623,15 +622,6 @@ const pageElement = ref<HTMLElement | null>(null)
 // the document's embedded fonts, registered when the machine lacks them (the stylesheet's @font-face rules)
 useFastDocViewEmbeddedFonts(fastDocViewApi, () => fastDocument.summary.value?.documentId, () => fastDocument.summary.value?.stylesheet,
   () => pageElement.value?.ownerDocument.fonts ?? document.fonts)
-// The TOC panel: inline with a sash on a wide page (0.1..0.5 of the row), overlay on a narrow one - as in the book view.
-const sidePanelResizeArea = ref<HTMLElement | null>(null)
-const {
-  isOverlay: sidePanelIsOverlay,
-  panelStyle: sidePanelStyle,
-  onDividerPointerDown: onSidePanelDividerPointerDown,
-  onResizePointerMove: onSidePanelResizePointerMove,
-  onResizePointerUp: onSidePanelResizePointerUp,
-} = useSidePanelLayout({ pageElement, resizeArea: sidePanelResizeArea })
 const tocVisible = ref(false)
 // Kept per tab, as the book view keeps its TOC panel open across tab switches and restarts.
 watch(tocVisible, (visible) => void patchTabState({ fastDocViewTocVisible: visible || undefined }))
@@ -1370,21 +1360,13 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @navigate-to-next-section="navigateToAdjacentHeading('next')"
     />
     <FastDocViewDetailsDialog v-if="detailsOpen" :file-path="filePath" :summary="fastDocument.summary.value" :reopen-if-source-changed="fastDocument.reopenIfSourceChanged" @close="detailsOpen = false" />
-    <div
-      ref="sidePanelResizeArea"
-      class="fast-doc-view-body reading-frame-body"
-      @pointermove="onSidePanelResizePointerMove"
-      @pointerup="onSidePanelResizePointerUp"
-    >
+    <div class="fast-doc-view-body reading-frame-body">
       <ReadAloudPanel v-if="readAloudOpen" :read-aloud="readAloud" @play="startReadAloud" @close="closeReadAloud" />
       <ReaderSideBar
         v-if="tocVisible"
         v-model:mode="shownSideMode"
         :modes="sideModes"
         :toggle-button-el="tocToggleButton"
-        :is-overlay="sidePanelIsOverlay"
-        class="fast-doc-view-toc"
-        :style="sidePanelIsOverlay ? undefined : sidePanelStyle"
         @close="tocVisible = false"
       >
         <template #default="{ mode }">
@@ -1416,7 +1398,6 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           />
         </template>
       </ReaderSideBar>
-      <div v-if="tocVisible && !sidePanelIsOverlay" class="sash sash-v" @pointerdown="onSidePanelDividerPointerDown" />
       <div class="fast-doc-view-main">
         <!-- the book view's floating search bar (same component, same behaviour) -->
         <ReadingSearchBar
@@ -1618,9 +1599,6 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
   display: flex;
   flex: 1;
   min-height: 0;
-  min-width: 0;
-}
-.fast-doc-view-toc {
   min-width: 0;
 }
 .fast-doc-view-main {

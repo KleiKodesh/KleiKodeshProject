@@ -31,7 +31,6 @@ import { usePdfEditing } from './usePdfEditing'
 import { usePdfNotes } from './usePdfNotes'
 import { stagePageNumbers } from './pdfPageNumberStamp'
 import PdfNotesOverlay from './PdfNotesOverlay.vue'
-import { useSidePanelLayout } from '@/composables/useSidePanelLayout'
 import { cancelPrintPdfFile, openUrlInSystemBrowser, printPdfFile, openLocalFile } from '@/webview-host/bridge'
 import { onWebviewEvent } from '@/webview-host/seforimDb'
 import { useTabStore } from '@/stores/tabStore'
@@ -242,24 +241,13 @@ const { toolbarVisible } = storeToRefs(useBookViewStore())
 const { pdfToolbarPosition: toolbarPosition } = storeToRefs(useSettingsStore())
 const settingsStore = useSettingsStore()
 
-// Table of contents: the PDF's outline in the book view's TOC side panel (inline with a sash
-// on a wide page, overlay on a narrow one - shared useSidePanelLayout + SidePanel).
+// Table of contents: the PDF's outline in the readers' side panel (a dropdown from its
+// toolbar button - SidePanel).
 const outline = usePdfOutline(pdf.pdfDocument, pdf.pageNumber)
 // Outline editing; outlineEdit.buildSaveOutline() is what the save passes as saveDocument({ outline }).
 const outlineEdit = usePdfOutlineEdit(outline, pdf.pdfDocument, pdf.pageNumber, ocrSourceOf)
 const tocVisible = ref(false)
 const tocToggleButton = ref<HTMLElement | null>(null)
-const sidePanelResizeArea = ref<HTMLElement | null>(null)
-const {
-  isOverlay: sidePanelIsOverlay,
-  panelStyle: sidePanelStyle,
-  onDividerPointerDown: onSidePanelDividerPointerDown,
-  onResizePointerMove: onSidePanelResizePointerMove,
-  onResizePointerUp: onSidePanelResizePointerUp,
-} = useSidePanelLayout({
-  pageElement: root,
-  resizeArea: sidePanelResizeArea,
-})
 // The panel's mode (outline, bookmarks, comments, thumbnails, search results): the last one used, shared by
 // every PDF (and window) of the workspace; the table of contents until the reader picks another.
 const sideMode = useWorkspaceDisplayRef<PdfSideMode>('pdfReader.sidePanelMode', 'outline')
@@ -926,20 +914,12 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       @save="saving.save"
       @save-as="saving.saveAs"
     />
-    <div
-      ref="sidePanelResizeArea"
-      class="pdf-reader-row reading-frame-body"
-      @pointermove="onSidePanelResizePointerMove"
-      @pointerup="onSidePanelResizePointerUp"
-    >
+    <div class="pdf-reader-row reading-frame-body">
     <ReaderSideBar
       v-if="tocVisible"
       v-model:mode="sideMode"
       :modes="PDF_SIDE_MODES"
       :toggle-button-el="tocToggleButton"
-      :is-overlay="sidePanelIsOverlay"
-      class="pdf-reader-toc"
-      :style="sidePanelIsOverlay ? undefined : sidePanelStyle"
       @update:mode="onSideModeChosen"
       @close="tocVisible = false"
     >
@@ -983,7 +963,6 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
           @select="onThumbnailSelect"
         />
     </ReaderSideBar>
-    <div v-if="tocVisible && !sidePanelIsOverlay" class="sash sash-v" @pointerdown="onSidePanelDividerPointerDown" />
     <div ref="bodyEl" class="pdf-reader-body" tabindex="-1">
       <PdfEditToolbar v-if="editBarVisible" :editing="editing" :regions="regionTools" @close="toggleEditBar" />
       <PdfEditDialogs :managers="pdf.editManagers" :scroller="pdf.viewer.value?.container ?? null" />
@@ -1098,9 +1077,6 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
   display: flex;
   min-width: 0;
   min-height: 0;
-}
-.pdf-reader-toc {
-  min-width: 0;
 }
 .pdf-side-empty {
   padding: 10px;

@@ -48,7 +48,6 @@ import CommentaryPanelHost from './commentary/CommentaryPanelHost.vue'
 import DetachedWindow from '@/components/DetachedWindow.vue'
 import { cancelWordExport, isVstoEnvironment } from '@/webview-host/bridge'
 import { getLinesPaged } from '@/webview-host/seforimApi'
-import { useSidePanelLayout } from '@/composables/useSidePanelLayout'
 import { slotForSearchMode, isSideCommentarySlot, SIDE_COMMENTARY_SLOTS, COMMENTARY_SLOTS } from './bookViewTypes'
 import type { CommentarySlot, ScannedPdfSource } from './bookViewTypes'
 import { useI18n } from 'vue-i18n'
@@ -88,10 +87,8 @@ const detachedHostRefs = shallowReactive<Record<CommentarySlot, PanelHost | null
   side: null,
   'side-left': null,
 })
-// The TOC renders docked beside the text on a wide pane and as an overlay
-// otherwise — never both, so persistence reads whichever is live.
-const tocTreeDockedRef = ref<InstanceType<typeof BookViewTocTree> | null>(null)
-const tocTreeOverlayRef = ref<InstanceType<typeof BookViewTocTree> | null>(null)
+// The TOC tree in the side panel's dropdown (persistence reads it while it shows).
+const tocTreeRef = ref<InstanceType<typeof BookViewTocTree> | null>(null)
 const bookViewRoot = ref<HTMLElement | null>(null)
 const bookViewStore = useBookViewStore()
 // This book's own font choices (the toolbar's font dropdown), as the CSS variables its lines and
@@ -109,16 +106,6 @@ useHostResizeObserver(bookViewRoot, ([entry]) => { shellWidth.value = entry!.con
 const isWideScreen = computed(() => shellWidth.value >= 650)
 /** Share of the split row the book text keeps when both side columns are open. */
 const MIN_LINES_FRACTION = 0.2
-// The TOC / filter side panel: inline with a sash on a wide page, overlay on a narrow one
-// (shared with the FastDocView page). sidePanelResizeArea wraps panel + sash + content-area.
-const sidePanelResizeArea = ref<HTMLElement | null>(null)
-const {
-  isOverlay: sidePanelIsOverlay,
-  panelStyle: sidePanelStyle,
-  onDividerPointerDown: onSidePanelDividerPointerDown,
-  onResizePointerMove: onSidePanelResizePointerMove,
-  onResizePointerUp: onSidePanelResizePointerUp,
-} = useSidePanelLayout({ pageElement: bookViewRoot, resizeArea: sidePanelResizeArea })
 
 const {
   toolbarPosition, toolbarVisible,
@@ -168,8 +155,7 @@ const {
     side: () => (detachedHostRefs.side ?? sideHostRef.value)?.view ?? null,
     'side-left': () => (detachedHostRefs['side-left'] ?? sideLeftHostRef.value)?.view ?? null,
   },
-  // Only one of the two ever renders (docked on a wide pane, overlay otherwise).
-  () => tocTreeDockedRef.value ?? tocTreeOverlayRef.value ?? null,
+  () => tocTreeRef.value ?? null,
   () => (pagesView.value ? PAGES_ZOOM_MIN : ZOOM_CONFIG.MIN),
 )
 
@@ -664,9 +650,6 @@ function onSplitPointerUp() {
   draggingSideSlot.value = null
 }
 
-// ── Divider drag: TOC / filter side panel ────────────────────────────────────
-// (useSidePanelLayout above: drag, fraction 0.1..0.5, overlay below 520 px.)
-
 // ── Panel toggles ────────────────────────────────────────────────────────────
 
 function toggleCommentaryPanel(slot: CommentarySlot) {
@@ -841,87 +824,8 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
     <!-- dir=rtl in both UI languages: left/right settings and the side/side-left commentary slots name PHYSICAL sides, laid out as in Hebrew. -->
     <div class="body-row" dir="rtl">
 
-      <!--
-        main-area: flex row containing the inline side panel (when wide) + content-area.
-        When the side panel is in inline mode this wrapper also captures pointer events
-        for the divider drag — its bounding rect is used to compute sidePanelFraction.
-      -->
-      <div
-        ref="sidePanelResizeArea"
-        class="main-area"
-        @pointermove="onSidePanelResizePointerMove"
-        @pointerup="onSidePanelResizePointerUp"
-      >
-        <!--
-          Inline side panel — rendered as a sibling of content-area inside main-area.
-          RTL: first child in a flex row = physical right, so the panel appears on the right.
-        -->
-        <template v-if="sidePanelVisible && !sidePanelIsOverlay && !scannedPdf">
-          <ReaderSideBar
-            v-model:mode="sideMode"
-            :modes="sideModes"
-            :toggle-button-el="sidePanelToggleButtonEl"
-            :is-overlay="false"
-            :style="sidePanelStyle"
-            @close="closeSidePanel"
-          >
-            <template #default="{ mode }">
-              <BookViewTocTree
-                v-if="mode === 'toc'"
-                ref="tocTreeDockedRef"
-                :active-toc-entry-id="activeTocEntryId"
-                :active-alt-toc-entry-id="activeAltTocEntryId"
-                :toc-entries="tocEntries"
-                :toc-search-tree="tocSearchTree"
-                :alt-toc-pane="altTocPane"
-                :initial-state="restoredTocState"
-                :loading="tocLoading"
-                :error="tocError"
-                @select="onTocSelect"
-                @alt-select="onAltTocSelect"
-              />
-              <SideBarBookmarks
-                v-else-if="mode === 'bookmarks' && bookId != null"
-                :owner="bookId"
-                :empty-text="$t('components.sideBar.noBookmarks')"
-                always-show-place
-                @select="goToBookmark"
-              />
-              <BookViewNotesTab
-                v-else-if="mode === 'notes' && bookId != null"
-                :book-id="bookId"
-                @select="goToNote"
-                @edit="(note) => textView()?.editNote(note)"
-                @delete="(note) => textView()?.deleteNote(note)"
-              />
-              <PagedThumbnails
-                v-else-if="mode === 'thumbnails' && pagesView && pagesViewRef?.thumbnailSource()"
-                :page-count="pageInfo.total"
-                :laid-out-count="pageInfo.laidOut"
-                :page-number="pageInfo.page"
-                :source="pagesViewRef.thumbnailSource()!"
-                @select="pagesViewRef?.goToPage($event)"
-              />
-              <SideBarSearchResults
-                v-else-if="mode === 'search'"
-                ref="sideSearchRef"
-                :count="contentSearch.matchCount.value"
-                :searching="!!contentSearch.query.value.trim() && contentSearch.query.value !== contentSearch.highlightQuery.value"
-                :has-query="!!contentSearch.query.value.trim()"
-                :current-index="contentSearch.matchCount.value ? contentSearch.currentMatchIdx.value : -1"
-                :key-of="sideSearchResults.keyOf"
-                :location-of="sideSearchResults.locationOf"
-                :snippet-of="sideSearchResults.snippetOf"
-                :rows-version="[sideSearchResults.rowsVersion.value, contentSearch.matches.value]"
-                :query="contentSearch.query.value"
-                @select="onSideSearchSelect"
-                @query-change="onSideQueryChange"
-                @next="onSideStep"
-              />
-            </template>
-          </ReaderSideBar>
-          <div class="sash sash-v" @pointerdown="onSidePanelDividerPointerDown" />
-        </template>
+      <!-- main-area: the content area; the side panel is a dropdown over it (SidePanel). -->
+      <div class="main-area">
 
         <!-- content-area: always fills remaining horizontal space -->
         <div ref="contentAreaRef" class="content-area">
@@ -1154,19 +1058,18 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
             @mode-change="onModeChange"
           />
 
-          <!-- Overlay side panel: only rendered when screen is too narrow for inline mode -->
+          <!-- The side panel: a dropdown from its toolbar button (SidePanel). -->
           <ReaderSideBar
-            v-if="sidePanelVisible && sidePanelIsOverlay && !scannedPdf"
+            v-if="sidePanelVisible && !scannedPdf"
             v-model:mode="sideMode"
             :modes="sideModes"
             :toggle-button-el="sidePanelToggleButtonEl"
-            :is-overlay="true"
             @close="closeSidePanel"
           >
             <template #default="{ mode }">
               <BookViewTocTree
                 v-if="mode === 'toc'"
-                ref="tocTreeOverlayRef"
+                ref="tocTreeRef"
                 :active-toc-entry-id="activeTocEntryId"
                 :active-alt-toc-entry-id="activeAltTocEntryId"
                 :toc-entries="tocEntries"
