@@ -54,7 +54,7 @@ export function useCommentaryTreeSearch(
         subSectionLabel: group.subSectionLabel ?? '',
         bookTitle: group.bookTitle,
         isChecked,
-        isInSearchResults: true,
+        isSearchMatch: true,
       }
     })
   }
@@ -140,7 +140,7 @@ export function useCommentaryTreeSearch(
       ...(treeState.searchQuery.trim() ? [treeState.searchQuery] : []),
     ]
     if (!allTokens.length) {
-      treeState.visibilityList.forEach((item) => { item.isInSearchResults = true })
+      treeState.visibilityList.forEach((item) => { item.isSearchMatch = true })
       return
     }
     // Union: item matches if it appears in any token's result set
@@ -149,7 +149,7 @@ export function useCommentaryTreeSearch(
       for (const index of matchQuery(token)) matched.add(index)
     }
     treeState.visibilityList.forEach((item, index) => {
-      item.isInSearchResults = matched.has(index)
+      item.isSearchMatch = matched.has(index)
     })
   }
 
@@ -198,7 +198,7 @@ export function useCommentaryTreeSearch(
           : ''
         return { item, displayPath: parentPath }
       })
-      .filter(({ item }) => item.isInSearchResults)
+      .filter(({ item }) => item.isSearchMatch)
   })
 
   return {

@@ -268,6 +268,7 @@ export function useBookView(
     sectionLineIdsIn,
     ensureLineIds,
     toc: { hasToc: () => toc.hasToc.value, titles: () => tocTitles.value, entryByLineId: toc.entryByLineId },
+    selectTocEntryLine: (entry: TocEntry) => selectTocEntryLine(entry),
     bookId,
     hiddenOnScan: (group: { bookTitle: string }) =>
       showingScannedPdf.value && isPrintedOnScannedDaf(group.bookTitle, bookTitleFromLibrary.value ?? ''),
@@ -575,6 +576,16 @@ export function useBookView(
     linesContentRef,
     openTocEntryId,
   )
+
+  /**
+   * A TOC pick in a commentary panel that follows the book: the book selects the entry's
+   * line, as a click on it would, so every following panel loads its commentary. The lines
+   * view stays where it is scrolled (the reader asked for commentary, not to move the text).
+   */
+  function selectTocEntryLine(entry: TocEntry) {
+    if (entry.lineId == null) return
+    onLineSelected(entry.lineId, false)
+  }
 
   /** A TOC panel click: scrolls, and is the reader's own choice of what the commentary follows. */
   function onTocSelect(entry: TocEntry) {

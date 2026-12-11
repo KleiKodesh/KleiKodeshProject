@@ -1207,7 +1207,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
    which is the whole point: it runs the full height of the book view instead of
    being trapped in the bottom panel's height. inset-inline-start is set inline,
    measured from the filter button.
-   Width comes from the tree itself (CommentaryTreePanel is width: fit-content). */
+   Width comes from the tree itself (CommentaryTreePanel sets its own width). */
 .bottom-filter-dropdown {
   position: absolute;
   /* Inset from the body's edges so all four corners are free to round. */

@@ -1,18 +1,25 @@
 <script setup lang="ts">
 import { computed, nextTick, provide, onMounted, ref, watch } from 'vue'
 import { commentaryLiveBookIdsKey } from './commentaryLiveBooks'
-import CommentaryTreeSectionNode from './CommentaryTreeSectionNode.vue'
+import CommentaryTreeRow from './CommentaryTreeRow.vue'
+import { WindowedScroller } from 'vue-windowed-scroller'
+import type { WindowedScrollerApi } from 'vue-windowed-scroller'
+import { isTreeNode } from './commentaryTreeTypes'
+import type { CommentaryTreeNode, CommentaryTreeRow as TreeRow } from './commentaryTreeTypes'
 // Dismiss12 removes a search token.
 import { IconDismiss12Regular } from '@iconify-prerendered/vue-fluent'
 import { useAnimatedPlaceholder } from '@/composables/useAnimatedPlaceholder'
 import type { CommentaryGroup } from './useCommentary'
 import type { CommentaryTreeState, CommentaryVisibilityItem } from '../bookViewTypes'
 import { useCommentaryTreeSearch } from './useCommentaryTreeSearch'
+import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import {
   setCommentaryBookChecked,
   setCommentaryNodeChecked,
   setCommentaryAllChecked,
   isCommentaryBookUnchecked,
+  isCommentaryNodeExpanded,
+  setCommentaryNodeExpanded,
 } from './uncheckedCommentaryBooks'
 import { useI18n } from 'vue-i18n'
 
@@ -27,7 +34,6 @@ const props = defineProps<{
   /** Books with content on the line the panel shows; others are greyed. null = no line. */
   liveBookIds?: Set<number> | null
 }>()
-
 
 const liveBookIds = computed(() => props.liveBookIds ?? null)
 provide(commentaryLiveBookIdsKey, liveBookIds)
@@ -65,7 +71,15 @@ function removeToken(index: number) {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (event.key === 'Enter' || event.key === '@') {
+  if (onListKeydown(event)) return
+  // Enter navigates (the panel is how the reader picks a commentator): to the
+  // highlighted book above, else to the first search result. '@' adds a token.
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    if (isSearching.value && rowCount.value) navigateRow(0)
+    return
+  }
+  if (event.key === '@') {
     event.preventDefault()
     commitToken()
     return
@@ -76,15 +90,91 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
-// ── "הצג הכל" row ─────────────────────────────────────────────────────────────
-const scopedItems = computed(() =>
-  isSearching.value
-    ? props.treeState.visibilityList.filter((item) => item.isInSearchResults)
-    : props.treeState.visibilityList,
-)
+// ── Rows (windowed) ────────────────────────────────────────────────────────────
+// The tree is flattened into rows - only those under expanded nodes - so tree and search
+// results are both one windowed list: only the rows near the viewport exist.
+function collectLeaves(node: CommentaryTreeNode): CommentaryVisibilityItem[] {
+  return node.children.flatMap((child) => (isTreeNode(child) ? collectLeaves(child) : [child]))
+}
+const treeRows = computed<TreeRow[]>(() => {
+  const rows: TreeRow[] = []
+  const walk = (node: CommentaryTreeNode, depth: number) => {
+    const leaves = collectLeaves(node)
+    const first = leaves[0]
+    // Stable store key from the first leaf's path: section (depth 0) -> sectionLabel,
+    // subsection -> 'section::sub'. Expansion survives line changes and tab switches.
+    const nodeKey = !first ? node.label : depth >= 1 ? `${first.sectionLabel}::${first.subSectionLabel}` : first.sectionLabel
+    const expanded = isCommentaryNodeExpanded(scopeKey, nodeKey)
+    const checkedCount = leaves.filter((item) => item.isChecked).length
+    const state = !leaves.length || checkedCount === leaves.length ? 'checked' : checkedCount === 0 ? 'unchecked' : 'indeterminate'
+    rows.push({ kind: 'section', label: node.label, depth, nodeKey, expanded, state, leaves })
+    if (!expanded) return
+    for (const child of node.children) {
+      if (isTreeNode(child)) walk(child, depth + 1)
+      else rows.push({ kind: 'book', item: child })
+    }
+  }
+  for (const node of tree.value) walk(node, 0)
+  return rows
+})
 
+const rowCount = computed(() => (isSearching.value ? searchResults.value.length : treeRows.value.length))
+
+/** The book a row stands for: a section row's first book on the selected line (the first at all when none). */
+function rowBookId(index: number): number | null {
+  if (isSearching.value) return searchResults.value[index]?.item.bookId ?? null
+  const row = treeRows.value[index]
+  if (!row) return null
+  if (row.kind === 'book') return row.item.bookId
+  const live = liveBookIds.value
+  return (row.leaves.find((item) => !live || live.has(item.bookId)) ?? row.leaves[0])?.bookId ?? null
+}
+function navigateRow(index: number) {
+  activeIndex.value = index
+  const bookId = rowBookId(index)
+  if (bookId != null) props.scrollToBook(bookId)
+}
+
+function toggleSection(row: Extract<TreeRow, { kind: 'section' }>) {
+  const first = row.leaves[0]
+  if (!first) return
+  // The node-level rule covers FUTURE children of this category too, not just current ones.
+  toggleNode({
+    sectionLabel: first.sectionLabel,
+    subSectionLabel: row.depth >= 1 ? first.subSectionLabel : null,
+    shouldCheck: row.state !== 'checked',
+  })
+}
+function toggleExpanded(row: Extract<TreeRow, { kind: 'section' }>) {
+  const at = treeRows.value.indexOf(row) + 1
+  const before = treeRows.value.length
+  setCommentaryNodeExpanded(scopeKey, row.nodeKey, !row.expanded)
+  // The rows under the node come or go at once: the scroller is told before the new count renders.
+  const change = treeRows.value.length - before
+  if (change > 0) scroller.value?.replaceRows(at, 0, change)
+  else if (change < 0) scroller.value?.replaceRows(at, -change, 0)
+}
+
+// ── Keyboard list (input + list pair, like the catalog and TOC searches) ───────
+// The caret stays in the input while the arrows move a highlight; Enter navigates.
+const scroller = ref<WindowedScrollerApi | null>(null)
+const { activeIndex, onKeydown: onListKeydown } = useInputListNavigation({
+  getCount: () => rowCount.value,
+  onActivate: (index) => navigateRow(index),
+  scrollIntoView: (index) => scroller.value?.revealIndex(index),
+})
+// A new query is a new list: the highlight drops and the scroller starts at the top.
+const generation = ref(0)
+watch(() => [props.treeState.searchQuery, props.treeState.tokens] as const, () => {
+  activeIndex.value = -1
+  generation.value++
+})
+watch(() => props.groups, () => { activeIndex.value = -1 })
+
+// ── "הצג הכל" row ─────────────────────────────────────────────────────────────
+// Always the whole tree, also while searching: search results only navigate.
 const allState = computed<'checked' | 'unchecked' | 'indeterminate'>(() => {
-  const items = scopedItems.value
+  const items = props.treeState.visibilityList
   if (!items.length) return 'unchecked'
   const checkedCount = items.filter((item) => item.isChecked).length
   if (checkedCount === items.length) return 'checked'
@@ -102,13 +192,6 @@ function syncCheckedFromStore() {
 
 function toggleAll() {
   const shouldCheck = allState.value !== 'checked'
-  if (isSearching.value) {
-    // Search mode scopes "הצג הכל" to the matched books only — book-level ops.
-    scopedItems.value.forEach((item) => {
-      if (item.isChecked !== shouldCheck) toggleItem(item)
-    })
-    return
-  }
   setCommentaryAllChecked(scopeKey, shouldCheck)
   syncCheckedFromStore()
 }
@@ -129,52 +212,54 @@ function toggleItem(item: CommentaryVisibilityItem) {
 
 <template>
   <div dir="rtl" class="filter-panel">
-    <div class="tree-scroll">
-      <div
-        class="all-row"
-        :class="{ checked: allState === 'checked', indeterminate: allState === 'indeterminate' }"
-        @click="toggleAll"
-      >
-        <span class="check-col">
-          <span class="check-mark">&#10003;</span>
-          <span class="dash-mark">&#8211;</span>
-        </span>
-        <span class="row-label ui-chrome">{{ $t('bookView.commentary.showAll') }}</span>
-      </div>
+    <div
+      class="all-row"
+      :class="{ checked: allState === 'checked', indeterminate: allState === 'indeterminate' }"
+      @click="toggleAll"
+    >
+      <span class="check-col">
+        <span class="check-mark">&#10003;</span>
+        <span class="dash-mark">&#8211;</span>
+      </span>
+      <span class="row-label ui-chrome">{{ $t('bookView.commentary.showAll') }}</span>
+    </div>
 
-      <!-- Normal tree mode -->
-      <template v-if="!isSearching">
-        <CommentaryTreeSectionNode
-          v-for="node in tree"
-          :key="node.label"
-          :node="node"
-          :scope-key="scopeKey"
-          @toggle-item="toggleItem"
-          @toggle-node="toggleNode"
-          @navigate-to-book="scrollToBook"
-        />
-      </template>
-
-      <!-- Search results mode: flat list with path subtitle -->
-      <template v-else>
-        <div
-          v-for="result in searchResults"
-          :key="`${result.item.bookId}::${result.item.sectionLabel}::${result.item.subSectionLabel}`"
-          class="result-row"
-          :class="{ unchecked: !result.item.isChecked, absent: liveBookIds != null && !liveBookIds.has(result.item.bookId) }"
-        >
-          <button class="result-title-btn" @click="scrollToBook(result.item.bookId)">
-            <span class="result-title">{{ result.item.bookTitle }}</span>
-            <span class="result-path">{{ result.displayPath }}</span>
-          </button>
-          <button class="result-check-btn" @click="toggleItem(result.item)">
-            <span class="check-mark">&#10003;</span>
-          </button>
-        </div>
-        <div v-if="searchResults.length === 0" class="no-results ui-chrome">
-          {{ $t('components.notFound') }}
-        </div>
-      </template>
+    <div v-if="isSearching && !searchResults.length" class="tree-scroll">
+      <div class="no-results ui-chrome">{{ $t('components.notFound') }}</div>
+    </div>
+    <div v-else class="tree-scroll">
+      <WindowedScroller ref="scroller" :key="`${isSearching}:${generation}`" :count="rowCount" thin>
+        <template #row="{ index }">
+          <!-- Search results mode: flat list with path subtitle -->
+          <div
+            v-if="isSearching && searchResults[index]"
+            class="result-row"
+            :class="{
+              unchecked: !searchResults[index]!.item.isChecked,
+              absent: liveBookIds != null && !liveBookIds.has(searchResults[index]!.item.bookId),
+              'nav-active': activeIndex === index,
+            }"
+          >
+            <button class="result-title-btn" @click="navigateRow(index)">
+              <span class="result-title">{{ searchResults[index]!.item.bookTitle }}</span>
+              <span class="result-path">{{ searchResults[index]!.displayPath }}</span>
+            </button>
+            <button class="result-check-btn" @click="activeIndex = index; toggleItem(searchResults[index]!.item)">
+              <span class="check-mark">&#10003;</span>
+            </button>
+          </div>
+          <!-- Tree mode -->
+          <CommentaryTreeRow
+            v-else-if="!isSearching && treeRows[index]"
+            :row="treeRows[index]!"
+            :highlighted="activeIndex === index"
+            @navigate="navigateRow(index)"
+            @toggle-expanded="(row) => { activeIndex = index; toggleExpanded(row) }"
+            @toggle-section="(row) => { activeIndex = index; toggleSection(row) }"
+            @toggle-book="(item) => { activeIndex = index; toggleItem(item) }"
+          />
+        </template>
+      </WindowedScroller>
     </div>
 
     <div class="panel-search">
@@ -203,8 +288,8 @@ function toggleItem(item: CommentaryVisibilityItem) {
   display: flex;
   flex-direction: column;
   height: 100%;
-  width: fit-content;
-  min-width: 180px;
+  /* Fixed: a windowed list has only some rows in the DOM, so fit-content would change on scroll. */
+  width: var(--commentary-filter-width, 180px);
   max-width: 100%;
   background: var(--tree-bg, var(--bg-secondary));
   direction: rtl;
@@ -213,10 +298,8 @@ function toggleItem(item: CommentaryVisibilityItem) {
 .tree-scroll {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-color) transparent;
+  display: flex;
+  flex-direction: column;
 }
 
 .all-row {
@@ -265,12 +348,12 @@ function toggleItem(item: CommentaryVisibilityItem) {
   display: flex;
   flex-direction: row-reverse;
   align-items: stretch;
-  min-height: 44px;
   flex-shrink: 0;
 }
 
 .result-row.absent .result-title-btn { opacity: 0.38; }
-.result-row:hover { background: color-mix(in srgb, var(--text-primary) 8%, transparent); }
+.result-row:hover,
+.result-row.nav-active { background: color-mix(in srgb, var(--text-primary) 8%, transparent); }
 
 .result-title-btn {
   flex: 1;
@@ -278,9 +361,9 @@ function toggleItem(item: CommentaryVisibilityItem) {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding-block: 6px;
+  padding-block: 2px;
   padding-inline: 8px;
-  gap: 2px;
+  gap: 0;
   text-align: start;
   background: none;
   border: none;

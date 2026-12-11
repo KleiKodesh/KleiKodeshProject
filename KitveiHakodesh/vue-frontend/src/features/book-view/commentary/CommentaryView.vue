@@ -2,6 +2,7 @@
 import { ensureMultiBookCopyAllowed } from '../bookProtection'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
+import { useHostResizeObserver } from '@/composables/useHostResizeObserver'
 import { t } from '@/i18n'
 import { showToast } from '@/composables/useToast'
 import { copyTextToClipboard } from '@/utils/clipboard'
@@ -57,6 +58,11 @@ const props = defineProps<{
      */
   slotName: CommentarySlot
   selectedLineId: number | null
+  /**
+   * The line this panel's commentary is loaded for. Not always the selected line: the
+   * scroll sync moves this one and leaves the selection where the reader put it.
+   */
+  commentaryLineId: number | null
   /**
    * The rows to draw, already filtered by this panel's check-tree and filter-tree
    * search (see filterVisibleGroups). Do not filter again here - the panel's search
@@ -254,9 +260,29 @@ const flatItems = computed<FlatItem[]>(() => flattenGroups(visibleGroups.value))
 /** The list being staged (openList): where it opens is decided over it, before it is shown. */
 let staged: { items: FlatItem[]; headers: number[] } | null = null
 
+/**
+ * A plain click on a stuck header goes to its commentator's start. Not Ctrl+click (it opens
+ * the book, CommentaryHeader), nor a double-click's second click (the first one has scrolled).
+ */
+function onStickyHeaderClick(event: MouseEvent, header: { bookId: number; sectionLabel?: string; subSectionLabel?: string }) {
+  if (event.ctrlKey || event.metaKey || event.detail > 1) return
+  scrollToGroup(header.bookId, header.sectionLabel, header.subSectionLabel)
+}
+
+/**
+ * This panel's own TOC paths, from its own groups. Not the book view's shared map: that one
+ * is keyed by commentator across ALL panels, so a panel moved to another section (a TOC
+ * pick in its filter) showed another panel's path for the same commentator.
+ */
+const ownTocPaths = computed(() => {
+  const paths = new Map<string, string>()
+  for (const group of props.groups) if (group.tocPath) paths.set(commentaryGroupKey(group), group.tocPath)
+  return paths
+})
+
 /** A header row's TOC path: looked up per render, so the paths arriving re-render the headers only. */
 function tocPathOf(header: { groupKey: string }): string | undefined {
-  return props.commentaryTocPaths.get(header.groupKey)
+  return ownTocPaths.value.get(header.groupKey) ?? props.commentaryTocPaths.get(header.groupKey)
 }
 
 /** Row index of every group header, ascending — the bar's landmarks and the label's lookup. */
@@ -355,7 +381,7 @@ watch(
       const item = items[index]
       if (item?.type === 'line') keep.add(item.line.lineId)
     }
-    props.trimLineContents(props.slotName, (lineId) => keep.has(lineId))
+    props.trimLineContents(props.slotName, (lineId) => keep.has(lineId) || swapKeepIds.has(lineId))
   },
   { flush: 'post' },
 )
@@ -434,11 +460,21 @@ const {
   captureScrollPos,
   topVisibleFlatIndex,
   listChanging,
+  stickyBoxes,
+  contentResized,
 } = useCommentaryScroll(
   () => staged?.items ?? flatItems.value,
   () => staged?.headers ?? headerIndexes.value,
   scroller,
   (group) => emit('commentator', group),
+)
+
+// The sticky boxes sit at row offsets: re-place them whenever the scrolled content
+// changes size (rows measured, a new list laid out), not only on scroll.
+// (Through the host window's observer: one from the page's own window freezes in app windows.)
+useHostResizeObserver(
+  () => scroller()?.scrollerElement?.firstElementChild as HTMLElement | null | undefined,
+  () => contentResized(),
 )
 
 // ── The scroller: one per loaded list, created at its start row ───────────────
@@ -459,6 +495,8 @@ const scrollerGeneration = ref(0)
 /** The line whose list the last scroller showed: the saved place belongs to that list only. */
 let lastShownAnchor: number | null | undefined
 let openToken = 0
+/** The staged list's start rows (openList): their text is not trimmed until the swap is done. */
+let swapKeepIds = new Set<number>()
 /** Rows around the start row whose text is fetched before a list is swapped in: the scroller's first window (12 above, 36 below). */
 const SWAP_ROWS_ABOVE = 12
 const SWAP_ROWS_BELOW = 36
@@ -474,6 +512,7 @@ watch(isListReady, (ready) => {
   // to show (no commentary on the line, an error, no line): the old list goes.
   if (!props.loading && !props.groups.length) {
     openToken++
+    swapKeepIds = new Set()
     isNewListPending.value = false
     shownGroups.value = props.groups
     scrollerStart.value = null
@@ -490,16 +529,20 @@ watch(isListReady, (ready) => {
 async function openList() {
   const token = ++openToken
   const next = props.groups
-  const anchor = props.selectedLineId
+  const anchor = props.commentaryLineId
   // The saved place is where this panel was — in the list of the line it was showing.
   // The first scroller of this view takes it as given (a reopened or remounted panel,
   // a restored session); a later one only when the same line's list is coming back.
+  // Keyed by the COMMENTARY line, not the selected one: the scroll sync loads other
+  // lines' lists while the selection stays put, and each of those is a new list that
+  // opens at the pinned commentator - not at the old list's scroll row.
   const isSameList = lastShownAnchor === undefined || lastShownAnchor === anchor
   const samePlace = isSameList && props.savedScrollIndex != null
     ? { scrollIndex: props.savedScrollIndex, scrollOffset: props.savedScrollOffset ?? 0 }
     : null
 
   if (!scrollerStart.value || !windowedScroller.value) {
+    swapKeepIds = new Set()
     isNewListPending.value = false
     shownGroups.value = next
     lastShownAnchor = anchor
@@ -519,8 +562,15 @@ async function openList() {
     staged = null
     return row
   }
-  const fetchAround = (row: CommentaryRow) =>
-    props.ensureLineContents(lineIdsIn(row.index - SWAP_ROWS_ABOVE, row.index + SWAP_ROWS_BELOW, items)).catch(logged('CommentaryView: lineIdsIn'))
+  // The start rows' text must still be there when `restart` mounts them. A trim in between
+  // (this panel's, as the new list renders at the old window's indexes, or the other
+  // panel's) released it when it was fetched long ago: the restart then waited on a new
+  // request, and the new headers showed with no text under them for that wait.
+  const fetchAround = (row: CommentaryRow) => {
+    const ids = lineIdsIn(row.index - SWAP_ROWS_ABOVE, row.index + SWAP_ROWS_BELOW, items)
+    swapKeepIds = new Set(ids)
+    return props.ensureLineContents(ids).catch(logged('CommentaryView: lineIdsIn'))
+  }
   let start = decideStart()
   await fetchAround(start)
   if (token !== openToken) return
@@ -545,7 +595,12 @@ async function openList() {
   // here to the new window (its rows' text is in), so nothing in between is painted.
   await nextTick()
   if (token !== openToken) return
-  const landed = await windowedScroller.value?.restart(start.index, start.offsetPx)
+  let landed: boolean | undefined
+  try {
+    landed = await windowedScroller.value?.restart(start.index, start.offsetPx)
+  } finally {
+    if (token === openToken) swapKeepIds = new Set()
+  }
   // A restart that did not land (its rows could not be had) emits no `opened`: the panel
   // still has to leave the swap, or navigation would wait for it forever.
   if (landed === false && token === openToken) {
@@ -696,7 +751,7 @@ const { contextMenuItems, buildFormattedHtml: buildCommentaryFormattedHtml, onCo
         ) ?? null
       : null
   },
-  (group) => props.commentaryTocPaths.get(commentaryGroupKey(group)),
+  (group) => tocPathOf({ groupKey: commentaryGroupKey(group) }),
   selectAllInContainer,
   scrollerEl,
   (lineId, startOffset, endOffset, colorArgb) =>
@@ -835,12 +890,6 @@ defineExpose({
   getFilterButtonEl: () => headerNavRef.value?.filterBtnRef ?? null,
 })
 
-const activeTocPath = computed(() =>
-  activePinnedGroup.value
-    ? props.commentaryTocPaths.get(commentaryGroupKey(activePinnedGroup.value))
-    : undefined,
-)
-
 /** Loading is shown by the thin bar at the top, over whatever is on screen: the old list stays until the new one swaps in. */
 const isBusy = computed(() => props.loading || isNewListPending.value)
 
@@ -973,17 +1022,15 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
           :scroll-to-group="scrollToGroup"
           :active-pinned-group="isScrollerOpen ? activePinnedGroup : (props.pinnedGroup ?? null)"
           :filter-visible="props.filterVisible"
-          :active-toc-path="activeTocPath"
           :detached="props.detached"
           :follows-book="props.followsBook"
           @toggle-detached="emit('toggle-detached')"
           @toggle-follows-book="emit('toggle-follows-book')"
           :sync-mode="props.syncMode"
           @set-sync-mode="(mode) => emit('set-sync-mode', mode)"
-          @navigate-section="(d, id) => emit('navigate-section', d, id)"
           @toggle-filter="emit('toggle-filter-panel')"
           @toggle-search="emit('toggle-search')"
-          @open-book="(bookId, lineIndex) => emit('open-book', bookId, lineIndex)"
+          @close="emit('close')"
         />
         <!-- Zero height, directly under the header bar: the loading bar lies along its lower edge. -->
         <div class="progress-anchor">
@@ -1047,6 +1094,31 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
                 :style="teamimFontStyle((flatItems[index] as any).line.content)"
                 v-html="renderContent((flatItems[index] as any).line.content, index, (flatItems[index] as any).line.lineId, rowSearchQuery(index))"
               />
+            </template>
+            <!-- Sticky headers: a box per group, in the scrolled content, each holding a
+                 position: sticky header - the browser moves them with the scroll (useCommentaryScroll). -->
+            <template #content>
+              <div
+                v-for="box in stickyBoxes"
+                :key="box.flatIndex"
+                class="sticky-group-box"
+                :style="{ top: `${box.topPx}px`, ...(box.heightPx == null ? { bottom: '0' } : { height: `${box.heightPx}px` }) }"
+              >
+                <!-- data-index: the header's row, for what reads the row under a click (copy link, bookmark);
+                     the real row comes first in the DOM, so lookups by index still find it. -->
+                <div class="sticky-group-header" :data-index="box.flatIndex" @click="onStickyHeaderClick($event, box.item)">
+                  <CommentaryHeader
+                    :book-id="box.item.bookId"
+                    :book-title="box.item.bookTitle"
+                    :first-line-index="box.item.firstLineIndex"
+                    :section-label="box.item.sectionLabel"
+                    :sub-section-label="box.item.subSectionLabel"
+                    :own-toc-path="tocPathOf(box.item)"
+                    @navigate-section="(d, id) => emit('navigate-section', d, id)"
+                    @open-book="(bookId, lineIndex) => emit('open-book', bookId, lineIndex)"
+                  />
+                </div>
+              </div>
             </template>
           </WindowedScroller>
         </div>
@@ -1152,6 +1224,21 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
 .scroller-host {
   flex: 1;
   min-height: 0;
+}
+/* Spans the active group in the scrolled content; clicks pass through to the text. */
+.sticky-group-box {
+  position: absolute;
+  inset-inline: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.sticky-group-header {
+  position: sticky;
+  top: 0;
+  pointer-events: auto;
+  cursor: pointer;
+  /* Opaque base: the header's hover fill is translucent and would show the text below. */
+  background: var(--bg-primary);
 }
 .line {
   padding-inline: var(--commentary-pad-inline, 12px);

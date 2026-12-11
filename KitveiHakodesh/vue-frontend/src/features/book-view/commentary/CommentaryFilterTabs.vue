@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
  * A commentary panel's filter dropdown, with tabs like the book view's side bar:
- * the commentary tree, and the book's TOC - an entry picked there loads that section's
- * commentary in this panel only (the book does not move). The dropdown's place and
+ * the commentary tree, and the book's TOC - an entry picked there selects that line in the
+ * book (a panel that does not follow the book loads it in this panel only). The dropdown's place and
  * frame belong to whoever renders it (CommentaryPanelHost, BookViewPage for 'bottom').
  */
 import { computed, ref, watch } from 'vue'
@@ -72,10 +72,10 @@ const resultsSearcher = computed<TreeSearcher>(() => ({
   displayPaths: { get: (id) => results.value?.paths.get(id) },
 }))
 
+// The panel stays open: the reader often steps through several sections in a row.
 function onTocSelect(entry: TocEntry) {
   if (entry.lineId == null) return
   props.panel.source.loadTocEntry(entry)
-  props.panel.closeFilter()
 }
 </script>
 
@@ -121,6 +121,8 @@ function onTocSelect(entry: TocEntry) {
   height: 100%;
   width: fit-content;
   max-width: 100%;
+  /* One minimum for both tabs: the filter tree is this wide, the TOC at least this wide. */
+  --commentary-filter-width: 180px;
   background: var(--tree-bg, var(--bg-secondary));
 }
 .tab-body {
@@ -130,6 +132,7 @@ function onTocSelect(entry: TocEntry) {
 .toc-tab {
   /* As wide as its entries, no wider: the dropdown shrinks to the TOC. */
   width: max-content;
+  min-width: var(--commentary-filter-width);
   max-width: 100%;
 }
 .toc-body {

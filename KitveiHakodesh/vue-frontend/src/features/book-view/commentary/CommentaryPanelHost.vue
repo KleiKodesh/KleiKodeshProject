@@ -155,6 +155,7 @@ defineExpose({ view })
       :key="`${bookId}:${panel.source.generation.value}`"
       :slot-name="panel.slot"
       :selected-line-id="panel.source.selectedLineId.value"
+      :commentary-line-id="panel.source.commentaryLineId.value"
       :groups="panel.visibleGroups.value"
       :loading="panel.source.loading.value"
       :load-error="panel.source.loadError.value"

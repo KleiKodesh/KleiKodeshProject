@@ -34,8 +34,8 @@ export type { SearchMode } from '@/components/readingSearchModes'
  * bookId + sectionLabel + subSectionLabel uniquely identifies an entry
  * (the same book can appear under multiple sections).
  *
- * isVisible = isChecked && isInSearchResults
- * isInSearchResults defaults to true when no search is active.
+ * isVisible = isChecked: only the checkboxes filter the commentary view. isSearchMatch
+ * marks the panel's search results, which are for navigation only (true when no search).
  */
 export interface CommentaryVisibilityItem {
   bookId: number
@@ -43,11 +43,11 @@ export interface CommentaryVisibilityItem {
   subSectionLabel: string // e.g. "ראשונים", or "" if none
   bookTitle: string       // display name — taken from the live group, never stored
   isChecked: boolean
-  isInSearchResults: boolean
+  isSearchMatch: boolean
 }
 
 export function isCommentaryItemVisible(item: CommentaryVisibilityItem): boolean {
-  return item.isChecked && item.isInSearchResults
+  return item.isChecked
 }
 
 /** Live state for the commentary tree panel. */
@@ -63,7 +63,7 @@ export interface CommentaryTreeState {
  * `visibilityList` is deliberately NOT persisted. Every field of it is derived —
  * `bookId`/`sectionLabel`/`bookTitle` are book data already in the seforim DB,
  * `isChecked` is a cache over the check-tree (persisted separately as `checkState`),
- * and `isInSearchResults` follows from `searchQuery`. `syncVisibilityList` rebuilds
+ * and `isSearchMatch` follows from `searchQuery`. `syncVisibilityList` rebuilds
  * the whole list from the live commentary groups as soon as they load, so a stored
  * copy is overwritten unread — it was ~115 duplicated book titles per panel in every
  * saved record, and restoring it flashed a screen of untitled rows.

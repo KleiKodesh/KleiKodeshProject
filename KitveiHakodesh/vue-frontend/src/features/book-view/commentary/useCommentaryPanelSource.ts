@@ -50,6 +50,8 @@ export interface LiveCommentarySource {
   ensureLineIds: (start: number, end: number) => Promise<void>
   /** The book's TOC (in the service): a panel's TOC tree loads the commentary of one section. */
   toc: CommentaryPanelToc
+  /** Selects a TOC entry's line in the book, as a click on it would (no scroll). */
+  selectTocEntryLine: (entry: TocEntry) => void
 }
 
 /** What a panel's TOC tab needs of the book's TOC; the rows come from the service by window. */
@@ -195,9 +197,18 @@ export function useCommentaryPanelSource(
     })
   }
 
-  /** Show the commentary of the TOC section this entry heads, in this panel only (the book does not move). */
+  /**
+   * Show the commentary of the TOC section this entry heads. A panel that follows the book
+   * selects that line in the book (every following panel goes with it; the lines view does
+   * not scroll); one that does not keeps it to itself, on a line of its own.
+   */
   function loadTocEntry(entry: TocEntry) {
     if (entry.lineId == null) return
+    if (followsBook.value) {
+      tocPickLineId.value = null
+      live.selectTocEntryLine(entry)
+      return
+    }
     tocPickLineId.value = entry.lineId
     const anchor = own.value // created at once: the needsOwn watcher runs on 'sync' flush
     if (!anchor) return

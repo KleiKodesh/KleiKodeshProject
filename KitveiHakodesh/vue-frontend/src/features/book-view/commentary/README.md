@@ -14,9 +14,9 @@ Commentary display, filtering, and navigation for the book view. All commentary-
 
 **CommentaryPanelHost.vue** - renders one panel: binds a `CommentaryPanel` slot object plus the shared line-level props to `CommentaryView`, so `BookViewPage` does not repeat a thirty-prop block once per panel. For the two SIDE slots it also hosts that panel's filter dropdown, clipped to its own column; the bottom panel's runs the full body height and so is rendered by `BookViewPage` instead.
 
-**CommentaryTreePanel.vue** - the filter tree for toggling individual commentary books on/off. One instance per commentary panel, so its `scopeKey` is fixed by construction (it used to be a single shared instance re-pointed between panels, kept honest only by a `key`). Uses `buildCommentaryTree` from `useCommentary.ts` to render the tree in normal mode. In search mode, renders a flat result list using `SegmentSearchTree` — matches query words across the full path (sectionLabel / subSectionLabel / bookTitle). When a search is active, emits an effective hidden set that merges the user's explicit hidden set with all groups outside the search results, so the commentary view automatically shows only what is both checked and in the search results.
+**CommentaryTreePanel.vue** - the filter tree for toggling individual commentary books on/off. One instance per commentary panel, so its `scopeKey` is fixed by construction (it used to be a single shared instance re-pointed between panels, kept honest only by a `key`). Uses `buildCommentaryTree` from `useCommentary.ts` to render the tree in normal mode. In search mode, renders a flat result list using `SegmentSearchTree` — matches query words across the full path (sectionLabel / subSectionLabel / bookTitle). The search only navigates (arrows move a highlight, Enter goes to the commentator); only the checkboxes decide what the commentary view shows. Tree and results are one flattened, windowed list (CommentaryTreeRow).
 
-**CommentaryTreeSectionNode.vue** - single node in the commentary filter tree.
+**CommentaryTreeRow.vue** - one row (section or book) of the flattened filter tree; the panel draws them in a WindowedScroller.
 
 ## Composables
 
@@ -108,9 +108,9 @@ interface CommentaryVisibilityItem {
   subSectionLabel: string    // e.g. 'ראשונים', or ''
   bookTitle: string
   isChecked: boolean         // user toggle
-  isInSearchResults: boolean // filter search match (default true when no search active)
+  isSearchMatch: boolean // panel search match - navigation only, never filters (default true when no search active)
 }
-// isVisible = isChecked && isInSearchResults
+// isVisible = isChecked
 ```
 
 **`CommentaryTreeState`** — live filter panel state:
@@ -133,5 +133,5 @@ the tree and recomputes every flag from it.
    - `incoming` exists because Sefaria stores every non-dependant link in alphabetical order of the two English titles, so e.g. all Pilpula Charifta ↔ Rosh links are source=Pilpula, type `OTHER`, and a forward query from the Rosh never sees them. On databases with `link_suppressed_side` (schema 3) Core also drops the ends the data says to hide.
    - `catalogCommentaryBookIds` are the books the catalogue shelves two or more folders below the parent of this book's folder (`Rosh / Mefarshim / …`): links to or from those are shown as commentaries whatever the link type says; every other incoming link lands under `OTHER` (the "links" group). The related-books list adds the same books (`GetStaticFilterBooks`).
 2. `ensureStaticFilterGroupsLoaded()` is called lazily when the filter panel first opens. It runs the same forward + reverse queries without line content to build the full book list for the filter tree. The result promise is cached per book at MODULE level (survives tab switches) — the link-table scans behind it cost seconds on heavily-linked books, and re-running them on every remount was a major part of the slow-tab-return bug.
-3. `CommentaryTreePanel.vue` + `useCommentaryTreeSearch.ts` build a hierarchical tree from `visibilityList` and support token-based search (Enter or `@` commits a token; results are a union across all tokens).
-4. `CommentaryView.vue` filters `groups` through `visibilityList` (`isChecked && isInSearchResults`) before rendering.
+3. `CommentaryTreePanel.vue` + `useCommentaryTreeSearch.ts` build a hierarchical tree from `visibilityList` and support token-based search (`@` commits a token, Enter navigates; results are a union across all tokens).
+4. `CommentaryView.vue` filters `groups` through `visibilityList` (`isChecked`; the panel search only navigates) before rendering.

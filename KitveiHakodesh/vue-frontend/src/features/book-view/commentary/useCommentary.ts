@@ -154,6 +154,13 @@ export function useCommentary(
   })
 
   let loadedForLineId: number | null = null
+  /**
+   * The newest load: only its answer is installed. Two loads can be for the SAME line - the
+   * line alone, then its section once the section's range is known - and the first one's
+   * answer can come back after the second has started; installing it ended the loading
+   * phase early, so the section's list then arrived as an in-place change of the list.
+   */
+  let loadToken = 0
   // Signature of the exact line-ID set the current groups were loaded for. Lets the
   // fallback watcher below detect when the effective query changes (e.g. ctrl-click
   // extends the manual selection while commentaryLineId — the anchor — stays put).
@@ -402,6 +409,7 @@ export function useCommentary(
   }
 
   async function load(lineId: number) {
+    const token = ++loadToken
     loadedForLineId = lineId
     const multiIds = selectedLineIds()
     const bookId = sourceBookId() ?? 0
@@ -428,7 +436,7 @@ export function useCommentary(
         : isMulti ? multiIds! : [lineId]
 
       const list = await getCommentaryList(queryLines, bookId)
-      if (loadedForLineId !== lineId) return
+      if (token !== loadToken) return
       if (!list.length) {
         groups.value = []
         resetContents()
@@ -465,7 +473,7 @@ export function useCommentary(
       // Link/content queries failed (older or mismatched seforim DB, service
       // error). Without this catch the rejection was unhandled and the panel
       // stayed empty forever with no indication anything went wrong.
-      if (loadedForLineId === lineId) {
+      if (token === loadToken) {
         groups.value = []
         resetContents()
         previousLinesById = null
@@ -474,8 +482,9 @@ export function useCommentary(
     } finally {
       // Keep the spinner up if the effective ID set has already changed since this
       // load started — the fallback watcher is about to fire another load().
+      // A newer load owns `loading` now: it ends it when its own answer is in.
       const refetchImminent =
-        loadedForLineId === lineId &&
+        token !== loadToken ||
         selectionSignature(lineId) !== loadedIdsSignature
       if (!refetchImminent) loading.value = false
     }
@@ -519,6 +528,8 @@ export function useCommentary(
     async (id) => {
       if (id == null) {
         loadedForLineId = null
+        loadToken++ // an answer still on its way is for a line no longer asked for
+        loading.value = false // that answer's load would have ended it; it now never will
         loadedIdsSignature = null
         groups.value = []
         resetContents()
@@ -549,9 +560,10 @@ export function useCommentary(
   })
 
   // A load still in flight when this instance's component unmounts (tab switch away)
-  // must not publish into a dead panel: load() checks loadedForLineId after its awaits.
+  // must not publish into a dead panel: load() checks loadToken after its awaits.
   onScopeDispose(() => {
     loadedForLineId = null
+    loadToken++
     userAnnotations?.release(holder, [...contentSettled])
   })
 
