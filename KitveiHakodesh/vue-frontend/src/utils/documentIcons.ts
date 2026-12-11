@@ -98,7 +98,7 @@ export interface DocumentIcon {
 const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   // One filled book glyph, spine on the right, for every book.
   book:     { key: 'book',     color: '#B5451B', icon20: IconLibraryGradient,       icon24: IconLibraryGradient },
-  // A book from an extra library (database added in Settings): the book with a green database badge.
+  // A book from an extra library (database added in Settings): the book with a green plus badge.
   extensionBook: { key: 'extensionBook', color: '#B5451B', icon20: IconExtensionLibrary, icon24: IconExtensionLibrary },
   pdf:      { key: 'pdf',      color: '#F2564F', icon20: IconDocumentPdf20Regular,   icon24: IconDocumentPdf24Regular },
   html:     { key: 'html',     color: '#0097fb', icon20: IconDocumentGlobe20Regular, icon24: IconDocumentGlobe24Regular },

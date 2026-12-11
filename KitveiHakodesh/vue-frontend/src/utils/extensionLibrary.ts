@@ -5,7 +5,7 @@
  */
 export const EXTENSION_LIBRARY_ID_BAND = 50_000_000
 
-/** Excel green: the database badge on an extra-library book. */
+/** Excel green: the plus badge on an extra-library book. */
 export const EXTENSION_LIBRARY_COLOR = '#107C41'
 
 /** Whether a book (or category) id belongs to an extra library. */
