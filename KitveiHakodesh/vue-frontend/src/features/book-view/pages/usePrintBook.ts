@@ -24,6 +24,7 @@ export interface PrintBookInput {
   bookHasTeamim: () => boolean
   headingLines: () => readonly number[] | null
   getAltTocPaths?: (lineIndex: number) => string[]
+  ensureTocAtLine?: (lineIndex: number) => Promise<unknown>
 }
 
 /** The papers a book can be printed on (twips; 1 in = 1440). */
@@ -89,6 +90,7 @@ export function usePrintBook(input: PrintBookInput) {
     bookHasTeamim: input.bookHasTeamim,
     headingLines: input.headingLines,
     getAltTocPaths: input.getAltTocPaths,
+    ensureTocAtLine: input.ensureTocAtLine,
     searchQuery: () => '',
     cleanTextFlags: cleanFlags,
     lineContent,

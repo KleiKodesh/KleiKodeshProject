@@ -129,14 +129,28 @@ export function pageHeaderText(first: string[], last: string[]): string {
 }
 
 /** A drawn page's running header: the alt-TOC path(s) at the page (the main TOC is in the address bar), in the top margin. */
-function addPageHeader(page: HTMLElement, getAltTocPaths: (line: number) => string[]): void {
+function addPageHeader(
+  page: HTMLElement,
+  getAltTocPaths: (line: number) => string[],
+  ensureAltTocPaths?: (line: number) => Promise<unknown>,
+): void {
   page.querySelector(':scope > .book-page-header')?.remove()
   const body = page.querySelector<HTMLElement>(':scope > .paged-page-body')
   const lines = [...(body?.querySelectorAll<HTMLElement>('[data-index]') ?? [])].map(row => Number(row.dataset.index)).filter(Number.isFinite)
   // a top margin too small for a line of header above the body: none (it would sit on the text)
   if (!body || lines.length === 0 || parseFloat(body.style.top) < 40) return
-  const text = pageHeaderText(getAltTocPaths(Math.min(...lines)), getAltTocPaths(Math.max(...lines)))
-  if (!text) return
+  const first = Math.min(...lines)
+  const last = Math.max(...lines)
+  const text = pageHeaderText(getAltTocPaths(first), getAltTocPaths(last))
+  if (!text) {
+    // The TOC at a line comes from the service: not known yet, the header is added once it is.
+    if (ensureAltTocPaths) {
+      void Promise.all([ensureAltTocPaths(first), ensureAltTocPaths(last)]).then(() => {
+        if (page.isConnected && pageHeaderText(getAltTocPaths(first), getAltTocPaths(last))) addPageHeader(page, getAltTocPaths)
+      }).catch(() => undefined)
+    }
+    return
+  }
   // on the page number's header line (the paging engine's --paged-number-header-top: the middle of the top margin)
   const bodyTop = parseFloat(body.style.top)
   const header = page.ownerDocument.createElement('div')
@@ -146,7 +160,12 @@ function addPageHeader(page: HTMLElement, getAltTocPaths: (line: number) => stri
   page.appendChild(header)
 }
 
-export function createBookPageDecorator(layoutKey: string, openingWord: boolean, getAltTocPaths?: (line: number) => string[]): (root: HTMLElement) => void {
+export function createBookPageDecorator(
+  layoutKey: string,
+  openingWord: boolean,
+  getAltTocPaths?: (line: number) => string[],
+  ensureAltTocPaths?: (line: number) => Promise<unknown>,
+): (root: HTMLElement) => void {
   const decisions = decisionsOf(layoutKey)
   const { singleLineRows, shortRows, oneLineRows, twoLineRows } = decisions
   const rowIndex = (element: HTMLElement) => (element.closest<HTMLElement>('[data-index]') ?? element.querySelector<HTMLElement>('[data-index]'))?.dataset.index
@@ -238,7 +257,7 @@ export function createBookPageDecorator(layoutKey: string, openingWord: boolean,
       if (isMeasuring) sizeNotches(root)
       else root.ownerDocument.defaultView?.requestAnimationFrame(() => sizeNotches(root))
     }
-    if (getAltTocPaths && root.classList.contains('paged-page')) addPageHeader(root, getAltTocPaths)
+    if (getAltTocPaths && root.classList.contains('paged-page')) addPageHeader(root, getAltTocPaths, ensureAltTocPaths)
     const paragraphs = [...root.querySelectorAll<HTMLElement>(PARAGRAPH_SELECTOR)]
     if (isMeasuring) decideParagraphs(paragraphs)
     else {

@@ -87,6 +87,8 @@ const props = defineProps<
     getTocPath?: (entry: TocEntry) => string
     /** Full path of every alt TOC covering a line — the scrollbar label. */
     getAltTocPaths?: (lineIndex: number) => string[]
+    /** Asks the service for the TOC at a line (the getters above read its cached answer). */
+    ensureTocAtLine?: (lineIndex: number) => Promise<unknown>
     /** The book's TOC — the scrollbar's landmarks, one tier per level. */
     tocEntries?: TocEntry[]
     selectedSectionLineIds?: number[] | null
@@ -333,6 +335,8 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
   getActiveAltTocEntry: () => props.getActiveAltTocEntry,
   getTocPath: () => props.getTocPath,
   getAltTocPaths: () => props.getAltTocPaths,
+  // The TOC at a line comes from the service: a line not asked yet is asked, and the label shows again.
+  requestLabelAt: (index) => (props.ensureTocAtLine ? props.ensureTocAtLine(index).then(() => undefined) : Promise.resolve()),
 })
 
 const { scrollToLine, scrollToLineId, lineIndexForId } = useBookViewLinesNavigation(
