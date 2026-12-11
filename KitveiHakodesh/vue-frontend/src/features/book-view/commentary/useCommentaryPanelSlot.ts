@@ -206,12 +206,29 @@ export function useCommentaryPanelSlot(
     // A closed panel has no tree to filter. Same guard the shared side panel had.
     if (!panel.commentaryVisible.value) return
     filterOpen.value = !filterOpen.value
+    if (filterOpen.value) tocOpen.value = false
     // The full book list is only worth fetching once a tree actually opens.
     if (filterOpen.value) shared.ensureStaticFilterGroupsLoaded()
   }
 
   function closeFilter() {
     filterOpen.value = false
+  }
+
+  // ── This panel's TOC tree ──────────────────────────────────────────────────
+  // The book's TOC, as a dropdown over this panel: a picked entry loads that section's
+  // commentary here only (source.loadTocEntry). One dropdown at a time.
+  const tocOpen = ref(false)
+  const hasToc = computed(() => shared.tocEntries().length > 0)
+
+  function toggleToc() {
+    if (!panel.commentaryVisible.value) return
+    tocOpen.value = !tocOpen.value
+    if (tocOpen.value) filterOpen.value = false
+  }
+
+  function closeToc() {
+    tocOpen.value = false
   }
 
   // Closing the panel takes its tree with it, whatever closed it: the header's
@@ -224,6 +241,7 @@ export function useCommentaryPanelSlot(
   watch(panel.commentaryVisible, (visible) => {
     if (visible) return
     filterOpen.value = false
+    tocOpen.value = false
     detachment.attach()
   })
 
@@ -253,6 +271,10 @@ export function useCommentaryPanelSlot(
     filterOpen,
     toggleFilter,
     closeFilter,
+    tocOpen,
+    hasToc,
+    toggleToc,
+    closeToc,
     fraction,
     detachment,
     syncMode,

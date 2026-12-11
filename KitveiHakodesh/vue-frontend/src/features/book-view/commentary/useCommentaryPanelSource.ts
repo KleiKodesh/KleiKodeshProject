@@ -20,6 +20,8 @@ import { useCommentary, type CommentaryGroup } from './useCommentary'
 import type { CommentarySlot } from '../bookViewTypes'
 import { createCommentarySyncFollower, type CommentarySyncFollower, type CommentarySyncMode, type CommentarySyncRegistry } from '../useBookViewScrollSync'
 import { logged } from '@/utils/errorLog'
+import type { TocEntry } from '@/webview-host/queries.types'
+import type { SearchableTree } from '../toc/tocSearchUtils'
 
 type SectionRange = { fromIndex: number; toIndex: number }
 
@@ -46,6 +48,9 @@ export interface LiveCommentarySource {
   /** A range's line ids, null until all of them are loaded (ensureLineIds fetches them). */
   sectionLineIdsIn: (range: SectionRange | null) => number[] | null
   ensureLineIds: (start: number, end: number) => Promise<void>
+  /** The book's TOC: a panel's TOC tree loads the commentary of one section. */
+  tocEntries: () => TocEntry[]
+  tocSearchTree: () => SearchableTree | undefined
 }
 
 /** A panel's own line, held while it does not share the book's. */
@@ -72,6 +77,12 @@ export function useCommentaryPanelSource(
   visible: Ref<boolean>,
 ) {
   const own = shallowRef<OwnSource | null>(null)
+  /**
+   * The heading line of a TOC section picked in this panel's TOC tree: the panel shows that
+   * section's commentary on a line of its own, and the scroll does not move it, until the
+   * reader picks a line in the book or changes the panel's sync.
+   */
+  const tocPickLineId = ref<number | null>(null)
   const generation = ref(0)
 
   function createOwnSource(): OwnSource {
@@ -117,6 +128,8 @@ export function useCommentaryPanelSource(
         selectedLineId.value = live.selectedLineId.value
         commentaryLineId.value = live.commentaryLineId.value
         take()
+        // Last: it may release this source (back to the book's line, which is the same now).
+        tocPickLineId.value = null
       }
       watch(live.commentaryLineId, (id) => {
         if (!followsBook.value || id === live.sync.lastLiveCommit) return
@@ -128,7 +141,7 @@ export function useCommentaryPanelSource(
       onScopeDispose(() => live.sync.readerPicks.delete(onReaderPick))
       const follower = createCommentarySyncFollower(
         live.sync,
-        () => (followsBook.value ? syncMode.value : 'off'),
+        () => (followsBook.value && tocPickLineId.value == null ? syncMode.value : 'off'),
         commentaryLineId,
       )
       return { scope, selectedLineId, commentaryLineId, clearSection, data, follower }
@@ -142,7 +155,7 @@ export function useCommentaryPanelSource(
 
   // A panel that does not follow the book keeps its line while it is closed too; one
   // in another mode needs a line of its own only while it shows.
-  const needsOwn = computed(() => !followsBook.value || (visible.value && syncMode.value !== live.liveSyncMode()))
+  const needsOwn = computed(() => !followsBook.value || tocPickLineId.value != null || (visible.value && syncMode.value !== live.liveSyncMode()))
 
   function switchSource(needs: boolean) {
     if (needs === (own.value != null)) return
@@ -169,9 +182,22 @@ export function useCommentaryPanelSource(
     watch(needsOwn, (needs) => switchSource(needs), { flush: 'sync' })
     // A panel already on its own line whose mode changes, or that follows the book
     // again, moves to the current place at once.
+    // A TOC section picked in the panel gives way to the sync, too.
     watch([syncMode, followsBook], () => {
+      tocPickLineId.value = null
       if (own.value && followsBook.value) live.sync.resync(own.value.follower)
     })
+  }
+
+  /** Show the commentary of the TOC section this entry heads, in this panel only (the book does not move). */
+  function loadTocEntry(entry: TocEntry) {
+    if (entry.lineId == null) return
+    tocPickLineId.value = entry.lineId
+    const anchor = own.value // created at once: the needsOwn watcher runs on 'sync' flush
+    if (!anchor) return
+    anchor.clearSection()
+    anchor.selectedLineId.value = entry.lineId
+    anchor.commentaryLineId.value = entry.lineId
   }
 
   onScopeDispose(releaseOwnSource)
@@ -196,6 +222,11 @@ export function useCommentaryPanelSource(
     ownAnchor: computed<OwnCommentaryAnchor | null>(() => own.value),
     generation,
     start,
+    loadTocEntry,
+    tocEntries: live.tocEntries,
+    tocSearchTree: live.tocSearchTree,
+    /** The TOC entry's heading line picked in this panel, while it shows that section. */
+    tocPickLineId,
   }
 }
 

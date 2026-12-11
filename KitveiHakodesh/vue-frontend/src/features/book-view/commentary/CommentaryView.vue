@@ -123,6 +123,9 @@ const props = defineProps<{
   currentMatchOccurrence?: number
   pinnedGroup?: PinnedCommentaryGroup | null
   filterVisible?: boolean
+  /** The panel's TOC tree is open, and whether the book has a TOC. */
+  tocVisible?: boolean
+  hasToc?: boolean
   /** The panel is shown in its own window, and whether it follows the book there. */
   detached?: boolean
   followsBook?: boolean
@@ -143,6 +146,7 @@ const emit = defineEmits<{
   'navigate-section': [direction: 'next' | 'prev', bookId: number]
   'open-book': [bookId: number, lineIndex: number]
   'toggle-filter-panel': []
+  'toggle-toc-panel': []
   'toggle-search': []
   'toggle-detached': []
   'toggle-follows-book': []
@@ -833,6 +837,7 @@ defineExpose({
   activeBookId,
   captureScrollPos,
   getFilterButtonEl: () => headerNavRef.value?.filterBtnRef ?? null,
+  getTocButtonEl: () => headerNavRef.value?.tocBtnRef ?? null,
 })
 
 const activeTocPath = computed(() =>
@@ -973,6 +978,9 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
           :scroll-to-group="scrollToGroup"
           :active-pinned-group="isScrollerOpen ? activePinnedGroup : (props.pinnedGroup ?? null)"
           :filter-visible="props.filterVisible"
+          :toc-visible="props.tocVisible"
+          :has-toc="props.hasToc"
+          @toggle-toc="emit('toggle-toc-panel')"
           :active-toc-path="activeTocPath"
           :detached="props.detached"
           :follows-book="props.followsBook"

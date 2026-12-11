@@ -265,6 +265,8 @@ export function useBookView(
     headingSectionRange,
     sectionLineIdsIn,
     ensureLineIds,
+    tocEntries: () => tocEntries.value,
+    tocSearchTree: () => tocSearchTree.value,
     bookId,
     hiddenOnScan: (group: { bookTitle: string }) =>
       showingScannedPdf.value && isPrintedOnScannedDaf(group.bookTitle, bookTitleFromLibrary.value ?? ''),
