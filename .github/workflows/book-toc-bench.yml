@@ -1,0 +1,48 @@
+name: Book TOC bench
+
+# Times the book view's TOC service ops (open, windows, search, lookups) on the books with the
+# biggest TOCs in the real Otzaria seforim.db. Read the WORST lines at the end of the log.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "The commit/branch to measure"
+        default: "master"
+      books:
+        description: "How many of the biggest-TOC books"
+        default: "30"
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          path: code
+          ref: "${{ inputs.ref }}"
+      - name: Only the KitveiHakodesh submodules
+        run: git -C code submodule update --init --recursive --depth 1 KitveiHakodesh || git -C code submodule update --init --recursive KitveiHakodesh
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Download Otzaria seforim.db (streamed)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
+          echo "Otzaria release: $tag"; ls -l /c/dlwork/seforim.db
+      - name: Time the TOC ops
+        run: |
+          set -o pipefail
+          dotnet build -c Release .github/parity/BookTocBench -o rig -v q \
+            -p:CoreDir="$GITHUB_WORKSPACE/code/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
+          rig/BookTocBench.exe 'C:/dlwork/seforim.db' '${{ inputs.books }}' 2>&1 | tee bench.txt

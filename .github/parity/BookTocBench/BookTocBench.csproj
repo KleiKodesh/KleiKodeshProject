@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- CI-only rig (.github/workflows/book-toc-bench.yml): times the book TOC service ops
+       over the real seforim.db with the checked-out commit's Core. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>BookTocBench</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(CoreDir)/KitveiHakodesh.Core.csproj" />
+  </ItemGroup>
+</Project>
