@@ -21,6 +21,10 @@ const props = defineProps<{
   extraTabLabel?: string
   /** The page's own yes/no options, under the word order row. */
   pageToggles?: PageToggle[]
+  /** Search by meaning on; undefined = the page does not offer it (no [words | meaning] row). */
+  searchByMeaning?: boolean
+  /** Turns search by meaning on; false = no pack on disk (the panel opens its extra tab, which offers the download). */
+  pickMeaning?: () => Promise<boolean>
 }>()
 
 const emit = defineEmits<{
@@ -30,6 +34,7 @@ const emit = defineEmits<{
   setAllWords: [WordOption, boolean]
   'update:perWord': [PerWord]
   setPageToggle: [string, boolean]
+  'update:searchByMeaning': [boolean]
   close: []
 }>()
 
@@ -93,6 +98,11 @@ function toggleWord(core: string, option: WordOption) {
   emit('update:perWord', next)
 }
 
+async function chooseMeaning() {
+  if (props.searchByMeaning || !props.pickMeaning) return
+  if (!(await props.pickMeaning())) activeTab.value = 'extra'
+}
+
 function onDistanceInput(event: Event) {
   const value = parseInt((event.target as HTMLInputElement).value, 10)
   if (!isNaN(value) && value >= 0) emit('update:maxWordDistance', value)
@@ -137,6 +147,19 @@ function onContextWordsInput(event: Event) {
     </div>
 
     <div v-if="activeTab === 'options'" class="panel-body">
+      <!-- Search mode: words or meaning (pages that offer meaning). The word options below apply to words only. -->
+      <template v-if="props.searchByMeaning !== undefined">
+        <div class="option-row">
+          <span class="option-label">{{ $t('fullTextSearch.options.searchBy') }}</span>
+          <div class="toggle-group">
+            <button class="toggle-btn" :class="{ active: !props.searchByMeaning }" @click="emit('update:searchByMeaning', false)">{{ $t('fullTextSearch.options.byWords') }}</button>
+            <button class="toggle-btn" :class="{ active: props.searchByMeaning }" @click="chooseMeaning">{{ $t('fullTextSearch.options.byMeaning') }}</button>
+          </div>
+        </div>
+        <div v-if="!props.searchByMeaning" class="option-separator" />
+      </template>
+
+      <template v-if="!props.searchByMeaning">
       <!-- Word distance -->
       <div class="option-row">
         <label class="option-label" for="word-distance-input">{{ $t('fullTextSearch.options.wordDistance') }}</label>
@@ -229,6 +252,7 @@ function onContextWordsInput(event: Event) {
           >{{ word }}</button>
         </div>
       </div>
+      </template>
     </div>
 
     <div v-else-if="activeTab === 'syntax'" class="syntax-help">

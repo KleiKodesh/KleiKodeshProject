@@ -5,6 +5,7 @@
     "sortBookName": "Book name",
     "sortAuthorName": "Author name",
     "sortChronological": "Chronological",
+    "placeholderMeaning": "Search by meaning...",
     "placeholderEnter": "Enter text to search...",
     "placeholderFilterHint": "Add {'@'} to filter by book or category",
     "filterCount": "Filter: {n} books",
@@ -71,6 +72,9 @@
     "syntax": "Search syntax",
     "allWords": "All words",
     "perWord": "Per word",
+    "searchBy": "Search by",
+    "byWords": "Words",
+    "byMeaning": "Meaning",
     "perWordEmpty": "Type words in the search box",
     "clear": "Clear",
     "wordDistance": "Maximum distance between words",
@@ -98,7 +102,6 @@
   },
   "semantic": {
     "tab": "Semantic search",
-    "use": "Search by meaning",
     "useHint": "Finds passages that say the same thing in other words. Uses Pardes's model and vectors.",
     "library": "Library",
     "kinds": {

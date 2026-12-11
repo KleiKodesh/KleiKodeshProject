@@ -5,6 +5,7 @@
     "sortBookName": "שם הספר",
     "sortAuthorName": "שם המחבר",
     "sortChronological": "סדר כרונולוגי",
+    "placeholderMeaning": "חפש לפי משמעות...",
     "placeholderEnter": "הזן טקסט לחיפוש...",
     "placeholderFilterHint": "הוסף {'@'} לסינון לפי ספר או קטגוריה",
     "filterCount": "סינון: {n} ספרים",
@@ -71,6 +72,9 @@
     "syntax": "תחביר חיפוש",
     "allWords": "כל המילים",
     "perWord": "לפי מילה",
+    "searchBy": "חפש לפי",
+    "byWords": "מילים",
+    "byMeaning": "משמעות",
     "perWordEmpty": "הקלד מילים בתיבת החיפוש",
     "clear": "נקה",
     "wordDistance": "מרחק מקסימלי בין מילים",
@@ -98,7 +102,6 @@
   },
   "semantic": {
     "tab": "חיפוש סמנטי",
-    "use": "חיפוש לפי משמעות",
     "useHint": "מוצא קטעים שאומרים את אותו הדבר במילים אחרות. משתמש במודל ובווקטורים של פרדס.",
     "library": "ספרייה",
     "kinds": {

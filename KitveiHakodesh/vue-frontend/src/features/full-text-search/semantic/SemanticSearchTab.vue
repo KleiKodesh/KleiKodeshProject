@@ -1,14 +1,12 @@
 <script setup lang="ts">
 /**
- * The search options' "Semantic search" tab: the switch (search by meaning), the library and the pack that
+ * The search options' "Semantic search" tab (the words / meaning switch is on the options tab): the library and the pack that
  * fits it (found in place — Pardes's own folders beside its library — or downloaded into our folder), the
  * download / update with progress, size and free space, and grading consent. Everything shown comes from
  * Core (semanticStatus); the tab only asks.
  */
 import { computed, onMounted, onScopeDispose, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { storeToRefs } from 'pinia'
-import { useSettingsStore } from '@/stores/settingsStore'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import {
   semanticStatus, semanticCheckUpdates, semanticInstall, semanticCancelInstall, semanticPickFolder,
@@ -16,10 +14,10 @@ import {
   type SemanticSearchStatus, type SemanticPackProgress,
 } from '@/webview-host/semanticApi'
 
-const emit = defineEmits<{ changed: [] }>()
+/** The pack was deleted: the page goes back to search by words. */
+const emit = defineEmits<{ removed: [] }>()
 const { t } = useI18n()
 const hostWindow = useHostWindow()
-const { searchSemantic } = storeToRefs(useSettingsStore())
 
 const status = ref<SemanticSearchStatus | null>(null)
 const progress = ref<SemanticPackProgress | null>(null)
@@ -55,7 +53,6 @@ onMounted(() => {
 })
 
 const where = computed(() => status.value?.pack.source === 'library' ? t('fullTextSearch.semantic.whereLibrary') : t('fullTextSearch.semantic.whereApp'))
-const canUse = computed(() => !!status.value?.pack.fits)
 const offerDownload = computed(() => !!status.value && !status.value.unsupported && !busy.value
   && !!status.value.availableTag && status.value.updateAvailable)
 const downloadBytes = computed(() => status.value?.updateBytes || status.value?.availableBytes || 0)
@@ -65,11 +62,6 @@ const phaseText = computed(() => {
   return t(`fullTextSearch.semantic.phase.${p.phase}`, { error: p.error ?? '' })
 })
 const percent = computed(() => progress.value && progress.value.total > 0 ? Math.floor(100 * progress.value.done / progress.value.total) : 0)
-
-function toggleUse(value: boolean) {
-  searchSemantic.value = value
-  emit('changed')
-}
 
 async function download() { progress.value = await semanticInstall() }
 async function cancel() { progress.value = await semanticCancelInstall() }
@@ -81,7 +73,7 @@ async function remove() {
   if (!hostWindow.confirm(t('fullTextSearch.semantic.removeConfirm', { size: mb(status.value.pack.bytes) }))) return
   const r = await semanticRemove()
   if (r.error) console.error('[SemanticSearchTab] remove failed:', r.error)
-  else if (searchSemantic.value) toggleUse(false)
+  else emit('removed')
   removeMessage.value = r.error || t('fullTextSearch.semantic.removed', { size: mb(r.freed) })
   await refresh()
 }
@@ -104,11 +96,6 @@ async function deleteSent() {
 
 <template>
   <div class="semantic-tab">
-    <label class="row use">
-      <input type="checkbox" :checked="searchSemantic" :disabled="!canUse && !searchSemantic"
-             @change="toggleUse(($event.target as HTMLInputElement).checked)" />
-      <span>{{ t('fullTextSearch.semantic.use') }}</span>
-    </label>
     <div class="hint">{{ t('fullTextSearch.semantic.useHint') }}</div>
 
     <template v-if="status">
@@ -185,7 +172,6 @@ async function deleteSent() {
 <style scoped>
 .semantic-tab { display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow-y: auto; font-size: 13px; }
 .row { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-.use { font-weight: 600; }
 .hint, .dim { color: var(--text-secondary); font-size: 12px; }
 .section { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--border-color); padding-top: 8px; }
 .label { font-weight: 600; }

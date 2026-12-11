@@ -31,6 +31,8 @@ const props = withDefaults(defineProps<{
   atFilterCount: number
   isOptionsOpen: boolean
   isOptionsActive: boolean
+  /** The box searches by meaning: a plain placeholder saying so (no word-syntax examples). */
+  byMeaning?: boolean
   /** False while the options show as the empty page's card: a dropdown of them is redundant. */
   showOptionsToggle?: boolean
   /** False while the empty page's card shows its own filter dropdown beside its tabs. */
@@ -253,7 +255,7 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
         v-model="localQuery"
         type="search"
         class="search-input"
-        :placeholder="placeholder"
+        :placeholder="props.byMeaning ? t('fullTextSearch.bar.placeholderMeaning') : placeholder"
         :disabled="disabled"
         spellcheck="true"
         autocomplete="off"

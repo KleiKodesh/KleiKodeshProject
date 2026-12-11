@@ -174,7 +174,10 @@ const _scrollMirror = startFresh ? null : lsGet<{ i: number; o: number }>(scroll
 const initialScrollIndex = ref<number | undefined>(_scrollMirror?.i)
 const initialScrollOffset = ref<number | undefined>(_scrollMirror?.o)
 const isOptionsOpen = ref(false)
-const optionsPanel = useOptionsPanelBinding({ maxWordDistance, requireOrdered, allWords, setAllWords, perWord, query: searchQuery })
+const optionsPanel = useOptionsPanelBinding({
+  maxWordDistance, requireOrdered, allWords, setAllWords, perWord, query: searchQuery,
+  onSearchModeChanged: () => onSemanticChanged(),
+})
 const optionsPanelRef = computed(() => (layoutRef.value?.optionsPanel ?? null) as HTMLElement | null)
 // Scroll position owned here — updated by SearchResultsList via saveScroll emit
 // Set for one tick while the searchRestore watcher is applying a history position, so the
@@ -284,7 +287,7 @@ function onSearch(q: string) {
     handleSearch(term)
   }
 }
-/** The semantic switch changed: the shown query runs again in the other mode. */
+/** The search mode (words / meaning) changed: the shown query runs again in the other mode. */
 function onSemanticChanged() {
   if (searchQuery.value.trim()) onSearch(searchQuery.value)
 }
@@ -526,7 +529,7 @@ onBeforeUnmount(() => {
     :instance-key="String(tabId)"
   >
     <template #options-extra>
-      <SemanticSearchTab @changed="onSemanticChanged" />
+      <SemanticSearchTab @removed="optionsPanel.on['update:searchByMeaning'](false)" />
     </template>
     <template #bar>
       <FullTextSearchBar
@@ -539,7 +542,8 @@ onBeforeUnmount(() => {
         :filter-active="filterActive"
         :at-filter-count="atFilters.length"
         :is-options-open="isOptionsOpen"
-        :is-options-active="isOptionsActive"
+        :is-options-active="isOptionsActive || settings.searchSemantic"
+        :by-meaning="settings.searchSemantic"
         :show-options-toggle="!showOptionsCard"
         :show-filter-toggle="false"
         :results-keydown="onResultsKeydown"
