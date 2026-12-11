@@ -248,21 +248,6 @@ const outline = usePdfOutline(pdf.pdfDocument, pdf.pageNumber)
 // Outline editing; outlineEdit.buildSaveOutline() is what the save passes as saveDocument({ outline }).
 const outlineEdit = usePdfOutlineEdit(outline, pdf.pdfDocument, pdf.pageNumber, ocrSourceOf)
 const tocVisible = ref(false)
-// The page's width at its zoom with nothing beside it. A fit preset (page width, auto, fit page)
-// re-fits to whatever room is left, so it is only read while the panel is not inline; a free
-// zoom keeps its size, so it is read always.
-const PAGE_SIDE_MARGIN = 16
-const fullPageWidth = ref(0)
-pdf.eventBus.on('scalechanging', () => {
-  if (sidePanelIsOverlay.value || !tocVisible.value || pdf.preset.value === null) {
-    const view = pdf.viewer.value?.getPageView(pdf.pageNumber.value - 1) as { width?: number } | undefined
-    if (view?.width) fullPageWidth.value = view.width
-  }
-})
-pdf.eventBus.on('pagesloaded', () => {
-  const view = pdf.viewer.value?.getPageView(pdf.pageNumber.value - 1) as { width?: number } | undefined
-  if (view?.width) fullPageWidth.value = view.width
-})
 const tocToggleButton = ref<HTMLElement | null>(null)
 const sidePanelResizeArea = ref<HTMLElement | null>(null)
 const {
@@ -274,9 +259,6 @@ const {
 } = useSidePanelLayout({
   pageElement: root,
   resizeArea: sidePanelResizeArea,
-  // Push the pages aside only when the page still shows at its full width beside the panel;
-  // otherwise the panel floats over them.
-  inlineWhen: (width, panelWidth) => width - panelWidth - 6 >= fullPageWidth.value + 2 * PAGE_SIDE_MARGIN,
 })
 // The panel's mode (outline, bookmarks, comments, thumbnails, search results): the last one used, shared by
 // every PDF (and window) of the workspace; the table of contents until the reader picks another.
