@@ -133,6 +133,8 @@ public sealed partial class SeforimDbCatalogIndex
         public static string Term(string field, string value) => $"{{\"type\":\"term\",\"field\":{Str(field)},\"value\":{Str(value)}}}";
         public static string TermU64(string field, ulong value) => $"{{\"type\":\"term\",\"field\":{Str(field)},\"value\":{value}}}";
         public static string Terms(string field, IEnumerable<string> values) => $"{{\"type\":\"terms\",\"field\":{Str(field)},\"values\":[{string.Join(",", values.Select(Str))}]}}";
+        /// <summary>min &lt;= field &lt;= max on a u64 fast field.</summary>
+        public static string RangeU64(string field, ulong min, ulong max) => $"{{\"type\":\"range\",\"field\":{Str(field)},\"min\":{min},\"max\":{max}}}";
         public static string Prefix(string field, string value) => $"{{\"type\":\"prefix\",\"field\":{Str(field)},\"value\":{Str(value)}}}";
         /// <summary>Lucene's FuzzyQuery(term, maxEdits): transpositions count one edit, no prefix, its 50 best terms
         /// over the whole index by similarity 1 - edits / min(length), terms of similarity 0 or less dropped.</summary>
@@ -250,6 +252,15 @@ public sealed partial class SeforimDbCatalogIndex
     /// query-time MUST_NOT on the category ancestors, no index change.</summary>
     public List<CatalogTocHit> Search(string query, IReadOnlyCollection<int>? categoryIds,
         IReadOnlyCollection<int>? excludedCategoryIds, CancellationToken ct = default)
+        => SearchScoped(query, categoryIds, CategoryFilter(categoryIds), excludedCategoryIds, ct, keepEveryLevel: false);
+
+    /// <summary>The catalog search over ONE book's TOC entries (the book view's TOC panel):
+    /// the catalog's own matching and ranking, the scope a bookIdValue filter.</summary>
+    public List<CatalogTocHit> SearchInBook(string query, int bookId, CancellationToken ct = default)
+        => SearchScoped(query, null, Q.RangeU64(FieldBookIdDv, (ulong)bookId, (ulong)bookId), null, ct, keepEveryLevel: true);
+
+    private List<CatalogTocHit> SearchScoped(string query, IReadOnlyCollection<int>? categoryIds, string? scope,
+        IReadOnlyCollection<int>? excludedCategoryIds, CancellationToken ct, bool keepEveryLevel)
     {
         if (categoryIds is { Count: 0 }) return [];
         var tokens = SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
@@ -264,8 +275,8 @@ public sealed partial class SeforimDbCatalogIndex
         }
         try
         {
-            var entries = RankOnIndex(lease.Index, new VariantLookup(lease.Index), tokens, query, CategoryFilter(categoryIds),
-                CategoryFilter(excludedCategoryIds is { Count: > 0 } ? excludedCategoryIds : null), ct, out var sources);
+            var entries = RankOnIndex(lease.Index, new VariantLookup(lease.Index), tokens, query, scope,
+                CategoryFilter(excludedCategoryIds is { Count: > 0 } ? excludedCategoryIds : null), ct, out var sources, keepEveryLevel);
             try
             {
                 return MaterializeRange(entries, 0, Math.Min(MaterializeCap, entries.Count), categoryIds is not null, ct);
@@ -291,14 +302,14 @@ public sealed partial class SeforimDbCatalogIndex
     private List<RankedEntry> RankOnIndex(
         DocumentsIndex index, VariantLookup variants,
         List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, string query, string? scope, string? exclude, CancellationToken ct,
-        out List<DocumentMatches> sources)
+        out List<DocumentMatches> sources, bool keepEveryLevel = false)
     {
         // Every match set the passes open: the entries read their stored fields through them,
         // so the caller frees them (all of them, on any path) when it is done with the entries.
         sources = [];
         try
         {
-            return RankOnIndexCore(index, variants, tokens, query, scope, exclude, ct, sources);
+            return RankOnIndexCore(index, variants, tokens, query, scope, exclude, ct, sources, keepEveryLevel);
         }
         catch
         {
@@ -310,7 +321,7 @@ public sealed partial class SeforimDbCatalogIndex
     private List<RankedEntry> RankOnIndexCore(
         DocumentsIndex index, VariantLookup variants,
         List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, string query, string? scope, string? exclude, CancellationToken ct,
-        List<DocumentMatches> sources)
+        List<DocumentMatches> sources, bool keepEveryLevel)
     {
         // The query-side word sets every key is measured against, decided once per search.
         var queryWords = SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants);
@@ -337,7 +348,7 @@ public sealed partial class SeforimDbCatalogIndex
         // pass's own scope and exclusion already hold for every hit).
         var literalQuery = BuildQuery(tokens, fuzzy: false, variants: null);
 
-        var pass = new PassInputs(tokens, variants, literalQuery, coveredTitles, queryWords, queryCounts, orderWords, queryQuotedKeys, scope, exclude);
+        var pass = new PassInputs(tokens, variants, literalQuery, coveredTitles, queryWords, queryCounts, orderWords, queryQuotedKeys, scope, exclude, keepEveryLevel);
 
         // Normal pass: exact + כתיב/ה-prefix variants (never fuzzy).
         var hits = RankPass(index, pass, fuzzy: false, ct, sources);
@@ -437,7 +448,7 @@ public sealed partial class SeforimDbCatalogIndex
     private sealed record PassInputs(
         List<SeforimDbCatalogTextNormalizer.QueryToken> Tokens, VariantLookup Variants, string? LiteralQuery,
         Dictionary<int, CoveredTitle> CoveredTitles, HashSet<string> QueryWords, Dictionary<string, int> QueryCounts,
-        List<string> OrderWords, HashSet<string>? QueryQuotedKeys, string? Scope, string? Exclude);
+        List<string> OrderWords, HashSet<string>? QueryQuotedKeys, string? Scope, string? Exclude, bool KeepEveryLevel = false);
 
     /// <summary>
     /// One search pass: run the query (optionally fuzzy) through <see cref="RankCollector"/>,
@@ -497,26 +508,30 @@ public sealed partial class SeforimDbCatalogIndex
         // The book's TITLE row, when it is the book's best match, is the shallowest address of
         // the WHOLE book: every structure collapses to it, also an alt structure that has no row
         // of its own at level 0 ("Tur" is the book, not six hundred of its hilchot headings).
-        var bestByStructure = new Dictionary<(bool IsLiteral, int Book, int StructureId), (int Matched, int Level)>();
-        var titleMatched = new Dictionary<(bool IsLiteral, int Book), int>();
-        foreach (var e in entries)
+        // A one-book search (the book view's TOC panel) lists every matching row: no trim.
+        if (!pass.KeepEveryLevel)
         {
-            var key = (e.Keys.IsLiteral, e.BookId, e.StructureId);
-            if (!bestByStructure.TryGetValue(key, out var best)
-                || e.Keys.WordsMatched > best.Matched
-                || (e.Keys.WordsMatched == best.Matched && e.Level < best.Level))
-                bestByStructure[key] = (e.Keys.WordsMatched, e.Level);
-            if (e.Level == 0) titleMatched[(e.Keys.IsLiteral, e.BookId)] = e.Keys.WordsMatched;
+            var bestByStructure = new Dictionary<(bool IsLiteral, int Book, int StructureId), (int Matched, int Level)>();
+            var titleMatched = new Dictionary<(bool IsLiteral, int Book), int>();
+            foreach (var e in entries)
+            {
+                var key = (e.Keys.IsLiteral, e.BookId, e.StructureId);
+                if (!bestByStructure.TryGetValue(key, out var best)
+                    || e.Keys.WordsMatched > best.Matched
+                    || (e.Keys.WordsMatched == best.Matched && e.Level < best.Level))
+                    bestByStructure[key] = (e.Keys.WordsMatched, e.Level);
+                if (e.Level == 0) titleMatched[(e.Keys.IsLiteral, e.BookId)] = e.Keys.WordsMatched;
+            }
+            // An entry whose OWN name holds a typed word beyond the title (LeafAddsWord) is never trimmed: a book with
+            // "daf 8" in its first edition and again under "second edition" must show both.
+            entries.RemoveAll(e =>
+            {
+                if (e.Keys.LeafAddsWord) return false;
+                var best = bestByStructure[(e.Keys.IsLiteral, e.BookId, e.StructureId)];
+                if (e.Keys.WordsMatched < best.Matched || e.Level > best.Level) return true;
+                return e.Level > 0 && titleMatched.TryGetValue((e.Keys.IsLiteral, e.BookId), out int byTitle) && byTitle >= e.Keys.WordsMatched;
+            });
         }
-        // An entry whose OWN name holds a typed word beyond the title (LeafAddsWord) is never trimmed: a book with
-        // "daf 8" in its first edition and again under "second edition" must show both.
-        entries.RemoveAll(e =>
-        {
-            if (e.Keys.LeafAddsWord) return false;
-            var best = bestByStructure[(e.Keys.IsLiteral, e.BookId, e.StructureId)];
-            if (e.Keys.WordsMatched < best.Matched || e.Level > best.Level) return true;
-            return e.Level > 0 && titleMatched.TryGetValue((e.Keys.IsLiteral, e.BookId), out int byTitle) && byTitle >= e.Keys.WordsMatched;
-        });
 
         // The order: the ranking keys (proximity included for a 2+ word query — how tightly
         // the query's words sit together in the path, below the accuracy keys so a variant

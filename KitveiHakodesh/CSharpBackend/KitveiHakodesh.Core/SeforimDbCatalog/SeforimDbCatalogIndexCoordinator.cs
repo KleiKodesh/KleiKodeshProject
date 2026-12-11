@@ -66,6 +66,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
         /// <summary>Same as <see cref="_searchCts"/> for category-SCOPED searches (the UserSpace
         /// page), so the catalog page and a scoped page never supersede each other.</summary>
         private CancellationTokenSource? _scopedSearchCts;
+        private CancellationTokenSource? _bookSearchCts;
 
         private readonly object _lock = new object();
         private SeforimDbCatalogIndex? _index;
@@ -563,6 +564,8 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             catch (ObjectDisposedException) { /* that search already finished and disposed it */ }
             try { Interlocked.Exchange(ref _scopedSearchCts, null)?.Cancel(); }
             catch (ObjectDisposedException) { /* that search already finished and disposed it */ }
+            try { Interlocked.Exchange(ref _bookSearchCts, null)?.Cancel(); }
+            catch (ObjectDisposedException) { /* that search already finished and disposed it */ }
         }
 
         /// <summary>
@@ -679,7 +682,12 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
         public CatalogTocSearchResult Search(string query, IReadOnlyCollection<int> categoryIds)
             => SearchCore(query, categoryIds, ref _scopedSearchCts);
 
-        private CatalogTocSearchResult SearchCore(string query, IReadOnlyCollection<int>? categoryIds, ref CancellationTokenSource? searchCts)
+        /// <summary><see cref="Search"/> over ONE book's TOC (the book view's TOC panel). Latest-wins
+        /// among book searches only; hidden shelves do not apply (the book is open).</summary>
+        public CatalogTocSearchResult SearchInBook(string query, int bookId)
+            => SearchCore(query, null, ref _bookSearchCts, bookId);
+
+        private CatalogTocSearchResult SearchCore(string query, IReadOnlyCollection<int>? categoryIds, ref CancellationTokenSource? searchCts, int? bookId = null)
         {
             EnsureIndex();
             var result = new CatalogTocSearchResult();
@@ -720,7 +728,9 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             {
                 // A reset racing in here disposes this index, which is the
                 // ObjectDisposedException the catch below turns into Superseded.
-                result.Results = index.Search(query, categoryIds, HiddenCategoryIds(), cts.Token);
+                result.Results = bookId is int book
+                    ? index.SearchInBook(query, book, cts.Token)
+                    : index.Search(query, categoryIds, HiddenCategoryIds(), cts.Token);
             }
             catch (OperationCanceledException)
             {

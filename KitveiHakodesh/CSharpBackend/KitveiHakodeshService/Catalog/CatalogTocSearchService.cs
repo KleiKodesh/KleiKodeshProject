@@ -88,6 +88,8 @@ public sealed class CatalogTocSearchService
 
     public CatalogTocSearchResult Search(string query) => _coordinator.Search(query);
 
+    public CatalogTocSearchResult SearchInBook(string query, int bookId) => _coordinator.SearchInBook(query, bookId);
+
     public CatalogTitleSearchResult SearchTitles(string query) => _coordinator.SearchTitles(query);
 }
 

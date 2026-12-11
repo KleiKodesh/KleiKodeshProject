@@ -1495,10 +1495,27 @@ public sealed class Dispatcher(
                 case "tocSearch":
                 {
                     var a = MsgPack.De<BookTocSearchArgs>(req.Args);
-                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
-                    var result = new BookTocSearchResult();
-                    foreach (var h in view.Search(a.Query, a.Limit <= 0 ? 100 : a.Limit))
-                        result.Hits.Add(new BookTocSearchHit { Pane = h.Pane, Node = h.Node, Path = h.Path });
+                    // The catalog index, searched in this book only (its matching and ranking);
+                    // each hit is mapped to the book's TOC row on its line (rows of that line only).
+                    var found = catalogToc.SearchInBook(a.Query ?? "", a.BookId);
+                    var result = new BookTocSearchResult { Ready = found.Ready, Superseded = found.Superseded };
+                    if (found.Ready && !found.Superseded)
+                    {
+                        var view = seforim.Queries.GetBookTocLazyView(a.BookId, a.TitleMap());
+                        int limit = a.Limit <= 0 ? 100 : a.Limit;
+                        var seen = new HashSet<(int, long)>();
+                        foreach (var h in found.Results)
+                        {
+                            if (h.Level == 0) continue; // the book's own title row
+                            string last = h.TocPath;
+                            int cut = last.LastIndexOf(" / ", StringComparison.Ordinal);
+                            if (cut >= 0) last = last[(cut + 3)..];
+                            if (view.EntryForSearchHit(h.StructureId, h.LineIndex, last.Trim()) is not { } e) continue;
+                            if (!seen.Add((e.Pane, e.Node.Id))) continue;
+                            result.Hits.Add(new BookTocSearchHit { Pane = e.Pane, Node = e.Node, Path = h.TocPath });
+                            if (result.Hits.Count >= limit) break;
+                        }
+                    }
                     return RpcResponse.Ok(MsgPack.Ser(result));
                 }
 

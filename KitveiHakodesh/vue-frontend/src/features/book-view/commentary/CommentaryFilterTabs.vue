@@ -57,9 +57,9 @@ watch([tocQuery, () => source.value.bookId], async ([query]) => {
   const asked = ++searchAsk
   const bookId = source.value.bookId
   if (!query.trim() || bookId == null) { results.value = null; return }
-  const hits = await searchBookToc(bookId, query, 100, source.value.toc.titles()).catch(() => [] as BookTocSearchHit[])
-  if (asked !== searchAsk) return
-  const main = hits.filter((h) => h.pane === 0)
+  const found = await searchBookToc(bookId, query, 100, source.value.toc.titles()).catch(() => ({ ready: true, hits: [] as BookTocSearchHit[] }))
+  if (asked !== searchAsk || !found) return
+  const main = found.hits.filter((h) => h.pane === 0)
   results.value = {
     query,
     entries: main.map((h) => ({ ...h.entry, parentId: null })),

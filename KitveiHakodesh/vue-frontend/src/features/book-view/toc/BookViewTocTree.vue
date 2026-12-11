@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { TocPersistState } from '../bookViewTypes'
 import type { TocEntry } from '@/webview-host/queries.types'
 import type { TreeSearcher } from '@/utils/segmentSearchTree'
@@ -47,24 +48,32 @@ const altKey = computed(() => props.outline?.structures.map((s) => s.id).join(',
 // Alt ids may collide with main TOC ids, so alt result rows get negative ids and are
 // mapped back to their own entry on select.
 
+const { t } = useI18n()
 const altId = (id: number) => -id - 1
-const results = ref<{ query: string; entries: TocEntry[]; hits: Map<number, BookTocSearchHit> } | null>(null)
+const results = ref<{ query: string; ready: boolean; entries: TocEntry[]; hits: Map<number, BookTocSearchHit> } | null>(null)
 let searchAsk = 0
+/** Bumped every 2 s while the catalog index is still being built, to search again. */
+const indexRetry = ref(0)
+let indexRetryTimer: ReturnType<typeof setTimeout> | undefined
+onBeforeUnmount(() => clearTimeout(indexRetryTimer))
 
 watch(
-  () => [searchQuery.value, props.bookId, props.outline] as const,
+  () => [searchQuery.value, props.bookId, props.outline, indexRetry.value] as const,
   async ([query]) => {
     const asked = ++searchAsk
     if (!query.trim() || !props.outline) { results.value = null; return }
-    const hits = await searchBookToc(props.bookId, query, 100, props.titles).catch(() => [] as BookTocSearchHit[])
-    if (asked !== searchAsk) return
+    const found = await searchBookToc(props.bookId, query, 100, props.titles).catch(() => ({ ready: true, hits: [] as BookTocSearchHit[] }))
+    if (asked !== searchAsk || !found) return
+    const hits = found.hits
     const byId = new Map<number, BookTocSearchHit>()
     const entries = hits.map((h) => {
       const id = h.pane === 1 ? altId(h.entry.id) : h.entry.id
       byId.set(id, h)
       return { ...h.entry, id, parentId: null }
     })
-    results.value = { query, entries, hits: byId }
+    results.value = { query, ready: found.ready, entries, hits: byId }
+    clearTimeout(indexRetryTimer)
+    if (!found.ready) indexRetryTimer = setTimeout(() => { indexRetry.value++ }, 2000)
   },
   { immediate: true },
 )
@@ -116,8 +125,9 @@ defineExpose({ snapshotState })
     @focus-list="focusTocList"
     @reset="resetTrees"
   >
+    <div v-if="searchQuery && results && !results.ready" class="toc-body toc-search-indexing">{{ t('bookView.toc.searchIndexing') }}</div>
     <TocTreeSection
-      v-if="searchQuery && results"
+      v-else-if="searchQuery && results"
       ref="resultsSectionRef"
       class="toc-body"
       :title="null"
@@ -160,6 +170,10 @@ defineExpose({ snapshotState })
 </template>
 
 <style scoped>
+.toc-search-indexing {
+  padding: 12px;
+  opacity: 0.75;
+}
 .toc-body {
   flex: 1;
   min-height: 0;

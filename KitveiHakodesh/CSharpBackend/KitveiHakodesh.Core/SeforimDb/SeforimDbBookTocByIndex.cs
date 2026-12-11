@@ -565,6 +565,21 @@ namespace KitveiHakodesh.Core.SeforimDb
             lock (Sync) return _whole != null ? _whole.AltSections[section].RowsInLineRange(fromLine, toLine) : _altRows!.SectionInLineRange(section, fromLine, toLine);
         }
 
+        /// <summary>The book's TOC row a catalog-index hit names (the TOC panel's search): the
+        /// row of its structure on its line whose text is the hit's last path segment, else that
+        /// structure's first row on the line, else the main TOC's row for the line. Pane 0 = main,
+        /// 1 = alt. Read by index: only the rows on that one line.</summary>
+        public (int Pane, BookTocNode Node)? EntryForSearchHit(int structureId, int lineIndex, string lastSegment)
+        {
+            if (lineIndex < 0) return null;
+            int section = structureId == 0 ? -1 : AltStructures.FindIndex(x => x.Id == structureId);
+            var onLine = section >= 0 ? AltSectionInLineRange(section, lineIndex, lineIndex) : MainInLineRange(lineIndex, lineIndex);
+            var node = onLine.Find(x => string.Equals(x.Text?.Trim(), lastSegment, StringComparison.Ordinal))
+                ?? (onLine.Count > 0 ? onLine[0] : null);
+            if (node != null) return (section >= 0 ? 1 : 0, node);
+            return MainAtLine(lineIndex) is { } main ? (0, main) : null;
+        }
+
         /// <summary>BookTocLookups.Landmarks (ints read, not rows).</summary>
         public List<(int Level, List<int> LineIndexes)> Landmarks()
         {

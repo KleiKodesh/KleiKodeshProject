@@ -213,7 +213,8 @@
       "section": "חלקים",
       "tikkunim": "תיקונים",
       "vavimandamudim": "ווים ועמודים"
-    }
+    },
+    "searchIndexing": "בונה את אינדקס החיפוש... החיפוש יעבוד בעוד רגע"
   },
   "readAloud": {
     "panel": "קריאה בקול",

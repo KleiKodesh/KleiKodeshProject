@@ -396,11 +396,16 @@ export async function getBookTocHeaderPath(
 
 export interface BookTocSearchHit { pane: BookTocPane; entry: TocEntry; path: string }
 
-/** The TOC search over both panes as one list (at most `limit` rows), as the view searched. */
-export async function searchBookToc(bookId: number, query: string, limit = 100, titles?: BookTocTitles): Promise<BookTocSearchHit[]> {
-  const r = await seforimOp<{ hits: { pane: BookTocPane; node: BookTocWireNode; path: string }[] }>(
+/** The book's TOC search: the catalog index searched in this book only (at most `limit` rows,
+ *  the catalog's ranking), each hit mapped to its TOC row. `ready` false: the catalog index is
+ *  still being built. Null: a newer search took over - discard. */
+export async function searchBookToc(
+  bookId: number, query: string, limit = 100, titles?: BookTocTitles,
+): Promise<{ ready: boolean; hits: BookTocSearchHit[] } | null> {
+  const r = await seforimOp<{ ready: boolean; superseded: boolean; hits: { pane: BookTocPane; node: BookTocWireNode; path: string }[] }>(
     'tocSearch', { bookId, query, limit, ...titleArgs(titles) })
-  return r.hits.map((h) => ({ pane: h.pane, entry: tocEntryFromWire(h.node, h.pane), path: h.path }))
+  if (r.superseded) return null
+  return { ready: r.ready, hits: r.hits.map((h) => ({ pane: h.pane, entry: tocEntryFromWire(h.node, h.pane), path: h.path })) }
 }
 
 export interface BookTocAtLine {

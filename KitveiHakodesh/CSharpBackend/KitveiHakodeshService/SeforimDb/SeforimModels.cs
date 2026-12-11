@@ -590,6 +590,10 @@ public sealed class BookTocSearchHit
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class BookTocSearchResult
 {
+    /// <summary>False while the catalog index has no reader yet (first build): show "indexing".</summary>
+    public bool Ready { get; set; }
+    /// <summary>A newer search took over: discard this answer.</summary>
+    public bool Superseded { get; set; }
     public List<BookTocSearchHit> Hits { get; set; } = new();
 }
 
