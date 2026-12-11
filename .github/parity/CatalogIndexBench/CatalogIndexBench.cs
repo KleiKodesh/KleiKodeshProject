@@ -113,4 +113,56 @@ foreach (var book in bigBooks)
         Console.WriteLine($"INBOOK book {book} q '{q}': {hits.Count} hits {ms:F1} ms");
     }
 Console.WriteLine($"INBOOK worst {worstInBook:F1} ms");
+
+// ── Old TOC search (BookTocView.Search over the whole TOC) vs the catalog one-book search ──
+var seforim = new KitveiHakodesh.Core.SeforimDb.SeforimDbQueries(dbPath);
+var rnd = new Random(7);
+int qTotal = 0, same = 0, bothEmpty = 0, oldOnlyAny = 0, newOnlyAny = 0, newEmptyOldNot = 0, oldEmptyNewNot = 0;
+long sumOld = 0, sumNew = 0, sumCommon = 0;
+foreach (var book in bigBooks)
+{
+    var whole = seforim.GetBookTocView(book, null);
+    var lazy = seforim.GetBookTocLazyView(book, null);
+    var texts = whole.Main.RowsInLineRange(0, int.MaxValue).Select(n => n.Text?.Trim() ?? "").Where(t => t.Length > 0).ToList();
+    var qs = new List<string> { "א", "פרק", "סימן ק", "הלכות שבת" };
+    for (int i = 0; i < 4 && texts.Count > 0; i++)
+    {
+        var t = texts[rnd.Next(texts.Count)];
+        var words = t.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        qs.Add(t);
+        qs.Add(words[0]);
+        if (words.Length > 1) qs.Add(words[0] + " " + words[1][..Math.Min(2, words[1].Length)]);
+    }
+    foreach (var q in qs.Distinct())
+    {
+        var oldHits = whole.Search(q, 100);
+        var oldSet = oldHits.Select(h => (h.Pane, h.Node.Id)).ToHashSet();
+        var newList = new List<((int, long) Key, string Path)>();
+        var seen = new HashSet<(int, long)>();
+        foreach (var h in index.SearchInBook(q, book))
+        {
+            if (h.Level == 0) continue;
+            string last = h.TocPath; int cut = last.LastIndexOf(" / ", StringComparison.Ordinal);
+            if (cut >= 0) last = last[(cut + 3)..];
+            if (lazy.EntryForSearchHit(h.StructureId, h.LineIndex, last.Trim()) is not { } e) continue;
+            if (!seen.Add((e.Pane, e.Node.Id))) continue;
+            newList.Add(((e.Pane, e.Node.Id), h.TocPath));
+            if (newList.Count >= 100) break;
+        }
+        var newSet = newList.Select(x => x.Key).ToHashSet();
+        int common = oldSet.Count(newSet.Contains);
+        qTotal++; sumOld += oldSet.Count; sumNew += newSet.Count; sumCommon += common;
+        if (oldSet.Count == 0 && newSet.Count == 0) bothEmpty++;
+        else if (oldSet.SetEquals(newSet)) same++;
+        if (oldSet.Count > common) oldOnlyAny++;
+        if (newSet.Count > common) newOnlyAny++;
+        if (newSet.Count == 0 && oldSet.Count > 0) newEmptyOldNot++;
+        if (oldSet.Count == 0 && newSet.Count > 0) oldEmptyNewNot++;
+        string ex(IEnumerable<string> xs) => string.Join(" | ", xs.Take(2).Select(x => x.Length > 60 ? x[..60] : x));
+        var onlyOld = oldHits.Where(h => !newSet.Contains((h.Pane, h.Node.Id))).Select(h => h.Path);
+        var onlyNew = newList.Where(x => !oldSet.Contains(x.Key)).Select(x => x.Path);
+        Console.WriteLine($"CMP book {book} q '{q}': old {oldSet.Count} new {newSet.Count} common {common}; only-old: {ex(onlyOld)}; only-new: {ex(onlyNew)}");
+    }
+}
+Console.WriteLine($"CMPSUM {qTotal} queries: identical sets {same}, both empty {bothEmpty}, old has rows new lacks {oldOnlyAny}, new has rows old lacks {newOnlyAny}, new empty but old not {newEmptyOldNot}, old empty but new not {oldEmptyNewNot}; rows old {sumOld} new {sumNew} common {sumCommon}");
 index.Dispose();
