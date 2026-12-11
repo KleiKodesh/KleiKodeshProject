@@ -371,7 +371,7 @@ public sealed partial class SeforimDbCatalogIndex
     /// releases the reader. Null when no index is open.
     /// </summary>
     public CatalogOrderedMatches? SearchOrdered(string query, IReadOnlyCollection<int>? categoryIds,
-        IReadOnlyCollection<int>? excludedCategoryIds, CancellationToken ct = default)
+        IReadOnlyCollection<int>? excludedCategoryIds, CancellationToken ct = default, bool booksOnly = false)
     {
         if (categoryIds is { Count: 0 }) return CatalogOrderedMatches.Empty(this);
         var tokens = SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
@@ -385,6 +385,8 @@ public sealed partial class SeforimDbCatalogIndex
             var scope = CategoryFilter(categoryIds);
             var entries = RankOnIndex(lease.Index, new VariantLookup(lease.Index), tokens, query, scope,
                 CategoryFilter(excludedCategoryIds is { Count: > 0 } ? excludedCategoryIds : null), ct, out var sources);
+            // Books only (the notebooks catalog): the book titles (level 0), no table-of-contents entries.
+            if (booksOnly) entries.RemoveAll(e => e.Level != 0);
             var paged = new CatalogOrderedMatches(this, lease, entries, sources, scope is not null);
             lock (_lock) _paged.Add(paged);
             return paged;

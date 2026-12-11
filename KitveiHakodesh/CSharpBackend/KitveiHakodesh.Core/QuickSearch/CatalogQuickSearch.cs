@@ -13,7 +13,7 @@ public static class CatalogQuickSearch
 
     public static async Task<GlobalQuickSearchResult> SearchAsync(
         string query, int[]? categoryIds, int firstRows, SeforimDbCatalogIndexCoordinator catalog,
-        GlobalQuickSearchSessions sessions, CancellationToken ct)
+        GlobalQuickSearchSessions sessions, CancellationToken ct, bool booksOnly = false)
     {
         // The page's whole first window comes with the answer (a tiles view shows hundreds of rows):
         // a second call for the rest of it made every new list draw late.
@@ -21,7 +21,7 @@ public static class CatalogQuickSearch
         var result = new GlobalQuickSearchResult();
         var (matches, status) = await Task.Run(() =>
         {
-            var found = catalog.SearchOrdered(query, categoryIds, out var state);
+            var found = catalog.SearchOrdered(query, categoryIds, out var state, booksOnly);
             return (found, state);
         }, ct);
         result.Catalog = status;
