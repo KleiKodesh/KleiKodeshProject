@@ -282,7 +282,13 @@ namespace KitveiHakodesh.Core.SeforimDb
         public int Count()
         {
             int count = _db.ReadBookTocMainCount(_bookId) - (_strippedRootId != null ? 1 : 0);
-            if (_seifimId is int sid && _simanOfTwin.Count > 0) count += _db.ReadBookTocSeifimCount(sid);
+            if (_seifimId is int sid && _simanOfTwin.Count > 0)
+            {
+                count += _db.ReadBookTocSeifimCount(sid);
+                // A siman whose twin another siman took (same line) adds no seifim (SeifimTocMerge keeps the last).
+                foreach (var (siman, twin) in _twinOfSiman)
+                    if (_simanOfTwin[twin] != siman) count -= _db.ReadBookTocAltChildCount(siman);
+            }
             return count;
         }
     }
