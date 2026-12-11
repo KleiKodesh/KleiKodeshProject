@@ -11,13 +11,13 @@
  * selectedSectionLineRange is the same lines as an index range [fromIndex, toIndex).
  */
 import { ref, computed, watch } from 'vue'
-import type { TocEntry } from '@/webview-host/queries.types'
 import type { LinesTable } from './lines/linesTable'
 import { logged } from '@/utils/errorLog'
 
 export function useBookViewLineSelection(
   lines: () => LinesTable,
-  tocEntries: () => TocEntry[],
+  /** The section a heading line opens (the service's answer; null toIndex: to the end); null when no heading. */
+  headingSection: (lineId: number) => Promise<{ fromIndex: number; toIndex: number | null } | null>,
   commentaryLineId: import('vue').Ref<number | null>,
   selectedLineId: import('vue').Ref<number | null>,
   /**
@@ -37,16 +37,32 @@ export function useBookViewLineSelection(
     manualSelectionRange.value = null
   }
 
-  /** The TOC section a heading line opens, as [fromIndex, toIndex); null when the line is no heading. */
+  // The heading sections asked for so far (null: the line is no heading), and a version
+  // the computeds below read so an answer that lands re-runs them.
+  const headingSections = new Map<number, { fromIndex: number; toIndex: number | null } | null>()
+  const headingSectionsAsked = new Set<number>()
+  const headingSectionsVersion = ref(0)
+
+  /**
+   * The TOC section a heading line opens, as [fromIndex, toIndex); null when the line is no
+   * heading - or while the service's answer is on its way (then the reader re-runs when it lands).
+   */
   function headingSectionRange(lineId: number | null): { fromIndex: number; toIndex: number } | null {
-    if (lineId == null || !tocEntries().length || !lines().length) return null
-    const tocEntry = tocEntries().find((e) => e.lineId === lineId)
-    if (!tocEntry || tocEntry.lineIndex == null) return null
-    const index = tocEntries().indexOf(tocEntry)
-    const nextEntry = tocEntries()
-      .slice(index + 1)
-      .find((e) => e.lineIndex != null && e.level <= tocEntry.level)
-    return { fromIndex: tocEntry.lineIndex, toIndex: nextEntry?.lineIndex ?? lines().length }
+    void headingSectionsVersion.value
+    if (lineId == null || !lines().length) return null
+    if (!headingSections.has(lineId)) {
+      if (!headingSectionsAsked.has(lineId)) {
+        headingSectionsAsked.add(lineId)
+        void headingSection(lineId).then((section) => {
+          if (headingSections.size >= 512) headingSections.delete(headingSections.keys().next().value!)
+          headingSections.set(lineId, section)
+          headingSectionsVersion.value++
+        }, logged('useBookViewLineSelection: headingSection')).finally(() => headingSectionsAsked.delete(lineId))
+      }
+      return null
+    }
+    const section = headingSections.get(lineId)
+    return section ? { fromIndex: section.fromIndex, toIndex: section.toIndex ?? lines().length } : null
   }
 
   /**

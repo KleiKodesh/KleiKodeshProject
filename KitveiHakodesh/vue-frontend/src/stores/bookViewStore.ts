@@ -21,13 +21,23 @@ export type { ToolbarPosition } from './settingsStore'
 import type { ToolbarPosition } from './settingsStore'
 
 /**
- * Bridge registered by each mounted book-view tab so the title bar can read
- * the TOC entry tree and navigate to a TOC entry without querying the database.
+ * Bridge registered by each mounted book-view tab so the title bar can resolve
+ * its breadcrumb (the service answers) and navigate to a TOC entry.
  * Never persisted — in-memory only; cleaned up on unmount.
  */
 export interface TocBridge {
-  tocEntries: TocEntry[]
+  /** Each label of a TOC path resolved root to leaf (siblings and children for the dropdowns), and the TOC's roots. */
+  breadcrumb: (labels: string[]) => Promise<{ segments: TocBreadcrumbBridgeSegment[]; roots: TocEntry[] }>
   navigateToEntry: (entry: TocEntry) => void
+}
+
+/** One resolved breadcrumb segment (the title bar's TocBreadcrumbSegment). */
+export interface TocBreadcrumbBridgeSegment {
+  label: string
+  tocEntry: TocEntry | null
+  siblings: TocEntry[]
+  children: TocEntry[]
+  isActive: boolean
 }
 
 /**

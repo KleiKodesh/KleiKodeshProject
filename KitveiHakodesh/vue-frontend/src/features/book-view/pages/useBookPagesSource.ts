@@ -40,6 +40,8 @@ export interface BookPagesSourceInput {
   headingLines: () => readonly number[] | null | undefined
   /** The alt TOCs' full paths at a line (the page header). */
   getAltTocPaths?: (lineIndex: number) => string[]
+  /** Asks the service for the TOC at a line (getAltTocPaths reads its cached answer). */
+  ensureTocAtLine?: (lineIndex: number) => Promise<unknown>
   searchQuery: () => string | undefined
   /** The clean-text flags (part of the layout key: another cleaning is another text). */
   cleanTextFlags: () => unknown
@@ -93,7 +95,7 @@ export function useBookPagesSource(input: BookPagesSourceInput) {
    */
   const layoutStore = computed(() => bookPageLayoutStore(`${layoutKey.value}|${input.lines().length}`))
   // one per layout: it keeps the measuring pass's decisions for the pages drawn after it
-  const pageDecorator = computed(() => createBookPageDecorator(layoutKey.value, textLayout.value.openingWord, input.getAltTocPaths))
+  const pageDecorator = computed(() => createBookPageDecorator(layoutKey.value, textLayout.value.openingWord, input.getAltTocPaths, input.ensureTocAtLine))
 
   async function renderLines(first: number, count: number) {
     const blocks: { index: number; html: string }[] = []

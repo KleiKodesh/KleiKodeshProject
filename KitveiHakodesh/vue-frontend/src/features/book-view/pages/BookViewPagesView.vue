@@ -82,6 +82,8 @@ const props = defineProps<{
   altTocLabelMap?: Map<number, AltTocLineLabels>
   /** The alt TOCs' full paths at a line (the page header). */
   getAltTocPaths?: (lineIndex: number) => string[]
+  /** Asks the service for the TOC at a line (getAltTocPaths reads its cached answer). */
+  ensureTocAtLine?: (lineIndex: number) => Promise<unknown>
 }>()
 
 const emit = defineEmits<{
@@ -213,7 +215,7 @@ const headingSet = computed(() => new Set(props.headingLines ?? []))
 /** How the pages set the text (the page layout dropdown). */
 const textLayout = computed(() => settingsStore.pagesTextLayout)
 // one per layout: it keeps the measuring pass's decisions for the pages drawn after it
-const pageDecorator = computed(() => createBookPageDecorator(layoutKey.value, textLayout.value.openingWord, props.getAltTocPaths))
+const pageDecorator = computed(() => createBookPageDecorator(layoutKey.value, textLayout.value.openingWord, props.getAltTocPaths, props.ensureTocAtLine))
 
 /** A line's alt-TOC labels of one type (the lines view's rule: none the text already shows nearby), joined with a middle dot. */
 function shownAltTocLabels(index: number, type: keyof AltTocLineLabels): string | undefined {

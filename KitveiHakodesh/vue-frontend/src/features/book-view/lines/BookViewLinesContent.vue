@@ -87,8 +87,10 @@ const props = defineProps<
     getTocPath?: (entry: TocEntry) => string
     /** Full path of every alt TOC covering a line — the scrollbar label. */
     getAltTocPaths?: (lineIndex: number) => string[]
-    /** The book's TOC — the scrollbar's landmarks, one tier per level. */
-    tocEntries?: TocEntry[]
+    /** Asks the service for the TOC at a line (the getters above read its cached answer). */
+    ensureTocAtLine?: (lineIndex: number) => Promise<unknown>
+    /** The scrollbar's landmarks: the TOC's section starts per level, coarse first (the service's). */
+    tocLandmarkTiers?: number[][]
     selectedSectionLineIds?: number[] | null
     multiSelectLineIds?: number[] | null
     /**
@@ -187,18 +189,7 @@ onMounted(() => { scrollerEl.value = windowedScroller.value?.scrollerElement ?? 
 const scrollbarElement = computed(() => windowedScroller.value?.scrollbarElement ?? null)
 // The TOC's section starts by level, coarse first: the scrollbar gives each a
 // minimum span of track, taking as many levels as fit.
-const tocLandmarkTiers = computed<number[][]>(() => {
-  const byLevel = new Map<number, number[]>()
-  for (const entry of props.tocEntries ?? []) {
-    if (entry.lineIndex == null) continue
-    let tier = byLevel.get(entry.level)
-    if (!tier) byLevel.set(entry.level, (tier = []))
-    tier.push(entry.lineIndex)
-  }
-  return [...byLevel.entries()]
-    .sort(([first], [second]) => first - second)
-    .map(([, tier]) => tier.sort((first, second) => first - second))
-})
+const tocLandmarkTiers = computed<number[][]>(() => props.tocLandmarkTiers ?? [])
 /** Ids of the lines mounted in the window — the viewport-driven loaders' input. */
 const renderedLineIds = (): number[] => {
   const range = windowedScroller.value?.renderedRange
@@ -333,6 +324,8 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
   getActiveAltTocEntry: () => props.getActiveAltTocEntry,
   getTocPath: () => props.getTocPath,
   getAltTocPaths: () => props.getAltTocPaths,
+  // The TOC at a line comes from the service: a line not asked yet is asked, and the label shows again.
+  requestLabelAt: (index) => (props.ensureTocAtLine ? props.ensureTocAtLine(index).then(() => undefined) : Promise.resolve()),
 })
 
 const { scrollToLine, scrollToLineId, lineIndexForId } = useBookViewLinesNavigation(
