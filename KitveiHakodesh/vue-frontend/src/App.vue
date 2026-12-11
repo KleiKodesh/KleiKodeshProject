@@ -2,6 +2,7 @@
 import AppShell from '@/layout/AppShell.vue'
 import GlobalContextMenu from '@/components/GlobalContextMenu.vue'
 import ToastBanner from '@/components/ToastBanner.vue'
+import ErrorReportThanksDialog from '@/features/book-view/errorReport/ErrorReportThanksDialog.vue'
 import SiteFrameLayer from '@/features/websites/SiteFrameLayer.vue'
 import HtmlFrameLayer from '@/features/html-view/HtmlFrameLayer.vue'
 import WidgetWindowLayer from '@/features/widgets/WidgetWindowLayer.vue'
@@ -74,6 +75,7 @@ useEventListener(window, 'beforeunload', (e: BeforeUnloadEvent) => {
     <AppWindowLayer v-if="hasNativeChromeTabs" />
     <GlobalContextMenu />
     <ToastBanner />
+    <ErrorReportThanksDialog />
   </div>
 </template>
 

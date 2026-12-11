@@ -533,6 +533,7 @@ onBeforeUnmount(() => {
     </template>
     <template #bar>
       <FullTextSearchBar
+        suggest-at-books
         ref="searchBarRef"
         v-model:search-query="searchQuery"
         :is-searching="isSearching"

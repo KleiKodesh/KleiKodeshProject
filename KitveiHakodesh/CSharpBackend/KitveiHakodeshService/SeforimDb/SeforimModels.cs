@@ -371,7 +371,7 @@ public sealed class FilterBooksBySelectionArgs { public List<int> BookIds { get;
 public sealed class BookSummariesResult { public List<BookSummaryRow> Rows { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class FindCatalogBooksArgs { public string Query { get; set; } = ""; public int Limit { get; set; } }
+public sealed class FindCatalogBooksArgs { public string Query { get; set; } = ""; public int Limit { get; set; } public bool Prefix { get; set; } }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class CatalogBooksResult { public List<CatalogBookRow> Rows { get; set; } = new(); }

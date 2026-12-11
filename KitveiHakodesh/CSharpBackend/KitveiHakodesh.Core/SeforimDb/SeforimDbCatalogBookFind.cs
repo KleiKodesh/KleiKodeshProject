@@ -13,13 +13,14 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>The most books FindCatalogBooks returns.</summary>
         public const int MaxCatalogBookFindLimit = 200;
 
-        /// <summary>Books whose title contains <paramref name="text"/> (exact, case-sensitive; ""
-        /// = every book), in catalog tree order, the first <paramref name="limit"/> (at most 200).
-        /// Empty when the stored tree order is unavailable.</summary>
-        public List<CatalogBookRow> FindCatalogBooks(string? text, int limit)
+        /// <summary>Books whose title contains <paramref name="text"/> - or, with
+        /// <paramref name="prefix"/>, starts with it (the search bar's '@' book suggestions) -
+        /// (exact, case-sensitive; "" = every book), in catalog tree order, the first
+        /// <paramref name="limit"/> (at most 200). Empty when the stored tree order is unavailable.</summary>
+        public List<CatalogBookRow> FindCatalogBooks(string? text, int limit, bool prefix = false)
         {
             if (limit <= 0 || !EnsureBookTreeOrder()) return new List<CatalogBookRow>();
-            return ReadCatalogBooksByTitleText(text ?? "", Math.Min(limit, MaxCatalogBookFindLimit), GetHiddenCategoryIds());
+            return ReadCatalogBooksByTitleText(text ?? "", prefix, Math.Min(limit, MaxCatalogBookFindLimit), GetHiddenCategoryIds());
         }
 
         /// <summary>

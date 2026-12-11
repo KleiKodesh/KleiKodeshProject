@@ -1435,13 +1435,13 @@ public sealed class Dispatcher(
                             return RpcResponse.Ok(MsgPack.Ser(new BookTocEntryResult { Entry = a.Id is long id ? pane?.NodeById(id) : null }));
                         }
                         case "tocEntryByLineId":
-                            return RpcResponse.Ok(MsgPack.Ser(new BookTocEntryResult { Entry = a.LineId is long l ? BookTocLookups.EntryByLineId(view, l) : null }));
+                            return RpcResponse.Ok(MsgPack.Ser(new BookTocEntryResult { Entry = a.LineId is long entryLineId ? BookTocLookups.EntryByLineId(view, entryLineId) : null }));
                         case "tocAdjacent":
                             return RpcResponse.Ok(MsgPack.Ser(new BookTocEntryResult { Entry = BookTocLookups.Adjacent(view, a.Id, a.Direction != "previous") }));
                         case "tocCommentaryCandidates":
                         {
                             var result = new BookTocCommentaryCandidatesResult();
-                            var list = a.LineId is long fromLine ? BookTocLookups.CommentarySectionCandidates(view, fromLine, a.Direction != "previous") : null;
+                            var list = a.LineId is long candidateLineId ? BookTocLookups.CommentarySectionCandidates(view, candidateLineId, a.Direction != "previous") : null;
                             if (list != null)
                             {
                                 result.Found = true;
@@ -1641,7 +1641,7 @@ public sealed class Dispatcher(
                 case "findCatalogBooks":
                 {
                     var a = MsgPack.De<FindCatalogBooksArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new CatalogBooksResult { Rows = seforim.Queries.FindCatalogBooks(a.Query, a.Limit) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new CatalogBooksResult { Rows = seforim.Queries.FindCatalogBooks(a.Query, a.Limit, a.Prefix) }));
                 }
 
                 case "resolveCatalogBook":

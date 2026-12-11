@@ -1039,12 +1039,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             count == 0 ? "" : $@" AND (b.categoryId IS NULL OR b.categoryId NOT IN
                 (SELECT descendantId FROM category_closure WHERE ancestorId IN ({InPlaceholders("h", count)})))";
 
-        /// <summary>Books whose title contains @query (instr: exact, case-sensitive; an empty @query
-        /// matches every book) in stored tree order (companion.book_tree_order), at most @limit.</summary>
-        public static string FindCatalogBooksByTitleText(int excludedCount) => $@"
+        /// <summary>Books whose title contains @query (instr) - or, with <paramref name="prefix"/>,
+        /// starts with it (substr: no LIKE wildcards to escape) - exact, case-sensitive; an empty @query
+        /// matches every book; in stored tree order (companion.book_tree_order), at most @limit.</summary>
+        public static string FindCatalogBooksByTitleText(int excludedCount, bool prefix) => $@"
             SELECT b.id, b.title
             FROM book b JOIN companion.book_tree_order t ON t.bookId = b.id
-            WHERE (@query = '' OR instr(b.title, @query) > 0){ExcludedCategorySubtrees(excludedCount)}
+            WHERE (@query = '' OR {(prefix ? "substr(b.title, 1, length(@query)) = @query" : "instr(b.title, @query) > 0")}){ExcludedCategorySubtrees(excludedCount)}
             ORDER BY t.treeOrder
             LIMIT @limit";
 
