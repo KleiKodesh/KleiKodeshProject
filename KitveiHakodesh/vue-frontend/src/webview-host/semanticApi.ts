@@ -80,10 +80,8 @@ export const semanticStatus = () => serviceCall<SemanticSearchStatus>('semanticS
 export const semanticCheckUpdates = () => serviceCall<SemanticSearchStatus>('semanticCheckUpdates')
 export const semanticInstall = () => serviceCall<SemanticPackProgress>('semanticInstall')
 export const semanticCancelInstall = () => serviceCall<SemanticPackProgress>('semanticCancelInstall')
-export const semanticPickFolder = () => serviceCall<SemanticSearchStatus>('semanticPickFolder')
 /** Deletes the pack to free the disk; it can be downloaded again. */
 export const semanticRemove = () => serviceCall<{ freed: number, error: string }>('semanticRemove')
-export const semanticResetFolder = () => serviceCall<SemanticSearchStatus>('semanticResetFolder')
 
 export function semanticSearch(query: string, selection: BookSelectionRule[], atBookIds: number[] | null) {
   return serviceCall<SemanticSearchResult>('semanticSearch', {

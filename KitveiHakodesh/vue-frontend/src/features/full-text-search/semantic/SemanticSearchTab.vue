@@ -1,16 +1,14 @@
 <script setup lang="ts">
 /**
- * The search options' "Semantic search" tab (the words / meaning switch is on the options tab): the library and the pack that
- * fits it (found in place — Pardes's own folders beside its library — or downloaded into our folder), the
- * download / update with progress, size and free space, and grading consent. Everything shown comes from
- * Core (semanticStatus); the tab only asks.
+ * The search options' "Search by meaning" tab (being on it is the meaning mode): only what the user acts on -
+ * whether search by meaning is ready, download / update with progress, remove, and grading consent. Where the
+ * pack is found (in place beside the library, or our folder) is Core's (semanticStatus); the tab only asks.
  */
 import { computed, onMounted, onScopeDispose, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import {
-  semanticStatus, semanticCheckUpdates, semanticInstall, semanticCancelInstall, semanticPickFolder,
-  semanticResetFolder, semanticRemove, semanticProgressStream, semanticSetConsent, semanticSendFeedback, semanticDeleteFeedback,
+  semanticStatus, semanticCheckUpdates, semanticInstall, semanticCancelInstall, semanticRemove, semanticProgressStream, semanticSetConsent, semanticSendFeedback, semanticDeleteFeedback,
   type SemanticSearchStatus, type SemanticPackProgress,
 } from '@/webview-host/semanticApi'
 
@@ -52,7 +50,6 @@ onMounted(() => {
   void watchProgress()
 })
 
-const where = computed(() => status.value?.pack.source === 'library' ? t('fullTextSearch.semantic.whereLibrary') : t('fullTextSearch.semantic.whereApp'))
 const offerDownload = computed(() => !!status.value && !status.value.unsupported && !busy.value
   && !!status.value.availableTag && status.value.updateAvailable)
 const downloadBytes = computed(() => status.value?.updateBytes || status.value?.availableBytes || 0)
@@ -61,12 +58,16 @@ const phaseText = computed(() => {
   if (!p || !p.phase || p.phase === 'idle') return ''
   return t(`fullTextSearch.semantic.phase.${p.phase}`, { error: p.error ?? '' })
 })
+/** While downloading: "45% · 120 MB / 900 MB"; verifying / unpacking: the phase. */
+const progressText = computed(() => {
+  const p = progress.value
+  if (!p || p.phase !== 'downloading' || p.total <= 0) return phaseText.value
+  return `${percent.value}% · ${mb(p.done)} / ${mb(p.total)}`
+})
 const percent = computed(() => progress.value && progress.value.total > 0 ? Math.floor(100 * progress.value.done / progress.value.total) : 0)
 
 async function download() { progress.value = await semanticInstall() }
 async function cancel() { progress.value = await semanticCancelInstall() }
-async function pickFolder() { status.value = await semanticPickFolder() }
-async function resetFolder() { status.value = await semanticResetFolder() }
 
 async function remove() {
   if (!status.value) return
@@ -78,8 +79,8 @@ async function remove() {
   await refresh()
 }
 
-async function setConsent(consent: boolean, publish: boolean) {
-  const f = await semanticSetConsent(consent, publish)
+async function setConsent(consent: boolean) {
+  const f = await semanticSetConsent(consent, status.value?.feedback.publish ?? false)
   if (status.value) status.value.feedback = f
 }
 async function send() {
@@ -96,93 +97,59 @@ async function deleteSent() {
 
 <template>
   <div class="semantic-tab">
-    <div class="hint">{{ t('fullTextSearch.semantic.useHint') }}</div>
-
     <template v-if="status">
-      <div class="section">
-        <div class="label">{{ t('fullTextSearch.semantic.library') }}</div>
-        <div>{{ t(`fullTextSearch.semantic.kinds.${status.libraryKind}`) }}<span v-if="status.pack.dbLibrary" class="dim"> · {{ status.pack.dbLibrary }}</span></div>
-      </div>
-
       <div v-if="status.unsupported" class="warn">{{ t(`fullTextSearch.semantic.unsupported.${status.unsupported}`) }}</div>
+      <div v-else-if="status.pack.problem" class="warn">{{ status.pack.problem }}</div>
 
-      <div class="section">
-        <div class="label">{{ t('fullTextSearch.semantic.pack') }}</div>
-        <div v-if="status.pack.fits">
-          {{ t('fullTextSearch.semantic.installedHere', { where }) }}
-          <div class="dim">#{{ status.pack.pack || '?' }} · {{ t('fullTextSearch.semantic.vectors', { n: status.pack.vectors.toLocaleString() }) }} · {{ mb(status.pack.bytes) }}</div>
-        </div>
-        <div v-else-if="status.pack.installed" class="warn">
-          {{ t('fullTextSearch.semantic.notFit', { pack: status.pack.packLibrary || '?', db: status.pack.dbLibrary || '?' }) }}
-        </div>
-        <div v-else>{{ t('fullTextSearch.semantic.notInstalled') }}</div>
-        <div v-if="status.pack.problem" class="warn">{{ status.pack.problem }}</div>
-        <div v-if="status.availableTag" class="dim">{{ t('fullTextSearch.semantic.available', { tag: status.availableTag }) }}</div>
+      <!-- Downloading: centered like the HebrewBooks download (PdfReaderPage): status, bar, cancel. -->
+      <div v-if="busy" class="download">
+        <span class="progress">{{ progressText }}</span>
+        <div class="bar"><div class="fill" :style="{ width: percent + '%' }" /></div>
+        <div class="buttons"><button @click="cancel">{{ t('fullTextSearch.semantic.cancel') }}</button></div>
       </div>
-
-      <div class="section">
-        <div class="label">{{ t('fullTextSearch.semantic.folder') }}</div>
-        <div class="path" :title="status.folder">{{ status.folder }} <span v-if="status.folderIsDefault" class="dim">{{ t('fullTextSearch.semantic.folderDefault') }}</span></div>
-        <div class="dim">{{ t('fullTextSearch.semantic.free') }}: {{ mb(status.freeBytes) }}</div>
-        <div class="buttons">
-          <button :disabled="busy" @click="pickFolder">{{ t('fullTextSearch.semantic.chooseFolder') }}</button>
-          <button v-if="!status.folderIsDefault" :disabled="busy" @click="resetFolder">{{ t('fullTextSearch.semantic.resetFolder') }}</button>
-        </div>
-      </div>
-
-      <div class="section">
+      <template v-else>
         <div class="buttons">
           <button v-if="offerDownload" class="primary" @click="download">
             {{ t(status.pack.fits ? 'fullTextSearch.semantic.update' : 'fullTextSearch.semantic.download', { size: mb(downloadBytes) }) }}
           </button>
-          <button v-if="busy" @click="cancel">{{ t('fullTextSearch.semantic.cancel') }}</button>
-          <button v-if="!busy" @click="refresh(true)">{{ t('fullTextSearch.semantic.check') }}</button>
-          <button v-if="!busy && status.canRemove" @click="remove">{{ t('fullTextSearch.semantic.remove', { size: mb(status.pack.bytes) }) }}</button>
+          <button v-if="status.canRemove" @click="remove">{{ t('fullTextSearch.semantic.remove', { size: mb(status.pack.bytes) }) }}</button>
         </div>
-        <div v-if="removeMessage" class="dim">{{ removeMessage }}</div>
-        <div v-if="phaseText" class="progress">
-          <span>{{ phaseText }}</span>
-          <span v-if="progress && progress.total > 0 && busy"> {{ percent }}% · {{ mb(progress.done) }} / {{ mb(progress.total) }}</span>
-          <div v-if="busy && progress && progress.total > 0" class="bar"><div class="fill" :style="{ width: percent + '%' }" /></div>
-        </div>
-      </div>
+        <div v-if="phaseText" class="progress">{{ phaseText }}</div>
+      </template>
+      <div v-if="removeMessage" class="dim">{{ removeMessage }}</div>
 
-      <div class="section">
-        <div class="label">{{ t('fullTextSearch.semantic.feedback') }}</div>
-        <div class="hint">{{ t('fullTextSearch.semantic.feedbackHint') }}</div>
+      <div v-if="status.pack.fits" class="section">
         <label class="row"><input type="checkbox" :checked="status.feedback.consent"
-               @change="setConsent(($event.target as HTMLInputElement).checked, status!.feedback.publish)" />
+               @change="setConsent(($event.target as HTMLInputElement).checked)" />
           {{ t('fullTextSearch.semantic.consent') }}</label>
-        <label class="row"><input type="checkbox" :checked="status.feedback.publish" :disabled="!status.feedback.consent"
-               @change="setConsent(status!.feedback.consent, ($event.target as HTMLInputElement).checked)" />
-          {{ t('fullTextSearch.semantic.publish') }}</label>
-        <div class="buttons">
-          <button :disabled="!status.feedback.consent || !status.feedback.unsent" @click="send">
-            {{ t('fullTextSearch.semantic.send', { n: status.feedback.unsent }) }}</button>
-          <button :disabled="!status.feedback.lastSentAt" @click="deleteSent">{{ t('fullTextSearch.semantic.deleteSent') }}</button>
+        <div v-if="status.feedback.consent && status.feedback.unsent" class="buttons">
+          <button @click="send">{{ t('fullTextSearch.semantic.send', { n: status.feedback.unsent }) }}</button>
+        </div>
+        <div v-if="status.feedback.lastSentAt" class="buttons">
+          <button @click="deleteSent">{{ t('fullTextSearch.semantic.deleteSent') }}</button>
         </div>
         <div v-if="message" class="dim">{{ message }}</div>
       </div>
 
-      <div class="credit">{{ status.modelAttribution || t('fullTextSearch.semantic.credit') }}</div>
     </template>
   </div>
 </template>
 
 <style scoped>
-.semantic-tab { display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow-y: auto; font-size: 13px; }
+.semantic-tab { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 10px; flex: 1 0 auto; overflow-y: auto; font-size: 13px; }
 .row { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-.hint, .dim { color: var(--text-secondary); font-size: 12px; }
+.dim { color: var(--text-secondary); font-size: 12px; }
 .section { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--border-color); padding-top: 8px; }
-.label { font-weight: 600; }
 .warn { color: var(--warning-color, #b45309); font-size: 12px; }
-.path { word-break: break-all; font-size: 12px; }
 .buttons { display: flex; gap: 6px; flex-wrap: wrap; }
-.buttons button { padding: 3px 10px; border: 1px solid var(--border-color); border-radius: 4px; background: var(--bg-primary); color: inherit; cursor: pointer; }
-.buttons button.primary { background: var(--accent-color); color: var(--text-on-accent, #fff); border-color: var(--accent-color); }
+/* The options tab's controls (FullTextSearchOptionsPanel .toggle-btn): the search bar's pill height, 8px corners, 12px text. */
+.buttons button { height: var(--page-search-height, 28px); padding: 0 10px; font-size: 12px; border: 1px solid transparent; border-radius: 8px; background: var(--hover-bg); color: var(--text-primary); cursor: pointer; white-space: nowrap; }
+.buttons button:hover:not(:disabled):not(.primary) { background: color-mix(in srgb, var(--text-primary) 10%, transparent); }
+.buttons button.primary { background: var(--accent-color); color: #fff; border-color: var(--accent-color); }
 .buttons button:disabled { opacity: 0.5; cursor: default; }
 .progress { font-size: 12px; }
-.bar { height: 4px; background: var(--border-color); border-radius: 2px; margin-top: 4px; }
+.download { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+.download .progress { color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bar { width: 100%; max-width: 240px; height: 4px; background: var(--border-color); border-radius: 2px; overflow: hidden; }
 .fill { height: 100%; background: var(--accent-color); border-radius: 2px; }
-.credit { color: var(--text-secondary); font-size: 11px; border-top: 1px solid var(--border-color); padding-top: 8px; }
 </style>

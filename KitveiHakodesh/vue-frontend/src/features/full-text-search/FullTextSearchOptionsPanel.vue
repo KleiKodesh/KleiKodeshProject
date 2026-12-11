@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { IconDismiss20Regular } from '@iconify-prerendered/vue-fluent'
 import { WORD_OPTIONS, WRAP_OPTIONS, isWrapOption, optionsConflict, parseQueryWord, splitQuery } from './queryWordSyntax'
 import type { AllWords, PerWord, QueryWord, WordOption } from './queryWordSyntax'
@@ -17,14 +17,13 @@ const props = defineProps<{
   query: string
   /** Rendered inline as a centered card on the empty search page, not as a popup. */
   asCard?: boolean
-  /** A page's own third tab beside options and syntax (its content is the "extra" slot), e.g. the user-space index management. */
+  /** A page's own second tab beside the options (its content is the "extra" slot), e.g. the user-space index management. */
   extraTabLabel?: string
   /** The page's own yes/no options, under the word order row. */
   pageToggles?: PageToggle[]
-  /** Search by meaning on; undefined = the page does not offer it (no [words | meaning] row). */
+  /** Search by meaning on; undefined = the page does not offer it. When offered, the extra tab IS search by
+   *  meaning: the options tab searches by words, the extra tab by meaning. */
   searchByMeaning?: boolean
-  /** Turns search by meaning on; false = no pack on disk (the panel opens its extra tab, which offers the download). */
-  pickMeaning?: () => Promise<boolean>
 }>()
 
 const emit = defineEmits<{
@@ -38,8 +37,17 @@ const emit = defineEmits<{
   close: []
 }>()
 
-type ActiveTab = 'options' | 'syntax' | 'extra'
-const activeTab = ref<ActiveTab>('options')
+type ActiveTab = 'options' | 'extra'
+const activeTab = ref<ActiveTab>(props.searchByMeaning ? 'extra' : 'options')
+
+function selectTab(tab: ActiveTab) {
+  activeTab.value = tab
+  if (props.searchByMeaning !== undefined) emit('update:searchByMeaning', tab === 'extra')
+}
+// The panel shows twice (popup and card): the other copy follows the mode.
+watch(() => props.searchByMeaning, (meaning) => {
+  if (meaning !== undefined) activeTab.value = meaning ? 'extra' : 'options'
+})
 
 // Each option row: [all words | per word], at most one on.
 //   - "All words" is the persisted setting.
@@ -98,11 +106,6 @@ function toggleWord(core: string, option: WordOption) {
   emit('update:perWord', next)
 }
 
-async function chooseMeaning() {
-  if (props.searchByMeaning || !props.pickMeaning) return
-  if (!(await props.pickMeaning())) activeTab.value = 'extra'
-}
-
 function onDistanceInput(event: Event) {
   const value = parseInt((event.target as HTMLInputElement).value, 10)
   if (!isNaN(value) && value >= 0) emit('update:maxWordDistance', value)
@@ -121,22 +124,15 @@ function onContextWordsInput(event: Event) {
         <button
           class="tab-btn"
           :class="{ active: activeTab === 'options' }"
-          @click="activeTab = 'options'"
+          @click="selectTab('options')"
         >
-          {{ $t('fullTextSearch.options.title') }}
-        </button>
-        <button
-          class="tab-btn"
-          :class="{ active: activeTab === 'syntax' }"
-          @click="activeTab = 'syntax'"
-        >
-          {{ $t('fullTextSearch.options.syntax') }}
+          {{ $t(props.searchByMeaning !== undefined ? 'fullTextSearch.options.regularSearch' : 'fullTextSearch.options.title') }}
         </button>
         <button
           v-if="props.extraTabLabel"
           class="tab-btn"
           :class="{ active: activeTab === 'extra' }"
-          @click="activeTab = 'extra'"
+          @click="selectTab('extra')"
         >
           {{ props.extraTabLabel }}
         </button>
@@ -147,19 +143,6 @@ function onContextWordsInput(event: Event) {
     </div>
 
     <div v-if="activeTab === 'options'" class="panel-body">
-      <!-- Search mode: words or meaning (pages that offer meaning). The word options below apply to words only. -->
-      <template v-if="props.searchByMeaning !== undefined">
-        <div class="option-row">
-          <span class="option-label">{{ $t('fullTextSearch.options.searchBy') }}</span>
-          <div class="toggle-group">
-            <button class="toggle-btn" :class="{ active: !props.searchByMeaning }" @click="emit('update:searchByMeaning', false)">{{ $t('fullTextSearch.options.byWords') }}</button>
-            <button class="toggle-btn" :class="{ active: props.searchByMeaning }" @click="chooseMeaning">{{ $t('fullTextSearch.options.byMeaning') }}</button>
-          </div>
-        </div>
-        <div v-if="!props.searchByMeaning" class="option-separator" />
-      </template>
-
-      <template v-if="!props.searchByMeaning">
       <!-- Word distance -->
       <div class="option-row">
         <label class="option-label" for="word-distance-input">{{ $t('fullTextSearch.options.wordDistance') }}</label>
@@ -252,49 +235,8 @@ function onContextWordsInput(event: Event) {
           >{{ word }}</button>
         </div>
       </div>
-      </template>
     </div>
 
-    <div v-else-if="activeTab === 'syntax'" class="syntax-help">
-      <div class="syntax-reference">
-        <div class="syntax-row">
-          <div class="intent">{{ $t('fullTextSearch.options.syntaxWildcard') }}</div>
-          <div class="usage"><span class="example">ישר*</span> <span class="example">*לום</span></div>
-        </div>
-        <div class="syntax-row">
-          <div class="intent">{{ $t('fullTextSearch.options.syntaxOptional') }}</div>
-          <div class="usage"><span class="example">שלו?ם</span></div>
-        </div>
-        <div class="syntax-row">
-          <div class="intent">{{ $t('fullTextSearch.options.syntaxFuzzy') }}</div>
-          <div class="usage"><span class="example">יצחק~</span></div>
-        </div>
-        <div class="syntax-row">
-          <div class="intent">{{ $t('fullTextSearch.options.syntaxFuzzyN') }}</div>
-          <div class="usage"><span class="example">משה~2</span> <span class="example">משה~3</span></div>
-        </div>
-        <div class="syntax-row">
-          <div class="intent">{{ $t('fullTextSearch.options.syntaxOr') }}</div>
-          <div class="usage"><span class="example">משה | אהרן</span></div>
-        </div>
-        <div class="syntax-row">
-          <div class="intent">{{ $t('fullTextSearch.options.syntaxGrammar') }}</div>
-          <div class="usage"><span class="example">%שלום%</span> <span class="example">%שלום</span> <span class="example">שלום%</span></div>
-        </div>
-        <div class="syntax-row">
-          <div class="intent">{{ $t('fullTextSearch.options.syntaxKetiv') }}</div>
-          <div class="usage"><span class="example">^שלום</span></div>
-        </div>
-        <div class="syntax-row">
-          <div class="intent">{{ $t('fullTextSearch.options.syntaxInflections') }}</div>
-          <div class="usage"><span class="example">שלום+</span></div>
-        </div>
-        <div class="syntax-row">
-          <div class="intent">{{ $t('fullTextSearch.options.syntaxSynonyms') }}</div>
-          <div class="usage"><span class="example">שלום=</span> <span class="example">שלום+=</span></div>
-        </div>
-      </div>
-    </div>
     <div v-else-if="activeTab === 'extra'" class="extra-tab">
       <slot name="extra" />
     </div>
@@ -480,14 +422,14 @@ function onContextWordsInput(event: Event) {
 .option-row {
   min-height: 28px;
 }
-.option-label,
-.intent {
+.option-label {
   font-size: 13px;
 }
-.option-hint,
-.tab-btn,
-.example {
+.option-hint {
   font-size: 11.5px;
+}
+.tab-btn {
+  font-size: 12.5px;
 }
 .options-panel {
   /* One width for every control (inputs, yes/no, all words / per word, clear), so the
@@ -522,56 +464,16 @@ function onContextWordsInput(event: Event) {
   background: var(--accent-color);
   border-color: var(--accent-color);
 }
-.syntax-row {
-  padding: 6px 8px;
-}
-.syntax-help,
 .extra-tab {
+  /* A column, so the page's content can fill the tab's height (e.g. a centered download). */
+  display: flex;
+  flex-direction: column;
   padding: 8px 12px 10px;
   overflow-y: auto;
   flex: 1;
   min-height: 0;
   scrollbar-width: thin;
   scrollbar-color: var(--border-color) transparent;
-}
-.syntax-reference {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.syntax-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 6px 8px;
-  /* The search bar's pill look (TopSearchBar), like the Options tab's controls. */
-  border-radius: 8px;
-  background: var(--hover-bg);
-  border: 1px solid transparent;
-}
-.intent {
-  flex: 0 0 auto;
-  min-width: 140px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text-primary);
-  line-height: 1.4;
-}
-.usage {
-  flex: 1;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-.example {
-  font-family: 'Consolas', 'Courier New', monospace;
-  color: var(--accent-color);
-  font-size: 10px;
-  background: color-mix(in srgb, var(--accent-color) 8%, transparent);
-  padding: 2px 4px;
-  border-radius: 3px;
-  white-space: nowrap;
 }
 
 .wrap-row {

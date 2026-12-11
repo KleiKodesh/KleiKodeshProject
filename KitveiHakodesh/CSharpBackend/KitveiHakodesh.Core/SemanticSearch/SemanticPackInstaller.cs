@@ -52,6 +52,19 @@ public sealed class SemanticPackInstaller
     public async Task InstallAsync(SemanticPackRelease release, SemanticPackStatus installed, bool swapNow,
         Action<SemanticPackProgress> report, CancellationToken ct)
     {
+        try { await DownloadAndInstallAsync(release, installed, swapNow, report, ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Cancel leaves nothing behind: the partial download and the half-built staging go.
+            TryDelete(Path.Combine(_folder, DownloadName));
+            TryDelete(Path.Combine(_folder, StagingName));
+            throw;
+        }
+    }
+
+    private async Task DownloadAndInstallAsync(SemanticPackRelease release, SemanticPackStatus installed, bool swapNow,
+        Action<SemanticPackProgress> report, CancellationToken ct)
+    {
         var p = new SemanticPackProgress { Tag = release.Tag };
         Directory.CreateDirectory(_folder);
         string downloads = Path.Combine(_folder, DownloadName);

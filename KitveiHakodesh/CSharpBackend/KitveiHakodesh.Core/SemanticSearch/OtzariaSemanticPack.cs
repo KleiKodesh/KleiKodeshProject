@@ -202,66 +202,94 @@ public static class OtzariaSemanticPack
     public static async Task InstallAsync(HttpClient http, string dbPath, Release release, Action closeVectors,
         Action<SemanticPackProgress> report, CancellationToken ct)
     {
-        var p = new SemanticPackProgress { Tag = release.Tag };
         string modelDir = ModelDir(dbPath);
         Directory.CreateDirectory(modelDir);
-        foreach (var (name, size, sha) in ModelFiles)
-        {
-            string target = Path.Combine(modelDir, name);
-            if (File.Exists(target) && new FileInfo(target).Length == size) continue;
-            p.Phase = "downloading"; p.Done = 0; p.Total = size; report(p);
-            string part = target + ".part";
-            using (var response = await http.GetAsync(ModelBaseUrl + name, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
-            {
-                response.EnsureSuccessStatusCode();
-                await using var from = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                await using var to = File.Create(part);
-                await from.CopyToAsync(to, ct).ConfigureAwait(false);
-            }
-            string got = await SeforimLibraryFileChecksum.Sha256Async(part, (d, t) => { }, ct).ConfigureAwait(false);
-            if (!string.Equals(got, sha, StringComparison.OrdinalIgnoreCase))
-            {
-                File.Delete(part);
-                throw new InvalidDataException($"{name}: sha256 {got}, expected {sha}");
-            }
-            File.Move(part, target, overwrite: true);
-        }
-
-        string downloads = DownloadDir(dbPath);
-        Directory.CreateDirectory(downloads);
-        long free = SemanticPackInstaller.FreeBytes(downloads);
-        if (free > 0 && free < release.Segment.Size * 3)
-            throw new IOException($"Not enough free space: {free / 1048576:N0} MB, need about {release.Segment.Size * 3 / 1048576:N0} MB");
-        string manifestJson = await http.GetStringAsync(release.ManifestUrl, ct).ConfigureAwait(false);
-        string segment = Path.Combine(downloads, release.Segment.Name);
-        string part2 = segment + ".part";
-        p.Phase = "downloading"; p.Done = 0; p.Total = release.Segment.Size; report(p);
+        // One bar for the whole install: the model files still missing, then the vectors.
+        var missing = ModelFiles.Where(f => !(File.Exists(Path.Combine(modelDir, f.Name))
+            && new FileInfo(Path.Combine(modelDir, f.Name)).Length == f.Size)).ToList();
+        long modelBytes = missing.Sum(f => f.Size);
+        var p = new SemanticPackProgress { Tag = release.Tag, Phase = "downloading", Total = modelBytes + release.Segment.Size };
+        report(p);
         long lastReport = 0;
-        await new SeforimLibraryResumableFileDownload(http).DownloadAsync(release.Tag, release.Segment, part2, part2 + ".resume.json", (done, total) =>
+        void Progress(long done)
         {
-            if (done - lastReport < (8 << 20) && done != total) return;
-            lastReport = done; p.Done = done; p.Total = total; report(p);
-        }, ct).ConfigureAwait(false);
-        if (release.Segment.Sha256 != null)
-        {
-            p.Phase = "verifying"; report(p);
-            string got = await SeforimLibraryFileChecksum.Sha256Async(part2, (d, t) => { }, ct).ConfigureAwait(false);
-            if (!string.Equals(got, release.Segment.Sha256, StringComparison.OrdinalIgnoreCase))
-            {
-                File.Delete(part2);
-                throw new InvalidDataException($"{release.Segment.Name}: sha256 {got}, the release says {release.Segment.Sha256}");
-            }
+            if (done - lastReport < (4 << 20) && done != p.Total) return;
+            lastReport = done; p.Done = done; report(p);
         }
-        File.Move(part2, segment, overwrite: true);
-        File.Delete(part2 + ".resume.json");
+        var created = new List<string>();
+        string downloadsDir = DownloadDir(dbPath);
+        try
+        {
+            long before = 0;
+            foreach (var (name, size, sha) in missing)
+            {
+                string target = Path.Combine(modelDir, name);
+                string part = target + ".part";
+                created.Add(part);
+                created.Add(target);
+                using (var response = await http.GetAsync(ModelBaseUrl + name, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+                {
+                    response.EnsureSuccessStatusCode();
+                    await using var from = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                    await using var to = File.Create(part);
+                    var buffer = new byte[1 << 16];
+                    long got0 = 0;
+                    int n;
+                    while ((n = await from.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                    {
+                        await to.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
+                        got0 += n;
+                        Progress(before + got0);
+                    }
+                }
+                before += size;
+                string got = await SeforimLibraryFileChecksum.Sha256Async(part, (d, t) => { }, ct).ConfigureAwait(false);
+                if (!string.Equals(got, sha, StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Delete(part);
+                    throw new InvalidDataException($"{name}: sha256 {got}, expected {sha}");
+                }
+                File.Move(part, target, overwrite: true);
+            }
 
-        p.Phase = "unpacking"; report(p);
-        closeVectors();
-        string vectors = VectorsDir(dbPath);
-        Directory.CreateDirectory(vectors);
-        // Otzaria's sidecar install: checks the manifest, the blocks and the model identity, writes a new generation.
-        SeforimIndex.InstallVectors(vectors, segment, manifestJson, release.ManifestSha256, VectorsIdentityJson, ct);
-        try { File.Delete(segment); } catch (IOException) { }
+            Directory.CreateDirectory(downloadsDir);
+            long free = SemanticPackInstaller.FreeBytes(downloadsDir);
+            if (free > 0 && free < release.Segment.Size * 3)
+                throw new IOException($"Not enough free space: {free / 1048576:N0} MB, need about {release.Segment.Size * 3 / 1048576:N0} MB");
+            string manifestJson = await http.GetStringAsync(release.ManifestUrl, ct).ConfigureAwait(false);
+            string segment = Path.Combine(downloadsDir, release.Segment.Name);
+            string part2 = segment + ".part";
+            await new SeforimLibraryResumableFileDownload(http).DownloadAsync(release.Tag, release.Segment, part2, part2 + ".resume.json",
+                (done, total) => Progress(modelBytes + done), ct).ConfigureAwait(false);
+            if (release.Segment.Sha256 != null)
+            {
+                p.Phase = "verifying"; report(p);
+                string got = await SeforimLibraryFileChecksum.Sha256Async(part2, (d, t) => { }, ct).ConfigureAwait(false);
+                if (!string.Equals(got, release.Segment.Sha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Delete(part2);
+                    throw new InvalidDataException($"{release.Segment.Name}: sha256 {got}, the release says {release.Segment.Sha256}");
+                }
+            }
+            File.Move(part2, segment, overwrite: true);
+            File.Delete(part2 + ".resume.json");
+
+            p.Phase = "unpacking"; report(p);
+            closeVectors();
+            string vectors = VectorsDir(dbPath);
+            Directory.CreateDirectory(vectors);
+            // Otzaria's sidecar install: checks the manifest, the blocks and the model identity, writes a new generation.
+            SeforimIndex.InstallVectors(vectors, segment, manifestJson, release.ManifestSha256, VectorsIdentityJson, ct);
+            try { File.Delete(segment); } catch (IOException) { }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Cancel leaves nothing behind: the model files this run fetched and the partial vectors download.
+            foreach (string f in created)
+                try { if (File.Exists(f)) File.Delete(f); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { if (Directory.Exists(downloadsDir)) Directory.Delete(downloadsDir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            throw;
+        }
         p.Phase = "installed"; report(p);
     }
 }
