@@ -110,6 +110,76 @@ namespace KitveiHakodesh.Core.SeforimDb
             return (index, rows);
         }
 
+        /// <summary>The positions of the visible rows, in order (VisibleRows without the window).</summary>
+        private List<int> VisiblePositions(IReadOnlySet<long> expanded)
+        {
+            var list = new List<int>();
+            var hidden = new HashSet<long>();
+            for (int i = 0; i < _nodes.Count; i++)
+            {
+                var node = _nodes[i];
+                if (node.ParentId is long pid && hidden.Contains(pid)) { hidden.Add(node.Id); continue; }
+                list.Add(i);
+                if (node.HasChildren && !expanded.Contains(node.Id)) hidden.Add(node.Id);
+            }
+            return list;
+        }
+
+        /// <summary>One changed run of rows: at <c>At</c>, <c>Removed</c> rows became <c>Inserted</c> rows.</summary>
+        public readonly record struct RowSpan(int At, int Removed, int Inserted);
+
+        /// <summary>
+        /// How the visible rows change from <paramref name="before"/> to <paramref name="after"/>
+        /// (an expand or a collapse) - TreeView's changedSpans (treeViewRows.ts), ported as is:
+        /// separate runs (a node's rows need not be contiguous), inserts first-first, removals
+        /// last-first; a change that both adds and removes rows is one span.
+        /// </summary>
+        public List<RowSpan> ChangedSpans(IReadOnlySet<long> before, IReadOnlySet<long> after)
+        {
+            var b = VisiblePositions(before);
+            var a = VisiblePositions(after);
+            int shorterCount = Math.Min(b.Count, a.Count);
+            int at = 0;
+            while (at < shorterCount && b[at] == a[at]) at++;
+            if (at == b.Count && at == a.Count) return new List<RowSpan>();
+            int tail = 0;
+            while (tail < shorterCount - at && b[b.Count - 1 - tail] == a[a.Count - 1 - tail]) tail++;
+            var single = new RowSpan(at, b.Count - at - tail, a.Count - at - tail);
+            if (b.Count == a.Count) return new List<RowSpan> { single };
+            bool isInsert = a.Count > b.Count;
+            var longer = isInsert ? a : b;
+            var shorter = isInsert ? b : a;
+            var spans = new List<RowSpan>();
+            int i = 0, j = 0;
+            while (i < longer.Count)
+            {
+                if (j < shorter.Count && longer[i] == shorter[j]) { i++; j++; continue; }
+                int start = i;
+                while (i < longer.Count && !(j < shorter.Count && longer[i] == shorter[j])) i++;
+                spans.Add(isInsert ? new RowSpan(start, 0, i - start) : new RowSpan(start, i - start, 0));
+            }
+            if (j != shorter.Count) return new List<RowSpan> { single };
+            if (!isInsert) spans.Reverse();
+            return spans;
+        }
+
+        /// <summary>The ancestors (root first) of the row at <paramref name="rowIndex"/>, each with its
+        /// own row index - what the sticky header shows (the ones scrolled above the top).</summary>
+        public List<(BookTocNode Node, int Index)> AncestorsOfRow(IReadOnlySet<long> expanded, int rowIndex)
+        {
+            var result = new List<(BookTocNode, int)>();
+            var visible = VisiblePositions(expanded);
+            if (rowIndex < 0 || rowIndex >= visible.Count) return result;
+            var indexOf = new Dictionary<int, int>(visible.Count);
+            for (int k = 0; k < visible.Count; k++) indexOf[visible[k]] = k;
+            var seen = new HashSet<int>();
+            // ancestorPath walks parentId through the node map (treeViewRows.ts).
+            for (int p = _parent[visible[rowIndex]]; p >= 0 && seen.Add(p); p = _parent[p])
+                result.Add((_nodes[p], indexOf.TryGetValue(p, out var idx) ? idx : -1));
+            result.Reverse();
+            return result;
+        }
+
         /// <summary>The row index of <paramref name="id"/> once its ancestors are open too (they
         /// are added to <paramref name="expanded"/>), or -1 when it is not shown.</summary>
         public int RevealIndex(long id, HashSet<long> expanded)

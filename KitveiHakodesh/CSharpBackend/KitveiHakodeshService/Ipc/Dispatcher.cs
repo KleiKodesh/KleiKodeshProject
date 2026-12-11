@@ -1349,7 +1349,7 @@ public sealed class Dispatcher(
                 case "tocOutline":
                 {
                     var a = MsgPack.De<BookTocArgs>(req.Args);
-                    var view = seforim.Queries.GetBookTocView(a.BookId, a.StructureTitles);
+                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
                     return RpcResponse.Ok(MsgPack.Ser(new BookTocOutlineResult
                     {
                         MainCount = view.Main.Count, AltCount = view.Alt?.Count ?? 0,
@@ -1361,7 +1361,7 @@ public sealed class Dispatcher(
                 case "tocReveal":
                 {
                     var a = MsgPack.De<BookTocRowsArgs>(req.Args);
-                    var view = seforim.Queries.GetBookTocView(a.BookId, a.StructureTitles);
+                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
                     var pane = a.Pane == 0 ? view.Main : view.Alt;
                     var result = new BookTocRowsResult();
                     if (pane != null)
@@ -1376,6 +1376,12 @@ public sealed class Dispatcher(
                             from = Math.Max(0, result.RevealIndex - size / 2);
                             to = from + size;
                         }
+                        if (a.PreviousExpanded != null)
+                        {
+                            result.Spans = new();
+                            foreach (var span in pane.ChangedSpans(new HashSet<long>(a.PreviousExpanded), expanded))
+                                result.Spans.Add(new BookTocRowSpan { At = span.At, Removed = span.Removed, Inserted = span.Inserted });
+                        }
                         var (total, rows) = pane.VisibleRows(expanded, from, to);
                         result.Total = total;
                         foreach (var r in rows) result.Rows.Add(new BookTocVisibleRow { Node = r.Node, Expanded = r.Expanded });
@@ -1383,10 +1389,22 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(result));
                 }
 
+                case "tocHeaderPath":
+                {
+                    var a = MsgPack.De<BookTocRowsArgs>(req.Args);
+                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
+                    var pane = a.Pane == 0 ? view.Main : view.Alt;
+                    var result = new BookTocHeaderPathResult();
+                    if (pane != null)
+                        foreach (var (node, index) in pane.AncestorsOfRow(new HashSet<long>(a.Expanded), a.RowIndex))
+                            result.Path.Add(new BookTocIndexedNode { Node = node, Index = index });
+                    return RpcResponse.Ok(MsgPack.Ser(result));
+                }
+
                 case "tocSearch":
                 {
                     var a = MsgPack.De<BookTocSearchArgs>(req.Args);
-                    var view = seforim.Queries.GetBookTocView(a.BookId, a.StructureTitles);
+                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
                     var result = new BookTocSearchResult();
                     foreach (var h in view.Search(a.Query, a.Limit <= 0 ? 100 : a.Limit))
                         result.Hits.Add(new BookTocSearchHit { Pane = h.Pane, Node = h.Node, Path = h.Path });
@@ -1396,7 +1414,7 @@ public sealed class Dispatcher(
                 case "tocAtLine":
                 {
                     var a = MsgPack.De<BookTocAtLineArgs>(req.Args);
-                    var view = seforim.Queries.GetBookTocView(a.BookId, a.StructureTitles);
+                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
                     var result = new BookTocAtLineResult { Main = view.Main.EntryAtLineInRowOrder(a.LineIndex) };
                     if (result.Main != null) result.MainChain = view.Main.Chain(result.Main.Id);
                     if (view.AltSections.Count > 0) result.Alt = view.AltSections[0].EntryAtLineSorted(a.LineIndex);
@@ -1412,7 +1430,7 @@ public sealed class Dispatcher(
                 case "tocInLineRange":
                 {
                     var a = MsgPack.De<BookTocLineRangeArgs>(req.Args);
-                    var view = seforim.Queries.GetBookTocView(a.BookId, a.StructureTitles);
+                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
                     var result = new BookTocLineRangeResult { Main = view.Main.RowsInLineRange(a.FromLine, a.ToLine) };
                     foreach (var section in view.AltSections) result.Alt.Add(section.RowsInLineRange(a.FromLine, a.ToLine));
                     return RpcResponse.Ok(MsgPack.Ser(result));
@@ -1421,7 +1439,7 @@ public sealed class Dispatcher(
                 case "tocChildren":
                 {
                     var a = MsgPack.De<BookTocChildrenArgs>(req.Args);
-                    var view = seforim.Queries.GetBookTocView(a.BookId, a.StructureTitles);
+                    var view = seforim.Queries.GetBookTocView(a.BookId, a.TitleMap());
                     var pane = a.Pane == 0 ? view.Main : view.Alt;
                     return RpcResponse.Ok(MsgPack.Ser(new BookTocChildrenResult { Rows = pane?.Children(a.ParentId) ?? new() }));
                 }

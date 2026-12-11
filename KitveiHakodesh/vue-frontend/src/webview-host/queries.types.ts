@@ -123,6 +123,8 @@ export interface TocEntry {
   lineIndex: number | null
   /** On main-TOC entries merged in from an alt structure (the seifim): that structure's id. */
   altStructureId?: number | null
+  /** On alt-pane rows read by window: the structure the row belongs to (group rows too). */
+  structureId?: number | null
 }
 
 export interface AltTocStructure {

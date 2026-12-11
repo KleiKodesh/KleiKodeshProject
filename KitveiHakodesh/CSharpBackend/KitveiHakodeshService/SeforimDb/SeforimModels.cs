@@ -490,7 +490,19 @@ public sealed class FtsSearchStreamArgs
 public class BookTocArgs
 {
     public int BookId { get; set; }
-    public Dictionary<int, string>? StructureTitles { get; set; }
+    /// <summary>Parallel to <see cref="StructureTitles"/> (a map with number keys does not
+    /// survive the page's encoder as one).</summary>
+    public int[]? StructureIds { get; set; }
+    public string[]? StructureTitles { get; set; }
+
+    /// <summary>The two arrays as a map (null when absent).</summary>
+    public Dictionary<int, string>? TitleMap()
+    {
+        if (StructureIds is not { } ids || StructureTitles is not { } titles) return null;
+        var map = new Dictionary<int, string>(ids.Length);
+        for (int i = 0; i < ids.Length && i < titles.Length; i++) map[ids[i]] = titles[i];
+        return map;
+    }
 }
 
 /// <summary><c>tocOutline</c>: the panes' sizes and the alt structures, preferred first.</summary>
@@ -513,6 +525,32 @@ public sealed class BookTocRowsArgs : BookTocArgs
     public int To { get; set; }
     /// <summary><c>tocReveal</c> only: the node to show.</summary>
     public long RevealId { get; set; }
+    /// <summary><c>tocRows</c>: the expand state before this change; the result then carries
+    /// the changed runs of rows (Spans), so the scroller keeps the reader's row still.</summary>
+    public long[]? PreviousExpanded { get; set; }
+    /// <summary><c>tocHeaderPath</c>: the row whose ancestors the sticky header shows.</summary>
+    public int RowIndex { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocRowSpan
+{
+    public int At { get; set; }
+    public int Removed { get; set; }
+    public int Inserted { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocIndexedNode
+{
+    public BookTocNode Node { get; set; } = new();
+    public int Index { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocHeaderPathResult
+{
+    public List<BookTocIndexedNode> Path { get; set; } = new();
 }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
@@ -531,6 +569,7 @@ public sealed class BookTocRowsResult
     public List<BookTocVisibleRow> Rows { get; set; } = new();
     public int RevealIndex { get; set; } = -1;
     public long[]? Expanded { get; set; }
+    public List<BookTocRowSpan>? Spans { get; set; }
 }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]

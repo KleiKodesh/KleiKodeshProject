@@ -302,6 +302,144 @@ export async function getAllTocEntries(bookId: number): Promise<TocEntry[]> {
   return tocEntriesFromColumns(await seforimOp<TocColumns>('getAllTocEntries', { bookId }))
 }
 
+// ── TOC by window (the book view) ───────────────────────────────────────────
+// The book's TOC lives in the service; the page asks for what it shows. Every call names
+// the pane titles of the alt structures (our translated names), so the service's alt
+// group rows - and the search over them - read as the page shows them.
+
+/** A TOC row as the service sends it (Core BookTocNode). */
+interface BookTocWireNode {
+  id: number
+  parentId: number | null
+  level: number
+  text: string
+  lineId: number | null
+  lineIndex: number | null
+  hasChildren: boolean
+  structureId: number | null
+}
+
+/** Which pane: the main TOC (0) or every alt structure in one tree (1). */
+export type BookTocPane = 0 | 1
+
+export interface BookTocTitles { ids: number[]; titles: string[] }
+
+/** A wire row as a TocEntry. Main-pane rows merged in from an alt structure keep its id. */
+function tocEntryFromWire(n: BookTocWireNode, pane: BookTocPane): TocEntry {
+  const entry: TocEntry = {
+    id: n.id, parentId: n.parentId ?? null, level: n.level, text: n.text,
+    lineId: n.lineId ?? null, lineIndex: n.lineIndex ?? null, hasChildren: n.hasChildren,
+  }
+  if (pane === 0 && n.structureId != null) entry.altStructureId = n.structureId
+  if (pane === 1) entry.structureId = n.structureId ?? null
+  return entry
+}
+
+function titleArgs(titles: BookTocTitles | undefined) {
+  return titles ? { structureIds: titles.ids, structureTitles: titles.titles } : {}
+}
+
+export interface BookTocOutline {
+  mainCount: number
+  altCount: number
+  /** Added to every alt row's level when indenting: 1 under group rows. */
+  altLevelOffset: number
+  /** The alt structures, preferred first. */
+  structures: AltTocStructure[]
+}
+
+/** The panes' sizes and the alt structures (no rows). */
+export async function getBookTocOutline(bookId: number, titles?: BookTocTitles): Promise<BookTocOutline> {
+  return seforimOp<BookTocOutline>('tocOutline', { bookId, ...titleArgs(titles) })
+}
+
+export interface BookTocRowsWindow {
+  /** Every visible row's count for this expand state. */
+  total: number
+  /** Rows [from, to) with whether each is open. */
+  rows: { entry: TocEntry; expanded: boolean }[]
+  /** With `previousExpanded`: how the rows changed (TreeView's changedSpans). */
+  spans: { at: number; removed: number; inserted: number }[] | null
+}
+
+/** The visible rows [from, to) of a pane for an expand state. */
+export async function getBookTocRows(
+  bookId: number, pane: BookTocPane, expanded: number[], from: number, to: number,
+  titles?: BookTocTitles, previousExpanded?: number[],
+): Promise<BookTocRowsWindow> {
+  const r = await seforimOp<{ total: number; rows: { node: BookTocWireNode; expanded: boolean }[]; spans: BookTocRowsWindow['spans'] }>(
+    'tocRows', { bookId, pane, expanded, from, to, previousExpanded: previousExpanded ?? null, ...titleArgs(titles) })
+  return { total: r.total, rows: r.rows.map((x) => ({ entry: tocEntryFromWire(x.node, pane), expanded: x.expanded })), spans: r.spans ?? null }
+}
+
+/** Opens the ancestors of `id` and gives its row index (-1: no such row) and a window around it. */
+export async function revealBookTocEntry(
+  bookId: number, pane: BookTocPane, expanded: number[], id: number, windowSize: number, titles?: BookTocTitles,
+): Promise<{ index: number; expanded: number[]; total: number; from: number; rows: { entry: TocEntry; expanded: boolean }[] }> {
+  const r = await seforimOp<{ total: number; rows: { node: BookTocWireNode; expanded: boolean }[]; revealIndex: number; expanded: number[] }>(
+    'tocReveal', { bookId, pane, expanded, revealId: id, from: 0, to: windowSize, ...titleArgs(titles) })
+  const from = Math.max(0, r.revealIndex - Math.floor(windowSize / 2))
+  return {
+    index: r.revealIndex, expanded: r.expanded ?? expanded, total: r.total, from,
+    rows: r.rows.map((x) => ({ entry: tocEntryFromWire(x.node, pane), expanded: x.expanded })),
+  }
+}
+
+/** The ancestors (root first) of the row at `rowIndex`, each with its own row index. */
+export async function getBookTocHeaderPath(
+  bookId: number, pane: BookTocPane, expanded: number[], rowIndex: number, titles?: BookTocTitles,
+): Promise<{ entry: TocEntry; index: number }[]> {
+  const r = await seforimOp<{ path: { node: BookTocWireNode; index: number }[] }>(
+    'tocHeaderPath', { bookId, pane, expanded, rowIndex, ...titleArgs(titles) })
+  return r.path.map((x) => ({ entry: tocEntryFromWire(x.node, pane), index: x.index }))
+}
+
+export interface BookTocSearchHit { pane: BookTocPane; entry: TocEntry; path: string }
+
+/** The TOC search over both panes as one list (at most `limit` rows), as the view searched. */
+export async function searchBookToc(bookId: number, query: string, limit = 100, titles?: BookTocTitles): Promise<BookTocSearchHit[]> {
+  const r = await seforimOp<{ hits: { pane: BookTocPane; node: BookTocWireNode; path: string }[] }>(
+    'tocSearch', { bookId, query, limit, ...titleArgs(titles) })
+  return r.hits.map((h) => ({ pane: h.pane, entry: tocEntryFromWire(h.node, h.pane), path: h.path }))
+}
+
+export interface BookTocAtLine {
+  /** The main TOC's entry for the line, and its chain root first. */
+  main: TocEntry | null
+  mainChain: TocEntry[]
+  /** The preferred alt structure's entry for the line. */
+  alt: TocEntry | null
+  /** Every alt structure's path ("a · b · c") covering the line. */
+  altPaths: string[]
+}
+
+export async function getBookTocAtLine(bookId: number, lineIndex: number, titles?: BookTocTitles): Promise<BookTocAtLine> {
+  const r = await seforimOp<{ main: BookTocWireNode | null; mainChain: BookTocWireNode[]; alt: BookTocWireNode | null; altPaths: string[] }>(
+    'tocAtLine', { bookId, lineIndex, ...titleArgs(titles) })
+  return {
+    main: r.main ? tocEntryFromWire(r.main, 0) : null,
+    mainChain: r.mainChain.map((n) => tocEntryFromWire(n, 0)),
+    alt: r.alt ? tocEntryFromWire(r.alt, 1) : null,
+    altPaths: r.altPaths,
+  }
+}
+
+/** Rows whose line is in [fromLine, toLine]: the main TOC's and each alt structure's (preferred first). */
+export async function getBookTocInLineRange(
+  bookId: number, fromLine: number, toLine: number,
+): Promise<{ main: TocEntry[]; alt: TocEntry[][] }> {
+  const r = await seforimOp<{ main: BookTocWireNode[]; alt: BookTocWireNode[][] }>('tocInLineRange', { bookId, fromLine, toLine })
+  return { main: r.main.map((n) => tocEntryFromWire(n, 0)), alt: r.alt.map((rows) => rows.map((n) => tocEntryFromWire(n, 1))) }
+}
+
+/** The children (in row order) of a node, or the roots for `parentId` null. */
+export async function getBookTocChildren(
+  bookId: number, pane: BookTocPane, parentId: number | null, titles?: BookTocTitles,
+): Promise<TocEntry[]> {
+  const r = await seforimOp<{ rows: BookTocWireNode[] }>('tocChildren', { bookId, pane, parentId, ...titleArgs(titles) })
+  return r.rows.map((n) => tocEntryFromWire(n, pane))
+}
+
 /** The book's alt TOCs, each with all its entries, in one call. */
 export async function getAltTocForBook(
   bookId: number,
