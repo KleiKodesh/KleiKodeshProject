@@ -39,7 +39,9 @@ watch([openBookId, () => settings.notebooksFolder], async ([bookId, folder]) => 
   if (bookId === undefined || !folder) return
   const book = await getBookById(bookId)
   if (bookId !== openBookId.value) return
-  location.value = { folder, categoryPath: book?.categoryPath ?? [], title: book?.title ?? openBookTitle.value ?? '' }
+  // the file is named after the book itself (the tab title carries a "Notebook -" prefix)
+  if (!book?.title) { console.error('[Notebooks] book not found, no notebook to open', bookId); return }
+  location.value = { folder, categoryPath: book.categoryPath ?? [], title: book.title }
 }, { immediate: true })
 
 async function chooseFolder() {

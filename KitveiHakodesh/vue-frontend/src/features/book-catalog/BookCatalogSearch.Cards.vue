@@ -11,6 +11,8 @@ import WindowedCardGrid from '@/components/WindowedCardGrid.vue'
 import { dotPath } from './dotPath'
 import { bookTagsLine } from './bookTagsLine'
 import { fileIcon, fileTitle, fileFolder } from './fsItemFileIcon'
+import { useCatalogBooksAsNotebooks } from './catalogBooksAsNotebooks'
+import { documentIcon } from '@/utils/documentIcons'
 
 // Drop-in replacement for BookCatalogSearch.Tiles.vue: same props, emits and
 // exposed keyboard hook, rendered with the browse view's card look
@@ -20,7 +22,11 @@ const emit = defineEmits<{ select: [SearchFsItem, boolean] }>()
 
 // Windowed: results are never capped, so only the lines of cards near the viewport exist.
 const gridRef = ref<InstanceType<typeof WindowedCardGrid> | null>(null)
-const BOOK_ICON = markRaw(IconLibraryGradient)
+const asNotebooks = useCatalogBooksAsNotebooks()
+const NOTEBOOK = documentIcon('notebooks')
+// the notebooks catalog: every book is a notebook
+const BOOK_ICON = asNotebooks ? markRaw(NOTEBOOK.icon20) : markRaw(IconLibraryGradient)
+const BOOK_COLOR = asNotebooks ? NOTEBOOK.color : '#B5451B'
 
 const itemTitle = (item: SearchFsItem) =>
   item.kind === 'file'
@@ -35,7 +41,7 @@ const itemTitle = (item: SearchFsItem) =>
 // details, and results are never capped.
 function cardAt(i: number): CardData {
   const item = props.source.itemAt(i)
-  if (!item) return { key: `pending-${i}`, title: '', path: '', icon: BOOK_ICON, color: '#B5451B', open: () => {} }
+  if (!item) return { key: `pending-${i}`, title: '', path: '', icon: BOOK_ICON, color: BOOK_COLOR, open: () => {} }
   return {
     key: item.uid,
     title: itemTitle(item),
@@ -43,8 +49,8 @@ function cardAt(i: number): CardData {
     path: item.kind === 'file' ? fileFolder(item.file) : '',
     info: item.kind === 'file' ? undefined : bookTagsLine(item.book.title, item.book.authors, item.book.parentPath) || undefined,
     tooltipExtra: item.kind === 'file' ? undefined : item.book.library?.trim() || undefined,
-    icon: item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : isExtensionLibraryId(item.book.id) ? extensionLibraryIcon(item.book.id) : BOOK_ICON,
-    color: item.kind === 'file' ? fileIcon(item.file).color : '#B5451B',
+    icon: item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : !asNotebooks && isExtensionLibraryId(item.book.id) ? extensionLibraryIcon(item.book.id) : BOOK_ICON,
+    color: item.kind === 'file' ? fileIcon(item.file).color : BOOK_COLOR,
     open: (openInNewTab) => {
       focusedIndex.value = i
       emit('select', item, openInNewTab)
