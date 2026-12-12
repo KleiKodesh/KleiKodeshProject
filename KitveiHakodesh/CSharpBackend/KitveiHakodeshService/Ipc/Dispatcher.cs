@@ -236,6 +236,11 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewParagraphTextArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.ParagraphText(a.DocumentId, a.Block)));
                 }
+                case "fastDocViewSelectionText":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSelectionTextArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SelectionText(a)));
+                }
                 case "fastDocViewSaveEditsAsCopy":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SaveEditsAsCopy(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSaveCopyArgs>(req.Args))));
                 case "fastDocViewSaveEdits":

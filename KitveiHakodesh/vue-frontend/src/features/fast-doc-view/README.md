@@ -51,6 +51,9 @@ Ops go through `serviceCall` (MessagePack envelope, camelCase keys) - see `webvi
   - `fastDocViewSaveEdits` `{ documentId, overwrite }` -> `{ summary, changedOutside, cannotOverwrite, historyKept }`: the saved file opened
     again (`summary`, a new `documentId`), or `changedOutside` (nothing written: ask the user; `overwrite` writes over it, refused
     with `cannotOverwrite` when the references the body uses are gone); `historyKept`: undo goes on across the save.
+  - `fastDocViewSelectionText` `{ documentId, block, offset, endBlock, endOffset }` -> the plain text of that range (copy / cut,
+    select-all included) as the page copy shapes it: one line per paragraph (edit offsets; hyperlink text and text boxes included),
+    table cells one per line, no trailing line end, blocks clamped; tables and field / tracked-deletion paragraphs whole.
   - `fastDocViewSaveEditsAsCopy` `{ documentId }` -> `{ path, textOnly }`: the rescue after `cannotOverwrite` - the held version written
     to a new file beside the original ("<name> (my version).docx", numbered when taken), the original untouched, the edits still held;
     `textOnly` when the file changed so the body no longer fits its other parts (text, tabs, breaks and direction kept, no formatting).
