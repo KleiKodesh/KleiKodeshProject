@@ -71,7 +71,7 @@ export function placeCaret(root: HTMLElement, offset: number): void {
 }
 
 /** The DOM position of text offset `offset` of `root`, or null past its end. */
-function domPosition(root: Node, offset: number): { node: Node; offset: number } | null {
+export function domPosition(root: Node, offset: number): { node: Node; offset: number } | null {
   let left = offset
   let target: { node: Node; offset: number } | null = null
   walk(root, (node) => {

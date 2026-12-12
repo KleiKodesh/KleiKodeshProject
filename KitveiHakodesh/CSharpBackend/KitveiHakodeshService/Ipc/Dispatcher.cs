@@ -248,6 +248,14 @@ public sealed class Dispatcher(
                 // A book's notebook file under the user's notebooks folder; made (folders + empty notebook) on the first typed character.
                 case "notebookFile":
                     return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.Notebooks.NotebookFiles.Locate(MsgPack.De<global::KitveiHakodesh.Core.Notebooks.NotebookFileArgs>(req.Args))));
+                // Spell checking (notebooks): Windows' own checker, the user's installed dictionaries (Core SpellCheck).
+                case "spellCheck":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SpellCheck.SpellCheckArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.SpellCheck.WindowsSpellChecker.CheckTexts(a), ct)));
+                }
+                case "spellSuggest":
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.SpellCheck.WindowsSpellChecker.Suggest(MsgPack.De<global::KitveiHakodesh.Core.SpellCheck.SpellSuggestArgs>(req.Args))));
                 case "fastDocViewCancelOpen":
                     fastDocViewDocuments.CancelOpen(MsgPack.De<FastDocViewCancelOpenArgs>(req.Args).OpenId);
                     return RpcResponse.Ok(MsgPack.Ser(new PongResult()));

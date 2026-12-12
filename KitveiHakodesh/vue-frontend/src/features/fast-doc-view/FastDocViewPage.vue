@@ -50,6 +50,7 @@ import ContextMenu from '@/components/ContextMenu.vue'
 import SelectionToolbar from '@/components/SelectionToolbar.vue'
 import { useContextMenuLongPress } from '@/composables/useContextMenuLongPress'
 import { useFastDocViewContextMenu } from './useFastDocViewContextMenu'
+import { useFastDocViewSpelling } from './useFastDocViewSpelling'
 import WordLinkTooltip from '@/features/book-view/lines/WordLinkTooltip.vue'
 import { useLinkPreviewTooltip } from '@/features/book-view/lines/useWordLinkTooltip'
 import FastDocViewNotesPane, { fastDocViewNoteKey } from './FastDocViewNotesPane.vue'
@@ -327,6 +328,15 @@ const contextMenu = useFastDocViewContextMenu({
   paneNavigation,
   copySelection: editor ? () => editor!.copySelection() : undefined,
 })
+// editing mode: Hebrew spell checking of the mounted rows; a misspelled word's suggestions head the menu
+const spelling = editor ? useFastDocViewSpelling({ host: scrollerElement, editor }) : null
+const contextMenuItems = computed(() => spelling && spelling.menuItems.value.length > 0 ? [...spelling.menuItems.value, ...contextMenu.items] : contextMenu.items)
+async function onScrollerContextMenu(event: MouseEvent): Promise<void> {
+  if (!spelling) { void contextMenuRef.value?.show(event); return }
+  event.preventDefault()
+  await spelling.prepareMenu(event.clientX, event.clientY)
+  void contextMenuRef.value?.show(event)
+}
 const { selectAllInContainer, isSelectAll: isContinuousSelectAll } = useScopedKeys(scrollerElement, {
   onCtrlF: () => openSearch(),
   onCtrlShiftV: () => contextMenu.onPasteIntoWord(),
@@ -1531,7 +1541,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
               :dir="isRightToLeft ? 'rtl' : 'ltr'"
               @click="onContentClick"
             >
-              <ContextMenu ref="contextMenuRef" :items="contextMenu.items" />
+              <ContextMenu ref="contextMenuRef" :items="contextMenuItems" />
               <!-- editing (a notebook): no selection toolbar over the text being edited -->
               <SelectionToolbar v-if="!isEditable" :container="scrollerElement" :items="contextMenu.items" :menu="contextMenuRef" />
               <WordLinkTooltip
@@ -1561,7 +1571,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
                 tabindex="0"
                 @scroll="onScrollerScroll"
                 @moveend="onScrollerMoveEnd"
-                @contextmenu="contextMenuRef?.show($event)"
+                @contextmenu="onScrollerContextMenu"
               >
                 <template #row="{ index }">
                   <FastDocViewBlock
@@ -1603,6 +1613,10 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
 </template>
 
 <style scoped>
+:global(::highlight(fast-doc-view-spelling)) {
+  text-decoration: underline wavy #d13438;
+  text-decoration-skip-ink: none;
+}
 .fast-doc-view-banner-action {
   flex: none;
   align-self: center;

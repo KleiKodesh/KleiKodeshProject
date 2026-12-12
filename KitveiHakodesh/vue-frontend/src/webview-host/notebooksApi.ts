@@ -128,3 +128,14 @@ export interface FastDocViewSaveCopyResult {
 export async function fastDocViewSaveEditsAsCopy(documentId: string): Promise<FastDocViewSaveCopyResult> {
   return (await serviceCall<FastDocViewSaveCopyResult>('fastDocViewSaveEditsAsCopy', { documentId }))!
 }
+
+/** Spell checking (Windows' own checker, Core SpellCheck): the misspelled words of each text, as UTF-16 offsets. */
+export async function spellCheckTexts(texts: string[], language = 'he'): Promise<{ start: number; length: number }[][]> {
+  const result = await serviceCall<{ paragraphs: { errors: { start: number; length: number }[] }[] }>('spellCheck', { language, texts })
+  return (result?.paragraphs ?? []).map((paragraph) => paragraph.errors ?? [])
+}
+
+/** Up to `max` spelling suggestions for the word, best first. */
+export async function spellSuggest(word: string, max = 5, language = 'he'): Promise<string[]> {
+  return (await serviceCall<string[]>('spellSuggest', { language, word, max })) ?? []
+}

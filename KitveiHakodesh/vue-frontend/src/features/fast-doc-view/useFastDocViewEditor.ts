@@ -1289,6 +1289,14 @@ export function useFastDocViewEditor(options: {
     selectionLooks,
     applyRunFormat,
     applyParagraphStyle,
+    /** The block and text offset of a DOM position in the editing host (a right-clicked word), or null outside every block's text. */
+    placeAt: (node: Node, offset: number) => placeOf(node, offset),
+    /**
+     * Text `[offset, offset + length)` of paragraph `block` becomes `text` (a spelling suggestion picked): the editor's own
+     * edit path, after the typing waiting to be sent - one undo step, saved as any edit.
+     */
+    replaceText: (block: number, offset: number, length: number, text: string) =>
+      run(() => replace({ block, offset }, { block, offset: offset + length }, text)),
   }
 }
 
