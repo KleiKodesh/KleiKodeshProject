@@ -30,7 +30,6 @@ const paneNavigation = usePaneNavigation()
 const notebookIcon = documentIcon('notebooks')
 
 const openBookId = computed(() => paneNavigation.activeTab.bookId)
-const openBookTitle = computed(() => paneNavigation.activeTab.title)
 
 // The notebook's place: the book's catalog folders and title, under the notebooks folder.
 const location = ref<NotebookLocation | null>(null)
