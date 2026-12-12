@@ -8,7 +8,9 @@
  * written until the user types in a notebook: no empty files, no empty folders.
  *
  * The open notebook is the tab's `bookId` (+ title), so Back, tab switches and a reload keep it.
- * The editor (NotebookEditor) edits the .docx itself through FastDocView and saves it as the user types.
+ * The notebook shows in FastDocViewPage in editing mode (NotebookFastDocView): the .docx as FastDocView shows it, its
+ * edits and saves made through the notebook's document (useNotebookDocument). The typing is the page's
+ * editor (useFastDocViewEditor).
  */
 import { computed, ref, watch } from 'vue'
 import { IconArrowRight20Regular, IconFolderOpen20Regular } from '@iconify-prerendered/vue-fluent'
@@ -18,7 +20,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { pickFolder } from '@/webview-host/bridge'
 import { documentIcon } from '@/utils/documentIcons'
 import { getBookById } from '@/webview-host/seforimApi'
-import NotebookEditor from './NotebookEditor.vue'
+import NotebookFastDocView from './NotebookFastDocView.vue'
 import type { NotebookLocation } from './useNotebookDocument'
 import type { BookRow } from '@/webview-host/queries.types'
 import { t } from '@/i18n'
@@ -66,7 +68,7 @@ function backToCatalog() {
     </button>
   </div>
 
-  <!-- A notebook: the .docx, edited in place. -->
+  <!-- A notebook: the .docx in FastDocView, edited in place. -->
   <div v-else-if="openBookId !== undefined" class="notebook" dir="rtl">
     <div class="notebook-bar">
       <button class="bar-btn" :title="$t('notebooks.backToCatalog')" @click="backToCatalog">
@@ -76,7 +78,7 @@ function backToCatalog() {
       <span class="notebook-title">{{ openBookTitle }}</span>
     </div>
     <div class="notebook-page">
-      <NotebookEditor v-if="location" :location="location" />
+      <NotebookFastDocView v-if="location" :location="location" />
     </div>
   </div>
 
@@ -149,7 +151,6 @@ function backToCatalog() {
 }
 .notebook-page {
   flex: 1;
-  overflow: auto;
-  padding: 16px var(--page-gutter, 16px);
+  min-height: 0;
 }
 </style>

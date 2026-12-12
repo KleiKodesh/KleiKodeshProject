@@ -55,6 +55,7 @@ const KEYS = {
   SETTINGS_FAST_DOC_VIEW_IGNORE_MARGINS: 'fastDocView.ignoreMargins',
   SETTINGS_PDF_FLAT_PAGES: 'pdf.flatPages',
   SETTINGS_FAST_DOC_VIEW_FLAT_PAGES: 'fastDocView.flatPages',
+  SETTINGS_FAST_DOC_VIEW_FORMAT_BAR: 'fastDocView.formatBar',
   SETTINGS_BOOK_FLAT_PAGES: 'text.pagesFlat',
   SETTINGS_COPY_JOIN_LINES: 'copy.joinLines',
   SETTINGS_COPY_SOURCE_POSITION: 'copy.sourcePosition',
@@ -292,6 +293,8 @@ const DEFAULTS = {
   // Flat pages (no shadow around each page), one choice per viewer: the PDF viewer, FastDocView's Pages view, the book's Pages view.
   pdfFlatPages: false,
   fastDocViewFlatPages: false,
+  /** Editing mode (notebooks): the formatting bar under the toolbar is shown. */
+  fastDocViewFormatBar: false,
   bookFlatPages: false,
   // Join the selected lines into one continuous run of text with NO line break
   // between them (default off = keep one line break per source line on paste).
@@ -466,6 +469,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const fastDocViewIgnoreMargins = ref(DEFAULTS.fastDocViewIgnoreMargins)
   const pdfFlatPages = ref(DEFAULTS.pdfFlatPages)
   const fastDocViewFlatPages = ref(DEFAULTS.fastDocViewFlatPages)
+  const fastDocViewFormatBar = ref(DEFAULTS.fastDocViewFormatBar)
   const bookFlatPages = ref(DEFAULTS.bookFlatPages)
   const copyJoinLines = ref(DEFAULTS.copyJoinLines)
   const copySourcePosition = ref<'end' | 'start' | null>(DEFAULTS.copySourcePosition)
@@ -700,6 +704,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_IGNORE_MARGINS, fastDocViewIgnoreMargins)
     loadSetting(KEYS.SETTINGS_PDF_FLAT_PAGES, pdfFlatPages)
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_FLAT_PAGES, fastDocViewFlatPages)
+    loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_FORMAT_BAR, fastDocViewFormatBar)
     loadSetting(KEYS.SETTINGS_BOOK_FLAT_PAGES, bookFlatPages)
     loadSetting(KEYS.SETTINGS_COPY_JOIN_LINES, copyJoinLines)
     loadSetting(KEYS.SETTINGS_COPY_SOURCE_POSITION, copySourcePosition)
@@ -822,6 +827,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(fastDocViewIgnoreMargins, KEYS.SETTINGS_FAST_DOC_VIEW_IGNORE_MARGINS)
   persistSetting(pdfFlatPages, KEYS.SETTINGS_PDF_FLAT_PAGES, applyPdfFlatPages)
   persistSetting(fastDocViewFlatPages, KEYS.SETTINGS_FAST_DOC_VIEW_FLAT_PAGES)
+  persistSetting(fastDocViewFormatBar, KEYS.SETTINGS_FAST_DOC_VIEW_FORMAT_BAR)
   persistSetting(bookFlatPages, KEYS.SETTINGS_BOOK_FLAT_PAGES)
   persistSetting(copyJoinLines, KEYS.SETTINGS_COPY_JOIN_LINES)
   persistSetting(copySourcePosition, KEYS.SETTINGS_COPY_SOURCE_POSITION)
@@ -1038,6 +1044,7 @@ export const useSettingsStore = defineStore('settings', () => {
     fastDocViewIgnoreMargins.value = DEFAULTS.fastDocViewIgnoreMargins
     pdfFlatPages.value = DEFAULTS.pdfFlatPages
     fastDocViewFlatPages.value = DEFAULTS.fastDocViewFlatPages
+    fastDocViewFormatBar.value = DEFAULTS.fastDocViewFormatBar
     bookFlatPages.value = DEFAULTS.bookFlatPages
     copyJoinLines.value = DEFAULTS.copyJoinLines
     copySourcePosition.value = DEFAULTS.copySourcePosition
@@ -1093,7 +1100,7 @@ export const useSettingsStore = defineStore('settings', () => {
     searchMaxWordDistance, searchRequireOrdered, searchExpandKetiv, searchExpandInflections, searchExpandSynonyms, searchWildcardPrefix, searchWildcardSuffix, searchGrammarPrefix, searchGrammarSuffix, searchFuzzy,
     copyStripNikkud, copyStripTeamim, copyStripModernPunctuation, copyCleanFlags,
     fastDocViewIgnoreMargins,
-    pdfFlatPages, fastDocViewFlatPages, bookFlatPages,
+    pdfFlatPages, fastDocViewFlatPages, fastDocViewFormatBar, bookFlatPages,
     copyJoinLines,
     copySourcePosition,
     copyWithNotes,

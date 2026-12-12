@@ -15,7 +15,7 @@ export function useScopedKeys(
      * cannot wait for — so the key is handled here and the copy is fired from code.
      */
     onCtrlC?: () => void
-    onCtrlV?: () => void
+    onCtrlShiftV?: () => void
     onCtrlShiftC?: () => void
   },
 ) {
@@ -37,9 +37,9 @@ export function useScopedKeys(
     } else if (event.code === 'KeyF' && options?.onCtrlF) {
       event.preventDefault()
       options.onCtrlF()
-    } else if (event.code === 'KeyV' && options?.onCtrlV) {
+    } else if (event.code === 'KeyV' && event.shiftKey && options?.onCtrlShiftV) {
       event.preventDefault()
-      options.onCtrlV()
+      options.onCtrlShiftV()
     } else if (event.code === 'KeyC' && event.shiftKey && options?.onCtrlShiftC) {
       event.preventDefault()
       options.onCtrlShiftC()

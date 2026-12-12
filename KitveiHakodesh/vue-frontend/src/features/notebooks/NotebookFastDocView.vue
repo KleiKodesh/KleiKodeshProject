@@ -1,0 +1,269 @@
+<script setup lang="ts">
+/**
+ * A notebook in FastDocViewPage: the real page (notes, fields, tables, pictures, headings, outline, search, Pages
+ * view...) in editing mode (fastDocViewEditing), typed on its windowed scroller (useFastDocViewEditor). The notebook's
+ * document (useNotebookDocument) owns the file's shared copy: it opens it (the journal replayed by "start"), makes every
+ * edit, saves it, asks when Word changed it, brings a lost copy back, and is let go when this closes; the page attaches
+ * to the same copy once the notebook opened it and follows its saves and changes.
+ *
+ * A notebook not made yet shows an empty line to type in: the first key makes the file (the edits typed meanwhile go
+ * in order), then the page shows it with the caret where the typing ended.
+ */
+import { nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { useEventListener } from '@vueuse/core'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { showToast } from '@/composables/useToast'
+import { t } from '@/i18n'
+import FastDocViewPage from '@/features/fast-doc-view/FastDocViewPage.vue'
+import type { FastDocViewEditingSession, FastDocViewEditorHooks } from '@/features/fast-doc-view/fastDocViewEditing'
+import { useNotebookDocument, type NotebookLocation } from './useNotebookDocument'
+import { useNotebookNotices } from './useNotebookNotices'
+
+const props = defineProps<{ location: NotebookLocation }>()
+
+const hostWindow = useHostWindow()
+// windowed: the page reads the blocks it shows from the shared copy; the notebook never reads them all
+const notebook = useNotebookDocument({ drawsBlocks: false })
+const { reportSaveFailed, messageOf } = useNotebookNotices(notebook)
+
+/** The page's session, once the notebook's file is open (null: not opened yet, or no file until the first edit). */
+const session = shallowRef<FastDocViewEditingSession | null>(null)
+
+// ---- A notebook not made yet: typed as plain lines at their end, each input one edit in order; the first makes the file ----
+
+const draft = ref<string[]>([''])
+/** Bumped after an IME composed in the draft: its lines are drawn anew (the IME changed the DOM Vue draws). */
+const draftKey = ref(0)
+const draftElement = ref<HTMLElement | null>(null)
+const rootElement = ref<HTMLElement | null>(null)
+let draftEdits: Promise<unknown> = Promise.resolve()
+let pendingDraftEdits = 0
+/** The page is being shown with the notebook just made: keys typed until its editor takes them are kept, then replayed. */
+let handingOver = false
+const typedMeanwhile: { type: string; data: string | null }[] = []
+const LOW_SURROGATE = /[\uDC00-\uDFFF]/
+const HIGH_SURROGATE_START = /^[\uD800-\uDBFF]/
+const HAND_OVER_MAX_MS = 3000
+let stopHandOverKeys: (() => void) | null = null
+let draftComposing = false
+
+/** The page's editor, once it is up: its typing not sent goes to the notebook before it closes or saves on leaving. */
+let editorHooks: FastDocViewEditorHooks | null = null
+
+function sessionFor(filePath: string, startCaret?: { block: number; offset: number }): FastDocViewEditingSession {
+  return {
+    filePath,
+    startCaret,
+    edit: (action, drawn) => notebook.edit(action, drawn),
+    drawLocally: (first, removed, texts) => notebook.drawLocally(first, removed, [], texts),
+    paragraphText: (block) => notebook.paragraphText(block),
+    knownText: (block) => notebook.knownText(block),
+    save: () => notebook.save().catch(reportSaveFailed),
+    reloadAll: () => notebook.reloadAll(),
+    recoverCopy: (documentId) => notebook.recover(documentId),
+    selectionText: (block, offset, endBlock, endOffset) => notebook.selectionText(block, offset, endBlock, endOffset),
+    settled: () => notebook.settled(),
+    attachEditor: (editor) => {
+      editorHooks = editor
+      notebook.attachDrawer(editor)
+    },
+    takeTypedMeanwhile: () => {
+      endHandOver()
+      return typedMeanwhile.splice(0)
+    },
+  }
+}
+
+/** The editor's typing not sent (an IME too) to the notebook now: before a close, a save on leaving, another notebook. */
+// Every flush still running (kept when the editor goes): a close or save queues after all of them.
+let pendingFlush: Promise<void> = Promise.resolve()
+function flushEditor(): Promise<void> {
+  const flushed = editorHooks?.flush() ?? Promise.resolve()
+  pendingFlush = Promise.all([pendingFlush.catch(() => undefined), flushed]).then(() => undefined)
+  return pendingFlush
+}
+
+watch(() => [props.location.folder, props.location.title, props.location.categoryPath.join('/')], async () => {
+  const flushed = flushEditor()
+  editorHooks = null
+  session.value = null
+  draft.value = ['']
+  endHandOver()
+  typedMeanwhile.length = 0
+  const where = props.location
+  // the last notebook's keys queued before it is let go (a select-all cut reads its range first)
+  await flushed.catch((error) => console.error('[notebooks] the last notebook\'s typing was not saved', error))
+  if (where !== props.location) return
+  try {
+    await notebook.load(where)
+  } catch (error) {
+    console.error('[notebooks] open failed', error)
+    showToast(t('notebooks.openFailed', { message: messageOf(error) }), { variant: 'error' })
+    return
+  }
+  if (where !== props.location) return
+  const path = notebook.filePath()
+  if (path && notebook.summary.value) session.value = sessionFor(path)
+}, { immediate: true })
+
+/** The caret stays at the draft's end (typing there is all a notebook not made yet takes). */
+function caretToDraftEnd() {
+  const element = draftElement.value
+  const selection = hostWindow.getSelection()
+  if (!element || !selection || hostWindow.document.activeElement !== element) return
+  const range = selection.rangeCount ? selection.getRangeAt(0) : null
+  const last = element.lastElementChild ?? element
+  if (range?.collapsed && last.contains(range.endContainer) && range.endOffset === (range.endContainer.textContent ?? '').length) return
+  selection.selectAllChildren(last)
+  selection.collapseToEnd()
+}
+useEventListener(hostWindow.document, 'selectionchange', caretToDraftEnd)
+
+/** `text` typed at the draft's end: its lines become paragraphs (a paste, an IME's text, a key). */
+function typeIntoDraft(text: string) {
+  text.split(/\r\n?|\n/).forEach((line, index) => {
+    if (index > 0) {
+      const last = draft.value.length - 1
+      sendDraftEdit({ action: 'split', block: last, offset: draft.value[last]!.length })
+      draft.value.push('')
+    }
+    if (!line) return
+    const last = draft.value.length - 1
+    sendDraftEdit({ action: 'text', block: last, offset: draft.value[last]!.length, length: 0, text: line })
+    draft.value[last] += line
+  })
+}
+
+function onDraftInput(event: InputEvent) {
+  if (event.isComposing || event.inputType === 'insertCompositionText') return     // the IME finishes first (compositionend)
+  event.preventDefault()
+  const lines = draft.value
+  const last = lines.length - 1
+  const type = event.inputType
+  if (type === 'insertText' || type === 'insertFromPaste' || type === 'insertFromDrop' || type === 'insertReplacementText')
+    typeIntoDraft(event.data ?? event.dataTransfer?.getData('text/plain') ?? '')
+  else if (type === 'insertParagraph' || type === 'insertLineBreak') typeIntoDraft('\n')
+  else if (type === 'deleteContentBackward' && lines[last]!.length === 0 && last > 0) {
+    sendDraftEdit({ action: 'join', block: last - 1 })
+    lines.pop()
+  } else if (type === 'deleteContentBackward' && lines[last]!.length > 0) {
+    const size = LOW_SURROGATE.test(lines[last]!.at(-1)!) ? 2 : 1
+    sendDraftEdit({ action: 'text', block: last, offset: lines[last]!.length - size, length: size, text: '' })
+    lines[last] = lines[last]!.slice(0, -size)
+  }
+  nextTick(caretToDraftEnd).catch((error) => console.error('[Notebooks] placing the draft caret failed', error))
+}
+function onDraftCompositionStart() {
+  draftComposing = true
+}
+function onDraftCompositionEnd(event: CompositionEvent) {
+  draftComposing = false
+  draftKey.value++          // the lines drawn anew: the IME's own DOM goes
+  typeIntoDraft(event.data)
+  nextTick(() => {
+    draftElement.value?.focus()
+    caretToDraftEnd()
+  }).catch((error) => console.error('[Notebooks] placing the draft caret after an IME failed', error))
+}
+
+function sendDraftEdit(action: Parameters<typeof notebook.edit>[0]) {
+  pendingDraftEdits++
+  draftEdits = draftEdits.then(() => notebook.edit(action)).catch((error) => {
+    console.error('[notebooks] typing in a new notebook failed', error)
+    showToast(messageOf(error), { variant: 'error', duration: 6000 })
+  }).finally(() => {
+    // every input is in the file (and no IME composing): the page shows it, the caret where the typing ended
+    if (--pendingDraftEdits > 0 || draftComposing || session.value) return
+    const path = notebook.filePath()
+    if (!path || !notebook.summary.value) return
+    beginHandOver()
+    session.value = sessionFor(path, { block: draft.value.length - 1, offset: draft.value.at(-1)!.length })
+  })
+}
+
+// Keys typed while the page comes up (the draft is gone, the editor not focused yet): kept for the editor to replay.
+// Listened only while the hand-over runs (a few seconds at most), and only for keys aimed at the notebook.
+function beginHandOver() {
+  handingOver = true
+  stopHandOverKeys?.()
+  const stopListening = useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
+    if (!handingOver || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+    const target = event.target as Node | null
+    if (target !== hostWindow.document.body && !(target && rootElement.value?.contains(target))) return
+    const input = event.key === 'Enter' ? { type: 'insertParagraph', data: null }
+      : event.key === 'Backspace' ? { type: 'deleteContentBackward', data: null }
+        : event.key.length === 1 || HIGH_SURROGATE_START.test(event.key) ? { type: 'insertText', data: event.key } : null
+    if (!input) return
+    event.preventDefault()
+    typedMeanwhile.push(input)
+  }, { capture: true })
+  const timer = setTimeout(endHandOver, HAND_OVER_MAX_MS)
+  stopHandOverKeys = () => {
+    stopListening()
+    clearTimeout(timer)
+  }
+}
+function endHandOver() {
+  handingOver = false
+  stopHandOverKeys?.()
+  stopHandOverKeys = null
+}
+
+// Leaving the notebook / the app closing: the editor's typing first, then saved (the journal keeps the edits when this cannot finish).
+onBeforeUnmount(() => {
+  endHandOver()
+  // Vue does not wait for an unmount: the close runs on its own, queued after every edit the flush made
+  flushEditor().then(() => notebook.close()).catch(reportSaveFailed)
+})
+useEventListener(hostWindow, 'pagehide', () => {
+  flushEditor().then(() => notebook.save()).catch(reportSaveFailed)
+})
+
+function saveNow(event: KeyboardEvent) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.code !== 'KeyS') return
+  event.preventDefault()
+  flushEditor().then(() => notebook.save()).catch(reportSaveFailed)
+}
+</script>
+
+<template>
+  <div class="notebook-fast-doc-view" ref="rootElement" @keydown="saveNow">
+    <!-- keyed by the file: FastDocViewPage reads its file once -->
+    <FastDocViewPage v-if="session" :key="session.filePath" :editing="session" />
+    <div
+      v-else-if="!notebook.isLoading.value"
+      ref="draftElement"
+      class="notebook-draft word-document"
+      :class="{ 'is-empty': draft.length === 1 && !draft[0] }"
+      :data-placeholder="$t('notebooks.editorPlaceholder')"
+      contenteditable="true"
+      spellcheck="true"
+      dir="rtl"
+      @beforeinput="onDraftInput"
+      @compositionstart="onDraftCompositionStart"
+      @compositionend="onDraftCompositionEnd"
+    ><p v-for="(line, index) in draft" :key="`${draftKey}-${index}`">{{ line || '\u200b' }}</p></div>
+  </div>
+</template>
+
+<style scoped>
+.notebook-fast-doc-view {
+  height: 100%;
+  min-height: 0;
+}
+.notebook-draft {
+  height: 100%;
+  padding: 16px var(--page-gutter, 16px);
+  outline: none;
+  overflow: auto;
+}
+.notebook-draft p {
+  margin: 0;
+}
+.notebook-draft.is-empty::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+</style>

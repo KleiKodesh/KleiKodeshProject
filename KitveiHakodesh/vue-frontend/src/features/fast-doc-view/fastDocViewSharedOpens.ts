@@ -13,7 +13,10 @@ import { logged } from '@/utils/errorLog'
  * a new id. The copy's summary is kept current by its holders (scan states, the heading count, a save), so a view
  * attaching later starts from today's facts, not the first open's.
  *
- * `group` keeps copies apart that must not mix (a notebook's editing copy vs read-only views).
+ * An editing holder (a notebook) shares the copy with every read-only view of its file: what it changes in the copy
+ * (`noteContentChanged`) and a copy it found stale (`retire`) are told to every other holder, so all views follow.
+ *
+ * `group` keeps copies apart that must not mix (none do today: every view of a file shares its copy).
  */
 interface SharedOpen {
   key: string
@@ -32,6 +35,15 @@ interface SharedOpen {
   retired: boolean
 }
 
+/**
+ * What an edit changed in a copy, under the same id: blocks [first, oldLast] became [first, newLast] (the blocks after
+ * moved by newLast - oldLast), or the whole content (`blockCount` blocks now).
+ */
+export type FastDocViewContentChange =
+  /** `origin`: the view that drew the edit itself (it knows the change already) */
+  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown }
+  | { kind: 'all'; blockCount: number }
+
 /** One holder's hold on a shared copy. */
 export interface SharedOpenHandle {
   /** The copy's id now (a save changes it). */
@@ -40,13 +52,19 @@ export interface SharedOpenHandle {
   readonly summary: FastDocViewSummary
   /** Called when another holder's save gave the copy a new id; `summary` is the saved file's. Returns the unsubscribe. */
   onReplaced(listener: (summary: FastDocViewSummary) => void): () => void
+  /** Another holder changed the copy's content (an edit, a journal replayed). Returns the unsubscribe. */
+  onContentChanged(listener: (change: FastDocViewContentChange) => void): () => void
+  /** Another holder found the copy stale (`retire`): this holder opens the file again. Returns the unsubscribe. */
+  onRetired(listener: () => void): () => void
+  /** This holder changed the copy's content: kept in its summary (the block count) and told to every other holder. */
+  noteContentChanged(change: FastDocViewContentChange): void
   /** A scan step's state: kept in the copy's summary (counts only grow, newer sections win). Returns the merged summary. */
   noteScanState(state: FastDocViewScanState): FastDocViewSummary
   /** The heading count the complete index knows (the open reply's may be partial). */
   noteHeadingCount(count: number): void
   /** A save opened the saved file again: the copy is that one now, under `summary.documentId`; every other holder is told. */
   replace(summary: FastDocViewSummary): void
-  /** The copy is stale: the next open of its file opens a fresh one. */
+  /** The copy is stale: the next open of its file opens a fresh one; every other holder is told. */
   retire(): void
   /** Lets go (once; later calls do nothing). The last holder closes the copy in the service. */
   release(): Promise<void>
@@ -96,6 +114,8 @@ export function summaryWithScanState(current: FastDocViewSummary, state: FastDoc
 class SharedOpenHandleImpl implements SharedOpenHandle {
   private released = false
   private readonly listeners = new Set<(summary: FastDocViewSummary) => void>()
+  private readonly contentListeners = new Set<(change: FastDocViewContentChange) => void>()
+  private readonly retiredListeners = new Set<() => void>()
 
   constructor(private readonly api: FastDocViewApi, private readonly entry: SharedOpen) {}
 
@@ -107,9 +127,37 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
     return () => this.listeners.delete(listener)
   }
 
+  onContentChanged(listener: (change: FastDocViewContentChange) => void): () => void {
+    this.contentListeners.add(listener)
+    return () => this.contentListeners.delete(listener)
+  }
+
+  onRetired(listener: () => void): () => void {
+    this.retiredListeners.add(listener)
+    return () => this.retiredListeners.delete(listener)
+  }
+
   /** Told by the registry: another holder's save renamed the copy. */
   tellReplaced(summary: FastDocViewSummary): void {
     for (const listener of [...this.listeners]) listener(summary)
+  }
+
+  /** Told by the registry: another holder changed the copy's content. */
+  tellContentChanged(change: FastDocViewContentChange): void {
+    for (const listener of [...this.contentListeners]) listener(change)
+  }
+
+  /** Told by the registry: another holder found the copy stale. */
+  tellRetired(): void {
+    for (const listener of [...this.retiredListeners]) listener()
+  }
+
+  noteContentChanged(change: FastDocViewContentChange): void {
+    if (this.released) return
+    const current = this.entry.summary!
+    const count = change.kind === 'all' ? change.blockCount : current.blockCount + change.newLast - change.oldLast
+    if (count !== current.blockCount) this.entry.summary = { ...current, blockCount: count, knownBlockCount: count }
+    for (const other of [...this.entry.handles]) if (other !== this) other.tellContentChanged(change)
   }
 
   noteScanState(state: FastDocViewScanState): FastDocViewSummary {
@@ -137,12 +185,15 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
     this.entry.retired = true
     const registry = registryOf(this.api)
     if (registry.byKey.get(this.entry.key) === this.entry) registry.byKey.delete(this.entry.key)
+    for (const other of [...this.entry.handles]) if (other !== this) other.tellRetired()
   }
 
   release(): Promise<void> {
     if (this.released) return Promise.resolve()
     this.released = true
     this.listeners.clear()
+    this.contentListeners.clear()
+    this.retiredListeners.clear()
     this.entry.handles.delete(this)
     if (--this.entry.holders > 0) return Promise.resolve()
     const registry = registryOf(this.api)

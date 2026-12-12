@@ -1,0 +1,51 @@
+import type { FastDocViewEditAction, FastDocViewEditResult } from '@/webview-host/notebooksApi'
+
+/**
+ * FastDocViewPage in editing mode: the page shows a file whose edits another owner makes (a notebook,
+ * useNotebookDocument) - every FastDocView feature, with editing layered on top (docs/EDITING-PLAN.md).
+ *
+ * The owner holds the file's shared service copy (fastDocViewSharedOpens) and makes every edit, save, undo and journal
+ * call on it; the page attaches to that same copy like any read-only view of the file and follows the owner's saves (a
+ * new id), content changes and reopens through the copy's handle. It never retires or reopens the copy itself: a copy
+ * gone or changed on disk goes to `recoverCopy`. The page's editor (useFastDocViewEditor) draws typing, Enter, joins and
+ * deletes over paragraphs at once and sends them here as edits.
+ */
+export interface FastDocViewEditingSession {
+  /** The file edited; the page opens it after the owner did (it attaches to the owner's copy). */
+  readonly filePath: string
+  /** Where the caret starts (the first typing of a notebook just made), else nowhere. */
+  readonly startCaret?: { block: number; offset: number }
+  /** One edit. `drawn`: the page drew it already (typing: the paragraph's new text); `origin` names the page's own edits. */
+  edit(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown }): Promise<FastDocViewEditResult>
+  /** The page drew an Enter, a join or a delete over paragraphs: the paragraph texts it now knows (by block). */
+  drawLocally(first: number, removed: number, texts: [number, string][]): void
+  /** A paragraph's text as edit offsets count it (after the edits queued before), and the same when known at once. */
+  paragraphText(block: number): Promise<string>
+  knownText(block: number): string | undefined
+  save(): Promise<void>
+  /** Draws every view from the file again (after a drawn edit failed, an IME changed the DOM). */
+  reloadAll(): Promise<void>
+  /** The text between two places (copy / cut over a selection whose rows are not all drawn), after the edits queued before. */
+  selectionText(block: number, offset: number, endBlock: number, endOffset: number): Promise<string>
+  /** Resolves once every edit queued before is made and its change told to the page. */
+  settled(): Promise<void>
+  /** The copy `documentId` failed a read (gone, changed on disk): the owner brings it back. */
+  recoverCopy(documentId: string): Promise<void>
+  /** The page's editor: how it counts an edit's shape, the typing it sends before the owner redraws, a redraw from the file. */
+  attachEditor(editor: FastDocViewEditorHooks): void
+  /** Keys typed while the page was being shown (a notebook just made): replayed at the start caret. */
+  takeTypedMeanwhile?(): { type: string; data: string | null }[]
+  /** Step 5: formatting (bold, styles...) - an input the editor does not make itself goes here when present. */
+  format?(inputType: string): void
+}
+
+export interface FastDocViewEditorHooks {
+  shapeOf: (action: FastDocViewEditAction) => { before: number; last: number }
+  beforeRedraw: () => void
+  redrawn: () => void
+  /** Sends typing not sent yet (an IME still composing too): the owner calls it before it closes or saves on leaving. */
+  flush: () => Promise<void>
+}
+
+/** An edit the page drew was not sent: an earlier one failed, and the page is being drawn from the file again (no message). */
+export class FastDocViewEditSkipped extends Error {}

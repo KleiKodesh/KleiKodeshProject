@@ -35,6 +35,7 @@ import { useFastDocViewDocument } from './useFastDocViewDocument'
 import { useFastDocViewEmbeddedFonts, withoutEmbeddedFonts } from './useFastDocViewEmbeddedFonts'
 import { buildFastDocViewOutline, type FastDocViewOutlineNode } from './fastDocViewOutline'
 import FastDocViewToolbar from './FastDocViewToolbar.vue'
+import FastDocViewFormatBar from './FastDocViewFormatBar.vue'
 import FastDocViewDetailsDialog from './FastDocViewDetailsDialog.vue'
 import FastDocViewToc, { type FastDocViewTocState } from './FastDocViewToc.vue'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
@@ -65,6 +66,15 @@ import { logged } from '@/utils/errorLog'
 import ReadAloudPanel from '@/components/readAloud/ReadAloudPanel.vue'
 import { useReadAloud } from '@/composables/readAloud/useReadAloud'
 import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighlight'
+import type { FastDocViewEditingSession } from './fastDocViewEditing'
+import { useFastDocViewEditor } from './useFastDocViewEditor'
+
+const props = defineProps<{
+  /** Editing mode (a notebook): the session's file, its blocks drawn editable (fastDocViewEditing). Absent: a reader tab. */
+  editing?: FastDocViewEditingSession
+}>()
+/** The one switch for editable drawing: the blocks' HTML (drawn-only parts locked) and their text roots follow it together. */
+const isEditable = !!props.editing
 // The window this is drawn in (an extra app window draws its own, hostWindow.ts).
 const hostWindow = useHostWindow()
 
@@ -75,18 +85,24 @@ const tabStore = useTabStore()
 const settingsStore = useSettingsStore()
 const tabId = paneNavigation.activeTabId
 // Read once: AppPageView keys this page by tab and file, so another file remounts it.
-const filePath = paneNavigation.activeTab.localFilePath ?? null
+// (editing mode: the session's file - its owner keys this page by it)
+const filePath = props.editing?.filePath ?? paneNavigation.activeTab.localFilePath ?? null
 
 const windowedScroller = ref<InstanceType<typeof WindowedScroller> | null>(null)
 const scrollerElement = ref<HTMLElement | null>(null)
 const renderedRange = computed(() => windowedScroller.value?.renderedRange ?? { start: 0, end: 0 })
 
+/** Editing mode's editor (made below, once the scroller's pieces exist). */
+let editor: ReturnType<typeof useFastDocViewEditor> | null = null
 // The retained ranges are read only when blocks are stored, after setup has run.
 const fastDocument = useFastDocViewDocument({
   api: fastDocViewApi,
+  // editing mode: the copy's owner brings a lost copy back; a block with typing not sent keeps its drawing
+  recoverCopy: props.editing ? (documentId) => props.editing!.recoverCopy(documentId) : undefined,
+  isBlockHeld: (index) => editor?.isBlockHeld(index) ?? false,
   retainedRanges: () => {
     const ranges: (readonly [number, number])[] = [[renderedRange.value.start, renderedRange.value.end]]
-    for (const index of pinnedRowIndexes.value) ranges.push([index, index + 1])
+    for (const index of scrollerPins.value) ranges.push([index, index + 1])
     const selection = selectedRowIndexRange()
     if (selection) ranges.push([selection.firstRowIndex, selection.lastRowIndex + 1])
     return ranges
@@ -97,6 +113,26 @@ const { pinnedRowIndexes, selectedRowIndexRange } = useVirtualizedTextSelection(
   scrollerElement,
   () => `${fastDocument.contentVersion.value}:${fastDocument.blockCount.value}`,
 )
+// Editing on the scroller: its viewport is the one editing host; the selection's rows stay pinned (above).
+if (props.editing) {
+  editor = useFastDocViewEditor({
+    session: props.editing,
+    fastDocument,
+    host: scrollerElement,
+    revealIndex: (index) => windowedScroller.value?.revealIndex(index),
+    scrollToIndex: (index, align) => {
+      Promise.resolve(windowedScroller.value?.scrollToIndex(index, { align }))
+        .catch((error: unknown) => console.error('[FastDocView] scrolling to a row failed', { index, align, error }))
+    },
+  })
+}
+/** Editing mode's formatting bar under the toolbar (a view setting, kept). */
+const formatBarVisible = computed(() => !!editor && settingsStore.fastDocViewFormatBar)
+/** The rows kept mounted: the selection's ends, and in editing mode the caret's row (a collapsed selection pins nothing). */
+const scrollerPins = computed(() => {
+  const caret = editor?.caretBlock.value
+  return caret == null || pinnedRowIndexes.value.includes(caret) ? pinnedRowIndexes.value : [...pinnedRowIndexes.value, caret]
+})
 
 // ── Position and zoom (per tab, in TabState) ─────────────────────────────────
 const initialIndex = ref<number | undefined>(undefined)
@@ -284,10 +320,15 @@ const scrollerEndsStyle = computed(() => ({
 
 // The book view's text context menu, with the items a Word document can serve (useFastDocViewContextMenu).
 const contextMenuRef = ref<InstanceType<typeof ContextMenu> | null>(null)
-const contextMenu = useFastDocViewContextMenu({ selectAllInContainer: () => selectAllInContainer(), paneNavigation })
+// editing mode: select all is the editor's (the whole document, not only the mounted rows)
+const contextMenu = useFastDocViewContextMenu({
+  selectAllInContainer: () => editor ? editor.selectAll() : selectAllInContainer(),
+  paneNavigation,
+  copySelection: editor ? () => editor!.copySelection() : undefined,
+})
 const { selectAllInContainer, isSelectAll: isContinuousSelectAll } = useScopedKeys(scrollerElement, {
   onCtrlF: () => openSearch(),
-  onCtrlV: () => contextMenu.onPasteIntoWord(),
+  onCtrlShiftV: () => contextMenu.onPasteIntoWord(),
   onCtrlShiftC: () => contextMenu.onSearchInRepository(),
 })
 useContextMenuLongPress(scrollerElement, (event) => contextMenuRef.value?.showAtPosition(event.clientX, event.clientY))
@@ -499,6 +540,7 @@ const { blockHtml } = useFastDocViewBlockHtml({
     const spokenWord = readAloudWord.value
     return spokenWord && spokenWord.lineIndex === index ? spokenWord : null
   },
+  editable: () => isEditable,
 })
 
 onMounted(async () => {
@@ -819,6 +861,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
   if (event.code !== 'ArrowLeft' && event.code !== 'ArrowRight') return
+  if (isEditable) return     // editing: word moves (the editor's)
   if (!pageElement.value?.contains(hostWindow.document.activeElement) || (hostWindow.document.activeElement as HTMLElement | null)?.closest('input, textarea')) return
   if (outline.value.length === 0) return
   event.preventDefault()
@@ -896,7 +939,8 @@ const readErrorText = computed(() => describeFailure(fastDocument.readError.valu
 
 // A file that names itself (a Torat Emet book) gives its tab that name; one without a title keeps the file name.
 watch(() => fastDocument.summary.value?.title, (title) => {
-  if (title) tabStore.updateTab(tabId, { title })
+  // a notebook's tab keeps the book's name (editing mode)
+  if (title && !isEditable) tabStore.updateTab(tabId, { title })
 })
 
 async function retryOpen() {
@@ -906,11 +950,12 @@ async function retryOpen() {
 const pdfState = ref<ConversionActionState>('idle')
 let convertedPdf: { url: string; kind?: 'pdf' | 'html' } | null = null
 /** Only the Word family converts to PDF (Word itself does the conversion); not .txt. */
-const canOpenAsPdf = !!filePath && !filePath.toLowerCase().endsWith('.txt')
+// not for a notebook being edited: the PDF would replace this tab (and its unsaved edits) with a frozen copy
+const canOpenAsPdf = !!filePath && !filePath.toLowerCase().endsWith('.txt') && !isEditable
 /** Bumped by a cancel: the conversion that was running no longer opens or reports anything. */
 let openAsPdfGeneration = 0
 async function openAsPdf() {
-  if (!filePath || pdfState.value !== 'idle') return
+  if (!filePath || !canOpenAsPdf || pdfState.value !== 'idle') return
   pdfState.value = 'busy'
   showToast(t('fastDocView.convertingToast'))
   const generation = ++openAsPdfGeneration
@@ -1334,6 +1379,9 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @go-to-next-line="stepOneBlock(1)"
       @go-to-previous-line="stepOneBlock(-1)"
       @show-details="detailsOpen = true"
+      :editing="!!editor"
+      :format-bar-visible="formatBarVisible"
+      @toggle-format-bar="settingsStore.fastDocViewFormatBar = !settingsStore.fastDocViewFormatBar"
       @navigate-to-previous-section="navigateToAdjacentHeading('previous')"
       @navigate-to-next-section="navigateToAdjacentHeading('next')"
     />
@@ -1377,6 +1425,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
         </template>
       </ReaderSideBar>
       <div class="fast-doc-view-main">
+        <!-- editing mode: the formatting bar, shown / hidden by the toolbar's toggle -->
+        <FastDocViewFormatBar v-if="editor && formatBarVisible && !pagesView" :editor="editor" />
         <!-- the book view's floating search bar (same component, same behaviour) -->
         <ReadingSearchBar
           :visible="searchVisible"
@@ -1501,9 +1551,11 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
                 :initial-offset-px="initialOffsetPx"
                 :ensure-rows="fastDocument.ensureBlocks"
                 :row-source-version="fastDocument.contentVersion.value + fastDocument.refetchVersion.value"
-                :pinned-indexes="pinnedRowIndexes"
+                :pinned-indexes="scrollerPins"
                 :landmark-tiers="fastDocument.landmarkTiers.value"
                 :row-weights="fastDocument.rowWeights.value"
+                :contenteditable="isEditable ? 'true' : undefined"
+                :spellcheck="isEditable ? 'true' : undefined"
                 tabindex="0"
                 @scroll="onScrollerScroll"
                 @moveend="onScrollerMoveEnd"
@@ -1515,6 +1567,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
                     :column-style="blockColumnStyle(index)"
                     :text-style="blockTextStyle"
                     :html="blockHtml(index)"
+                    :editable="isEditable"
                   />
                 </template>
               </WindowedScroller>

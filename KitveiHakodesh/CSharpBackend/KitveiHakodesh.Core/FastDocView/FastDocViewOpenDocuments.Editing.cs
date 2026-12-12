@@ -105,6 +105,16 @@ public sealed class FastDocViewSaveCopyResult
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewSelectionTextArgs
+{
+    public string DocumentId { get; set; } = "";
+    public int Block { get; set; }
+    public int Offset { get; set; }
+    public int EndBlock { get; set; }
+    public int EndOffset { get; set; }
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewParagraphTextArgs
 {
     public string DocumentId { get; set; } = "";
@@ -296,6 +306,10 @@ public sealed partial class FastDocViewOpenDocuments
                 catch (IOException) when (File.Exists(copy) && number < 1000) { }      // taken in between: the next name
             }
         });
+
+    /// <summary>The plain text of a selection (copy / cut, select-all included): paragraphs joined by '\n', as edit offsets count it.</summary>
+    public string SelectionText(FastDocViewSelectionTextArgs args) =>
+        Use(args.DocumentId, document => Editable(document).SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset));
 
     private static DocxWindowedDocument Editable(IWordWindowedDocument document) =>
         document as DocxWindowedDocument ?? throw new DocxEditRefusedException("Only .docx documents are edited.");

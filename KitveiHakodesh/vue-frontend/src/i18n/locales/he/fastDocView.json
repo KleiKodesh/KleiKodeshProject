@@ -95,5 +95,40 @@
   "pageNumberBottom": "למטה",
   "pageNumberLeft": "שמאל",
   "pageNumberRight": "ימין",
-  "pageNumberHebrew": "מספר עברי (א, ב, ג)"
+  "pageNumberHebrew": "מספר עברי (א, ב, ג)",
+  "formatBar": {
+    "toggle": "סרגל עיצוב",
+    "title": "עיצוב",
+    "bold": "מודגש",
+    "italic": "נטוי",
+    "underline": "קו תחתון",
+    "paragraphStyle": "סגנון פסקה",
+    "normal": "טקסט רגיל",
+    "heading": "כותרת {level}",
+    "textColor": "צבע גופן",
+    "automatic": "אוטומטי",
+    "highlight": "סימון",
+    "noHighlight": "ללא סימון",
+    "highlights": {
+      "yellow": "צהוב",
+      "green": "ירוק",
+      "cyan": "טורקיז",
+      "magenta": "ורוד",
+      "blue": "כחול",
+      "red": "אדום",
+      "lightGray": "אפור",
+      "darkYellow": "צהוב כהה"
+    },
+    "fontSize": "גודל גופן",
+    "defaultSize": "גודל ברירת מחדל",
+    "noSelection": "יש לסמן תחילה את הטקסט לעיצוב.",
+    "partlyFormatted": "חלק מהטקסט (קישורים, טבלאות או תוכן מיוחד אחר) לא עוצב.",
+    "refused": "לא ניתן להחיל עיצוב זה כאן: {reason}",
+    "refusedReason": {
+      "Field": "הבחירה נמצאת בתוך שדה.",
+      "TrackedChange": "בבחירה יש מחיקה במעקב שינויים.",
+      "Style": "אין במחברת סגנון כזה.",
+      "Other": "התוכן שם עדיין אינו נתמך."
+    }
+  }
 }

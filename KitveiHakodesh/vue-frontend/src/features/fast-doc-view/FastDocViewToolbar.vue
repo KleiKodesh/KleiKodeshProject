@@ -23,6 +23,8 @@ import {
   IconFolderOpen20Regular,
   IconSquare20Regular,
   IconSquareShadow20Regular,
+  IconTextEditStyle20Regular,
+  IconTextEditStyle20Filled,
 } from '@iconify-prerendered/vue-fluent'
 import { revealFileInFolder } from '@/webview-host/bridge'
 import PdfIconDropdown from '@/features/pdf-reader/PdfIconDropdown.vue'
@@ -92,6 +94,9 @@ const props = defineProps<{
   pagesSpread?: PagedSpreadMode
   /** The read-aloud panel is open (the book view's read aloud, shared). */
   readAloudOpen?: boolean
+  /** Editing mode (a notebook): the formatting bar's toggle is on the bar. */
+  editing?: boolean
+  formatBarVisible?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -123,6 +128,7 @@ const emit = defineEmits<{
   goToPreviousLine: []
   navigateToPreviousSection: []
   navigateToNextSection: []
+  toggleFormatBar: []
 }>()
 
 // The Pages view's fit and view choices (shared with the book view: components/pagedView/usePagedViewChoices).
@@ -181,8 +187,10 @@ const { t } = useI18n()
 // search and zoom in the centre; notes pane, read aloud and other ways to open at the end (left).
 type FastDocToolbarKey =
   | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view' | 'page-box' | 'pages-fit' | 'pages-paper'
-  | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app' | 'read-aloud'
+  | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app' | 'read-aloud' | 'format-bar'
 const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
+  // editing mode: the formatting bar's toggle, first at the start
+  { key: 'format-bar', group: 'edit', zone: 'start' },
   // START (as the PDF's): the side panel, then the layout (pages view and its fit / scroll / spread
   // dropdowns in the PDF toolbar's order), then how the text looks.
   { key: 'toc', group: 'panels', zone: 'start' },
@@ -210,10 +218,10 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
 /** First key = first to collapse into "more": other ways to open first, reading navigation last. */
 const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
   'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'pages-paper', 'pages-fit', 'pages-view', 'notes-sync', 'clean-text',
-  'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'section-jump', 'line-step', 'toc',
+  'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'section-jump', 'line-step', 'toc', 'format-bar',
 ]
 /** What the bar carries - navigation, search, zoom, the side panel and the notes pane. */
-const TOP_BAR_KEYS: ReadonlySet<FastDocToolbarKey> = new Set<FastDocToolbarKey>(['toc', 'notes', 'notes-sync', 'section-jump', 'line-step', 'page-box', 'pages-fit', 'search', 'zoom', 'clean-text'])
+const TOP_BAR_KEYS: ReadonlySet<FastDocToolbarKey> = new Set<FastDocToolbarKey>(['format-bar', 'toc','notes', 'notes-sync', 'section-jump', 'line-step', 'page-box', 'pages-fit', 'search', 'zoom', 'clean-text'])
 /** Never on the bar: always rows of "more", in this order. */
 const STATIC_MORE_KEYS: readonly FastDocToolbarKey[] = ['pages-view', 'pages-paper', 'ignore-margins', 'read-aloud', 'open-as-pdf', 'open-in-default-app']
 const onThisBar = (key: FastDocToolbarKey) => TOP_BAR_KEYS.has(key)
@@ -225,6 +233,7 @@ function isPresent(key: FastDocToolbarKey): boolean {
   if (key === 'page-box' || key === 'pages-fit') return props.pagesView
   if (key === 'notes' || key === 'notes-sync') return !props.pagesView
   if (key === 'read-aloud') return readAloudSupported
+  if (key === 'format-bar') return !!props.editing && !props.pagesView
   return key === 'open-as-pdf' ? props.canOpenAsPdf : true
 }
 const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.fast-doc-view')
@@ -292,6 +301,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       : overflowGroupStarts.value.has(key)
     if (items.length && startsGroup) items.push({ type: 'separator' })
     switch (key) {
+      case 'format-bar':
+        if (props.editing && !props.pagesView) items.push({ type: 'checkbox', icon: props.formatBarVisible ? IconTextEditStyle20Filled : IconTextEditStyle20Regular, label: t('fastDocView.formatBar.toggle'), checked: !!props.formatBarVisible, onChange: () => { hide(); emit('toggleFormatBar') } })
+        break
       case 'toc':
         // The pane's toggle anchor is the "more" button (the TOC button is collapsed).
         items.push({ type: 'checkbox', icon: IconReaderSideBar, label: t('fastDocView.toc'), checked: props.tocVisible, onChange: () => { hide(); if (overflowButtonEl.value) emit('toggleToc', overflowButtonEl.value) } })
@@ -383,6 +395,19 @@ const moreItems = computed<ContextMenuItem[]>(() => {
          (right); navigation, search and zoom in the centre; the notes pane, read aloud and the file's other
          ways to open at the end (left). -->
     <div class="tb-zone tb-zone-start" data-toolbar-background>
+      <!-- editing mode: shows / hides the formatting bar under the toolbar -->
+      <button
+        v-if="editing && !pagesView"
+        v-bind="collapseAttrs('format-bar')"
+        :class="{ active: formatBarVisible }"
+        :aria-pressed="!!formatBarVisible"
+        :title="$t('fastDocView.formatBar.toggle')"
+        @mousedown.prevent
+        @click="emit('toggleFormatBar')"
+      >
+        <IconTextEditStyle20Filled v-if="formatBarVisible" />
+        <IconTextEditStyle20Regular v-else />
+      </button>
       <button
         v-bind="collapseAttrs('toc')"
         :class="{ active: tocVisible }"

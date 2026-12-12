@@ -19,6 +19,8 @@ import { logged } from '@/utils/errorLog'
 export function useFastDocViewContextMenu(options: {
   selectAllInContainer: () => void
   paneNavigation: PaneNavigation
+  /** Editing mode: copies a selection whose rows are not all drawn (select all) - resolves true when written, false when that failed, null when it is the browser's; awaited before Word pastes. */
+  copySelection?: () => Promise<boolean | null>
 }) {
   const hostWindow = useHostWindow()
 
@@ -32,7 +34,11 @@ export function useFastDocViewContextMenu(options: {
 
   /** As the book view: the clipboard is committed by the synchronous copy, then Word pastes. */
   function onPasteIntoWord(): void {
-    if (onCopy()) pasteIntoWord().catch(logged('useFastDocViewContextMenu: pasteIntoWord'))
+    void (async () => {
+      const written = await options.copySelection?.()
+      const copied = written === undefined || written === null ? onCopy() : written
+      if (copied) await pasteIntoWord()
+    })().catch(logged('useFastDocViewContextMenu: pasteIntoWord'))
   }
 
   /** The selection's Hebrew words as a library search, in this tab (the book view's own query rule). */
@@ -49,7 +55,7 @@ export function useFastDocViewContextMenu(options: {
   const items: ContextMenuItem[] = [
     { label: t('bookView.selectAll'), icon: IconSlideTextCursor20Regular, hideInToolbar: true, action: options.selectAllInContainer, shortcut: 'Ctrl+A' },
     { label: t('bookView.copy.copy'), icon: IconCopy20Regular, action: onCopy, shortcut: 'Ctrl+C' },
-    { label: t('bookView.copy.intoWord'), icon: IconDocumentArrowRight20Regular, action: onPasteIntoWord, shortcut: 'Ctrl+V' },
+    { label: t('bookView.copy.intoWord'), icon: IconDocumentArrowRight20Regular, action: onPasteIntoWord, shortcut: 'Ctrl+Shift+V' },
     { label: t('bookView.copy.toSearch'), icon: IconSearch20Regular, action: onSearchInRepository, shortcut: 'Ctrl+Shift+C' },
     { type: 'separator' },
     {

@@ -82,6 +82,28 @@ export class FastDocViewBlockCache<T extends { index: number } = FastDocViewBloc
   }
 
   /**
+   * An edit made blocks [first, oldLast] into [first, newLast]: the blocks after move with it (renumbered by
+   * `withIndex`), the changed blocks still numbered stay shown but stale, the ones it removed go, and the ones it
+   * added are missing (fetched). Never empties the cache: the window keeps its rows and heights.
+   */
+  splice(first: number, oldLast: number, newLast: number, withIndex: (block: T, index: number) => T): void {
+    const shift = newLast - oldLast
+    for (let index = first; index <= Math.min(oldLast, newLast); index++) if (this.blocks.has(index)) this.stale.add(index)
+    for (let index = newLast + 1; index <= oldLast; index++) {
+      this.blocks.delete(index)
+      this.stale.delete(index)
+    }
+    if (shift === 0) return
+    const moved = [...this.blocks.entries()].filter(([index]) => index > oldLast)
+    const movedStale = new Set([...this.stale].filter((index) => index > oldLast))
+    for (const [index] of moved) { this.blocks.delete(index); this.stale.delete(index) }
+    for (const [index, block] of moved) {
+      this.blocks.set(index + shift, withIndex(block, index + shift))
+      if (movedStale.has(index)) this.stale.add(index + shift)
+    }
+  }
+
+  /**
    * Adds fetched blocks, then trims around `focus` (the range just asked for) once past capacity - down to
    * `trimTo` of it. Blocks inside `retained` ranges are never evicted.
    */

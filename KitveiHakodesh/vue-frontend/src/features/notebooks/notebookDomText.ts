@@ -2,7 +2,16 @@
  * A paragraph's text as the editor counts it, read from its drawn HTML: text nodes as they are, a <br> as '\n'.
  * Edit offsets are offsets in this text; the editor edits a paragraph only when it equals the service's
  * paragraph text (so a list label, a field result or other drawn-only text never shifts an offset).
+ *
+ * Parts drawn, not typed (contenteditable="false", fastDocViewEditableParts: list labels, fields, note marks, pictures)
+ * are not the paragraph's text and are skipped - except a tab's span, which is the tab character itself.
  */
+
+/** A locked (drawn-only) element's share of the text ('' for most; a tab span is its tab), or null for any other node. */
+function lockedText(node: Node): string | null {
+  if (node.nodeType !== Node.ELEMENT_NODE || (node as Element).getAttribute('contenteditable') !== 'false') return null
+  return (node as Element).classList.contains('tab-space') ? '\t' : ''
+}
 
 /** Elements the drawing adds that are not the paragraph's own text (list labels, note marks are text too, so they fail the check). */
 function isOwnTextNode(node: Node): boolean {
@@ -15,6 +24,7 @@ export function domText(root: Node): string {
   walk(root, (node) => {
     if (isOwnTextNode(node)) text += (node as Text).data
     else if (node.nodeName === 'BR') text += '\n'
+    else text += lockedText(node) ?? ''
     return false
   })
   return text
@@ -22,6 +32,9 @@ export function domText(root: Node): string {
 
 /** The text offset of a DOM position (node, offset) inside `root`. */
 export function domOffset(root: Node, container: Node, offset: number): number {
+  // inside a drawn-only part: its boundary - its start for the place before its content, else its end
+  const locked = lockedAncestor(root, container)
+  if (locked) return textBefore(root, locked) + (container === locked && offset === 0 ? 0 : lockedText(locked)!.length)
   // A position between children: the text before the child at `offset`.
   if (container.nodeType !== Node.TEXT_NODE) {
     const child = container.childNodes[offset]
@@ -39,7 +52,19 @@ export function placeCaret(root: HTMLElement, offset: number): void {
   const range = root.ownerDocument.createRange()
   const found = domPosition(root, offset)
   if (found) range.setStart(found.node, found.offset)
-  else { range.selectNodeContents(root); range.collapse(false) }
+  else {
+    // past the text, or no text at all (an empty paragraph): inside the last element that is not drawn-only, in a text node
+    let last: Element = root
+    while (last.lastElementChild && lockedText(last.lastElementChild) === null && last.lastElementChild.nodeName !== 'BR') last = last.lastElementChild
+    let text = last.lastChild?.nodeType === Node.TEXT_NODE ? last.lastChild as Text : null
+    if (!text) {
+      text = root.ownerDocument.createTextNode('')
+      const lastChild = last.lastChild
+      if (lastChild?.nodeName === 'BR') last.insertBefore(text, lastChild)
+      else last.appendChild(text)
+    }
+    range.setStart(text, text.data.length)
+  }
   range.collapse(true)
   selection.removeAllRanges()
   selection.addRange(range)
@@ -54,9 +79,10 @@ function domPosition(root: Node, offset: number): { node: Node; offset: number }
       const length = (node as Text).data.length
       if (left <= length) { target = { node, offset: left }; return true }
       left -= length
-    } else if (node.nodeName === 'BR') {
-      if (left === 0) { target = { node: node.parentNode!, offset: indexOf(node) }; return true }
-      left -= 1
+    } else {
+      const length = node.nodeName === 'BR' ? 1 : lockedText(node)?.length ?? 0
+      if (length > 0 && left === 0) { target = { node: node.parentNode!, offset: indexOf(node) }; return true }
+      left -= length
     }
     return false
   })
@@ -89,6 +115,30 @@ export function splitDrawnParagraph(block: HTMLElement, offset: number): [string
   return [paragraph.outerHTML, second.outerHTML]
 }
 
+/**
+ * A delete over paragraphs drawn by the page: the first block's paragraph up to `startOffset`, then the last block's
+ * from `endOffset` (the first's formatting kept), or null (see splitDrawnParagraph).
+ */
+export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last: HTMLElement, endOffset: number): string | null {
+  const into = drawnParagraph(first.cloneNode(true) as HTMLElement)
+  const from = drawnParagraph(last.cloneNode(true) as HTMLElement)
+  if (!into || !from) return null
+  const after = into.ownerDocument.createRange()
+  const start = domPosition(into, startOffset)
+  if (!start) return null
+  after.setStart(start.node, start.offset)
+  after.setEnd(into, into.childNodes.length)
+  after.deleteContents()
+  const before = from.ownerDocument.createRange()
+  before.setStart(from, 0)
+  const end = domPosition(from, endOffset)
+  if (end) before.setEnd(end.node, end.offset)
+  else before.setEnd(from, from.childNodes.length)
+  before.deleteContents()
+  into.append(...from.childNodes)
+  return into.outerHTML
+}
+
 /** A join drawn by the page: the first block's paragraph with the second's content after its own, or null (see splitDrawnParagraph). */
 export function joinDrawnParagraphs(first: HTMLElement, second: HTMLElement): string | null {
   const into = drawnParagraph(first.cloneNode(true) as HTMLElement)
@@ -98,12 +148,21 @@ export function joinDrawnParagraphs(first: HTMLElement, second: HTMLElement): st
   return into.outerHTML
 }
 
+/** The drawn-only element (up to `root`) holding `node`, or null. */
+function lockedAncestor(root: Node, node: Node): Element | null {
+  let found: Element | null = null
+  for (let at: Node | null = node; at && at !== root; at = at.parentNode)
+    if (lockedText(at) !== null) found = at as Element
+  return found
+}
+
 function textBefore(root: Node, stop: Node): number {
   let length = 0
   walk(root, (node) => {
     if (node === stop) return true
     if (isOwnTextNode(node)) length += (node as Text).data.length
     else if (node.nodeName === 'BR') length += 1
+    else length += lockedText(node)?.length ?? 0
     return false
   }, stop)
   return length
@@ -114,7 +173,8 @@ function walk(root: Node, visit: (node: Node) => boolean, stop?: Node): boolean 
   for (let child = root.firstChild; child; child = child.nextSibling) {
     if (child === stop) { visit(child); return true }
     if (visit(child)) return true
-    if (child.firstChild && walk(child, visit, stop)) return true
+    // a drawn-only part counts as a whole (lockedText), never its inside
+    if (child.firstChild && lockedText(child) === null && walk(child, visit, stop)) return true
   }
   return false
 }
