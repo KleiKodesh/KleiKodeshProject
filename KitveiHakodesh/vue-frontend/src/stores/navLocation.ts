@@ -105,6 +105,8 @@ export function isRecentsWorthy(
   if (tab.route === '/book-view' && tab.bookId === undefined) return false
   if (tab.route === '/web-view' && !tab.webUrl) return false
   if (FILE_ROUTES.has(tab.route) && !tab.localFilePath && !tab.localFileHbBookId && !tab.localFileName) return false
+  // an open notebook is a document (the notebooks catalog alone is a tool)
+  if (tab.route === '/notebooks') return tab.bookId !== undefined
   return !NON_DOCUMENT_ROUTES.has(tab.route)
 }
 

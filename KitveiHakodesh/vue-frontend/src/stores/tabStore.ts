@@ -946,6 +946,9 @@ export const useTabStore = defineStore('tabs', () => {
     '/notebooks',
     '/hebrewbooks-search',
   ]
+  /** Saved across reloads: documents, Settings, a split's second pane, and an open notebook (the notebooks page with a book). */
+  const isPersistedTab = (t: Tab) => !!t.splitOf || t.route === '/settings' || !DESTINATION_ROUTES.includes(t.route)
+    || (t.route === '/notebooks' && t.bookId !== undefined)
   const DESTINATION_TITLES: Record<string, string> = {
     '/settings': t('stores.tabTitle.settings'),
     '/books': t('stores.tabTitle.catalog'),
@@ -972,7 +975,7 @@ export const useTabStore = defineStore('tabs', () => {
     // settings page (and its scroll, see settingsViewMemory) is where the user left off.
     // A split tab's second pane is saved whatever it shows: it is part of its host tab.
     const persistable = tabs.value.filter(
-      (t) => !!t.splitOf || t.route === '/settings' || !DESTINATION_ROUTES.includes(t.route),
+      isPersistedTab,
     )
     lsSet<PersistedTabList>(tabsListKey(wsId), {
       tabs: persistable.map(withoutTransientFields).map((t) => {
@@ -1331,7 +1334,7 @@ export const useTabStore = defineStore('tabs', () => {
   // be added here too - the dev assertion in persistTabs shouts if one is forgotten.
   const _persistedSnapshot = computed(() =>
     tabs.value
-      .filter((t) => !!t.splitOf || t.route === '/settings' || !DESTINATION_ROUTES.includes(t.route))
+      .filter(isPersistedTab)
       .map((t) => WATCHED_FIELDS.map((f) => t[f])),
   )
   // accessOrder is included so a recency change (which changes neither the snapshot
