@@ -33,6 +33,12 @@ import { CATALOG_BOOKS_AS_NOTEBOOKS } from './catalogBooksAsNotebooks'
 const props = defineProps<{
   /** Replaces opening the book (in this tab or a new one). A table-of-contents hit opens its book. */
   openBook?: (book: Pick<BookRow, 'id' | 'title'>, openInNewTab: boolean) => void
+  /**
+   * A book picker inside another page (a commentary panel's book tab): it keeps its query and
+   * folder to itself - nothing is read from or written to the tab, which is the other page's -
+   * and its books are books, not notebooks.
+   */
+  embedded?: boolean
 }>()
 
 const paneNavigation = usePaneNavigation()
@@ -61,7 +67,7 @@ const {
   loadFolder,
   ROOT,
 } = useBookCatalog(!!props.openBook)
-provide(CATALOG_BOOKS_AS_NOTEBOOKS, !!props.openBook)
+provide(CATALOG_BOOKS_AS_NOTEBOOKS, !!props.openBook && !props.embedded)
 
 // Root pills under the bar while searching (as on UserSpace): narrow the search to some
 // top-level shelves. None chosen = the whole catalog.
@@ -97,14 +103,14 @@ const {
 // runs synchronously at setup (immediate), before this onMounted, so only restore
 // when searchQuery is still empty.
 onMounted(() => {
-  if (!searchQuery.value) {
+  if (!searchQuery.value && !props.embedded) {
     const saved = paneNavigation.activeTab.booksSearchQuery
     if (saved) searchQuery.value = saved
   }
 })
 
 // Saved on the tab on unmount, cleared when a result opened in place (useTabSearchQuery).
-useTabSearchQuery({ route: pageRoute, field: 'booksSearchQuery', query: () => searchQuery.value })
+if (!props.embedded) useTabSearchQuery({ route: pageRoute, field: 'booksSearchQuery', query: () => searchQuery.value })
 
 // Query pushed from the VSTO host ("חיפוש ספר בכתבי הקודש" context menu) arrives on
 // the tab as catalogQuery. Watch it (immediate) so it works both on first mount and
@@ -112,7 +118,7 @@ useTabSearchQuery({ route: pageRoute, field: 'booksSearchQuery', query: () => se
 // the search doesn't re-fire when the user returns to this tab. Mutating searchQuery
 // is enough — useBookCatalogSearch watches it and runs the search reactively.
 watch(
-  () => paneNavigation.activeTab.catalogQuery,
+  () => (props.embedded ? undefined : paneNavigation.activeTab.catalogQuery),
   (seed) => {
     if (!seed) return
     searchQuery.value = seed
@@ -161,7 +167,7 @@ const { placeholder } = useAnimatedPlaceholder(PLACEHOLDERS, () => searchQuery.v
 // catalogQuery; Core resolves the category's chain, so it opens at once even on a cold start. Arriving at a folder is like
 // entering one: the bar shows the path, not the field.
 watch(
-  () => paneNavigation.activeTab.catalogCategoryId,
+  () => (props.embedded ? undefined : paneNavigation.activeTab.catalogCategoryId),
   async (categoryId) => {
     if (categoryId === undefined) return
     const opened = await openCategory(categoryId)
@@ -177,7 +183,7 @@ watch(
 // navigation or a new tab has none saved (tabStore.applyTabPatch). A home folder card's stamp wins.
 const tabId = paneNavigation.activeTabId
 const savedCategoryId = paneNavigation.activeTab.catalogBrowseCategoryId
-const restoringFolder = savedCategoryId !== undefined && paneNavigation.activeTab.catalogCategoryId === undefined
+const restoringFolder = !props.embedded && savedCategoryId !== undefined && paneNavigation.activeTab.catalogCategoryId === undefined
 const openingFolder = ref(restoringFolder)
 if (restoringFolder) {
   void openCategory(savedCategoryId!).catch(() => false).then((opened) => {
@@ -188,6 +194,7 @@ if (restoringFolder) {
   })
 }
 onBeforeUnmount(() => {
+  if (props.embedded) return
   const here = path.value[path.value.length - 1]!
   useTabStore().updateTab(tabId, { catalogBrowseCategoryId: path.value.length > 1 ? here.id : undefined })
 })

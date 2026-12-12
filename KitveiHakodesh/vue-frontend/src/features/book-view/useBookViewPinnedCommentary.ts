@@ -55,7 +55,8 @@ export function buildPin(bookId: number, groups: CommentaryGroup[], chosen = tru
  * leaves this panel on no commentator (it then shows the list from the top).
  */
 export function usePinnedCommentary(
-  bookId: number | undefined,
+  /** The book the panel shows the commentaries of: its own, or one linked to it. */
+  bookId: () => number | undefined,
   _commentaryLineId: () => number | null,
   groups: () => CommentaryGroup[],
   defaultRank = 0,
@@ -65,15 +66,27 @@ export function usePinnedCommentary(
   /** The book's default commentators, once known (null while loading). */
   const defaults = ref<number[] | null>(null)
 
-  if (bookId != null) {
-    loadDefaultCommentatorIds(bookId)
-      .catch(() => [] as number[])
-      .then((ids) => {
-        defaults.value = ids
-      })
-  } else {
-    defaults.value = []
-  }
+  // Another book: its own default commentators, and no commentator of the last one (sync,
+  // so a pin restored right after the book is linked is not cleared).
+  let defaultsGeneration = 0
+  watch(
+    bookId,
+    (id, previous) => {
+      const generation = ++defaultsGeneration
+      if (previous !== undefined) pinnedCommentaryGroup.value = null
+      if (id == null) {
+        defaults.value = []
+        return
+      }
+      defaults.value = null
+      loadDefaultCommentatorIds(id)
+        .catch(() => [] as number[])
+        .then((ids) => {
+          if (generation === defaultsGeneration) defaults.value = ids
+        })
+    },
+    { immediate: true, flush: 'sync' },
+  )
 
   function defaultId(): number | undefined {
     const ids = defaults.value ?? []

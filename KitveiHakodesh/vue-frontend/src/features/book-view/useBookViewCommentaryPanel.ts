@@ -20,7 +20,8 @@ export function useBookViewCommentaryPanel(
   selectedLineId: import('vue').Ref<number | null>,
   commentaryLineId: import('vue').Ref<number | null>,
   lines: () => { loadedCount: number },
-  hasCommentaries: import('vue').Ref<boolean>,
+  /** The panel has commentaries to show: the book has some, or another book is linked to the panel. */
+  hasCommentaries: () => boolean,
   ensureStaticFilterGroupsLoaded: () => void,
 ) {
   const commentaryVisible = ref(false)

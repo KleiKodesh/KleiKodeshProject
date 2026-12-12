@@ -139,6 +139,11 @@ export interface CommentaryPanelPersistState {
   fraction?: number
   /** This panel's text zoom percentage (50-400). */
   zoom?: number
+  /**
+   * The other book whose commentaries this panel shows (its "book" tab), and the section of
+   * it shown; absent = the book the panel sits beside.
+   */
+  linkedBook?: { bookId: number; title: string; tocEntryId: number | null } | null
 }
 
 /** Both panels' persisted state. A missing slot means "never opened". */

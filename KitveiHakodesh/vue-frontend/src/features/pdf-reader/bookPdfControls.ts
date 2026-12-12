@@ -10,7 +10,6 @@ export interface BookPdfControls {
   /** The book's line at the PDF's current section: where a related book opens. */
   relatedLineIndex: () => number
   hasRelatedBooks: boolean
-  hasCommentaries: boolean
   /** The pane is wide enough for the side columns. */
   canUseSidePanel: boolean
   open: Record<CommentarySlot, boolean>

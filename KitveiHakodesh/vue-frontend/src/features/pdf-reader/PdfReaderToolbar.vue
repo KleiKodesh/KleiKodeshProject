@@ -173,7 +173,8 @@ function sourceLineIndex(): number {
 /** The book's commentary panels (a scanned edition in its book's tab), in the book toolbar's order: right, bottom, left. */
 const commentaryButtons = computed(() => {
   const book = props.book
-  if (!book?.hasCommentaries) return []
+  // Even with no commentaries of the book's own: a panel can show another book's.
+  if (!book) return []
   const all = [
     { slot: 'side' as const, side: true, place: 'right', iconOn: IconPanelRight20Filled, iconOff: IconPanelRight20Regular },
     { slot: 'bottom' as const, side: false, place: 'bottom', iconOn: IconLayoutRowTwoFocusBottom20Filled, iconOff: IconLayoutRowTwo20Regular },

@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch, type Ref, type ShallowRef } from 'vue'
+import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue'
 import { getCommentaryFilterGroups, getCommentaryGroupDetails, getCommentaryRows, getCommentaryWindow } from '@/webview-host/seforimApi'
 import type { CommentaryUserAnnotations } from './commentaryUserAnnotations'
 import type {
@@ -175,7 +175,7 @@ function detailedGroup(details: Omit<CommentaryGroupDetails, 'groupIndex' | 'typ
 /** A book's filter-tree groups from the catalogue (no line needed), read once per book view on
  *  the first open of a filter and shared by its panels. */
 export interface StaticCommentaryFilterGroups {
-  groups: Readonly<ShallowRef<CommentaryGroup[]>>
+  groups: Readonly<Ref<CommentaryGroup[]>>
   loaded: Readonly<Ref<boolean>>
   ensure: () => Promise<void>
 }

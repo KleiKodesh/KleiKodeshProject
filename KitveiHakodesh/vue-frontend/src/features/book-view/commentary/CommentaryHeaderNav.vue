@@ -4,6 +4,7 @@ import {
   IconChevronDown20Regular,
   IconChevronUp20Regular,
   IconFilter20Regular,
+  IconBookOpen20Regular,
   IconMinimize20Regular,
   IconSearch20Regular,
   IconLink20Regular,
@@ -34,10 +35,14 @@ const props = defineProps<{
   followsBook?: boolean
   /** How the panel follows the book's scroll. */
   syncMode: CommentarySyncMode
+  /** The title of the other book the panel shows the commentaries of, or null for its own book. */
+  linkedBookTitle?: string | null
 }>()
 
 const emit = defineEmits<{
   'toggle-filter': []
+  /** Opens the dropdown on its book tab: pick the book whose commentaries the panel shows. */
+  'pick-book': []
   'toggle-search': []
   'toggle-detached': []
   'toggle-follows-book': []
@@ -66,7 +71,7 @@ const contentWidth = computed(() => {
 type OverflowKey = 'detach' | 'follow' | 'sync' | 'groups'
 const COLLAPSE_ORDER: OverflowKey[] = ['detach', 'follow', 'sync', 'groups']
 const ITEM_WIDTH: Record<OverflowKey, number> = { detach: 26, follow: 26, sync: 26, groups: 52 }
-const FIXED_WIDTH = 26 + 26 + 26 // the filter, search and close buttons
+const FIXED_WIDTH = 26 + 26 + 26 + 26 // the filter, book, search and close buttons
 const MORE_WIDTH = 26 // the more button: only counted once something has to collapse
 const collapsedKeys = computed<Set<OverflowKey>>(() => {
   const collapsed = new Set<OverflowKey>()
@@ -156,6 +161,14 @@ const hasNext = computed(
       @click.stop="emit('toggle-filter')"
     >
       <IconFilter20Regular />
+    </button>
+    <button
+      class="btn c-pointer hover-bg"
+      :class="{ active: !!linkedBookTitle }"
+      :title="linkedBookTitle ? $t('bookView.commentary.linkedBook', { title: linkedBookTitle }) : $t('bookView.commentary.pickBook')"
+      @click.stop="emit('pick-book')"
+    >
+      <IconBookOpen20Regular />
     </button>
     <template v-if="!collapsedKeys.has('groups')">
     <button

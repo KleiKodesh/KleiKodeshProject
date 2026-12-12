@@ -10,12 +10,17 @@
  *   - it was told to stop following the book (a detached panel's toolbar button): it
  *     stays on the line it was on, and only its own section buttons move it.
  *
+ * A panel can also be linked to ANOTHER book (useLinkedCommentaryBook): it then shows
+ * that book's commentaries, one TOC section of it at a time, and - while it follows the
+ * book in a sync mode - the section matching the reader's place (`hostPlace`, by titles).
+ *
  * Everything a panel reads about "its line" comes through here, so nothing else
- * has to know which of the two it is on. `generation` changes on every switch:
+ * has to know which of these it is on. `generation` changes on every switch:
  * the panel's view is keyed on it, because the list it shows is a different one.
  */
 import type { CommentaryUserAnnotations } from './commentaryUserAnnotations'
-import { computed, effectScope, onScopeDispose, ref, shallowRef, watch, type EffectScope, type Ref } from 'vue'
+import { computed, effectScope, onScopeDispose, ref, shallowRef, watch, type EffectScope, type Ref, type ShallowRef } from 'vue'
+import type { LinkedCommentaryBook } from './useLinkedCommentaryBook'
 import { useCommentary, type CommentaryPanelInputs, type StaticCommentaryFilterGroups } from './useCommentary'
 import type { CommentarySlot } from '../bookViewTypes'
 import { createCommentarySyncFollower, type CommentarySyncFollower, type CommentarySyncMode, type CommentarySyncRegistry } from '../useBookViewScrollSync'
@@ -50,6 +55,11 @@ export interface LiveCommentarySource {
   tocSearchTree: () => SearchableTree | undefined
   /** Selects a TOC entry's line in the book, as a click on it would (no scroll). */
   selectTocEntryLine: (entry: TocEntry) => void
+  /**
+   * The titles of the reader's place, root first (its TOC path), or null when unknown:
+   * a panel linked to another book follows the matching section of it.
+   */
+  hostPlace: () => readonly string[] | null
 }
 
 /** A panel's own line, held while it does not share the book's. */
@@ -78,6 +88,8 @@ export function useCommentaryPanelSource(
   visible: Ref<boolean>,
   /** What of the panel decides its list (bound once the panel's pin and filter exist). */
   inputs: CommentaryPanelInputs,
+  /** The other book the panel shows the commentaries of, or null for the book itself. */
+  linked: ShallowRef<LinkedCommentaryBook | null>,
 ) {
   const own = shallowRef<OwnSource | null>(null)
   /**
@@ -153,7 +165,8 @@ export function useCommentaryPanelSource(
 
   // A panel that does not follow the book keeps its line while it is closed too; one
   // in another mode needs a line of its own only while it shows.
-  const needsOwn = computed(() => !followsBook.value || tocPickLineId.value != null || (visible.value && syncMode.value !== live.liveSyncMode()))
+  // A linked panel takes no line of the book at all.
+  const needsOwn = computed(() => linked.value == null && (!followsBook.value || tocPickLineId.value != null || (visible.value && syncMode.value !== live.liveSyncMode())))
 
   function switchSource(needs: boolean) {
     if (needs === (own.value != null)) return
@@ -183,6 +196,22 @@ export function useCommentaryPanelSource(
       tocPickLineId.value = null
       if (own.value && followsBook.value) live.sync.resync(own.value.follower)
     })
+    // Another book linked (or the panel's own again): a different list, so a new view.
+    watch(linked, (book, previous) => {
+      previous?.scope.stop()
+      tocPickLineId.value = null
+      generation.value++
+      if (book) followHost()
+    }, { flush: 'sync' })
+    // A linked panel that follows the book goes to the section matching the reader's place.
+    watch([live.hostPlace, syncMode, followsBook], () => followHost())
+  }
+
+  function followHost() {
+    const book = linked.value
+    if (!book || !followsBook.value || syncMode.value === 'off') return
+    const place = live.hostPlace()
+    if (place?.length) book.follow(place)
   }
 
   /**
@@ -192,6 +221,10 @@ export function useCommentaryPanelSource(
    */
   function loadTocEntry(entry: TocEntry) {
     if (entry.lineId == null) return
+    if (linked.value) {
+      linked.value.select(entry)
+      return
+    }
     if (followsBook.value) {
       tocPickLineId.value = null
       live.selectTocEntryLine(entry)
@@ -205,23 +238,34 @@ export function useCommentaryPanelSource(
     anchor.commentaryLineId.value = entry.lineId
   }
 
-  onScopeDispose(releaseOwnSource)
+  onScopeDispose(() => {
+    releaseOwnSource()
+    linked.value?.scope.stop()
+  })
 
-  const selectedLineId = computed(() => (own.value ? own.value.selectedLineId.value : live.selectedLineId.value))
-  const commentaryLineId = computed(() => (own.value ? own.value.commentaryLineId.value : live.commentaryLineId.value))
+  const selectedLineId = computed(() => (linked.value ? linked.value.lineId.value : own.value ? own.value.selectedLineId.value : live.selectedLineId.value))
+  const commentaryLineId = computed(() => (linked.value ? linked.value.lineId.value : own.value ? own.value.commentaryLineId.value : live.commentaryLineId.value))
+
+  // The filter tree's catalogue groups: the linked book's, else the book's own.
+  const staticFilterOf = () => linked.value?.staticFilter ?? live.staticFilter
+  const staticFilter: StaticCommentaryFilterGroups = {
+    groups: computed(() => staticFilterOf().groups.value),
+    loaded: computed(() => staticFilterOf().loaded.value),
+    ensure: () => staticFilterOf().ensure(),
+  }
 
   // This panel's list: its own (its commentator, its filter, its window), for the book's line
   // or its own anchor. A closed panel reads nothing (and frees what it held).
   const data = useCommentary(
     {
       lineId: () => (visible.value ? commentaryLineId.value : null),
-      lineIds: () => (own.value ? own.value.lineIds() : live.sectionLineIds()),
-      bookId: () => bookId,
-      range: () => (own.value ? own.value.range() : live.sectionRange()),
+      lineIds: () => (linked.value ? null : own.value ? own.value.lineIds() : live.sectionLineIds()),
+      bookId: () => linked.value?.bookId ?? bookId,
+      range: () => (linked.value ? linked.value.range.value : own.value ? own.value.range() : live.sectionRange()),
     },
     inputs,
     live.userAnnotations,
-    live.staticFilter,
+    staticFilter,
   )
 
   return {
@@ -236,10 +280,14 @@ export function useCommentaryPanelSource(
     generation,
     start,
     loadTocEntry,
-    tocEntries: live.tocEntries,
-    tocSearchTree: live.tocSearchTree,
+    tocEntries: () => (linked.value ? linked.value.tocEntries.value : live.tocEntries()),
+    tocSearchTree: () => (linked.value ? linked.value.tocSearchTree.value : live.tocSearchTree()),
     /** The TOC entry's heading line picked in this panel, while it shows that section. */
     tocPickLineId,
+    /** The heading line of the section the panel's TOC tab marks (a linked book's shown section). */
+    activeTocLineId: computed(() => (linked.value ? linked.value.entry.value?.lineId ?? null : tocPickLineId.value)),
+    /** A linked book with no section matching the reader's place. */
+    noTocMatch: computed(() => linked.value?.noMatch.value === true),
   }
 }
 

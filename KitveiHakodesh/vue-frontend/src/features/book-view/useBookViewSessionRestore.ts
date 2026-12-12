@@ -48,6 +48,7 @@ export interface RestorableCommentaryPanel {
   fraction: Ref<number>
   treeState: CommentaryTreeState
   restorePin: (group: PinnedCommentaryGroup) => void
+  linkBook: (book: { bookId: number; title: string; tocEntryId?: number | null } | null) => void
 }
 
 /** What session restore needs in order to bring the TOC panel back. */
@@ -230,6 +231,8 @@ export function useBookViewSessionRestore(
 
     if (saved.zoom != null) bookViewStore.setCommentaryZoom(tabId, bookId!, slot, saved.zoom)
     if (saved.fraction != null) panel.fraction.value = saved.fraction
+    // The linked book before the commentator: linking another book clears the pin.
+    if (saved.linkedBook) panel.linkBook(saved.linkedBook)
     if (saved.pinnedGroup != null) panel.restorePin(saved.pinnedGroup)
 
     // Publish the persisted place into the panel's refs. This is ALL session restore

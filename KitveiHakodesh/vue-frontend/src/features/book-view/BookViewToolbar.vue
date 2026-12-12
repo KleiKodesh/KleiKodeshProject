@@ -78,7 +78,6 @@ const props = defineProps<{
   searchVisible: boolean
   tocVisible: boolean
   hasToc: boolean
-  hasCommentaries: boolean
   hasRelatedBooks: boolean
   // The active tab — zoom actions and the displayed percentages are
   // scoped to it, so a toolbar never reads or writes another tab's zoom.
@@ -338,8 +337,9 @@ function isRendered(key: ToolbarOverflowKey): boolean {
     case 'pages-fit': case 'page-box': return !isVstoEnvironment && !!props.pagesView
     case 'related-books': return props.hasRelatedBooks
     case 'scanned-pdf': return scannedPdfSwitch != null && scanAvailable.value
-    case 'side-commentaries': return props.hasCommentaries && !!props.canUseSidePanel
-    case 'bottom-commentary': return props.hasCommentaries
+    // Present even for a book with no commentaries: a panel can show another book's.
+    case 'side-commentaries': return !!props.canUseSidePanel
+    case 'bottom-commentary': return true
     default: return true
   }
 }
@@ -506,12 +506,12 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     <!--
       RTL: first child sits physically right. The three buttons run right → bottom
       → left, so each sits on the side of the panel it controls. Both side panels
-      need a wide pane, so their buttons are absent on a narrow one. With no
-      commentaries at all there is nothing any of them could open, so they drop
-      out of the toolbar rather than sitting there greyed out.
+      need a wide pane, so their buttons are absent on a narrow one. A book with
+      no commentaries of its own keeps them too: a panel's "book" tab shows the
+      commentaries of another book.
     -->
     <button
-      v-if="canUseSidePanel && hasCommentaries"
+      v-if="canUseSidePanel"
       v-bind="collapseAttrs('side-commentaries')"
       :class="{ active: sideCommentaryVisible }"
       :title="sideCommentaryTitle"
@@ -521,7 +521,6 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <IconPanelRight20Regular v-else />
     </button>
     <button
-      v-if="hasCommentaries"
       v-bind="collapseAttrs('bottom-commentary')"
       :class="{ active: bottomCommentaryVisible }"
       :title="bottomCommentaryTitle"
@@ -531,7 +530,7 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <IconLayoutRowTwo20Regular v-else />
     </button>
     <button
-      v-if="canUseSidePanel && hasCommentaries"
+      v-if="canUseSidePanel"
       v-bind="collapseAttrs('side-commentaries')"
       :class="{ active: sideLeftCommentaryVisible }"
       :title="sideLeftCommentaryTitle"

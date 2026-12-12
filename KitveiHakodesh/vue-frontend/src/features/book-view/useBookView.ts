@@ -32,6 +32,7 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useToc } from './toc/useBookViewToc'
 import { useLines } from './lines/useBookViewLinesTable'
 import { useStaticCommentaryFilterGroups } from './commentary/useCommentary'
+import { tocChain } from './commentary/tocTitleMatch'
 import { ensureConnectionTypeNamesLoaded } from './commentary/commentaryConnectionTypes'
 import { useBookViewSearch } from './useBookViewSearch'
 import { useCommentaryNavigation } from './commentary/useCommentaryNavigation'
@@ -246,7 +247,24 @@ export function useBookView(
   // The book's line follows the scroll in the mode of the first open panel that follows
   // the book; with none open it does not follow at all. Read once every panel exists.
   let liveSyncMode = (): CommentarySyncMode => 'off'
+  // The reader's place, as the TOC entry of the section scrolled to (or shown by the scanned
+  // PDF) or of the line picked, whichever came last: a panel linked to another book follows
+  // the matching section of it by these titles.
+  const placeTocEntryId = ref<number | undefined>(undefined)
+  watch(activeTocEntryId, (id) => { placeTocEntryId.value = id })
+  watch(commentaryLineId, (id) => {
+    const index = id == null ? null : lines.value.indexOfId(id)
+    const entry = index == null ? null : getActiveTocEntry(index)
+    if (entry) placeTocEntryId.value = entry.id
+  })
+  const hostPlace = computed<readonly string[] | null>(() => {
+    const id = placeTocEntryId.value
+    const entry = id == null ? undefined : tocEntries.value.find((e) => e.id === id)
+    return entry ? tocChain(tocEntries.value, entry).map((e) => e.text) : null
+  })
+
   const sharedCommentaryDeps = {
+    hostPlace: () => hostPlace.value,
     sync: commentarySync,
     liveSyncMode: () => liveSyncMode(),
     headingSectionRange,
@@ -660,6 +678,13 @@ export function useBookView(
   }
 
   function onNavigateSection(slot: CommentarySlot, direction: 'next' | 'prev', commentaryBookId: number) {
+    // A panel linked to another book steps through that book's sections.
+    const linkedBook = panels[slot].linked.value
+    if (linkedBook) {
+      panels[slot].pinExplicitly(commentaryBookId)
+      linkedBook.step(direction === 'next' ? 1 : -1)
+      return
+    }
     const ownAnchor = panels[slot].source.ownAnchor.value
     const navigation = ownAnchor ? navigationOverOwnAnchor(slot, ownAnchor) : commentaryNavigation[slot]
     return navigation.onNavigateSection(direction, commentaryBookId)
@@ -697,6 +722,9 @@ export function useBookView(
         pinnedGroup: pinned ? { ...pinned } : null,
         fraction: panel.fraction.value,
         zoom: bookId != null ? bookViewStore.getCommentaryZoom(tabId, bookId, slot) : undefined,
+        linkedBook: panel.linked.value
+          ? { bookId: panel.linked.value.bookId, title: panel.linked.value.title, tocEntryId: panel.linked.value.savedEntryId() }
+          : null,
       }
     }
     return result

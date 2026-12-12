@@ -18,6 +18,8 @@
  *     (useCommentarySyncMode)
  *   - which line it shows: the book's, or its own while it follows the scroll in
  *     another mode or does not follow the book (useCommentaryPanelSource)
+ *   - which book's commentaries it shows: the book's own, or another book linked to it
+ *     (its "book" tab; useLinkedCommentaryBook)
  *
  * That is what makes the two panels genuinely independent views of one line.
  */
@@ -33,6 +35,7 @@ import { usePinnedCommentary } from '../useBookViewPinnedCommentary'
 import { useCommentaryPanelDetach } from './useCommentaryPanelDetach'
 import { useCommentaryPanelSource, type LiveCommentarySource } from './useCommentaryPanelSource'
 import { useCommentarySyncMode } from './useCommentarySyncMode'
+import { createLinkedCommentaryBook, type LinkedCommentaryBook } from './useLinkedCommentaryBook'
 import { useBookViewCommentaryPanel } from '../useBookViewCommentaryPanel'
 import type { CommentaryGroup } from './useCommentary'
 import type { CommentarySlot, CommentaryTreeState } from '../bookViewTypes'
@@ -85,7 +88,7 @@ type CommentaryViewInstance = {
 }
 
 /** The tabs of a panel's filter dropdown. */
-export type CommentaryFilterTab = 'tree' | 'toc'
+export type CommentaryFilterTab = 'tree' | 'toc' | 'book'
 
 /** The fetch layer and line-level annotations both panels read from. */
 export interface SharedCommentaryDeps extends LiveCommentarySource {
@@ -127,16 +130,20 @@ export function useCommentaryPanelSlot(
     pinned: () => null,
     pinSettled: () => false,
     filter: () => commentaryCheckFilterOf(scopeKey),
-    scannedDafBookTitle: shared.scannedDafBookTitle,
+    // The scanned daf prints the book's own commentaries, not a linked book's.
+    scannedDafBookTitle: () => (linked.value ? null : shared.scannedDafBookTitle()),
     savedRow: () => null,
     filterOpen: () => false,
   })
+
+  // The other book this panel shows the commentaries of; null = the book itself.
+  const linked = shallowRef<LinkedCommentaryBook | null>(null)
 
   const panel = useBookViewCommentaryPanel(
     shared.selectedLineId,
     shared.commentaryLineId,
     shared.lines,
-    shared.hasCommentaries,
+    () => shared.hasCommentaries.value || linked.value != null,
     () => { source.data.ensureStaticFilterGroupsLoaded().catch(logged('useCommentaryPanelSlot: static filter groups')) },
   )
 
@@ -145,7 +152,20 @@ export function useCommentaryPanelSlot(
   // told to stop following the book.
   const detachment = useCommentaryPanelDetach(slot)
   const { syncMode, setSyncMode } = useCommentarySyncMode(slot)
-  const source = useCommentaryPanelSource(slot, shared.bookId, shared, detachment.followsBook, syncMode, panel.commentaryVisible, inputs)
+  const source = useCommentaryPanelSource(slot, shared.bookId, shared, detachment.followsBook, syncMode, panel.commentaryVisible, inputs, linked)
+
+  /**
+   * Shows the commentaries of another book in this panel, or (null, or the book itself) of
+   * the book again. `tocEntryId`: the section to open on (a restored panel's).
+   */
+  function linkBook(book: { bookId: number; title: string; tocEntryId?: number | null } | null) {
+    const target = book && book.bookId !== shared.bookId ? book : null
+    if ((target?.bookId ?? null) === (linked.value?.bookId ?? null)) return
+    // The place saved for the last book's list means nothing in the new one.
+    panel.commentaryScrollIndex.value = null
+    panel.commentaryScrollOffset.value = null
+    linked.value = target ? createLinkedCommentaryBook(target.bookId, target.title, target.tocEntryId ?? null) : null
+  }
 
   // Books with content on the line this panel shows - the filter tree greys the rest. From the
   // line's UNFILTERED groups (an unchecked book still has text), read while the tree is open.
@@ -168,7 +188,7 @@ export function useCommentaryPanelSlot(
   const fraction = ref(DEFAULT_FRACTION[slot])
 
   const { pinnedCommentaryGroup, isPinSettled: isPinKnown, restorePin, setCommentator, pinExplicitly } = usePinnedCommentary(
-    shared.bookId,
+    () => linked.value?.bookId ?? shared.bookId,
     () => source.commentaryLineId.value,
     () => source.groups.value,
     DEFAULT_COMMENTATOR_RANK[slot],
@@ -205,6 +225,16 @@ export function useCommentaryPanelSlot(
 
   function closeFilter() {
     filterOpen.value = false
+  }
+
+  /** The header's book button: the dropdown on its book tab, or closed when it is already showing it. */
+  function openBookPicker() {
+    if (filterOpen.value && filterTab.value === 'book') {
+      filterOpen.value = false
+      return
+    }
+    filterTab.value = 'book'
+    if (!filterOpen.value) toggleFilter()
   }
 
   // The dropdown's tab: the commentary tree, or the book's TOC (CommentaryFilterTabs).
@@ -250,9 +280,12 @@ export function useCommentaryPanelSlot(
     filterOpen,
     toggleFilter,
     closeFilter,
+    openBookPicker,
     filterTab,
     fraction,
     detachment,
+    linked,
+    linkBook,
     syncMode,
     setSyncMode,
     source,
