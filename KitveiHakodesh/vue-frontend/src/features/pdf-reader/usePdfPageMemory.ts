@@ -64,12 +64,8 @@ export function usePdfPageMemory(
     const doc = pdfDocument.value
     if (!v || !doc) return
     v.cleanup()
-    const win = container.value?.ownerDocument
     // Refused while a page (e.g. a thumbnail) is still drawing; the next idle tries again.
-    // A cleanup makes PDF.js forget the windows it copies fonts to, so register ours again.
-    void doc.cleanup()
-      .then(() => win && doc.useFontsIn?.(win))
-      .catch(logged('usePdfPageMemory: doc.cleanup'))
+    void doc.cleanup().catch(logged('usePdfPageMemory: doc.cleanup'))
   }
   eventBus.on('pagesinit', () => {
     const queue = viewer.value?.renderingQueue
