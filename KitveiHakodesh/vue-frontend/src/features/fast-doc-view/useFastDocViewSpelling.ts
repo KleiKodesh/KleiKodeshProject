@@ -23,6 +23,15 @@ export const SPELLING_HIGHLIGHT = 'fast-doc-view-spelling'
 /** Checked texts kept (the mounted rows' paragraphs and some scrolled past): a bounded cache, never the document. */
 const MAX_CACHED_TEXTS = 1000
 const MAX_SUGGESTIONS = 5
+const MAX_CACHED_SUGGESTIONS = 500
+/** Core's SpellCheckLanguageNotSupportedException text: Windows has no dictionary for the language. */
+const NO_DICTIONARY = 'no spell checking dictionary'
+
+interface SharedHighlight { add(range: Range): unknown; delete(range: Range): boolean }
+/** One highlight per window, shared by every editor drawn in it: each adds and removes only its own ranges. */
+const windowHighlights = new WeakMap<object, SharedHighlight>()
+/** Set when Windows has no dictionary: checking stops for the session (logged once). */
+let noDictionary = false
 
 /** Words ignored this session (every notebook, every window). */
 const ignoredWords = new Set<string>()
@@ -43,9 +52,30 @@ export function useFastDocViewSpelling(options: {
   let disposed = false
   let checking = false
   let checkAgain = false
+  /** This editor's ranges in the window's shared highlight. */
+  let ownRanges: Range[] = []
+  /** The right-click the menu items are for: suggestions arriving late for an older one are dropped. */
+  let menuToken = 0
 
-  const highlights = (hostWindow as unknown as { CSS?: { highlights?: Map<string, unknown> } }).CSS?.highlights
-  const HighlightClass = (hostWindow as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight
+  function sharedHighlight(): SharedHighlight | null {
+    const known = windowHighlights.get(hostWindow)
+    if (known) return known
+    const highlights = (hostWindow as unknown as { CSS?: { highlights?: Map<string, SharedHighlight> } }).CSS?.highlights
+    const HighlightClass = (hostWindow as unknown as { Highlight?: new () => SharedHighlight }).Highlight
+    if (!highlights || !HighlightClass) return null
+    const highlight = highlights.get(SPELLING_HIGHLIGHT) ?? new HighlightClass()
+    highlights.set(SPELLING_HIGHLIGHT, highlight)
+    windowHighlights.set(hostWindow, highlight)
+    return highlight
+  }
+
+  function setOwnRanges(ranges: Range[]): void {
+    const highlight = sharedHighlight()
+    if (!highlight) return
+    for (const range of ownRanges) highlight.delete(range)
+    for (const range of ranges) highlight.add(range)
+    ownRanges = ranges
+  }
 
   function mountedRoots(): { root: HTMLElement; text: string }[] {
     const rows = options.host.value?.querySelectorAll<HTMLElement>('[data-index]') ?? []
@@ -64,7 +94,7 @@ export function useFastDocViewSpelling(options: {
 
   /** Checks the mounted rows' texts not checked yet (one call), then draws the underlines. */
   async function check(): Promise<void> {
-    if (disposed) return
+    if (disposed || noDictionary) return
     if (checking) { checkAgain = true; return }
     checking = true
     try {
@@ -78,14 +108,17 @@ export function useFastDocViewSpelling(options: {
         draw()
       } while (checkAgain && !disposed)
     } catch (error) {
-      console.error('[FastDocView] spell check failed', error)
+      if (String((error as Error)?.message ?? error).includes(NO_DICTIONARY)) {
+        if (!noDictionary) console.error('[FastDocView] spell checking off: Windows has no Hebrew dictionary', error)
+        noDictionary = true
+      } else console.error('[FastDocView] spell check failed', error)
     } finally {
       checking = false
     }
   }
 
   function draw(): void {
-    if (!highlights || !HighlightClass || disposed) return
+    if (disposed) return
     const ranges: Range[] = []
     for (const { root, text } of mountedRoots()) {
       for (const error of checked.get(text) ?? []) {
@@ -99,7 +132,7 @@ export function useFastDocViewSpelling(options: {
         ranges.push(range)
       }
     }
-    highlights.set(SPELLING_HIGHLIGHT, new HighlightClass(...ranges))
+    setOwnRanges(ranges)
   }
 
   const checkSoon = useDebounceFn(() => { void check() }, 400)
@@ -108,7 +141,7 @@ export function useFastDocViewSpelling(options: {
   useMutationObserver(options.host, checkSoon, { childList: true, subtree: true, characterData: true })
   onScopeDispose(() => {
     disposed = true
-    highlights?.delete(SPELLING_HIGHLIGHT)
+    setOwnRanges([])
   })
 
   /** The misspelled word under the pointer: its paragraph block, offsets and text; null off one. */
@@ -137,32 +170,56 @@ export function useFastDocViewSpelling(options: {
     return { block: place.block, start: error.start, length: error.length, word }
   }
 
-  /** Before the context menu shows: its spelling items for the word under the pointer (none off a misspelled word). */
-  async function prepareMenu(clientX: number, clientY: number): Promise<void> {
-    menuItems.value = []
-    const target = wordAt(clientX, clientY)
-    if (!target) return
-    let found = suggestions.get(target.word)
-    if (!found) {
-      try {
-        found = await spellSuggest(target.word, MAX_SUGGESTIONS)
-        suggestions.set(target.word, found)
-      } catch (error) {
-        console.error('[FastDocView] spelling suggestions failed', error)
-        found = []
-      }
+  function rememberSuggestions(word: string, found: string[]): void {
+    if (suggestions.size >= MAX_CACHED_SUGGESTIONS) suggestions.delete(suggestions.keys().next().value!)
+    suggestions.set(word, found)
+  }
+
+  /** The word replaced by `suggestion`, when its paragraph still holds it (re-read now: typing may have moved it); else nothing. */
+  function replaceWord(target: { block: number; start: number; length: number; word: string }, suggestion: string): void {
+    const root = options.host.value?.querySelector<HTMLElement>(`[data-index="${target.block}"] [${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
+    if (!root) return
+    const text = domText(root)
+    let start = target.start
+    if (text.slice(start, start + target.length) !== target.word) {
+      // moved within its paragraph: the nearest occurrence
+      const before = text.lastIndexOf(target.word, start)
+      const after = text.indexOf(target.word, start)
+      start = before < 0 ? after : after < 0 ? before : start - before <= after - start ? before : after
+      if (start < 0) return
     }
-    const items: ContextMenuItem[] = found.length > 0
-      ? found.map((suggestion) => ({
-          label: suggestion,
-          action: () => options.editor.replaceText(target.block, target.start, target.length, suggestion),
-        }))
+    options.editor.replaceText(target.block, start, target.length, suggestion)
+  }
+
+  function itemsFor(target: { block: number; start: number; length: number; word: string }, found: string[] | null): ContextMenuItem[] {
+    const items: ContextMenuItem[] = found === null ? []
+      : found.length > 0 ? found.map((suggestion) => ({ label: suggestion, action: () => replaceWord(target, suggestion) }))
       : [{ type: 'heading', label: t('notebooks.spelling.noSuggestions') }]
     items.push(
       { label: t('notebooks.spelling.ignore'), icon: IconTextGrammarDismiss20Regular, action: () => { ignoredWords.add(target.word); draw() } },
       { type: 'separator' },
     )
-    menuItems.value = items
+    return items
+  }
+
+  /**
+   * Before the context menu shows (synchronous: the menu never waits): its spelling items for the word under the pointer
+   * (none off a misspelled word). Suggestions not known yet are added when the service answers, while the menu is open.
+   */
+  function prepareMenu(clientX: number, clientY: number): void {
+    const token = ++menuToken
+    menuItems.value = []
+    const target = wordAt(clientX, clientY)
+    if (!target) return
+    const known = suggestions.get(target.word)
+    menuItems.value = itemsFor(target, known ?? null)
+    if (known) return
+    spellSuggest(target.word, MAX_SUGGESTIONS)
+      .then((found) => {
+        rememberSuggestions(target.word, found)
+        if (token === menuToken && !disposed) menuItems.value = itemsFor(target, found)
+      })
+      .catch((error: unknown) => console.error('[FastDocView] spelling suggestions failed', { word: target.word, error }))
   }
 
   return { menuItems, prepareMenu }

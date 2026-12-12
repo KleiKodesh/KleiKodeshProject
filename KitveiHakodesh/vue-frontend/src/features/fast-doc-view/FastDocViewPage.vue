@@ -331,10 +331,8 @@ const contextMenu = useFastDocViewContextMenu({
 // editing mode: Hebrew spell checking of the mounted rows; a misspelled word's suggestions head the menu
 const spelling = editor ? useFastDocViewSpelling({ host: scrollerElement, editor }) : null
 const contextMenuItems = computed(() => spelling && spelling.menuItems.value.length > 0 ? [...spelling.menuItems.value, ...contextMenu.items] : contextMenu.items)
-async function onScrollerContextMenu(event: MouseEvent): Promise<void> {
-  if (!spelling) { void contextMenuRef.value?.show(event); return }
-  event.preventDefault()
-  await spelling.prepareMenu(event.clientX, event.clientY)
+function onScrollerContextMenu(event: MouseEvent): void {
+  spelling?.prepareMenu(event.clientX, event.clientY)
   void contextMenuRef.value?.show(event)
 }
 const { selectAllInContainer, isSelectAll: isContinuousSelectAll } = useScopedKeys(scrollerElement, {

@@ -21,9 +21,15 @@ public static unsafe class WindowsSpellChecker
 
     static readonly ConcurrentDictionary<string, nint> Checkers = new(StringComparer.OrdinalIgnoreCase);
     static readonly object CreateLock = new();
+    /// <summary>Languages Windows has no dictionary for: remembered, so each call fails at once with the same message.</summary>
+    static readonly ConcurrentDictionary<string, string> Unsupported = new(StringComparer.OrdinalIgnoreCase);
+    const int CoinitMultithreaded = 0;
+    const int RpcEChangedMode = unchecked((int)0x80010106);
 
     [DllImport("ole32.dll")]
     static extern int CoCreateInstance(Guid* clsid, nint outer, int context, Guid* iid, nint* instance);
+    [DllImport("ole32.dll")]
+    static extern int CoInitializeEx(nint reserved, int coInit);
     [DllImport("ole32.dll")]
     static extern void CoTaskMemFree(nint pointer);
 
@@ -35,9 +41,14 @@ public static unsafe class WindowsSpellChecker
     static nint CheckerFor(string language)
     {
         if (Checkers.TryGetValue(language, out nint found)) return found;
+        if (Unsupported.TryGetValue(language, out string? message)) throw new SpellCheckLanguageNotSupportedException(message);
         lock (CreateLock)
         {
             if (Checkers.TryGetValue(language, out found)) return found;
+            if (Unsupported.TryGetValue(language, out message)) throw new SpellCheckLanguageNotSupportedException(message);
+            // the thread may not have entered COM yet (a native-AOT thread is not made MTA for us); S_FALSE / another mode: fine
+            int init = CoInitializeEx(0, CoinitMultithreaded);
+            if (init < 0 && init != RpcEChangedMode) Check(init, "CoInitializeEx");
             nint factory = 0;
             Guid clsid = FactoryClsid, iid = FactoryIid;
             Check(CoCreateInstance(&clsid, 0, ClsctxInprocServer, &iid, &factory), "creating the spell checker factory");
@@ -48,7 +59,12 @@ public static unsafe class WindowsSpellChecker
                 fixed (char* tag = language)
                 {
                     Check(((delegate* unmanaged[Stdcall]<nint, char*, int*, int>)Slot(factory, 4))(factory, tag, &supported), "IsSupported");
-                    if (supported == 0) throw new InvalidOperationException($"Windows has no spell checking dictionary for \"{language}\" (add the language in Windows settings).");
+                    if (supported == 0)
+                    {
+                        string noDictionary = $"Windows has no spell checking dictionary for \"{language}\" (add the language in Windows settings).";
+                        Unsupported[language] = noDictionary;
+                        throw new SpellCheckLanguageNotSupportedException(noDictionary);
+                    }
                     Check(((delegate* unmanaged[Stdcall]<nint, char*, nint*, int>)Slot(factory, 5))(factory, tag, &checker), "CreateSpellChecker");
                 }
                 Checkers[language] = checker;
@@ -111,7 +127,9 @@ public static unsafe class WindowsSpellChecker
     {
         string word = args.Word ?? "";
         if (word.Length == 0) return [];
-        nint checker = CheckerFor(string.IsNullOrWhiteSpace(args.Language) ? "he" : args.Language);
+        string language = string.IsNullOrWhiteSpace(args.Language) ? "he" : args.Language;
+        if (language.StartsWith("he", StringComparison.OrdinalIgnoreCase) && !HasHebrewLetter(word)) return [];
+        nint checker = CheckerFor(language);
         int max = args.Max <= 0 ? 5 : args.Max;
         nint strings = 0;
         fixed (char* chars = word)
@@ -124,10 +142,14 @@ public static unsafe class WindowsSpellChecker
                 nint text = 0;
                 uint fetched = 0;
                 int hr = ((delegate* unmanaged[Stdcall]<nint, uint, nint*, uint*, int>)Slot(strings, 3))(strings, 1, &text, &fetched);
+                string? suggestion = null;
+                if (text != 0)
+                {
+                    if (hr == SOk && fetched > 0) suggestion = Marshal.PtrToStringUni(text);
+                    CoTaskMemFree(text);
+                }
                 Check(hr, "IEnumString.Next");
                 if (hr != SOk || fetched == 0) break;
-                string? suggestion = Marshal.PtrToStringUni(text);
-                CoTaskMemFree(text);
                 if (!string.IsNullOrEmpty(suggestion) && suggestion != word) suggestions.Add(suggestion);
             }
         }
@@ -141,3 +163,6 @@ public static unsafe class WindowsSpellChecker
         return false;
     }
 }
+
+/// <summary>Windows has no spell checking dictionary for the language (the message says which); the page stops asking.</summary>
+public sealed class SpellCheckLanguageNotSupportedException(string message) : InvalidOperationException(message);

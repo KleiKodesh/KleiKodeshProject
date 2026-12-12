@@ -255,7 +255,10 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.SpellCheck.WindowsSpellChecker.CheckTexts(a), ct)));
                 }
                 case "spellSuggest":
-                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.SpellCheck.WindowsSpellChecker.Suggest(MsgPack.De<global::KitveiHakodesh.Core.SpellCheck.SpellSuggestArgs>(req.Args))));
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SpellCheck.SpellSuggestArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.SpellCheck.WindowsSpellChecker.Suggest(a), ct)));
+                }
                 case "fastDocViewCancelOpen":
                     fastDocViewDocuments.CancelOpen(MsgPack.De<FastDocViewCancelOpenArgs>(req.Args).OpenId);
                     return RpcResponse.Ok(MsgPack.Ser(new PongResult()));
