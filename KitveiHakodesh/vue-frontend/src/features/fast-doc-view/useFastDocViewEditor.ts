@@ -20,7 +20,10 @@ import { useDebounceFn, useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import type { FastDocViewEditAction, FastDocViewEditResult } from '@/webview-host/notebooksApi'
+import {
+  FAST_DOC_VIEW_EDIT_REFUSED,
+  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewParagraphStyleId, type FastDocViewRunFormat,
+} from '@/webview-host/notebooksApi'
 import { cutDrawnParagraphs, domOffset, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
 import { FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE } from './fastDocViewEditableParts'
 import { FastDocViewEditSkipped, type FastDocViewEditingSession } from './fastDocViewEditing'
@@ -916,6 +919,7 @@ export function useFastDocViewEditor(options: {
   }
 
   function onKeyDown(event: KeyboardEvent) {
+    userActs++
     const control = event.ctrlKey || event.metaKey
     if (virtual && NAVIGATION_KEYS.has(event.key) && !(control && event.shiftKey && (event.key === 'Home' || event.key === 'End'))) virtual = null
     // by the key's place, not its letter: a Hebrew layout types other letters on these keys
@@ -961,7 +965,7 @@ export function useFastDocViewEditor(options: {
   const listenOn = () => host.value?.parentElement ?? null
   useEventListener(listenOn, 'keydown', onKeyDown, { capture: true })
   // a left click selects anew; a right click (the context menu) keeps the selection
-  useEventListener(host, 'mousedown', (event: MouseEvent) => { if (event.button === 0) virtual = null })
+  useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; if (event.button === 0) virtual = null })
   useEventListener(host, 'beforeinput', onBeforeInput as (event: Event) => void)
   useEventListener(host, 'input', onInput)
   useEventListener(host, 'compositionstart', onCompositionStart)
@@ -1066,6 +1070,194 @@ export function useFastDocViewEditor(options: {
     return typing?.block === index || sentTyping.has(index)
   }
 
+  // ---- The formatting bar: run formatting / paragraph style over the selection (one edit each, drawn from the file after) ----
+
+  /** What the formatting bar acts on, taken before its control takes the focus: the selection, else the caret. */
+  function captureFormatTarget(): CapturedSelection | null {
+    if (virtual) return { selected: virtual, places: null }
+    const places = selectionPlaces() ?? (lastCaret ? [lastCaret, lastCaret] as [Place, Place] : null)
+    return places ? { selected: null, places } : null
+  }
+
+  /**
+   * The element holding the first character inside the selection (document order, whichever way it was made; a run
+   * boundary at its start skipped), or the caret's element when it is collapsed.
+   */
+  function firstTextInSelection(): Element | null {
+    const selection = hostWindow.getSelection()
+    const root = host.value
+    if (!selection || selection.rangeCount === 0 || !root) return null
+    const range = selection.getRangeAt(0)
+    const start = range.startContainer
+    const parentOf = (node: Node) => node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
+    if (range.collapsed) return parentOf(start)
+    if (start.nodeType === Node.TEXT_NODE && range.startOffset < (start as Text).data.length) return start.parentElement
+    const walker = hostWindow.document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node === start || !(node as Text).data.length || !range.intersectsNode(node)) continue
+      if (range.comparePoint(node, 0) >= 0) return node.parentElement
+    }
+    return parentOf(start)
+  }
+
+  /** How the selection's first character looks now (the bar toggles bold / italic / underline from it). */
+  function selectionLooks(): { bold: boolean; italic: boolean; underline: boolean } {
+    const element = firstTextInSelection()
+    if (!element || !host.value?.contains(element)) return { bold: false, italic: false, underline: false }
+    const style = hostWindow.getComputedStyle(element)
+    let underline = false
+    for (let at: Element | null = element; at && at !== host.value; at = at.parentElement)
+      if (hostWindow.getComputedStyle(at).textDecorationLine.includes('underline')) { underline = true; break }
+    return { bold: Number(style.fontWeight) >= 600, italic: style.fontStyle === 'italic', underline }
+  }
+
+  /** The service refused a format / style edit: its reason shown; other errors go on to the usual message. */
+  function formatRefusal(error: unknown): string | null {
+    const match = new RegExp(`${FAST_DOC_VIEW_EDIT_REFUSED}:(\\w+)`).exec(messageOf(error))
+    if (!match) return null
+    const reason = match[1] === 'Field' || match[1] === 'TrackedChange' || match[1] === 'Style' ? match[1] : 'Other'
+    return t('fastDocView.formatBar.refused', { reason: t(`fastDocView.formatBar.refusedReason.${reason}`) })
+  }
+
+  /** Counts the user's keys and clicks in the text: a selection put back after formatting never overrides one. */
+  let userActs = 0
+
+  /** The drawing of the rows `blocks` (to see when an edit's redraw has replaced it). */
+  function drawingsOf(blocks: number[]): (string | null)[] {
+    return blocks.map((block) => blockElement(block)?.innerHTML ?? null)
+  }
+
+  /** Selects [start, end) in the drawn rows; false when a row is not drawn. */
+  function selectPlaces(start: Place, end: Place): boolean {
+    const startElement = blockElement(start.block)
+    const endElement = blockElement(end.block)
+    const selection = hostWindow.getSelection()
+    if (!startElement || !endElement || !selection) return false
+    placeCaret(endElement, end.offset)
+    if (selection.rangeCount === 0) return false
+    const endRange = selection.getRangeAt(0)
+    const [endNode, endOffset] = [endRange.startContainer, endRange.startOffset]
+    placeCaret(startElement, start.offset)
+    selection.extend(endNode, endOffset)
+    return true
+  }
+
+  /**
+   * After a format / style edit: the focus back in the text and the selection back over the same places, once the
+   * edit's rows are drawn anew (`before`: their drawing before it; null when nothing was changed, as a refusal).
+   * A virtual selection (select all) is drawn again from its ends.
+   */
+  async function restoreSelection(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null): Promise<void> {
+    // Keys are not held while the redraw is awaited (a format that changes nothing would hold them for nothing): a key
+    // or a click meanwhile is the user's own move, and the selection is then left as they made it.
+    const actsBefore = userActs
+    await nextTick()
+    const blocks = [range[0].block, range[1].block]
+    // a virtual selection (select all, Ctrl+Shift+Home / End): no jump to its ends, only its mounted ends awaited
+    const ends = target.selected ? blocks.filter((block) => blockElement(block)) : blocks
+    for (let tries = 0; before && ends.length && tries < 60 && userActs === actsBefore; tries++) {
+      const now = drawingsOf(ends)
+      if (now.every((html) => html !== null) && now.some((html, index) => html !== before[blocks.indexOf(ends[index]!)])) break
+      if (tries === 0 && !target.selected) options.revealIndex(range[0].block)
+      await nextFrame()
+    }
+    if (userActs !== actsBefore) return
+    // another control took the focus meanwhile (an input): it keeps it - except the format bar itself (keyboard use)
+    const active = hostWindow.document.activeElement
+    if (active && active !== hostWindow.document.body && !host.value?.contains(active)
+      && !active.closest('.fast-doc-view-format-bar')) return
+    host.value?.focus({ preventScroll: true })
+    lastCaret = range[1]
+    if (target.selected) {
+      const { start, end } = target.selected
+      if (start === 'documentStart' && end === 'documentEnd') {
+        selectAll()
+        return
+      }
+      // Ctrl+Shift+Home / End: drawn again from its anchor to the host's edge, as extendToDocumentEdge draws it
+      const anchor = start === 'documentStart' ? end : start
+      const toEnd = end === 'documentEnd'
+      if (anchor === 'documentStart' || anchor === 'documentEnd' || !blockElement(anchor.block)) return
+      selectVirtual(start, end, (selection, root) => {
+        placeCaret(blockElement(anchor.block)!, anchor.offset)
+        selection.extend(root, toEnd ? root.childNodes.length : 0)
+      })
+      return
+    }
+    if (!selectPlaces(range[0], range[1]))
+      console.warn('[FastDocView] the selection was not put back after formatting: its rows are not drawn', range)
+  }
+
+  /** restoreSelection, not awaited: a failure logged. */
+  function reselect(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null): void {
+    restoreSelection(target, range, before)
+      .catch((error) => console.error('[FastDocView] putting the selection back after formatting failed', { range, error }))
+  }
+
+  /**
+   * One format / style edit over `target`, in its turn after the keys still waiting (as typing); the focus and the
+   * selection go back where they were (refused or not).
+   */
+  function applyFormatEdit(target: CapturedSelection | null, makeAction: (start: Place, end: Place) => FastDocViewEditAction | null): void {
+    if (!target) {
+      showToast(t('fastDocView.formatBar.noSelection'))
+      return
+    }
+    inTurn(() => {
+      if (target.selected) virtual = null
+      run(async () => {
+        let range: [Place, Place] | null = target.places
+        let before: (string | null)[] | null = null
+        try {
+          if (target.selected) range = await rangeOf(target.selected)
+          if (!range) return null
+          const action = makeAction(range[0], range[1])
+          if (!action) return null
+          // a run format's offsets come from the drawing: its paragraph ends checked against the file, as a replace's
+          // (an end that is a table or other block is the service's to skip)
+          if (action.action === 'format') {
+            const isParagraph = (block: number) => { const kind = kindAt(block); return kind === undefined || kind === 'paragraph' }
+            if (range[1].block !== range[0].block && isParagraph(range[1].block)) await checkEditable(range[1].block)
+            if (isParagraph(range[0].block)) await checkEditable(range[0].block)
+          }
+          const drawnBefore = drawingsOf([range[0].block, range[1].block])
+          try {
+            const result = await session.edit(action)
+            before = drawnBefore
+            if (result.unformattedRuns > 0 || result.skippedTables > 0)
+              showToast(t('fastDocView.formatBar.partlyFormatted'), { duration: 6000 })
+          } catch (error) {
+            const refusal = formatRefusal(error)
+            if (!refusal) throw error
+            showToast(refusal, { variant: 'error', duration: 6000 })
+          }
+          return null
+        } finally {
+          // every exit (refused, failed, nothing to do): the selection goes back. Not awaited: the edit's work ends
+          // here (a flush never waits for frames)
+          if (range) reselect(target, range, before)
+          else if (target.selected) virtual = target.selected
+        }
+      })
+    })
+  }
+
+  /** Run formatting over the selection (a caret alone: nothing to format, told so). */
+  function applyRunFormat(target: CapturedSelection | null, format: FastDocViewRunFormat): void {
+    applyFormatEdit(target, (start, end) => {
+      if (start.block === end.block && start.offset === end.offset) {
+        showToast(t('fastDocView.formatBar.noSelection'))
+        return null
+      }
+      return { action: 'format', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...format }
+    })
+  }
+
+  /** A paragraph style on every paragraph the selection touches (the caret's paragraph alone too). */
+  function applyParagraphStyle(target: CapturedSelection | null, styleId: FastDocViewParagraphStyleId | null): void {
+    applyFormatEdit(target, (start, end) => ({ action: 'style', block: start.block, endBlock: end.block, styleId }))
+  }
+
   session.attachEditor({ shapeOf, beforeRedraw: () => sendTyping(true), redrawn: () => fastDocument.redrawFromFile(), flush })
 
   // The first typing of a notebook just made: the caret goes where it ended, then the keys typed meanwhile.
@@ -1093,6 +1285,10 @@ export function useFastDocViewEditor(options: {
     copySelection: () => copySelection(false),
     /** The caret's row: pinned while editing (windowing never unmounts it). */
     caretBlock: computed(() => caretPlace.value?.block ?? null),
+    captureFormatTarget,
+    selectionLooks,
+    applyRunFormat,
+    applyParagraphStyle,
   }
 }
 

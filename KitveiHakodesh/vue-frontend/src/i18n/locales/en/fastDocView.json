@@ -95,5 +95,40 @@
   "pageNumberBottom": "Bottom",
   "pageNumberLeft": "Left",
   "pageNumberRight": "Right",
-  "pageNumberHebrew": "Hebrew numerals (א, ב, ג)"
+  "pageNumberHebrew": "Hebrew numerals (א, ב, ג)",
+  "formatBar": {
+    "toggle": "Formatting bar",
+    "title": "Formatting",
+    "bold": "Bold",
+    "italic": "Italic",
+    "underline": "Underline",
+    "paragraphStyle": "Paragraph style",
+    "normal": "Normal text",
+    "heading": "Heading {level}",
+    "textColor": "Text color",
+    "automatic": "Automatic",
+    "highlight": "Highlight",
+    "noHighlight": "No highlight",
+    "highlights": {
+      "yellow": "Yellow",
+      "green": "Green",
+      "cyan": "Turquoise",
+      "magenta": "Pink",
+      "blue": "Blue",
+      "red": "Red",
+      "lightGray": "Gray",
+      "darkYellow": "Dark yellow"
+    },
+    "fontSize": "Font size",
+    "defaultSize": "Default size",
+    "noSelection": "Select the text to format first.",
+    "partlyFormatted": "Some of the text (links, tables or other special content) was left unformatted.",
+    "refused": "This formatting can't be applied here: {reason}",
+    "refusedReason": {
+      "Field": "the selection is inside a field.",
+      "TrackedChange": "the selection has a tracked deletion.",
+      "Style": "the notebook has no such style.",
+      "Other": "the content there is not supported yet."
+    }
+  }
 }

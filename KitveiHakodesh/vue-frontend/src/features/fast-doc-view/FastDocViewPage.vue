@@ -35,6 +35,7 @@ import { useFastDocViewDocument } from './useFastDocViewDocument'
 import { useFastDocViewEmbeddedFonts, withoutEmbeddedFonts } from './useFastDocViewEmbeddedFonts'
 import { buildFastDocViewOutline, type FastDocViewOutlineNode } from './fastDocViewOutline'
 import FastDocViewToolbar from './FastDocViewToolbar.vue'
+import FastDocViewFormatBar from './FastDocViewFormatBar.vue'
 import FastDocViewDetailsDialog from './FastDocViewDetailsDialog.vue'
 import FastDocViewToc, { type FastDocViewTocState } from './FastDocViewToc.vue'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
@@ -125,6 +126,8 @@ if (props.editing) {
     },
   })
 }
+/** Editing mode's formatting bar under the toolbar (a view setting, kept). */
+const formatBarVisible = computed(() => !!editor && settingsStore.fastDocViewFormatBar)
 /** The rows kept mounted: the selection's ends, and in editing mode the caret's row (a collapsed selection pins nothing). */
 const scrollerPins = computed(() => {
   const caret = editor?.caretBlock.value
@@ -1376,6 +1379,9 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @go-to-next-line="stepOneBlock(1)"
       @go-to-previous-line="stepOneBlock(-1)"
       @show-details="detailsOpen = true"
+      :editing="!!editor"
+      :format-bar-visible="formatBarVisible"
+      @toggle-format-bar="settingsStore.fastDocViewFormatBar = !settingsStore.fastDocViewFormatBar"
       @navigate-to-previous-section="navigateToAdjacentHeading('previous')"
       @navigate-to-next-section="navigateToAdjacentHeading('next')"
     />
@@ -1419,6 +1425,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
         </template>
       </ReaderSideBar>
       <div class="fast-doc-view-main">
+        <!-- editing mode: the formatting bar, shown / hidden by the toolbar's toggle -->
+        <FastDocViewFormatBar v-if="editor && formatBarVisible && !pagesView" :editor="editor" />
         <!-- the book view's floating search bar (same component, same behaviour) -->
         <ReadingSearchBar
           :visible="searchVisible"
