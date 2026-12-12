@@ -87,7 +87,7 @@ export function usePdfReaderContextMenu(
     const list: ContextMenuItem[] = []
     if (hasText) {
       list.push({ label: t('pdfReader.menu.copy'), icon: IconCopy20Regular, action: () => void copySelection(), shortcut: 'Ctrl+C' })
-      list.push({ label: t('pdfReader.menu.copyIntoWord'), icon: IconDocumentArrowRight20Regular, hideInToolbar: true, action: () => copyIntoWord(text), shortcut: 'Ctrl+V' })
+      list.push({ label: t('pdfReader.menu.copyIntoWord'), icon: IconDocumentArrowRight20Regular, hideInToolbar: true, action: () => copyIntoWord(text), shortcut: 'Ctrl+Shift+V' })
       list.push({ label: t('pdfReader.menu.searchInLibrary'), icon: IconSearch20Regular, hideInToolbar: true, action: () => searchSelection(text), shortcut: 'Ctrl+Shift+C' })
       list.push({ label: t('pdfReader.menu.searchInCatalog'), icon: IconLibrary20Regular, hideInToolbar: true, action: () => searchSelection(text, true) })
     }

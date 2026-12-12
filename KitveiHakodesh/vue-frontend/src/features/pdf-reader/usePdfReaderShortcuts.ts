@@ -203,10 +203,12 @@ export function usePdfReaderShortcuts(
         case 'ArrowRight': if (typing) handled = false; else actions.adjacentSection('previous'); break
         case 'ArrowUp': if (typing) handled = false; else pdf.jumpToPage(1); break
         case 'ArrowDown': if (typing) handled = false; else pdf.jumpToPage(pdf.pageCount.value); break
-        // Copy into Word, as in the book view and documents (only with text selected in the pages).
-        case 'KeyV': if (typing || !actions.selectedText().trim()) handled = false; else actions.copyIntoWord(); break
         default: handled = false
       }
+    } else if (ctrl && e.shiftKey && !e.altKey && e.code === 'KeyV') {
+      // Copy into Word (Ctrl+Shift+V), as in the book view and documents (only with text selected in the pages)
+      if (typing || !actions.selectedText().trim()) handled = false
+      else actions.copyIntoWord()
     } else if (ctrl && e.shiftKey && !e.altKey && e.code === 'KeyC') {
       if (typing || !actions.selectedText().trim()) handled = false
       else actions.searchSelection()

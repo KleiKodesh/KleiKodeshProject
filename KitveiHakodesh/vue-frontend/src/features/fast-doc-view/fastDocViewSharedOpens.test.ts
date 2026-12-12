@@ -4,6 +4,7 @@ import { effectScope } from 'vue'
 import { FAST_DOC_VIEW_SOURCE_CHANGED, type FastDocViewApi, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { acquireSharedOpen, sharedOpenHolders } from './fastDocViewSharedOpens'
 import { useFastDocViewDocument } from './useFastDocViewDocument'
+import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 
 function summaryOf(documentId: string, overrides: Partial<FastDocViewSummary> = {}): FastDocViewSummary {
   return {
@@ -57,6 +58,25 @@ describe('fastDocViewSharedOpens', () => {
     await acquireSharedOpen(api, 'C:/x.docx', '1')
     await acquireSharedOpen(api, 'C:/x.docx', '2', 'notebook-edit')
     expect(opened).toHaveLength(2)
+  })
+
+  it('content changes and a retire are told to the other holders; the count follows', async () => {
+    const { api } = fakeApi()
+    const editor = await acquireSharedOpen(api, 'C:/x.docx', '1')
+    const reader = await acquireSharedOpen(api, 'C:/x.docx', '2')
+    const changes: unknown[] = []
+    let retired = 0
+    reader.onContentChanged((change) => changes.push(change))
+    reader.onRetired(() => retired++)
+    editor.onRetired(() => { throw new Error('the retiring holder is not told') })
+    editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 4 })
+    expect(reader.summary.blockCount).toBe(11)
+    editor.noteContentChanged({ kind: 'all', blockCount: 5 })
+    expect(changes).toEqual([{ kind: 'blocks', first: 3, oldLast: 3, newLast: 4 }, { kind: 'all', blockCount: 5 }])
+    expect(reader.summary).toMatchObject({ blockCount: 5, knownBlockCount: 5 })
+    editor.retire()
+    editor.retire()
+    expect(retired).toBe(1)
   })
 
   it('a view attaching later gets the facts the holders learned since the open', async () => {
@@ -115,6 +135,79 @@ describe('fastDocViewSharedOpens', () => {
     expect(sharedOpenHolders(fullApi, 'saved-1')).toBe(1)
     await editor.release()
     expect(closed).toEqual(['saved-1'])
+  })
+
+  it('a block fetch pending across a content change is stale: never stored, the blocks after move with the edit', async () => {
+    const { api, opened } = fakeApi()
+    const pending: ((blocks: unknown[]) => void)[] = []
+    const fullApi = {
+      ...api,
+      open: async (path: string) => { opened.push(path); return summaryOf(`doc-${opened.length}`, { isIndexComplete: true }) },
+      headings: async () => [],
+      weights: async () => new Int32Array(10),
+      blocks: (_id: string, first: number, count: number) => new Promise((resolve) => pending.push(() =>
+        resolve(Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `old ${first + i}`, notes: [] }))))),
+    } as unknown as FastDocViewApi
+    const scope = effectScope()
+    const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
+    await view.open('C:/x.docx')
+    const editor = await acquireSharedOpen(fullApi, 'C:/x.docx', 'editor')
+    const read = view.ensureBlocks(0, 4).catch((error: unknown) => error)
+    await flush()
+    editor.noteContentChanged({ kind: 'blocks', first: 1, oldLast: 1, newLast: 2 })    // an Enter in block 1
+    pending.shift()!([])
+    await flush()
+    expect(view.blockAt(0)).toBeUndefined()            // the old-numbered answer was not stored
+    expect(view.blockCount.value).toBe(11)
+    pending.splice(0).forEach((resolve) => resolve([]))
+    await read
+    scope.stop()
+    await editor.release()
+  })
+
+  it('editing: a held block keeps its drawing; the view keeps its own blocks across another holder change', async () => {
+    const { api, opened } = fakeApi()
+    let version = 'old'
+    const fullApi = {
+      ...api,
+      open: async (path: string) => { opened.push(path); return summaryOf(`doc-${opened.length}`, { isIndexComplete: true }) },
+      headings: async () => [],
+      weights: async () => new Int32Array(10),
+      blocks: async (_id: string, first: number, count: number) =>
+        Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `${version} ${first + i}`, notes: [] })),
+    } as unknown as FastDocViewApi
+    let held = -1
+    const scope = effectScope()
+    const view = scope.run(() => useFastDocViewDocument({ api: fullApi, isBlockHeld: (index) => index === held }))!
+    await view.open('C:/x.docx')
+    const editor = await acquireSharedOpen(fullApi, 'C:/x.docx', 'editor')
+    await view.ensureBlocks(0, 10)
+    // typing sent in block 2 and not applied yet: a fetch must not draw the file's older text over it
+    held = 2
+    version = 'new'
+    view.refetchBlocks([1, 2])
+    await view.ensureBlocks(0, 10)
+    expect(view.blockAt(1)?.html).toBe('new 1')
+    expect(view.blockAt(2)?.html).toBe('old 2')
+    held = -1
+    // the view draws an Enter in block 4 (not in the file yet); another holder joins blocks 7 and 8 meanwhile
+    view.drawLocally(4, 4, [{ kind: 'paragraph', html: 'a' }, { kind: 'paragraph', html: 'b' }])
+    expect(view.blockCount.value).toBe(11)
+    editor.noteContentChanged({ kind: 'blocks', first: 7, oldLast: 8, newLast: 7 })
+    expect(view.blockCount.value).toBe(10)          // 10 - 1 (the join) + 1 (the view's own Enter)
+    expect(view.blockAt(5)?.html).toBe('b')          // the view's own drawing kept
+    scope.stop()
+    await editor.release()
+  })
+
+  it('the cache splice renumbers the blocks after an edit and keeps the changed ones shown', () => {
+    const cache = new FastDocViewBlockCache<{ index: number; html: string }>(100)
+    cache.store([0, 1, 2, 3, 4].map((index) => ({ index, html: `b${index}` })), [0, 5])
+    cache.splice(1, 1, 2, (block, index) => ({ ...block, index }))     // an Enter in block 1
+    expect([0, 1, 2, 3, 4, 5].map((index) => cache.get(index)?.html)).toEqual(['b0', 'b1', undefined, 'b2', 'b3', 'b4'])
+    expect(cache.isFresh(1)).toBe(false)
+    cache.splice(0, 3, 0, (block, index) => ({ ...block, index }))     // a delete over blocks 0-3
+    expect([0, 1, 2, 3].map((index) => cache.get(index)?.html)).toEqual(['b0', 'b3', 'b4', undefined])
   })
 
   it('a scan failing before the open is shown lets the copy go; a changed file retires it so the retry opens afresh', async () => {

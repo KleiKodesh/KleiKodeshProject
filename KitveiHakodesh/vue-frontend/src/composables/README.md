@@ -6,7 +6,7 @@ Only create a file here if the composable is used by two or more features. Singl
 
 That rule is enforced, not aspirational. A composable that becomes single-feature moves into its feature folder; one a second feature needs moves here.
 
-**useTextSelectionKeys.ts** — `useScopedKeys(element, { onCtrlF, onCtrlC, onCtrlV, onCtrlShiftC })`: `Ctrl+A` (select all) and the optional handlers, scoped to one focused element. Used by the book view (lines, commentary) and FastDocView. `Ctrl+A` drives `useSelectAllInContainer`, whose `isSelectAll` / `selectAllInContainer` it returns.
+**useTextSelectionKeys.ts** — `useScopedKeys(element, { onCtrlF, onCtrlC, onCtrlShiftV, onCtrlShiftC })`: `Ctrl+A` (select all) and the optional handlers, scoped to one focused element. Used by the book view (lines, commentary) and FastDocView. `Ctrl+A` drives `useSelectAllInContainer`, whose `isSelectAll` / `selectAllInContainer` it returns.
 
 **useSelectAllInContainer.ts** — whether the current selection is a whole-container select-all (`isSelectAll`), plus `selectAll()`. With virtualized content a select-all copy must export the whole row set, not only the mounted DOM range. Auto-clears on the next `selectionchange` that replaces the selection.
 

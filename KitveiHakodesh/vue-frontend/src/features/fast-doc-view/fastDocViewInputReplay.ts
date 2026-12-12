@@ -1,0 +1,54 @@
+/**
+ * Inputs replayed in order, one at a time, each only once the editor is idle (no caret waiting for a new row, no edit
+ * running): keys typed while an Enter's new row was still mounting, or while a notebook just made was being shown.
+ * Each replayed input may make the editor busy again (an Enter waits for its row): the next waits for that.
+ */
+export class FastDocViewInputReplay<T> {
+  private readonly queue: T[] = []
+  private running = false
+  /** True while an input is being typed by the replay (its own events are not queued again). */
+  typingNow = false
+
+  constructor(
+    private readonly isBusy: () => boolean,
+    private readonly nextFrame: () => Promise<unknown>,
+    private readonly type: (input: T) => void,
+  ) {}
+
+  /** Inputs still to replay (a new key waits behind them). */
+  get pending(): boolean {
+    return this.queue.length > 0 || this.running
+  }
+
+  push(...inputs: T[]): void {
+    this.queue.push(...inputs)
+    this.drain().catch((error) => console.error('[FastDocView] replaying typed keys failed', error))
+  }
+
+  /** Takes every input still queued (dropped, or made another way: the page closing). */
+  takeAll(): T[] {
+    return this.queue.splice(0)
+  }
+
+  private async drain(): Promise<void> {
+    if (this.running) return
+    this.running = true
+    try {
+      while (this.queue.length > 0) {
+        while (this.isBusy()) await this.nextFrame()
+        if (this.queue.length === 0) break      // taken meanwhile (takeAll)
+        const input = this.queue.shift()!
+        this.typingNow = true
+        try {
+          this.type(input)
+        } catch (error) {
+          console.error('[FastDocView] a replayed key failed; the rest still replay', input, error)
+        } finally {
+          this.typingNow = false
+        }
+      }
+    } finally {
+      this.running = false
+    }
+  }
+}

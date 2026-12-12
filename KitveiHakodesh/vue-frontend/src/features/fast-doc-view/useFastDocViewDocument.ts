@@ -1,4 +1,5 @@
 import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue'
+import { useDebounceFn } from '@vueuse/core'
 import {
   isFastDocViewSourceChangedError,
   type FastDocViewApi,
@@ -10,7 +11,7 @@ import {
 } from '@/webview-host/fastDocViewApi'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import { logged } from '@/utils/errorLog'
-import { acquireSharedOpen, cancelSharedOpen, summaryWithScanState, type SharedOpenHandle } from './fastDocViewSharedOpens'
+import { acquireSharedOpen, cancelSharedOpen, summaryWithScanState, type FastDocViewContentChange, type SharedOpenHandle } from './fastDocViewSharedOpens'
 
 /** Blocks kept near the window. A window is a few dozen blocks; this is several windows. */
 export const FAST_DOC_VIEW_BLOCK_CACHE_CAPACITY = 800
@@ -36,6 +37,14 @@ export interface FastDocViewDocumentOptions {
   /** The ranges that must stay cached whatever the budget (mounted window, pinned rows). */
   retainedRanges?: () => ReadonlyArray<readonly [number, number]>
   cacheCapacity?: number
+  /**
+   * Editing mode (fastDocViewEditing): the owner of the copy brings it back when it is gone or changed on disk (it
+   * reopens it, or asks the user when Word changed it while edits are held); this view never retires or reopens it on
+   * its own - it follows the copy the owner then holds.
+   */
+  recoverCopy?: (documentId: string) => Promise<void>
+  /** Editing mode: a block the editor holds (typing drawn and not sent yet) keeps its drawing when fetched again. */
+  isBlockHeld?: (index: number) => boolean
 }
 
 /**
@@ -81,7 +90,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (cache.markStaleWhere((block) => block.provisional === true) > 0) refetchVersion.value++
   }
   /** Block fetches under way: a later ask for an overlapping range waits for them instead of asking again. */
-  type InFlightSpan = { start: number; end: number; documentId: string; blocks: Promise<FastDocViewBlock[]> }
+  type InFlightSpan = { start: number; end: number; documentId: string; epoch: number; blocks: Promise<FastDocViewBlock[]> }
+  /** Bumped by every content change under the same id (an edit): a fetch begun before it numbers blocks the old way. */
+  let contentEpoch = 0
+  /** This view's own edits, as their content changes name them: already drawn here, never fetched again for that. */
+  const origin = Symbol('fastDocViewDocument')
   const inFlight = new Set<InFlightSpan>()
 
   let openedPath: string | null = null
@@ -173,7 +186,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     } catch (caught) {
       // changed on disk while the first open scanned to the restored block: that copy is stale (the retry must not
       // attach to it again); open it again, once
-      if (acquired && isFastDocViewSourceChangedError(caught) && (scannedId == null || acquired.documentId === scannedId)) acquired.retire()
+      if (acquired && isFastDocViewSourceChangedError(caught) && (scannedId == null || acquired.documentId === scannedId)) {
+        // editing mode: the owner brings its copy back (the retry below attaches to it); else this view retires it
+        if (options.recoverCopy) await options.recoverCopy(acquired.documentId).catch(logged('useFastDocViewDocument: recoverCopy'))
+        else acquired.retire()
+      }
       void acquired?.release().catch(logged('useFastDocViewDocument: api.close'))
       acquired = null
       if (generation === openGeneration && !isRetry && isFastDocViewSourceChangedError(caught)) return await open(path, openOptions, true)
@@ -188,7 +205,13 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   function showCopy(held: SharedOpenHandle, shown: FastDocViewSummary, generation: number) {
     stopFollowingCopy?.()
     copy = held
-    stopFollowingCopy = held.onReplaced((saved) => followSavedCopy(held, saved))
+    const stops = [
+      held.onReplaced((saved) => followSavedCopy(held, saved)),
+      held.onContentChanged((change) => followContentChange(held, change)),
+      // after the retiring holder's own open began (it opens right after retiring): this view attaches to that copy
+      held.onRetired(() => { void Promise.resolve().then(() => { if (copy === held) void reopenOrShowFailure(reopenCopy) }) }),
+    ]
+    stopFollowingCopy = () => { for (const stop of stops) stop() }
     applySummary(shown)
     void loadOutline(shown.documentId, generation)
     if (!shown.isIndexComplete) void buildIndexInBackground(shown.documentId, generation)
@@ -200,6 +223,9 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    */
   function followSavedCopy(held: SharedOpenHandle, saved: FastDocViewSummary) {
     if (copy !== held) return
+    // a read that failed under the old id is no news about the saved copy
+    readError.value = null
+    readErrorNeedsReopen = false
     const generation = openGeneration
     summary.value = saved
     if (saved.blockCount > blockCount.value || saved.isIndexComplete) blockCount.value = saved.blockCount
@@ -212,7 +238,117 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (!saved.isIndexComplete) void buildIndexInBackground(saved.documentId, generation)
   }
 
+  /** Outline loads: only the latest one's answer is taken. */
+  let outlineToken = 0
+  /** The outline asked again a moment after content changes stop (typing changes headings' text, not each key's worth). */
+  const loadOutlineSoon = useDebounceFn(() => {
+    if (summary.value) void loadOutline(summary.value.documentId, openGeneration)
+  }, 500)
+
+  /**
+   * Blocks this view drew (Enters, joins, deletes over paragraphs) that the file does not hold yet: the view's count is
+   * the copy's plus this, so a change from another holder meanwhile keeps the view's own blocks.
+   */
+  let localDelta = 0
+  /** Structural edits this view drew (an Enter, a join) whose change has not come back: the file numbers blocks the old way. */
+  let unacknowledgedDraws = 0
+  /** Told when another holder's change renumbered the blocks (the editor moves its places with them). */
+  const spliceListeners = new Set<(first: number, oldLast: number, newLast: number) => void>()
+
+  /** Marks the cached blocks from `first` on stale (an edit may change their list numbers): fetched when the scroller asks. */
+  function markStaleFrom(first: number) {
+    return cache.markStaleWhere((block) => block.index >= first)
+  }
+
+  /**
+   * Another holder (a notebook's editing) changed the copy under the same id. Fetches begun before are stale (the epoch).
+   * The changed blocks still numbered are marked stale (fetched again on screen; their drawing stays meanwhile), the
+   * blocks after move by what was added or removed - the cache is never emptied, the window never blanks - and are
+   * marked stale too when the count changed (list numbers). This view's own drawn edits (`origin`) are drawn here
+   * already: typing is only marked to be fetched when next asked (the caret stays); an Enter or a join has its blocks
+   * and those after fetched again (notes, list numbers).
+   */
+  function followContentChange(held: SharedOpenHandle, change: FastDocViewContentChange) {
+    if (copy !== held || !summary.value) return
+    contentEpoch++
+    if (change.kind === 'all') {
+      cache.markStaleWhere(() => true)
+      const count = change.blockCount + localDelta
+      // blocks past the new end go; the rest stay shown until fetched again
+      if (count < blockCount.value) cache.splice(count, blockCount.value - 1, count - 1, withIndex)
+      blockCount.value = count
+      refetchVersion.value++
+    } else if (change.origin === origin) {
+      // only an edit drawn since the last redraw from the file is counted back (a redraw already dropped the others)
+      const structural = !(change.newLast === change.oldLast && change.first === change.oldLast)
+      if (structural && unacknowledgedDraws > 0) {
+        unacknowledgedDraws--
+        localDelta -= change.newLast - change.oldLast
+        if (unacknowledgedDraws === 0) localDelta = 0
+      }
+      if (change.newLast === change.oldLast && change.first === change.oldLast) cache.markStale([change.first])
+      else {
+        markStaleFrom(change.first)
+        refetchVersion.value++
+      }
+    } else {
+      cache.splice(change.first, change.oldLast, change.newLast, withIndex)
+      if (change.newLast !== change.oldLast) markStaleFrom(change.newLast + 1)
+      blockCount.value = held.summary.blockCount + localDelta
+      for (const listener of [...spliceListeners]) listener(change.first, change.oldLast, change.newLast)
+      refetchVersion.value++
+    }
+    if (summary.value.blockCount !== blockCount.value)
+      summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
+    loadOutlineSoon().catch((error) => console.error('[FastDocView] loading the outline after an edit failed', error))
+  }
+
+  /** Editing mode: every block shown is fetched from the file again (a drawn edit failed); the rows keep their drawing meanwhile. */
+  function redrawFromFile() {
+    if (!summary.value) return
+    contentEpoch++
+    localDelta = 0
+    unacknowledgedDraws = 0
+    if (copy && copy.summary.blockCount !== blockCount.value) {
+      if (copy.summary.blockCount < blockCount.value) cache.splice(copy.summary.blockCount, blockCount.value - 1, copy.summary.blockCount - 1, withIndex)
+      blockCount.value = copy.summary.blockCount
+      summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
+    }
+    cache.markStaleWhere(() => true)
+    refetchVersion.value++
+  }
+
+  /** Editing mode: these blocks fetched from the file again now (a drawing found to differ from the file's text). */
+  function refetchBlocks(indexes: Iterable<number>) {
+    cache.markStale(indexes)
+    refetchVersion.value++
+  }
+
+  const withIndex = (block: FastDocViewBlock, index: number): FastDocViewBlock => ({ ...block, index })
+
+  /**
+   * The editor drew an edit itself (an Enter, a join): blocks [first, oldLast] are `drawn` now. The cache follows at
+   * once (the blocks after renumbered, the drawn ones stored, to be fetched from the file once it holds the edit), so
+   * the rows show it without a round trip; the edit, sent with `origin`, is not fetched again when its change comes.
+   */
+  function drawLocally(first: number, oldLast: number, drawn: readonly { kind: string; html: string }[]) {
+    if (!summary.value) return
+    contentEpoch++
+    const newLast = first + drawn.length - 1
+    cache.splice(first, oldLast, newLast, withIndex)
+    // fresh until the file holds the edit (its change then marks them stale): a fetch before that would bring the old blocks
+    cache.store(drawn.map((one, i) => ({ index: first + i, kind: one.kind, html: one.html, notes: [] })), [first, newLast + 1], options.retainedRanges?.() ?? [])
+    blockCount.value += newLast - oldLast
+    localDelta += newLast - oldLast
+    unacknowledgedDraws++
+    summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
+    // the editor's places move with the blocks (its own Enter renumbers what it holds, as another holder's would)
+    for (const listener of [...spliceListeners]) listener(first, oldLast, newLast)
+  }
+
   function applySummary(opened: FastDocViewSummary) {
+    localDelta = 0
+    unacknowledgedDraws = 0
     summary.value = opened
     blockCount.value = opened.blockCount
     isIndexComplete.value = opened.isIndexComplete
@@ -222,12 +358,13 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   }
 
   async function loadOutline(documentId: string, generation: number) {
+    const token = ++outlineToken
     try {
       // Sections (the margins) are not fetched here: they arrive with the open and scan replies.
       // Weights only once the index is complete: rowWeights takes them only when they cover every block.
       const withWeights = summary.value?.documentId === documentId && summary.value.isIndexComplete
       const [loadedHeadings, loadedWeights] = await Promise.all([api.headings(documentId), withWeights ? api.weights(documentId) : Promise.resolve(null)])
-      if (generation !== openGeneration || summary.value?.documentId !== documentId) return
+      if (generation !== openGeneration || summary.value?.documentId !== documentId || token !== outlineToken) return
       headings.value = loadedHeadings
       weights.value = loadedWeights
       // the complete index's heading count (the open reply's counted only the part indexed then): for this view and
@@ -306,8 +443,22 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     }
   }
 
-  /** The file changed on disk (or the service forgot the id): open it again, once for all waiters. */
+  /**
+   * The file changed on disk (or the service forgot the id): open it again, once for all waiters. In editing mode the
+   * copy's owner brings it back (recoverCopy) and this view follows the copy it then holds.
+   */
   function reopen(): Promise<void> {
+    const recoverCopy = options.recoverCopy
+    const documentId = summary.value?.documentId
+    if (!recoverCopy || !documentId) return reopenCopy()
+    return (async () => {
+      await recoverCopy(documentId)
+      if (reopening) await reopening
+    })()
+  }
+
+  /** Opens the file again (attaching to the copy another holder opened meanwhile), once for all waiters. */
+  function reopenCopy(): Promise<void> {
     if (reopening) return reopening
     const path = openedPath
     const generation = openGeneration
@@ -328,12 +479,33 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
           void stale?.release().catch(logged('useFastDocViewDocument: api.close'))
         }
         showCopy(opened, opened.summary, generation)
+        readError.value = null
+        readErrorNeedsReopen = false
         contentVersion.value++
       } finally {
         reopening = null
       }
     })()
     return reopening
+  }
+
+  /** Opens the file again; a failed reopen (moved, deleted) shows the read error with its retry. */
+  async function reopenOrShowFailure(run: () => Promise<void> = reopen): Promise<void> {
+    const generation = openGeneration
+    try {
+      await run()
+    } catch (reopenFailure) {
+      // editing mode: the owner told the user what went wrong (Word's changes, a failed save); no banner here
+      if (options.recoverCopy) {
+        console.error('[FastDocView] the editing copy could not be brought back', reopenFailure)
+        return
+      }
+      if (generation === openGeneration && !(reopenFailure instanceof FastDocViewStaleFetchError) && readError.value == null) {
+        console.error('[FastDocView] reopening after a change on disk failed', reopenFailure)
+        readError.value = reopenFailure
+        readErrorNeedsReopen = true
+      }
+    }
   }
 
   /**
@@ -347,16 +519,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     // a reopen still finishing would hand back its own promise: wait for it, then decide on the document it left
     if (reopening) await reopening.catch(() => {})
     if (!documentId || summary.value?.documentId !== documentId) return true   // already reopened or replaced
-    const generation = openGeneration
-    try {
-      await reopen()
-    } catch (reopenFailure) {
-      if (generation === openGeneration && !(reopenFailure instanceof FastDocViewStaleFetchError) && readError.value == null) {
-        console.error('[FastDocView] reopening after a change on disk failed', reopenFailure)
-        readError.value = reopenFailure
-        readErrorNeedsReopen = true
-      }
-    }
+    await reopenOrShowFailure()
     return true
   }
 
@@ -369,7 +532,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       const count = Math.min(FAST_DOC_VIEW_MAX_BLOCKS_PER_REQUEST, end - start)
       // every piece asked at once (a long span - the Pages view's - does not wait a round trip per piece), each in flight until it lands
       const request = fetchRequest(documentId, start, count, focus)
-      const span: InFlightSpan = { start, end: start + count, documentId, blocks: request }
+      const span: InFlightSpan = { start, end: start + count, documentId, epoch: contentEpoch, blocks: request }
       inFlight.add(span)
       void request.then(() => inFlight.delete(span), () => inFlight.delete(span))
       requests.push(request)
@@ -388,6 +551,10 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
 
   async function fetchRequest(documentId: string, start: number, count: number, focus: readonly [number, number]): Promise<FastDocViewBlock[]> {
     beginFetch()
+    const epoch = contentEpoch
+    // asked while this view's own Enter / join is not in the file: the file's numbering is not the cache's - asked again
+    // once the change comes back (it bumps the refetch), not at once (no loop of asks meanwhile)
+    const numberedOld = unacknowledgedDraws > 0
     let fetched
     try {
       fetched = await api.blocks(documentId, start, count)
@@ -401,8 +568,12 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     }
     // Reopened or closed meanwhile: these blocks belong to the old document. The
     // reopen bumps contentVersion, so the scroller asks for its window again.
-    if (summary.value?.documentId !== documentId) throw staleFetch()
-    cache.store(fetched, focus, options.retainedRanges?.() ?? [])
+    // an edit changed the blocks meanwhile: these may be numbered or drawn the old way - the scroller asks again
+    if (summary.value?.documentId !== documentId || epoch !== contentEpoch) throw staleFetch()
+    if (numberedOld) throw new FastDocViewStaleFetchError('FastDocView: numbered before an edit drawn here')
+    // a block the editor holds keeps its drawing (typing drawn ahead of the file): it stays stale, fetched once let go
+    const held = options.isBlockHeld
+    cache.store(held ? fetched.filter((block) => !(held(block.index) && cache.has(block.index))) : fetched, focus, options.retainedRanges?.() ?? [])
     // a fetch begun before the index completed may still bring provisional blocks: those (only) are fetched again
     if (isIndexComplete.value) {
       const provisional = fetched.filter((block) => block.provisional === true).map((block) => block.index)
@@ -427,7 +598,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       for (const [spanStart, spanEnd] of cache.missingSpans(start, end)) {
         let at = spanStart
         // the in-flight fetches overlapping this span, in order; the gaps between them are fetched here
-        const covering = [...inFlight].filter((span) => span.documentId === documentId && span.start < spanEnd && span.end > spanStart)
+        const covering = [...inFlight].filter((span) => span.documentId === documentId && span.epoch === contentEpoch && span.start < spanEnd && span.end > spanStart)
           .sort((first, second) => first.start - second.start)
         for (const span of covering) {
           if (span.start > at) own.push([at, span.start])
@@ -674,6 +845,17 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     readBlocks,
     /** Opens the same file again (as after a change on disk) - diagnostics. */
     reopen,
+    /** Editing mode: an Enter or a join the editor drew, into the cache at once. */
+    drawLocally,
+    redrawFromFile,
+    refetchBlocks,
+    /** Editing mode: told when another holder's change renumbered blocks [first, oldLast] to [first, newLast]. Returns the unsubscribe. */
+    onSpliced: (listener: (first: number, oldLast: number, newLast: number) => void) => {
+      spliceListeners.add(listener)
+      return () => spliceListeners.delete(listener)
+    },
+    /** Names this view's own drawn edits in their content changes (the editor sends it with them). */
+    origin,
     reopenIfSourceChanged,
     /** For tests and diagnostics: how many blocks are held. */
     cachedBlockCount: () => cache.size,

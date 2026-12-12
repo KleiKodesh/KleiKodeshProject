@@ -310,7 +310,7 @@ const { isSelectAll, selectAllInContainer } = useScopedKeys(scrollerEl, {
   // Ctrl+C is intercepted so it takes the same path as the menu's copy: the export
   // warm-up has to be awaited before the clipboard event fires (see prepareAndCopy).
   onCtrlC: () => onCommentaryCopy(),
-  onCtrlV: () => triggerCopy(() => pasteIntoWord().catch(logged('CommentaryView: pasteIntoWord')), hostWindow.document),
+  onCtrlShiftV: () => triggerCopy(() => pasteIntoWord().catch(logged('CommentaryView: pasteIntoWord')), hostWindow.document),
   onCtrlShiftC: () => onCommentarySearchInRepository(),
 })
 

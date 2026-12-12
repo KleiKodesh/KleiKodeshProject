@@ -60,7 +60,8 @@ export function useFastDocViewBlockHtml(options: FastDocViewBlockHtmlOptions) {
         shown.word === word && shown.pictureSources === pictureSources && shown.editable === editable) return shown.html
     // The book view's clean-text (Ctrl+D, global setting) first, then the search marks, as its line renderer;
     // the picture sources last (never searched or cleaned).
-    const html = fastDocViewDisplayHtml(block.html ?? '')
+    // Editable text is drawn as the file holds it (no clean text, no divine-name censoring): typed offsets count the real text.
+    const html = editable ? block.html ?? '' : fastDocViewDisplayHtml(block.html ?? '')
     const marked = query ? highlightFastDocViewSearchMatches(html, query, words) : html
     // The word being read aloud, as the book view marks it in its line.
     const spoken = word ? markReadAloudWord(marked, word) : marked

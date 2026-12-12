@@ -141,7 +141,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'doc.search', group: 'documents', scope: 'docView', defaults: ['Ctrl+KeyF'], label: L + 'searchInDocument', fixed: true },
   { id: 'doc.nextHeading', group: 'documents', scope: 'docView', defaults: ['Ctrl+ArrowLeft'], label: L + 'nextHeading', fixed: true },
   { id: 'doc.previousHeading', group: 'documents', scope: 'docView', defaults: ['Ctrl+ArrowRight'], label: L + 'previousHeading', fixed: true },
-  { id: 'doc.copyIntoWord', group: 'documents', scope: 'docView', defaults: ['Ctrl+KeyV'], label: L + 'copyIntoWord', fixed: true },
+  { id: 'doc.copyIntoWord', group: 'documents', scope: 'docView', defaults: ['Ctrl+Shift+KeyV'], label: L + 'copyIntoWord', fixed: true },
   { id: 'doc.copyToSearch', group: 'documents', scope: 'docView', defaults: ['Ctrl+Shift+KeyC'], label: L + 'copyToLibrarySearch', fixed: true },
   { id: 'doc.cleanText', group: 'documents', scope: 'docView', defaults: ['Ctrl+KeyD'], label: L + 'removeRestoreVowelsAndCantillation' },
 
@@ -186,7 +186,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'pdf.organizer', group: 'pdf', scope: 'pdfView', defaults: ['KeyG'], label: 'pdfOrganizer.toggle', fixed: true },
   { id: 'pdf.pageManage', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyC', 'Ctrl+KeyX', 'Delete'], label: P + 'shortcuts.pageManage', fixed: true },
   { id: 'pdf.properties', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyD'], label: P + 'properties', fixed: true },
-  { id: 'pdf.copyIntoWord', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyV'], label: L + 'copyIntoWord', fixed: true },
+  { id: 'pdf.copyIntoWord', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+Shift+KeyV'], label: L + 'copyIntoWord', fixed: true },
   { id: 'pdf.copyToSearch', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+Shift+KeyC'], label: L + 'copyToLibrarySearch', fixed: true },
 
   // ── Full-text search results (list navigation) ──

@@ -1,0 +1,32 @@
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { showToast } from '@/composables/useToast'
+import { t } from '@/i18n'
+import type { useNotebookDocument } from './useNotebookDocument'
+
+const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+/**
+ * What a notebook view tells its user, in the window it is drawn in: a failed save, edits the journal could not bring
+ * back, Word holding or changing the file (keep this version or take the file's; a version that cannot go over the file
+ * is saved beside it, and its path told). Returns the save-failure report, for the view's own saves.
+ */
+export function useNotebookNotices(notebook: ReturnType<typeof useNotebookDocument>) {
+  const hostWindow = useHostWindow()
+  const reportSaveFailed = (error: unknown) => {
+    console.error('[notebooks] save failed', error)
+    showToast(t('notebooks.saveFailed', { message: messageOf(error) }), { variant: 'error', duration: 6000 })
+  }
+  notebook.onSaveFailed(reportSaveFailed)
+  notebook.onChangedOutside(
+    () => hostWindow.confirm(t('notebooks.changedOutsideKeepMine')),
+    (kept) => {
+      if ('path' in kept) hostWindow.alert(t(kept.textOnly ? 'notebooks.cannotOverwriteTextOnly' : 'notebooks.cannotOverwrite', { path: kept.path }))
+      else hostWindow.alert(t('notebooks.keepAsCopyFailed', { message: messageOf(kept.error) }))
+    },
+  )
+  notebook.onNotice((notice) => {
+    if (notice === 'droppedEdits') showToast(t('notebooks.droppedEdits'), { variant: 'error', duration: 8000 })
+    else showToast(t('notebooks.fileBusy'), { duration: 6000 })
+  })
+  return { reportSaveFailed, messageOf }
+}

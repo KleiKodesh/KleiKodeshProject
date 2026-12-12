@@ -720,7 +720,7 @@ export function useCommentaryCopy(
   const contextMenuItems: ContextMenuItem[] = [
     { label: t('bookView.selectAll'), icon: IconSlideTextCursor20Regular, hideInToolbar: true, action: selectAllInContainer, shortcut: 'Ctrl+A' },
     { label: t('bookView.copy.copy'), icon: IconCopy20Regular, action: onCopy, shortcut: 'Ctrl+C' },
-    { label: t('bookView.copy.intoWord'), icon: IconDocumentArrowRight20Regular, action: onPasteIntoWord, shortcut: 'Ctrl+V' },
+    { label: t('bookView.copy.intoWord'), icon: IconDocumentArrowRight20Regular, action: onPasteIntoWord, shortcut: 'Ctrl+Shift+V' },
     { label: t('bookView.copy.toSearch'), icon: IconSearch20Regular, action: onSearchInRepository, shortcut: 'Ctrl+Shift+C' },
     ...(onCopyLineLink ? [{ label: t('bookView.copy.link'), icon: IconLink20Regular, action: onCopyLineLink }] : []),
     // No Ctrl+Shift+D label: that key bookmarks the base book, not the commentary.
