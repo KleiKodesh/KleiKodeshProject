@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, watch, onBeforeUnmount } from 'vue'
+import { trackContextMenuOpen } from '@/composables/openContextMenus'
 import { IconChevronLeft16Regular, IconChevronRight16Regular } from '@iconify-prerendered/vue-fluent'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 
@@ -99,6 +100,10 @@ const x = ref(0)
 const y = ref(0)
 const menuRef = ref<HTMLElement>()
 const menuStyle = computed(() => ({ left: `${x.value}px`, top: `${y.value}px` }))
+
+// App-wide open count: the selection toolbar stays hidden while any menu is open.
+watch(visible, (open) => trackContextMenuOpen(open), { flush: 'sync' })
+onBeforeUnmount(() => { if (visible.value) trackContextMenuOpen(false) })
 
 // Saved selection range at the time the menu opened — restored before executing
 // any action so that copy operations can read the user's original text selection.

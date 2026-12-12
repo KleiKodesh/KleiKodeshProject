@@ -2,6 +2,7 @@ import { ref, computed, nextTick, watch, type Ref } from 'vue'
 import { useEventListener, unrefElement, type MaybeElementRef } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { anyContextMenuOpen } from '@/composables/openContextMenus'
 import type { ContextMenuItem, ContextMenuTextItem, ContextMenuComponentItem } from '@/components/ContextMenu.vue'
 
 /** Marks a container that has its own selection toolbar; the app-wide fallback stays out of it. */
@@ -94,7 +95,7 @@ export function useSelectionToolbar(options: {
   }
 
   async function showForSelection(): Promise<void> {
-    if (!settings.selectionToolbarEnabled || options.isBlocked?.()) return hide()
+    if (!settings.selectionToolbarEnabled || anyContextMenuOpen.value || options.isBlocked?.()) return hide()
     const range = servedRange()
     if (!range) return hide()
     const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0)
@@ -154,6 +155,8 @@ export function useSelectionToolbar(options: {
   }, { capture: true })
   useEventListener(hostWindow.document, 'scroll', () => { if (visible.value) hide() }, { capture: true, passive: true })
   useEventListener(hostWindow.document, 'contextmenu', () => { if (visible.value) hide() }, { capture: true })
+  // Any context menu open anywhere (right-click, keyboard, a view's own trigger) hides the bar.
+  watch(anyContextMenuOpen, (open) => { if (open) hide() })
 
   /** Puts back the selection the bar was shown for, so an action reads exactly that text. */
   function restoreSelection(): void {
