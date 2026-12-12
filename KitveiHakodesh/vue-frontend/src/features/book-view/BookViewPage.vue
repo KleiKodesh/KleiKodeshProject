@@ -124,7 +124,6 @@ const {
   publisherBanner,
   versions, activeVersionId, selectVersion, versionPersistState,
   hebrewBooksEditions, hebrewBooksTalmudPdfPath, hebrewBooksTalmudPdfDownloadable, showingScannedPdf,
-  filterGroups, commentaryLoading, commentaryLoadError, ensureLineContents, trimLineContents,
   tocEntries, tocSearchTree, altTocPane, tocLoading, tocError, restoredTocState, tocLoaded,
   altTocLabelMap, selectedSectionLineIds, manualSelectionLineIds,
   getHighlightsForLine, applyHighlight, clearHighlight,
@@ -238,9 +237,6 @@ const commentarySharedProps = computed(() => ({
   bookId,
   // the lowest zoom of a panel's own Ctrl+wheel: as low as the Pages view's
   minZoom: pagesView.value ? PAGES_ZOOM_MIN : ZOOM_CONFIG.MIN,
-  // The filter tree's rows. Shared: every panel filters the same book list, and
-  // which of those rows are checked is per panel (treeState + scopeKey).
-  filterGroups: filterGroups.value,
   getHighlightsForLine,
   applyHighlight,
   clearHighlight,
@@ -1138,7 +1134,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
           >
             <CommentaryFilterTabs
               :panel="panels.bottom"
-              :groups="filterGroups"
+              :groups="panels.bottom.source.data.filterGroups.value"
               :scroll-to-book="scrollBottomTreeSelectionIntoView"
             />
           </div>

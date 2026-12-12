@@ -43,7 +43,8 @@ function loadDefaultCommentatorIds(bookId: number): Promise<number[]> {
  * bookId alone and the placeholder supplies the row).
  */
 export function buildPin(bookId: number, groups: CommentaryGroup[], chosen = true): PinnedCommentaryGroup {
-  const group = groups.find((g) => g.bookId === bookId)
+  // Only a group whose details arrived has labels (the others are metadata only).
+  const group = groups.find((g) => g.bookId === bookId && g.detailsLoaded)
   return { bookId, sectionLabel: group?.sectionLabel ?? '', subSectionLabel: group?.subSectionLabel ?? '', bookTitle: group?.bookTitle, chosen }
 }
 
@@ -95,12 +96,16 @@ export function usePinnedCommentary(
   // Labels only: when the current commentator appears in a newly loaded list, take
   // its real section labels from it (they disambiguate a book listed in several
   // sections). The commentator itself never changes here.
+  // (Core sends the commentator's group with its details; a group without them is skipped.)
   watch(
-    () => groups(),
-    (list) => {
+    () => {
       const current = pinnedCommentaryGroup.value
-      if (current == null || !list.some((g) => g.bookId === current.bookId)) return
-      const next = buildPin(current.bookId, list, current.chosen)
+      return current == null ? undefined : groups().find((g) => g.bookId === current.bookId && g.detailsLoaded)
+    },
+    (group) => {
+      const current = pinnedCommentaryGroup.value
+      if (current == null || group == null) return
+      const next = buildPin(current.bookId, [group], current.chosen)
       if (next.sectionLabel !== current.sectionLabel || next.subSectionLabel !== current.subSectionLabel) {
         pinnedCommentaryGroup.value = next
       }
@@ -120,7 +125,9 @@ export function usePinnedCommentary(
 
   /** The reader moved this panel to a commentator (scrolled or picked). */
   function setCommentator(group: { bookId: number; sectionLabel: string; subSectionLabel: string }) {
-    const bookTitle = groups().find((g) => g.bookId === group.bookId)?.bookTitle
+    const current = pinnedCommentaryGroup.value
+    const bookTitle = groups().find((g) => g.bookId === group.bookId && g.detailsLoaded)?.bookTitle
+      ?? (current?.bookId === group.bookId ? current.bookTitle : undefined)
     pinnedCommentaryGroup.value = { ...group, bookTitle, chosen: true }
   }
 

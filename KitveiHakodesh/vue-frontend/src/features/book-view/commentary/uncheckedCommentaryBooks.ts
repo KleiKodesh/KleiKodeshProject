@@ -28,6 +28,7 @@
  */
 import { reactive } from 'vue'
 import type { CommentaryCheckStateSnapshot, CommentarySlot } from '../bookViewTypes'
+import type { CommentaryCheckFilterArgs } from '@/webview-host/queries.types'
 
 /**
  * Scope key for one panel's check-tree. The two commentary panels of a tab keep
@@ -103,6 +104,21 @@ export function isCommentaryBookUnchecked(
   const override = state.books.get(bookId)
   if (override !== undefined) return !override.checked
   return !nodeDefault(state, sectionLabel, subSectionLabel)
+}
+
+/**
+ * The panel's check state as Core applies it to the panel's list (isCommentaryBookUnchecked's
+ * rules, run there): null when everything is checked. Reactive: a toggle changes it.
+ */
+export function commentaryCheckFilterOf(scopeKey: string): CommentaryCheckFilterArgs | null {
+  const state = stateByScope.get(scopeKey)
+  if (!state || (state.root === undefined && !state.sections.size && !state.subsections.size && !state.books.size)) return null
+  return {
+    root: state.root ?? null,
+    sections: [...state.sections].map(([key, checked]) => ({ key, checked })),
+    subsections: [...state.subsections].map(([key, checked]) => ({ key, checked })),
+    books: [...state.books].map(([bookId, entry]) => ({ bookId, checked: entry.checked })),
+  }
 }
 
 // ── Toggles ───────────────────────────────────────────────────────────────────

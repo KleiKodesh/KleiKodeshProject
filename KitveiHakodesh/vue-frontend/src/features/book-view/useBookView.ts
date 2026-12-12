@@ -22,7 +22,6 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { createCommentaryUserAnnotations } from './commentary/commentaryUserAnnotations'
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, inject } from 'vue'
-import { isPrintedOnScannedDaf } from './commentary/scannedDafCommentaries'
 import { storeToRefs } from 'pinia'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
@@ -237,18 +236,6 @@ export function useBookView(
   // commentary source with the text it fetches, released with it.
   const commentaryUserAnnotations = createCommentaryUserAnnotations()
 
-  const {
-    groups, filterGroups, staticFilterGroups,
-    loading: commentaryLoading, loadError: commentaryLoadError,
-    staticFilterGroupsLoaded, ensureStaticFilterGroupsLoaded, ensureLineContents, trimLineContents,
-  } = useCommentary(
-    () => commentaryLineId.value,
-    () => selectedSectionLineIds.value,
-    () => bookId ?? undefined,
-    () => selectedSectionLineRange.value,
-    commentaryUserAnnotations,
-  )
-
   // ── The commentary panels (one per slot) ──────────────────────────────────
 
   /** The book view shows the scanned PDF (BookViewPage sets it): the panels leave out what the daf prints. */
@@ -269,23 +256,14 @@ export function useBookView(
     tocSearchTree: () => tocSearchTree.value,
     selectTocEntryLine: (entry: TocEntry) => selectTocEntryLine(entry),
     bookId,
-    hiddenOnScan: (group: { bookTitle: string }) =>
-      showingScannedPdf.value && isPrintedOnScannedDaf(group.bookTitle, bookTitleFromLibrary.value ?? ''),
-    groups,
-    staticFilterGroups,
-    staticFilterGroupsLoaded,
-    loading: commentaryLoading,
-    loadError: commentaryLoadError,
+    scannedDafBookTitle: () => (showingScannedPdf.value ? bookTitleFromLibrary.value ?? null : null),
     sectionLineIds: () => selectedSectionLineIds.value,
     sectionRange: () => selectedSectionLineRange.value,
-    ensureLineContents,
-    trimLineContents,
     userAnnotations: commentaryUserAnnotations,
     selectedLineId,
     commentaryLineId,
     hasCommentaries,
     lines: () => lines.value,
-    ensureStaticFilterGroupsLoaded,
     getHighlightsForLine: (lineId: number) => annotationFns.getHighlightsForLine(lineId),
     getNotesForLine: (lineId: number) => annotationFns.getNotesForLine(lineId),
     getWordLinkAnchorsForLine: (lineId: number) => annotationFns.getWordLinkAnchorsForLine(lineId),
@@ -464,16 +442,11 @@ export function useBookView(
   // ── Commentary annotations (shared — hoisted above the panels' v-if) ─────
 
   /**
-   * Every group any panel displays. The lists agree on the real groups and differ
-   * only by each panel's pinned placeholder, so union them by identity: notes,
-   * highlights and TOC paths must resolve for every pin, and running the fetchers
-   * once per panel would multiply every query over the same rows.
+   * Every group any panel displays: each panel holds its own list (its commentator, its
+   * filter), so the union is by identity - notes and TOC paths must resolve in every panel.
    */
   const annotationGroups = computed<CommentaryGroup[]>(() => {
     const lists = COMMENTARY_SLOTS.map((slot) => panels[slot].groupsForDisplay.value)
-    // Overwhelmingly the common case: no panel holds a placeholder the others lack,
-    // so every list is the same array and the union is a no-op.
-    if (lists.every((list) => list === lists[0])) return lists[0]!
     const seen = new Set<CommentaryGroup>()
     const union: CommentaryGroup[] = []
     for (const list of lists) {
@@ -497,6 +470,13 @@ export function useBookView(
     commentaryTocPaths,
   } = useBookViewCommentaryAnnotations(
     () => annotationGroups.value,
+    (lineId) => {
+      for (const slot of COMMENTARY_SLOTS) {
+        const bookIdOfLine = panels[slot].source.data.bookIdOfLine(lineId)
+        if (bookIdOfLine != null) return bookIdOfLine
+      }
+      return undefined
+    },
     commentaryUserAnnotations,
   )
 
@@ -688,7 +668,7 @@ export function useBookView(
     // The commentary list's title when the book is in it; a word-link citation usually
     // targets a book that is not, and then the opened book view names its own tab.
     paneNavigation.openBookTarget({
-      title: groups.value.find((group) => group.bookId === targetBookId)?.bookTitle ?? '',
+      title: annotationGroups.value.find((group) => group.bookId === targetBookId)?.bookTitle ?? '',
       route: '/book-view',
       bookId: targetBookId,
       openTocLineIndex: lineIndex,
@@ -820,7 +800,6 @@ export function useBookView(
     clearManualSelection()
     // A new book brings its own versions and its own saved title.
     versionRestoreDone = false
-    groups.value = []
   })
 
   // The first text fetch is the window the view will open on — never line 0 on
@@ -840,7 +819,6 @@ export function useBookView(
   let unmounted = false
 
   onMounted(async () => {
-    groups.value = []
     await restoreSession()
     if (unmounted) return // tab closed while restore awaited IndexedDB
     // after the session restore: a commentary search comes back only when its panel is open again
@@ -947,7 +925,6 @@ export function useBookView(
     tabId, bookId,
     lineDecorations,
     lines, linesRevision, ensureLines, readLines, lineCharacterCounts, hasCommentaries, hasRelatedBooks, hasToc, tocLoaded,
-    groups, filterGroups, commentaryLoading, commentaryLoadError, ensureLineContents, trimLineContents,
     tocEntries, tocSearchTree, altTocSections, altTocPane, tocLoading, tocError,
     altTocLabelMap, selectedSectionLineIds, manualSelectionLineIds,
     // commentary annotation (hoisted — survive v-if toggle)

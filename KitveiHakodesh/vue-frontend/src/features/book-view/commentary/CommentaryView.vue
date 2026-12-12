@@ -26,7 +26,7 @@ import ContextMenu from '@/components/ContextMenu.vue'
 import SelectionToolbar from '@/components/SelectionToolbar.vue'
 import TopProgressBar from '@/components/TopProgressBar.vue'
 import type { CommentaryGroup, CommentaryLine } from './useCommentary'
-import { commentaryGroupKey } from './useCommentary'
+import { commentaryGroupKey, commentaryLayoutOf, groupIndexAtRow, loadedLines } from './useCommentary'
 import type { CommentarySlot, PinnedCommentaryGroup } from '../bookViewTypes'
 import { useCommentaryScroll, type CommentaryRow } from './useCommentaryScroll'
 import { useCommentaryCopy } from './useCommentaryCopy'
@@ -98,16 +98,20 @@ const props = defineProps<{
   /** The lowest zoom of the panel's own Ctrl+wheel / pinch (default ZOOM_CONFIG.MIN). */
   minZoom?: number
   resolveWordLinkTarget?: (target: WordLinkTarget) => WordLinkTargetContent | undefined
+  /** Where Core opened the current list (its start row and why), null with no list. */
+  start: { row: number; reason: 'saved' | 'pinned' | 'top'; opened?: boolean } | null
+  /** Bumped each time a new list is installed: each one gets its own opening. */
+  listGeneration: number
   /**
-   * Resolves once these lines have their text. The windowed scroller asks for a
-   * range's lines before mounting it, so a line is never on screen without its text.
+   * Resolves once rows [start, end) have their lines with text and their headers their details.
+   * The windowed scroller asks for a range before mounting it, so a row is never on screen empty.
    */
-  ensureLineContents: (lineIds: number[], growFirst?: number[], growThen?: number[]) => Promise<void>
-  /**
-   * Releases the text of lines far from the window, keeping the ones `keep` names
-   * (see useCommentary's bounded text cache). Called after the window moves.
-   */
-  trimLineContents?: (panel: CommentarySlot, keep: ((lineId: number) => boolean) | null) => void
+  ensureRows: (start: number, end: number, direction?: 'down' | 'up') => Promise<void>
+  /** Every row with its text (a select-all copy: a full read by nature), in one read; resolves
+   *  to a release - nothing is trimmed until it is called. */
+  ensureAllRows: () => Promise<() => void>
+  /** Releases the text of rows far from the window, keeping the rows `keep` names. */
+  trimRows?: (panel: CommentarySlot, keep: ((row: number) => boolean) | null) => void
   createNote: (lineId: number, startOffset: number, endOffset: number, quote: string) => Promise<Note>
   updateNote: (note: Note, newText: string) => Promise<void>
   deleteNote: (note: Note) => Promise<void>
@@ -141,8 +145,6 @@ const props = defineProps<{
    */
   savedScrollIndex?: number | null
   savedScrollOffset?: number | null
-  /** The pinned commentator is the one for the list in `groups` (not still the previous line's). */
-  pinSettled: boolean
 }>()
 const emit = defineEmits<{
   close: []
@@ -173,24 +175,57 @@ function closeNoteBubble() {
   activeBubbleAnchorRect.value = null
 }
 
-// ── Flat item list ────────────────────────────────────────────────────────────
+// ── Rows (made on demand: the list is windowed) ──────────────────────────────
 
-type FlatItem =
-  | {
-      type: 'header'
-      bookId: number
-      bookTitle: string
-      connectionTypes: string[]
-      sectionLabel?: string
-      subSectionLabel?: string
-      firstLineIndex?: number
-      /** commentaryGroupKey of the group: its TOC path is looked up by it (tocPathOf), never copied in. */
-      groupKey: string
+type HeaderItem = {
+  type: 'header'
+  readonly bookId: number
+  readonly bookTitle: string
+  readonly connectionTypes: string[]
+  readonly sectionLabel?: string
+  readonly subSectionLabel?: string
+  readonly firstLineIndex?: number
+  /** The group's canonical type (known before its details: its section when they have not arrived). */
+  readonly groupType: string
+  readonly detailsLoaded: boolean
+  /** commentaryGroupKey of the group: its TOC path is looked up by it (tocPathOf), never copied in. */
+  readonly groupKey: string
+}
+// The line object itself, not a copy of its text: text arriving in (or released from) a line
+// re-renders that row alone.
+type FlatItem = HeaderItem | { type: 'line'; line: CommentaryLine }
+
+// One item object per group header and per line, for as long as they live: the sticky boxes
+// compare header items by identity. The header reads its group live (details arrive by window).
+const headerItems = new WeakMap<CommentaryGroup, HeaderItem>()
+const lineItems = new WeakMap<CommentaryLine, FlatItem>()
+function headerItemOf(group: CommentaryGroup): HeaderItem {
+  let item = headerItems.get(group)
+  if (!item) {
+    item = {
+      type: 'header',
+      get bookId() { return group.bookId },
+      get bookTitle() { return group.bookTitle },
+      get connectionTypes() { return group.connectionTypes },
+      get sectionLabel() { return group.sectionLabel },
+      get subSectionLabel() { return group.subSectionLabel },
+      get firstLineIndex() { return group.firstLineIndex },
+      get groupType() { return group.type },
+      get detailsLoaded() { return group.detailsLoaded },
+      get groupKey() { return commentaryGroupKey(group) },
     }
-  // The line object itself, not a copy of its text: the list is STRUCTURAL and is
-  // rebuilt only when the groups change - TOC paths arriving do not touch it. Text arriving in (or
-  // released from) a line re-renders that row alone, not the whole list.
-  | { type: 'line'; line: CommentaryLine }
+    headerItems.set(group, item)
+  }
+  return item
+}
+function lineItemOf(line: CommentaryLine): FlatItem {
+  let item = lineItems.get(line)
+  if (!item) {
+    item = { type: 'line', line }
+    lineItems.set(line, item)
+  }
+  return item
+}
 
 const hostWindow = useHostWindow()
 
@@ -231,34 +266,22 @@ watch(() => props.groups, (groups) => {
 
 const visibleGroups = computed(() => shownGroups.value)
 
-function flattenGroups(groups: CommentaryGroup[]): FlatItem[] {
-  const items: FlatItem[] = []
-  for (const g of groups) {
-    items.push({
-      type: 'header',
-      bookId: g.bookId,
-      bookTitle: g.bookTitle,
-      connectionTypes: g.connectionTypes,
-      sectionLabel: g.sectionLabel,
-      subSectionLabel: g.subSectionLabel,
-      firstLineIndex: g.lines[0]?.lineIndex,
-      groupKey: commentaryGroupKey(g),
-    })
-    for (const l of g.lines) items.push({ type: 'line', line: l })
-  }
-  return items
+/** Where each group's header row is, from the line counts (metadata). */
+const layout = computed(() => commentaryLayoutOf(visibleGroups.value))
+const rowCount = computed(() => layout.value.count)
+
+/** The row at an index: its group's header, or its line once a window brought it. */
+function itemAt(index: number): FlatItem | undefined {
+  const rows = layout.value
+  if (index < 0 || index >= rows.count) return undefined
+  const groupIndex = groupIndexAtRow(rows, index)
+  const group = visibleGroups.value[groupIndex]
+  if (!group) return undefined
+  const position = index - rows.headerRows[groupIndex]! - 1
+  if (position < 0) return headerItemOf(group)
+  const line = group.lines[position]
+  return line ? lineItemOf(line) : undefined
 }
-
-function headerIndexesOf(items: FlatItem[]): number[] {
-  const indexes: number[] = []
-  items.forEach((item, index) => { if (item.type === 'header') indexes.push(index) })
-  return indexes
-}
-
-const flatItems = computed<FlatItem[]>(() => flattenGroups(visibleGroups.value))
-
-/** The list being staged (openList): where it opens is decided over it, before it is shown. */
-let staged: { items: FlatItem[]; headers: number[] } | null = null
 
 /**
  * A plain click on a stuck header goes to its commentator's start. Not Ctrl+click (it opens
@@ -286,7 +309,7 @@ function tocPathOf(header: { groupKey: string }): string | undefined {
 }
 
 /** Row index of every group header, ascending — the bar's landmarks and the label's lookup. */
-const headerIndexes = computed(() => headerIndexesOf(flatItems.value))
+const headerIndexes = computed(() => layout.value.headerRows)
 const headerLandmarkTiers = computed(() => [headerIndexes.value])
 
 /** The group a row belongs to: the last header at or above it. */
@@ -299,7 +322,7 @@ function headerAt(index: number): Extract<FlatItem, { type: 'header' }> | null {
     const mid = (low + high) >> 1
     if (headers[mid]! <= index) { found = mid; low = mid + 1 } else high = mid - 1
   }
-  const item = found < 0 ? null : flatItems.value[headers[found]!]
+  const item = found < 0 ? null : itemAt(headers[found]!)
   return item?.type === 'header' ? item : null
 }
 
@@ -333,39 +356,32 @@ const {
   // Which groups are shown, not just how many rows they add up to: a filter change
   // that swaps one group for another of equal length leaves the count untouched while
   // every row index comes to mean a different line.
-  () => visibleGroups.value.map(commentaryGroupKey).join('|'),
+  () => visibleGroups.value.map((group) => `${group.bookId}:${group.type}`).join('|'),
 )
 
-/** Ids of the real lines (not headers, not the no-text rows) among flat items [start, end). */
-function lineIdsIn(start: number, end: number, items: FlatItem[] = flatItems.value): number[] {
+/** Ids of the real lines (not headers, not the no-text rows) among rows [start, end) that have arrived. */
+function lineIdsIn(start: number, end: number): number[] {
   const ids: number[] = []
-  for (let index = Math.max(0, start); index < Math.min(end, items.length); index++) {
-    const item = items[index]
+  for (let index = Math.max(0, start); index < Math.min(end, rowCount.value); index++) {
+    const item = itemAt(index)
     if (item?.type === 'line' && item.line.lineId > 0) ids.push(item.line.lineId)
   }
   return ids
 }
 
-// Rows on each side a miss may grow into (ensureLineContents stops at its own minimum).
-const GROW_ROWS = 360
-
 /**
- * The scroller's row source: the text of the range it is about to mount, fetched before it
- * mounts. On a miss the request grows toward the side the window is extending to first.
+ * The scroller's row source: rows [start, end) with their text, fetched before they mount.
+ * On a miss the read grows toward the side the window is extending to.
  */
 function ensureRows(start: number, end: number): Promise<void> {
   const mounted = windowedScroller.value?.renderedRange
   const isGrowingUp = mounted != null && mounted.end > mounted.start && end <= mounted.start
-  const below = lineIdsIn(end, end + GROW_ROWS)
-  const above = lineIdsIn(start - GROW_ROWS, start).reverse()
-  return isGrowingUp
-    ? props.ensureLineContents(lineIdsIn(start, end), above, below)
-    : props.ensureLineContents(lineIdsIn(start, end), below, above)
+  return props.ensureRows(start, end, isGrowingUp ? 'up' : 'down')
 }
 
-/** Every real line id the panel shows, in reading order: the select-all copy scope. */
+/** Every real line id the panel shows, in reading order: the select-all copy scope (after ensureAllRows). */
 function allLineIds(): number[] {
-  return lineIdsIn(0, flatItems.value.length)
+  return lineIdsIn(0, rowCount.value)
 }
 
 // After the window moves, text far from it is released — never a mounted or pinned
@@ -374,14 +390,9 @@ function allLineIds(): number[] {
 watch(
   () => [windowedScroller.value?.renderedRange, pinnedRowIndexes.value] as const,
   ([range, pinned]) => {
-    if (!range || !props.trimLineContents) return
-    const keep = new Set(lineIdsIn(range.start, range.end))
-    const items = flatItems.value
-    for (const index of pinned) {
-      const item = items[index]
-      if (item?.type === 'line') keep.add(item.line.lineId)
-    }
-    props.trimLineContents(props.slotName, (lineId) => keep.has(lineId) || swapKeepIds.has(lineId))
+    if (!range || !props.trimRows) return
+    const pinnedRows = new Set(pinned)
+    props.trimRows(props.slotName, (row) => (row >= range.start && row < range.end) || pinnedRows.has(row))
   },
   { flush: 'post' },
 )
@@ -402,12 +413,12 @@ watch(
   trimRenderCacheToWindow,
   { flush: 'post' },
 )
-onBeforeUnmount(() => props.trimLineContents?.(props.slotName, null))
+onBeforeUnmount(() => props.trimRows?.(props.slotName, null))
 
 // ── Word links and inline notes — loaded for the mounted rows ────────────────
 // The data layers live in useBookView (hoisted). Only the rows the scroller has mounted ask
 // for theirs. The user's own notes and highlights need no loading here: they arrive with the
-// rows' text (ensureLineContents -> getCommentaryLineContents).
+// rows' text (ensureRows -> getCommentaryRows).
 watch(
   () => windowedScroller.value?.renderedRange,
   (range) => {
@@ -463,8 +474,9 @@ const {
   stickyBoxes,
   contentResized,
 } = useCommentaryScroll(
-  () => staged?.items ?? flatItems.value,
-  () => staged?.headers ?? headerIndexes.value,
+  itemAt,
+  () => rowCount.value,
+  () => headerIndexes.value,
   scroller,
   (group) => emit('commentator', group),
 )
@@ -484,35 +496,26 @@ useHostResizeObserver(
 // gets a NEW scroller, created AT the row that list opens on — never a scroller
 // that opens at the top and is moved to the reader's commentator afterwards.
 //
-// `scrollerStart` is that row; null = no scroller. It is decided ONCE per list, at
-// the moment the list is ready: loaded, non-empty, and its commentator settled (the
-// panel's pin is written a moment after a line change and after the list arrives —
-// `pinSettled` says the pin now belongs to THIS list). Where it opens is
-// useCommentaryScroll.startRow: the place the panel was at when it is the same
-// line's list coming back, else the panel's commentator, else the top.
+// `scrollerStart` is that row; null = no scroller. Core decides it with the list, in the
+// same call (the list waits for the panel's commentator before it is asked for): the
+// place the panel was at when the same list comes back, else the commentator, else the
+// top. useCommentaryScroll.startRow puts a request the reader made meanwhile first.
 const scrollerStart = shallowRef<CommentaryRow | null>(null)
 const scrollerGeneration = ref(0)
-/** The line whose list the last scroller showed: the saved place belongs to that list only. */
-let lastShownAnchor: number | null | undefined
 let openToken = 0
-/** The staged list's start rows (openList): their text is not trimmed until the swap is done. */
-let swapKeepIds = new Set<number>()
-/** Rows around the start row whose text is fetched before a list is swapped in: the scroller's first window (12 above, 36 below). */
-const SWAP_ROWS_ABOVE = 12
-const SWAP_ROWS_BELOW = 36
-const isListReady = computed(() => !props.loading && props.groups.length > 0 && props.pinSettled)
+const isListReady = computed(() => !props.loading && props.groups.length > 0 && props.start != null)
 // Sync: the list going away and the next one arriving can fall in one tick, and each
-// list must get its own decision.
-watch(isListReady, (ready) => {
-  if (ready) {
+// list must get its own opening.
+// ONE source (the ready list's generation), so a list arriving opens once.
+watch(() => (isListReady.value ? props.listGeneration : null), (generation) => {
+  if (generation != null) {
     void openList()
     return
   }
-  // Loading, or the pin not settled yet: the list on screen stays. Settled with nothing
-  // to show (no commentary on the line, an error, no line): the old list goes.
+  // Loading: the list on screen stays. Settled with nothing to show (no commentary on the
+  // line, an error, no line): the old list goes.
   if (!props.loading && !props.groups.length) {
     openToken++
-    swapKeepIds = new Set()
     isNewListPending.value = false
     shownGroups.value = props.groups
     scrollerStart.value = null
@@ -520,92 +523,46 @@ watch(isListReady, (ready) => {
 }, { flush: 'sync', immediate: true })
 
 /**
- * Shows the list `props.groups` now holds. With no scroller yet, one is created at its
- * start row. With one on screen, the new list is STAGED: its start row is decided over
- * it, the text of the rows there is fetched while the old list stays on screen, and
- * then the list and the scroller's window change in the same tick (`restart`): the
- * rows already mounted are patched with the new text, never blanked or recreated.
+ * Shows the list `props.groups` now holds, at the row Core opened it on - its window came with
+ * it, text included. With no scroller yet, one is created there. With one on screen, the list
+ * and the scroller's window change in the same tick (`restart`): the rows already mounted are
+ * patched with the new text, never blanked or recreated.
  */
 async function openList() {
   const token = ++openToken
   const next = props.groups
-  const anchor = props.commentaryLineId
-  // The saved place is where this panel was — in the list of the line it was showing.
-  // The first scroller of this view takes it as given (a reopened or remounted panel,
-  // a restored session); a later one only when the same line's list is coming back.
-  // Keyed by the COMMENTARY line, not the selected one: the scroll sync loads other
-  // lines' lists while the selection stays put, and each of those is a new list that
-  // opens at the pinned commentator - not at the old list's scroll row.
-  const isSameList = lastShownAnchor === undefined || lastShownAnchor === anchor
-  const samePlace = isSameList && props.savedScrollIndex != null
-    ? { scrollIndex: props.savedScrollIndex, scrollOffset: props.savedScrollOffset ?? 0 }
-    : null
+  const loadedStart = props.start!
+  // The same list opened again (the panel remounted or reopened): where the reader left it, not
+  // where it was loaded.
+  const opening = loadedStart.opened && props.savedScrollIndex != null && props.savedScrollIndex < commentaryLayoutOf(next).count
+    ? { row: props.savedScrollIndex, reason: 'saved' as const }
+    : loadedStart
+  loadedStart.opened = true
+  const startOf = () => startRow({
+    row: opening.row,
+    reason: opening.reason,
+    savedOffsetPx: opening.reason === 'saved' && props.savedScrollIndex === opening.row ? props.savedScrollOffset ?? 0 : 0,
+  })
 
   if (!scrollerStart.value || !windowedScroller.value) {
-    swapKeepIds = new Set()
     isNewListPending.value = false
     shownGroups.value = next
-    lastShownAnchor = anchor
-    scrollerStart.value = startRow(samePlace, props.pinnedGroup)
+    scrollerStart.value = startOf()
     scrollerGeneration.value++
     return
   }
 
   // From here the list on screen is on its way out: navigation waits for the new one.
   listChanging()
-  const items = flattenGroups(next)
-  const stagedList = { items, headers: headerIndexesOf(items) }
-  /** The row the new list opens on, decided over the staged list with the pin as it is NOW. */
-  const decideStart = () => {
-    staged = stagedList
-    const row = startRow(samePlace, props.pinnedGroup)
-    staged = null
-    return row
-  }
-  // The start rows' text must still be there when `restart` mounts them. A trim in between
-  // (this panel's, as the new list renders at the old window's indexes, or the other
-  // panel's) released it when it was fetched long ago: the restart then waited on a new
-  // request, and the new headers showed with no text under them for that wait.
-  const fetchAround = (row: CommentaryRow) => {
-    const ids = lineIdsIn(row.index - SWAP_ROWS_ABOVE, row.index + SWAP_ROWS_BELOW, items)
-    swapKeepIds = new Set(ids)
-    return props.ensureLineContents(ids).catch(logged('CommentaryView: lineIdsIn'))
-  }
-  let start = decideStart()
-  await fetchAround(start)
-  if (token !== openToken) return
-  // The pin can change while the text is coming (the reader picks another commentator): the
-  // list must open where that is now, with the text of that place already fetched.
-  const latestStart = decideStart()
-  if (latestStart.index !== start.index) {
-    start = latestStart
-    await fetchAround(start)
-    if (token !== openToken) return
-  }
-  if (props.groups !== next) {
-    // A filter or pin change rebuilt the groups while the text was coming: open the newer list.
-    void openList()
-    return
-  }
-
   isNewListPending.value = false
-  lastShownAnchor = anchor
   shownGroups.value = next
-  // The scroller reads its new `count` after this render; it is all microtasks from
-  // here to the new window (its rows' text is in), so nothing in between is painted.
+  const start = startOf()
   await nextTick()
   if (token !== openToken) return
-  let landed: boolean | undefined
-  try {
-    landed = await windowedScroller.value?.restart(start.index, start.offsetPx)
-  } finally {
-    if (token === openToken) swapKeepIds = new Set()
-  }
+  const landed = await windowedScroller.value?.restart(start.index, start.offsetPx)
   // A restart that did not land (its rows could not be had) emits no `opened`: the panel
   // still has to leave the swap, or navigation would wait for it forever.
-  if (landed === false && token === openToken) {
-    scrollerOpened()
-  }
+  if (landed === false && token === openToken) scrollerOpened()
 }
 
 // ── Context menu ──────────────────────────────────────────────────────────────
@@ -617,7 +574,7 @@ async function openList() {
 // flattens blocks when copyJoinLines is on.
 function buildAllCommentaryContentHtml(): string {
   const parts: string[] = []
-  // flatIndex must track the real flatItems indexing (one header entry per group,
+  // flatIndex must track the real row indexing (one header row per group,
   // then one entry per line) so renderContent's per-flatIndex cache is reused rather
   // than fought — both iterate visibleGroups in the same order.
   let flatIndex = 0
@@ -625,10 +582,11 @@ function buildAllCommentaryContentHtml(): string {
     // Header line so the copied text keeps its per-commentary structure.
     parts.push(`<div class="line">${g.bookTitle}</div>`)
     flatIndex++
-    for (const l of g.lines) {
+    for (let position = 0; position < g.lineCount; position++, flatIndex++) {
+      const l = g.lines[position]
+      if (!l) continue
       const rendered = props.renderContent(l.content, flatIndex, l.lineId, rowSearchQuery(flatIndex))
       parts.push(`<div class="line" data-line-id="${l.lineId}">${rendered}</div>`)
-      flatIndex++
     }
   }
   // Rendering the whole document filled the cache with every row: bound it again.
@@ -650,13 +608,13 @@ function buildCommentaryContentHtmlForRange(firstIndex: number, lastIndex: numbe
       parts.push(`<div class="line">${g.bookTitle}</div>`)
     }
     flatIndex++
-    for (const l of g.lines) {
+    for (let position = 0; position < g.lineCount; position++, flatIndex++) {
       if (flatIndex > lastIndex) return parts.join('')
-      if (flatIndex >= firstIndex) {
+      const l = g.lines[position]
+      if (l && flatIndex >= firstIndex) {
         const rendered = props.renderContent(l.content, flatIndex, l.lineId, rowSearchQuery(flatIndex))
         parts.push(`<div class="line" data-line-id="${l.lineId}">${rendered}</div>`)
       }
-      flatIndex++
     }
   }
   return parts.join('')
@@ -671,7 +629,7 @@ function commentaryLinkTarget(node: Node | null): { bookId: number; lineIndex: n
   const element = node instanceof Element ? node : (node?.parentElement ?? null)
   const row = element?.closest('[data-index]') as HTMLElement | null
   const index = row?.dataset['index'] == null ? -1 : parseInt(row.dataset['index'], 10)
-  const item = flatItems.value[index]
+  const item = itemAt(index)
   if (!item) return null
   const target = item.type === 'header'
     ? { bookId: item.bookId, lineIndex: item.firstLineIndex ?? -1 }
@@ -699,9 +657,9 @@ function copyCommentaryLineLink(): void {
 // attached to), at the selection where it starts, else at the start of the pressed line. It
 // shows in that book's bookmarks list when the book is opened.
 function commentaryBookmarkAt(rowIndex: number, point: Omit<BookViewLinesBookmarkPoint, 'lineIndex'> | null) {
-  let item = flatItems.value[rowIndex]
+  let item = itemAt(rowIndex)
   // A header pressed: its group's first line.
-  if (item?.type === 'header') { rowIndex++; item = flatItems.value[rowIndex]; point = null }
+  if (item?.type === 'header') { rowIndex++; item = itemAt(rowIndex); point = null }
   if (item?.type !== 'line') return null
   const header = headerAt(rowIndex)
   if (!header || header.bookId <= 0) return null
@@ -784,15 +742,15 @@ const { contextMenuItems, buildFormattedHtml: buildCommentaryFormattedHtml, onCo
     buildContentHtmlForRange: buildCommentaryContentHtmlForRange,
     restoreSelectionFromPinnedRows,
     lineAtRowIndex: (rowIndex) => {
-      const item = flatItems.value[rowIndex]
+      const item = itemAt(rowIndex)
       if (!item || item.type !== 'line') return null
       return { lineId: item.line.lineId, offsetLength: props.annotationOffsetLengthOf(item.line.content) }
     },
     // The rows a selection spans beyond the window, and the whole document for a
     // select-all, are built from the model — which only holds the text the scroller
     // has fetched. Fetch the rest before the copy reads it.
-    ensureContentsForRange: (firstIndex, lastIndex) => props.ensureLineContents(lineIdsIn(firstIndex, lastIndex + 1)),
-    ensureAllContents: () => props.ensureLineContents(allLineIds()),
+    ensureContentsForRange: (firstIndex, lastIndex) => props.ensureRows(firstIndex, lastIndex + 1),
+    ensureAllContents: () => props.ensureAllRows(),
   },
   () => openCommentaryErrorReport(),
   copyCommentaryLineLink,
@@ -810,7 +768,7 @@ const {
   scrollerEl,
   findLine: (lineId) => {
     for (const group of visibleGroups.value) {
-      const line = group.lines.find((l) => l.lineId === lineId)
+      const line = group.lines.find((l) => l?.lineId === lineId)
       if (line) {
         return {
           bookId: group.bookId,
@@ -833,17 +791,17 @@ const {
  */
 function selectedCommentaryLines(): { bookId: number; lineId: number }[] {
   const range = isSelectAll.value
-    ? { firstRowIndex: 0, lastRowIndex: flatItems.value.length - 1 }
+    ? { firstRowIndex: 0, lastRowIndex: rowCount.value - 1 }
     : selectedRowIndexRange()
   if (!range) return []
   const selected: { bookId: number; lineId: number }[] = []
   let flatIndex = 0
   for (const group of visibleGroups.value) {
     flatIndex++ // the group's header row
-    for (const line of group.lines) {
+    for (let position = 0; position < group.lineCount; position++, flatIndex++) {
       if (flatIndex > range.lastRowIndex) return selected
-      if (flatIndex >= range.firstRowIndex) selected.push({ bookId: group.bookId, lineId: line.lineId })
-      flatIndex++
+      const line = group.lines[position]
+      if (line && flatIndex >= range.firstRowIndex) selected.push({ bookId: group.bookId, lineId: line.lineId })
     }
   }
   return selected
@@ -851,7 +809,7 @@ function selectedCommentaryLines(): { bookId: number; lineId: number }[] {
 
 useScopedCopy(
   scrollerEl,
-  () => visibleGroups.value.flatMap((g) => g.lines.map((l) => l.content)),
+  () => visibleGroups.value.flatMap((g) => [...loadedLines(g)].map(({ line }) => line.content)),
   isSelectAll,
   buildCommentaryFormattedHtml,
   () => ensureMultiBookCopyAllowed(selectedCommentaryLines(), (bookId) =>
@@ -1036,8 +994,8 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
         <div class="progress-anchor">
           <TopProgressBar v-if="isBusy" :label="$t('bookView.commentary.loading')" />
         </div>
-        <div v-if="props.loading && !flatItems.length" class="state-overlay" />
-        <div v-else-if="!flatItems.length" class="state-overlay">
+        <div v-if="props.loading && !rowCount" class="state-overlay" />
+        <div v-else-if="!rowCount" class="state-overlay">
           <div class="hint-container">
             <div class="hint-title">{{
               props.loadError
@@ -1057,7 +1015,7 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
             :key="scrollerGeneration"
             ref="windowedScroller"
             class="scroller"
-            :count="flatItems.length"
+            :count="rowCount"
             :end-padding-em="1"
             :initial-index="scrollerStart.index"
             :initial-offset-px="scrollerStart.offsetPx"
@@ -1075,24 +1033,24 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
           >
             <template #row="{ index }">
               <CommentaryHeader
-                v-if="flatItems[index]?.type === 'header'"
-                :book-id="(flatItems[index] as any).bookId"
-                :book-title="(flatItems[index] as any).bookTitle"
-                :first-line-index="(flatItems[index] as any).firstLineIndex"
-                :section-label="(flatItems[index] as any).sectionLabel"
-                :sub-section-label="(flatItems[index] as any).subSectionLabel"
-                :own-toc-path="tocPathOf(flatItems[index] as any)"
+                v-if="itemAt(index)?.type === 'header'"
+                :book-id="(itemAt(index) as any).bookId"
+                :book-title="(itemAt(index) as any).bookTitle"
+                :first-line-index="(itemAt(index) as any).firstLineIndex"
+                :section-label="(itemAt(index) as any).sectionLabel"
+                :sub-section-label="(itemAt(index) as any).subSectionLabel"
+                :own-toc-path="tocPathOf(itemAt(index) as any)"
                 @navigate-section="(d, id) => emit('navigate-section', d, id)"
                 @open-book="(bookId, lineIndex) => emit('open-book', bookId, lineIndex)"
               />
               <!-- Never a placeholder: the scroller fetched these lines' text before mounting them. -->
               <div
-                v-else-if="flatItems[index]"
+                v-else-if="itemAt(index)"
                 class="line"
-                :class="{ 'line-no-text': (flatItems[index] as any).line.lineId === -1 }"
-                :data-line-id="(flatItems[index] as any).line.lineId"
-                :style="teamimFontStyle((flatItems[index] as any).line.content)"
-                v-html="renderContent((flatItems[index] as any).line.content, index, (flatItems[index] as any).line.lineId, rowSearchQuery(index))"
+                :class="{ 'line-no-text': (itemAt(index) as any).line.lineId === -1 }"
+                :data-line-id="(itemAt(index) as any).line.lineId"
+                :style="teamimFontStyle((itemAt(index) as any).line.content)"
+                v-html="renderContent((itemAt(index) as any).line.content, index, (itemAt(index) as any).line.lineId, rowSearchQuery(index))"
               />
             </template>
             <!-- Sticky headers: a box per group, in the scrolled content, each holding a

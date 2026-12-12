@@ -231,25 +231,6 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         // ── Commentary / links ─────────────────────────────────────────────────────
 
-        /// <summary>Grouped/de-duplicated variant of GetCommentaryLinksForSourceLineRange for the lines
-        /// <paramref name="lineSet"/> names - LineIdList or BookLineRangeIds: ordered so the reader can
-        /// cut groups on a (book, type) change; DISTINCT because a range of source lines links the
-        /// same target line many times over.</summary>
-        public static string GetCommentaryLinkGroupsForSourceLines(SeforimDbSchema schema, string lineSet, bool hasTargetLineIndex) => hasTargetLineIndex
-            ? $@"
-            SELECT DISTINCT l.targetBookId, l.connectionTypeId, l.targetLineId,
-                   l.targetLineIndex AS lineIndex
-            FROM link l
-            WHERE l.sourceLineId IN {lineSet}{HiddenSideFilter(schema, LinkSide.Source)}
-            ORDER BY l.targetBookId, l.connectionTypeId, lineIndex, l.targetLineId"
-            : $@"
-            SELECT DISTINCT l.targetBookId, l.connectionTypeId, l.targetLineId,
-                   ln.lineIndex
-            FROM link l
-            JOIN line ln ON ln.id = l.targetLineId
-            WHERE l.sourceLineId IN {lineSet}{HiddenSideFilter(schema, LinkSide.Source)}
-            ORDER BY l.targetBookId, l.connectionTypeId, ln.lineIndex, l.targetLineId";
-
         /// <summary>A bound list of line ids, @prefix0..@prefixN-1, for "x IN {lineSet}".</summary>
         public static string LineIdList(string prefix, int count) => $"({InPlaceholders(prefix, count)})";
 
@@ -272,45 +253,110 @@ namespace KitveiHakodesh.Core.SeforimDb
                                WHERE ss.linkId = l.id AND ss.side = {(int)shownSide})"
             : "";
 
-        /// <summary>Links that point AT the given lines, grouped like
-        /// GetCommentaryLinkGroupsForSourceLineRange but keyed by the SOURCE book: the other end
-        /// of every link whose target is one of ours.
-        ///
-        /// Why this exists: in the otzaria database a link is stored once, in Sefaria's order,
-        /// and Sefaria sorts a link's two ends ALPHABETICALLY by English title for every type
-        /// that is not a dependant (commentary/targum/...) type. "Pilpula Charifta" sorts before
-        /// "Rosh", so all 590 Pilpula-Rosh links are source=Pilpula, target=Rosh, type OTHER, and
-        /// a forward query from the Rosh never sees its own commentaries. The direction of such
-        /// a link carries no meaning, so a book's links are the union of both ends.
-        ///
-        /// The dependant types (DependantConnectionTypeNames) are excluded because reversing
-        /// THOSE answers a different question - "what is this book's base text" - which
-        /// GetReverseLineData already handles with its own guards.</summary>
-        public static string GetIncomingLinkGroupsForTargetLineRange(SeforimDbSchema schema, int lineCount) =>
-            GetIncomingLinkGroupsForTargetLines(schema, LineIdList("t", lineCount));
+        // ── The commentary panel's window (counts per group, then only the rows shown) ──
 
-        /// <summary>GetIncomingLinkGroupsForTargetLineRange for the lines <paramref name="lineSet"/>
-        /// names - LineIdList or BookLineRangeIds.
+        /// <summary>
+        /// The commentary panel's links of the lines <paramref name="lineSet"/> names (LineIdList with
+        /// prefix "p", or BookLineRangeIds), each tagged with the panel group it lands in, as CTEs:
+        /// <c>shown(bookId, canon, lineId, lineIndex, dir)</c>. dir 0 = a forward link (the other
+        /// book's line is the target), 1 = a link pointing AT the lines (minus the dependant
+        /// types; a link is stored once, in Sefaria's alphabetical order, so its direction carries no
+        /// meaning), 2 = a base-text line the reverse lookup finds (ReverseLineFilter's rules), always
+        /// group SOURCE. canon = the group's canonical connection type: the raw type's canonical name
+        /// from the bound map tm(@tm{i} type id, @tc{i} canonical name), or COMMENTARY for a book the
+        /// catalogue files as a commentary on this one (@cb{i}). A forward or incoming link whose
+        /// canonical type is SOURCE is not shown (SOURCE comes from the reverse lookup only).
         ///
-        /// The links pointing at a section are scattered over the link table (it is stored by
-        /// source), so read in the target index's order each one cost a random read. Their ids
-        /// come from the index, SQLite sorts them for the IN and reads the rows in id order; the
-        /// source lines are then looked up in id order too. Issue #403, seforim.db probe, same
-        /// rows, cold / warm: בראשית chapter 1 853 / 46 -> 570 / 28 ms, all of בראשית
-        /// 2886 / 594 -> 1079 / 206 ms, all of ברכות 2707 / 283 -> 1063 / 116 ms.</summary>
-        public static string GetIncomingLinkGroupsForTargetLines(SeforimDbSchema schema, string lineSet) => $@"
-            WITH k AS MATERIALIZED (
-                SELECT DISTINCT l.sourceBookId, l.connectionTypeId, l.sourceLineId
+        /// <paramref name="wantCount"/> &gt; 0 adds want(bookId, canon, fromPos, toPos) from
+        /// @wb{i}/@wc{i}/@wf{i}/@wt{i} and keeps only those groups' books in every branch, so a
+        /// window's rows read no other book's link rows. The dependant types of the reverse lookup
+        /// are bound as @c{i} (ReverseLineFilter).
+        /// </summary>
+        private static string CommentaryShownLinks(SeforimDbSchema schema, string lineSet, int typeMapCount, int catalogCount,
+            int dependantCount, int wantCount)
+        {
+            var sb = new System.Text.StringBuilder("WITH ");
+            if (wantCount > 0)
+            {
+                sb.Append("want(bookId, canon, fromPos, toPos) AS (VALUES ");
+                for (int i = 0; i < wantCount; i++)
+                    sb.Append(i == 0 ? "" : ", ").Append($"(@wb{i}, @wc{i}, @wf{i}, @wt{i})");
+                sb.Append("),\n");
+            }
+            sb.Append("tm(typeId, canon) AS (VALUES ");
+            for (int i = 0; i < typeMapCount; i++)
+                sb.Append(i == 0 ? "" : ", ").Append($"(@tm{i}, @tc{i})");
+            sb.Append(')');
+            string OnlyWanted(string bookColumn) => wantCount > 0 ? $" AND {bookColumn} IN (SELECT bookId FROM want)" : "";
+            string Catalog(string bookColumn) => catalogCount > 0 ? $"{bookColumn} IN ({InPlaceholders("cb", catalogCount)})" : "0";
+            string forwardIndex = schema.LinkHasTargetLineIndex ? "l.targetLineIndex" : "ln.lineIndex";
+            string forwardJoin = schema.LinkHasTargetLineIndex ? "" : " JOIN line ln ON ln.id = l.targetLineId";
+            sb.Append($@",
+            inc AS MATERIALIZED (
+                SELECT DISTINCT l.sourceBookId AS bookId, l.connectionTypeId AS typeId, l.sourceLineId AS lineId
                 FROM link l
                 WHERE l.id IN (SELECT id FROM link WHERE targetLineId IN {lineSet})
-                  AND l.sourceBookId != l.targetBookId
+                  AND l.sourceBookId != l.targetBookId{OnlyWanted("l.sourceBookId")}
                   AND l.connectionTypeId NOT IN (SELECT ct.id FROM connection_type ct
-                                                  WHERE ct.name IN ({DependantConnectionTypeNamesSql})){HiddenSideFilter(schema, LinkSide.Target)}
-                ORDER BY l.sourceLineId)
-            SELECT k.sourceBookId, k.connectionTypeId, k.sourceLineId, ln.lineIndex
-            FROM k
-            JOIN line ln ON ln.id = k.sourceLineId
-            ORDER BY k.sourceBookId, k.connectionTypeId, ln.lineIndex, k.sourceLineId";
+                                                  WHERE ct.name IN ({DependantConnectionTypeNamesSql})){HiddenSideFilter(schema, LinkSide.Target)}),
+            tagged AS (
+                SELECT l.targetBookId AS bookId, CASE WHEN {Catalog("l.targetBookId")} THEN 'COMMENTARY' ELSE tm.canon END AS canon,
+                       l.targetLineId AS lineId, {forwardIndex} AS lineIndex, 0 AS dir
+                FROM link l JOIN tm ON tm.typeId = l.connectionTypeId{forwardJoin}
+                WHERE l.sourceLineId IN {lineSet}{OnlyWanted("l.targetBookId")}{HiddenSideFilter(schema, LinkSide.Source)}
+                UNION ALL
+                SELECT k.bookId, CASE WHEN {Catalog("k.bookId")} THEN 'COMMENTARY' ELSE tm.canon END, k.lineId, ln.lineIndex, 1
+                FROM inc k JOIN tm ON tm.typeId = k.typeId JOIN line ln ON ln.id = k.lineId
+                UNION ALL
+                SELECT DISTINCT l.sourceBookId, 'SOURCE', l.sourceLineId, ln.lineIndex, 2
+                FROM link l
+                JOIN line ln ON ln.id = l.sourceLineId{ReverseLineFilter(schema, lineSet, dependantCount)}{OnlyWanted("l.sourceBookId")}),
+            shown AS (SELECT bookId, canon, lineId, lineIndex, dir FROM tagged WHERE dir = 2 OR canon != 'SOURCE')");
+            return sb.ToString();
+        }
+
+        /// <summary>One row per panel group of the lines: (bookId, canon, line count, the lowest dir
+        /// it was seen in, lowest line id, highest line id). Aggregated in SQLite: the link rows
+        /// themselves never leave it. See CommentaryShownLinks for the bound parameters.</summary>
+        public static string GetCommentaryGroupCounts(SeforimDbSchema schema, string lineSet, int typeMapCount, int catalogCount, int dependantCount) =>
+            CommentaryShownLinks(schema, lineSet, typeMapCount, catalogCount, dependantCount, 0) + @"
+            SELECT bookId, canon, COUNT(DISTINCT lineId), MIN(dir), MIN(lineId), MAX(lineId)
+            FROM shown
+            GROUP BY bookId, canon";
+
+        /// <summary>The rows of the wanted groups at positions [fromPos, toPos) - a group's lines are
+        /// numbered from 0 by (lineIndex, lineId) - plus each wanted group's position-0 row (its
+        /// first line names its TOC path). Each row: (bookId, canon, pos, lineId, lineIndex, the
+        /// group's line count, lowest and highest line id). See CommentaryShownLinks.</summary>
+        public static string GetCommentaryGroupRows(SeforimDbSchema schema, string lineSet, int typeMapCount, int catalogCount, int dependantCount, int wantCount) =>
+            CommentaryShownLinks(schema, lineSet, typeMapCount, catalogCount, dependantCount, wantCount) + @",
+            g AS (SELECT s.bookId, s.canon, s.lineId, MIN(s.lineIndex) AS lineIndex FROM shown s
+                  WHERE EXISTS (SELECT 1 FROM want w WHERE w.bookId = s.bookId AND w.canon = s.canon)
+                  GROUP BY s.bookId, s.canon, s.lineId),
+            r AS (SELECT bookId, canon, lineId, lineIndex,
+                         ROW_NUMBER() OVER (PARTITION BY bookId, canon ORDER BY lineIndex, lineId) - 1 AS pos,
+                         COUNT(*) OVER (PARTITION BY bookId, canon) AS lineCount,
+                         MIN(lineId) OVER (PARTITION BY bookId, canon) AS minLineId,
+                         MAX(lineId) OVER (PARTITION BY bookId, canon) AS maxLineId
+                  FROM g)
+            SELECT DISTINCT r.bookId, r.canon, r.pos, r.lineId, r.lineIndex, r.lineCount, r.minLineId, r.maxLineId
+            FROM r JOIN want w ON w.bookId = r.bookId AND w.canon = r.canon
+            WHERE (r.pos >= w.fromPos AND r.pos < w.toPos) OR r.pos = 0
+            ORDER BY r.bookId, r.canon, r.pos";
+
+        /// <summary>Every panel group's runs of consecutive lines: (bookId, canon, first line index,
+        /// last line index, position of the first) - a run's lines are consecutive in the book AND in
+        /// the group, so a line's position is the run's plus its distance from the run's first line.
+        /// What a search over the panel's lines takes, computed in SQLite. See CommentaryShownLinks.</summary>
+        public static string GetCommentaryGroupRuns(SeforimDbSchema schema, string lineSet, int typeMapCount, int catalogCount, int dependantCount) =>
+            CommentaryShownLinks(schema, lineSet, typeMapCount, catalogCount, dependantCount, 0) + @",
+            g AS (SELECT bookId, canon, lineId, MIN(lineIndex) AS lineIndex FROM shown GROUP BY bookId, canon, lineId),
+            r AS (SELECT bookId, canon, lineIndex,
+                         ROW_NUMBER() OVER (PARTITION BY bookId, canon ORDER BY lineIndex, lineId) - 1 AS pos
+                  FROM g)
+            SELECT bookId, canon, MIN(lineIndex), MAX(lineIndex), MIN(pos)
+            FROM r
+            GROUP BY bookId, canon, lineIndex - pos";
 
         /// <summary>Connection types that make a book DEPEND on another (comment on, translate,
         /// expound a base text). Same list as the frontend's base-text reverse lookup.</summary>
@@ -328,7 +374,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// Seder ..." (three below), so they qualify while the work's own volumes do not.
         ///
         /// This is the only place the data says "X comments on the Rosh": the links between them
-        /// are type OTHER (see GetIncomingLinkGroupsForTargetLineRange), there is no base-text
+        /// are type OTHER (see CommentaryShownLinks, dir 1), there is no base-text
         /// row, and no title contains the other. Level 1 is deliberately NOT enough - at that
         /// level the parent is a corpus (Shulchan Aruch, Midrash Rabbah) and every volume in it
         /// would count as a commentary on every other. Depth, not the collective title, tells a
@@ -467,15 +513,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             SELECT l.sourceBookId, l.sourceLineId, ln.lineIndex, {C_ContentColumn(schema, "ln")}
             FROM link l
             JOIN line ln ON ln.id = l.sourceLineId{C_ContentJoin(schema, "ln")}" + ReverseLineFilter(schema, LineIdList("t", lineCount), typeCount);
-
-        /// <summary>GetReverseLineData's lines without their text and without repeats: one row
-        /// per (book, line) for the lines <paramref name="lineSet"/> names (LineIdList or
-        /// BookLineRangeIds). The commentary panel fetches the text of the rows it shows; the
-        /// per-link text was the bulk of the old answer (a line repeats once per link).</summary>
-        public static string GetReverseLines(SeforimDbSchema schema, string lineSet, int typeCount) => @"
-            SELECT DISTINCT l.sourceBookId, l.sourceLineId, ln.lineIndex
-            FROM link l
-            JOIN line ln ON ln.id = l.sourceLineId" + ReverseLineFilter(schema, lineSet, typeCount);
 
         private static string ReverseLineFilter(SeforimDbSchema schema, string lineSet, int typeCount) => $@"
             WHERE l.targetLineId IN {lineSet}
@@ -1136,20 +1173,50 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         // ── External links of an extra library (table external_link; see SeforimDbLibraryLinks.cs) ──
 
-        /// <summary>The external links of some lines of one book of the library (by line index), in line
-        /// order. Reads idx_external_link_source (sourceBookId, sourceLineIndex).</summary>
-        public static string ExternalLinksOfLineIndexes(int count) => $@"
-            SELECT sourceLineIndex, targetSource, targetTitle, targetLineIndex, connectionType
-            FROM external_link
-            WHERE sourceBookId = @bookId AND sourceLineIndex IN ({InPlaceholders("p", count)})
-            ORDER BY sourceLineIndex";
+        /// <summary>The source lines of an external-link read: <paramref name="indexCount"/> bound line
+        /// indexes (@p{i}) of @bookId, or (0) its range [@from, @to). Reads idx_external_link_source.</summary>
+        private static string ExternalLinkLines(int indexCount) => indexCount > 0
+            ? $"sourceBookId = @bookId AND sourceLineIndex IN ({InPlaceholders("p", indexCount)})"
+            : "sourceBookId = @bookId AND sourceLineIndex >= @from AND sourceLineIndex < @to";
 
-        /// <summary>The external links of the lines of one book with lineIndex in [@from, @to), in line order.</summary>
-        public const string ExternalLinksOfLineRange = @"
-            SELECT sourceLineIndex, targetSource, targetTitle, targetLineIndex, connectionType
+        /// <summary>The panel groups of the lines' external links, aggregated: one row per (target
+        /// source, target title, connection type) with its number of distinct target lines. The
+        /// link rows themselves never leave SQLite.</summary>
+        public static string ExternalLinkGroupCounts(int indexCount) => $@"
+            SELECT COALESCE(targetSource, ''), targetTitle, COALESCE(connectionType, ''), COUNT(DISTINCT targetLineIndex)
             FROM external_link
-            WHERE sourceBookId = @bookId AND sourceLineIndex >= @from AND sourceLineIndex < @to
-            ORDER BY sourceLineIndex";
+            WHERE {ExternalLinkLines(indexCount)} AND targetLineIndex >= 0
+            GROUP BY 1, 2, 3";
+
+        /// <summary>The (source, title, type) triples of one panel group, bound as @ks{i}/@kt{i}/@kc{i}.</summary>
+        private static string ExternalLinkGroupFilter(int indexCount, int tripleCount)
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < tripleCount; i++) sb.Append(i == 0 ? "" : ", ").Append($"(@ks{i}, @kt{i}, @kc{i})");
+            return $@"{ExternalLinkLines(indexCount)} AND targetLineIndex >= 0
+              AND (COALESCE(targetSource, ''), targetTitle, COALESCE(connectionType, '')) IN (VALUES {sb})";
+        }
+
+        /// <summary>The distinct target lines of one panel group made of several triples (two titles
+        /// naming one book, or two types one section).</summary>
+        public static string ExternalLinkGroupCount(int indexCount, int tripleCount) => $@"
+            SELECT COUNT(DISTINCT targetLineIndex) FROM external_link
+            WHERE {ExternalLinkGroupFilter(indexCount, tripleCount)}";
+
+        /// <summary>Positions [@offset, @offset + @limit) of one panel group: its distinct target line
+        /// indexes in order. Only the window leaves SQLite.</summary>
+        public static string ExternalLinkGroupWindow(int indexCount, int tripleCount) => $@"
+            SELECT DISTINCT targetLineIndex FROM external_link
+            WHERE {ExternalLinkGroupFilter(indexCount, tripleCount)}
+            ORDER BY targetLineIndex
+            LIMIT @limit OFFSET @offset";
+
+        /// <summary>One panel group's runs of consecutive target lines: (first index, last index, the
+        /// position of the first) - what a search over the group's lines takes.</summary>
+        public static string ExternalLinkGroupRuns(int indexCount, int tripleCount) => $@"
+            WITH g AS (SELECT DISTINCT targetLineIndex AS li FROM external_link WHERE {ExternalLinkGroupFilter(indexCount, tripleCount)}),
+            r AS (SELECT li, ROW_NUMBER() OVER (ORDER BY li) - 1 AS pos FROM g)
+            SELECT MIN(li), MAX(li), MIN(pos) FROM r GROUP BY li - pos ORDER BY 3";
 
         /// <summary>The connection types a book's external links have (the book's "has links" flags).</summary>
         public const string ExternalLinkTypesOfBook =

@@ -2,36 +2,28 @@
  * Manages user highlights for all commentary books visible in the commentary panel.
  *
  * The panel shows lines of many books at once; a line's highlights arrive WITH its text
- * (getCommentaryLineContents, kept in the shared CommentaryUserAnnotations and released with
+ * (getCommentaryWindow / getCommentaryRows, kept in the shared CommentaryUserAnnotations and released with
  * the text). A line edited here keeps its own copy from then on.
  *
- * Writes go to the line's own commentary book (looked up from the current groups), with the
+ * Writes go to the line's own commentary book (`bookIdOfLine`: the panels' held lists), with the
  * same getHighlightsForLine / applyHighlight / clearHighlight API as useBookViewHighlights.
  */
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 import { getUserHighlightsForLines } from '@/webview-host/userSettingsDb'
 import { createHighlightBatchWriter, planApplyHighlight, planClearHighlight } from '../lines/highlightEdits'
 import type { Highlight } from '../lines/useBookViewHighlights'
 import type { CommentaryUserAnnotations } from './commentaryUserAnnotations'
-import type { CommentaryGroup } from './useCommentary'
 
 // Map from lineId → highlights on that line, sorted by startOffset
 type HighlightsByLine = Map<number, Highlight[]>
 
-export function useCommentaryHighlights(getGroups: () => CommentaryGroup[], source: CommentaryUserAnnotations) {
+export function useCommentaryHighlights(
+  /** The commentary book of a line the panels hold (every window that arrived); undefined for none. */
+  bookIdOfLine: (lineId: number) => number | undefined,
+  source: CommentaryUserAnnotations,
+) {
   // Lines edited here (or read for an edit before their text landed): their list is ours.
   const highlightsByLine = ref<HighlightsByLine>(new Map())
-
-  // Map from lineId → commentary bookId — the book a new highlight row is written under.
-  const lineIdToBookId = new Map<number, number>()
-  watch(
-    getGroups,
-    (groups) => {
-      for (const group of groups)
-        for (const line of group.lines) if (line.lineId > 0) lineIdToBookId.set(line.lineId, group.bookId)
-    },
-    { immediate: true },
-  )
 
   // ── Per-line lookup ────────────────────────────────────────────────────────
 
@@ -51,7 +43,7 @@ export function useCommentaryHighlights(getGroups: () => CommentaryGroup[], sour
       const ids = pending
       pending = []
       pendingRead = null
-      const books = [...new Set(ids.map((id) => lineIdToBookId.get(id)).filter((b): b is number => b != null))]
+      const books = [...new Set(ids.map((id) => bookIdOfLine(id)).filter((b): b is number => b != null))]
       const rows = await getUserHighlightsForLines(books, ids)
       for (const id of ids) if (!highlightsByLine.value.has(id)) highlightsByLine.value.set(id, [])
       for (const row of rows) {
@@ -100,7 +92,7 @@ export function useCommentaryHighlights(getGroups: () => CommentaryGroup[], sour
 
   async function applyHighlight(lineId: number, startOffset: number, endOffset: number, colorArgb: number): Promise<void> {
     if (startOffset >= endOffset) return
-    const commentaryBookId = lineIdToBookId.get(lineId)
+    const commentaryBookId = bookIdOfLine(lineId)
     if (commentaryBookId == null) return
     try {
       const known = ensureKnown(lineId)
@@ -116,7 +108,7 @@ export function useCommentaryHighlights(getGroups: () => CommentaryGroup[], sour
 
   async function clearHighlight(lineId: number, startOffset: number, endOffset: number): Promise<void> {
     if (startOffset >= endOffset) return
-    const commentaryBookId = lineIdToBookId.get(lineId)
+    const commentaryBookId = bookIdOfLine(lineId)
     if (commentaryBookId == null) return
     const known = ensureKnown(lineId)
     if (known) await known

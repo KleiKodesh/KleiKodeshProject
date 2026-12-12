@@ -1,6 +1,7 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { setCurrentMark } from '../lines/useBookViewLineRenderer'
 import type { WindowedScrollerApi, WindowedScrollerMoveSource } from 'vue-windowed-scroller'
+import { SECTION_LABEL_TO_CONNECTION_TYPE } from './commentaryConnectionTypes'
 
 /**
  * How much of the list's top a landing leaves clear (plus LANDING_GAP_PX): a landed
@@ -52,7 +53,10 @@ type Request =
  * picks a commentator or steps to a search hit — and that is one `scrollToIndex`.
  */
 export function useCommentaryScroll<Item extends { type: string }>(
-  flatItems: () => Item[],
+  /** The row at an index (rows are made on demand: the list is windowed); undefined past the end or not loaded yet. */
+  itemAt: (index: number) => Item | undefined,
+  /** How many rows the list has. */
+  rowCount: () => number,
   /** Flat index of every group header, ascending — what every header lookup walks instead of the rows. */
   headerIndexes: () => number[],
   scroller: () => WindowedScrollerApi | null,
@@ -83,19 +87,18 @@ export function useCommentaryScroll<Item extends { type: string }>(
    */
   const stickyHeader = computed(() => {
     const api = scroller()
-    const items = flatItems()
     const headers = headerIndexes()
     const top = scrollTop.value + LANDING_GAP_PX + 1
     if (!api) return null
     const { start, end } = api.renderedRange
     let active: any = null
     let h = lastHeaderAtOrBefore(headers, start - 1)
-    if (h >= 0) active = items[headers[h]!]
+    if (h >= 0) active = itemAt(headers[h]!)
     for (h = h + 1; h < headers.length && headers[h]! < end; h++) {
       const index = headers[h]!
       const row = api.rowElement(index)
       if (!row) continue
-      if (row.offsetTop <= top) active = items[index]
+      if (row.offsetTop <= top) active = itemAt(index)
       else break
     }
     return active
@@ -123,13 +126,11 @@ export function useCommentaryScroll<Item extends { type: string }>(
     // Once the rows show the new list (before the scroller has opened it), a box may never
     // hold the old list's header - that flashed another commentator's header.
     if (!rowsLaidOut) {
-      const items = flatItems()
-      if (stickyBoxes.value.some((box) => items[box.flatIndex] !== box.item)) stickyBoxes.value = []
+      if (stickyBoxes.value.some((box) => itemAt(box.flatIndex) !== box.item)) stickyBoxes.value = []
       return
     }
     const api = scroller()
     if (!api) { stickyBoxes.value = []; return }
-    const items = flatItems()
     const headers = headerIndexes()
     const { start, end } = api.renderedRange
     const tops: { flatIndex: number; topPx: number }[] = []
@@ -143,7 +144,7 @@ export function useCommentaryScroll<Item extends { type: string }>(
       const following = tops[i + 1]
       return {
         // headerIndexes lists header rows only.
-        item: items[box.flatIndex] as Item & { type: 'header' },
+        item: itemAt(box.flatIndex) as Item & { type: 'header' },
         flatIndex: box.flatIndex,
         topPx: box.topPx,
         heightPx: following ? Math.max(0, following.topPx - box.topPx) : null,
@@ -158,7 +159,7 @@ export function useCommentaryScroll<Item extends { type: string }>(
   const activeHeader = computed(() => {
     if (stickyHeader.value) return stickyHeader.value
     const first = headerIndexes()[0]
-    return first == null ? null : (flatItems()[first] as any) ?? null
+    return first == null ? null : (itemAt(first) as any) ?? null
   })
 
   const activePinnedGroup = computed<any>(() => {
@@ -199,17 +200,21 @@ export function useCommentaryScroll<Item extends { type: string }>(
   // ── Rows ────────────────────────────────────────────────────────────────────
 
   function resolveGroupIndex(bookId: number, sectionLabel?: string, subSectionLabel?: string): number {
-    const items = flatItems()
     const headers = headerIndexes()
     const findHeader = (matches: (item: any) => boolean): number => {
-      for (const index of headers) if (matches(items[index])) return index
+      for (const index of headers) if (matches(itemAt(index))) return index
       return -1
     }
+    // A header whose details have not arrived knows its type, not its labels: its section is
+    // matched by the type the label names (its sub-section cannot be told yet).
+    const sectionType = sectionLabel == null ? undefined : SECTION_LABEL_TO_CONNECTION_TYPE[sectionLabel]
     const exact = findHeader(
       (item) =>
         item?.bookId === bookId &&
-        (sectionLabel == null || item.sectionLabel === sectionLabel) &&
-        (subSectionLabel == null || item.subSectionLabel === subSectionLabel),
+        (item.detailsLoaded
+          ? (sectionLabel == null || item.sectionLabel === sectionLabel) &&
+            (subSectionLabel == null || item.subSectionLabel === subSectionLabel)
+          : sectionType == null || item.groupType === sectionType),
     )
     if (exact !== -1 || (sectionLabel == null && subSectionLabel == null)) return exact
     // The labels only disambiguate a book that appears in several sections; the
@@ -222,7 +227,7 @@ export function useCommentaryScroll<Item extends { type: string }>(
   /** The row a request names in the CURRENT list, or null when it is not in it. */
   function rowOf(request: Request): CommentaryRow | null {
     if (request.kind === 'flatIndex') {
-      return request.flatIndex < flatItems().length
+      return request.flatIndex < rowCount()
         ? { index: request.flatIndex, offsetPx: -(coveredTopPx(scroller()?.scrollerElement) + LANDING_GAP_PX) }
         : null
     }
@@ -241,32 +246,18 @@ export function useCommentaryScroll<Item extends { type: string }>(
   let requestForNextScroller: Request | null = null
 
   /**
-   * The row a NEW scroller is created at, for the list as it is now. Called once per
-   * scroller, by CommentaryView, when the list is ready. In order:
-   *   1. what the reader asked for while there was no scroller to show it;
-   *   2. `samePlace` — the place this panel was at, when the caller says the list
-   *      coming up is the one that was there (a remount, a reopen, the same line
-   *      loading again). An index past the end of a list that has since shortened
-   *      opens on the last row;
-   *   3. the pinned commentator's header;
-   *   4. the top.
+   * The row a NEW scroller is created at, for the list as it is now: what the reader asked for
+   * while there was no scroller to show it, else where Core opened the list (`opening`: the
+   * saved row of the same list, the pinned commentator's header, or the top).
    */
-  function startRow(
-    samePlace: { scrollIndex: number; scrollOffset: number } | null,
-    pinned: { bookId: number; sectionLabel?: string; subSectionLabel?: string } | null | undefined,
-  ): CommentaryRow {
-    const count = flatItems().length
+  function startRow(opening: { row: number; reason: 'saved' | 'pinned' | 'top'; savedOffsetPx: number }): CommentaryRow {
     const requested = requestForNextScroller ? rowOf(requestForNextScroller) : null
     if (requested) return requested
     requestForNextScroller = null // it names nothing in this list
-    if (samePlace && count > 0) {
-      const index = Math.min(samePlace.scrollIndex, count - 1)
-      return { index, offsetPx: index === samePlace.scrollIndex ? samePlace.scrollOffset : 0 }
-    }
-    if (pinned) {
-      const index = resolveGroupIndex(pinned.bookId, pinned.sectionLabel, pinned.subSectionLabel)
-      if (index >= 0) return { index, offsetPx: -LANDING_GAP_PX }
-    }
+    const count = rowCount()
+    const index = Math.max(0, Math.min(opening.row, count - 1))
+    if (opening.reason === 'saved') return { index, offsetPx: index === opening.row ? opening.savedOffsetPx : 0 }
+    if (opening.reason === 'pinned') return { index, offsetPx: -LANDING_GAP_PX }
     return { index: 0, offsetPx: 0 }
   }
 
@@ -302,7 +293,7 @@ export function useCommentaryScroll<Item extends { type: string }>(
   watch(scroller, (api) => { if (!api) { isOpen = false; rowsLaidOut = false; isScrollerOpen.value = false; stickyBoxes.value = [] } }, { flush: 'sync' })
 
   // The mounted window or the list changed: measure once the DOM shows it.
-  watch([() => scroller()?.renderedRange, flatItems, headerIndexes], measureStickyBoxes, { flush: 'post' })
+  watch([() => scroller()?.renderedRange, rowCount, headerIndexes], measureStickyBoxes, { flush: 'post' })
 
   // ── Navigation on a live scroller ───────────────────────────────────────────
 

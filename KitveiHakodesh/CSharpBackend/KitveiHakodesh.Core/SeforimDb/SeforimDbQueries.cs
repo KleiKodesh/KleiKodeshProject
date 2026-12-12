@@ -545,48 +545,6 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         // ── Commentary / links ──────────────────────────────────────────────────────
 
-        /// <summary>The commentary links of a range of lines, de-duplicated and grouped per (target
-        /// book, connection type), together with the links pointing AT the lines and the catalogue's
-        /// commentary verdict for <paramref name="bookId"/> (the book the lines belong to; 0 = skip
-        /// the verdict). <paramref name="lineSet"/> names the lines in SQL for a parameter prefix,
-        /// <paramref name="bindLines"/> binds them. On an open connection, so the commentary list
-        /// (ReadCommentaryListData) runs its other statements on the same one.
-        /// <paramref name="knownCatalogCommentaryBookIds"/>: the verdict when the caller already
-        /// has it (it is then not read again).</summary>
-        private CommentaryLinkGroups ReadCommentaryLinkGroups(SqliteConnection conn, int bookId, Func<string, string> lineSet, Action<SqliteCommand, string> bindLines, int[]? knownCatalogCommentaryBookIds)
-        {
-            var result = new CommentaryLinkGroups();
-            var schema = SchemaOf(conn);
-
-            using (var cmd = conn.CreateCommand())
-            {
-                cmd.CommandText = SeforimDbSqlStrings.GetCommentaryLinkGroupsForSourceLines(schema, lineSet("p"), schema.LinkHasTargetLineIndex);
-                bindLines(cmd, "p");
-                using var r = cmd.ExecuteReader();
-                ReadLinkGroups(r, (book, type, ids, indexes) => result.Rows.Add(new CommentaryLinkGroupRow
-                {
-                    TargetBookId = book, ConnectionTypeId = type, LineIds = ids, LineIndexes = indexes,
-                }));
-            }
-
-            using (var cmd = conn.CreateCommand())
-            {
-                cmd.CommandText = SeforimDbSqlStrings.GetIncomingLinkGroupsForTargetLines(schema, lineSet("t"));
-                bindLines(cmd, "t");
-                using var r = cmd.ExecuteReader();
-                ReadLinkGroups(r, (book, type, ids, indexes) => result.Incoming.Add(new IncomingLinkGroupRow
-                {
-                    SourceBookId = book, ConnectionTypeId = type, LineIds = ids, LineIndexes = indexes,
-                }));
-            }
-
-            // Applies to BOTH directions: a pair can be stored either way round (Zayit keeps
-            // some forward-only), and the related-books list counts both.
-            if (bookId > 0 && (result.Incoming.Count > 0 || result.Rows.Count > 0))
-                result.CatalogCommentaryBookIds = knownCatalogCommentaryBookIds ?? ReadCatalogCommentaryBookIds(conn, bookId);
-            return result;
-        }
-
         /// <summary>The catalogue's commentary verdict for <paramref name="bookId"/> (the cache is
         /// SeforimDbCatalogCache.cs's).</summary>
         private static int[] ReadCatalogCommentaryBookIds(SqliteConnection conn, int bookId)
@@ -598,31 +556,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             var ids = new List<int>();
             while (r.Read()) ids.Add(r.GetInt32(0));
             return ids.ToArray();
-        }
-
-        /// <summary>Cuts an (book, type, lineId, lineIndex) reader ordered by book then type into
-        /// groups, handing each group's parallel id/index arrays to <paramref name="add"/>.</summary>
-        private static void ReadLinkGroups(SqliteDataReader r, Action<int, int, int[], int[]> add)
-        {
-            int curBook = int.MinValue, curType = int.MinValue;
-            var ids = new List<int>();
-            var indexes = new List<int>();
-            void Flush()
-            {
-                if (ids.Count == 0) return;
-                add(curBook, curType, ids.ToArray(), indexes.ToArray());
-                ids.Clear();
-                indexes.Clear();
-            }
-            while (r.Read())
-            {
-                int book = r.IsDBNull(0) ? 0 : r.GetInt32(0);
-                int type = r.IsDBNull(1) ? 0 : r.GetInt32(1);
-                if (book != curBook || type != curType) { Flush(); curBook = book; curType = type; }
-                ids.Add(r.IsDBNull(2) ? 0 : r.GetInt32(2));
-                indexes.Add(r.IsDBNull(3) ? 0 : r.GetInt32(3));
-            }
-            Flush();
         }
 
         /// <summary>Word-level link anchors for a batch of source lines (needs link_anchor;
@@ -774,30 +707,6 @@ namespace KitveiHakodesh.Core.SeforimDb
                     SourceLineId = r.IsDBNull(1) ? 0 : r.GetInt32(1),
                     LineIndex = r.IsDBNull(2) ? 0 : r.GetInt32(2),
                     Content = codec.DecodeColumnOrEmpty(r, 3),
-                });
-            }
-            return list;
-        }
-
-        /// <summary>The base-text lines a reverse lookup finds, one row per line and without text
-        /// (see SeforimDbSqlStrings.GetReverseLines), on an open connection: what the commentary
-        /// list's base-text rows need before the text of the rows shown is fetched.</summary>
-        private List<ReverseLineRefRow> ReadReverseLines(SqliteConnection conn, string lineSet, Action<SqliteCommand> bindLines, List<int> typeIds)
-        {
-            var list = new List<ReverseLineRefRow>();
-            if (typeIds is null || typeIds.Count == 0) return list;
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetReverseLines(SchemaOf(conn), lineSet, typeIds.Count);
-            bindLines(cmd);
-            BindList(cmd, "c", typeIds);
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-            {
-                list.Add(new ReverseLineRefRow
-                {
-                    SourceBookId = r.IsDBNull(0) ? 0 : r.GetInt32(0),
-                    SourceLineId = r.IsDBNull(1) ? 0 : r.GetInt32(1),
-                    LineIndex = r.IsDBNull(2) ? 0 : r.GetInt32(2),
                 });
             }
             return list;
@@ -1032,43 +941,177 @@ namespace KitveiHakodesh.Core.SeforimDb
             return data;
         }
 
-        /// <summary>Everything one commentary list is built from, read on ONE connection: the link
-        /// groups of the lines (or of a book's line range), the base-text lines a reverse lookup
-        /// finds, and the facts of every book they name. Null when no lines were asked about.
-        /// <paramref name="knownCatalogCommentaryBookIds"/>: the catalogue verdict for
-        /// <paramref name="bookId"/> when the caller has it cached (then it is not read).</summary>
-        internal CommentaryListData? ReadCommentaryListData(List<int>? lineIds, int bookId, int fromIndex, int toIndex, bool withTreeOrders, int[]? knownCatalogCommentaryBookIds = null)
+        /// <summary>The SQL line set of a commentary selection and its binder: the ids (prefix "p")
+        /// or the book's line range; null when nothing was asked about.</summary>
+        private static (string LineSet, Action<SqliteCommand> Bind)? CommentaryLineSet(List<int>? lineIds, int bookId, int fromIndex, int toIndex)
         {
-            Func<string, string> linkLineSet;
-            Action<SqliteCommand, string> bindLinkLines;
-            string reverseLineSet;
-            Action<SqliteCommand> bindReverseLines;
             if (lineIds is { Count: > 0 })
-            {
-                linkLineSet = prefix => SeforimDbSqlStrings.LineIdList(prefix, lineIds.Count);
-                bindLinkLines = (cmd, prefix) => BindList(cmd, prefix, lineIds);
-                reverseLineSet = SeforimDbSqlStrings.LineIdList("t", lineIds.Count);
-                bindReverseLines = cmd => BindList(cmd, "t", lineIds);
-            }
-            else if (bookId > 0 && toIndex > fromIndex)
-            {
-                linkLineSet = _ => SeforimDbSqlStrings.BookLineRangeIds;
-                bindLinkLines = (cmd, _) => BindBookLineRange(cmd, bookId, fromIndex, toIndex);
-                reverseLineSet = SeforimDbSqlStrings.BookLineRangeIds;
-                bindReverseLines = cmd => BindBookLineRange(cmd, bookId, fromIndex, toIndex);
-            }
-            else return null;
+                return (SeforimDbSqlStrings.LineIdList("p", lineIds.Count), cmd => BindList(cmd, "p", lineIds));
+            if (bookId > 0 && toIndex > fromIndex)
+                return (SeforimDbSqlStrings.BookLineRangeIds, cmd => BindBookLineRange(cmd, bookId, fromIndex, toIndex));
+            return null;
+        }
 
+        private static void BindCommentaryGroupMap(SqliteCommand cmd, IReadOnlyList<(int TypeId, string Canon)> typeMap, int[] catalogBookIds, List<int> dependantTypeIds)
+        {
+            for (int i = 0; i < typeMap.Count; i++)
+            {
+                cmd.Parameters.AddWithValue("@tm" + i, typeMap[i].TypeId);
+                cmd.Parameters.AddWithValue("@tc" + i, typeMap[i].Canon);
+            }
+            BindList(cmd, "cb", catalogBookIds.ToList());
+            BindList(cmd, "c", dependantTypeIds);
+        }
+
+        /// <summary>Every panel group of the lines with its line count (GetCommentaryGroupCounts):
+        /// aggregated in SQLite, no link row is read here. Empty when nothing was asked about.</summary>
+        internal List<CommentaryGroupCountRow> ReadCommentaryGroupCounts(List<int>? lineIds, int bookId, int fromIndex, int toIndex,
+            IReadOnlyList<(int TypeId, string Canon)> typeMap, int[] catalogBookIds, List<int> dependantTypeIds)
+        {
+            var list = new List<CommentaryGroupCountRow>();
+            if (CommentaryLineSet(lineIds, bookId, fromIndex, toIndex) is not { } set || typeMap.Count == 0) return list;
             using var conn = Open();
-            var typeNames = ReadConnectionTypeNames(conn);
-            var linkGroups = ReadCommentaryLinkGroups(conn, bookId, linkLineSet, bindLinkLines, knownCatalogCommentaryBookIds);
-            var reverseRows = ReadReverseLines(conn, reverseLineSet, bindReverseLines, DependantTypeIds(typeNames));
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetCommentaryGroupCounts(SchemaOf(conn), set.LineSet, typeMap.Count, catalogBookIds.Length, dependantTypeIds.Count);
+            set.Bind(cmd);
+            BindCommentaryGroupMap(cmd, typeMap, catalogBookIds, dependantTypeIds);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                list.Add(new CommentaryGroupCountRow(r.GetInt32(0), r.GetString(1), r.GetInt32(2), r.GetInt32(3), r.GetInt64(4), r.GetInt64(5)));
+            return list;
+        }
 
-            var bookIds = new HashSet<int>();
-            foreach (var row in linkGroups.Rows) bookIds.Add(row.TargetBookId);
-            foreach (var row in linkGroups.Incoming) bookIds.Add(row.SourceBookId);
-            foreach (var row in reverseRows) bookIds.Add(row.SourceBookId);
-            return new CommentaryListData(typeNames, linkGroups, reverseRows, ReadBookFactsData(conn, bookIds, withTreeOrders));
+        /// <summary>The rows of the wanted groups' position ranges, plus each wanted group's
+        /// position-0 row (GetCommentaryGroupRows). Only those groups' books are read.</summary>
+        internal List<CommentaryGroupLineRow> ReadCommentaryGroupRows(List<int>? lineIds, int bookId, int fromIndex, int toIndex,
+            IReadOnlyList<(int TypeId, string Canon)> typeMap, int[] catalogBookIds, List<int> dependantTypeIds, IReadOnlyList<CommentaryGroupWant> wants)
+        {
+            var list = new List<CommentaryGroupLineRow>();
+            if (wants.Count == 0 || CommentaryLineSet(lineIds, bookId, fromIndex, toIndex) is not { } set || typeMap.Count == 0) return list;
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetCommentaryGroupRows(SchemaOf(conn), set.LineSet, typeMap.Count, catalogBookIds.Length, dependantTypeIds.Count, wants.Count);
+            set.Bind(cmd);
+            BindCommentaryGroupMap(cmd, typeMap, catalogBookIds, dependantTypeIds);
+            for (int i = 0; i < wants.Count; i++)
+            {
+                cmd.Parameters.AddWithValue("@wb" + i, wants[i].BookId);
+                cmd.Parameters.AddWithValue("@wc" + i, wants[i].Canon);
+                cmd.Parameters.AddWithValue("@wf" + i, wants[i].FromPos);
+                cmd.Parameters.AddWithValue("@wt" + i, wants[i].ToPos);
+            }
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                list.Add(new CommentaryGroupLineRow(r.GetInt32(0), r.GetString(1), r.GetInt32(2), r.GetInt64(3), r.GetInt32(4),
+                    r.GetInt32(5), r.GetInt64(6), r.GetInt64(7)));
+            return list;
+        }
+
+        /// <summary>Every panel group's runs of consecutive lines (GetCommentaryGroupRuns), computed in SQLite.</summary>
+        internal List<CommentaryGroupRunRow> ReadCommentaryGroupRuns(List<int>? lineIds, int bookId, int fromIndex, int toIndex,
+            IReadOnlyList<(int TypeId, string Canon)> typeMap, int[] catalogBookIds, List<int> dependantTypeIds)
+        {
+            var list = new List<CommentaryGroupRunRow>();
+            if (CommentaryLineSet(lineIds, bookId, fromIndex, toIndex) is not { } set || typeMap.Count == 0) return list;
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetCommentaryGroupRuns(SchemaOf(conn), set.LineSet, typeMap.Count, catalogBookIds.Length, dependantTypeIds.Count);
+            set.Bind(cmd);
+            BindCommentaryGroupMap(cmd, typeMap, catalogBookIds, dependantTypeIds);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add(new CommentaryGroupRunRow(r.GetInt32(0), r.GetString(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4)));
+            return list;
+        }
+
+        // ── External links of an extra library, by panel group (SeforimDbCommentaryWindow.cs) ──
+
+        private static void BindExternalLinkLines(SqliteCommand cmd, int bookId, IReadOnlyList<int>? lineIndexes, int fromIndex, int toIndex)
+        {
+            cmd.Parameters.AddWithValue("@bookId", bookId);
+            if (lineIndexes is { Count: > 0 }) BindList(cmd, "p", lineIndexes.ToList());
+            else
+            {
+                cmd.Parameters.AddWithValue("@from", fromIndex);
+                cmd.Parameters.AddWithValue("@to", toIndex);
+            }
+        }
+
+        private static void BindExternalLinkTriples(SqliteCommand cmd, IReadOnlyList<ExternalLinkGroupKey> triples)
+        {
+            for (int i = 0; i < triples.Count; i++)
+            {
+                cmd.Parameters.AddWithValue("@ks" + i, triples[i].TargetSource);
+                cmd.Parameters.AddWithValue("@kt" + i, triples[i].TargetTitle);
+                cmd.Parameters.AddWithValue("@kc" + i, triples[i].ConnectionType);
+            }
+        }
+
+        /// <summary>The lines' external links per (target source, title, type) with their distinct
+        /// target line counts (ExternalLinkGroupCounts): aggregated in SQLite.</summary>
+        internal List<(ExternalLinkGroupKey Key, int Count)> ReadExternalLinkGroupCounts(int bookId, IReadOnlyList<int>? lineIndexes, int fromIndex, int toIndex)
+        {
+            var list = new List<(ExternalLinkGroupKey, int)>();
+            int n = lineIndexes?.Count ?? 0;
+            if (n == 0 && toIndex <= fromIndex) return list;
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.ExternalLinkGroupCounts(n);
+            BindExternalLinkLines(cmd, bookId, lineIndexes, fromIndex, toIndex);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                list.Add((new ExternalLinkGroupKey(r.GetString(0), r.IsDBNull(1) ? "" : r.GetString(1), r.GetString(2)), r.GetInt32(3)));
+            return list;
+        }
+
+        /// <summary>The distinct target lines of a group made of several triples.</summary>
+        internal int ReadExternalLinkGroupCount(int bookId, IReadOnlyList<int>? lineIndexes, int fromIndex, int toIndex, IReadOnlyList<ExternalLinkGroupKey> triples)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.ExternalLinkGroupCount(lineIndexes?.Count ?? 0, triples.Count);
+            BindExternalLinkLines(cmd, bookId, lineIndexes, fromIndex, toIndex);
+            BindExternalLinkTriples(cmd, triples);
+            return Convert.ToInt32(cmd.ExecuteScalar() ?? 0);
+        }
+
+        /// <summary>Positions [offset, offset + limit) of a group: its target line indexes, in order.</summary>
+        internal List<int> ReadExternalLinkGroupWindow(int bookId, IReadOnlyList<int>? lineIndexes, int fromIndex, int toIndex,
+            IReadOnlyList<ExternalLinkGroupKey> triples, int offset, int limit)
+        {
+            var list = new List<int>();
+            if (limit <= 0) return list;
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.ExternalLinkGroupWindow(lineIndexes?.Count ?? 0, triples.Count);
+            BindExternalLinkLines(cmd, bookId, lineIndexes, fromIndex, toIndex);
+            BindExternalLinkTriples(cmd, triples);
+            cmd.Parameters.AddWithValue("@offset", offset);
+            cmd.Parameters.AddWithValue("@limit", limit);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add(r.GetInt32(0));
+            return list;
+        }
+
+        /// <summary>A group's runs of consecutive target lines: (first, last, position of the first).</summary>
+        internal List<(int First, int Last, int Position)> ReadExternalLinkGroupRuns(int bookId, IReadOnlyList<int>? lineIndexes, int fromIndex, int toIndex,
+            IReadOnlyList<ExternalLinkGroupKey> triples)
+        {
+            var list = new List<(int, int, int)>();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.ExternalLinkGroupRuns(lineIndexes?.Count ?? 0, triples.Count);
+            BindExternalLinkLines(cmd, bookId, lineIndexes, fromIndex, toIndex);
+            BindExternalLinkTriples(cmd, triples);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add((r.GetInt32(0), r.GetInt32(1), r.GetInt32(2)));
+            return list;
+        }
+
+        /// <summary>The catalogue's commentary verdict for <paramref name="bookId"/> on its own connection.</summary>
+        internal int[] ReadCatalogCommentaryBookIds(int bookId)
+        {
+            using var conn = Open();
+            return ReadCatalogCommentaryBookIds(conn, bookId);
         }
 
         /// <summary>The stored tree order's state next to the library's totals now.</summary>
@@ -2538,52 +2581,6 @@ namespace KitveiHakodesh.Core.SeforimDb
         }
 
         // ── External links of an extra library (SeforimDbLibraryLinks.cs): calls only ──────────
-
-        /// <summary>The external links of the lines of book <paramref name="bookId"/> at
-        /// <paramref name="lineIndexes"/> (this library's own ids), in line order.</summary>
-        internal List<ExternalLinkRow> ReadExternalLinks(int bookId, IReadOnlyList<int> lineIndexes)
-        {
-            var rows = new List<ExternalLinkRow>();
-            if (lineIndexes.Count == 0) return rows;
-            using var conn = Open();
-            foreach (var part in lineIndexes.Distinct().Order().Chunk(900))   // under SQLite's 999 variables
-            {
-                var indexes = part.ToList();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = SeforimDbSqlStrings.ExternalLinksOfLineIndexes(indexes.Count);
-                cmd.Parameters.AddWithValue("@bookId", bookId);
-                BindList(cmd, "p", indexes);
-                ReadExternalLinkRows(cmd, rows);
-            }
-            return rows;
-        }
-
-        /// <summary>The external links of the lines of book <paramref name="bookId"/> with lineIndex in
-        /// [<paramref name="fromIndex"/>, <paramref name="toIndex"/>), in line order.</summary>
-        internal List<ExternalLinkRow> ReadExternalLinksInRange(int bookId, int fromIndex, int toIndex)
-        {
-            var rows = new List<ExternalLinkRow>();
-            using var conn = Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.ExternalLinksOfLineRange;
-            cmd.Parameters.AddWithValue("@bookId", bookId);
-            cmd.Parameters.AddWithValue("@from", fromIndex);
-            cmd.Parameters.AddWithValue("@to", toIndex);
-            ReadExternalLinkRows(cmd, rows);
-            return rows;
-        }
-
-        private static void ReadExternalLinkRows(SqliteCommand cmd, List<ExternalLinkRow> rows)
-        {
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-                rows.Add(new ExternalLinkRow(
-                    SourceLineIndex: r.GetInt32(0),
-                    TargetSource: r.IsDBNull(1) ? "" : r.GetString(1),
-                    TargetTitle: r.IsDBNull(2) ? "" : r.GetString(2),
-                    TargetLineIndex: r.IsDBNull(3) ? -1 : r.GetInt32(3),
-                    ConnectionType: r.IsDBNull(4) ? "" : r.GetString(4)));
-        }
 
         /// <summary>The distinct connection types of the external links of one book.</summary>
         internal List<string> ReadExternalLinkTypesOfBook(int bookId)

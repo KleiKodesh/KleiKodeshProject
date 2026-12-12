@@ -1,6 +1,6 @@
 /**
  * The user's notes and highlights on the commentary panels' lines, kept per line beside the
- * text they arrive with (getCommentaryLineContents: one call per text batch) and released
+ * text they arrive with (getCommentaryWindow / getCommentaryRows: one call per window) and released
  * with it.
  *
  * Shared by every commentary source of one book view (the followed load and each panel's own

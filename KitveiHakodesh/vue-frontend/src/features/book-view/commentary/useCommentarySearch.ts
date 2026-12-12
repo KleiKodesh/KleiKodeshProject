@@ -1,6 +1,7 @@
 import { ref, shallowRef, computed, watch, onScopeDispose, readonly } from 'vue'
 import { removeDiacriticsForSearch } from '@/utils/hebrewTextProcessing'
-import { linesLanguageSearch, linesSubstringSearch } from '@/webview-host/seforimApi'
+import { commentarySearch } from '@/webview-host/seforimApi'
+import type { CommentaryPanelListArgs } from '@/webview-host/queries.types'
 import { needsSearchLanguage } from '@/utils/searchLanguage'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
@@ -11,27 +12,23 @@ import { logged } from '@/utils/errorLog'
  * The commentary panel's search: every occurrence of the query as a SUBSTRING of the
  * panel's lines (diacritics and markup ignored), in panel order.
  *
- * The service does the whole search (linesSubstringSearch) over exactly the panel's
- * lines: it narrows with the full-text index when it can and confirms or scans the
- * text natively, and answers with the matching lines and their counts — numbers only.
- * No commentary text is held here for this.
+ * Core does the whole search (commentarySearch) over the held list's lines: it reads the list's
+ * runs of lines in SQL, searches them (full-text index when it can, native scan otherwise) and
+ * answers the matching ROWS and their counts - numbers only. The page holds no line ids for it.
  *
- * Typing narrows: a query that CONTAINS the previous one can only match lines the
- * previous one matched, so only those lines are searched again.
+ * Typing narrows: a query that CONTAINS the previous one can only match rows the previous one
+ * matched, so only those rows are searched again.
  */
 
-/** Lines that are not real lines (the injected no-text rows) have no text to search. */
-const isRealLine = (lineId: number) => lineId > 0
 /** The debounce after a keystroke: a single character matches most lines of any book, so it waits longer for the next one. */
 const DEBOUNCE_MS = 150
 const SINGLE_CHAR_DEBOUNCE_MS = 600
 
-type Place = { bookId: number; lineIndex: number }
-type Ranges = { bookId: number; firstLineIndex: number; lastLineIndex: number }[]
-
 export function useCommentarySearch(
   groups: () => CommentaryGroup[],
   currentFlatIndex: () => number = () => 0,
+  /** What the held list was loaded for (null: no list): the search runs over that list in Core. */
+  listArgs: () => CommentaryPanelListArgs | null = () => null,
 ) {
   const settings = useSettingsStore()
   const query = ref('')
@@ -54,43 +51,6 @@ export function useCommentarySearch(
   /** The words the query language matched (the panel marks these, never the typed text); null for a substring search. */
   const resultsWords = shallowRef<readonly string[] | null>(null)
 
-  // ── Where each line sits in the panel ────────────────────────────────────────
-
-  /** Flat index of every real line, by `bookId:lineIndex`, and each flat index's place; rebuilt with the groups. */
-  const placement = computed(() => {
-    const flatIndexOf = new Map<string, number[]>()
-    const placeAt = new Map<number, Place>()
-    let flatIndex = 0
-    for (const group of groups()) {
-      flatIndex++ // header
-      for (const line of group.lines) {
-        if (isRealLine(line.lineId)) {
-          const key = `${group.bookId}:${line.lineIndex}`
-          const at = flatIndexOf.get(key)
-          if (at) at.push(flatIndex)
-          else flatIndexOf.set(key, [flatIndex])
-          placeAt.set(flatIndex, { bookId: group.bookId, lineIndex: line.lineIndex })
-        }
-        flatIndex++
-      }
-    }
-    return { flatIndexOf, placeAt }
-  })
-
-  /** Places as runs of consecutive lines per book — the ranges a search takes. */
-  function runsOf(places: Iterable<Place>): Ranges {
-    const sorted = [...places].sort((a, b) => a.bookId - b.bookId || a.lineIndex - b.lineIndex)
-    const ranges: Ranges = []
-    for (const { bookId, lineIndex } of sorted) {
-      const last = ranges[ranges.length - 1]
-      if (last && last.bookId === bookId && last.lastLineIndex >= lineIndex - 1) { if (lineIndex > last.lastLineIndex) last.lastLineIndex = lineIndex }
-      else ranges.push({ bookId, firstLineIndex: lineIndex, lastLineIndex: lineIndex })
-    }
-    return ranges
-  }
-
-  // ── Searching ────────────────────────────────────────────────────────────────
-
   let currentSearchToken = 0
 
   /** The last complete search on these groups: its needle and the flat indexes it matched. */
@@ -112,69 +72,41 @@ export function useCommentarySearch(
     return pending.answer
   }
 
-  /** The results of an answer, placed in the panel: each matching line's rows and its count. */
-  function matchesOf(answer: { bookIds: number[]; lineIndexes: number[]; counts: number[] }, flatIndexOf: Map<string, number[]>): SearchMatchIndex {
-    const rows: number[] = []
-    const counts: number[] = []
-    for (let i = 0; i < answer.lineIndexes.length; i++) {
-      for (const flatIndex of flatIndexOf.get(`${answer.bookIds[i]}:${answer.lineIndexes[i]}`) ?? []) {
-        rows.push(flatIndex)
-        counts.push(answer.counts[i]!)
-      }
-    }
-    return SearchMatchIndex.fromRowCounts(rows, counts)
-  }
-
   async function runSearch(searchQuery: string) {
     const token = ++currentSearchToken
     const isStale = () => token !== currentSearchToken
     const needle = removeDiacriticsForSearch(searchQuery.trim())
-    const { flatIndexOf, placeAt } = placement.value
-    if (!needle || !placeAt.size) {
+    const args = listArgs()
+    if (!needle || !args || !groups().length) {
       matches.value = SearchMatchIndex.EMPTY
       resultsQuery.value = ''
       resultsWords.value = null
       currentMatchIdx.value = 0
       return
     }
-
-    // Several words or operator signs: the library search's query language over all the panel's
-    // lines. Never narrowed from a previous answer while typing: a grown query can match words
-    // the previous one did not (wildcards, fuzzy, OR), so narrowing could drop real matches.
-    if (needsSearchLanguage(searchQuery)) {
-      const answer = await linesLanguageSearch(searchQuery, runsOf(placeAt.values()), 0,
-        { maxWordDistance: settings.searchMaxWordDistance, requireOrdered: settings.searchRequireOrdered })
-        .catch(logged('useCommentarySearch: linesLanguageSearch', null))
-      if (isStale() || !answer) return
-      if (answer.language) {
-        lastSearch = null
-        pendingSearch = null
-        publish(matchesOf(answer, flatIndexOf), searchQuery, answer.words)
-        return
-      }
-    }
-
-    // The lines to search: the previous search's matches when the query only grew, else all.
-    const narrowing = await narrowingFor(needle)
+    const language = needsSearchLanguage(searchQuery)
+    const narrowing = language ? null : await narrowingFor(needle)
     if (isStale()) return
-    const places = narrowing ? narrowing.map((flatIndex) => placeAt.get(flatIndex)!) : [...placeAt.values()]
-    const request = places.length
-      ? linesSubstringSearch(searchQuery, runsOf(places), 0).catch(logged('useCommentarySearch: runsOf', null))
-      : Promise.resolve({ bookIds: [], lineIndexes: [], counts: [] })
-    // Whatever this search finds is what an extended query narrows from — keep it reachable
-    // for the next keystroke even if this one is superseded before it lands.
-    const matchedFlatOf = (answer: Awaited<typeof request>) => {
-      if (!answer) return null
-      return Array.from(matchesOf(answer, flatIndexOf).rows)
-    }
-    const pending = { needle, answer: request.then(matchedFlatOf) }
-    pendingSearch = pending
+    if (narrowing && !narrowing.length) { lastSearch = { needle, flatIndexes: [] }; publish(SearchMatchIndex.EMPTY, searchQuery); return }
+    const request = commentarySearch(args, searchQuery, {
+      language,
+      maxWordDistance: settings.searchMaxWordDistance,
+      requireOrdered: settings.searchRequireOrdered,
+      withinRows: narrowing,
+    }).catch(logged('useCommentarySearch: commentarySearch', null))
+    const pending = { needle, answer: request.then((answer) => (answer && !answer.language ? answer.rows : null)) }
+    if (!language) pendingSearch = pending
     const answer = await request
     if (pendingSearch === pending) pendingSearch = null
     if (isStale() || !answer) return
-    const found = matchesOf(answer, flatIndexOf)
-    lastSearch = { needle, flatIndexes: matchedFlatOf(answer)! }
-    publish(found, searchQuery)
+    if (answer.language) {
+      lastSearch = null
+      pendingSearch = null
+      publish(SearchMatchIndex.fromRowCounts(answer.rows, answer.counts), searchQuery, answer.words)
+      return
+    }
+    lastSearch = { needle, flatIndexes: answer.rows }
+    publish(SearchMatchIndex.fromRowCounts(answer.rows, answer.counts), searchQuery)
   }
 
   function publish(found: SearchMatchIndex, forQuery: string, words: readonly string[] | null = null) {
@@ -188,7 +120,7 @@ export function useCommentarySearch(
   watch(debouncedQuery, (searchQuery) => { void runSearch(searchQuery) })
   // The panel shows other lines (a new base line, a filter change): new lines to search.
   watch(
-    () => groups().map((group) => `${group.bookId}:${group.lines.length}:${group.lines[0]?.lineId ?? 0}`).join('|'),
+    () => groups().map((group) => `${group.bookId}:${group.type}:${group.lineCount}`).join('|'),
     () => {
       lastSearch = null
       pendingSearch = null

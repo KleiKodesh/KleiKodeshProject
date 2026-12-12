@@ -26,7 +26,6 @@ import { searchModeForSlot } from '../bookViewTypes'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { isSideCommentarySlot } from '../bookViewTypes'
 import type { CommentaryPanel } from './useCommentaryPanelSlot'
-import type { CommentaryGroup } from './useCommentary'
 import type { CommentarySlot, PinnedCommentaryGroup } from '../bookViewTypes'
 import type { Highlight } from '../lines/useBookViewHighlights'
 import type { Note } from '../lines/useBookViewNotes'
@@ -40,8 +39,6 @@ const props = defineProps<{
   bookId: number | undefined
   /** True when the book view's search bar is open and targeting THIS panel (a panel in place). */
   searchActive: boolean
-  /** Every commentary book of this book — the filter tree's rows. */
-  filterGroups: CommentaryGroup[]
 
   // ── Shared across every panel (see useBookViewCommentaryAnnotations) ───────
   getHighlightsForLine: (lineId: number) => Highlight[]
@@ -178,11 +175,13 @@ defineExpose({ view })
       :prepare-export-targets="prepareExportTargets"
       :min-zoom="minZoom"
       :resolve-word-link-target="resolveWordLinkTarget"
-      :ensure-line-contents="panel.source.ensureLineContents"
-      :trim-line-contents="panel.source.trimLineContents"
+      :start="panel.source.data.start.value"
+      :list-generation="panel.source.data.listGeneration.value"
+      :ensure-rows="panel.source.data.ensureRows"
+      :ensure-all-rows="panel.source.data.ensureAllRows"
+      :trim-rows="panel.source.data.trimRows"
       :saved-scroll-index="panel.scrollIndex.value"
       :saved-scroll-offset="panel.scrollOffset.value"
-      :pin-settled="panel.isPinSettled.value"
       :create-note="createNote"
       :update-note="updateNote"
       :delete-note="deleteNote"
@@ -221,7 +220,7 @@ defineExpose({ view })
       />
     </div>
     <div v-if="showFilterPopup" ref="popupRef" class="filter-popup">
-      <CommentaryFilterTabs :panel="panel" :groups="filterGroups" :scroll-to-book="scrollToBook" />
+      <CommentaryFilterTabs :panel="panel" :groups="panel.source.data.filterGroups.value" :scroll-to-book="scrollToBook" />
     </div>
   </div>
 </template>

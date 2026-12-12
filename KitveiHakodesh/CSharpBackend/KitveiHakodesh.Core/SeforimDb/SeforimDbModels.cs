@@ -212,44 +212,6 @@ namespace KitveiHakodesh.Core.SeforimDb
     }
 
 
-    /// <summary>Forward commentary links for a range of source lines, grouped by target book and
-    /// connection type: one entry per (book, type) with its DISTINCT target line ids and their
-    /// line indexes as parallel arrays. Ids and numbers only — a whole-book range (~55k links)
-    /// is a few hundred KB instead of the ~4 MB the per-row shape cost.</summary>
-    [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class CommentaryLinkGroupRow
-    {
-        public int TargetBookId { get; set; }
-        public int ConnectionTypeId { get; set; }
-        public int[] LineIds { get; set; } = System.Array.Empty<int>();
-        public int[] LineIndexes { get; set; } = System.Array.Empty<int>();
-    }
-
-    /// <summary>A link group seen from its TARGET end: the source book and ITS lines that point
-    /// at the lines asked about. Same parallel-array shape as CommentaryLinkGroupRow.</summary>
-    [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class IncomingLinkGroupRow
-    {
-        public int SourceBookId { get; set; }
-        public int ConnectionTypeId { get; set; }
-        public int[] LineIds { get; set; } = System.Array.Empty<int>();
-        public int[] LineIndexes { get; set; } = System.Array.Empty<int>();
-    }
-
-    /// <summary>Everything the commentary pane needs for a range of lines, in ONE call: the
-    /// forward link groups, the links pointing AT those lines (the other end of links Sefaria
-    /// stored in alphabetical order - see SeforimDbSqlStrings.GetIncomingLinkGroupsForTargetLineRange),
-    /// and which of the incoming books the catalogue files as commentaries on this book
-    /// (SeforimDbSqlStrings.GetCatalogCommentaryBooks), so the pane can shelve those with
-    /// the commentaries and the rest under links.</summary>
-    [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class CommentaryLinkGroups
-    {
-        public List<CommentaryLinkGroupRow> Rows { get; set; } = new();
-        public List<IncomingLinkGroupRow> Incoming { get; set; } = new();
-        public int[] CatalogCommentaryBookIds { get; set; } = System.Array.Empty<int>();
-    }
-
     /// <summary>Word-level link anchor (link_anchor ⋈ link) for a source line. CharStart/CharEnd
     /// are visible-char offsets into the line's raw content (upstream countVisibleChars convention:
     /// tags = 0, entity = 1, everything else — including diacritics — = 1). CharEnd null = point
@@ -367,15 +329,6 @@ namespace KitveiHakodesh.Core.SeforimDb
         public string Content { get; set; } = "";
     }
 
-    /// <summary>A ReverseLineRow without its text: one base-text line (see GetReverseLines).</summary>
-    [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class ReverseLineRefRow
-    {
-        public int SourceBookId { get; set; }
-        public int SourceLineId { get; set; }
-        public int LineIndex { get; set; }
-    }
-
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class ReverseBookRow { public int SourceBookId { get; set; } }
 
@@ -422,51 +375,9 @@ namespace KitveiHakodesh.Core.SeforimDb
         public Dictionary<int, int> TreeOrders { get; } = new();
     }
 
-    /// <summary>Everything one commentary list is built from, read on ONE connection.</summary>
-    internal sealed record CommentaryListData(
-        Dictionary<int, string> TypeNames,
-        CommentaryLinkGroups LinkGroups,
-        List<ReverseLineRefRow> ReverseRows,
-        BookFactsData Facts);
-
     /// <summary>What the stored tree order is judged stale by: do the tables exist, what were they
     /// built from, and the library's totals now.</summary>
     internal sealed record BookTreeOrderState(bool TablesExist, string? StoredSignature, long[] CategoryTotals, long[] BookTotals);
-
-    /// <summary>One row group of the commentary panel: a book in one section, with the lines of
-    /// the tapped line(s) it comments on - ids and indexes only, the text comes per window.</summary>
-    [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class CommentaryListGroup
-    {
-        public int BookId { get; set; }
-        public string BookTitle { get; set; } = "";
-        public string Path { get; set; } = "";
-        public string[] ConnectionTypes { get; set; } = System.Array.Empty<string>();
-        /// <summary>The group's lines, ascending by line index (parallel to <see cref="LineIndexes"/>).
-        /// long: a group of a book of an extra library holds that library's lifted line ids (above 2^40).
-        /// MessagePack writes an integer in its shortest form whatever its C# type, so a main-library
-        /// group's bytes are the same as when this was int[].</summary>
-        public long[] LineIds { get; set; } = System.Array.Empty<long>();
-        public int[] LineIndexes { get; set; } = System.Array.Empty<int>();
-        /// <summary>The section the book's folders put it in.</summary>
-        public string Category { get; set; } = "";
-        public string SectionLabel { get; set; } = "";
-        public string? SubSectionLabel { get; set; }
-        /// <summary>The chapter path shown beside the book's title in the group's header: the path of
-        /// the group's first line, or - for a whole section - of the section enclosing the group's lines.
-        /// "" when the book has none.</summary>
-        public string TocPath { get; set; } = "";
-        /// <summary>The publisher's limits on the book (copy limit); null = none.</summary>
-        public BookProtection? Protection { get; set; }
-    }
-
-    /// <summary>The commentary panel's whole structure for the tapped line(s), in display order -
-    /// built by Core in one call (see SeforimDbCommentaryList.cs).</summary>
-    [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class CommentaryList
-    {
-        public List<CommentaryListGroup> Groups { get; set; } = new();
-    }
 
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class BookSummaryRow
@@ -588,4 +499,213 @@ namespace KitveiHakodesh.Core.SeforimDb
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class BookIdRow { public int Id { get; set; } }
 
+    // ── The commentary panel's window (SeforimDbCommentaryWindow.cs) ──────────────────────
+
+    /// <summary>Which lines the commentary is for: their ids, or - when LineIds is empty - the
+    /// lines of BookId with lineIndex in [FromIndex, ToIndex). BookId = the book the lines belong to.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public class CommentarySelection
+    {
+        /// <summary>long: a line of an extra library has an id above 2^40.</summary>
+        public List<long> LineIds { get; set; } = new();
+        public int BookId { get; set; }
+        public int FromIndex { get; set; }
+        public int ToIndex { get; set; }
+    }
+
+    /// <summary>The panel's commentator: the group the list opens at when it is in it.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CommentaryPinnedRef
+    {
+        public int BookId { get; set; }
+        public string SectionLabel { get; set; } = "";
+        public string SubSectionLabel { get; set; } = "";
+    }
+
+    /// <summary>One label (section, or "section::subsection") of the panel's check tree and its state.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CommentaryCheckEntry
+    {
+        public string Key { get; set; } = "";
+        public bool Checked { get; set; }
+    }
+
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CommentaryBookCheck
+    {
+        public int BookId { get; set; }
+        public bool Checked { get; set; }
+    }
+
+    /// <summary>The panel's check tree (the page's uncheckedCommentaryBooks state): a book's own
+    /// state, else its subsection's, its section's, the root's, else checked.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CommentaryCheckFilter
+    {
+        public bool? Root { get; set; }
+        public List<CommentaryCheckEntry> Sections { get; set; } = new();
+        public List<CommentaryCheckEntry> Subsections { get; set; } = new();
+        public List<CommentaryBookCheck> Books { get; set; } = new();
+    }
+
+    /// <summary>What decides one panel's list: the lines, its commentator, its filter.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public class CommentaryPanelListRequest : CommentarySelection
+    {
+        /// <summary>The panel's commentator; null = none. Absent from the lines' groups, it gets a
+        /// one-row "no text" group (Placeholder) in its section.</summary>
+        public CommentaryPinnedRef? Pinned { get; set; }
+        public CommentaryCheckFilter? Filter { get; set; }
+        /// <summary>Non-empty while the book shows its scanned daf: the commentaries printed on the
+        /// daf of this tractate (by its title) are left out.</summary>
+        public string? ScannedDafBookTitle { get; set; }
+    }
+
+    /// <summary>A line change: the panel's list, and the window it opens on.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CommentaryWindowRequest : CommentaryPanelListRequest
+    {
+        /// <summary>The same list is coming back: open at this row (clamped to the list).</summary>
+        public int? SavedRow { get; set; }
+        public int RowsBefore { get; set; } = 12;
+        public int RowsAfter { get; set; } = 36;
+    }
+
+    /// <summary>A group as the scroller needs it, nothing more: rows = 1 header + LineCount.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CommentaryGroupHead
+    {
+        public int BookId { get; set; }
+        /// <summary>The group's canonical connection type (SOURCE, TARGUM, COMMENTARY, ...).</summary>
+        public string Type { get; set; } = "";
+        public int LineCount { get; set; }
+        /// <summary>The panel's commentator has no line here: its one row is the "no text" row.</summary>
+        public bool Placeholder { get; set; }
+        /// <summary>The book's types in the list (the header's connection types; sent back with a
+        /// range so its details match the first window's).</summary>
+        public string[] ConnectionTypes { get; set; } = System.Array.Empty<string>();
+    }
+
+    /// <summary>What a group's header shows (sent for the groups a window reaches).</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CommentaryGroupDetails
+    {
+        public int GroupIndex { get; set; }
+        public int BookId { get; set; }
+        public string Type { get; set; } = "";
+        public string BookTitle { get; set; } = "";
+        public string Path { get; set; } = "";
+        public string[] ConnectionTypes { get; set; } = System.Array.Empty<string>();
+        public string Category { get; set; } = "";
+        public string SectionLabel { get; set; } = "";
+        public string? SubSectionLabel { get; set; }
+        public string TocPath { get; set; } = "";
+        public BookProtection? Protection { get; set; }
+        public int LineCount { get; set; }
+        public bool Placeholder { get; set; }
+        /// <summary>Line index of the group's first line (-1 when unknown or a placeholder).</summary>
+        public int FirstLineIndex { get; set; } = -1;
+    }
+
+    /// <summary>One line row of a window: Position = its place in its group (0-based).</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CommentaryWindowRow
+    {
+        public int GroupIndex { get; set; }
+        public int Position { get; set; }
+        public long LineId { get; set; }
+        public int LineIndex { get; set; }
+        public string Content { get; set; } = "";
+    }
+
+    /// <summary>A window's groups' details and its rows.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CommentaryRowsWindow
+    {
+        public List<CommentaryGroupDetails> Details { get; set; } = new();
+        public List<CommentaryWindowRow> Rows { get; set; } = new();
+    }
+
+    /// <summary>The answer to a line change: every group as metadata, where the panel opens, and
+    /// the window there with its text.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CommentaryWindow
+    {
+        public List<CommentaryGroupHead> Groups { get; set; } = new();
+        public int StartRow { get; set; }
+        /// <summary>"saved", "pinned" or "top".</summary>
+        public string StartReason { get; set; } = "top";
+        public CommentaryRowsWindow Window { get; set; } = new();
+    }
+
+    /// <summary>Positions [FromPos, ToPos) of one group of a list the page holds; WithDetails asks
+    /// for its header's details too.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CommentaryGroupRange
+    {
+        public int GroupIndex { get; set; }
+        public int BookId { get; set; }
+        public string Type { get; set; } = "";
+        public bool Placeholder { get; set; }
+        public int FromPos { get; set; }
+        public int ToPos { get; set; }
+        public bool WithDetails { get; set; }
+        /// <summary>The canonical types the book has in the list (its header's connection types).</summary>
+        public List<string>? BookTypes { get; set; }
+    }
+
+    /// <summary>More of a list the page holds, as the scroller moves. Pinned: the commentator the list
+    /// was loaded for (its "no text" group's details).</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CommentaryRowsRequest : CommentaryPanelListRequest
+    {
+        public List<CommentaryGroupRange> Ranges { get; set; } = new();
+    }
+
+    /// <summary>Every group's details, no rows (the filter tree and the commentator picker).</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CommentaryGroupDetailsList
+    {
+        public List<CommentaryGroupDetails> Groups { get; set; } = new();
+    }
+
+    /// <summary>A panel group's line count as aggregated in SQL (plain data, not a wire type).</summary>
+    internal sealed record CommentaryGroupCountRow(int BookId, string Canon, int LineCount, int FirstDir, long MinLineId, long MaxLineId);
+
+    /// <summary>A window row as read (plain data): its group's count and line id span ride along.</summary>
+    internal sealed record CommentaryGroupLineRow(int BookId, string Canon, int Pos, long LineId, int LineIndex, int LineCount, long MinLineId, long MaxLineId);
+
+    /// <summary>A run of a group's lines consecutive in the book and in the group (plain data).</summary>
+    internal sealed record CommentaryGroupRunRow(int BookId, string Canon, int FirstLineIndex, int LastLineIndex, int Position);
+
+    /// <summary>One (target source, target title, connection type) of an extra library's external
+    /// links: a panel group is one or more of these (plain data).</summary>
+    internal sealed record ExternalLinkGroupKey(string TargetSource, string TargetTitle, string ConnectionType);
+
+    /// <summary>A search over a panel's lines (the panel's list as it was loaded, and the query).</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CommentarySearchRequest : CommentaryPanelListRequest
+    {
+        public string Query { get; set; } = "";
+        /// <summary>Try the library search's query language first (several words, operators).</summary>
+        public bool Language { get; set; }
+        public int? MaxWordDistance { get; set; }
+        public bool RequireOrdered { get; set; }
+        /// <summary>Search only these rows (the previous query's matches, when the query only grew); null = all.</summary>
+        public List<int>? WithinRows { get; set; }
+    }
+
+    /// <summary>The rows of a panel's list that match, each with its number of occurrences.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CommentarySearchResult
+    {
+        /// <summary>The query language answered (Words = what it matched); false = a substring search.</summary>
+        public bool Language { get; set; }
+        public int[] Rows { get; set; } = System.Array.Empty<int>();
+        public int[] Counts { get; set; } = System.Array.Empty<int>();
+        public string[] Words { get; set; } = System.Array.Empty<string>();
+    }
+
+    /// <summary>Positions [FromPos, ToPos) of the group (BookId, Canon).</summary>
+    internal sealed record CommentaryGroupWant(int BookId, string Canon, int FromPos, int ToPos);
 }

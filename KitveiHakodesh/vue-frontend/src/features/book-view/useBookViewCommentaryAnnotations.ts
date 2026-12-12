@@ -12,7 +12,7 @@
  * so their watchers and caches survive a panel being unmounted and remounted.
  */
 import { computed } from 'vue'
-import { commentaryGroupKey } from './commentary/useCommentary'
+import { commentaryGroupKey, type CommentaryGroup } from './commentary/useCommentary'
 import { useCommentaryHighlights } from './commentary/useCommentaryHighlights'
 import { useCommentaryNotes } from './commentary/useCommentaryNotes'
 import type { CommentaryUserAnnotations } from './commentary/commentaryUserAnnotations'
@@ -21,7 +21,6 @@ import { useLineNotes } from './lines/useLineNotes'
 import { createLineDecorationsBatch } from './lines/lineDecorationsBatch'
 import { useCopyExportData } from './lines/useCopyExportData'
 
-type GroupsForDisplay = Parameters<typeof useCommentaryHighlights>[0] extends () => infer T ? T : never
 
 export function useBookViewCommentaryAnnotations(
   /**
@@ -29,16 +28,18 @@ export function useBookViewCommentaryAnnotations(
    * groupsForDisplay: they agree on the real lines, but each injects a placeholder
    * for its own pinned book (a placeholder has no chapter path).
    */
-  groupsForDisplay: () => GroupsForDisplay,
+  groupsForDisplay: () => CommentaryGroup[],
+  /** The commentary book of a line any panel holds; undefined for none. */
+  bookIdOfLine: (lineId: number) => number | undefined,
   /** The user's notes and highlights that arrive with the panels' line text. */
   userAnnotations: CommentaryUserAnnotations,
 ) {
 
   const { getHighlightsForLine, applyHighlight, clearHighlight } =
-    useCommentaryHighlights(groupsForDisplay, userAnnotations)
+    useCommentaryHighlights(bookIdOfLine, userAnnotations)
 
   const { getNotesForLine, loadNotesForLines, createNote, updateNote, deleteNote } =
-    useCommentaryNotes(groupsForDisplay, userAnnotations)
+    useCommentaryNotes(groupsForDisplay, bookIdOfLine, userAnnotations)
 
   // Word-link anchors and inline notes are asked for together: the panel's window watcher
   // schedules both in the same turn, so ONE service call answers both (the same batch the
@@ -65,7 +66,7 @@ export function useBookViewCommentaryAnnotations(
   })
 
   // The chapter path of each group's header arrives WITH the group (Core resolves it in
-  // getCommentaryList), so a header is complete on its first paint. This only keys it by group
+  // getCommentaryWindow / getCommentaryRows, per window), so a header is complete on its first paint. This only keys it by group
   // identity (commentaryGroupKey), NOT by bookId: one book can yield several groups.
   const commentaryTocPaths = computed(() => {
     const paths = new Map<string, string>()

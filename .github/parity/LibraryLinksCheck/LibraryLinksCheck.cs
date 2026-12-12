@@ -40,16 +40,6 @@ static class LibraryLinksCheck
         var mainSamples = SampleMainLines(db, 50);
         Console.WriteLine($"MAIN sampled {mainSamples.Count} linked main-library lines");
         var answersBefore = MainAnswers(before, mainSamples, out int groupsBefore);
-        // The router hands main requests to the old entry unchanged.
-        int routerSame = 0;
-        foreach (var (line, book, _) in mainSamples)
-        {
-            var viaOld = MessagePackSerializer.Serialize(before.GetCommentaryList(new List<int> { (int)line }, book, 0, 0));
-            var viaNew = MessagePackSerializer.Serialize(before.GetCommentaryListAcrossLibraries(new List<long> { line }, book, 0, 0));
-            if (viaOld.AsSpan().SequenceEqual(viaNew)) routerSame++;
-        }
-        Console.WriteLine($"MAIN router: {routerSame}/{mainSamples.Count} answers identical to GetCommentaryList");
-        if (routerSame != mainSamples.Count) Fail("the router changed a main-library answer");
         IntLongEncodingCheck(before, mainSamples);
 
         // ── 2. Register the library ──
@@ -116,8 +106,8 @@ static class LibraryLinksCheck
         groups = 0;
         foreach (var (line, book, index) in samples)
         {
-            var single = q.GetCommentaryListAcrossLibraries(new List<long> { line }, book, 0, 0);
-            var range = q.GetCommentaryListAcrossLibraries(new List<long>(), book, Math.Max(0, index - 3), index + 4);
+            var single = ListOf(q, new List<long> { line }, book, 0, 0);
+            var range = ListOf(q, new List<long>(), book, Math.Max(0, index - 3), index + 4);
             var ids = single.Groups.SelectMany(g => g.LineIds).Distinct().Take(200).ToList();
             var contents = q.GetLineContentsAcrossLibraries(ids);
             var info = q.GetBookById(book);
@@ -132,13 +122,59 @@ static class LibraryLinksCheck
         return answers;
     }
 
-    /// <summary>CommentaryListGroup.LineIds and LineContentRow.Id became long: MessagePack must write
+    /// <summary>One group of a panel's list, read whole through the window API (the check needs every line).</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class FullGroup
+    {
+        public int BookId { get; set; }
+        public string Type { get; set; } = "";
+        public string[] ConnectionTypes { get; set; } = Array.Empty<string>();
+        public string SectionLabel { get; set; } = "";
+        public string? SubSectionLabel { get; set; }
+        public string BookTitle { get; set; } = "";
+        public string TocPath { get; set; } = "";
+        public long[] LineIds { get; set; } = Array.Empty<long>();
+        public int[] LineIndexes { get; set; } = Array.Empty<int>();
+    }
+
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class FullList { public List<FullGroup> Groups { get; set; } = new(); }
+
+    /// <summary>A panel's whole list: GetCommentaryWindow (groups as metadata), then one
+    /// GetCommentaryRows for every group's every row with details.</summary>
+    static FullList ListOf(SeforimDbQueries q, List<long> lineIds, int book, int from, int to)
+    {
+        var window = q.GetCommentaryWindow(new CommentaryWindowRequest { LineIds = lineIds, BookId = book, FromIndex = from, ToIndex = to });
+        var ranges = window.Groups.Select((g, i) => new CommentaryGroupRange
+        {
+            GroupIndex = i, BookId = g.BookId, Type = g.Type, Placeholder = g.Placeholder,
+            FromPos = 0, ToPos = g.LineCount, WithDetails = true, BookTypes = g.ConnectionTypes.ToList(),
+        }).ToList();
+        var rows = q.GetCommentaryRows(new CommentaryRowsRequest { LineIds = lineIds, BookId = book, FromIndex = from, ToIndex = to, Ranges = ranges });
+        var list = new FullList();
+        for (int i = 0; i < window.Groups.Count; i++)
+        {
+            var head = window.Groups[i];
+            var d = rows.Details.FirstOrDefault(x => x.GroupIndex == i);
+            var mine = rows.Rows.Where(r => r.GroupIndex == i).OrderBy(r => r.Position).ToList();
+            if (mine.Count != head.LineCount) Fail($"group {i} (book {head.BookId}) counted {head.LineCount} line(s), rows read {mine.Count}");
+            list.Groups.Add(new FullGroup
+            {
+                BookId = head.BookId, Type = head.Type, ConnectionTypes = d?.ConnectionTypes ?? head.ConnectionTypes,
+                SectionLabel = d?.SectionLabel ?? "", SubSectionLabel = d?.SubSectionLabel, BookTitle = d?.BookTitle ?? "", TocPath = d?.TocPath ?? "",
+                LineIds = mine.Select(r => r.LineId).ToArray(), LineIndexes = mine.Select(r => r.LineIndex).ToArray(),
+            });
+        }
+        return list;
+    }
+
+    /// <summary>CommentaryGroup line ids and LineContentRow.Id became long: MessagePack must write
     /// the main library's ids exactly as it wrote them as int.</summary>
     static void IntLongEncodingCheck(SeforimDbQueries q, List<(long Line, int Book, int Index)> samples)
     {
         int arrays = 0, equal = 0;
         foreach (var (line, book, _) in samples)
-            foreach (var g in q.GetCommentaryListAcrossLibraries(new List<long> { line }, book, 0, 0).Groups)
+            foreach (var g in ListOf(q, new List<long> { line }, book, 0, 0).Groups)
             {
                 arrays++;
                 var asInt = MessagePackSerializer.Serialize(g.LineIds.Select(id => (int)id).ToArray());
@@ -202,14 +238,15 @@ static class LibraryLinksCheck
         }
         foreach (var (name, sql) in new[]
         {
-            ("ExternalLinksOfLineIndexes(3)", Sql("ExternalLinksOfLineIndexes", 3)),
-            ("ExternalLinksOfLineRange", Sql("ExternalLinksOfLineRange")),
+            ("ExternalLinkGroupCounts(3)", Sql("ExternalLinkGroupCounts", 3)),
+            ("ExternalLinkGroupCounts(range)", Sql("ExternalLinkGroupCounts", 0)),
+            ("ExternalLinkGroupWindow(3, 1)", Sql("ExternalLinkGroupWindow", 3, 1)),
             ("ExternalLinkTypesOfBook", Sql("ExternalLinkTypesOfBook")),
         })
         {
             using var cmd = lib.CreateCommand();
             cmd.CommandText = "EXPLAIN QUERY PLAN " + sql;
-            foreach (string p in new[] { "@bookId", "@from", "@to", "@p0", "@p1", "@p2" })
+            foreach (string p in new[] { "@bookId", "@from", "@to", "@p0", "@p1", "@p2", "@ks0", "@kt0", "@kc0", "@limit", "@offset" })
                 if (sql.Contains(p)) cmd.Parameters.AddWithValue(p, 1);
             using var r = cmd.ExecuteReader();
             var steps = new List<string>();
@@ -252,10 +289,10 @@ static class LibraryLinksCheck
             var info = q.GetBookById(globalBook);
             infoTimes.Add(sw.Elapsed.TotalMilliseconds);
             sw.Restart();
-            var list = q.GetCommentaryListAcrossLibraries(new List<long> { globalLine }, globalBook, 0, 0);
+            var list = ListOf(q, new List<long> { globalLine }, globalBook, 0, 0);
             listTimes.Add(sw.Elapsed.TotalMilliseconds);
             sw.Restart();
-            var range = q.GetCommentaryListAcrossLibraries(new List<long>(), globalBook, Math.Max(0, index - 5), index + 6);
+            var range = ListOf(q, new List<long>(), globalBook, Math.Max(0, index - 5), index + 6);
             rangeTimes.Add(sw.Elapsed.TotalMilliseconds);
             var ids = list.Groups.SelectMany(g => g.LineIds).Distinct().ToList();
             sw.Restart();

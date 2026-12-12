@@ -16,7 +16,7 @@
  */
 import type { CommentaryUserAnnotations } from './commentaryUserAnnotations'
 import { computed, effectScope, onScopeDispose, ref, shallowRef, watch, type EffectScope, type Ref } from 'vue'
-import { useCommentary, type CommentaryGroup } from './useCommentary'
+import { useCommentary, type CommentaryPanelInputs } from './useCommentary'
 import type { CommentarySlot } from '../bookViewTypes'
 import { createCommentarySyncFollower, type CommentarySyncFollower, type CommentarySyncMode, type CommentarySyncRegistry } from '../useBookViewScrollSync'
 import { logged } from '@/utils/errorLog'
@@ -25,18 +25,13 @@ import type { SearchableTree } from '../toc/tocSearchUtils'
 
 type SectionRange = { fromIndex: number; toIndex: number }
 
-/** The book's own line and the commentary load shared by every panel that follows it. */
+/** The book's own line, which every panel that follows the book shows. */
 export interface LiveCommentarySource {
-  groups: Ref<CommentaryGroup[]>
-  loading: Ref<boolean>
-  loadError: Ref<boolean>
   selectedLineId: Ref<number | null>
   commentaryLineId: Ref<number | null>
   /** The lines the commentary covers when a whole section or a range is picked. */
   sectionLineIds: () => number[] | null
   sectionRange: () => SectionRange | null
-  ensureLineContents: (lineIds: number[], growFirst?: number[], growThen?: number[]) => Promise<void>
-  trimLineContents: (panel: CommentarySlot, keep: ((lineId: number) => boolean) | null) => void
   /** Where every commentary source of this book view keeps the user's notes and highlights. */
   userAnnotations: CommentaryUserAnnotations
   /** The scroll sync's followers: a panel's own anchor joins them while it follows the book. */
@@ -65,7 +60,9 @@ export interface OwnCommentaryAnchor {
 
 interface OwnSource extends OwnCommentaryAnchor {
   scope: EffectScope
-  data: ReturnType<typeof useCommentary>
+  /** The anchor's selection: its section or range ids, and its range. */
+  lineIds: () => number[] | null
+  range: () => SectionRange | null
   follower: CommentarySyncFollower
 }
 
@@ -77,6 +74,8 @@ export function useCommentaryPanelSource(
   syncMode: Ref<CommentarySyncMode>,
   /** A closed panel needs no line of its own: nothing would show it. */
   visible: Ref<boolean>,
+  /** What of the panel decides its list (bound once the panel's pin and filter exist). */
+  inputs: CommentaryPanelInputs,
 ) {
   const own = shallowRef<OwnSource | null>(null)
   /**
@@ -116,13 +115,8 @@ export function useCommentaryPanelSource(
           void live.ensureLineIds(range.fromIndex, range.toIndex).catch(logged('useCommentaryPanelSource: ensureLineIds'))
         }
       }, { immediate: true })
-      const data = useCommentary(
-        () => commentaryLineId.value,
-        () => (isTaken() ? taken.value!.ids : live.sectionLineIdsIn(headingRange.value)),
-        () => bookId,
-        () => (isTaken() ? taken.value!.range : headingRange.value),
-        live.userAnnotations,
-      )
+      const lineIds = () => (isTaken() ? taken.value!.ids : live.sectionLineIdsIn(headingRange.value))
+      const range = () => (isTaken() ? taken.value!.range : headingRange.value)
 
       // Still following the book: every line the reader picks there comes here too (not
       // the book's scroll-sync loads - this panel follows the scroll in its own mode).
@@ -146,7 +140,7 @@ export function useCommentaryPanelSource(
         () => (followsBook.value && tocPickLineId.value == null ? syncMode.value : 'off'),
         commentaryLineId,
       )
-      return { scope, selectedLineId, commentaryLineId, clearSection, data, follower }
+      return { scope, selectedLineId, commentaryLineId, clearSection, lineIds, range, follower }
     })!
   }
 
@@ -161,8 +155,6 @@ export function useCommentaryPanelSource(
 
   function switchSource(needs: boolean) {
     if (needs === (own.value != null)) return
-    // The text this panel held in the source it is leaving is no longer needed there.
-    trimLineContents(slot, null)
     if (needs) {
       own.value = createOwnSource()
     } else {
@@ -213,22 +205,29 @@ export function useCommentaryPanelSource(
 
   onScopeDispose(releaseOwnSource)
 
-  function ensureLineContents(lineIds: number[], growFirst?: number[], growThen?: number[]): Promise<void> {
-    return (own.value?.data ?? live).ensureLineContents(lineIds, growFirst, growThen)
-  }
+  const selectedLineId = computed(() => (own.value ? own.value.selectedLineId.value : live.selectedLineId.value))
+  const commentaryLineId = computed(() => (own.value ? own.value.commentaryLineId.value : live.commentaryLineId.value))
 
-  function trimLineContents(panel: CommentarySlot, keep: ((lineId: number) => boolean) | null): void {
-    ;(own.value?.data ?? live).trimLineContents(panel, keep)
-  }
+  // This panel's list: its own (its commentator, its filter, its window), for the book's line
+  // or its own anchor. A closed panel reads nothing (and frees what it held).
+  const data = useCommentary(
+    {
+      lineId: () => (visible.value ? commentaryLineId.value : null),
+      lineIds: () => (own.value ? own.value.lineIds() : live.sectionLineIds()),
+      bookId: () => bookId,
+      range: () => (own.value ? own.value.range() : live.sectionRange()),
+    },
+    inputs,
+    live.userAnnotations,
+  )
 
   return {
-    groups: computed(() => (own.value ? own.value.data.groups.value : live.groups.value)),
-    loading: computed(() => (own.value ? own.value.data.loading.value : live.loading.value)),
-    loadError: computed(() => (own.value ? own.value.data.loadError.value : live.loadError.value)),
-    selectedLineId: computed(() => (own.value ? own.value.selectedLineId.value : live.selectedLineId.value)),
-    commentaryLineId: computed(() => (own.value ? own.value.commentaryLineId.value : live.commentaryLineId.value)),
-    ensureLineContents,
-    trimLineContents,
+    data,
+    groups: data.groups,
+    loading: data.loading,
+    loadError: data.loadError,
+    selectedLineId,
+    commentaryLineId,
     /** The panel's own anchor while it does not share the book's line, else null. */
     ownAnchor: computed<OwnCommentaryAnchor | null>(() => own.value),
     generation,

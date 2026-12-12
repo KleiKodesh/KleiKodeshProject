@@ -39,8 +39,8 @@ type CommentaryGroupRef = {
   bookId: number
   sectionLabel?: string
   subSectionLabel?: string
-  /** Positional index of the group's first line — the target its מקור link points at. */
-  lines?: ReadonlyArray<{ lineIndex: number }>
+  /** Line index of the group's first line — the target its source link points at. */
+  firstLineIndex?: number
 }
 
 export function useCommentaryCopy(
@@ -113,8 +113,9 @@ export function useCommentaryCopy(
      * ends may never have been.
      */
     ensureContentsForRange: (firstIndex: number, lastIndex: number) => Promise<void>
-    /** Fetches the text of every line in the document — the select-all copy. */
-    ensureAllContents: () => Promise<void>
+    /** Fetches the text of every line in the document — the select-all copy (a full read by
+     *  nature). Resolves to a release: the text is held untrimmed until it is called. */
+    ensureAllContents: () => Promise<() => void>
   },
   /** Opens the "report a mistake" dialog for the pressed commentary line. */
   onReportError?: () => void,
@@ -169,7 +170,7 @@ export function useCommentaryCopy(
    */
   function buildCommentarySourceHtml(group: CommentaryGroupRef, tocPath?: string): string {
     const source = buildCommentarySource(group.bookTitle, tocPath)
-    const lineIndex = group.lines?.[0]?.lineIndex
+    const lineIndex = group.firstLineIndex
     // lineIndex < 0 is real: a group with no text for the current line carries a -1
     // placeholder line, which would otherwise link to "?index=-1".
     if (group.bookId <= 0 || lineIndex == null || lineIndex < 0) return escapeHtml(source)
@@ -634,10 +635,16 @@ export function useCommentaryCopy(
     // The text itself first: a select-all or a selection that spans unmounted rows
     // is built from the model, and the model has text only for lines the scroller
     // fetched. Same activation budget as the notes warm-up below.
+    // A select-all's text stays held until the copy has read it (then `release`).
+    let copied = false
+    let release: (() => void) | null = null
     if (virtualizedSelection) {
       try {
         if (isSelectAll?.value) {
-          await awaitWithinActivationWindow(virtualizedSelection.ensureAllContents())
+          await awaitWithinActivationWindow(virtualizedSelection.ensureAllContents().then((done) => {
+            if (copied) done()
+            else release = done
+          }))
         } else {
           const rowIndexRange = virtualizedSelection.selectedRowIndexRange()
           if (rowIndexRange && rowIndexRange.lastRowIndex - rowIndexRange.firstRowIndex > 1) {
@@ -666,7 +673,12 @@ export function useCommentaryCopy(
         await awaitWithinActivationWindow(prepared)
       } catch { /* export degrades; proceed */ }
     }
-    triggerCopy(afterCopy, hostWindow.document)
+    try {
+      triggerCopy(afterCopy, hostWindow.document)
+    } finally {
+      copied = true
+      ;(release as (() => void) | null)?.()
+    }
   }
 
   // Select-all alone reads nothing: the document's text (and the notes) are read when the copy happens

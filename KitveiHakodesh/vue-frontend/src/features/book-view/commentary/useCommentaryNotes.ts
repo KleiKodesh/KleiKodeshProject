@@ -1,12 +1,12 @@
 /**
  * Manages user notes for all commentary books visible in the commentary panel.
  *
- * A line's notes arrive WITH its text (getCommentaryLineContents, kept in the shared
+ * A line's notes arrive WITH its text (getCommentaryWindow / getCommentaryRows, kept in the shared
  * CommentaryUserAnnotations and released with the text). A line edited here keeps its own
  * copy from then on. The export paths (select-all, copy with notes) read the notes of lines
  * whose text never landed through `loadNotesForLines`.
  *
- * lineIdToBookId comes from getGroups(): a new note is written under its line's own book.
+ * bookIdOfLine (the panels' held lists): a new note is written under its line's own book.
  */
 import { onScopeDispose, ref, watch } from 'vue'
 import { addUserNote, deleteUserNote, getUserNotes, updateUserNote } from '@/webview-host/userSettingsDb'
@@ -19,27 +19,23 @@ type NotesByLine = Map<number, Note[]>
 /** Lines per read on the export path: under SQLite's bound-parameter limit. */
 const LOAD_CHUNK = 400
 
-export function useCommentaryNotes(getGroups: () => CommentaryGroup[], source: CommentaryUserAnnotations) {
+export function useCommentaryNotes(
+  getGroups: () => CommentaryGroup[],
+  /** The commentary book of a line the panels hold (every window that arrived); undefined for none. */
+  bookIdOfLine: (lineId: number) => number | undefined,
+  source: CommentaryUserAnnotations,
+) {
   // Lines edited here, or read by an export before their text landed: their list is ours.
   const notesByLine = ref<NotesByLine>(new Map())
-  const lineIdToBookId = new Map<number, number>()
   const inFlight = new Map<number, Promise<void>>()
   let disposed = false
   onScopeDispose(() => { disposed = true })
 
-  watch(
-    getGroups,
-    (groups) => {
-      lineIdToBookId.clear()
-      for (const group of groups) {
-        if (group.bookId <= 0) continue
-        for (const line of group.lines) if (line.lineId > 0) lineIdToBookId.set(line.lineId, group.bookId)
-      }
-      // Our copies of lines no group shows any more are dropped (the database has every edit).
-      for (const id of notesByLine.value.keys()) if (!lineIdToBookId.has(id)) notesByLine.value.delete(id)
-    },
-    { immediate: true },
-  )
+  // A new list: our copies of lines no panel holds any more are dropped (the database has every
+  // edit; a line that arrives again brings its notes with its text).
+  watch(getGroups, () => {
+    for (const id of notesByLine.value.keys()) if (bookIdOfLine(id) == null) notesByLine.value.delete(id)
+  })
 
   /**
    * Immediate, awaitable load for the export paths: the notes of every line asked whose text
@@ -48,14 +44,14 @@ export function useCommentaryNotes(getGroups: () => CommentaryGroup[], source: C
    */
   async function loadNotesForLines(lineIds: number[]): Promise<void> {
     const ids = lineIds.filter((id) =>
-      id > 0 && lineIdToBookId.has(id) && !notesByLine.value.has(id) && !source.hasUserAnnotations(id))
+      id > 0 && bookIdOfLine(id) != null && !notesByLine.value.has(id) && !source.hasUserAnnotations(id))
     const waits = [...new Set(ids.filter((id) => inFlight.has(id)).map((id) => inFlight.get(id)!))]
     const pending = ids.filter((id) => !inFlight.has(id))
     const whole = (async () => {
       for (let i = 0; i < pending.length; i += LOAD_CHUNK) {
         if (disposed) return
         const chunk = pending.slice(i, i + LOAD_CHUNK)
-        const books = [...new Set(chunk.map((id) => lineIdToBookId.get(id)!))]
+        const books = [...new Set(chunk.map((id) => bookIdOfLine(id)!))]
         const rows = await getUserNotes(books, chunk)
         for (const id of chunk) if (!notesByLine.value.has(id)) notesByLine.value.set(id, [])
         for (const row of rows) addTo(notesByLine.value.get(row.lineId)!, { ...row })
@@ -107,7 +103,7 @@ export function useCommentaryNotes(getGroups: () => CommentaryGroup[], source: C
   // ── Mutations ──────────────────────────────────────────────────────────────
 
   async function createNote(lineId: number, startOffset: number, endOffset: number, quote: string): Promise<Note> {
-    const commentaryBookId = lineIdToBookId.get(lineId)
+    const commentaryBookId = bookIdOfLine(lineId)
     if (commentaryBookId == null) throw new Error('Unknown lineId')
     const row = await addUserNote(commentaryBookId, lineId, startOffset, endOffset, quote)
     const note: Note = { ...row }

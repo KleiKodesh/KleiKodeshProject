@@ -1348,14 +1348,6 @@ public sealed class Dispatcher(
                 }
 
                 // ── Seforim DB — commentary/links ──────────────────────────────
-                // The commentary panel's text batch plus the user's notes and highlights on it (Core).
-                case "getCommentaryLineContents":
-                {
-                    var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.BookView.CommentaryLineContents.Read(
-                        seforim.Queries, userSettings.AnnotationsOrNull, a.LineIds ?? new())));
-                }
-
                 case "getLineContents":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
@@ -1411,6 +1403,36 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<TocSectionArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(new TocSectionResult { Rows = seforim.Queries.GetTocSectionWithCommentary(a.MainBookId, a.CommentaryBookId, a.RangePairs, a.Direction != "prev") }));
+                }
+
+                // The commentary panel, windowed: a line change is ONE call (the list as metadata,
+                // the start row, the window there with its text); scrolling asks for more rows.
+                case "getCommentaryWindow":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.CommentaryWindowRequest>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.BookView.CommentaryWindowContents.ReadWindow(
+                        seforim.Queries, userSettings.AnnotationsOrNull, a)));
+                }
+
+                case "getCommentaryRows":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.CommentaryRowsRequest>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.BookView.CommentaryWindowContents.ReadRows(
+                        seforim.Queries, userSettings.AnnotationsOrNull, a)));
+                }
+
+                // Every group's details (no rows): the filter tree and the commentator picker, when opened.
+                case "getCommentaryGroupDetails":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.CommentaryPanelListRequest>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCommentaryGroupDetails(a)));
+                }
+
+                // The commentary panel's search, over its list's lines in Core: answers the matching rows.
+                case "commentarySearch":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.CommentarySearchRequest>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.SearchCommentaryList(fts.Coordinator, a, ct)));
                 }
 
                 case "getCommentaryFilterGroups":
@@ -1609,12 +1631,6 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<IsSelectionWithinArgs>(req.Args);
                     var outers = a.Outers.Select(o => (o.Selection, o.AtBookIds)).ToList();
                     return RpcResponse.Ok(MsgPack.Ser(new IsSelectionWithinResult { Within = seforim.Queries.IsSelectionWithin(a.Rules, a.AtBookIds, outers) }));
-                }
-
-                case "getCommentaryList":
-                {
-                    var a = MsgPack.De<CommentaryListArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCommentaryListAcrossLibraries(a.LineIds ?? new(), a.BookId, a.FromIndex, a.ToIndex)));
                 }
 
                 // Book and lineIndex of each line id, in one call.

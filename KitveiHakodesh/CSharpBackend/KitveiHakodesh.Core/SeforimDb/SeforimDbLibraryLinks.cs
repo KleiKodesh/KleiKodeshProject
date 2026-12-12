@@ -5,23 +5,16 @@ using KitveiHakodesh.Core.Settings;
 
 namespace KitveiHakodesh.Core.SeforimDb
 {
-    /// <summary>One row of an extra library's <c>external_link</c> table (the library's local ids).</summary>
-    internal readonly record struct ExternalLinkRow(
-        int SourceLineIndex, string TargetSource, string TargetTitle, int TargetLineIndex, string ConnectionType);
-
     /// <summary>
-    /// Links, commentary and footnotes of the books of an EXTRA library. Such a library has no
-    /// <c>link</c> table; its cross references sit in <c>external_link</c>: per source line (local book
-    /// id + line index) a target named by TITLE and line index, in the main library
-    /// (<c>targetSource = 'official'</c>) or in the same library (any other source), with one of four
-    /// connection types.
+    /// Cross references of the books of an EXTRA library. Such a library has no <c>link</c> table;
+    /// its cross references sit in <c>external_link</c>: per source line (local book id + line index)
+    /// a target named by TITLE and line index, in the main library (<c>targetSource = 'official'</c>)
+    /// or in the same library (any other source), with one of four connection types.
     ///
-    /// The commentary panel asks <see cref="GetCommentaryListAcrossLibraries"/>: a request about the
-    /// main library goes to <see cref="GetCommentaryList"/> exactly as before; a request about a
-    /// library book reads that library's links, resolves each target title to a book (exact title,
-    /// then the catalog's folded spelling when that names ONE book), reads the target line ids by
-    /// index from the target book's own file, lifts every id into the global id space and builds the
-    /// SAME groups (<see cref="BuildCommentaryGroups"/>), so the page needs no change.
+    /// The commentary panel reads the <c>external_link</c> counts and windows in SQL
+    /// (SeforimDbCommentaryWindow.cs). This file only resolves target titles to books (exact title,
+    /// then the catalog's folded spelling when that names ONE book), reads target line ids by index
+    /// from the target book's own file, and lifts ids and book facts into the global id space.
     ///
     /// Types: SOURCE -> SOURCE (the text the line is based on), REFERENCE -> REFERENCE, COMMENTARY ->
     /// COMMENTARY, FOOTNOTES -> COMMENTARY (the footnotes are lines of a notes book of the library;
@@ -47,109 +40,6 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>How a target title was resolved (the CI rig reports the rate).</summary>
         internal enum ExternalTitleMatch { None, Exact, Folded }
-
-        /// <summary>
-        /// The commentary panel's groups for lines of any library. The main library's lines (ids below
-        /// 2^40, book ids below <see cref="SeforimDbLibraryId.SmallIdBand"/>) are answered by
-        /// <see cref="GetCommentaryList"/> unchanged; a book or lines of an extra library by its
-        /// <c>external_link</c> table.
-        /// </summary>
-        public CommentaryList GetCommentaryListAcrossLibraries(List<long> lineIds, int bookId, int fromIndex, int toIndex)
-        {
-            const long firstLibraryLine = 1L << SeforimDbLibraryId.LargeIdShift;
-            lineIds ??= new List<long>();
-            int slot = bookId >= SeforimDbLibraryId.SmallIdBand
-                ? SeforimDbLibraryId.ResolveSmall(bookId).Slot
-                : lineIds.Find(id => id >= firstLibraryLine && !SeforimDbNoteIds.IsVirtual(id)) is long libraryLine and > 0
-                    ? SeforimDbLibraryId.ResolveLarge(libraryLine).Slot
-                    : 0;
-            if (slot == 0)
-                return GetCommentaryList(lineIds.FindAll(id => id < firstLibraryLine).ConvertAll(id => (int)id), bookId, fromIndex, toIndex);
-            return GetCommentaryListOfAdditionalLibrary(slot, lineIds, bookId, fromIndex, toIndex);
-        }
-
-        private CommentaryList GetCommentaryListOfAdditionalLibrary(int slot, List<long> lineIds, int bookId, int fromIndex, int toIndex)
-        {
-            var reader = ReaderOfLibrary(slot);
-            if (reader == null || !reader.CurrentSchema().HasExternalLinkTable) return new CommentaryList();
-
-            var links = reader.ExternalLinksOf(slot, lineIds, bookId, fromIndex, toIndex);
-            if (links.Count == 0) return new CommentaryList();
-
-            // (target book, canonical type) -> target line indexes, in the order first seen.
-            var targetIndexes = new List<(int BookId, string Type, List<int> Indexes, HashSet<int> Seen)>();
-            var at = new Dictionary<(int, string), int>();
-            var typesByBook = new Dictionary<int, List<string>>();
-            foreach (var link in links)
-            {
-                string? type = CanonicalExternalConnectionType(link.ConnectionType);
-                if (type == null || link.TargetLineIndex < 0) continue;
-                int target = ResolveExternalTargetBook(slot, link.TargetSource, link.TargetTitle).BookId;
-                if (target == 0) continue;
-                if (!at.TryGetValue((target, type), out int i))
-                {
-                    at[(target, type)] = i = targetIndexes.Count;
-                    targetIndexes.Add((target, type, new List<int>(), new HashSet<int>()));
-                    if (!typesByBook.TryGetValue(target, out var types)) typesByBook[target] = types = new List<string>();
-                    if (!types.Contains(type)) types.Add(type);
-                }
-                if (targetIndexes[i].Seen.Add(link.TargetLineIndex)) targetIndexes[i].Indexes.Add(link.TargetLineIndex);
-            }
-            if (targetIndexes.Count == 0) return new CommentaryList();
-
-            // Each target book's line ids, read from its own file, in the global id space.
-            var lineIdOf = new Dictionary<(int BookId, int LineIndex), long>();
-            foreach (var book in targetIndexes.GroupBy(t => t.BookId))
-            {
-                var indexes = book.SelectMany(t => t.Indexes).Distinct().ToList();
-                foreach (var (index, id) in LineIdsByIndexesAcrossLibraries(book.Key, indexes))
-                    lineIdOf[(book.Key, index)] = id;
-            }
-
-            var facts = new CommentaryBookFacts(BookFactsAcrossLibraries(targetIndexes.Select(t => t.BookId).Distinct().ToList()));
-            var entries = new List<ListEntry>();
-            foreach (var (target, type, indexes, _) in targetIndexes)
-            {
-                var ids = new List<long>();
-                var indexById = new Dictionary<long, int>();
-                foreach (int index in indexes)
-                    if (lineIdOf.TryGetValue((target, index), out long id))
-                    {
-                        ids.Add(id);
-                        indexById[id] = index;
-                    }
-                if (ids.Count > 0) entries.Add(NewEntry(target, typesByBook[target], type, ids, indexById, facts));
-            }
-            var groups = BuildCommentaryGroups(entries);
-            bool sectionMode = lineIds is { Count: > 1 } || (lineIds is not { Count: > 0 } && toIndex > fromIndex);
-            AttachTocPaths(groups, sectionMode);
-            AttachProtection(groups);
-            return new CommentaryList { Groups = groups };
-        }
-
-        /// <summary>The external links of the asked lines (this reader is the library's own): the lines
-        /// of <paramref name="globalLineIds"/> that belong to library <paramref name="slot"/>, or - when
-        /// none are given - the line range of <paramref name="globalBookId"/>.</summary>
-        private List<ExternalLinkRow> ExternalLinksOf(int slot, List<long> globalLineIds, int globalBookId, int fromIndex, int toIndex)
-        {
-            var locals = new List<long>();
-            foreach (long id in globalLineIds)
-            {
-                if (SeforimDbNoteIds.IsVirtual(id)) continue;
-                var (lineSlot, local) = SeforimDbLibraryId.ResolveLarge(id);
-                if (lineSlot == slot) locals.Add(local);
-            }
-            if (locals.Count > 0)
-            {
-                var rows = new List<ExternalLinkRow>();
-                foreach (var book in ReadLinePositions(locals).GroupBy(p => p.BookId))
-                    rows.AddRange(ReadExternalLinks(book.Key, book.Select(p => p.LineIndex).ToList()));
-                return rows;
-            }
-            if (globalBookId >= SeforimDbLibraryId.SmallIdBand && toIndex > fromIndex)
-                return ReadExternalLinksInRange(SeforimDbLibraryId.ResolveSmall(globalBookId).LocalId, fromIndex, toIndex);
-            return new List<ExternalLinkRow>();
-        }
 
         /// <summary>The panel's canonical type of an external link type; null for one it does not show.</summary>
         internal static string? CanonicalExternalConnectionType(string type) => type.ToUpperInvariant() switch

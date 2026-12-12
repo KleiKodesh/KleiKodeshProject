@@ -388,21 +388,6 @@ public sealed class CatalogTreeArgs { public string? Path { get; set; } public b
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class CatalogTreeResult { public CatalogTreeNode? Tree { get; set; } }
 
-/// <summary>The lines whose commentary panel is wanted: their ids, or - when LineIds is empty -
-/// the lines of BookId with lineIndex in [FromIndex, ToIndex). BookId is the book the lines
-/// belong to (0 = unknown). The result is Core's CommentaryList as-is.</summary>
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class CommentaryListArgs
-{
-    /// <summary>long: a line of an extra library has an id above 2^40 (its links come from its
-    /// external_link table, GetCommentaryListAcrossLibraries).</summary>
-    public List<long> LineIds { get; set; } = new();
-
-    public int BookId { get; set; }
-    public int FromIndex { get; set; }
-    public int ToIndex { get; set; }
-}
-
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class LineIdArgs { public int LineId { get; set; } }
 

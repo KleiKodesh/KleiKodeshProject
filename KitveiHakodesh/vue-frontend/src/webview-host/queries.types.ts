@@ -209,34 +209,104 @@ export interface UserEdition {
   isOnDisk: boolean
 }
 
-/** A book's lines with lineIndex in [fromIndex, toIndex): a section sent as its bounds. */
-export interface BookLineRange {
+
+// ── Links ─────────────────────────────────────────────────────────────────────
+
+/** Which lines the commentary is for: ids, or (lineIds empty) a book's [fromIndex, toIndex). */
+export interface CommentarySelectionArgs {
+  lineIds: number[]
   bookId: number
   fromIndex: number
   toIndex: number
 }
 
-// ── Links ─────────────────────────────────────────────────────────────────────
+/** A panel's check tree as Core reads it (the page's uncheckedCommentaryBooks state). */
+export interface CommentaryCheckFilterArgs {
+  root: boolean | null
+  sections: { key: string; checked: boolean }[]
+  subsections: { key: string; checked: boolean }[]
+  books: { bookId: number; checked: boolean }[]
+}
 
-/**
- * One row group of the commentary panel, as Core builds it (getCommentaryList): a book in one
- * section with the lines of the tapped line(s) it comments on. Lines are parallel arrays -
- * ids and indexes only, ascending by index; their text comes per window.
- */
-export interface CommentaryListGroup {
+/** What decides one panel's list (Core CommentaryPanelListRequest). */
+export interface CommentaryPanelListArgs extends CommentarySelectionArgs {
+  pinned: { bookId: number; sectionLabel: string; subSectionLabel: string } | null
+  filter: CommentaryCheckFilterArgs | null
+  scannedDafBookTitle: string | null
+}
+
+/** A group as the scroller needs it (Core CommentaryGroupHead): rows = 1 header + lineCount. */
+export interface CommentaryGroupHead {
   bookId: number
+  type: string
+  lineCount: number
+  placeholder: boolean
+  /** The book's types in the list (the header's connection types). */
+  connectionTypes: string[]
+}
+
+/** What a group's header shows (Core CommentaryGroupDetails). */
+export interface CommentaryGroupDetails extends CommentaryGroupHead {
+  groupIndex: number
   bookTitle: string
   path: string
   connectionTypes: string[]
-  lineIds: number[]
-  lineIndexes: number[]
   category: string
   sectionLabel: string
   subSectionLabel: string | null
-  /** The chapter path beside the title in the group's header ('' when none); Core resolves it. */
+  /** The chapter path beside the title in the group's header ('' when none). */
   tocPath: string
   /** The publisher's limits on the book (copy limit); null = none. */
   protection?: BookProtection | null
+  /** Line index of the group's first line; -1 when unknown. */
+  firstLineIndex: number
+}
+
+/** One line row of a window: `position` is its place in its group. */
+export interface CommentaryWindowRow {
+  groupIndex: number
+  position: number
+  lineId: number
+  lineIndex: number
+  content: string
+}
+
+/** A window's details and rows, with the user's notes and highlights on them. */
+export interface CommentaryRowsAnswer {
+  details: CommentaryGroupDetails[]
+  rows: CommentaryWindowRow[]
+  userNotes: import('./userSettingsDb').UserNoteRow[]
+  userHighlights: import('./userSettingsDb').UserHighlightRow[]
+}
+
+/** The answer to a line change (Core CommentaryWindowResult). */
+export interface CommentaryWindowAnswer {
+  groups: CommentaryGroupHead[]
+  startRow: number
+  startReason: 'saved' | 'pinned' | 'top'
+  window: CommentaryRowsAnswer
+}
+
+/** Positions [fromPos, toPos) of one group of a held list. */
+export interface CommentaryGroupRangeArgs {
+  groupIndex: number
+  bookId: number
+  type: string
+  placeholder: boolean
+  fromPos: number
+  toPos: number
+  withDetails: boolean
+  /** The book's types in the list (its head's connectionTypes): its details match the first window's. */
+  bookTypes: string[]
+}
+
+/** The rows of a panel's list that match a search (Core CommentarySearchResult). */
+export interface CommentarySearchAnswer {
+  /** The query language answered (`words` = what it matched); false = a substring search. */
+  language: boolean
+  rows: number[]
+  counts: number[]
+  words: string[]
 }
 
 /** Per-word link anchor (schema v2+ `link_anchor` table; absent in current v1 DBs). */

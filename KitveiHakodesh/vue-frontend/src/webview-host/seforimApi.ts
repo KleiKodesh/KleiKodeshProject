@@ -12,8 +12,9 @@ import { ref } from 'vue'
 import { serviceCall } from './serviceClient'
 import type {
   BookInfo, BookMetadataRow, TocEntry, AltTocStructure,
-  LineRow, BookVersionRow, HebrewBooksEdition, HebrewBooksEditionsResult, UserEdition, BookLineRange, WordLinkAnchor, WordLinkTargetRow, LineNote,
-  RelatedBook, RelatedBooksList, CommentaryFilterGroup, CommentaryListGroup,
+  LineRow, BookVersionRow, HebrewBooksEdition, HebrewBooksEditionsResult, UserEdition, WordLinkAnchor, WordLinkTargetRow, LineNote,
+  RelatedBook, RelatedBooksList, CommentaryFilterGroup,
+  CommentaryPanelListArgs, CommentarySearchAnswer, CommentaryWindowAnswer, CommentaryRowsAnswer, CommentaryGroupRangeArgs, CommentaryGroupDetails,
 } from './queries.types'
 
 /** Runs a named seforim operation on the service. One call per capability, no branch. */
@@ -465,16 +466,6 @@ export async function getWordLinkPreview(lineId: number): Promise<WordLinkPrevie
   return seforimOp<WordLinkPreview>('getWordLinkPreview', { lineId })
 }
 
-/** The commentary panel's text for a batch of lines (any books) plus the user's notes and
- *  highlights on them, in ONE call (Core CommentaryLineContents). */
-export async function getCommentaryLineContents(lineIds: number[]): Promise<{
-  rows: { id: number; content: string }[]
-  userNotes: import('./userSettingsDb').UserNoteRow[]
-  userHighlights: import('./userSettingsDb').UserHighlightRow[]
-}> {
-  return seforimOp('getCommentaryLineContents', { lineIds })
-}
-
 /** Content backfill for a batch of line ids. */
 export async function getLineContents(lineIds: number[]): Promise<{ id: number; content: string }[]> {
   return (await seforimOp<{ rows: { id: number; content: string }[] }>('getLineContents', { lineIds })).rows
@@ -491,17 +482,38 @@ export async function getDefaultCommentators(bookId: number): Promise<{ commenta
 // ── The commentary panel's structure ──────────────────────────────────────────
 
 /**
- * The commentary panel's whole structure for the tapped line(s), in display order - Core builds
- * it in one call (which books link here, their titles, sections and order). Lines are ids and
- * indexes only; their text comes per window. `lines` is the tapped line ids, or a book's line
- * range (a section sent as its bounds).
+ * A line change in one commentary panel: ONE call. Core answers the panel's groups as metadata
+ * (book, type, line count), the row the panel opens at (`savedRow` when the same list comes back,
+ * else the pinned commentator, else the top) and the window there with its text and the user's
+ * notes and highlights on it.
  */
-export async function getCommentaryList(lines: number[] | BookLineRange, bookId: number): Promise<CommentaryListGroup[]> {
-  const args = Array.isArray(lines)
-    ? { lineIds: lines, bookId, fromIndex: 0, toIndex: 0 }
-    : { lineIds: [], bookId: lines.bookId, fromIndex: lines.fromIndex, toIndex: lines.toIndex }
-  if (Array.isArray(lines) && lines.length === 0) return []
-  return (await seforimOp<{ groups: CommentaryListGroup[] }>('getCommentaryList', args)).groups
+export async function getCommentaryWindow(
+  args: CommentaryPanelListArgs & { savedRow: number | null; rowsBefore: number; rowsAfter: number },
+): Promise<CommentaryWindowAnswer> {
+  return seforimOp<CommentaryWindowAnswer>('getCommentaryWindow', args)
+}
+
+/** More of a commentary list the page holds: the rows of these group ranges with their text, and
+ *  the details of the groups asked `withDetails`. `args`: what the list was loaded for. */
+export async function getCommentaryRows(
+  args: CommentaryPanelListArgs, ranges: CommentaryGroupRangeArgs[],
+): Promise<CommentaryRowsAnswer> {
+  return seforimOp<CommentaryRowsAnswer>('getCommentaryRows', { ...args, ranges })
+}
+
+/** The commentary panel's search over its list's lines, in Core: the matching rows and counts.
+ *  `withinRows`: search only these rows (the previous query's matches, when the query only grew). */
+export async function commentarySearch(
+  args: CommentaryPanelListArgs,
+  query: string,
+  options: { language: boolean; maxWordDistance: number | null; requireOrdered: boolean; withinRows: number[] | null },
+): Promise<CommentarySearchAnswer> {
+  return seforimOp<CommentarySearchAnswer>('commentarySearch', { ...args, query, ...options })
+}
+
+/** Every group's details, no rows: the filter tree's live groups (no pin, no filter). */
+export async function getCommentaryGroupDetails(args: CommentaryPanelListArgs): Promise<CommentaryGroupDetails[]> {
+  return (await seforimOp<{ groups: CommentaryGroupDetails[] }>('getCommentaryGroupDetails', args)).groups
 }
 
 /** The commentary filter tree's groups for a book, in display order (Core builds them). */

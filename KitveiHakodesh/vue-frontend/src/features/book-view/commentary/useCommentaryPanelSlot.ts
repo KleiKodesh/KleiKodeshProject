@@ -22,12 +22,12 @@
  * That is what makes the two panels genuinely independent views of one line.
  */
 import type { CommentaryUserAnnotations } from './commentaryUserAnnotations'
-import { reactive, ref, computed, shallowRef, watch } from 'vue'
+import { reactive, ref, computed, shallowReactive, shallowRef, watch } from 'vue'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useCommentarySearch } from './useCommentarySearch'
 import { useCommentaryRender } from './useCommentaryRender'
-import { useGroupsForDisplay, filterVisibleGroups } from './useCommentary'
-import { commentaryScopeKey } from './uncheckedCommentaryBooks'
+import type { CommentaryPanelInputs } from './useCommentary'
+import { commentaryCheckFilterOf, commentaryScopeKey } from './uncheckedCommentaryBooks'
 import { usePinnedCommentary } from '../useBookViewPinnedCommentary'
 import { useCommentaryPanelDetach } from './useCommentaryPanelDetach'
 import { useCommentaryPanelSource, type LiveCommentarySource } from './useCommentaryPanelSource'
@@ -89,30 +89,20 @@ export type CommentaryFilterTab = 'tree' | 'toc'
 /** The fetch layer and line-level annotations both panels read from. */
 export interface SharedCommentaryDeps extends LiveCommentarySource {
   bookId: number | undefined
-  groups: import('vue').Ref<CommentaryGroup[]>
-  staticFilterGroups: import('vue').Ref<CommentaryGroup[]>
-  /** False until staticFilterGroups has loaded; gates the no-text placeholder,
-   *  whose POSITION comes from that ordering. */
-  staticFilterGroupsLoaded: import('vue').Ref<boolean>
-  loading: import('vue').Ref<boolean>
-  loadError: import('vue').Ref<boolean>
   /** The lines the commentary covers when a whole section or a range is picked. */
   sectionLineIds: () => number[] | null
   sectionRange: () => { fromIndex: number; toIndex: number } | null
-  ensureLineContents: (lineIds: number[], growFirst?: number[], growThen?: number[]) => Promise<void>
-  trimLineContents: (panel: CommentarySlot, keep: ((lineId: number) => boolean) | null) => void
   userAnnotations: CommentaryUserAnnotations
   selectedLineId: import('vue').Ref<number | null>
   commentaryLineId: import('vue').Ref<number | null>
   hasCommentaries: import('vue').Ref<boolean>
   lines: () => { loadedCount: number }
-  ensureStaticFilterGroupsLoaded: () => void
   getHighlightsForLine: (lineId: number) => Highlight[]
   getNotesForLine: (lineId: number) => Note[]
   getWordLinkAnchorsForLine: (lineId: number) => WordLinkAnchor[]
   getLineNotesForLine: (lineId: number) => LineNote[]
-  /** Left out of every panel (over the scanned daf: the commentaries printed on it). */
-  hiddenOnScan: (group: CommentaryGroup) => boolean
+  /** The book's title while its scanned daf is shown (the panels leave out the commentaries printed on it), else null. */
+  scannedDafBookTitle: () => string | null
 }
 
 export function useCommentaryPanelSlot(
@@ -130,12 +120,23 @@ export function useCommentaryPanelSlot(
   const getCommentaryZoom = () =>
     shared.bookId != null ? bookViewStore.getCommentaryZoom(tabId, shared.bookId, slot) : 100
 
+  // What of this panel decides its list; bound below, once its pin and filter exist (reactive,
+  // so the list's watchers see the bound functions).
+  const inputs = shallowReactive<CommentaryPanelInputs>({
+    pinned: () => null,
+    pinSettled: () => false,
+    filter: () => commentaryCheckFilterOf(scopeKey),
+    scannedDafBookTitle: shared.scannedDafBookTitle,
+    savedRow: () => null,
+    filterOpen: () => false,
+  })
+
   const panel = useBookViewCommentaryPanel(
     shared.selectedLineId,
     shared.commentaryLineId,
     shared.lines,
     shared.hasCommentaries,
-    shared.ensureStaticFilterGroupsLoaded,
+    () => { void source.data.ensureStaticFilterGroupsLoaded() },
   )
 
   // The line this panel shows and its commentary: the book's, unless the panel follows
@@ -143,17 +144,19 @@ export function useCommentaryPanelSlot(
   // told to stop following the book.
   const detachment = useCommentaryPanelDetach(slot)
   const { syncMode, setSyncMode } = useCommentarySyncMode(slot)
-  const source = useCommentaryPanelSource(slot, shared.bookId, shared, detachment.followsBook, syncMode, panel.commentaryVisible)
+  const source = useCommentaryPanelSource(slot, shared.bookId, shared, detachment.followsBook, syncMode, panel.commentaryVisible, inputs)
 
-  // Books with content on the line this panel shows - the filter tree greys the rest.
-  // null: no line to compare with. Kept as it was while a load is in flight, so the
-  // tree does not flicker; a line with no commentary at all gives an empty set.
+  // Books with content on the line this panel shows - the filter tree greys the rest. From the
+  // line's UNFILTERED groups (an unchecked book still has text), read while the tree is open.
+  // null: no line to compare with. Kept as it was while a read is in flight, so the tree does
+  // not flicker; a line with no commentary at all gives an empty set.
   const liveBookIds = shallowRef<Set<number> | null>(null)
   watch(
-    [source.loading, source.commentaryLineId, source.groups],
-    ([loading, lineId, groups]) => {
-      if (loading) return
-      liveBookIds.value = lineId == null ? null : new Set(groups.map((group) => group.bookId))
+    [source.loading, source.commentaryLineId, source.data.liveFilterGroups, source.data.liveFilterGroupsLoaded],
+    ([loading, lineId, live, loaded]) => {
+      if (lineId == null) { liveBookIds.value = null; return }
+      if (loading || !loaded) return
+      liveBookIds.value = new Set(live.filter((group) => !group.placeholder).map((group) => group.bookId))
     },
     { immediate: true },
   )
@@ -169,33 +172,17 @@ export function useCommentaryPanelSlot(
     FALLS_BACK_TO_FIRST_DEFAULT[slot],
   )
 
-  const groupsForDisplay = useGroupsForDisplay(
-    () => source.groups.value,
-    () => pinnedCommentaryGroup.value?.bookId ?? null,
-    () => shared.staticFilterGroups.value,
-    () => source.selectedLineId.value,
-    () => shared.staticFilterGroupsLoaded.value,
-    () => source.commentaryLineId.value,
-    () => pinnedCommentaryGroup.value?.bookTitle,
-  )
+  // The panel's list as Core built it for this panel: its commentator's "no text" row, its
+  // check tree and the scanned-daf rule already applied. The panel's search scans this same
+  // list, so a flat index means the same row in both.
+  const groupsForDisplay = source.groups
+  const visibleGroups = source.groups
 
-  // The scroller is created at the commentator's row, so it waits until that row can
-  // be in the list. A commentator with no text on this line is shown by a "no text"
-  // row that groupsForDisplay can only place once the full commentator list has
-  // loaded; without this wait the scroller opened at the top whenever the line's
-  // commentary arrived first.
-  const isPinSettled = computed(() => {
-    if (!isPinKnown.value) return false
-    const pinned = pinnedCommentaryGroup.value
-    if (pinned == null || shared.staticFilterGroupsLoaded.value) return true
-    return source.groups.value.some((group) => group.bookId === pinned.bookId)
-  })
-
-  // Exactly the rows this panel renders. The panel's search scans this same list,
-  // so a flat index means the same row in both.
-  const visibleGroups = computed(() =>
-    filterVisibleGroups(groupsForDisplay.value, scopeKey, treeState.visibilityList).filter((group) => !shared.hiddenOnScan(group)),
-  )
+  // The list waits until the panel knows its commentator (Core opens the list there).
+  inputs.pinned = () => pinnedCommentaryGroup.value
+  inputs.pinSettled = () => isPinKnown.value
+  inputs.savedRow = () => panel.commentaryScrollIndex.value ?? null
+  inputs.filterOpen = () => filterOpen.value
 
   // ── This panel's filter tree ────────────────────────────────────────────────
   // Every panel owns its own tree, so all of them can be open at once and none
@@ -210,7 +197,7 @@ export function useCommentaryPanelSlot(
     if (!panel.commentaryVisible.value) return
     filterOpen.value = !filterOpen.value
     // The full book list is only worth fetching once a tree actually opens.
-    if (filterOpen.value) shared.ensureStaticFilterGroupsLoaded()
+    if (filterOpen.value) void source.data.ensureStaticFilterGroupsLoaded()
   }
 
   function closeFilter() {
@@ -249,6 +236,7 @@ export function useCommentaryPanelSlot(
   const search = useCommentarySearch(
     () => visibleGroups.value,
     () => viewRef()?.topVisibleFlatIndex ?? 0,
+    () => source.data.listArgs(),
   )
 
   return {
@@ -266,7 +254,6 @@ export function useCommentaryPanelSlot(
     setSyncMode,
     source,
     pinnedCommentaryGroup,
-    isPinSettled,
     restorePin,
     setCommentator,
     pinExplicitly,
