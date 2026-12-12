@@ -21,8 +21,11 @@ public static unsafe class WindowsSpellChecker
 
     static readonly ConcurrentDictionary<string, nint> Checkers = new(StringComparer.OrdinalIgnoreCase);
     static readonly object CreateLock = new();
-    /// <summary>Languages Windows has no dictionary for: remembered, so each call fails at once with the same message.</summary>
-    static readonly ConcurrentDictionary<string, string> Unsupported = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Languages Windows had no dictionary for, and when: each call fails at once for a while, then Windows is asked again (the user may add the language).</summary>
+    static readonly ConcurrentDictionary<string, (string Message, DateTime At)> Unsupported = new(StringComparer.OrdinalIgnoreCase);
+    static readonly TimeSpan UnsupportedRetry = TimeSpan.FromMinutes(5);
+    /// <summary>This thread entered COM (MTA, or the mode it already had).</summary>
+    [ThreadStatic] static bool threadInCom;
     const int CoinitMultithreaded = 0;
     const int RpcEChangedMode = unchecked((int)0x80010106);
 
@@ -37,18 +40,32 @@ public static unsafe class WindowsSpellChecker
     static void Release(nint instance) { if (instance != 0) ((delegate* unmanaged[Stdcall]<nint, uint>)Slot(instance, 2))(instance); }
     static void Check(int hr, string what) { if (hr < 0) throw new InvalidOperationException($"Windows spell checker: {what} failed (0x{hr:X8})."); }
 
+    static void ThrowIfKnownUnsupported(string language)
+    {
+        if (!Unsupported.TryGetValue(language, out var known)) return;
+        if (DateTime.UtcNow - known.At < UnsupportedRetry) throw new SpellCheckLanguageNotSupportedException(known.Message);
+        Unsupported.TryRemove(language, out _);
+    }
+
+    /// <summary>Every thread that calls the checker enters COM first (a native-AOT thread is not made MTA for us); S_FALSE / another mode: fine.</summary>
+    static void EnsureThreadInCom()
+    {
+        if (threadInCom) return;
+        int init = CoInitializeEx(0, CoinitMultithreaded);
+        if (init < 0 && init != RpcEChangedMode) Check(init, "CoInitializeEx");
+        threadInCom = true;
+    }
+
     /// <summary>The checker for `language`; throws when Windows has no dictionary for it.</summary>
     static nint CheckerFor(string language)
     {
+        EnsureThreadInCom();
         if (Checkers.TryGetValue(language, out nint found)) return found;
-        if (Unsupported.TryGetValue(language, out string? message)) throw new SpellCheckLanguageNotSupportedException(message);
+        ThrowIfKnownUnsupported(language);
         lock (CreateLock)
         {
             if (Checkers.TryGetValue(language, out found)) return found;
-            if (Unsupported.TryGetValue(language, out message)) throw new SpellCheckLanguageNotSupportedException(message);
-            // the thread may not have entered COM yet (a native-AOT thread is not made MTA for us); S_FALSE / another mode: fine
-            int init = CoInitializeEx(0, CoinitMultithreaded);
-            if (init < 0 && init != RpcEChangedMode) Check(init, "CoInitializeEx");
+            ThrowIfKnownUnsupported(language);
             nint factory = 0;
             Guid clsid = FactoryClsid, iid = FactoryIid;
             Check(CoCreateInstance(&clsid, 0, ClsctxInprocServer, &iid, &factory), "creating the spell checker factory");
@@ -62,7 +79,7 @@ public static unsafe class WindowsSpellChecker
                     if (supported == 0)
                     {
                         string noDictionary = $"Windows has no spell checking dictionary for \"{language}\" (add the language in Windows settings).";
-                        Unsupported[language] = noDictionary;
+                        Unsupported[language] = (noDictionary, DateTime.UtcNow);
                         throw new SpellCheckLanguageNotSupportedException(noDictionary);
                     }
                     Check(((delegate* unmanaged[Stdcall]<nint, char*, nint*, int>)Slot(factory, 5))(factory, tag, &checker), "CreateSpellChecker");

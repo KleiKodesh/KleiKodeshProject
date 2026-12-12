@@ -329,18 +329,24 @@ const contextMenu = useFastDocViewContextMenu({
   copySelection: editor ? () => editor!.copySelection() : undefined,
 })
 // editing mode: Hebrew spell checking of the mounted rows; a misspelled word's suggestions head the menu
-const spelling = editor ? useFastDocViewSpelling({ host: scrollerElement, editor }) : null
+const spelling = editor ? useFastDocViewSpelling({ host: scrollerElement, editor, onSpliced: fastDocument.onSpliced }) : null
 const contextMenuItems = computed(() => spelling && spelling.menuItems.value.length > 0 ? [...spelling.menuItems.value, ...contextMenu.items] : contextMenu.items)
-function onScrollerContextMenu(event: MouseEvent): void {
-  spelling?.prepareMenu(event.clientX, event.clientY)
-  void contextMenuRef.value?.show(event)
+async function onScrollerContextMenu(event: MouseEvent): Promise<void> {
+  event.preventDefault()
+  await spelling?.prepareMenu(event.clientX, event.clientY)
+  void contextMenuRef.value?.showAtPosition(event.clientX, event.clientY)
 }
 const { selectAllInContainer, isSelectAll: isContinuousSelectAll } = useScopedKeys(scrollerElement, {
   onCtrlF: () => openSearch(),
   onCtrlShiftV: () => contextMenu.onPasteIntoWord(),
   onCtrlShiftC: () => contextMenu.onSearchInRepository(),
 })
-useContextMenuLongPress(scrollerElement, (event) => contextMenuRef.value?.showAtPosition(event.clientX, event.clientY))
+useContextMenuLongPress(scrollerElement, (event) => {
+  void (async () => {
+    await spelling?.prepareMenu(event.clientX, event.clientY)
+    await contextMenuRef.value?.showAtPosition(event.clientX, event.clientY)
+  })().catch(logged('FastDocViewPage: long-press menu'))
+})
 
 // In-document search (Ctrl+F): the book view's own search bar (ReadingSearchBar, floating over
 // the text) and its behaviour; only the hit source differs - the service finds hit blocks (and how

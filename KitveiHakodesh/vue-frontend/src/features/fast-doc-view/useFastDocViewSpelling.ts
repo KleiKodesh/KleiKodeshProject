@@ -30,8 +30,12 @@ const NO_DICTIONARY = 'no spell checking dictionary'
 interface SharedHighlight { add(range: Range): unknown; delete(range: Range): boolean }
 /** One highlight per window, shared by every editor drawn in it: each adds and removes only its own ranges. */
 const windowHighlights = new WeakMap<object, SharedHighlight>()
-/** Set when Windows has no dictionary: checking stops for the session (logged once). */
-let noDictionary = false
+/** How long the menu waits for suggestions not known yet; later ones go in one submenu row (the menu's height never changes). */
+const SUGGESTIONS_WAIT_MS = 300
+
+type Target = { block: number; start: number; length: number; word: string }
+/** A letter or mark of a word (Hebrew points included): a replaced word's ends must not touch one. */
+const WORD_CHAR = /[\p{L}\p{M}\p{N}'"\u05F3\u05F4]/u
 
 /** Words ignored this session (every notebook, every window). */
 const ignoredWords = new Set<string>()
@@ -43,6 +47,8 @@ export function useFastDocViewSpelling(options: {
     placeAt: (node: Node, offset: number) => { block: number; offset: number } | null
     replaceText: (block: number, offset: number, length: number, text: string) => void
   }
+  /** The editor's splices of the block list (first..oldLast became first..newLast); returns the unsubscribe. */
+  onSpliced: (listener: (first: number, oldLast: number, newLast: number) => void) => () => void
 }) {
   const hostWindow = useHostWindow()
   const checked = new Map<string, SpellingError[]>()
@@ -52,6 +58,15 @@ export function useFastDocViewSpelling(options: {
   let disposed = false
   let checking = false
   let checkAgain = false
+  /** Windows has no dictionary: this editor stops checking (logged once); a notebook opened later tries again (Core asks Windows again after a while). */
+  let noDictionary = false
+  /** The right-clicked word, moved with the editor's splices (null once its paragraph was replaced). */
+  let target: Target | null = null
+  onScopeDispose(options.onSpliced((first, oldLast, newLast) => {
+    if (!target || target.block < first) return
+    if (target.block > oldLast) target = { ...target, block: target.block + newLast - oldLast }
+    else if (oldLast !== newLast || target.block !== first) target = null
+  }))
   /** This editor's ranges in the window's shared highlight. */
   let ownRanges: Range[] = []
   /** The right-click the menu items are for: suggestions arriving late for an older one are dropped. */
@@ -108,10 +123,7 @@ export function useFastDocViewSpelling(options: {
         draw()
       } while (checkAgain && !disposed)
     } catch (error) {
-      if (String((error as Error)?.message ?? error).includes(NO_DICTIONARY)) {
-        if (!noDictionary) console.error('[FastDocView] spell checking off: Windows has no Hebrew dictionary', error)
-        noDictionary = true
-      } else console.error('[FastDocView] spell check failed', error)
+      if (!stopIfNoDictionary(error)) console.error('[FastDocView] spell check failed', error)
     } finally {
       checking = false
     }
@@ -144,8 +156,17 @@ export function useFastDocViewSpelling(options: {
     setOwnRanges([])
   })
 
+  /** True for Core's "no dictionary" error: checking stops (logged once, full details). */
+  function stopIfNoDictionary(error: unknown): boolean {
+    if (!String((error as Error)?.message ?? error).includes(NO_DICTIONARY)) return false
+    if (!noDictionary) console.error('[FastDocView] spell checking off: Windows has no Hebrew dictionary', error)
+    noDictionary = true
+    setOwnRanges([])
+    return true
+  }
+
   /** The misspelled word under the pointer: its paragraph block, offsets and text; null off one. */
-  function wordAt(clientX: number, clientY: number): { block: number; start: number; length: number; word: string } | null {
+  function wordAt(clientX: number, clientY: number): Target | null {
     const doc = hostWindow.document as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null }
     let node: Node | null = null
     let offset = 0
@@ -175,51 +196,77 @@ export function useFastDocViewSpelling(options: {
     suggestions.set(word, found)
   }
 
-  /** The word replaced by `suggestion`, when its paragraph still holds it (re-read now: typing may have moved it); else nothing. */
-  function replaceWord(target: { block: number; start: number; length: number; word: string }, suggestion: string): void {
-    const root = options.host.value?.querySelector<HTMLElement>(`[data-index="${target.block}"] [${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
-    if (!root) return
-    const text = domText(root)
-    let start = target.start
-    if (text.slice(start, start + target.length) !== target.word) {
-      // moved within its paragraph: the nearest occurrence
-      const before = text.lastIndexOf(target.word, start)
-      const after = text.indexOf(target.word, start)
-      start = before < 0 ? after : after < 0 ? before : start - before <= after - start ? before : after
-      if (start < 0) return
-    }
-    options.editor.replaceText(target.block, start, target.length, suggestion)
-  }
-
-  function itemsFor(target: { block: number; start: number; length: number; word: string }, found: string[] | null): ContextMenuItem[] {
-    const items: ContextMenuItem[] = found === null ? []
-      : found.length > 0 ? found.map((suggestion) => ({ label: suggestion, action: () => replaceWord(target, suggestion) }))
-      : [{ type: 'heading', label: t('notebooks.spelling.noSuggestions') }]
-    items.push(
-      { label: t('notebooks.spelling.ignore'), icon: IconTextGrammarDismiss20Regular, action: () => { ignoredWords.add(target.word); draw() } },
-      { type: 'separator' },
-    )
-    return items
+  /** `word` stands alone at `start` of `text` (no letter or mark touching either end). */
+  function isWholeWordAt(text: string, start: number, word: string): boolean {
+    return text.startsWith(word, start)
+      && !WORD_CHAR.test(text[start - 1] ?? ' ') && !WORD_CHAR.test(text[start + word.length] ?? ' ')
   }
 
   /**
-   * Before the context menu shows (synchronous: the menu never waits): its spelling items for the word under the pointer
-   * (none off a misspelled word). Suggestions not known yet are added when the service answers, while the menu is open.
+   * The right-clicked word replaced by `suggestion`: its paragraph followed through the editor's splices (none: given up),
+   * its text re-read now; moved within the paragraph (typing), the nearest whole-word occurrence; not found, nothing.
    */
-  function prepareMenu(clientX: number, clientY: number): void {
+  function replaceWord(suggestion: string): void {
+    const current = target
+    if (!current) return
+    const root = options.host.value?.querySelector<HTMLElement>(`[data-index="${current.block}"] [${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
+    if (!root) return
+    const text = domText(root)
+    let start = -1
+    if (isWholeWordAt(text, current.start, current.word)) start = current.start
+    else {
+      let best = Infinity
+      for (let at = text.indexOf(current.word); at >= 0; at = text.indexOf(current.word, at + 1))
+        if (isWholeWordAt(text, at, current.word) && Math.abs(at - current.start) < best) { best = Math.abs(at - current.start); start = at }
+    }
+    if (start < 0) return
+    target = null
+    options.editor.replaceText(current.block, start, current.length, suggestion)
+  }
+
+  const ignoreItems = (word: string): ContextMenuItem[] => [
+    { label: t('notebooks.spelling.ignore'), icon: IconTextGrammarDismiss20Regular, action: () => { ignoredWords.add(word); draw() } },
+    { type: 'separator' },
+  ]
+  const suggestionItem = (suggestion: string) => ({ label: suggestion, action: () => replaceWord(suggestion) })
+
+  /**
+   * Before the context menu shows: its spelling items for the word under the pointer (none off a misspelled word).
+   * Waits at most SUGGESTIONS_WAIT_MS for suggestions not known yet; later than that the menu shows with one "loading"
+   * row, replaced IN PLACE by one submenu row of the suggestions - the menu's height and the rows below never move.
+   */
+  async function prepareMenu(clientX: number, clientY: number): Promise<void> {
     const token = ++menuToken
     menuItems.value = []
-    const target = wordAt(clientX, clientY)
+    target = noDictionary ? null : wordAt(clientX, clientY)
     if (!target) return
-    const known = suggestions.get(target.word)
-    menuItems.value = itemsFor(target, known ?? null)
-    if (known) return
-    spellSuggest(target.word, MAX_SUGGESTIONS)
-      .then((found) => {
-        rememberSuggestions(target.word, found)
-        if (token === menuToken && !disposed) menuItems.value = itemsFor(target, found)
-      })
-      .catch((error: unknown) => console.error('[FastDocView] spelling suggestions failed', { word: target.word, error }))
+    const word = target.word
+    let found = suggestions.get(word) ?? null
+    if (!found) {
+      const request = spellSuggest(word, MAX_SUGGESTIONS).then((result) => { rememberSuggestions(word, result); return result })
+      found = await Promise.race([request.catch(() => null), new Promise<null>((resolve) => hostWindow.setTimeout(() => resolve(null), SUGGESTIONS_WAIT_MS))])
+      if (token !== menuToken || disposed) return
+      if (!found) {
+        menuItems.value = [{ type: 'heading', label: t('notebooks.spelling.loading') }, ...ignoreItems(word)]
+        request
+          .then((late) => {
+            if (token !== menuToken || disposed) return
+            const row: ContextMenuItem = late.length > 0
+              ? { type: 'submenu', label: t('notebooks.spelling.suggestions'), items: late.map(suggestionItem) }
+              : { type: 'heading', label: t('notebooks.spelling.noSuggestions') }
+            menuItems.value = [row, ...ignoreItems(word)]
+          })
+          .catch((error: unknown) => {
+            if (!stopIfNoDictionary(error)) console.error('[FastDocView] spelling suggestions failed', { word, error })
+            if (token === menuToken && !disposed) menuItems.value = [{ type: 'heading', label: t('notebooks.spelling.noSuggestions') }, ...ignoreItems(word)]
+          })
+        return
+      }
+    }
+    menuItems.value = [
+      ...(found.length > 0 ? found.map(suggestionItem) : [{ type: 'heading' as const, label: t('notebooks.spelling.noSuggestions') }]),
+      ...ignoreItems(word),
+    ]
   }
 
   return { menuItems, prepareMenu }

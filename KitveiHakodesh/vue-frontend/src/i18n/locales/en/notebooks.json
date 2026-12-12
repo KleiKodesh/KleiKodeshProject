@@ -1,5 +1,5 @@
 {
-  "spelling": { "ignore": "Ignore", "noSuggestions": "(No spelling suggestions)" },
+  "spelling": { "ignore": "Ignore", "noSuggestions": "(No spelling suggestions)", "loading": "Looking for suggestions...", "suggestions": "Suggestions" },
   "tabTitle": "Notebook - {title}",
   "firstRunTitle": "Where should your notes be kept?",
   "firstRunText": "Each book in the catalog gets its own notebook: a Word file in the same folders as the catalog, so you can also open it from disk or in Word. Files and folders are created only once you write in a notebook.",
