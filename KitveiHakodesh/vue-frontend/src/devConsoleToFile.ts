@@ -1,0 +1,36 @@
+/**
+ * Dev only: every console line of the page is also posted to the dev server, which appends it to
+ * logs/page-console.log (vite.config.ts devConsoleToFilePlugin), so a test the user drives can be read from disk.
+ * Lines are batched (one post per 200 ms); objects are written as JSON.
+ */
+const LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const
+
+function format(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (value instanceof Error) return `${value.name}: ${value.message}\n${value.stack ?? ''}`
+  if (value instanceof Element) return `<${value.tagName.toLowerCase()} class="${value.className}">`
+  try { return JSON.stringify(value) } catch { return String(value) }
+}
+
+export function forwardConsoleToFile(): void {
+  let queue: string[] = []
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const flush = () => {
+    timer = null
+    if (!queue.length) return
+    const body = queue.join('\n')
+    queue = []
+    fetch('/__dev-console', { method: 'POST', body }).catch(() => { /* the dev server is gone: nothing to tell */ })
+  }
+  for (const level of LEVELS) {
+    const original = console[level].bind(console)
+    console[level] = (...args: unknown[]) => {
+      original(...args)
+      queue.push(`${new Date().toISOString().slice(11, 23)} ${level.toUpperCase()} ${args.map(format).join(' ')}`)
+      timer ??= setTimeout(flush, 200)
+    }
+  }
+  window.addEventListener('error', (event) => console.error('[uncaught]', event.error ?? event.message))
+  window.addEventListener('unhandledrejection', (event) => console.error('[unhandled rejection]', event.reason))
+  console.log(`[dev console] page loaded ${location.href}`)
+}

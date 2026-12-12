@@ -1,3 +1,6 @@
+import { forwardConsoleToFile } from './devConsoleToFile'
+// dev: the page's console also goes to logs/page-console.log (read without DevTools)
+if (import.meta.env.DEV) forwardConsoleToFile()
 import { createApp } from 'vue'
 import { installUnsavedQuitGuard } from './webview-host/unsavedQuitGuard'
 import { installPdfSaveJournalNotice } from './webview-host/pdfSaveJournalNotice'

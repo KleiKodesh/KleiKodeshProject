@@ -1012,8 +1012,35 @@ function pdfjsResourcesPlugin(): Plugin {
   }
 }
 
+/**
+ * Dev only: the page's console (src/devConsoleToFile.ts posts every line) is appended to logs/page-console.log beside
+ * the app (KitveiHakodesh/logs, gitignored), so a test the user drives can be read from disk without DevTools.
+ */
+function devConsoleToFilePlugin(): Plugin {
+  const file = path.resolve(__dirname, '..', 'logs', 'page-console.log')
+  return {
+    name: 'kh-dev-console-to-file',
+    apply: 'serve',
+    configureServer(server) {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      server.middlewares.use('/__dev-console', (req, res) => {
+        let body = ''
+        req.on('data', (chunk) => { body += chunk })
+        req.on('end', () => {
+          fs.appendFile(file, body.endsWith('\n') ? body : body + '\n', (error) => {
+            if (error) console.error('[dev console] writing', file, 'failed', error)
+          })
+          res.statusCode = 204
+          res.end()
+        })
+      })
+    },
+  }
+}
+
 export default defineConfig({
   plugins: [
+    devConsoleToFilePlugin(),
     devSqlitePlugin(),
     pdfjsResourcesPlugin(),
     websitesDevProxy(),
