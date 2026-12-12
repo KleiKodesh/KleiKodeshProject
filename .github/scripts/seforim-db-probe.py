@@ -52,8 +52,8 @@ for title, bid in books.items():
     for row in q("EXPLAIN QUERY PLAN " + TARGETS, bid): print("  plan:", row[3])
     cold(); timed("targets cold", TARGETS, bid); timed("targets warm", TARGETS, bid)
 
-# The commentary panel's list for a TOC section (useCommentary load -> getCommentaryList by range):
-# SeforimDbQueries.ReadCommentaryListData's three statements, each cold then warm.
+# The link statements behind a TOC section's commentary (the panel now reads them through
+# getCommentaryWindow's GROUP BY counts and windows; these are the old three, kept as a reference).
 cols = [r[1] for r in q("PRAGMA table_info(link)")]
 declared = next((f"l.{c}" for c in cols if c in ("baseProvenance", "isDeclaredBase")), "0")
 print("== link declared-base column:", declared, "targetLineIndex:", "targetLineIndex" in cols)

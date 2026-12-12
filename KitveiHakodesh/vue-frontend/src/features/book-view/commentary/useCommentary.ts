@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch, type Ref, type ShallowRef } from 'vue'
 import { getCommentaryFilterGroups, getCommentaryGroupDetails, getCommentaryRows, getCommentaryWindow } from '@/webview-host/seforimApi'
 import type { CommentaryUserAnnotations } from './commentaryUserAnnotations'
 import type {
@@ -172,6 +172,42 @@ function detailedGroup(details: Omit<CommentaryGroupDetails, 'groupIndex' | 'typ
   return group
 }
 
+/** A book's filter-tree groups from the catalogue (no line needed), read once per book view on
+ *  the first open of a filter and shared by its panels. */
+export interface StaticCommentaryFilterGroups {
+  groups: Readonly<ShallowRef<CommentaryGroup[]>>
+  loaded: Readonly<Ref<boolean>>
+  ensure: () => Promise<void>
+}
+
+export function useStaticCommentaryFilterGroups(bookId: number | undefined): StaticCommentaryFilterGroups {
+  const groups = shallowRef<CommentaryGroup[]>([])
+  const loaded = ref(false)
+  let pending: Promise<void> | null = null
+  function ensure(): Promise<void> {
+    if (bookId == null || loaded.value) return Promise.resolve()
+    pending ??= getCommentaryFilterGroups(bookId)
+      .then((rows) => {
+        groups.value = rows.map((row) => detailedGroup({ ...row, subSectionLabel: row.subSectionLabel ?? null }))
+        loaded.value = true
+      })
+      .catch((error) => {
+        pending = null
+        throw error
+      })
+    return pending
+  }
+  return { groups, loaded, ensure }
+}
+
+/** A list as installed, in ONE object: a new object is one opening (groups empty: nothing to show). */
+export interface CommentaryListState {
+  groups: CommentaryGroup[]
+  /** Where Core opened it; `opened`: the view opened it once (an opening again starts where the reader left it). */
+  start: { row: number; reason: 'saved' | 'pinned' | 'top'; opened?: boolean } | null
+  generation: number
+}
+
 /** The anchor a commentary list is loaded for. */
 export interface CommentaryAnchor {
   lineId: () => number | null
@@ -197,8 +233,8 @@ export interface CommentaryPanelInputs {
 }
 
 /** Rows around the start row the line change's answer brings: the scroller's first window. */
-const ROWS_BEFORE = 12
-const ROWS_AFTER = 36
+export const ROWS_BEFORE = 12
+export const ROWS_AFTER = 36
 /** The fewest rows a scroll request reads once a range has a miss (3x the scroller's largest step). */
 const MIN_FETCH_ROWS = 360
 /** Lines whose text is held; past it the oldest batches not on screen are released. */
@@ -216,19 +252,23 @@ export function useCommentary(
   panel: CommentaryPanelInputs,
   /** Where the user's notes and highlights of the fetched lines go; held while this holds the text. */
   userAnnotations: CommentaryUserAnnotations | null = null,
+  /** The book's static filter groups, shared by the book view's panels. */
+  staticFilter: StaticCommentaryFilterGroups = useStaticCommentaryFilterGroups(undefined),
 ) {
   const holder = {}
   const groups = shallowRef<CommentaryGroup[]>([])
   const layout = computed(() => commentaryLayoutOf(groups.value))
   /** Where the current list opens (Core's decision), set with the list. */
-  /** `opened`: the view opened this list once (an opening again starts where the reader left it). */
-  const start = shallowRef<{ row: number; reason: 'saved' | 'pinned' | 'top'; opened?: boolean } | null>(null)
+  /** The installed list as one object (groups, start, generation): what the view opens. */
+  const list = shallowRef<CommentaryListState>({ groups: [], start: null, generation: 0 })
   const loading = ref(false)
   const loadError = ref(false)
-  /** Bumped each time a list is installed. */
-  const listGeneration = ref(0)
-  const staticFilterGroups = shallowRef<CommentaryGroup[]>([])
-  const staticFilterGroupsLoaded = ref(false)
+  let generation = 0
+  /** Installs a list: `groups` and the view's single `list` prop change together. */
+  function install(built: CommentaryGroup[], start: CommentaryListState['start']) {
+    groups.value = built
+    list.value = { groups: built, start, generation: ++generation }
+  }
   /** Every live group's details, for the filter tree (read only while it is open). */
   const liveFilterGroups = shallowRef<CommentaryGroup[]>([])
   /** liveFilterGroups is the held list's (false while unread or reading). */
@@ -240,6 +280,12 @@ export function useCommentary(
   /** line id -> its group's book, for every line of the held list that arrived (ids only, bounded by the list). */
   const bookIdOfLineId = new Map<number, number>()
   let loadedKey: string | null = null
+  /** The first line this instance was asked for: the panel's saved row belongs to its list
+   *  (whatever shape its selection takes before one is installed). */
+  let firstLineId: number | null = null
+  let disposed = false
+  /** The signature of the last list asked for (selection, filter, scanned daf, an absent commentator). */
+  let requestedSignature: string | null = null
   let loadedForLineId: number | null = null
   let loadToken = 0
 
@@ -270,6 +316,7 @@ export function useCommentary(
 
   /** Writes an answer's details and rows into `list` (the list they were asked for). */
   function applyRows(list: CommentaryGroup[], answer: CommentaryRowsAnswer, withText: boolean) {
+    if (disposed) return   // a read that ended after the panel went: its annotations have no holder
     for (const details of answer.details) {
       const group = list[details.groupIndex]
       if (group) applyDetails(group, details)
@@ -324,9 +371,45 @@ export function useCommentary(
     return promise
   }
 
+  /**
+   * One list read in flight per panel: a line change while one runs only records the newest
+   * line (the running answer is dropped), and that line is read when it ends. A fast scroll
+   * makes at most two reads in a row instead of one per line passed, so the service never
+   * works through a backlog of lines the reader has already left.
+   */
+  let readRunning = false
+  let nextLineId: number | null = null
   async function load(lineId: number) {
-    const token = ++loadToken
+    // Another line: the filter tree's groups were read for the old one, and must not grey the
+    // tree by it while this line's list is on its way (a filter reload of the same line keeps them).
+    if (lineId !== loadedForLineId) {
+      liveFilterToken++
+      liveFilterGroups.value = []
+      liveFilterGroupsLoaded.value = false
+    }
+    // The saved row belongs to the first line this panel was asked for, superseded or not.
+    firstLineId ??= lineId
     loadedForLineId = lineId
+    requestedSignature = signatureOf(lineId)
+    if (readRunning) {
+      nextLineId = lineId
+      loadToken++
+      loading.value = true
+      return
+    }
+    readRunning = true
+    try {
+      await read(lineId)
+    } finally {
+      readRunning = false
+      const next = nextLineId
+      nextLineId = null
+      if (next != null && next === loadedForLineId) void load(next)
+    }
+  }
+
+  async function read(lineId: number) {
+    const token = ++loadToken
     loading.value = true
     loadError.value = false
     try {
@@ -336,7 +419,7 @@ export function useCommentary(
       const key = keyOf(next)
       // The saved place belongs to the list it was saved in: the same list coming back (a
       // reload of it: the filter changed, the panel remounted) or this instance's first list.
-      const savedRow = loadedKey === null || loadedKey === key ? panel.savedRow() : null
+      const savedRow = (loadedKey === null ? lineId === firstLineId : key === loadedKey) ? panel.savedRow() : null
       const pinned = panel.pinned()
       const args: CommentaryPanelListArgs = {
         ...next,
@@ -361,15 +444,14 @@ export function useCommentary(
       applyRows(built, answer.window, true)
       loadedArgs = args
       loadedKey = key
-      groups.value = built
-      start.value = built.length ? { row: answer.startRow, reason: answer.startReason } : null
-      listGeneration.value++
+      install(built, built.length ? { row: answer.startRow, reason: answer.startReason } : null)
+      // Against the list now held (the commentator may now be in it, as its "no text" row).
+      requestedSignature = signatureOf(lineId)
       if (panel.filterOpen()) void loadLiveFilterGroups().catch(logged('useCommentary: filter groups'))
     } catch (error) {
       if (token === loadToken) {
-        releaseAllText()
-        groups.value = []
-        start.value = null
+        dropList()
+        requestedSignature = signatureOf(lineId)   // against the emptied list
         loadError.value = true
         logged('useCommentary: load')(error)
       }
@@ -481,11 +563,11 @@ export function useCommentary(
     else keepByPanel.delete(panelKey)
     if (!keep || copying > 0 || textCount <= TEXT_BUDGET) return
     const keeps = [...keepByPanel.values()]
-    const list = groups.value
     const { headerRows } = layout.value
+    const indexOf = new Map(groups.value.map((group, index) => [group, index]))
     const rowOf = (group: CommentaryGroup, position: number) => {
-      const index = list.indexOf(group)
-      return index < 0 ? -1 : headerRows[index]! + 1 + position
+      const index = indexOf.get(group)
+      return index == null ? -1 : headerRows[index]! + 1 + position
     }
     const survivors: typeof textBatches = []
     const released: number[] = []
@@ -526,10 +608,10 @@ export function useCommentary(
 
   const filterGroups = computed(() => {
     const live = liveFilterGroups.value
-    if (!staticFilterGroupsLoaded.value) return live
-    const staticBookIds = new Set(staticFilterGroups.value.map((group) => group.bookId))
+    if (!staticFilter.loaded.value) return live
+    const staticBookIds = new Set(staticFilter.groups.value.map((group) => group.bookId))
     return [
-      ...staticFilterGroups.value,
+      ...staticFilter.groups.value,
       // A static-type live group is normally a duplicate of its static entry. Not always: a
       // commentary the catalogue shelves under this book but whose links are stored the other
       // way round (Pilpula Charifta on the Rosh) is only found per line.
@@ -537,39 +619,36 @@ export function useCommentary(
     ]
   })
 
-  let staticFilterRequest: { bookId: number; pending: Promise<CommentaryGroup[]> } | null = null
-  let staticFilterLoadToken = 0
-  async function ensureStaticFilterGroupsLoaded() {
-    const id = anchor.bookId()
-    if (id == null || staticFilterGroupsLoaded.value) return
-    const token = ++staticFilterLoadToken
-    if (staticFilterRequest?.bookId !== id) {
-      const pending = getCommentaryFilterGroups(id).then((rows) => rows.map((row) => detailedGroup({ ...row, subSectionLabel: row.subSectionLabel ?? null })))
-      const request = { bookId: id, pending }
-      staticFilterRequest = request
-      pending.catch(() => { if (staticFilterRequest === request) staticFilterRequest = null })
-    }
-    const next = await staticFilterRequest.pending
-    if (token !== staticFilterLoadToken) return
-    staticFilterGroups.value = next
-    staticFilterGroupsLoaded.value = true
-  }
-
   // ── What loads ──────────────────────────────────────────────────────────────
 
-  function clear() {
-    loadedForLineId = null
-    loadToken++
-    loading.value = false
+  /** No list: the text, the places and the filter's groups of the old one go with it. */
+  function dropList() {
     releaseAllText()
-    groups.value = []
-    start.value = null
+    inflight = []
     loadedArgs = null
     bookIdOfLineId.clear()
     liveFilterToken++
     liveFilterGroups.value = []
     liveFilterGroupsLoaded.value = false
+    install([], null)
+  }
+
+  function clear() {
+    loadedForLineId = null
+    nextLineId = null
+    requestedSignature = null
+    loadToken++
+    loading.value = false
+    dropList()
     loadError.value = false
+  }
+
+  /** What decides the list for `lineId`: its selection, the filter, the scanned daf, and a
+   *  commentator the held list does not have (it gets its "no text" row by a reload). */
+  function signatureOf(lineId: number): string {
+    const pinned = panel.pinned()
+    const absentPin = pinned && !groups.value.some((group) => group.bookId === pinned.bookId) ? pinned.bookId : 0
+    return `${keyOf(selectionOf(lineId))}#${JSON.stringify(panel.filter())}#${panel.scannedDafBookTitle() ?? ''}#${absentPin}`
   }
 
   watch(
@@ -583,24 +662,25 @@ export function useCommentary(
 
   // The same anchor, another selection (its section ids arriving, ctrl/shift-click), or the
   // panel's filter changed: the list is loaded again.
+  // The same list asked again (a range turning into its ids, a filter tree state with the same
+  // meaning) is not reloaded: only a different signature is.
   watch(
-    () => [anchor.lineIds(), anchor.range(), JSON.stringify(panel.filter()), panel.scannedDafBookTitle()] as const,
     () => {
       const lineId = anchor.lineId()
-      if (lineId == null || lineId !== loadedForLineId) return
+      return lineId == null || lineId !== loadedForLineId ? null : signatureOf(lineId)
+    },
+    (signature) => {
+      const lineId = anchor.lineId()
+      if (signature == null || lineId == null || signature === requestedSignature) return
       void load(lineId)
     },
   )
 
   watch(() => panel.filterOpen(), (open) => { if (open) void loadLiveFilterGroups().catch(logged('useCommentary: filter groups')) })
 
-  watch(anchor.bookId, () => {
-    staticFilterLoadToken++
-    staticFilterGroups.value = []
-    staticFilterGroupsLoaded.value = false
-  })
 
   onScopeDispose(() => {
+    disposed = true
     pinWait?.stop()
     pinWait = null
     loadedForLineId = null
@@ -611,17 +691,14 @@ export function useCommentary(
   return {
     groups,
     layout,
-    start,
-    listGeneration,
+    list,
     filterGroups,
     /** Every group of the held list's lines, unfiltered (read while the filter tree is open). */
     liveFilterGroups,
     liveFilterGroupsLoaded,
-    staticFilterGroups,
-    staticFilterGroupsLoaded,
     loading,
     loadError,
-    ensureStaticFilterGroupsLoaded,
+    ensureStaticFilterGroupsLoaded: () => staticFilter.ensure(),
     ensureRows,
     ensureAllRows,
     /** What the held list was loaded for (null: none): the panel's search sends it. */

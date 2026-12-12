@@ -311,7 +311,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 SELECT DISTINCT l.sourceBookId, 'SOURCE', l.sourceLineId, ln.lineIndex, 2
                 FROM link l
                 JOIN line ln ON ln.id = l.sourceLineId{ReverseLineFilter(schema, lineSet, dependantCount)}{OnlyWanted("l.sourceBookId")}),
-            shown AS (SELECT bookId, canon, lineId, lineIndex, dir FROM tagged WHERE dir = 2 OR canon != 'SOURCE')");
+            shown AS (SELECT bookId, canon, lineId, lineIndex, dir FROM tagged WHERE (dir = 2 OR canon != 'SOURCE') AND lineIndex IS NOT NULL)");
             return sb.ToString();
         }
 

@@ -6,13 +6,14 @@ Main book reader: the text, up to three independent commentary panels, a side pa
 
 The reader can open a **bottom** commentary panel (stacked under the text) and a column on each side of it — **side** on the RTL start edge (physically right) and **side-left** on the end edge — together or in any combination, from three independent toolbar toggles (`Ctrl+J` / `Ctrl+Shift+J` / `Ctrl+Alt+J`). Both side columns need a wide pane; the bottom panel works at any width. All are anchored to the same clicked line and share one `useCommentary` fetch, because re-querying the same line would be byte-identical work on the app's heaviest payload.
 
-Everything downstream of the fetch is **per panel**, assembled by `commentary/useCommentaryPanelSlot.ts`:
+Each panel holds its OWN list (`useCommentary`: its commentator, its filter, its window); everything downstream is **per panel**, assembled by `commentary/useCommentaryPanelSlot.ts`:
 
 | Per panel | Shared |
 | --- | --- |
-| pinned book (and which default commentator it opens on — see below) | the fetched `groups` for the current line |
+| pinned book (and which default commentator it opens on — see below) | the book's static filter-tree groups (`useStaticCommentaryFilterGroups`) |
 | the filter tree: whether it is open, its state, its check-tree scope (`commentaryScopeKey(tabId, slot)`) | highlights, notes, word-link anchors, TOC paths |
-| scroll position and its save/restore | `staticFilterGroups` / `filterGroups` |
+| scroll position and its save/restore | highlights/notes lookup (`bookIdOfLine` over every panel's list) |
+| the fetched list (`getCommentaryWindow`), the filter tree's live groups |
 | in-panel search (Ctrl+F) and render cache | the anchor line (`selectedLineId` / `commentaryLineId`) |
 | divider position | |
 

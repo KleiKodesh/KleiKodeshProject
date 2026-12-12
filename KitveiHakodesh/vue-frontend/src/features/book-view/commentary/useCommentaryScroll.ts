@@ -30,6 +30,7 @@ export interface CommentaryRow { index: number; offsetPx: number }
 type Request =
   | { kind: 'group'; bookId: number; sectionLabel?: string; subSectionLabel?: string }
   | { kind: 'flatIndex'; flatIndex: number; occurrence: number }
+  | { kind: 'groupAt'; groupIndex: number; bookId: number }
 
 /**
  * Where a commentary panel is and where it opens, over a WindowedScroller.
@@ -199,10 +200,14 @@ export function useCommentaryScroll<Item extends { type: string }>(
 
   // ── Rows ────────────────────────────────────────────────────────────────────
 
-  function resolveGroupIndex(bookId: number, sectionLabel?: string, subSectionLabel?: string): number {
-    const headers = headerIndexes()
+  /** A list's rows as the resolving reads them: the list on screen, or (startRow) the one coming in. */
+  type ListRows = { itemAt: (index: number) => Item | undefined; rowCount: () => number; headerIndexes: () => number[] }
+  const shownRows: ListRows = { itemAt, rowCount, headerIndexes }
+
+  function resolveGroupIndex(bookId: number, sectionLabel?: string, subSectionLabel?: string, list: ListRows = shownRows): number {
+    const headers = list.headerIndexes()
     const findHeader = (matches: (item: any) => boolean): number => {
-      for (const index of headers) if (matches(itemAt(index))) return index
+      for (const index of headers) if (matches(list.itemAt(index))) return index
       return -1
     }
     // A header whose details have not arrived knows its type, not its labels: its section is
@@ -224,14 +229,21 @@ export function useCommentaryScroll<Item extends { type: string }>(
     return findHeader((item) => item?.bookId === bookId)
   }
 
-  /** The row a request names in the CURRENT list, or null when it is not in it. */
-  function rowOf(request: Request): CommentaryRow | null {
+  /** The row a request names in `list` (the current one by default), or null when it is not in it. */
+  function rowOf(request: Request, list: ListRows = shownRows): CommentaryRow | null {
+    if (request.kind === 'groupAt') {
+      // The group at that place when it is still the same book; else the book wherever it is.
+      const header = list.headerIndexes()[request.groupIndex]
+      if (header != null && (list.itemAt(header) as any)?.bookId === request.bookId) return { index: header, offsetPx: -LANDING_GAP_PX }
+      const index = resolveGroupIndex(request.bookId, undefined, undefined, list)
+      return index < 0 ? null : { index, offsetPx: -LANDING_GAP_PX }
+    }
     if (request.kind === 'flatIndex') {
-      return request.flatIndex < rowCount()
+      return request.flatIndex < list.rowCount()
         ? { index: request.flatIndex, offsetPx: -(coveredTopPx(scroller()?.scrollerElement) + LANDING_GAP_PX) }
         : null
     }
-    const index = resolveGroupIndex(request.bookId, request.sectionLabel, request.subSectionLabel)
+    const index = resolveGroupIndex(request.bookId, request.sectionLabel, request.subSectionLabel, list)
     return index < 0 ? null : { index, offsetPx: -LANDING_GAP_PX }
   }
 
@@ -250,11 +262,11 @@ export function useCommentaryScroll<Item extends { type: string }>(
    * while there was no scroller to show it, else where Core opened the list (`opening`: the
    * saved row of the same list, the pinned commentator's header, or the top).
    */
-  function startRow(opening: { row: number; reason: 'saved' | 'pinned' | 'top'; savedOffsetPx: number }): CommentaryRow {
-    const requested = requestForNextScroller ? rowOf(requestForNextScroller) : null
+  function startRow(opening: { row: number; reason: 'saved' | 'pinned' | 'top'; savedOffsetPx: number }, list: ListRows = shownRows): CommentaryRow {
+    const requested = requestForNextScroller ? rowOf(requestForNextScroller, list) : null
     if (requested) return requested
     requestForNextScroller = null // it names nothing in this list
-    const count = rowCount()
+    const count = list.rowCount()
     const index = Math.max(0, Math.min(opening.row, count - 1))
     if (opening.reason === 'saved') return { index, offsetPx: index === opening.row ? opening.savedOffsetPx : 0 }
     if (opening.reason === 'pinned') return { index, offsetPx: -LANDING_GAP_PX }
@@ -353,6 +365,17 @@ export function useCommentaryScroll<Item extends { type: string }>(
     void goTo({ kind: 'group', bookId, sectionLabel, subSectionLabel })
   }
 
+  /** The reader stepped to the group at `groupIndex` (the header toolbar's previous/next): by
+   *  place, so it works for a group whose labels have not arrived; a request waiting for the
+   *  next list finds that book there. */
+  function scrollToGroupAt(groupIndex: number) {
+    const row = headerIndexes()[groupIndex]
+    const header = row == null ? null : (itemAt(row) as any)
+    if (header?.type !== 'header') return
+    onReaderCommentator({ bookId: header.bookId, sectionLabel: header.sectionLabel ?? '', subSectionLabel: header.subSectionLabel ?? '' })
+    void goTo({ kind: 'groupAt', groupIndex, bookId: header.bookId })
+  }
+
   function scrollToFlatIndex(flatIndex: number, occurrence = 0) {
     void goTo({ kind: 'flatIndex', flatIndex, occurrence })
   }
@@ -370,6 +393,7 @@ export function useCommentaryScroll<Item extends { type: string }>(
     listChanging,
     onScroll,
     scrollToGroup,
+    scrollToGroupAt,
     scrollToFlatIndex,
     captureScrollPos,
     topVisibleFlatIndex,

@@ -77,7 +77,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             public (int TypeId, string Canon)[] TypeMap = Array.Empty<(int, string)>();
             public int[] Catalog = Array.Empty<int>();
             public List<int> DependantTypeIds = new();
-            public bool WithTreeOrders;
             /// <summary>Non-null: the selection is of an extra library's book.</summary>
             public LibrarySelection? Library;
             /// <summary>The selection names an extra library that is not there (or has no external links).</summary>
@@ -264,7 +263,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             const long firstLibraryLine = 1L << SeforimDbLibraryId.LargeIdShift;
             var lineIds = selection.LineIds ?? new List<long>();
             var context = new CommentaryReadContext { BookId = selection.BookId, FromIndex = selection.FromIndex, ToIndex = selection.ToIndex };
-            context.WithTreeOrders = EnsureBookTreeOrder();   // before the reads: it may write the companion file
+            EnsureBookTreeOrder();   // before the reads: it may write the companion file
             long libraryLine = lineIds.Find(id => id >= firstLibraryLine && !SeforimDbNoteIds.IsVirtual(id));
             if (selection.BookId >= SeforimDbLibraryId.SmallIdBand || libraryLine > 0)
             {

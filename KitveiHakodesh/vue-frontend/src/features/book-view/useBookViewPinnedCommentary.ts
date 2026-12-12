@@ -6,7 +6,7 @@
  *
  * - Selecting another line - click, keyboard, auto-select once scrolling settles,
  *   section navigation - KEEPS the current commentator. If the new line has nothing
- *   from it, useGroupsForDisplay puts its placeholder at its place.
+ *   from it, Core puts its "no text" row at its place (getCommentaryWindow).
  * - The reader moves to another commentator by scrolling the panel to it, or by
  *   picking it (which scrolls the panel to it): when the panel's scroll stops, the
  *   commentator at its top becomes current (setCommentator).

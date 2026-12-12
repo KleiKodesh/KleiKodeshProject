@@ -1002,7 +1002,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
             using var r = cmd.ExecuteReader();
             while (r.Read())
-                list.Add(new CommentaryGroupLineRow(r.GetInt32(0), r.GetString(1), r.GetInt32(2), r.GetInt64(3), r.GetInt32(4),
+                list.Add(new CommentaryGroupLineRow(r.GetInt32(0), r.GetString(1), r.GetInt32(2), r.GetInt64(3), r.IsDBNull(4) ? -1 : r.GetInt32(4),
                     r.GetInt32(5), r.GetInt64(6), r.GetInt64(7)));
             return list;
         }
@@ -1019,7 +1019,8 @@ namespace KitveiHakodesh.Core.SeforimDb
             set.Bind(cmd);
             BindCommentaryGroupMap(cmd, typeMap, catalogBookIds, dependantTypeIds);
             using var r = cmd.ExecuteReader();
-            while (r.Read()) list.Add(new CommentaryGroupRunRow(r.GetInt32(0), r.GetString(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4)));
+            while (r.Read())
+                if (!r.IsDBNull(2)) list.Add(new CommentaryGroupRunRow(r.GetInt32(0), r.GetString(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4)));   // a line with no index is in no run
             return list;
         }
 

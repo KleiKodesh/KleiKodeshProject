@@ -27,6 +27,7 @@ import { useBookViewStore } from '@/stores/bookViewStore'
 import { useCommentarySearch } from './useCommentarySearch'
 import { useCommentaryRender } from './useCommentaryRender'
 import type { CommentaryPanelInputs } from './useCommentary'
+import { logged } from '@/utils/errorLog'
 import { commentaryCheckFilterOf, commentaryScopeKey } from './uncheckedCommentaryBooks'
 import { usePinnedCommentary } from '../useBookViewPinnedCommentary'
 import { useCommentaryPanelDetach } from './useCommentaryPanelDetach'
@@ -136,7 +137,7 @@ export function useCommentaryPanelSlot(
     shared.commentaryLineId,
     shared.lines,
     shared.hasCommentaries,
-    () => { void source.data.ensureStaticFilterGroupsLoaded() },
+    () => { source.data.ensureStaticFilterGroupsLoaded().catch(logged('useCommentaryPanelSlot: static filter groups')) },
   )
 
   // The line this panel shows and its commentary: the book's, unless the panel follows
@@ -148,14 +149,16 @@ export function useCommentaryPanelSlot(
 
   // Books with content on the line this panel shows - the filter tree greys the rest. From the
   // line's UNFILTERED groups (an unchecked book still has text), read while the tree is open.
-  // null: no line to compare with. Kept as it was while a read is in flight, so the tree does
-  // not flicker; a line with no commentary at all gives an empty set.
+  // null: nothing to compare with (no line, or another line's groups not read yet). Kept while
+  // the SAME line's list is read again (a filter change), so the tree does not flicker; a line
+  // with no commentary at all gives an empty set.
   const liveBookIds = shallowRef<Set<number> | null>(null)
+  let liveBookIdsLine: number | null = null
   watch(
     [source.loading, source.commentaryLineId, source.data.liveFilterGroups, source.data.liveFilterGroupsLoaded],
     ([loading, lineId, live, loaded]) => {
-      if (lineId == null) { liveBookIds.value = null; return }
-      if (loading || !loaded) return
+      if (lineId !== liveBookIdsLine) { liveBookIds.value = null; liveBookIdsLine = lineId }
+      if (lineId == null || loading || !loaded) return
       liveBookIds.value = new Set(live.filter((group) => !group.placeholder).map((group) => group.bookId))
     },
     { immediate: true },
@@ -197,7 +200,7 @@ export function useCommentaryPanelSlot(
     if (!panel.commentaryVisible.value) return
     filterOpen.value = !filterOpen.value
     // The full book list is only worth fetching once a tree actually opens.
-    if (filterOpen.value) void source.data.ensureStaticFilterGroupsLoaded()
+    if (filterOpen.value) source.data.ensureStaticFilterGroupsLoaded().catch(logged('useCommentaryPanelSlot: static filter groups'))
   }
 
   function closeFilter() {

@@ -119,8 +119,9 @@ export function useCommentarySearch(
 
   watch(debouncedQuery, (searchQuery) => { void runSearch(searchQuery) })
   // The panel shows other lines (a new base line, a filter change): new lines to search.
+  // Keyed by the list itself (each installed list is a new array), not by its shape.
   watch(
-    () => groups().map((group) => `${group.bookId}:${group.type}:${group.lineCount}`).join('|'),
+    () => groups(),
     () => {
       lastSearch = null
       pendingSearch = null

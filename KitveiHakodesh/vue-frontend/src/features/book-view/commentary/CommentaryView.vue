@@ -25,8 +25,8 @@ import type { CommentarySyncMode } from '../useBookViewScrollSync'
 import ContextMenu from '@/components/ContextMenu.vue'
 import SelectionToolbar from '@/components/SelectionToolbar.vue'
 import TopProgressBar from '@/components/TopProgressBar.vue'
-import type { CommentaryGroup, CommentaryLine } from './useCommentary'
-import { commentaryGroupKey, commentaryLayoutOf, groupIndexAtRow, loadedLines } from './useCommentary'
+import type { CommentaryGroup, CommentaryLine, CommentaryListState } from './useCommentary'
+import { commentaryGroupKey, commentaryLayoutOf, groupIndexAtRow, loadedLines, ROWS_AFTER, ROWS_BEFORE, type CommentaryLayout } from './useCommentary'
 import type { CommentarySlot, PinnedCommentaryGroup } from '../bookViewTypes'
 import { useCommentaryScroll, type CommentaryRow } from './useCommentaryScroll'
 import { useCommentaryCopy } from './useCommentaryCopy'
@@ -64,9 +64,9 @@ const props = defineProps<{
    */
   commentaryLineId: number | null
   /**
-   * The rows to draw, already filtered by this panel's check-tree and filter-tree
-   * search (see filterVisibleGroups). Do not filter again here - the panel's search
-   * scans this same list, and a second filter would desync their flat indices.
+   * The panel's list as Core built it (its check tree and scanned-daf rule applied). Do not
+   * filter again here - the panel's search answers rows of this same list, and a second
+   * filter would desync their flat indices.
    */
   groups: CommentaryGroup[]
   loading: boolean
@@ -98,10 +98,9 @@ const props = defineProps<{
   /** The lowest zoom of the panel's own Ctrl+wheel / pinch (default ZOOM_CONFIG.MIN). */
   minZoom?: number
   resolveWordLinkTarget?: (target: WordLinkTarget) => WordLinkTargetContent | undefined
-  /** Where Core opened the current list (its start row and why), null with no list. */
-  start: { row: number; reason: 'saved' | 'pinned' | 'top'; opened?: boolean } | null
-  /** Bumped each time a new list is installed: each one gets its own opening. */
-  listGeneration: number
+  /** The list as installed, in ONE object (its groups, where Core opened it, its generation):
+   *  each new object is one opening; an empty one clears the panel. */
+  list: CommentaryListState
   /**
    * Resolves once rows [start, end) have their lines with text and their headers their details.
    * The windowed scroller asks for a range before mounting it, so a row is never on screen empty.
@@ -272,10 +271,14 @@ const rowCount = computed(() => layout.value.count)
 
 /** The row at an index: its group's header, or its line once a window brought it. */
 function itemAt(index: number): FlatItem | undefined {
-  const rows = layout.value
+  return itemIn(visibleGroups.value, layout.value, index)
+}
+
+/** The row `index` of a list (the one on screen, or one coming in). */
+function itemIn(groups: CommentaryGroup[], rows: CommentaryLayout, index: number): FlatItem | undefined {
   if (index < 0 || index >= rows.count) return undefined
   const groupIndex = groupIndexAtRow(rows, index)
-  const group = visibleGroups.value[groupIndex]
+  const group = groups[groupIndex]
   if (!group) return undefined
   const position = index - rows.headerRows[groupIndex]! - 1
   if (position < 0) return headerItemOf(group)
@@ -375,6 +378,9 @@ function lineIdsIn(start: number, end: number): number[] {
  */
 function ensureRows(start: number, end: number): Promise<void> {
   const mounted = windowedScroller.value?.renderedRange
+  // A list on its way out (the next one is held, its start rows being read): its rows are
+  // not the held list's, and reading the held list by them would fetch the wrong rows.
+  if (shownGroups.value !== props.groups) return Promise.resolve()
   const isGrowingUp = mounted != null && mounted.end > mounted.start && end <= mounted.start
   return props.ensureRows(start, end, isGrowingUp ? 'up' : 'down')
 }
@@ -467,6 +473,7 @@ const {
   scrollerOpened,
   onScroll: handleScroll,
   scrollToGroup,
+  scrollToGroupAt,
   scrollToFlatIndex,
   captureScrollPos,
   topVisibleFlatIndex,
@@ -503,23 +510,23 @@ useHostResizeObserver(
 const scrollerStart = shallowRef<CommentaryRow | null>(null)
 const scrollerGeneration = ref(0)
 let openToken = 0
-const isListReady = computed(() => !props.loading && props.groups.length > 0 && props.start != null)
-// Sync: the list going away and the next one arriving can fall in one tick, and each
-// list must get its own opening.
-// ONE source (the ready list's generation), so a list arriving opens once.
-watch(() => (isListReady.value ? props.listGeneration : null), (generation) => {
-  if (generation != null) {
-    void openList()
+// ONE source, three states: loading (null: the list on screen stays), a list with rows (opened
+// once per installed object), or an empty one (no commentary on the line, an error, no line:
+// the old list goes). Sync: the list going away and the next arriving can fall in one tick.
+// The list last handled: `loading` and `list` are patched one by one, so the same list can
+// come round again (loading went false before the new list arrived) - it is never opened twice.
+let handledList: CommentaryListState | null = null
+watch(() => (props.loading ? null : props.list), (list) => {
+  if (list == null || list === handledList) return
+  handledList = list
+  if (list.groups.length && list.start) {
+    void openList(list)
     return
   }
-  // Loading: the list on screen stays. Settled with nothing to show (no commentary on the
-  // line, an error, no line): the old list goes.
-  if (!props.loading && !props.groups.length) {
-    openToken++
-    isNewListPending.value = false
-    shownGroups.value = props.groups
-    scrollerStart.value = null
-  }
+  openToken++
+  isNewListPending.value = false
+  shownGroups.value = list.groups
+  scrollerStart.value = null
 }, { flush: 'sync', immediate: true })
 
 /**
@@ -528,21 +535,28 @@ watch(() => (isListReady.value ? props.listGeneration : null), (generation) => {
  * and the scroller's window change in the same tick (`restart`): the rows already mounted are
  * patched with the new text, never blanked or recreated.
  */
-async function openList() {
+async function openList(list: CommentaryListState) {
   const token = ++openToken
-  const next = props.groups
-  const loadedStart = props.start!
+  const next = list.groups
+  const loadedStart = list.start!
   // The same list opened again (the panel remounted or reopened): where the reader left it, not
   // where it was loaded.
-  const opening = loadedStart.opened && props.savedScrollIndex != null && props.savedScrollIndex < commentaryLayoutOf(next).count
+  const nextLayout = commentaryLayoutOf(next)
+  const opening = loadedStart.opened && props.savedScrollIndex != null && props.savedScrollIndex < nextLayout.count
     ? { row: props.savedScrollIndex, reason: 'saved' as const }
     : loadedStart
   loadedStart.opened = true
+  // Resolved against the INCOMING list (the one on screen is still the old one until the swap).
+  const nextRows = {
+    itemAt: (index: number) => itemIn(next, nextLayout, index),
+    rowCount: () => nextLayout.count,
+    headerIndexes: () => nextLayout.headerRows,
+  }
   const startOf = () => startRow({
     row: opening.row,
     reason: opening.reason,
     savedOffsetPx: opening.reason === 'saved' && props.savedScrollIndex === opening.row ? props.savedScrollOffset ?? 0 : 0,
-  })
+  }, nextRows)
 
   if (!scrollerStart.value || !windowedScroller.value) {
     isNewListPending.value = false
@@ -554,9 +568,16 @@ async function openList() {
 
   // From here the list on screen is on its way out: navigation waits for the new one.
   listChanging()
-  isNewListPending.value = false
-  shownGroups.value = next
   const start = startOf()
+  // A start the reader asked for meanwhile is not the window Core sent: its rows are read
+  // before the swap, so the rows patched in place never show empty.
+  if (start.index !== loadedStart.row) {
+    await props.ensureRows(Math.max(0, start.index - ROWS_BEFORE), start.index + ROWS_AFTER).catch(logged('CommentaryView: start rows'))
+    if (token !== openToken) return
+  }
+  // Another line may have started loading during that read: its list must wait for its own swap.
+  isNewListPending.value = props.loading
+  shownGroups.value = next
   await nextTick()
   if (token !== openToken) return
   const landed = await windowedScroller.value?.restart(start.index, start.offsetPx)
@@ -813,7 +834,7 @@ useScopedCopy(
   isSelectAll,
   buildCommentaryFormattedHtml,
   () => ensureMultiBookCopyAllowed(selectedCommentaryLines(), (bookId) =>
-    shownGroups.value.find((g) => g.bookId === bookId)?.protection ?? null),
+    shownGroups.value.find((g) => g.bookId === bookId && g.detailsLoaded)?.protection ?? null),
 )
 
 function onScroll() {
@@ -834,6 +855,20 @@ function onMarkerClick(event: MouseEvent) {
   )
   const found = props.getNotesForLine(lineId).find((n) => n.id === noteId)
   if (found) openNoteBubble(found, marker)
+}
+
+/** The group the header toolbar's previous/next step from: the active header's, by place. */
+const activeGroupIndex = computed(() => {
+  const groups = visibleGroups.value
+  if (isScrollerOpen.value) {
+    const header = activeHeader.value
+    return header ? groups.findIndex((group) => headerItemOf(group) === header) : -1
+  }
+  const pinned = props.pinnedGroup
+  return pinned ? groups.findIndex((group) => group.bookId === pinned.bookId) : -1
+})
+function scrollToGroupIndex(index: number) {
+  scrollToGroupAt(index)
 }
 
 const activeBookId = computed(() => activePinnedGroup.value?.bookId ?? null)
@@ -977,8 +1012,8 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
           ref="headerNavRef"
           class="sticky-nav"
           :groups="visibleGroups"
-          :scroll-to-group="scrollToGroup"
-          :active-pinned-group="isScrollerOpen ? activePinnedGroup : (props.pinnedGroup ?? null)"
+          :active-index="activeGroupIndex"
+          :scroll-to-group-index="scrollToGroupIndex"
           :filter-visible="props.filterVisible"
           :detached="props.detached"
           :follows-book="props.followsBook"

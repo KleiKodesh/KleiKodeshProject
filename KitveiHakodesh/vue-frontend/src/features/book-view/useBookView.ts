@@ -31,7 +31,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useToc } from './toc/useBookViewToc'
 import { useLines } from './lines/useBookViewLinesTable'
-import { useCommentary } from './commentary/useCommentary'
+import { useStaticCommentaryFilterGroups } from './commentary/useCommentary'
 import { ensureConnectionTypeNamesLoaded } from './commentary/commentaryConnectionTypes'
 import { useBookViewSearch } from './useBookViewSearch'
 import { useCommentaryNavigation } from './commentary/useCommentaryNavigation'
@@ -260,6 +260,7 @@ export function useBookView(
     sectionLineIds: () => selectedSectionLineIds.value,
     sectionRange: () => selectedSectionLineRange.value,
     userAnnotations: commentaryUserAnnotations,
+    staticFilter: useStaticCommentaryFilterGroups(bookId),
     selectedLineId,
     commentaryLineId,
     hasCommentaries,

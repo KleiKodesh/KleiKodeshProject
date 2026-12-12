@@ -18,15 +18,15 @@ import PaneWindowGlyph from '@/components/PaneWindowGlyph.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import type { PinnedCommentaryGroup } from '../bookViewTypes'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 
 const props = defineProps<{
   groups: CommentaryGroup[]
-  scrollToGroup: (bookId: number, sectionLabel?: string, subSectionLabel?: string, reason?: string) => void
-  activePinnedGroup: PinnedCommentaryGroup | null
+  /** The active group's index in `groups` (-1: none). */
+  activeIndex: number
+  scrollToGroupIndex: (index: number) => void
   filterVisible?: boolean
   /** The panel is shown in its own window. */
   detached?: boolean
@@ -97,8 +97,8 @@ const moreItems = computed<ContextMenuItem[]>(() => {
   const collapsed = collapsedKeys.value
   const group = (list: ContextMenuItem[]) => { if (items.length) items.push({ type: 'separator' }); items.push(...list) }
   if (collapsed.has('groups')) group([
-    { icon: IconChevronUp20Regular, label: t('bookView.commentary.prevCommentary'), disabled: !hasPrevious.value, action: () => navigateToGroup(props.groups[activeIndex.value - 1]!) },
-    { icon: IconChevronDown20Regular, label: t('bookView.commentary.nextCommentary'), disabled: !hasNext.value, action: () => navigateToGroup(props.groups[activeIndex.value + 1]!) },
+    { icon: IconChevronUp20Regular, label: t('bookView.commentary.prevCommentary'), disabled: !hasPrevious.value, action: () => navigateToGroup(props.activeIndex - 1) },
+    { icon: IconChevronDown20Regular, label: t('bookView.commentary.nextCommentary'), disabled: !hasNext.value, action: () => navigateToGroup(props.activeIndex + 1) },
   ])
   if (collapsed.has('follow')) group([{ icon: props.followsBook ? IconLink20Regular : IconLinkDismiss20Regular, label: props.followsBook ? t('bookView.commentary.followBookStop') : t('bookView.commentary.followBookStart'), action: () => emit('toggle-follows-book') }])
   if (collapsed.has('sync')) group([{ type: 'submenu', icon: syncIcon.value, label: t('bookView.commentary.sync'), items: syncMenuItems.value }])
@@ -134,22 +134,13 @@ function openSyncMenu() {
   if (r) void syncMenu.value?.showAtPosition(r.left, r.bottom + 3, r.right)
 }
 
-function navigateToGroup(g: CommentaryGroup) {
-  props.scrollToGroup(g.bookId, g.sectionLabel, g.subSectionLabel, 'header-nav-picker')
+/** Previous/next by PLACE in the list (a group's labels may not have arrived yet). */
+function navigateToGroup(index: number) {
+  props.scrollToGroupIndex(index)
 }
-
-const activeIndex = computed(() => {
-  if (!props.activePinnedGroup) return -1
-  return props.groups.findIndex(
-    (g) =>
-      g.bookId === props.activePinnedGroup!.bookId &&
-      (g.sectionLabel ?? '') === props.activePinnedGroup!.sectionLabel &&
-      (g.subSectionLabel ?? '') === props.activePinnedGroup!.subSectionLabel,
-  )
-})
-const hasPrevious = computed(() => activeIndex.value > 0)
+const hasPrevious = computed(() => props.activeIndex > 0)
 const hasNext = computed(
-  () => activeIndex.value !== -1 && activeIndex.value < props.groups.length - 1,
+  () => props.activeIndex !== -1 && props.activeIndex < props.groups.length - 1,
 )
 </script>
 
@@ -171,7 +162,7 @@ const hasNext = computed(
       class="btn c-pointer hover-bg"
       :disabled="!hasPrevious"
       :title="$t('bookView.commentary.prevCommentary')"
-      @click="navigateToGroup(groups[activeIndex - 1]!)"
+      @click="navigateToGroup(activeIndex - 1)"
     >
       <IconChevronUp20Regular />
     </button>
@@ -179,7 +170,7 @@ const hasNext = computed(
       class="btn c-pointer hover-bg"
       :disabled="!hasNext"
       :title="$t('bookView.commentary.nextCommentary')"
-      @click="navigateToGroup(groups[activeIndex + 1]!)"
+      @click="navigateToGroup(activeIndex + 1)"
     >
       <IconChevronDown20Regular />
     </button>

@@ -16,7 +16,7 @@
  */
 import type { CommentaryUserAnnotations } from './commentaryUserAnnotations'
 import { computed, effectScope, onScopeDispose, ref, shallowRef, watch, type EffectScope, type Ref } from 'vue'
-import { useCommentary, type CommentaryPanelInputs } from './useCommentary'
+import { useCommentary, type CommentaryPanelInputs, type StaticCommentaryFilterGroups } from './useCommentary'
 import type { CommentarySlot } from '../bookViewTypes'
 import { createCommentarySyncFollower, type CommentarySyncFollower, type CommentarySyncMode, type CommentarySyncRegistry } from '../useBookViewScrollSync'
 import { logged } from '@/utils/errorLog'
@@ -34,6 +34,8 @@ export interface LiveCommentarySource {
   sectionRange: () => SectionRange | null
   /** Where every commentary source of this book view keeps the user's notes and highlights. */
   userAnnotations: CommentaryUserAnnotations
+  /** The book's static filter-tree groups, read once and shared by the panels. */
+  staticFilter: StaticCommentaryFilterGroups
   /** The scroll sync's followers: a panel's own anchor joins them while it follows the book. */
   sync: CommentarySyncRegistry
   /** The mode the book's own line follows the scroll in (the first open panel's). */
@@ -219,6 +221,7 @@ export function useCommentaryPanelSource(
     },
     inputs,
     live.userAnnotations,
+    live.staticFilter,
   )
 
   return {
