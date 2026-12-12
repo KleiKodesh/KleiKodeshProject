@@ -1,5 +1,5 @@
 {
-  "spelling": { "ignore": "התעלם", "noSuggestions": "(אין הצעות איות)", "loading": "\u05de\u05d7\u05e4\u05e9 \u05d4\u05e6\u05e2\u05d5\u05ea...", "suggestions": "\u05d4\u05e6\u05e2\u05d5\u05ea" },
+  "spelling": { "ignore": "התעלם", "noSuggestions": "(אין הצעות איות)", "loading": "מחפש הצעות...", "suggestions": "הצעות" },
   "tabTitle": "מחברת - {title}",
   "firstRunTitle": "היכן לשמור את ההערות שלך?",
   "firstRunText": "לכל ספר בקטלוג מחברת משלו: קובץ וורד באותן תיקיות כמו בקטלוג, כך שאפשר לפתוח אותו גם מהמחשב או בוורד. קבצים ותיקיות נוצרים רק כשכותבים במחברת.",
