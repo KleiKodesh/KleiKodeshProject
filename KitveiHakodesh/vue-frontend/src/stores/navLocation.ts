@@ -78,6 +78,8 @@ export interface NavLocation {
  */
 export function locationKey(loc: NavLocation | Tab): string {
   if (loc.route === '/book-view' && loc.bookId !== undefined) return `book:${loc.bookId}`
+  // a book's notebook: its own entry, apart from the book itself
+  if (loc.route === '/notebooks' && loc.bookId !== undefined) return `notebook:${loc.bookId}`
   // One entry per SITE (its origin): the address inside it changes as the user browses, and the
   // entry then resumes at the latest page.
   if (loc.route === '/web-view' && loc.webUrl) return `web:${webOrigin(loc.webUrl)}`
