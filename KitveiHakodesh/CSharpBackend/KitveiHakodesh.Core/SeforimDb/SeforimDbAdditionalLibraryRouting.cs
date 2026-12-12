@@ -67,6 +67,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             return entries;
         }
 
+        /// <summary>Stretch weights of an additional library's book; null when the library is gone or has no charCount.</summary>
+        private long[]? GetLineCharSumsOfAdditionalLibrary(int globalBookId, int[] fromIndexes, int[] toIndexes)
+        {
+            var (slot, localId) = SeforimDbLibraryId.ResolveSmall(globalBookId);
+            return ReaderOfLibrary(slot)?.GetLineCharSums(localId, fromIndexes, toIndexes);
+        }
+
         private List<LineRow> GetLinesPagedOfAdditionalLibrary(int globalBookId, int limit, int fromLineIndex, int versionId)
         {
             var (slot, localId) = SeforimDbLibraryId.ResolveSmall(globalBookId);

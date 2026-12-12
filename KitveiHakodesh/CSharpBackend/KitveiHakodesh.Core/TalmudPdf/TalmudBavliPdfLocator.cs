@@ -21,6 +21,11 @@ namespace KitveiHakodesh.Core.TalmudPdf
         /// <summary>Second-level category prefix (Hebrew "Seder ").</summary>
         private const string SederPrefix = "סדר ";
 
+        /// <summary>Whether a book's category path (root first) is under Talmud Bavli: only such a
+        /// book can be a tractate, so callers skip <see cref="Describe"/> (its reads and file probes) for the rest.</summary>
+        public static bool IsUnderTalmudBavli(IReadOnlyList<string> categoryPath)
+            => categoryPath.Count > 0 && categoryPath[0].Trim().StartsWith(TalmudBavliName, StringComparison.Ordinal);
+
         /// <summary>Full path of the tractate's PDF, or null when the book is not a tractate
         /// (e.g. a commentary) or no PDF is on disk.</summary>
         public static string? TalmudPdfPathOf(int bookId) => Describe(bookId).Path;

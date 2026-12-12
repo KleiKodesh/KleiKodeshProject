@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useStretchWeights } from './useStretchWeights'
 import { useTextHitCursor } from '@/composables/useTextHitCursor'
 import { computed, ref, watch, nextTick, onMounted, inject } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -89,6 +90,8 @@ const props = defineProps<
     getAltTocPaths?: (lineIndex: number) => string[]
     /** The book's TOC — the scrollbar's landmarks, one tier per level. */
     tocEntries?: TocEntry[]
+    /** The TOC has arrived (with or without entries): flow mode's stretches are final from then on. */
+    tocLoaded?: boolean
     selectedSectionLineIds?: number[] | null
     multiSelectLineIds?: number[] | null
     /**
@@ -103,12 +106,6 @@ const props = defineProps<
     bookProtection?: BookProtection | null
     /** The publisher's credit line, from the book's metadata; null = none. */
     publisherBanner?: string | null
-    /**
-     * Every line's character count by lineIndex, from the library — the scrollbar's
-     * static per-row height estimate. null while loading, or for a library without
-     * the column; the bar then estimates from the rows it measures.
-     */
-    lineCharacterCounts?: ArrayLike<number> | null
     /** Pop this note of the opening line open on arrival (a search hit on a footnote, issue #13). */
     openNoteIndex?: number
     /** The paper (PaperDropdown): the text's background and colour; 'theme' keeps the view's own. */
@@ -135,6 +132,13 @@ const paperLook = computed(() => paperSurface(props.paper))
 const cleanTextFlags = computed(() => cleanTextFlagsFor(bookViewStore.getCleanOptions(tabId, bookId), !!props.bookIsCommentary))
 const fontPx = computed(() => (zoom.value / 100) * (bookViewStore.getBookFont(tabId, bookId).fontSize / 100) * 15)
 const linesLayout = computed(() => settingsStore.linesLayout)
+// Flow mode's stretch weights, read per stretch as the scroller lays it out (never the whole book),
+// once the TOC (the stretches' landmarks) is in.
+const { weight: stretchWeight, ensure: ensureStretchWeights, revision: stretchWeightsRevision } = useStretchWeights(bookId)
+const usesStretchWeights = computed(() => linesLayout.value === 'flow' && !!props.tocLoaded)
+// Before the TOC (the stretches' landmarks) is in, every stretch is unknown: a block per row, never
+// a guessed flow, so the rows regroup once, when the TOC and its weights land.
+const noStretchWeight = () => null
 
 /**
  * Flow mode: whether a mounted line stands as a block or flows on with its
@@ -187,6 +191,16 @@ onMounted(() => { scrollerEl.value = windowedScroller.value?.scrollerElement ?? 
 const scrollbarElement = computed(() => windowedScroller.value?.scrollbarElement ?? null)
 // The TOC's section starts by level, coarse first: the scrollbar gives each a
 // minimum span of track, taking as many levels as fit.
+/** The scroller's ask before it mounts a range: the text, and in flow mode the weights of the
+ *  stretches the range cuts, so the rows are first drawn in their final kind (flow or block). */
+const landmarkRows = computed(() => [...new Set(tocLandmarkTiers.value.flat())]
+  .filter((index) => index >= 0)
+  .sort((first, second) => first - second))
+function ensureRows(start: number, end: number): Promise<void> {
+  const text = props.ensureLines(start, end)
+  if (!usesStretchWeights.value) return text
+  return Promise.all([text, ensureStretchWeights(landmarkRows.value, props.lines.length, start, end)]).then(() => undefined)
+}
 const tocLandmarkTiers = computed<number[][]>(() => {
   const byLevel = new Map<number, number[]>()
   for (const entry of props.tocEntries ?? []) {
@@ -442,11 +456,12 @@ defineExpose({ editNote, deleteNote: interactions.deleteNoteFromList, pasteAllIn
       :end-padding-em="1"
       :initial-index="initialLineIndex ?? initialScrollIndex"
       :initial-offset-px="initialLineIndex == null ? initialScrollOffset : 0"
-      :ensure-rows="ensureLines"
+      :ensure-rows="ensureRows"
       :row-source-version="activeVersionId"
       :pinned-indexes="pinnedRowIndexes"
       :landmark-tiers="tocLandmarkTiers"
-      :row-weights="lineCharacterCounts ?? undefined"
+      :stretch-weight="linesLayout !== 'flow' ? undefined : usesStretchWeights ? stretchWeight : noStretchWeight"
+      :stretch-weights-revision="stretchWeightsRevision"
       :mode="linesLayout"
       :row-kind="rowKind"
       paragraph-class="reading-column-line"

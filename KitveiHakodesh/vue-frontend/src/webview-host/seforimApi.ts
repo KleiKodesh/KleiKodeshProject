@@ -144,22 +144,6 @@ export async function ftsSnippetTexts(lineIds: number[], shortLineIds: number[])
   return serviceCall('ftsSnippetTexts', { lineIds, shortLineIds })
 }
 
-/**
- * Every line's character count, by lineIndex, with no text — the reader's scrollbar
- * estimates row heights from them. null when the library has no `line.charCount`
- * column (older schemas), in which case the bar falls back to measured averages.
- */
-export async function getLineCharCounts(bookId: number): Promise<Uint16Array | null> {
-  // Packed little-endian uint16 (2 bytes a line). Copied out: the decoder's bytes may be an
-  // unaligned view into the whole reply.
-  const packed = (await seforimOp<{ packed: Uint8Array | null }>('getLineCharCounts', { bookId })).packed
-  if (!packed || packed.byteLength < 2) return null
-  const counts = new Uint16Array(packed.byteLength >> 1)
-  const view = new DataView(packed.buffer, packed.byteOffset, packed.byteLength)
-  for (let i = 0; i < counts.length; i++) counts[i] = view.getUint16(2 * i, true)
-  return counts
-}
-
 // ── Versions (book_version / version_line, later schemas only) ────────────────
 
 // No "does this DB have versions" flag here any more. C# probes for the version tables ONCE
@@ -178,13 +162,9 @@ export async function getLineCharCounts(bookId: number): Promise<Uint16Array | n
  */
 export async function getBookVersions(bookId: number): Promise<BookVersionRow[]> {
   if (bookId <= 0) return []
-  try {
-    return (await seforimOp<{ rows: BookVersionRow[] }>('getBookVersions', { bookId })).rows
-  } catch {
-    // DB not ready, or swapped under us. [] means "no versions to offer", which is also what
-    // a library without the version tables answers — the toolbar shows no version control.
-    return []
-  }
+  // A failure rejects (the caller logs it and asks again): [] would read as "no versions" and drop
+  // a saved version choice.
+  return (await seforimOp<{ rows: BookVersionRow[] }>('getBookVersions', { bookId })).rows
 }
 
 // ── HebrewBooks editions ─────────────────────────────────────────────────────
@@ -424,31 +404,77 @@ export async function getLineDecorationsForLines(
   }
 }
 
-/** One window of a book's lines with everything drawn on them, in ONE call (Core BookLineWindow):
- *  the text, the library's anchors and inline notes (when `withDecorations`), and the user's
- *  notes and highlights on those lines. Decorations failing is `notes: Error`, as in
- *  getLineDecorationsForLines. */
-export async function getBookLineWindow(
-  bookId: number, limit: number, fromLineIndex: number, versionId: number, withDecorations: boolean,
-): Promise<{
+type BookLineWindowWire = {
+  lines: LineRow[]
+  decorations: { anchors: { supported: boolean; rows: WordLinkAnchor[] }; notes: { supported: boolean; rows: LineNote[] } } | null
+  userNotes: import('./userSettingsDb').UserNoteRow[]
+  userHighlights: import('./userSettingsDb').UserHighlightRow[]
+}
+
+/** A window of lines as the page uses it (see getBookLineWindow). */
+export interface BookLineWindow {
   rows: LineRow[]
   anchors: WordLinkAnchor[]
   notes: LineNote[] | Error
   userNotes: import('./userSettingsDb').UserNoteRow[]
   userHighlights: import('./userSettingsDb').UserHighlightRow[]
-}> {
-  const res = await seforimOp<{
-    lines: LineRow[]
-    decorations: { anchors: { supported: boolean; rows: WordLinkAnchor[] }; notes: { supported: boolean; rows: LineNote[] } } | null
-    userNotes: import('./userSettingsDb').UserNoteRow[]
-    userHighlights: import('./userSettingsDb').UserHighlightRow[]
-  }>('getBookLineWindow', { bookId, limit, offset: fromLineIndex, versionId, withDecorations })
+}
+
+function toBookLineWindow(res: BookLineWindowWire, withDecorations: boolean): BookLineWindow {
   const d = res.decorations
   if (withDecorations && d) {
     setWordLinkSupport(d.anchors.supported)
     _hasLineNotes = d.notes.supported
   }
   return { rows: res.lines, anchors: d?.anchors.rows ?? [], notes: d?.notes.rows ?? [], userNotes: res.userNotes, userHighlights: res.userHighlights }
+}
+
+/** One window of a book's lines with everything drawn on them, in ONE call (Core BookLineWindow):
+ *  the text, the library's anchors and inline notes (when `withDecorations`), and the user's
+ *  notes and highlights on those lines. Decorations failing is `notes: Error`, as in
+ *  getLineDecorationsForLines. */
+export async function getBookLineWindow(
+  bookId: number, limit: number, fromLineIndex: number, versionId: number, withDecorations: boolean,
+): Promise<BookLineWindow> {
+  const res = await seforimOp<BookLineWindowWire>('getBookLineWindow', { bookId, limit, offset: fromLineIndex, versionId, withDecorations })
+  return toBookLineWindow(res, withDecorations)
+}
+
+/** The summed character count of each [from[i], to[i]) range of a book's lines (the flow layout's
+ *  stretch weights, asked per stretch). null on a library without `line.charCount`. */
+export async function getLineCharSums(bookId: number, from: number[], to: number[]): Promise<number[] | null> {
+  return (await seforimOp<{ sums: number[] | null }>('getLineCharSums', { bookId, from, to })).sums ?? null
+}
+
+/** A book's open in the book view (Core BookOpen): its bare metadata and the window it opens on. */
+export interface BookOpen {
+  /** undefined = the library does not have the book. */
+  book: BookInfo | undefined
+  hasVersions: boolean
+  talmudPdfPath: string | null
+  talmudPdfDownloadable: boolean
+  /** null when no window was asked (limit 0) or the book is missing. */
+  window: BookLineWindow | null
+}
+
+/** ONE call per book open: what the first paint needs, and nothing that reads the whole book. */
+export async function getBookOpen(
+  bookId: number, fromLineIndex: number, limit: number, versionId: number, withDecorations: boolean,
+): Promise<BookOpen> {
+  const res = await seforimOp<{
+    book: BookInfo | null
+    hasVersions: boolean
+    talmudPdfPath: string | null
+    talmudPdfDownloadable: boolean
+    window: BookLineWindowWire | null
+  }>('getBookOpen', { bookId, fromLineIndex, limit, versionId, withDecorations })
+  return {
+    book: res.book ?? undefined,
+    hasVersions: !!res.hasVersions,
+    talmudPdfPath: res.talmudPdfPath ?? null,
+    talmudPdfDownloadable: !!res.talmudPdfDownloadable,
+    window: res.window ? toBookLineWindow(res.window, withDecorations) : null,
+  }
 }
 
 /** A word-link target's hover preview, resolved by the service: see WordLinkPreviewResult. */

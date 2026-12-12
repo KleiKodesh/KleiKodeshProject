@@ -88,7 +88,9 @@ const props = defineProps<{
   printRestricted?: boolean
   // True while an export to Word runs; the button shows a spinner.
   exportingToWord?: boolean
-  // The book's alternate versions. Empty for most books, which hides the control.
+  // Whether the book has alternate versions (from the book's open); false for most books, which
+  // hides the control. The list itself is read when the control or the "more" menu opens (loadMenuLists).
+  hasVersions: boolean
   versions: BookVersionRow[]
   activeVersionId: number | null
   // The book's scanned editions on HebrewBooks (catalog suggestions; often empty). The control
@@ -119,7 +121,7 @@ const props = defineProps<{
   pageNumber?: number
   pageCount?: number
 }>()
-const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; toggleSideCommentary: []; toggleSideLeftCommentary: []; toggleSearch: []; toggleToc: []; exportToWord: []; printPages: []; cancelExportToWord: []; goToNextLine: []; goToPreviousLine: []; navigateToPreviousSection: []; navigateToNextSection: []; selectVersion: [versionId: number | null]; addBookmark: []; toggleNoteTool: []; togglePagesView: []; setPagesFit: [fit: PagedFit]; setPagesPaper: [paper: string]; setPagesScroll: [mode: PagedScrollMode]; setPagesSpread: [mode: PagedSpreadMode]; goToPage: [page: number] }>()
+const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; toggleSideCommentary: []; toggleSideLeftCommentary: []; toggleSearch: []; toggleToc: []; exportToWord: []; printPages: []; cancelExportToWord: []; goToNextLine: []; goToPreviousLine: []; navigateToPreviousSection: []; navigateToNextSection: []; selectVersion: [versionId: number | null]; loadMenuLists: []; addBookmark: []; toggleNoteTool: []; togglePagesView: []; setPagesFit: [fit: PagedFit]; setPagesPaper: [paper: string]; setPagesScroll: [mode: PagedScrollMode]; setPagesSpread: [mode: PagedSpreadMode]; goToPage: [page: number] }>()
 
 const settingsStore = useSettingsStore()
 const bookViewStore = useBookViewStore()
@@ -281,7 +283,7 @@ useEventListener(hostWindow, 'resize', () => {
 const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.side-lines')
 const isVerticalToolbar = computed(() => toolbarPosition.value === 'left' || toolbarPosition.value === 'right')
 
-const hasVersions = computed(() => props.versions.length > 0)
+const hasVersions = computed(() => props.hasVersions)
 // Always present: even with no catalog suggestions the reader can add their own scans.
 const hasHebrewBooksEditions = computed(() => true)
 
@@ -372,6 +374,8 @@ const overflowButtonEl = ref<HTMLElement | null>(null)
 
 const more = useToolbarMoreMenu(toolbarPosition)
 function openMore() {
+  // Its versions and editions rows list what their controls list: read them now (once per book).
+  emit('loadMenuLists')
   more.openFrom(overflowButtonEl.value)
 }
 
@@ -643,6 +647,7 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       class="dropdown-host"
       :versions="versions"
       :active-version-id="activeVersionId"
+      @open-change="(isOpen: boolean) => { if (isOpen) emit('loadMenuLists') }"
       @select="$emit('selectVersion', $event)"
     />
     <!-- Scanned editions: catalog suggestions, the reader's own items, and adding more. -->
@@ -653,6 +658,7 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       class="dropdown-host"
       :editions="hebrewBooksEditions"
       :talmud-pdf-path="hebrewBooksTalmudPdfPath"
+      @open-change="(isOpen: boolean) => { if (isOpen) emit('loadMenuLists') }"
     />
 
     </div>

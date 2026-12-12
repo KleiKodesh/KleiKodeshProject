@@ -33,14 +33,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             return _schemaFacts ??= ReadSchema();
         }
 
-        /// <summary>
-        /// Every line's character count for one book, indexed by lineIndex, or null when
-        /// this library predates the <c>line.charCount</c> column. Feeds the reader's
-        /// scrollbar with a static per-line height estimate; no text is read.
-        /// </summary>
-        public int[]? GetLineCharCounts(int bookId)
-            => CurrentSchema().LineHasCharCount ? ReadLineCharCounts(bookId) : null;
-
         /// <summary>Word-level link anchors for a batch of source lines. Returns Supported=false
         /// (and no rows) on DBs whose schema predates link_anchor, so callers can stop asking.</summary>
         public WordLinkAnchorsResult GetWordLinkAnchorsForLines(List<int> lineIds)
@@ -73,6 +65,25 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// </summary>
         public List<BookVersionRow> GetBookVersions(int bookId)
             => CurrentSchema().HasBookVersionTables ? ReadBookVersions(bookId) : new List<BookVersionRow>();
+
+        /// <summary>The summed character count of each [from, to) range of a book's lines (the flow
+        /// layout's stretch weights, asked per stretch), or null on a library without
+        /// <c>line.charCount</c>. The two arrays are paired; a longer one is cut to the shorter.</summary>
+        public long[]? GetLineCharSums(int bookId, int[] fromIndexes, int[] toIndexes)
+        {
+            if (bookId >= SeforimDbLibraryId.SmallIdBand) return GetLineCharSumsOfAdditionalLibrary(bookId, fromIndexes, toIndexes);
+            if (!CurrentSchema().LineHasCharCount) return null;
+            int n = Math.Min(fromIndexes.Length, toIndexes.Length);
+            return ReadLineCharSums(bookId, fromIndexes[..n], toIndexes[..n], MaxLineCharSumRows);
+        }
+
+        /// <summary>The most rows one range of <see cref="GetLineCharSums"/> reads: a stretch longer
+        /// than this never flows (the page does not ask for it), so a longer range is cut here.</summary>
+        public const int MaxLineCharSumRows = 2000;
+
+        /// <summary>Whether the book has a version with text; false on a library without the version tables.</summary>
+        public bool HasBookVersions(int bookId)
+            => CurrentSchema().HasBookVersionTables && ReadHasBookVersions(bookId);
 
         /// <summary>
         /// Everything the library records about a book, for the book view's info popover.

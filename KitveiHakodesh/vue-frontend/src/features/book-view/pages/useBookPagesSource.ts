@@ -34,7 +34,6 @@ export interface BookPagesSourceInput {
   tabId?: string
   bookId: number
   lines: () => LinesTable
-  lineCharacterCounts: () => Uint16Array | Int32Array | null
   activeVersionId: () => number | null
   bookHasTeamim: () => boolean | undefined
   headingLines: () => readonly number[] | null | undefined
@@ -149,7 +148,6 @@ export function useBookPagesSource(input: BookPagesSourceInput) {
   }
 
   async function openSource(): Promise<PagedDocumentSource> {
-    const counts = input.lineCharacterCounts()
     const lines = input.lines()
     return {
       knownBlockCount: () => lines.length,
@@ -159,7 +157,8 @@ export function useBookPagesSource(input: BookPagesSourceInput) {
       isRightToLeft: true,
       sections: withPageSetup(bookPageSections(textLayout.value)),
       anchors: [],
-      weights: counts ? Int32Array.from(counts) : new Int32Array(0),
+      // No per-line weights (the book's whole char-count list is not read): every line weighs the average.
+      weights: new Int32Array(0),
       renderBlocks: renderLines,
       markForDisplay: (_block, html) => input.searchQuery()?.trim() ? highlightSearchMatches(html, input.searchQuery()!) : html,
     }

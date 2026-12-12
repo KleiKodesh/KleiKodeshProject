@@ -47,8 +47,6 @@ import type { Note } from '../lines/useBookViewNotes'
 const props = defineProps<{
   /** The book's lines (ids and count): a line id found by a jump is turned into its index here. */
   lines: LinesTable
-  /** Every line's character count (the paginator's estimate of each line's length), null until it arrives. */
-  lineCharacterCounts: Uint16Array | Int32Array | null
   activeVersionId: number | null
   bookIsCommentary?: boolean
   bookHasTeamim?: boolean
@@ -278,7 +276,6 @@ async function renderLines(first: number, count: number) {
 }
 
 async function openSource(): Promise<PagedDocumentSource> {
-  const counts = props.lineCharacterCounts
   return {
     knownBlockCount: () => props.lines.length,
     isIndexComplete: () => true,
@@ -287,7 +284,8 @@ async function openSource(): Promise<PagedDocumentSource> {
     isRightToLeft: true,
     sections: bookPageSections(textLayout.value),
     anchors: [],
-    weights: counts ? Int32Array.from(counts) : new Int32Array(0),
+    // No per-line weights (the book's whole char-count list is not read): every line weighs the average.
+    weights: new Int32Array(0),
     renderBlocks: renderLines,
     markForDisplay: (_block, html) => !props.searchQuery?.trim() ? html
       : props.searchWords ? highlightSearchWords(html, props.searchWords) : highlightSearchMatches(html, props.searchQuery),

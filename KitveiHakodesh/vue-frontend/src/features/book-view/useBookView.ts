@@ -171,9 +171,9 @@ export function useBookView(
 
   const {
     lineDecorations,
-    lines, linesRevision, prefetch, ensureLines, ensureLineIds, readLines,
-    hasCommentaries, hasRelatedBooks, hasTeamim: bookHasTeamim, isCommentary: bookIsCommentary, title: bookTitleFromLibrary, categoryPath: bookCategoryPath, protection: bookProtection, publisherBanner, lineCharacterCounts,
-    versions, activeVersionId, setVersion,
+    lines, linesRevision, open: openBook, ensureLines, ensureLineIds, readLines,
+    hasCommentaries, hasRelatedBooks, hasTeamim: bookHasTeamim, isCommentary: bookIsCommentary, title: bookTitleFromLibrary, categoryPath: bookCategoryPath, protection: bookProtection, publisherBanner,
+    hasVersions, versions, versionReadFailures, activeVersionId, setVersion, loadVersions, loadHebrewBooksEditions,
     hebrewBooksEditions, hebrewBooksTalmudPdfPath, hebrewBooksTalmudPdfDownloadable,
   } = useLines(() => bookId, {
     retainedRanges: () => linesContentRef()?.retainedLineRanges() ?? [],
@@ -247,6 +247,7 @@ export function useBookView(
   // The book's line follows the scroll in the mode of the first open panel that follows
   // the book; with none open it does not follow at all. Read once every panel exists.
   let liveSyncMode = (): CommentarySyncMode => 'off'
+
   // The reader's place, as the TOC entry of the section scrolled to (or shown by the scanned
   // PDF) or of the line picked, whichever came last: a panel linked to another book follows
   // the matching section of it by these titles.
@@ -811,8 +812,17 @@ export function useBookView(
     if (match) setVersion(match.id)
   }, { immediate: true })
 
+  // A saved version needs the list to be matched against: read it once the book says it has versions.
+  // Asked again after a failed read (versionReadFailures: bumped after a wait, a few times at most).
+  watch(() => [hasVersions.value && idbResolved.value && restoredVersionTitle.value != null, versionReadFailures.value] as const, ([needed, failures]) => {
+    void failures // re-run after a failed read's wait (useLines paces and caps it)
+    if (needed && !versionRestoreDone) loadVersions()
+  }, { immediate: true })
+
   /** The active version's title, for persistence. null = the merged text. */
   function versionPersistState(): string | null {
+    // Not restored yet (the list has not come): keep the saved choice rather than save "merged text".
+    if (!versionRestoreDone && restoredVersionTitle.value != null) return restoredVersionTitle.value
     return versions.value.find((v) => v.id === activeVersionId.value)?.versionTitle ?? null
   }
 
@@ -831,12 +841,12 @@ export function useBookView(
     versionRestoreDone = false
   })
 
-  // The first text fetch is the window the view will open on — never line 0 on
-  // spec. Fired the moment the position is known, alongside the book metadata the
-  // view is still waiting for, so the opening render has its text.
+  // The book's open (ONE call: metadata + the window the view opens on), fired the moment the
+  // opening line is known: at once for a navigation that names its line (the saved state never
+  // overrides it), else when the saved place has been read from IndexedDB. Never waits on the TOC.
   watch(
-    () => idbResolved.value,
-    (resolved) => { if (resolved) prefetch(initialLineIndex.value ?? initialScrollTop.value ?? 0) },
+    () => initialLineIndex.value ?? initialScrollTop.value ?? (idbResolved.value ? 0 : undefined),
+    (lineIndex) => { if (lineIndex != null) openBook(lineIndex) },
     { immediate: true },
   )
 
@@ -931,7 +941,7 @@ export function useBookView(
     bookProtection,
     publisherBanner,
     // alternate versions (empty for most books — the toolbar control hides)
-    versions, activeVersionId, selectVersion, versionPersistState,
+    hasVersions, versions, activeVersionId, selectVersion, versionPersistState, loadVersions, loadHebrewBooksEditions,
     // scanned editions: catalog suggestions on HebrewBooks, and Otzaria's tractate PDF (Talmud)
     hebrewBooksEditions, hebrewBooksTalmudPdfPath, hebrewBooksTalmudPdfDownloadable,
     // UI state
@@ -953,7 +963,7 @@ export function useBookView(
     // data
     tabId, bookId,
     lineDecorations,
-    lines, linesRevision, ensureLines, readLines, lineCharacterCounts, hasCommentaries, hasRelatedBooks, hasToc, tocLoaded,
+    lines, linesRevision, ensureLines, readLines, hasCommentaries, hasRelatedBooks, hasToc, tocLoaded,
     tocEntries, tocSearchTree, altTocSections, altTocPane, tocLoading, tocError,
     altTocLabelMap, selectedSectionLineIds, manualSelectionLineIds,
     // commentary annotation (hoisted — survive v-if toggle)

@@ -18,7 +18,6 @@ export interface PrintBookInput {
   tabId: string
   bookId: number
   lines: () => LinesTable
-  lineCharacterCounts: () => Uint16Array | Int32Array | null
   activeVersionId: () => number | null
   bookIsCommentary: () => boolean
   bookHasTeamim: () => boolean
@@ -84,7 +83,6 @@ export function usePrintBook(input: PrintBookInput) {
     bookId: input.bookId,
     overrides,
     lines: input.lines,
-    lineCharacterCounts: input.lineCharacterCounts,
     activeVersionId: input.activeVersionId,
     bookHasTeamim: input.bookHasTeamim,
     headingLines: input.headingLines,

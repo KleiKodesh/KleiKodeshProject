@@ -84,25 +84,25 @@ namespace KitveiHakodesh.Core.SeforimDb
             return new BookInfoData(book, level, bannerText, bannerBookTitle);
         }
 
-        /// <summary>Every line's character count for one book, indexed by lineIndex (needs
-        /// <c>line.charCount</c>; GetLineCharCounts checks).</summary>
-        internal int[] ReadLineCharCounts(int bookId)
+        /// <summary>The summed character count of each [from, to) range of a book's lines, at most
+        /// <paramref name="maxRows"/> rows each (needs <c>line.charCount</c>; GetLineCharSums checks).</summary>
+        internal long[] ReadLineCharSums(int bookId, int[] fromIndexes, int[] toIndexes, int maxRows)
         {
+            var sums = new long[fromIndexes.Length];
             using var conn = Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetLineCharCounts;
+            cmd.CommandText = SeforimDbSqlStrings.GetLineCharSum;
             cmd.Parameters.AddWithValue("@bookId", bookId);
-            using var r = cmd.ExecuteReader();
-            var counts = new List<int>();
-            while (r.Read())
+            cmd.Parameters.AddWithValue("@maxRows", maxRows);
+            var from = cmd.Parameters.Add("@fromIndex", SqliteType.Integer);
+            var to = cmd.Parameters.Add("@toIndex", SqliteType.Integer);
+            for (int i = 0; i < sums.Length; i++)
             {
-                // Placed by lineIndex, so a gap in the numbering leaves zero-weight rows
-                // rather than shifting every count after it onto the wrong line.
-                int lineIndex = r.IsDBNull(0) ? counts.Count : r.GetInt32(0);
-                while (counts.Count < lineIndex) counts.Add(0);
-                counts.Add(r.IsDBNull(1) ? 0 : r.GetInt32(1));
+                from.Value = fromIndexes[i];
+                to.Value = toIndexes[i];
+                sums[i] = Convert.ToInt64(cmd.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
             }
-            return counts.ToArray();
+            return sums;
         }
 
         /// <summary>
@@ -2189,6 +2189,16 @@ namespace KitveiHakodesh.Core.SeforimDb
         }
 
         // ── Book versions, provenance and schema stamp ───────────────────────────────
+
+        /// <summary>Whether the book has a version with text (needs the version tables; HasBookVersions checks).</summary>
+        internal bool ReadHasBookVersions(int bookId)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.HasBookVersions;
+            cmd.Parameters.AddWithValue("@bookId", bookId);
+            return Convert.ToInt64(cmd.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) != 0;
+        }
 
         /// <summary>The alternate text versions of a book, best first (needs the version tables;
         /// GetBookVersions checks).</summary>

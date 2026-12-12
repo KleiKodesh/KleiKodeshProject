@@ -1,6 +1,6 @@
 import { onScopeDispose, ref, shallowRef, triggerRef, watch } from 'vue'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { getBookById, getBookLineWindow, getBookVersions, getHebrewBooksEditions, getLineCharCounts, getLineIds, getLinesPaged } from '@/webview-host/seforimApi'
+import { getBookById, getBookLineWindow, getBookOpen, getBookVersions, getHebrewBooksEditions, getLineIds, getLinesPaged, type BookLineWindow, type BookOpen } from '@/webview-host/seforimApi'
 import type { UserHighlightRow, UserNoteRow } from '@/webview-host/userSettingsDb'
 import type { BookProtection, BookVersionRow, HebrewBooksEdition, LineNote, WordLinkAnchor } from '@/webview-host/queries.types'
 import { applyWordLinkTreatments, type WordLinkTreatmentsFor } from './useWordLinkAnchors'
@@ -28,6 +28,8 @@ const MIN_FETCH_LINES = 200
 const PREFETCH_LINES = 200
 // Lines read ahead of each ensureLines, in the reader's direction (within KEEP_MARGIN_LINES, so eviction keeps them).
 const PREFETCH_AHEAD_LINES = 600
+// Waits before a failed version-list read is asked again for a saved version; then only when the control opens.
+const VERSIONS_RETRY_DELAYS_MS: readonly number[] = [1000, 4000, 16000]
 // Pages readLines has in flight at once.
 const CONCURRENT_READS = 3
 
@@ -85,9 +87,6 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
   // arrives and shift every icon. False only when the book has no connections.
   const hasCommentaries = ref(true)
   const hasRelatedBooks = ref(true)
-  // Every line's character count: the scrollbar's per-row height estimate. null until
-  // it arrives, or on a library without the column (the bar then uses measured heights).
-  const lineCharacterCounts = ref<Uint16Array | Int32Array | null>(null)
   const hasTeamim = ref(false)
   /** The book's title, its publisher's limits and credit line, from its own metadata call. */
   const title = ref('')
@@ -98,8 +97,18 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
 
   // Alternate versions: an OVERLAY over the same line ids (only the text changes), so
   // ids, the TOC, links and highlights stay valid. Starts EMPTY and fails CLOSED: few
-  // books have versions, so the control must not flash onto every toolbar.
+  // books have versions, so the control must not flash onto every toolbar. The book open
+  // says only WHETHER there are any (hasVersions); the list is read when the reader opens
+  // the control or a saved version has to be matched (loadVersions).
+  const hasVersions = ref(false)
   const versions = ref<BookVersionRow[]>([])
+  /** Bumped a while after a failed read of the version list: a saved version waiting on it asks again. */
+  const versionReadFailures = ref(0)
+  let failedVersionReads = 0
+  /** The pending retry of a failed versions read: cleared when another book loads. */
+  let versionsRetryTimer: ReturnType<typeof setTimeout> | undefined
+  /** The book's open failed, so whether it has versions is not known: loadVersions may still ask. */
+  let versionsUnknown = false
   // null = the book's own merged text. Otherwise a book_version.id.
   const activeVersionId = ref<number | null>(null)
 
@@ -110,6 +119,8 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
   const hebrewBooksTalmudPdfDownloadable = ref(false)
 
   let currentBookId: number | undefined
+  // The book whose open (getBookOpen) has been fired.
+  let openedBookId: number | undefined
   // The reader's latest window: eviction keeps the text around it.
   let focusStart = 0
   let focusEnd = 0
@@ -128,14 +139,15 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
   const userHighlightsByLine = new Map<number, UserHighlightRow[]>()
 
   /** The text's rows plus, when the view wants them, their anchors and notes, and the user's
-   *  notes and highlights - one call, all landed except the anchors' colors (`colored`). */
-  async function fetchWindow(id: number, start: number, end: number, version: number | null) {
+   *  notes and highlights - one call, all landed except the anchors' colors (`colored`).
+   *  `read` replaces the window call (the book open brings its first window itself). */
+  async function fetchWindow(id: number, start: number, end: number, version: number | null, read?: () => Promise<BookLineWindow>) {
     const treatmentsFor = options.wordLinkTreatments
     // The book's marker treatments are asked at once, beside the window, but the text never waits
-    // for them: the query reads every link of the book, and on a cold disk took 18 s on בראשית and
-    // 5.5 s on משנה ברורה, whose text was there after 0.5 s. The anchors land when colored.
+    // for them: the query reads every link of the book, and on a cold disk took 18 s on one large book
+    // and 5.5 s on another, whose text was there after 0.5 s. The anchors land when colored.
     void treatmentsFor?.(id)
-    const window = await getBookLineWindow(id, end - start, start, version ?? 0, !!treatmentsFor)
+    const window = await (read ? read() : getBookLineWindow(id, end - start, start, version ?? 0, !!treatmentsFor))
     const lineIds = window.rows.map((row) => row.id).filter((lineId) => lineId > 0)
     const user = { notes: window.userNotes, highlights: window.userHighlights }
     if (!treatmentsFor) return { rows: window.rows, anchors: null, notes: null, lineIds, user, colored: null }
@@ -145,13 +157,13 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
     return { rows: window.rows, anchors: window.anchors, notes: window.notes, lineIds, user, colored }
   }
 
-  function fetchRun(id: number, start: number, end: number): Promise<void> {
+  function fetchRun(id: number, start: number, end: number, read?: () => Promise<BookLineWindow>): Promise<void> {
     // Captured with the book id: a version swap keeps the book, so the book guard alone
     // would let text fetched under the OLD version land in the new one.
     const version = activeVersionId.value
     const runs = inFlight
     const entry = { start, end, done: Promise.resolve() }
-    entry.done = fetchWindow(id, start, end, version)
+    entry.done = fetchWindow(id, start, end, version, read)
       .then(({ rows, anchors, notes, lineIds, user, colored }) => {
         if (currentBookId !== id || activeVersionId.value !== version) return
         if (notes) groupByLine(notes, notesByLine, lineIds)
@@ -175,7 +187,7 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
         const table = lines.value
         let maxIndex = -1
         for (const row of rows) if (row.lineIndex > maxIndex) maxIndex = row.lineIndex
-        // The prefetch can land before load() sizes the table.
+        // A window lands before or without the book's metadata sizing the table (a failed open).
         table.growTo(maxIndex + 1)
         for (const row of rows) table.setText(row.lineIndex, row.id, row.content ?? '')
         // A library whose lines lost their text (damaged or half-written seforim.db) draws only
@@ -222,11 +234,122 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
     linesWritten()
   }
 
-  /** Fires the fetch for a known opening position before the view mounts and asks. */
-  function prefetch(lineIndex: number) {
-    focusStart = Math.max(0, lineIndex - PREFETCH_LINES / 2)
-    focusEnd = focusStart + PREFETCH_LINES
-    void ensureRange(focusStart, focusEnd).catch(logged('useBookViewLinesTable: ensureRange'))
+  /**
+   * The book's open: ONE call (getBookOpen) for its bare metadata and the window around the
+   * opening line, fired as soon as that line is known. The view mounts on it; nothing else the
+   * first paint needs is asked. Once per book (later windows go through ensureLines).
+   */
+  function open(lineIndex: number) {
+    const id = currentBookId
+    if (id == null || openedBookId === id) return
+    openedBookId = id
+    const start = Math.max(0, lineIndex - PREFETCH_LINES / 2)
+    focusStart = start
+    focusEnd = start + PREFETCH_LINES
+    let opened: BookOpen | null = null
+    const read = async () => {
+      opened = await getBookOpen(id, start, PREFETCH_LINES, activeVersionId.value ?? 0, !!options.wordLinkTreatments)
+      if (currentBookId === id) applyBook(id, opened)
+      if (!opened.window) throw new Error(`book ${id}: the book open came back without its window`)
+      return opened.window
+    }
+    void fetchRun(id, start, start + PREFETCH_LINES, read).then(() => {
+      // The open failed before its metadata came back (fetchRun logged why): read the metadata
+      // alone, so the table is sized and the view asks its windows as usual (ensureLines).
+      if (opened || currentBookId !== id) return
+      console.error(`[book-view] book ${id}: the book open failed - reading its metadata alone`)
+      getBookById(id).then(
+        (book) => {
+          if (currentBookId !== id) return
+          applyBook(id, { book, hasVersions: false, talmudPdfPath: null, talmudPdfDownloadable: false, window: null })
+          // Whether it has versions was part of the open that failed: not known, so the list itself
+          // answers it (and is asked again after a failure, see versionsReadFailed).
+          versionsUnknown = true
+          loadVersions()
+        },
+        (error) => console.error(`[book-view] book ${id}: reading its metadata failed too`, error),
+      )
+    })
+  }
+
+  /** The book's metadata from its open: sizes the table and sets the toolbar's flags. */
+  function applyBook(id: number, opened: BookOpen) {
+    const book = opened.book
+    if (!book) console.error(`[book-view] book ${id}: the library has no such book`)
+    const totalLines = book?.totalLines ?? 0
+    hasTeamim.value = !!(book?.hasTeamim)
+    isCommentary.value = !!(book?.isCommentary)
+    title.value = book?.title ?? ''
+    categoryPath.value = book?.categoryPath ?? []
+    protection.value = book?.protection ?? null
+    publisherBanner.value = book?.publisherBanner ?? null
+    hasCommentaries.value = !!(
+      book?.hasTargumConnection ||
+      book?.hasReferenceConnection ||
+      book?.hasSourceConnection ||
+      book?.hasCommentaryConnection ||
+      book?.hasOtherConnection
+    )
+    hasRelatedBooks.value = !!(
+      book?.hasSourceConnection ||
+      book?.hasTargumConnection ||
+      book?.hasCommentaryConnection
+    )
+    hasVersions.value = opened.hasVersions
+    hebrewBooksTalmudPdfPath.value = opened.talmudPdfPath
+    hebrewBooksTalmudPdfDownloadable.value = opened.talmudPdfDownloadable
+    lines.value.growTo(totalLines)
+    linesWritten()
+  }
+
+  /** The version list, read once per book: when the reader opens the control, or a saved version must be matched. */
+  let versionsAsked: number | undefined
+  function loadVersions() {
+    const id = currentBookId
+    if (id == null || versionsAsked === id || !(hasVersions.value || versionsUnknown)) return
+    versionsAsked = id
+    getBookVersions(id).then((rows) => {
+      if (currentBookId !== id) return
+      versions.value = rows
+      if (versionsUnknown) { versionsUnknown = false; hasVersions.value = rows.length > 0 }
+    },
+      (error) => versionsReadFailed(id, error))
+  }
+
+  /**
+   * A failed read of the version list: asked again when the control opens, and - for a saved version
+   * waiting on it - after a growing wait (the FastDocView scan's retry pattern), a few times at most.
+   */
+  function versionsReadFailed(id: number, error: unknown) {
+    console.error(`[book-view] book ${id}: reading the versions failed`, error)
+    if (currentBookId !== id) return
+    versionsAsked = undefined
+    const delay = VERSIONS_RETRY_DELAYS_MS[failedVersionReads++]
+    if (delay == null) return
+    versionsRetryTimer = setTimeout(() => {
+      versionsRetryTimer = undefined
+      if (currentBookId !== id) return
+      versionReadFailures.value++
+      // Not known whether the book has versions (the failed open): nothing else would ask again.
+      if (versionsUnknown) loadVersions()
+    }, delay)
+  }
+
+  /** The HebrewBooks editions, read once per book when the reader opens their control (or the "more" menu). */
+  let editionsAsked: number | undefined
+  function loadHebrewBooksEditions() {
+    const id = currentBookId
+    if (id == null || editionsAsked === id) return
+    editionsAsked = id
+    getHebrewBooksEditions(id, useSettingsStore().hebrewBooksLocalFolder || null).then((result) => {
+      if (currentBookId !== id) return
+      hebrewBooksEditions.value = result.editions
+      hebrewBooksTalmudPdfPath.value = result.talmudPdfPath
+      hebrewBooksTalmudPdfDownloadable.value = result.talmudPdfDownloadable
+    }, (error) => {
+      if (editionsAsked === id) editionsAsked = undefined // asked again when the control opens
+      console.error(`[book-view] book ${id}: reading the HebrewBooks editions failed`, error)
+    })
   }
 
   /**
@@ -362,73 +485,33 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
     lines.value.markAllStale()
   }
 
-  async function load(id: number) {
+  /** A new book: everything of the old one goes; the book's open (`open`) reads it. */
+  function load(id: number) {
     currentBookId = id
+    openedBookId = undefined
+    versionsAsked = undefined
+    editionsAsked = undefined
     lines.value = new LinesTable()
+    linesWritten()
     inFlight = []
     anchorsByLine.clear()
     notesByLine.clear()
     userNotesByLine.clear()
     userHighlightsByLine.clear()
-    // The marker treatments scan the whole book's links: ask now, alongside the first text.
+    // The marker treatments scan the whole book's links: ask now, beside the book's open; the
+    // text never waits for them (fetchWindow).
     void options.wordLinkTreatments?.(id)
+    hasVersions.value = false
     versions.value = []
+    versionReadFailures.value = 0
+    failedVersionReads = 0
+    clearTimeout(versionsRetryTimer)
+    versionsRetryTimer = undefined
+    versionsUnknown = false
     activeVersionId.value = null
     hebrewBooksEditions.value = []
     hebrewBooksTalmudPdfPath.value = null
     hebrewBooksTalmudPdfDownloadable.value = false
-    lineCharacterCounts.value = null
-    void getLineCharCounts(id)
-      .then((counts) => { if (currentBookId === id) lineCharacterCounts.value = counts?.length ? counts : null })
-      .catch(() => { /* the bar's measured fallback stands */ })
-
-    let metadataFailed = false
-    const metadataPromise = getBookById(id).catch(() => {
-      metadataFailed = true
-      return undefined
-    })
-
-    // No text here: the view asks for the window it opens on (ensureLines / prefetch).
-    const book = await metadataPromise
-    if (currentBookId !== id) return
-
-    const totalLines = book?.totalLines ?? 0
-    hasTeamim.value = !!(book?.hasTeamim)
-    isCommentary.value = !!(book?.isCommentary)
-    title.value = book?.title ?? ''
-    categoryPath.value = book?.categoryPath ?? []
-    protection.value = book?.protection ?? null
-    publisherBanner.value = book?.publisherBanner ?? null
-    // Fail OPEN on a metadata error: false would silently hide the controls.
-    hasCommentaries.value = metadataFailed || !!(
-      book?.hasTargumConnection ||
-      book?.hasReferenceConnection ||
-      book?.hasSourceConnection ||
-      book?.hasCommentaryConnection ||
-      book?.hasOtherConnection
-    )
-    hasRelatedBooks.value = metadataFailed || !!(
-      book?.hasSourceConnection ||
-      book?.hasTargumConnection ||
-      book?.hasCommentaryConnection
-    )
-
-    lines.value.growTo(totalLines)
-    linesWritten()
-
-    // Toolbar-only extras: trail the text; a failure just hides the control.
-    void getHebrewBooksEditions(id, useSettingsStore().hebrewBooksLocalFolder || null).then((result) => {
-      if (currentBookId !== id) return
-      hebrewBooksEditions.value = result.editions
-      hebrewBooksTalmudPdfPath.value = result.talmudPdfPath
-      hebrewBooksTalmudPdfDownloadable.value = result.talmudPdfDownloadable
-    }, (error) => console.error(`[book-view] book ${id}: reading the HebrewBooks editions failed`, error))
-    try {
-      const rows = await getBookVersions(id)
-      if (currentBookId === id) versions.value = rows
-    } catch {
-      if (currentBookId === id) versions.value = []
-    }
   }
 
   watch(
@@ -453,9 +536,9 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
 
   return {
     lineDecorations,
-    lines, linesRevision, prefetch, ensureLines, ensureLineIds, readLines,
-    hasCommentaries, hasRelatedBooks, hasTeamim, isCommentary, title, categoryPath, protection, publisherBanner, lineCharacterCounts,
-    versions, activeVersionId, setVersion,
+    lines, linesRevision, open, ensureLines, ensureLineIds, readLines,
+    hasCommentaries, hasRelatedBooks, hasTeamim, isCommentary, title, categoryPath, protection, publisherBanner,
+    hasVersions, versions, versionReadFailures, activeVersionId, setVersion, loadVersions, loadHebrewBooksEditions,
     hebrewBooksEditions,
     hebrewBooksTalmudPdfPath,
     hebrewBooksTalmudPdfDownloadable,

@@ -44,16 +44,14 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         // ── Lines ─────────────────────────────────────────────────────────────────
 
-        /// <summary>
-        /// Every line's character count for one book, by lineIndex — the reader's
-        /// scrollbar estimates row heights from these without loading any text.
-        /// Only valid on libraries whose <c>line</c> table has the column.
-        /// </summary>
-        public const string GetLineCharCounts = @"
-            SELECT lineIndex, charCount
-            FROM line
-            WHERE bookId = @bookId
-            ORDER BY lineIndex";
+        /// <summary>The summed character count of a book's lines [@fromIndex, @toIndex): one stretch's
+        /// weight for the reader's flow layout. An indexed range read (idx_line_book_index), at most
+        /// @maxRows rows; never the whole book.</summary>
+        public const string GetLineCharSum = @"
+            SELECT COALESCE(SUM(charCount), 0)
+            FROM (SELECT charCount FROM line
+                  WHERE bookId = @bookId AND lineIndex >= @fromIndex AND lineIndex < @toIndex
+                  ORDER BY lineIndex LIMIT @maxRows)";
 
         /// <summary>A book's first line whose heRef ends with @suffix (exact compare).</summary>
         public const string FindLineByHeRefSuffix = @"
@@ -1299,6 +1297,12 @@ namespace KitveiHakodesh.Core.SeforimDb
         }
 
         // ── Book versions, provenance and schema stamp ───────────────────────────────
+
+        /// <summary>Whether a book has any alternate version with text (see GetBookVersions); the
+        /// book open asks only this, the list is read when the reader opens the version control.
+        /// Uses the UNIQUE (bookId, versionTitle) index.</summary>
+        public const string HasBookVersions = @"
+            SELECT EXISTS (SELECT 1 FROM book_version WHERE bookId = @bookId AND hasContent = 1)";
 
         /// <summary>
         /// The alternate versions of a book that actually carry text.

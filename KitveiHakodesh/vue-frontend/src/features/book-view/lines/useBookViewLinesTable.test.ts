@@ -7,10 +7,13 @@ const calls: { offset: number; limit: number; version: number }[] = []
 let gate: Promise<void> | null = null
 
 vi.mock('@/webview-host/seforimApi', () => ({
-  getBookById: vi.fn(async () => ({ totalLines: TOTAL })),
+  // The book's open: sizes the table; its window is empty so the tests count only their own reads.
+  getBookOpen: vi.fn(async () => ({
+    book: { totalLines: TOTAL }, hasVersions: false, talmudPdfPath: null, talmudPdfDownloadable: false,
+    window: { rows: [], anchors: [], notes: [], userNotes: [], userHighlights: [] },
+  })),
   getBookVersions: vi.fn(async () => []),
   getHebrewBooksEditions: vi.fn(async () => ({ editions: [], talmudPdfPath: null, talmudPdfDownloadable: false })),
-  getLineCharCounts: vi.fn(async () => null),
   getLineIds: vi.fn(async (_id: number, start: number, end: number) =>
     Array.from({ length: end - start }, (_, i) => 1000 + start + i)),
   getLinesPaged: vi.fn((_id: number, limit: number, offset: number, version: number) => page(limit, offset, version)),
@@ -36,6 +39,7 @@ const flush = async () => { for (let i = 0; i < 5; i++) { await Promise.resolve(
 async function open(options: Parameters<typeof useLines>[1] = {}) {
   const scope = effectScope()
   const api = scope.run(() => useLines(() => 7, options))!
+  api.open(0)
   await flush()
   return { api, scope }
 }

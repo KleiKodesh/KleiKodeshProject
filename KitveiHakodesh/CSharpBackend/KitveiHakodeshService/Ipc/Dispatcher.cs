@@ -1233,6 +1233,21 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new BookByIdResult { Book = seforim.Queries.GetBookById(a.Id) }));
                 }
 
+                // The flow layout's stretch weights, asked per stretch on demand (indexed range sums).
+                case "getLineCharSums":
+                {
+                    var a = MsgPack.De<LineCharSumsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new LineCharSumsResult { Sums = seforim.Queries.GetLineCharSums(a.BookId, a.From ?? Array.Empty<int>(), a.To ?? Array.Empty<int>()) }));
+                }
+
+                // A book's open, in ONE call: its bare metadata and the window it opens on (Core BookOpen).
+                case "getBookOpen":
+                {
+                    var a = MsgPack.De<BookOpenArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.BookView.BookOpen.Read(
+                        seforim.Queries, userSettings.AnnotationsOrNull, a.BookId, a.FromLineIndex, a.Limit, a.VersionId, a.WithDecorations)));
+                }
+
                 // A window of lines with everything drawn on them: text, library decorations,
                 // the user's notes and highlights (Core BookLineWindow; one call per window).
                 case "getBookLineWindow":
@@ -1330,12 +1345,6 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<LineIdsByRangeArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(new LineIdsByRangeResult { Ids = seforim.Queries.GetLineIds(a.BookId, a.FromIndex, a.ToIndex) }));
-                }
-
-                case "getLineCharCounts":
-                {
-                    var a = MsgPack.De<LineCharCountsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(LineCharCountsResult.Pack(seforim.Queries.GetLineCharCounts(a.BookId))));
                 }
 
                 case "getBookMetadata":

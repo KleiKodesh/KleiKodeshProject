@@ -56,8 +56,31 @@ public sealed class LinesByIndexesArgs { public int BookId { get; set; } public 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class LinesResult { public List<LineRow> Rows { get; set; } = new(); }
 
+/// <summary><c>getLineCharSums</c>: line ranges [From, To) of one book, paired by position.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class LineCharCountsArgs { public int BookId { get; set; } }
+public sealed class LineCharSumsArgs
+{
+    public int BookId { get; set; }
+    public int[] From { get; set; } = Array.Empty<int>();
+    public int[] To { get; set; } = Array.Empty<int>();
+}
+
+/// <summary>Each range's summed character count; null on a library without <c>line.charCount</c>.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class LineCharSumsResult { public long[]? Sums { get; set; } }
+
+/// <summary><c>getBookOpen</c>: the book and the window it opens on (see Core BookOpen).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookOpenArgs
+{
+    public int BookId { get; set; }
+    /// <summary>First line index of the opening window.</summary>
+    public int FromLineIndex { get; set; }
+    public int Limit { get; set; }
+    /// <summary>0 = the merged text.</summary>
+    public int VersionId { get; set; }
+    public bool WithDecorations { get; set; }
+}
 
 /// <summary>The in-book / commentary substring search: the query as typed, the ranges to
 /// search as flat triples (bookId, firstLineIndex, lastLineIndex — flat so a panel's
@@ -127,28 +150,6 @@ public sealed class LineIdsByRangeArgs { public int BookId { get; set; } public 
 /// <summary>Ids of the lines in [FromIndex, ToIndex) placed by lineIndex, 0 where a lineIndex has no row.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class LineIdsByRangeResult { public int[] Ids { get; set; } = Array.Empty<int>(); }
-
-/// <summary>Counts by lineIndex as little-endian uint16 (a MessagePack bin: 2 bytes a line, not
-/// an int array - 7414's 151 KB of ints); a count over 65535 is clamped (the bar's estimate
-/// only). Null when the library has no <c>line.charCount</c> column.</summary>
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class LineCharCountsResult
-{
-    public byte[]? Packed { get; set; }
-
-    public static LineCharCountsResult Pack(int[]? counts)
-    {
-        if (counts == null) return new LineCharCountsResult();
-        var bytes = new byte[counts.Length * 2];
-        for (int i = 0; i < counts.Length; i++)
-        {
-            int c = Math.Clamp(counts[i], 0, ushort.MaxValue);
-            bytes[2 * i] = (byte)c;
-            bytes[2 * i + 1] = (byte)(c >> 8);
-        }
-        return new LineCharCountsResult { Packed = bytes };
-    }
-}
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class LineDecorationsArgs { public List<int> AnchorLineIds { get; set; } = new(); public List<int> NoteLineIds { get; set; } = new(); }

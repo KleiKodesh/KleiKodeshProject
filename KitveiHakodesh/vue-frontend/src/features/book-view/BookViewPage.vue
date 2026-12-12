@@ -117,12 +117,12 @@ const {
   tocVisible,
   sidePanelVisible, sidePanelToggleButtonEl,
   panels, anyCommentaryVisible, openCommentarySlots, commentaryPersistState, tocPersistState,
-  tabId, bookId, lines, linesRevision, lineDecorations, ensureLines, readLines, lineCharacterCounts, hasRelatedBooks, hasToc,
+  tabId, bookId, lines, linesRevision, lineDecorations, ensureLines, readLines, hasRelatedBooks, hasToc,
   bookHasTeamim,
   bookIsCommentary,
   bookProtection,
   publisherBanner,
-  versions, activeVersionId, selectVersion, versionPersistState,
+  hasVersions, versions, activeVersionId, selectVersion, versionPersistState, loadVersions, loadHebrewBooksEditions,
   hebrewBooksEditions, hebrewBooksTalmudPdfPath, hebrewBooksTalmudPdfDownloadable, showingScannedPdf,
   tocEntries, tocSearchTree, altTocPane, tocLoading, tocError, restoredTocState, tocLoaded,
   altTocLabelMap, selectedSectionLineIds, manualSelectionLineIds,
@@ -367,6 +367,7 @@ const toolbarProps = computed(() => ({
   exportRestricted: exportRestricted.value,
   printRestricted: printRestricted.value,
   exportingToWord: exportingToWord.value,
+  hasVersions: hasVersions.value,
   versions: versions.value,
   activeVersionId: activeVersionId.value,
   hebrewBooksEditions: hebrewBooksEditions.value,
@@ -507,7 +508,6 @@ const print = usePrintBook({
   tabId,
   bookId: bookId!,
   lines: () => lines.value,
-  lineCharacterCounts: () => lineCharacterCounts.value,
   activeVersionId: () => activeVersionId.value,
   bookIsCommentary: () => !!bookIsCommentary.value,
   bookHasTeamim: () => !!bookHasTeamim.value,
@@ -884,6 +884,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                 @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
                 @navigate-to-next-section="navigateToAdjacentTocSection('next')"
                 @select-version="selectVersion"
+                @load-menu-lists="loadVersions(); loadHebrewBooksEditions()"
                 @toggle-read-aloud="toggleReadAloud"
               />
               <div class="reading-frame-body side-lines-body">
@@ -908,7 +909,6 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                     v-else-if="idbResolved && pagesView"
                     ref="pagesViewRef"
                     :lines="lines"
-                    :line-character-counts="lineCharacterCounts"
                     :active-version-id="activeVersionId"
                     :book-is-commentary="bookIsCommentary"
                     :book-has-teamim="bookHasTeamim"
@@ -952,7 +952,6 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                     :line-decorations="lineDecorations"
                     :read-lines="readLines"
                     :read-aloud-word="readAloudWord"
-                    :line-character-counts="lineCharacterCounts"
                     :alt-toc-label-map="altTocLabelMap"
                     :selected-line-id="selectedLineId"
                     :commentary-visible="anyCommentaryVisible"
@@ -980,6 +979,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                     :get-toc-path="getTocPath"
                     :get-alt-toc-paths="getAltTocPaths"
                     :toc-entries="tocEntries"
+                    :toc-loaded="tocLoaded"
                     :selected-section-line-ids="selectedSectionLineIds"
                     :multi-select-line-ids="manualSelectionLineIds"
                     :book-has-teamim="bookHasTeamim"
