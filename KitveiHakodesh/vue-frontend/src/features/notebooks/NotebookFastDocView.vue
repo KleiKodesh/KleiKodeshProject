@@ -252,10 +252,15 @@ function saveNow(event: KeyboardEvent) {
   min-height: 0;
 }
 .notebook-draft {
+  position: relative;
   height: 100%;
-  padding: 16px var(--page-gutter, 16px);
+  padding: 32px var(--page-gutter, 48px);
   outline: none;
   overflow: auto;
+  caret-color: var(--accent-color);
+}
+.notebook-draft ::selection {
+  background: color-mix(in srgb, var(--accent-color) 28%, transparent);
 }
 .notebook-draft p {
   margin: 0;
@@ -263,7 +268,10 @@ function saveNow(event: KeyboardEvent) {
 .notebook-draft.is-empty::before {
   content: attr(data-placeholder);
   position: absolute;
+  inset-inline: var(--page-gutter, 48px);
   color: var(--text-secondary);
+  opacity: 0.7;
+  font-style: italic;
   pointer-events: none;
 }
 </style>

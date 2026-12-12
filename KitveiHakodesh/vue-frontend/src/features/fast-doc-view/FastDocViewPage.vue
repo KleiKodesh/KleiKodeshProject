@@ -36,6 +36,7 @@ import { useFastDocViewEmbeddedFonts, withoutEmbeddedFonts } from './useFastDocV
 import { buildFastDocViewOutline, type FastDocViewOutlineNode } from './fastDocViewOutline'
 import FastDocViewToolbar from './FastDocViewToolbar.vue'
 import FastDocViewFormatBar from './FastDocViewFormatBar.vue'
+import { useFastDocViewFormatting } from './useFastDocViewFormatting'
 import FastDocViewDetailsDialog from './FastDocViewDetailsDialog.vue'
 import FastDocViewToc, { type FastDocViewTocState } from './FastDocViewToc.vue'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
@@ -129,6 +130,13 @@ if (props.editing) {
 }
 /** Editing mode's formatting bar under the toolbar (a view setting, kept). */
 const formatBarVisible = computed(() => !!editor && settingsStore.fastDocViewFormatBar)
+/** Editing mode's formatting: the bar's state (the selection's looks, the paragraph's style) and the editing keys. */
+const formatting = editor ? useFastDocViewFormatting({
+  editor,
+  host: scrollerElement,
+  headings: fastDocument.headings,
+  contentVersion: () => fastDocument.contentVersion.value + fastDocument.refetchVersion.value,
+}) : null
 /** The rows kept mounted: the selection's ends, and in editing mode the caret's row (a collapsed selection pins nothing). */
 const scrollerPins = computed(() => {
   const caret = editor?.caretBlock.value
@@ -1441,7 +1449,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       </ReaderSideBar>
       <div class="fast-doc-view-main">
         <!-- editing mode: the formatting bar, shown / hidden by the toolbar's toggle -->
-        <FastDocViewFormatBar v-if="editor && formatBarVisible && !pagesView" :editor="editor" />
+        <FastDocViewFormatBar v-if="formatting && formatBarVisible && !pagesView" :formatting="formatting" />
         <!-- the book view's floating search bar (same component, same behaviour) -->
         <ReadingSearchBar
           :visible="searchVisible"

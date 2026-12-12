@@ -21,9 +21,9 @@ import type { Combo } from './shortcutCombo'
  * with everything; the rest are views never focused at the same moment, so one combination
  * may mean different things in two of them (Ctrl+J: commentaries in a book, notes in a document).
  */
-export type ShortcutScope = 'app' | 'pane' | 'bookView' | 'docView' | 'pdfView' | 'searchResults' | 'workspaceList'
+export type ShortcutScope = 'app' | 'pane' | 'bookView' | 'docView' | 'docEditing' | 'pdfView' | 'searchResults' | 'workspaceList'
 
-export type ShortcutGroup = 'tabs' | 'navigation' | 'quickNav' | 'widgets' | 'bookView' | 'documents' | 'pdf' | 'searchResults' | 'view'
+export type ShortcutGroup = 'tabs' | 'navigation' | 'quickNav' | 'widgets' | 'bookView' | 'documents' | 'textEditing' | 'pdf' | 'searchResults' | 'view'
 
 export interface ShortcutDef {
   id: string
@@ -50,6 +50,7 @@ export const SHORTCUT_GROUPS: ReadonlyArray<{ id: ShortcutGroup; label: string }
   { id: 'widgets', label: 'layout.widgets.title' },
   { id: 'bookView', label: L + 'bookView' },
   { id: 'documents', label: L + 'documents' },
+  { id: 'textEditing', label: L + 'textEditing' },
   { id: 'pdf', label: P + 'shortcuts.group' },
   { id: 'searchResults', label: L + 'searchResults' },
   { id: 'view', label: L + 'view' },
@@ -145,6 +146,16 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'doc.copyToSearch', group: 'documents', scope: 'docView', defaults: ['Ctrl+Shift+KeyC'], label: L + 'copyToLibrarySearch', fixed: true },
   { id: 'doc.cleanText', group: 'documents', scope: 'docView', defaults: ['Ctrl+KeyD'], label: L + 'removeRestoreVowelsAndCantillation' },
 
+  // ── Text editing (a notebook, the caret in its text; useFastDocViewFormatting) ── As in Word. Matched on the text
+  // only, so while typing they sit on top of the app's keys on the same combination (Ctrl+B toolbar, Ctrl+U user space).
+  { id: 'doc.format.bold', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyB'], label: L + 'formatBold' },
+  { id: 'doc.format.italic', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyI'], label: L + 'formatItalic' },
+  { id: 'doc.format.underline', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyU'], label: L + 'formatUnderline' },
+  { id: 'doc.format.heading1', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+Digit1'], label: L + 'formatHeading1' },
+  { id: 'doc.format.heading2', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+Digit2'], label: L + 'formatHeading2' },
+  { id: 'doc.format.heading3', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+Digit3'], label: L + 'formatHeading3' },
+  { id: 'doc.format.normal', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+Digit0', 'Ctrl+Shift+KeyN'], label: L + 'formatNormal' },
+
   // ── PDF files: PDF.js's own keys plus the app's copy keys (usePdfReaderShortcuts) - fixed ──
   { id: 'pdf.find', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyF'], label: L + 'searchInDocument', fixed: true },
   { id: 'pdf.findNext', group: 'pdf', scope: 'pdfView', defaults: ['F3', 'Shift+F3'], label: P + 'shortcuts.findNextPrev', fixed: true },
@@ -217,5 +228,7 @@ export const SHORTCUTS_BY_ID: ReadonlyMap<string, ShortcutDef> = new Map(ACTIVE_
 
 /** True when a combination in scope `a` and the same one in scope `b` would collide. */
 export function scopesOverlap(a: ShortcutScope, b: ShortcutScope): boolean {
+  // text-editing keys act only with the caret in a notebook's text, where they win over app keys (as Word's)
+  if (a === 'docEditing' || b === 'docEditing') return a === b || a === 'docView' || b === 'docView'
   return a === b || a === 'app' || a === 'pane' || b === 'app' || b === 'pane'
 }

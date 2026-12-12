@@ -46,11 +46,19 @@ onUpdated(() => {
 
 <template>
   <div class="reading-column-line fast-doc-view-block" :style="columnStyle">
-    <div ref="textRoot" v-fast-doc-view-tabs v-fast-doc-view-fontwork v-fast-doc-view-shape-text v-fast-doc-view-math class="fast-doc-view-block-text word-document" :style="textStyle" :[FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE]="editable ? '' : undefined" v-html="html" />
+    <div ref="textRoot" v-fast-doc-view-tabs v-fast-doc-view-fontwork v-fast-doc-view-shape-text v-fast-doc-view-math class="fast-doc-view-block-text word-document" :class="{ editable }" :style="textStyle" :[FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE]="editable ? '' : undefined" v-html="html" />
   </div>
 </template>
 
 <style scoped>
+/* Editing: an accent caret and selection, as a word processor's (the text's own colours stay readable under it). */
+.fast-doc-view-block-text.editable {
+  caret-color: var(--accent-color);
+}
+.fast-doc-view-block-text.editable::selection,
+.fast-doc-view-block-text.editable :deep(*::selection) {
+  background: color-mix(in srgb, var(--accent-color) 28%, transparent);
+}
 .fast-doc-view-block {
   padding-inline: var(--fast-doc-view-column-padding);
   max-width: var(--fast-doc-view-column-max-width, none);

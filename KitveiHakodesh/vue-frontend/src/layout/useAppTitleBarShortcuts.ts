@@ -2,6 +2,7 @@ import { WIDGET_ITEMS } from '@/features/widgets/widgetItems'
 import { useTabStore } from '@/stores/tabStore'
 import { useWidgetWindowStore, type WidgetId } from '@/features/widgets/widgetWindowStore'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
+import { SHORTCUTS_BY_ID } from '@/shortcuts/shortcutRegistry'
 import { computed, onScopeDispose, type ComputedRef, type Ref } from 'vue'
 import { hasHostBridge } from '@/webview-host/seforimDb'
 import { onWebviewEvent } from '@/webview-host/seforimDb'
@@ -363,8 +364,15 @@ export function useAppTitleBarShortcuts(options: {
     return shortcuts.isOrphanedDefault(e)
   }
 
+  /** A text-editing key (bold, headings...) typed in an edited document (FastDocView editing): the editor's own handler takes it. */
+  function isTextEditingKey(e: KeyboardEvent): boolean {
+    if (shortcuts.capturing || !(e.target as Element | null)?.closest?.('.fast-doc-view-scroller[contenteditable="true"]')) return false
+    return shortcuts.idsFor(e).some((id) => SHORTCUTS_BY_ID.get(id)?.scope === 'docEditing')
+  }
+
   useEventListener(hostWindow, 'keydown',
     (e: KeyboardEvent) => {
+      if (isTextEditingKey(e)) return
       if (handlePageShortcut(e)) {
         e.preventDefault()
         return
