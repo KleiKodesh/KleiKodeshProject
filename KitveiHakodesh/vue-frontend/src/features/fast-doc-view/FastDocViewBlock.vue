@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { StyleValue } from 'vue'
+import { onBeforeUpdate, onUpdated, ref, type StyleValue } from 'vue'
+import { domOffset, placeCaret } from '@/features/notebooks/notebookDomText'
 import { vFastDocViewFontwork } from './fastDocViewFontwork'
 import { vFastDocViewShapeText } from './fastDocViewShapeText'
 import { vFastDocViewMath } from './fastDocViewMath'
@@ -13,17 +14,39 @@ import { FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE } from './fastDocViewEditableParts'
  * block's text root, for the scroller's row container to be the one host (fastDocViewEditableParts). The HTML then
  * comes with its drawn-only parts locked, and the tabs directive locks the spans it adds.
  */
-defineProps<{
+const props = defineProps<{
   html: string
   columnStyle?: StyleValue
   textStyle?: StyleValue
   editable?: boolean
 }>()
+
+// Editing: a block drawn again from the file (after typing is saved) replaces its text nodes, which would put the
+// caret back at the paragraph's start - the caret inside it is kept at the same text offset.
+const textRoot = ref<HTMLElement | null>(null)
+let caretOffset: number | null = null
+onBeforeUpdate(() => {
+  caretOffset = null
+  const root = textRoot.value
+  if (!props.editable || !root) return
+  const selection = root.ownerDocument.defaultView?.getSelection()
+  if (!selection?.isCollapsed || !selection.focusNode || !root.contains(selection.focusNode)) return
+  caretOffset = domOffset(root, selection.focusNode, selection.focusOffset)
+})
+onUpdated(() => {
+  if (caretOffset === null || !textRoot.value) return
+  const root = textRoot.value
+  const selection = root.ownerDocument.defaultView?.getSelection()
+  // only when the redraw took the caret away (the selection left this paragraph's new nodes)
+  if (selection?.focusNode && root.contains(selection.focusNode) && domOffset(root, selection.focusNode, selection.focusOffset) === caretOffset) return
+  placeCaret(root, caretOffset)
+  caretOffset = null
+})
 </script>
 
 <template>
   <div class="reading-column-line fast-doc-view-block" :style="columnStyle">
-    <div v-fast-doc-view-tabs v-fast-doc-view-fontwork v-fast-doc-view-shape-text v-fast-doc-view-math class="fast-doc-view-block-text word-document" :style="textStyle" :[FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE]="editable ? '' : undefined" v-html="html" />
+    <div ref="textRoot" v-fast-doc-view-tabs v-fast-doc-view-fontwork v-fast-doc-view-shape-text v-fast-doc-view-math class="fast-doc-view-block-text word-document" :style="textStyle" :[FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE]="editable ? '' : undefined" v-html="html" />
   </div>
 </template>
 

@@ -177,7 +177,8 @@ const initialOffsetPx = ref(0)
 const zoom = ref<number>(ZOOM_CONFIG.DEFAULT)
 const stateReady = ref(false)
 /** The document as pages (the paged view, FastDocViewPagedView) instead of one continuous column; per tab. */
-const pagesView = ref(true)
+// editing (a notebook) opens continuous: typing works only there (the Pages view only shows)
+const pagesView = ref(!isEditable)
 const pagedView = ref<InstanceType<typeof FastDocViewPagedView> | null>(null)
 /** The Pages view's page at the top and its page count (the toolbar's page box). */
 const pagedPage = ref(1)
@@ -572,7 +573,7 @@ onMounted(async () => {
   if (saved?.fastDocViewNotesPlace) notesPlace.value = saved.fastDocViewNotesPlace
   if (saved?.fastDocViewNotesFractions) notesFractions.value = { ...saved.fastDocViewNotesFractions }
   // Pages is the default view; the tab keeps the reader's own choice (a folder search's hit opens continuous: it sets false)
-  if (saved?.fastDocViewPagesView != null) pagesView.value = saved.fastDocViewPagesView
+  if (saved?.fastDocViewPagesView != null && !isEditable) pagesView.value = saved.fastDocViewPagesView
   // another file starts at the top (else it opened scrolled, and the search's first Enter re-anchored past its first match)
   initialIndex.value = fileState?.fastDocViewBlockIndex ?? 0
   initialOffsetPx.value = fileState?.fastDocViewBlockOffset ?? 0
