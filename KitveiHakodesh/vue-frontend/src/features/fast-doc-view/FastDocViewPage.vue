@@ -1532,7 +1532,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
               @click="onContentClick"
             >
               <ContextMenu ref="contextMenuRef" :items="contextMenu.items" />
-              <SelectionToolbar :container="scrollerElement" :items="contextMenu.items" :menu="contextMenuRef" />
+              <!-- editing (a notebook): no selection toolbar over the text being edited -->
+              <SelectionToolbar v-if="!isEditable" :container="scrollerElement" :items="contextMenu.items" :menu="contextMenuRef" />
               <WordLinkTooltip
                 v-if="noteTooltip"
                 :key="`note-${noteTooltip.id}`"
