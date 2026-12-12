@@ -13,7 +13,7 @@
  * editor (useFastDocViewEditor).
  */
 import { computed, ref, watch } from 'vue'
-import { IconArrowRight20Regular, IconFolderOpen20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconFolderOpen20Regular } from '@iconify-prerendered/vue-fluent'
 import BookCatalogPage from '@/features/book-catalog/BookCatalogPage.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -39,7 +39,7 @@ watch([openBookId, () => settings.notebooksFolder], async ([bookId, folder]) => 
   if (bookId === undefined || !folder) return
   const book = await getBookById(bookId)
   if (bookId !== openBookId.value) return
-  location.value = { folder, categoryPath: book?.categoryPath ?? [], title: book?.title ?? openBookTitle.value }
+  location.value = { folder, categoryPath: book?.categoryPath ?? [], title: book?.title ?? openBookTitle.value ?? '' }
 }, { immediate: true })
 
 async function chooseFolder() {
@@ -48,11 +48,7 @@ async function chooseFolder() {
 }
 
 function openNotebook(book: Pick<BookRow, 'id' | 'title'>, openInNewTab: boolean) {
-  paneNavigation.openOrUpdateActiveTab({ route: '/notebooks', bookId: book.id, title: book.title }, openInNewTab)
-}
-
-function backToCatalog() {
-  paneNavigation.openOrUpdateActiveTab({ route: '/notebooks', title: t('stores.tabTitle.notebooks') })
+  paneNavigation.openOrUpdateActiveTab({ route: '/notebooks', bookId: book.id, title: t('notebooks.tabTitle', { title: book.title }) }, openInNewTab)
 }
 </script>
 
@@ -70,16 +66,7 @@ function backToCatalog() {
 
   <!-- A notebook: the .docx in FastDocView, edited in place. -->
   <div v-else-if="openBookId !== undefined" class="notebook" dir="rtl">
-    <div class="notebook-bar">
-      <button class="bar-btn" :title="$t('notebooks.backToCatalog')" @click="backToCatalog">
-        <IconArrowRight20Regular />
-      </button>
-      <component :is="notebookIcon.icon20" class="notebook-bar-icon" :style="{ color: notebookIcon.color }" />
-      <span class="notebook-title">{{ openBookTitle }}</span>
-    </div>
-    <div class="notebook-page">
-      <NotebookFastDocView v-if="location" :location="location" />
-    </div>
+    <NotebookFastDocView v-if="location" :location="location" />
   </div>
 
   <BookCatalogPage v-else :open-book="openNotebook" />
@@ -129,27 +116,7 @@ function backToCatalog() {
   display: flex;
   flex-direction: column;
 }
-.notebook-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: var(--page-bar-padding, 8px 12px);
-  border-bottom: 1px solid var(--border-color);
-}
-.notebook-bar-icon {
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-}
-.notebook-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.notebook-page {
+.notebook > * {
   flex: 1;
   min-height: 0;
 }

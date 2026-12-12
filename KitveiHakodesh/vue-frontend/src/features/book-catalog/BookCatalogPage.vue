@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import SearchPageLayout from '@/components/SearchPageLayout.vue'
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch, provide } from 'vue'
 import { useTabStore } from '@/stores/tabStore'
 import { useAnimatedPlaceholder } from '@/composables/useAnimatedPlaceholder'
 import { useBookCatalog } from './useBookCatalog'
@@ -26,6 +26,7 @@ import { IconDatabaseLink20Regular } from '@iconify-prerendered/vue-fluent'
 import { addAdditionalLibrary } from '@/webview-host/seforimApi'
 import { pickLocalFilePath } from '@/webview-host/bridge'
 import { EXTENSION_LIBRARY_COLOR } from '@/utils/extensionLibrary'
+import { CATALOG_BOOKS_AS_NOTEBOOKS } from './catalogBooksAsNotebooks'
 
 // The same catalog serves the notebooks page (features/notebooks): there a book opens its
 // notebook instead of the book, through `openBook`.
@@ -60,6 +61,7 @@ const {
   loadFolder,
   ROOT,
 } = useBookCatalog(!!props.openBook)
+provide(CATALOG_BOOKS_AS_NOTEBOOKS, !!props.openBook)
 
 // Root pills under the bar while searching (as on UserSpace): narrow the search to some
 // top-level shelves. None chosen = the whole catalog.

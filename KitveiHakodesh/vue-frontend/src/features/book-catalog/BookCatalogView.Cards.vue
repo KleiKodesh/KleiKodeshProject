@@ -15,6 +15,7 @@ import type { BookRow } from '@/webview-host/queries.types'
 import { useInputListNavigation, countGridColumns } from '@/composables/useInputListNavigation'
 import { stripCommentaryTarget } from './stripCommentaryTarget'
 import { useFolderReorder } from './useFolderReorder'
+import { useCatalogBooksAsNotebooks } from './catalogBooksAsNotebooks'
 
 // Drop-in replacement for BookCatalogView.Tiles.vue: same props, emits and
 // exposed keyboard hook, rendered with the home page's card look.
@@ -39,6 +40,10 @@ const cardsEl = ref<HTMLElement | null>(null)
 const CARD_CELL = ':scope > *'
 const FOLDER_ICON = markRaw(IconFolder20Filled)
 const BOOK_ICON = markRaw(IconLibraryGradient)
+// the notebooks catalog: every book is a notebook
+const asNotebooks = useCatalogBooksAsNotebooks()
+const NOTEBOOK = documentIcon('notebooks')
+const NOTEBOOK_ICON = markRaw(NOTEBOOK.icon20)
 
 function activateIndex(index: number, openInNewTab = false) {
   const item = props.items[index]
@@ -78,8 +83,10 @@ const cards = computed((): CardData[] =>
     path: getSecondaryLine(item),
     info: getInfo(item) || undefined,
     tooltipExtra: item.kind === 'book' ? item.book.library?.trim() || undefined : undefined,
-    icon: item.kind === 'folder' ? FOLDER_ICON : item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : isExtensionLibraryId(item.book.id) ? extensionLibraryIcon(item.book.id) : BOOK_ICON,
-    color: item.kind === 'folder' ? documentIcon('folder').color : item.kind === 'file' ? fileIcon(item.file).color : '#B5451B',
+    icon: item.kind === 'folder' ? FOLDER_ICON : item.kind === 'file' ? markRaw(fileIcon(item.file).icon20)
+      : asNotebooks ? NOTEBOOK_ICON : isExtensionLibraryId(item.book.id) ? extensionLibraryIcon(item.book.id) : BOOK_ICON,
+    color: item.kind === 'folder' ? documentIcon('folder').color : item.kind === 'file' ? fileIcon(item.file).color
+      : asNotebooks ? NOTEBOOK.color : '#B5451B',
     remove: item.kind === 'folder' && props.canRemove?.(item.node) ? () => emit('removeFolder', item.node) : undefined,
     move:
       item.kind === 'folder' && props.canRemove?.(item.node)
