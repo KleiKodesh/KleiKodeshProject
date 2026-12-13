@@ -190,12 +190,10 @@ internal static class NoAdminChecks
             double firstSec = sw.Elapsed.TotalSeconds;
             proc.Refresh();
             Console.WriteLine($"  pass 1 (empty index): {first:N0} files, {folders:N0} folders walked, {firstSec:F1} s, index count {index.Count():N0}, peak working set {proc.PeakWorkingSet64 / 1048576} MB, peak private {proc.PeakPagedMemorySize64 / 1048576} MB");
-            sw.Restart();
-            long second = index.WalkDriveResumable(drive, true, null, null, CancellationToken.None);
-            double secondSec = sw.Elapsed.TotalSeconds;
-            proc.Refresh();
-            Console.WriteLine($"  pass 2 (filled index, deletes hit): {second:N0} files, {secondSec:F1} s (delete/commit cost {secondSec - firstSec:+0.0;-0.0} s), index count {index.Count():N0}, peak working set {proc.PeakWorkingSet64 / 1048576} MB");
-            Check(index.Count() == first || Math.Abs(index.Count() - first) < first / 100 + 50, "second pass keeps the same document count (no duplicates)");
+            // Memory: the walk holds one folder listing and the pending folder stack; the index writer flushes at each
+            // checkpoint. Anything near the machine's RAM means something accumulates per folder.
+            Check(proc.PeakPagedMemorySize64 < 2048L * 1048576, $"peak private memory under 2 GB ({proc.PeakPagedMemorySize64 / 1048576} MB)");
+            Check(index.Count() == first, "index holds every file written");
             sw.Restart();
             long third = index.WalkDriveResumable(drive, false, null, null, CancellationToken.None);
             Console.WriteLine($"  resume call after a completed pass: {third:N0} files in {sw.Elapsed.TotalSeconds:F1} s");

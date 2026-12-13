@@ -51,6 +51,52 @@ namespace KitveiHakodesh.Core.UserAnnotations
             return ReadRows(cmd);
         }
 
+        /// <summary>
+        /// Adds each of <paramref name="columns"/> the note table lacks. A plain read first: with nothing missing
+        /// (almost always) no lock is taken. Otherwise one BEGIN IMMEDIATE transaction that re-reads the columns
+        /// inside it (as Otzaria's own migration does), so Otzaria adding them at the same moment cannot make an
+        /// ALTER fail. On an error the connection's disposal rolls the transaction back and the error goes up as
+        /// it was. Returns the columns added.
+        /// </summary>
+        public List<string> AddMissingNoteColumns(IReadOnlyList<(string Name, string Type)> columns)
+        {
+            using var connection = SqliteConnectionFactory.OpenForeignUserData(_path);
+            var added = new List<string>();
+            if (Missing(ReadColumnNames(connection), columns).Count == 0) return added;
+            Run(connection, S.BeginImmediate);
+            foreach (var (name, type) in Missing(ReadColumnNames(connection), columns))
+            {
+                Run(connection, S.AddNoteColumn(name, type));
+                added.Add(name);
+            }
+            Run(connection, S.Commit);
+            return added;
+        }
+
+        private static HashSet<string> ReadColumnNames(SqliteConnection connection)
+        {
+            using var read = connection.CreateCommand();
+            read.CommandText = S.NoteColumnNames;
+            var have = new HashSet<string>(StringComparer.Ordinal);
+            using var reader = read.ExecuteReader();
+            while (reader.Read()) have.Add(reader.GetString(0));
+            return have;
+        }
+
+        private static List<(string Name, string Type)> Missing(HashSet<string> have, IReadOnlyList<(string Name, string Type)> columns)
+        {
+            var missing = new List<(string, string)>();
+            foreach (var column in columns) if (!have.Contains(column.Name)) missing.Add(column);
+            return missing;
+        }
+
+        private static void Run(SqliteConnection connection, string sql)
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.ExecuteNonQuery();
+        }
+
         public OtzariaPersonalNoteRow? ReadNote(long rowId)
         {
             using var connection = SqliteConnectionFactory.OpenForeignUserData(_path);

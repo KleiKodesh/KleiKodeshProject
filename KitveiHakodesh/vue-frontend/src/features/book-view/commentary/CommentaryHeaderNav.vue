@@ -4,7 +4,7 @@ import {
   IconChevronDown20Regular,
   IconChevronUp20Regular,
   IconFilter20Regular,
-  IconBookOpen20Regular,
+  IconLibrary20Regular,
   IconMinimize20Regular,
   IconSearch20Regular,
   IconLink20Regular,
@@ -168,7 +168,7 @@ const hasNext = computed(
       :title="linkedBookTitle ? $t('bookView.commentary.linkedBook', { title: linkedBookTitle }) : $t('bookView.commentary.pickBook')"
       @click.stop="emit('pick-book')"
     >
-      <IconBookOpen20Regular />
+      <IconLibrary20Regular />
     </button>
     <template v-if="!collapsedKeys.has('groups')">
     <button

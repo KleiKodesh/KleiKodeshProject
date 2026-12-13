@@ -20,6 +20,23 @@ namespace KitveiHakodesh.Core.UserAnnotations
 
         internal const string CountNotes = "SELECT count(*) FROM personal_notes";
 
+        /// <summary>The note table's column names (an older Otzaria's file lacks some; Otzaria adds them on open).</summary>
+        internal const string NoteColumnNames = "SELECT name FROM pragma_table_info('personal_notes')";
+
+        /// <summary>The columns the current Otzaria adds to an older file whenever it opens it, as it adds them
+        /// (name, type): _migrateSchema in otzaria lib/personal_notes/storage/personal_notes_database.dart.</summary>
+        internal static readonly (string Name, string Type)[] ColumnsOtzariaAdds =
+        {
+            ("anchor_text", "TEXT"), ("anchor_prefix", "TEXT"), ("anchor_suffix", "TEXT"),
+            ("anchor_start", "INTEGER"), ("anchor_end", "INTEGER"),
+            ("pdf_page", "INTEGER"), ("pdf_x", "REAL"), ("pdf_y", "REAL"), ("pdf_document_id", "TEXT"),
+            ("end_line_number", "INTEGER"), ("scope", "TEXT"),
+            ("tags", "TEXT NOT NULL DEFAULT '[]'"), ("content_search", "TEXT NOT NULL DEFAULT ''"),
+        };
+
+        /// <summary>One missing column added, as Otzaria adds it (names and types from <see cref="ColumnsOtzariaAdds"/> only).</summary>
+        internal static string AddNoteColumn(string name, string type) => $"ALTER TABLE personal_notes ADD COLUMN {name} {type}";
+
         /// <summary>A line or word note as Otzaria writes one (personal_notes_service.dart):
         /// status 'located', plain content, no tags; content_search '' (Otzaria computes it).</summary>
         internal const string InsertNote =
@@ -30,6 +47,10 @@ namespace KitveiHakodesh.Core.UserAnnotations
             "@c, @c, '', 'plain', '[]', @cr, @up)";
 
         internal const string LastRowId = "SELECT last_insert_rowid()";
+
+        /// <summary>The column adds' transaction: write-locked from the start, as Otzaria's migration.</summary>
+        internal const string BeginImmediate = "BEGIN IMMEDIATE";
+        internal const string Commit = "COMMIT";
 
         /// <summary>Plain text only: a note Otzaria saved as rich text becomes plain once edited here.</summary>
         internal const string UpdateText =

@@ -16,6 +16,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { storeToRefs } from 'pinia'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
 import type { BookRow } from '@/webview-host/queries.types'
+import type { BooksView } from '@/stores/settingsStore'
 import type { TocFsItem } from './useBookCatalogSearch'
 import { getDiagnostics } from '@/webview-host/bridge'
 import { copyTextToClipboard } from '@/utils/clipboard'
@@ -79,7 +80,9 @@ const selectedRootKeys = computed({
 
 // Persisted in settingsStore alongside every other display preference — it is
 // app-wide, not per-tab, so it needs no load-on-mount step.
-const { booksView: view } = storeToRefs(useSettingsStore())
+// The embedded book picker always shows the list: it fits a narrow panel.
+const { booksView: storedView } = storeToRefs(useSettingsStore())
+const view = props.embedded ? ref<BooksView>('list') : storedView
 // Cards view: the address bar lines up with the card grid's edges (.matches-grid).
 // The grid sizes itself in CSS (.catalog-cards); measuring it here cost a second
 // layout on every resize frame.
@@ -269,6 +272,7 @@ function onSearchEnter() {
         :view="view"
         :path="path"
         :show-search="showSearch"
+        :hide-view-menu="embedded"
         @set-view="setView"
         @navigate="onNavigate"
         @navigate-to-sibling="onNavigateToSibling($event.atIndex, $event.node)"
