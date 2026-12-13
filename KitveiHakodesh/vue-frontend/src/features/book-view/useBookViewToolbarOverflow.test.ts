@@ -36,6 +36,7 @@ describe('collapse order', () => {
       'word-link-markers',
       'book-info',
       'export-to-word',
+      'print',
       'read-aloud',
       'scanned-pdf',
       'related-books',
@@ -59,14 +60,18 @@ describe('collapse order', () => {
 })
 
 describe('widthOf', () => {
-  const PAIRS: ToolbarOverflowKey[] = ['zoom', 'side-commentaries', 'line-step', 'section-jump']
+  // as TOOLBAR_ITEMS draws them: the pairs two buttons, zoom its two buttons and the 53px percentage box, the page box 78px
+  const WIDE: Partial<Record<ToolbarOverflowKey, number>> = {
+    'side-commentaries': 2, 'line-step': 2, 'section-jump': 2, 'pages-paper': 2,
+    'zoom': 2 + 53 / BUTTON, 'page-box': 78 / BUTTON,
+  }
 
-  it('charges each pair for both buttons', () => {
-    for (const key of PAIRS) expect(widthOf(key)).toBe(2)
+  it('charges each wide control its drawn width', () => {
+    for (const [key, width] of Object.entries(WIDE)) expect(widthOf(key as ToolbarOverflowKey)).toBeCloseTo(width!, 6)
   })
 
   it('charges every other control one button', () => {
-    for (const key of ALL.filter((k) => !PAIRS.includes(k))) expect(widthOf(key)).toBe(1)
+    for (const key of ALL.filter((k) => !(k in WIDE))) expect(widthOf(key)).toBe(1)
   })
 })
 
@@ -115,12 +120,12 @@ describe('keysToCollapse', () => {
     ])
   })
 
-  it('counts zoom as the two buttons it is', () => {
-    // Editions, versions, export and read aloud free one each, and zoom's two clear the rest.
-    // Were zoom counted as one, the toolbar would still be a button over.
+  it('counts zoom as its whole width (two buttons and the percentage box)', () => {
+    // Editions, versions and export free one each; zoom's ~3.9 buttons clear the other three, so read aloud stays.
+    // Were zoom counted as one, read aloud would have to go too.
     const present: ToolbarOverflowKey[] = ['hebrewbooks-editions', 'versions', 'export-to-word', 'read-aloud', 'zoom']
     const room = (PINNED + widthsOf(present)) * BUTTON - 6 * BUTTON
-    expect(keysToCollapse(room, PINNED, present)).toEqual(present)
+    expect(keysToCollapse(room, PINNED, present)).toEqual(['hebrewbooks-editions', 'versions', 'export-to-word', 'zoom'])
   })
 
   it('holds a collapsed control collapsed until there is real room again', () => {

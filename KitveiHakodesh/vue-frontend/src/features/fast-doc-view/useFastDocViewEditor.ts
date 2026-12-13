@@ -1192,6 +1192,9 @@ export function useFastDocViewEditor(options: {
     try {
       sendTyping()
       virtual = null
+      // the keys queued before this one first (VS Code: Ctrl+End reads the model, which already holds every key typed):
+      // the document's end is read after them, else a key still queued lands after the caret (an Enter split it off)
+      await inputs.catch(() => {})
       let place: Place
       if (!toEnd) place = { block: 0, offset: 0 }
       else {

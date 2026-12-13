@@ -683,7 +683,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       const fetches = own.map(([spanStart, spanEnd]) => fetchSpan(spanStart, spanEnd, focus).then(take))
       // another ask's fetch failing is that ask's error; here it only means "fetch it yourself" on the next round
       await Promise.all([...fetches, ...waits.map((wait) => wait.then(take, () => {}))])
-      if (summary.value?.documentId !== documentId) throw new FastDocViewStaleFetchError('FastDocView: document replaced')
+      // the copy replaced meanwhile: staleFetch bumps refetchVersion, so the scroller asks its window again of the new copy
+      if (summary.value?.documentId !== documentId) throw staleFetch()
       if (found && found.size === end - start) return
       // only another ask's fetch can have failed: with none waited for, what came is all there is (the service clamps to the
       // blocks it knows) - no extra rounds
@@ -729,7 +730,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     })().catch((error: unknown) => {
       // best effort: a copy replaced under it (a save reopened it) is no failure - the scroller asks the new copy itself
       if (isFastDocViewSourceChangedError(error) || error instanceof FastDocViewStaleFetchError)
-        console.warn('[useFastDocViewDocument: read-ahead] the copy was replaced meanwhile', error)
+        console.warn(`[useFastDocViewDocument: read-ahead] ${error instanceof Error ? error.message : String(error)}`)
       else logged('useFastDocViewDocument: read-ahead')(error)
     })
   }

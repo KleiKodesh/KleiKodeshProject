@@ -4,7 +4,7 @@ import { typedServiceError } from '@/webview-host/serviceClient'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { applyRevealScroll, lineHeightOf, revealScroll } from './fastDocViewReveal'
+import { applyRevealScroll, futureScrollTop, lineHeightOf, revealScroll } from './fastDocViewReveal'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, onScopeDispose, ref, watch, watchEffect } from 'vue'
 import { useDebounceFn, useEventListener, useStyleTag } from '@vueuse/core'
 import { useWorkspaceDisplayRef } from '@/composables/useWorkspaceDisplayRef'
@@ -618,6 +618,7 @@ function editingHostElementOf(block: number): HTMLElement | null {
  *   is the box (inside: no scroll); a match rect taller than the viewport goes to its top (newScrollTop = boxStartY).
  * - Padding 0: paddingTop is max(cursorSurroundingLines, sticky lines) lines; cursorSurroundingLines is 0 by default and
  *   there is no sticky scroll here.
+ * - The future viewport (getFutureViewport: a smooth scroll's target) is the base.
  * - onRevealRangeRequest: scrollTopDelta <= lineHeight scrolls with ScrollType.Immediate, else as asked (smooth):
  *   revealScroll / applyRevealScroll (fastDocViewReveal.ts).
  * The find widget overlays the text and is not taken off the viewport (findWidget.ts adds a view zone above line 1 only).
@@ -641,7 +642,10 @@ function revealInCenterIfOutsideViewport(places: [{ block: number; offset: numbe
     const rect = range.getBoundingClientRect()
     return rect.height ? { top: rect.top, bottom: rect.bottom } : null
   }
-  const delta = revealScroll({ top: view.top, bottom: view.bottom }, box, matchRect)
+  // from the future viewport (a smooth reveal still running: its target), as viewLayout.ts getFutureViewport
+  const ahead = futureScrollTop(viewport) - viewport.scrollTop
+  const future = (span: { top: number; bottom: number }) => ({ top: span.top - ahead, bottom: span.bottom - ahead })
+  const delta = revealScroll({ top: view.top, bottom: view.bottom }, future(box), () => { const rect = matchRect(); return rect && future(rect) })
   if (delta !== null) applyRevealScroll(viewport, delta, lineHeightOf(root))
 }
 /** Test builds: find landings read the file's copy of a block, never the drawn row (the fallback's live check). */

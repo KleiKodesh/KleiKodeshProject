@@ -1,4 +1,4 @@
-# Builds the service and type-checks the frontend: on check/** branches, or on demand for any ref
+# Builds the service, type-checks and unit-tests the frontend: on check/** branches, or on demand for any ref
 # (workflow_dispatch, e.g. master after a push, so no leftover branch). Claude sessions' check; no local builds.
 name: Branch check
 on:
@@ -29,6 +29,9 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run type-check
+      - name: Unit tests of the frontend (vitest)
+        working-directory: KitveiHakodesh/vue-frontend
+        run: npm test
       # The word-delete Unicode tables are generated from ICU's data at a pinned revision: regenerated, they must match.
       - name: Unicode word-break tables match their generator
         shell: bash

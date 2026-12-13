@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest'
 import { withSpelledHeadingNumbers } from './readAloudHeadingNumbers'
 import { readAloudTextOfLine, readAloudTextOfPlain } from './readAloudSkip'
 
-const spoken = (s: string, heading = true) => withSpelledHeadingNumbers(readAloudTextOfPlain(s, null), heading).spoken
+// the letter names are spoken pointed (LETTER_NAMES: the voice must not guess the vowels); compared without the points
+const unpointed = (s: string) => s.replace(/[\u0591-\u05C7]/g, '')
+const spoken = (s: string, heading = true) => unpointed(withSpelledHeadingNumbers(readAloudTextOfPlain(s, null), heading).spoken)
 
 describe('withSpelledHeadingNumbers', () => {
   it('spells the number after a known label', () => {
@@ -23,7 +25,7 @@ describe('withSpelledHeadingNumbers', () => {
     const t = readAloudTextOfLine('<h2>פרק ג</h2>', null)
     expect(t.heading).toBe(true)
     const out = withSpelledHeadingNumbers(t, true)
-    expect(out.spoken).toBe('פרק גימל')
+    expect(unpointed(out.spoken)).toBe('פרק גימל')
     expect(out.toFull[out.spoken.length - 1]).toBe(4)
   })
 })

@@ -17,7 +17,7 @@ export function revealScroll(view: VerticalSpan, blockBox: VerticalSpan, matchRe
   if (blockBox.bottom - blockBox.top > height) {
     const match = matchRect()
     // no rect for the match: the block, taller than the viewport, goes to its top (newScrollTop = boxStartY)
-    if (!match) return blockBox.top >= view.top && blockBox.top <= view.bottom ? null : blockBox.top - view.top
+    if (!match) return blockBox.top - view.top
     box = match
   }
   if (box.top >= view.top && box.bottom <= view.bottom) return null
@@ -37,11 +37,35 @@ export function validRevealDelta(delta: number, scrollTop: number, scrollHeight:
   return target - scrollTop
 }
 
-/** Scrolls by `delta` (validated): at once when it is at most one line (ScrollType.Immediate), else smooth. */
+/**
+ * Smooth reveals still running, by viewport: their target scrollTop (scrollable.ts keeps `_smoothScrolling.to`). Cleared
+ * when the scroll ends (scrollend) or a later reveal replaces it.
+ */
+const smoothTargets = new WeakMap<HTMLElement, number>()
+
+/**
+ * The scrollTop a reveal starts from: viewLayout.ts getFutureViewport -> scrollable.ts getFutureScrollPosition (the
+ * smooth scroll's target while one runs, else the current position).
+ */
+export function futureScrollTop(viewport: HTMLElement): number {
+  return smoothTargets.get(viewport) ?? viewport.scrollTop
+}
+
+/**
+ * Scrolls to the future scrollTop + `delta`, validated (validRevealDelta). As onRevealRangeRequest: the distance from the
+ * CURRENT scrollTop decides - at most one line: ScrollType.Immediate, else smooth. Returns the behavior and the scroll
+ * made from the future position.
+ */
 export function applyRevealScroll(viewport: HTMLElement, delta: number, lineHeight: number): { behavior: ScrollBehavior; delta: number } {
-  const valid = validRevealDelta(delta, viewport.scrollTop, viewport.scrollHeight, viewport.clientHeight)
-  const behavior: ScrollBehavior = Math.abs(valid) <= lineHeight ? 'instant' : 'smooth'
-  if (valid !== 0) viewport.scrollBy({ top: valid, behavior })
+  const future = futureScrollTop(viewport)
+  const valid = validRevealDelta(delta, future, viewport.scrollHeight, viewport.clientHeight)
+  const target = future + valid
+  const behavior: ScrollBehavior = Math.abs(viewport.scrollTop - target) <= lineHeight ? 'instant' : 'smooth'
+  if (behavior === 'smooth') {
+    smoothTargets.set(viewport, target)
+    viewport.addEventListener('scrollend', () => { if (smoothTargets.get(viewport) === target) smoothTargets.delete(viewport) }, { once: true })
+  } else smoothTargets.delete(viewport)
+  if (target !== viewport.scrollTop) viewport.scrollTo({ top: target, behavior })
   return { behavior, delta: valid }
 }
 

@@ -396,6 +396,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     if (!Number.isFinite(relayout)) throw new Error('no new block on the pages within 10 s of Enter')
     await page.keyboard.type('שורה בעמודים', { delay: 15 })
     await settle()
+    // keys typed while the pages lay the new paragraph out go through the model, one service edit each: waited for, not lost
+    await waitFor('the typed line on the pages', async () => (await pageParagraphs(page)).includes('שורה בעמודים'), 15_000).catch(() => {})
     const perf = await takePerf()
     const keys = perf.filter((p) => p.key.length === 1).map((p) => p.ms)
     result('pages.keydown-to-paint.char.median.ms', fmt(median(keys))); result('pages.enter-relayout.ms', fmt(relayout))
@@ -618,6 +620,31 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     if (at < 0 || shownAfter[at + 1] !== 'אחרי') throw new Error(`rows ${JSON.stringify(shownAfter.slice(-4))}`)
     await saveAndRead((d) => { const i = d.paragraphs.indexOf('לפני'); return i >= 0 && d.paragraphs[i + 1] === 'אחרי' }, 'Enter during a save')
     return `${before} -> ${after} blocks, ${shownBefore} -> ${shownAfter.length} shown rows; ${wholeAfter - wholeBefore} own edit(s) came back whole; the saved file has the two rows once`
+  })
+
+  await check('notebook: Ctrl+End while keys still wait in the model goes past them (no key split off)', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    const nonEmpty = async () => (await pageParagraphs(page)).filter((x) => x !== '')
+    const before = await nonEmpty()
+    try {
+      // a paste held in the queue (test gate): the keys after it wait in the editor's own queue, not in the file yet
+      await page.evaluate(() => {
+        window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve })
+        const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+        const dt = new DataTransfer(); dt.setData('text/plain', 'קצה')
+        host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+      })
+      await page.keyboard.type('אב')
+      await page.keyboard.press('Control+End')
+      await page.keyboard.type('ס')
+    } finally {
+      await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    }
+    await waitFor('the keys in order, the last after Ctrl+End', async () => (await nonEmpty()).at(-1) === 'קצהאבס', 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify((await nonEmpty()).slice(-3))} before ${JSON.stringify(before.slice(-2))}`) })
+    return 'paste, two queued keys, Ctrl+End, a key: "קצהאבס"'
   })
 
   await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {
@@ -845,6 +872,9 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await caretToEnd()
     await page.keyboard.press('Enter')
     const words = (n) => Array.from({ length: n }, (_, i) => `מילה${i % 10}`).join(' ')
+    // the match well inside the paragraph: 2500 words before it (its top far below the paragraph's top, so the paragraph's
+    // top at the viewport's top leaves it hidden) and 300 after (the paragraph goes on past it: its box, not the match's,
+    // is taller than the viewport, and the match is not where the caret of Ctrl+End would sit)
     await page.evaluate((text) => window.__fastDocViewTest.pastePlain(text), `${words(2500)} כתום ${words(300)}`)
     await settle()
     const geometry = () => page.evaluate(() => {
