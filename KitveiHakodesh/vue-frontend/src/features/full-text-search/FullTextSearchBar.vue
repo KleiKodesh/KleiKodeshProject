@@ -290,8 +290,6 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
         @search="onNativeSearch"
       />
     </div>
-    <!-- A running search shows in the field, like the address bar's - not in the content. -->
-    <InputSpinner :active="isSearching" />
 
     <RecentSearchesDropdown :controller="recents" />
     <RecentSearchesDropdown v-if="suggestAtBooks" :controller="atBooks" :title="$t('fullTextSearch.bar.atBookSuggestions')" :typed="atBooks.typed.value" />
@@ -357,21 +355,54 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
       >
         <IconFolderSearch20Regular />
       </button>
+      <!-- A running search shows as a ring in place of the search icon; hovering it offers cancel. -->
       <button
-        class="bar-btn"
+        class="bar-btn search-btn"
+        :class="{ searching: isSearching }"
         type="button"
         :disabled="disabled || (!isSearching && !localQuery.trim())"
         :title="isSearching ? $t('fullTextSearch.bar.cancelSearch') : $t('fullTextSearch.bar.search')"
         @click="isSearching ? $emit('cancel') : handleSearch()"
       >
-        <IconDismiss20Regular v-if="isSearching" />
-        <IconSearch20Regular v-else />
+        <IconSearch20Regular class="search-idle" />
+        <template v-if="isSearching">
+          <InputSpinner class="search-ring" />
+          <IconDismiss20Regular class="search-cancel" />
+        </template>
       </button>
     </template>
   </TopSearchBar>
 </template>
 
 <style scoped>
+/* While searching the icons stack in one cell: the search icon stays until the ring fades in
+   (its 250 ms delay), so a fast search never leaves the button blank. Hover shows cancel. */
+.search-btn.searching {
+  display: grid;
+  place-items: center;
+}
+.search-btn.searching > * {
+  grid-area: 1 / 1;
+}
+.search-btn .search-ring {
+  margin: 0;
+}
+.search-btn.searching .search-idle {
+  animation: search-idle-hide 0s linear 250ms forwards;
+}
+@keyframes search-idle-hide {
+  to {
+    visibility: hidden;
+  }
+}
+.search-btn .search-cancel,
+.search-btn.searching:not(:disabled):hover .search-ring,
+.search-btn.searching:not(:disabled):hover .search-idle {
+  display: none;
+}
+.search-btn.searching:not(:disabled):hover .search-cancel {
+  display: block;
+}
 .query-field {
   position: relative;
   display: flex;

@@ -2,9 +2,8 @@
 // Small spinning ring for inside a search field while a search runs.
 // Fades in after a short delay, so a fast search never flashes it.
 //
-// Two ways to use it: mount it only while searching (`v-if`), or keep it mounted and pass
-// `active` - then its place in the field is always kept, so the field's own controls (the
-// clear button) do not move each time a search starts and ends.
+// Mount it only while searching (`v-if`), or keep it mounted and pass `active`. Inactive, it
+// takes no room in the field.
 withDefaults(defineProps<{ active?: boolean }>(), { active: true })
 </script>
 
@@ -22,6 +21,9 @@ withDefaults(defineProps<{ active?: boolean }>(), { active: true })
   border-top-color: transparent;
   border-radius: 50%;
   opacity: 0;
+}
+.input-spinner:not(.is-active) {
+  display: none;
 }
 .input-spinner.is-active {
   animation:
