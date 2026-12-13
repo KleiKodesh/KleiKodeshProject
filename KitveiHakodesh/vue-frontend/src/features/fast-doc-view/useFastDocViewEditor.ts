@@ -436,6 +436,8 @@ export function useFastDocViewEditor(options: {
   // ---- The caret after an edit: keys typed before it lands wait, then are replayed one by one ----
 
   let awaitingCaret = 0
+  /** A notebook just made: its start caret not placed yet (keys wait in the replay, as for a caret landing). */
+  let startPending = !!session.startCaret
   let pendingInputs = 0
 
   /** Types one replayed input at the caret (it goes through beforeinput again; a paste as lines). */
@@ -482,7 +484,7 @@ export function useFastDocViewEditor(options: {
     if (command) hostWindow.document.execCommand(command, false, input.data ?? '')
     else console.warn('[FastDocView] a queued input of an unknown kind was dropped', input.type)
   }
-  const replay = new FastDocViewInputReplay<FastDocViewReplayedInput>(() => awaitingCaret > 0 || pendingInputs > 0, () => new Promise((resolve) => hostWindow.requestAnimationFrame(resolve)), typeReplayed)
+  const replay = new FastDocViewInputReplay<FastDocViewReplayedInput>(() => startPending || awaitingCaret > 0 || pendingInputs > 0, () => new Promise((resolve) => hostWindow.requestAnimationFrame(resolve)), typeReplayed)
 
   /**
    * Puts the caret at `place` once its row is drawn (a new row mounts a frame later; with `text`, once it shows the
@@ -732,7 +734,7 @@ export function useFastDocViewEditor(options: {
     const type = event.inputType
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
     // a caret still landing (an Enter's new row mounting) or inputs still replayed: the key waits its turn
-    if (!replay.typingNow && (awaitingCaret > 0 || replay.pending)) {
+    if (!replay.typingNow && (startPending || awaitingCaret > 0 || replay.pending)) {
       event.preventDefault()
       replay.push({ type, data: text })
       return
@@ -1378,25 +1380,32 @@ export function useFastDocViewEditor(options: {
   session.attachEditor({ shapeOf, beforeRedraw: () => sendTyping(true), redrawn: () => fastDocument.redrawFromFile(), flush })
 
   // The first typing of a notebook just made: the caret goes where it ended, then the keys typed meanwhile.
+  // Until then the keys typed meanwhile are the notebook's (its hand-over), and the editor is not idle.
   if (session.startCaret) {
     const start = session.startCaret
+    let taken = false
     const stop = watch(() => fastDocument.blockAt(start.block), (block) => {
-      if (!block) return
-      stop()
+      if (!block || taken) return
+      taken = true
+      queueMicrotask(() => stop())
       nextTick(() => {
         host.value?.focus()
         caretSoon(start)
         const typed = session.takeTypedMeanwhile?.() ?? []
+        startPending = false
         if (typed.length) replay.push(...typed)
-      }).catch((error) => console.error('[FastDocView] placing the caret of a notebook just made failed', error))
-    })
+      }).catch((error) => {
+        startPending = false
+        console.error('[FastDocView] placing the caret of a notebook just made failed', error)
+      })
+    }, { immediate: true })
   }
 
   return {
     /** A block the editor holds (typing drawn and not sent or not applied yet): its drawing is not replaced. */
     isBlockHeld,
     /** No key waiting (a caret landing, keys queued for replay, an edit running): the test hook's settle flag. */
-    inputIdle: () => awaitingCaret === 0 && !replay.pending && pendingInputs === 0,
+    inputIdle: () => !startPending && awaitingCaret === 0 && !replay.pending && pendingInputs === 0,
     flush,
     insertNote,
     setNoteText,

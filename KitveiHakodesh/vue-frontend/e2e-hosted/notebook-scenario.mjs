@@ -138,7 +138,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     // the editor settled: no key waiting for its caret or replay, no edit running (the test hook's flag)
     await waitFor('the editor idle', async () => (await fdv())?.editorIdle === true, 15_000)
     const first = (await pageParagraphs(page))[0] ?? ''
-    if (first !== 'א' + HAND_OVER_KEYS) throw new Error(`keys typed while the notebook was made: page shows ${JSON.stringify(first)}`)
+    if (first !== 'א' + HAND_OVER_KEYS) throw new Error(`keys typed while the notebook was made: page shows ${JSON.stringify(first)} (all ${JSON.stringify(await pageParagraphs(page))}, editorIdle ${(await fdv())?.editorIdle})`)
     const view = await page.evaluate(() => ({ pages: !!document.querySelector('.paged-block[data-block]'), active: document.activeElement?.className ?? null }))
     log(`notebook open settled: ${JSON.stringify(view)}`)
     file = (await call('notebookFile', { folder, categoryPath: [], title: TITLE, create: false })).path
