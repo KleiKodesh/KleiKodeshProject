@@ -50,6 +50,8 @@ export const FAST_DOC_VIEW_CHANGED_OUTSIDE = 'FastDocViewChangedOutside'
  * Field (a field's code), TrackedChange (a tracked deletion), Style (a style the document lacks), Other.
  */
 export const FAST_DOC_VIEW_EDIT_REFUSED = 'FastDocViewEditRefused'
+/** The service's error when an edit's place is past the paragraph's text or runs (the page and the file disagree). */
+export const FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH = 'FastDocViewPlaceOutsideParagraph'
 /** The service's error when a save could not write the file: Word holds it without sharing (try again later). */
 export const FAST_DOC_VIEW_FILE_BUSY = 'FastDocViewFileBusy'
 

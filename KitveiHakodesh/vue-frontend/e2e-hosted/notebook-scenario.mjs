@@ -414,6 +414,48 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     return `key ${fmt(median(keys))} ms median, Enter relayout ${fmt(relayout)} ms`
   })
 
+  await check('notebook: Ctrl+Backspace over punctuation (VS Code word deletes)', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('אבג, דהו.', { delay: 15 })
+    await settle()
+    const last = async () => (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
+    await page.keyboard.press('Control+Backspace')
+    await waitFor('the dot alone deleted', async () => (await last()) === 'אבג, דהו', 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: last paragraph ${JSON.stringify(await last())}`) })
+    await page.keyboard.press('Control+Backspace')
+    await waitFor('the word deleted, the comma kept', async () => (await last()) === 'אבג, ', 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: last paragraph ${JSON.stringify(await last())}`) })
+    await page.keyboard.press('Control+Backspace')
+    await waitFor('the comma and the space deleted, the word kept', async () => (await last()) === 'אבג', 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: last paragraph ${JSON.stringify(await last())}`) })
+    await saveAndRead((d) => d.paragraphs.includes('אבג') && !d.paragraphs.some((p) => p.startsWith('אבג,')), 'word deletes')
+    return 'dot, word, then comma with its space: each its own word'
+  })
+
+  await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {
+    await caretToEnd()
+    const before = await pageParagraphs(page)
+    // a paste goes through the model (queued); Ctrl+A and a key right after it wait for it, then go where the user put them
+    await page.evaluate(() => {
+      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+      const dt = new DataTransfer(); dt.setData('text/plain', 'זמני')
+      host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+    })
+    await page.keyboard.press('Control+a')
+    await page.keyboard.type('ט')
+    await waitFor('the whole text replaced by the key', async () => {
+      const p = await pageParagraphs(page)
+      return p.length === 1 && p[0] === 'ט'
+    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
+    await page.keyboard.press('Control+z')
+    await waitFor('one undo brings the text back with the paste', async () => {
+      const p = await pageParagraphs(page)
+      return p.length === before.length && p.at(-1) === before.at(-1) + 'זמני'
+    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))} before ${JSON.stringify(before)}`) })
+    return 'the key replaced the selection; undo restored it'
+  })
+
   await check('notebook: Word opens the saved docx without repair', async () => {
     const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', "if (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Winword.exe' -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }"], { encoding: 'utf8' })
     if (!r.stdout.includes('yes')) { console.log('RESULT word-repair not-checked'); return { notChecked: 'Word is not installed on this runner' } }

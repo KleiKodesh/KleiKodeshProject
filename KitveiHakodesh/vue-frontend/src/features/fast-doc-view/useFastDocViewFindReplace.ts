@@ -13,6 +13,7 @@
  *   index update - FastDocView DocxParagraphReplaceMatches), then the query is searched again.
  * - The text changing under the search (typing) searches again after a pause, as VS Code's model listener does.
  */
+import { USUAL_WORD_SEPARATORS } from './fastDocViewWordOperations'
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useDebounceFn, useMutationObserver } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -33,7 +34,7 @@ const REFRESH_AFTER_EDIT_MS = 100
 interface SharedHighlight { add(range: Range): unknown; delete(range: Range): boolean }
 
 /** VS Code's default editor.wordSeparators (wordHelper.ts USUAL_WORD_SEPARATORS) and its whitespace: what ends a word. */
-const WORD_SEPARATORS = '`~!@#$%^&*()-=+[{]}\\|;:\'",.<>/? \t\r\n'
+const WORD_SEPARATORS = USUAL_WORD_SEPARATORS + ' \t\r\n'
 const isSeparator = (char: string | undefined) => char !== undefined && WORD_SEPARATORS.includes(char)
 
 /** VS Code's whole-word test (textModelSearch.ts isValidMatch), as the service's DocxParagraphFind.IsWholeWord. */

@@ -54,3 +54,10 @@ export interface FastDocViewEditorHooks {
 
 /** An edit the page drew was not sent: an earlier one failed, and the page is being drawn from the file again (no message). */
 export class FastDocViewEditSkipped extends Error {}
+
+/** The service refused a place past paragraph `block`'s text (its code FastDocViewPlaceOutsideParagraph): the page and the file disagree. */
+export class FastDocViewPlaceOutsideParagraph extends Error {
+  constructor(readonly block: number, readonly refusal: unknown) {
+    super(refusal instanceof Error ? refusal.message : String(refusal))
+  }
+}

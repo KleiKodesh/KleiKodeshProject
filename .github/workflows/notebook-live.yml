@@ -55,6 +55,7 @@ jobs:
         env:
           NOTEBOOK_ARTIFACTS: ${{ github.workspace }}\notebook-artifacts
           NB_NO_MARK_STOP: ${{ inputs.no_mark_stop && '1' || '' }}
+          VITE_KH_EDIT_TRAIL: '1'
         shell: pwsh
         run: |
           node e2e-hosted/run-hosted-rig.mjs --aot --notebook 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
