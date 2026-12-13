@@ -202,8 +202,10 @@ namespace KitveiHakodeshLib.Service
                         ServiceLaunchLog.Log("no elevation now (allowElevation=" + allowElevation + ", prompt already shown=" + AppSettingsRegistry.GetServiceInstallPromptShown() + "): running a console copy");
 
                     // No service: a console copy of the installed exe serves this user meanwhile,
-                    // so the app keeps working (without the file index, which needs the service's
-                    // MFT access). Once the service runs it ends that copy and takes over.
+                    // so the app keeps working. Its file index walks the folders instead of reading
+                    // the MFT, and with no USN journal access it rebuilds in full at each start;
+                    // automatic updates run only in the service. Once the service runs it ends
+                    // that copy and takes over.
                     if (IsListening()) { ServiceLaunchLog.Log("pipe now listening (another caller started a copy)"); return; }
                     await SpawnAsync(installedExe, cancellationToken).ConfigureAwait(false);
                     return;
