@@ -11,31 +11,25 @@ using KitveiHakodeshLib.Bridge;
 namespace KitveiHakodeshLib.Service
 {
     /// <summary>
-    /// Brings the KitveiHakodesh service up when no instance is listening on the pipe - and,
-    /// for the installed product, installs or repairs it when that is what stands in the way.
+    /// Brings the KitveiHakodesh service up when no instance is listening on the pipe.
     ///
     /// The service is a hard dependency of every hosted process. The installed version always
-    /// wins: no console copy may serve while the product's service is registered. In order:
+    /// wins: no console copy may serve while the product's service is registered and starts. In order:
     ///   1. Registered with Windows (KitveiHakodeshSvc) and not running: start it (no prompt -
     ///      starting is granted to every user), even when a console copy is listening - the
     ///      service ends that copy as it comes up. Running or coming up: wait for its pipe.
     ///   2. Not registered, listening already (a console copy, dev): nothing to do.
     ///   3. Not started, and the product's service exe is installed
-    ///      (%LocalAppData%\KleiKodesh\KitveiHakodeshService): install / repair it - its
-    ///      <c>--install</c> run elevated (one UAC prompt) re-registers it, enabled - then start
-    ///      it. Not asked, declined or failed: run that exe as a console copy for this user
-    ///      meanwhile; the service ends that copy once it starts.
-    ///   4. Registered but nothing installed to repair it from: fail with the reason.
+    ///      (%LocalAppData%\KleiKodesh\KitveiHakodeshService): run that exe as a console copy for
+    ///      this user; the service ends that copy once it starts.
+    ///   4. Registered but nothing installed to run: fail with the reason.
     ///   5. Neither (a dev checkout, a portable copy): spawn the exe as a console process tied to
-    ///      this one (KHS_OWNER_PID), exactly as the dev server does. No prompt ever.
+    ///      this one (KHS_OWNER_PID), exactly as the dev server does.
     ///
-    /// The UAC prompt is raised unasked ONCE per user: the window's warm-up on the first launch
-    /// that finds the product installed but unregistered (AppSettingsRegistry
-    /// ServiceInstallPromptShown). Data requests only start or spawn (allowElevation false).
-    /// After that the user asks: the settings page's "install the service" row
-    /// (<see cref="InstallServiceAsync"/>) or the banner's "try again" (host action retryService
-    /// -> <see cref="AllowAnotherRepairAttempt"/>). Never two prompts at once: one gate in this
-    /// process, a machine-wide mutex across processes.
+    /// The app NEVER asks for admin rights: only the installer installs or repairs the service.
+    /// The settings row and the banner button open the installed setup's Modify / Repair screen
+    /// (<see cref="OpenSetupForService"/>). Never two launches at once: one gate in this process,
+    /// a machine-wide mutex across processes.
     /// The failure carries a <see cref="KitveiHakodeshServiceUnavailableReason"/> so the page can
     /// say what is wrong.
     /// </summary>
@@ -51,14 +45,10 @@ namespace KitveiHakodeshLib.Service
         private const string InstalledServiceFolder = "KitveiHakodeshService";
         private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(20);
 
-        // Process-wide: several AppViewers (Word task panes) share one service and one prompt.
+        // Process-wide: several AppViewers (Word task panes) share one service.
         private static readonly SemaphoreSlim Gate = new SemaphoreSlim(1, 1);
         private static readonly TimeSpan StartFailureMemory = TimeSpan.FromSeconds(10);
         private static DateTime _lastStartFailureUtc = DateTime.MinValue;
-        private static bool _elevationAttempted;
-        private static KitveiHakodeshServiceUnavailableReason? _lastElevationFailure;
-        // The user pressed the banner's "try again": the next elevation ignores the one-prompt flag.
-        private static bool _userAskedForPrompt;
 
         private readonly string _pipeName;
 
@@ -67,13 +57,10 @@ namespace KitveiHakodeshLib.Service
             _pipeName = !string.IsNullOrEmpty(pipeName) ? pipeName : KitveiHakodeshServicePipeChannel.ResolvePipeName();
         }
 
-        /// <summary>Lets the next failure ask for elevation again (the user pressed "try again").</summary>
-        public static void AllowAnotherRepairAttempt()
+        /// <summary>Lets the next attempt start at once, skipping the fail-fast memory (the user pressed "try again").</summary>
+        public static void AllowAnotherStartAttempt()
         {
             _lastStartFailureUtc = DateTime.MinValue;
-            _elevationAttempted = false;
-            _lastElevationFailure = null;
-            _userAskedForPrompt = true;
         }
 
         /// <summary>
@@ -97,8 +84,7 @@ namespace KitveiHakodeshLib.Service
         /// <summary>
         /// Starts the service in the background, first thing in a start, so it is up (~170 ms) long
         /// before the page asks for data; started only after WebView2 is ready, the page's first
-        /// requests waited for it. Never elevates: the viewer's own call, after its window exists, is
-        /// the one that may show the install prompt, and it returns at once when this start already
+        /// requests waited for it. The viewer's own call returns at once when this start already
         /// succeeded (the launcher serialises both).
         /// </summary>
         public static void StartEarly()
@@ -106,7 +92,7 @@ namespace KitveiHakodeshLib.Service
             var launcher = new KitveiHakodeshServiceLauncher();
             Task.Run(async () =>
             {
-                try { await launcher.EnsureRunningAsync(CancellationToken.None, allowElevation: false); }
+                try { await launcher.EnsureRunningAsync(CancellationToken.None); }
                 catch (Exception ex) { ServiceLaunchLog.Log("StartEarly", ex); /* the viewer's own attempt reports it to the page */ }
             });
         }
@@ -116,7 +102,7 @@ namespace KitveiHakodeshLib.Service
         /// Throws <see cref="KitveiHakodeshServiceUnavailableException"/> with the reason when it
         /// cannot.
         /// </summary>
-        public async Task EnsureRunningAsync(CancellationToken cancellationToken, bool allowElevation = true)
+        public async Task EnsureRunningAsync(CancellationToken cancellationToken)
         {
             // Listening is enough only when the listener can be the installed service - or there
             // is none to prefer. A console copy serving beside a stopped registration is replaced.
@@ -135,7 +121,7 @@ namespace KitveiHakodeshLib.Service
                     "The KitveiHakodesh service failed to start a moment ago.");
 
             await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            // Machine-wide too: Word and the standalone app must not both prompt or both spawn.
+            // Machine-wide too: Word and the standalone app must not both spawn.
             // Disposing it releases the mutex on the thread that took it (see ThreadOwnedMutex).
             using (var machineGate = new ThreadOwnedMutex(@"Global\KitveiHakodeshService-launch-" + _pipeName, TimeSpan.FromMinutes(3)))
             {
@@ -144,7 +130,7 @@ namespace KitveiHakodeshLib.Service
                 if (!await machineGate.Acquired.ConfigureAwait(false))
                     ServiceLaunchLog.Log("machine-wide launch mutex not acquired in 3 min (another process stuck launching) - going ahead");
                 // Inside the gates, after the fail-fast check: once per real attempt, not per failed request.
-            ServiceLaunchLog.Log("EnsureRunning: pipe '" + _pipeName + "' listening=" + IsListening() + " allowElevation=" + allowElevation +
+            ServiceLaunchLog.Log("EnsureRunning: pipe '" + _pipeName + "' listening=" + IsListening() +
                 " registration: " + DescribeRegistration() + " installedExe=" + (InstalledExecutable() ?? "none") + " foundExe=" + (FindExecutable() ?? "none"));
 
                 // A private pipe name means a spawner asked for an instance of its own.
@@ -181,25 +167,9 @@ namespace KitveiHakodeshLib.Service
                 if (installedExe != null)
                 {
                     // Registered but will not start (disabled, a broken or moved registration),
-                    // or never registered: install / repair it from the installed exe, then start
-                    // it. Unasked only once per user (the first launch); afterwards only when the
-                    // user asks - the banner button or the settings row. A data request never.
-                    if (allowElevation && (_userAskedForPrompt || !AppSettingsRegistry.GetServiceInstallPromptShown()))
-                    {
-                        // Marked BEFORE the prompt: a crash or kill mid-prompt must not ask forever.
-                        AppSettingsRegistry.SetServiceInstallPromptShown();
-                        ServiceLaunchLog.Log("asking for elevation to install / repair the service from " + installedExe);
-                        try
-                        {
-                            await RunElevatedInstallAsync(installedExe, cancellationToken).ConfigureAwait(false);
-                            if (await StartRegisteredAndWaitRunningAsync(cancellationToken).ConfigureAwait(false)
-                                && await WaitForPipeAsync(cancellationToken).ConfigureAwait(false)) { ServiceLaunchLog.Log("repaired service running, pipe open"); return; }
-                            ServiceLaunchLog.Log("after repair the service is still not up: " + DescribeRegistration());
-                        }
-                        catch (KitveiHakodeshServiceUnavailableException ex) { ServiceLaunchLog.Log("install / repair", ex); /* declined or failed: fall back below */ }
-                    }
-                    else
-                        ServiceLaunchLog.Log("no elevation now (allowElevation=" + allowElevation + ", prompt already shown=" + AppSettingsRegistry.GetServiceInstallPromptShown() + "): running a console copy");
+                    // or never registered. The app never elevates to install / repair it: only the
+                    // installer does (settings row / banner button open its Repair screen).
+                    ServiceLaunchLog.Log("installed service not serving: running a console copy of " + installedExe);
 
                     // No service: a console copy of the installed exe serves this user meanwhile,
                     // so the app keeps working. Its file index walks the folders instead of reading
@@ -228,8 +198,8 @@ namespace KitveiHakodeshLib.Service
                 await SpawnAsync(executable, cancellationToken).ConfigureAwait(false);
             }
             // Every failed start is remembered, so queued data requests fail fast instead of each
-            // waiting out the start timeout. The banner's repair button clears it
-            // (AllowAnotherRepairAttempt), so it never blocks the repair.
+            // waiting out the start timeout. The banner's "try again" clears it
+            // (AllowAnotherStartAttempt).
             catch (KitveiHakodeshServiceUnavailableException ex) when (ex.Reason == KitveiHakodeshServiceUnavailableReason.StartFailed)
             {
                 _lastStartFailureUtc = DateTime.UtcNow;
@@ -237,9 +207,6 @@ namespace KitveiHakodeshLib.Service
             }
             finally
             {
-                // The banner's "try again" grants one prompt; it must not outlive this attempt
-                // (a later unasked warm-up in this process would otherwise prompt again).
-                _userAskedForPrompt = false;
                 Gate.Release();
             }
             }
@@ -249,8 +216,8 @@ namespace KitveiHakodeshLib.Service
 
         /// <summary>
         /// The product is installed but its Windows service is not the one serving right now
-        /// (never registered, the prompt declined, disabled...): a console copy serves instead,
-        /// without the file index. The settings page shows an "install the service" row then.
+        /// (never registered, disabled, broken...): a console copy serves instead,
+        /// without the file index. The settings page offers to open setup to install it then.
         /// </summary>
         public static bool CanInstallService() =>
 #if DEBUG
@@ -259,30 +226,78 @@ namespace KitveiHakodeshLib.Service
             InstalledExecutable() != null && !IsInstalledServiceRunning();
 #endif
 
-        /// <summary>
-        /// The settings page's "install the service": one UAC prompt, re-register from the
-        /// installed exe, start it. The service ends the console copy as it comes up. Throws
-        /// with the reason when declined or failed.
-        /// </summary>
-        public async Task InstallServiceAsync(CancellationToken cancellationToken)
-        {
-            string installedExe = InstalledExecutable();
-            if (installedExe == null)
-                throw Unavailable(KitveiHakodeshServiceUnavailableReason.NotInstalled,
-                    "The product is not installed on this machine.");
+        /// <summary>Setup's own copy, kept by the installer in the install root (installer-rs layout.rs SETUP_EXE).</summary>
+        private const string SetupExeName = "KleiKodeshSetup.exe";
 
-            AllowAnotherRepairAttempt();
-            await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
+        /// <summary>The installed setup copy's path (it may not exist: dev, portable, deleted).</summary>
+        private static string SetupPath() => Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "KleiKodesh", SetupExeName);
+
+        /// <summary>True when the installed setup copy exists, so the page may offer "open setup".</summary>
+        public static bool IsSetupAvailable() => File.Exists(SetupPath());
+
+        // The setup this process started last: never a second one while it is still open. Setup
+        // itself has no single-instance guard (installer-rs holds no named mutex).
+        private static readonly object SetupLock = new object();
+        private static Process _openedSetup;
+
+        /// <summary>
+        /// The settings row's / banner's "open setup": runs the installed setup copy with
+        /// <c>--manage</c> (its Modify / Repair screen), which installs or repairs the service.
+        /// Setup runs as the user (its manifest is asInvoker) and asks for admin rights only for
+        /// the service step; the app never does. Returns null when started, otherwise an error
+        /// code (SetupMissing, SetupAlreadyOpen, SetupDeclined, SetupFailed) with
+        /// <paramref name="detail"/> = the full reason (path, exception message) for the console.
+        /// </summary>
+        public static string OpenSetupForService(out string detail)
+        {
+            string setup = SetupPath();
+            lock (SetupLock)
             {
-                await RunElevatedInstallAsync(installedExe, cancellationToken).ConfigureAwait(false);
-                // SCM status, not the pipe: a pipe check is satisfied by ANY listener, and here
-                // the console copy is one. Start the service and wait for the SCM to say so.
-                if (!await StartRegisteredAndWaitRunningAsync(cancellationToken).ConfigureAwait(false))
-                    throw Unavailable(KitveiHakodeshServiceUnavailableReason.StartFailed,
-                        "The KitveiHakodesh service was installed but will not start.");
+                try
+                {
+                    if (_openedSetup != null && !_openedSetup.HasExited)
+                    {
+                        detail = "Setup (" + setup + ", pid " + _openedSetup.Id + ") is already open.";
+                        ServiceLaunchLog.Log("open setup: " + detail);
+                        return "SetupAlreadyOpen";
+                    }
+                }
+                catch (Exception ex) when (ex is InvalidOperationException || ex is Win32Exception) { /* cannot query it: treat as closed */ }
+                _openedSetup?.Dispose();
+                _openedSetup = null;
+
+                if (!File.Exists(setup))
+                {
+                    detail = "Setup was not found at " + setup + ".";
+                    ServiceLaunchLog.Log("open setup: " + detail);
+                    return "SetupMissing";
+                }
+                try
+                {
+                    _openedSetup = Process.Start(new ProcessStartInfo(setup, "--manage")
+                    {
+                        UseShellExecute = true,
+                        WorkingDirectory = Path.GetDirectoryName(setup),
+                    });
+                    detail = null;
+                    ServiceLaunchLog.Log("open setup: started " + setup + " --manage");
+                    return null;
+                }
+                catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) // ERROR_CANCELLED: admin prompt declined
+                {
+                    detail = "Opening setup (" + setup + " --manage) was declined: " + ex.Message;
+                    ServiceLaunchLog.Log("open setup: " + setup, ex);
+                    return "SetupDeclined";
+                }
+                catch (Exception ex) when (ex is Win32Exception || ex is InvalidOperationException)
+                {
+                    detail = "Could not start " + setup + " --manage: " + ex.GetType().Name + ": " + ex.Message;
+                    ServiceLaunchLog.Log("open setup: " + setup, ex);
+                    return "SetupFailed";
+                }
             }
-            finally { Gate.Release(); }
         }
 
         /// <summary>
@@ -428,72 +443,11 @@ namespace KitveiHakodeshLib.Service
         }
 
         /// <summary>
-        /// Runs <c>KitveiHakodeshService.exe --install</c> elevated: registers (or re-registers)
-        /// the service. One UAC prompt, at most once per process until the user asks to retry.
-        /// </summary>
-        private static async Task RunElevatedInstallAsync(string installedExe, CancellationToken cancellationToken)
-        {
-            if (_elevationAttempted)
-                throw Unavailable(_lastElevationFailure ?? KitveiHakodeshServiceUnavailableReason.StartFailed,
-                    "The KitveiHakodesh service could not be installed or repaired in this session.");
-            _elevationAttempted = true;
-            _userAskedForPrompt = false;
-
-            var startInfo = new ProcessStartInfo(installedExe, "--install")
-            {
-                Verb = "runas",
-                UseShellExecute = true,
-                WindowStyle = ProcessWindowStyle.Hidden,
-                WorkingDirectory = Path.GetDirectoryName(installedExe),
-                // .NET Framework passes an owner window to ShellExecuteEx only with ErrorDialog
-                // set. Without one Windows opens the prompt in the background, as a flashing
-                // taskbar button - users saw "nothing happens" on the repair button.
-                ErrorDialog = true,
-                ErrorDialogParentHandle = Process.GetCurrentProcess().MainWindowHandle,
-            };
-            try
-            {
-                int exitCode = await Task.Run(() =>
-                {
-                    using (Process process = Process.Start(startInfo))
-                    {
-                        if (process == null) return -1;
-                        // Generous: re-registering waits for the old instance to stop (up to 30 s)
-                        // and retires DocumentLocatorSvc (up to 30 s more). A timeout is not
-                        // treated as failure - the caller still tries to start the service.
-                        return process.WaitForExit(120_000) ? process.ExitCode : 0;
-                    }
-                }, cancellationToken).ConfigureAwait(false);
-
-                ServiceLaunchLog.Log("elevated --install exited with code " + exitCode);
-                if (exitCode != 0)
-                {
-                    _lastElevationFailure = KitveiHakodeshServiceUnavailableReason.InstallFailed;
-                    throw Unavailable(KitveiHakodeshServiceUnavailableReason.InstallFailed,
-                        "Installing the KitveiHakodesh service failed (exit code " + exitCode + ").");
-                }
-            }
-            catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) // ERROR_CANCELLED: the user said no
-            {
-                _lastElevationFailure = KitveiHakodeshServiceUnavailableReason.InstallDeclined;
-                throw Unavailable(KitveiHakodeshServiceUnavailableReason.InstallDeclined,
-                    "Installing the KitveiHakodesh service was declined.");
-            }
-            catch (Win32Exception ex)
-            {
-                _lastElevationFailure = KitveiHakodeshServiceUnavailableReason.InstallFailed;
-                throw new KitveiHakodeshServiceUnavailableException(KitveiHakodeshServiceUnavailableReason.InstallFailed,
-                    "Could not run the KitveiHakodesh service installer.", ex);
-            }
-        }
-
-        /// <summary>
         /// The service exe of the INSTALLED product, or null when the product is not installed on
         /// this machine. Looked up at the install root, %LocalAppData%\KleiKodesh (the installer's
         /// AddinInstaller.InstallPath), whatever folder THIS host runs from: a host that lives in
         /// a subfolder, a portable copy or a dev build on a machine with the product installed must
-        /// still install / repair that service, never run beside it. Only that exe is ever
-        /// registered; a portable or dev copy's own exe never asks for admin rights.
+        /// still use that service, never run beside it.
         /// </summary>
         public static string InstalledExecutable()
         {

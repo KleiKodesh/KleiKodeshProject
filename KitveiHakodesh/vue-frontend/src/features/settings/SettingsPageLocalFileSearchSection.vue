@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useIntervalFn } from '@vueuse/core'
 import { IconFolderAdd20Regular, IconDelete20Regular } from '@iconify-prerendered/vue-fluent'
 import SettingRow from './SettingRow.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
+import { serviceSetupErrorText } from '@/components/serviceUnavailableTexts'
 import {
   getServiceInstallOffer,
-  installService,
+  openServiceSetup,
   getExcludedFolders,
   setExcludedFolders,
   pickFolder,
@@ -15,14 +17,28 @@ import {
 const { t } = useI18n()
 
 // Service install: offered only when the host runs without the Windows service (file search is off).
-// The install raises the admin prompt once; on success the page reloads onto the service.
+// The button opens the installed setup's Modify / Repair screen, which installs the service (the
+// app itself never asks for admin rights). Once the service runs it takes over from the console copy;
+// after setup opens the offer is rechecked every few seconds (stops once it clears, or on unmount).
 const serviceInstallOffer = ref(false)
 const installing = ref(false)
+const setupError = ref('')
 
-async function runInstallService() {
+const offerRecheck = useIntervalFn(async () => {
+  serviceInstallOffer.value = await getServiceInstallOffer()
+  if (!serviceInstallOffer.value) offerRecheck.pause()
+}, 3000, { immediate: false })
+
+async function runOpenSetup() {
   installing.value = true
+  setupError.value = ''
   try {
-    if (await installService()) location.reload()
+    const result = await openServiceSetup()
+    if (result.ok || result.error === 'SetupAlreadyOpen') offerRecheck.resume()
+    if (!result.ok) {
+      console.error('[settings] open setup failed:', result.error, result.detail)
+      setupError.value = serviceSetupErrorText(result.error)
+    }
   } finally {
     installing.value = false
   }
@@ -91,9 +107,9 @@ async function removeFolder(folder: string) {
     <SettingRow
       v-if="serviceInstallOffer"
       :label="$t('settings.advanced.service')"
-      :hint="$t('settings.advanced.serviceHint')"
+      :hint="setupError || $t('settings.advanced.serviceHint')"
     >
-      <button class="settings-btn" :disabled="installing" @click="runInstallService">
+      <button class="settings-btn" :disabled="installing" @click="runOpenSetup">
         {{ installing ? $t('settings.advanced.installing') : $t('settings.advanced.install') }}
       </button>
     </SettingRow>

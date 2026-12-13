@@ -14,12 +14,10 @@ import { ref } from 'vue'
 export type ServiceUnavailableReason =
   | 'NotRunning'
   | 'NotInstalled'
-  | 'InstallDeclined'
-  | 'InstallFailed'
   | 'StartFailed'
 
 const KNOWN_REASONS: readonly ServiceUnavailableReason[] = [
-  'NotRunning', 'NotInstalled', 'InstallDeclined', 'InstallFailed', 'StartFailed',
+  'NotRunning', 'NotInstalled', 'StartFailed',
 ]
 
 /** null while the service answers; the reason once it has stopped answering. */
@@ -42,7 +40,7 @@ export function markServiceUnavailable(reason: ServiceUnavailableReason): void {
 
 /**
  * Reasons that will not fix themselves by retrying the same request: the user has to act
- * (accept the install prompt) or something is broken. The client fails fast on these
+ * (open setup and repair the service) or something is broken. The client fails fast on these
  * instead of running its retry ladder.
  */
 export function isPersistentReason(reason: ServiceUnavailableReason): boolean {
@@ -58,9 +56,9 @@ export class ServiceUnavailableError extends Error {
 }
 
 /**
- * "Try again": in the hosted app, ask the host to allow one more install / repair prompt and
- * bring the service up; then reload so every view refetches. The dev browser has no host to
- * ask - the dev server respawns the service - so it just reloads.
+ * "Try again": in the hosted app, ask the host to bring the service (or a console copy) up;
+ * then reload so every view refetches. The dev browser has no host to ask - the dev server
+ * respawns the service - so it just reloads.
  */
 export async function retryService(): Promise<void> {
   if (isRetryingService.value) return

@@ -39,10 +39,6 @@ namespace KitveiHakodeshLib.Service
         NotRunning,
         /// <summary>No installed service and no executable to run.</summary>
         NotInstalled,
-        /// <summary>The user declined the UAC prompt that installs or repairs it.</summary>
-        InstallDeclined,
-        /// <summary>The elevated install / repair ran and failed.</summary>
-        InstallFailed,
         /// <summary>Installed, but Windows will not start it (or it never opened its pipe).</summary>
         StartFailed,
     }

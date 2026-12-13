@@ -1045,11 +1045,8 @@ namespace KitveiHakodeshLib
             // The first thing this window does: bring the service up, so the page's first requests
             // find it listening instead of paying the start on the hot path. Every window, every
             // time - the service stops itself when nobody uses it, so "already running" is never
-            // assumed; a second Word pane finds it listening and returns at once. This is also the
-            // one place that may raise the "install the service?" UAC prompt unasked, on the first
-            // launch that finds the product installed but unregistered (the launcher's per-user
-            // flag); it runs here, after the window exists, so the prompt has an owner window
-            // instead of opening behind as a flashing taskbar button.
+            // assumed; a second Word pane finds it listening and returns at once. Never an admin
+            // prompt: only the installer installs or repairs the service.
             // A console instance of the service (dev, portable) lives as long as some program uses
             // it: this window counts until it closes (Service/KitveiHakodeshServiceOwnership). The
             // plain pipe channel, not the self-starting one: a heartbeat must not revive a

@@ -2,7 +2,7 @@
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { computed, ref, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
-import { getDbPathInfo, pickDbPath } from '@/webview-host/bridge'
+import { getDbPathInfo, getServiceSetupAvailable, openServiceSetup, pickDbPath } from '@/webview-host/bridge'
 import { onDbPathChanged } from '@/webview-host/seforimDb'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { serviceBannerDismissed } from '@/webview-host/serviceBannerState'
@@ -13,8 +13,12 @@ import {
 } from '@/webview-host/serviceAvailability'
 import {
   SERVICE_UNAVAILABLE_TEXTS,
-  SERVICE_ACTION_LABELS,
+  SERVICE_RETRY_LABEL,
   SERVICE_RETRYING_LABEL,
+  SERVICE_MAY_NEED_SETUP,
+  SERVICE_OPEN_SETUP_LABEL,
+  SERVICE_OPENING_SETUP_LABEL,
+  serviceSetupErrorText,
   SEFORIM_DB_UPDATE_INTERRUPTED_TEXTS,
   SEFORIM_DB_MISSING_TEXTS,
   SEFORIM_DB_UNREADABLE_TEXTS,
@@ -24,8 +28,9 @@ import {
 // The one place the app says the KitveiHakodesh service cannot be reached, and why. Every data
 // op goes through the service, so instead of each feature failing on its own, serviceClient
 // records the failure (serviceAvailability.ts) and this banner explains it with a
-// button that asks before it acts: only a click on it may raise the Windows admin prompt
-// (install / repair when needed) - no data request ever does. Mount ONCE at the app root.
+// "try again" button, plus "open setup" when the service may need installing / repairing and the
+// installed setup exists (never in dev / portable) - setup's Repair installs or repairs it. The app itself never asks for admin
+// rights. Mount ONCE at the app root.
 
 // The service is up but the seforim DB itself is the problem, one of three ways:
 //  - 'interrupted': Otzaria's update stopped half-way; the hot journal beside the file makes
@@ -83,6 +88,30 @@ async function pickLibrary() {
   }
 }
 
+// "Open setup": the installer installs / repairs the service; the banner stays until it serves.
+const isOpeningSetup = ref(false)
+const setupError = ref('')
+const setupAvailable = ref(false)
+watch(serviceUnavailableReason, async (reason) => {
+  setupError.value = ''
+  setupAvailable.value = reason && SERVICE_MAY_NEED_SETUP[reason] ? await getServiceSetupAvailable() : false
+}, { immediate: true })
+const showOpenSetup = computed(() =>
+  !!serviceUnavailableReason.value && SERVICE_MAY_NEED_SETUP[serviceUnavailableReason.value] && setupAvailable.value)
+async function openSetup() {
+  isOpeningSetup.value = true
+  setupError.value = ''
+  try {
+    const result = await openServiceSetup()
+    if (!result.ok) {
+      console.error('[service] open setup failed:', result.error, result.detail)
+      setupError.value = serviceSetupErrorText(result.error)
+    }
+  } finally {
+    isOpeningSetup.value = false
+  }
+}
+
 // The user may close the banner; a DIFFERENT message (or the same one after it cleared) shows again.
 // Shared by every window's copy (webview-host/serviceBannerState.ts): kept closed when the focus moves.
 const dismissed = serviceBannerDismissed
@@ -103,14 +132,23 @@ const hostWindow = useHostWindow()
         <div class="service-banner-text">
           <strong>{{ texts.title }}</strong>
           <span>{{ texts.body }}</span>
+          <span v-if="setupError" class="service-banner-error">{{ setupError }}</span>
         </div>
+        <button
+          v-if="showOpenSetup"
+          class="service-banner-retry"
+          :disabled="isOpeningSetup"
+          @click="openSetup"
+        >
+          {{ isOpeningSetup ? SERVICE_OPENING_SETUP_LABEL : SERVICE_OPEN_SETUP_LABEL }}
+        </button>
         <button
           v-if="serviceUnavailableReason"
           class="service-banner-retry"
           :disabled="isRetryingService"
           @click="retryService"
         >
-          {{ isRetryingService ? SERVICE_RETRYING_LABEL : SERVICE_ACTION_LABELS[serviceUnavailableReason!] }}
+          {{ isRetryingService ? SERVICE_RETRYING_LABEL : SERVICE_RETRY_LABEL }}
         </button>
         <button
           v-else-if="canPickLibrary"
@@ -173,6 +211,10 @@ const hostWindow = useHostWindow()
   gap: 2px;
 }
 
+.service-banner-error {
+  color: var(--status-danger);
+}
+
 .service-banner-retry {
   flex-shrink: 0;
   margin-inline-start: auto;
@@ -183,6 +225,9 @@ const hostWindow = useHostWindow()
   border: none;
   border-radius: 4px;
   cursor: pointer;
+}
+.service-banner-retry + .service-banner-retry {
+  margin-inline-start: 0;
 }
 .service-banner-retry:disabled {
   opacity: 0.6;

@@ -198,18 +198,6 @@ namespace KitveiHakodesh.Core.Settings
         public static string GetUiLanguage() => Get(AppKitveiHakodesh, "Appearance", "UiLanguage", "he");
         public static void SetUiLanguage(string lang) => Set(AppKitveiHakodesh, "Appearance", "UiLanguage", lang);
 
-        // ── Service ───────────────────────────────────────────────────────────────────
-        // The one unasked "install the service?" prompt a host may raise, on the first launch
-        // that finds the product installed but its service not registered. Afterwards the
-        // settings page's row is the only way. Missing value = not shown yet (a full clean
-        // wipes it, so a clean reinstall asks once again).
-
-        public static bool GetServiceInstallPromptShown() =>
-            Get(AppKitveiHakodesh, "Service", "InstallPromptShown", "0") == "1";
-
-        public static void SetServiceInstallPromptShown() =>
-            Set(AppKitveiHakodesh, "Service", "InstallPromptShown", "1");
-
         // ── App reset ─────────────────────────────────────────────────────────────────
 
         /// <summary>

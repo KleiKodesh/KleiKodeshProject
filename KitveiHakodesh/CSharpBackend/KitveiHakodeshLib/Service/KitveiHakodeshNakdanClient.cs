@@ -86,7 +86,7 @@ namespace KitveiHakodeshLib.Service
             request.Str("Op"); request.Str(op);
             request.Str("Args"); request.Bin(args);
 
-            await Launcher.EnsureRunningAsync(cancellationToken, allowElevation: false).ConfigureAwait(false);
+            await Launcher.EnsureRunningAsync(cancellationToken).ConfigureAwait(false);
             RenewLease();
             byte[] reply = await SelfStarting.CallAsync(request.ToArray(), cancellationToken).ConfigureAwait(false);
             RenewLease();

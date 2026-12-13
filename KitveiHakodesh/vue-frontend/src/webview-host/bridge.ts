@@ -1753,20 +1753,37 @@ export async function getDbPathInfo(): Promise<DbPathInfo | null> {
  * console copy is), so the settings page can offer to install it. Dev: never.
  */
 export async function getServiceInstallOffer(): Promise<boolean> {
-  if (typeof window.__webviewAction !== 'function') return false
+  return (await getServiceStatus()).canInstall
+}
+
+/** Hosted only: whether the installed setup copy exists, so the page may offer "open setup". Dev: never. */
+export async function getServiceSetupAvailable(): Promise<boolean> {
+  return (await getServiceStatus()).setupAvailable
+}
+
+async function getServiceStatus(): Promise<{ canInstall: boolean; setupAvailable: boolean }> {
+  if (typeof window.__webviewAction !== 'function') return { canInstall: false, setupAvailable: false }
   try {
-    return (await action<{ canInstall?: boolean }>('getServiceStatus'))?.canInstall ?? false
-  } catch {
-    return false
+    const reply = await action<{ canInstall?: boolean; setupAvailable?: boolean }>('getServiceStatus')
+    return { canInstall: reply?.canInstall ?? false, setupAvailable: reply?.setupAvailable ?? false }
+  } catch (error) {
+    console.error('[service] getServiceStatus failed:', error)
+    return { canInstall: false, setupAvailable: false }
   }
 }
 
-/** Hosted only: install / repair the Windows service (one admin prompt). False when declined or failed. */
-export async function installService(): Promise<boolean> {
+/**
+ * Hosted only: open the installed setup's Modify / Repair screen, which installs or repairs the
+ * Windows service (the app itself never asks for admin rights). error: SetupMissing,
+ * SetupAlreadyOpen, SetupDeclined or SetupFailed; detail: the host's full reason (path, exception).
+ */
+export async function openServiceSetup(): Promise<{ ok: boolean; error?: string; detail?: string }> {
   try {
-    return (await action<{ ok?: boolean }>('installService'))?.ok ?? false
-  } catch {
-    return false
+    const reply = await action<{ ok?: boolean; error?: string | null; detail?: string | null }>('openServiceSetup')
+    return { ok: reply?.ok ?? false, error: reply?.error ?? undefined, detail: reply?.detail ?? undefined }
+  } catch (error) {
+    console.error('[service] openServiceSetup failed:', error)
+    return { ok: false, error: 'SetupFailed', detail: String(error) }
   }
 }
 

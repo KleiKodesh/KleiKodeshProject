@@ -30,10 +30,9 @@ namespace KitveiHakodeshLib.Service
             }
             catch (KitveiHakodeshServiceUnavailableException)
             {
-                // Never with an admin prompt: a data request only STARTS the service. The one
-                // unasked prompt is the window's warm-up (AppViewer); after that the user asks -
-                // the settings row, or the banner's "try again" (host action retryService).
-                await _launcher.EnsureRunningAsync(cancellationToken, allowElevation: false).ConfigureAwait(false);
+                // A data request only starts the service (or a console copy); the app never
+                // asks for admin rights - only the installer installs or repairs it.
+                await _launcher.EnsureRunningAsync(cancellationToken).ConfigureAwait(false);
                 return await _inner.CallAsync(requestEnvelope, cancellationToken).ConfigureAwait(false);
             }
         }
@@ -46,8 +45,8 @@ namespace KitveiHakodeshLib.Service
             }
             catch (KitveiHakodeshServiceUnavailableException)
             {
-                // Never with an admin prompt - see CallAsync.
-                await _launcher.EnsureRunningAsync(cancellationToken, allowElevation: false).ConfigureAwait(false);
+                // See CallAsync.
+                await _launcher.EnsureRunningAsync(cancellationToken).ConfigureAwait(false);
                 return await _inner.OpenStreamAsync(requestEnvelope, cancellationToken).ConfigureAwait(false);
             }
         }

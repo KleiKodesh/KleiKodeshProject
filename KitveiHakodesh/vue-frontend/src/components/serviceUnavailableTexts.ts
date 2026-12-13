@@ -11,31 +11,37 @@ export const SERVICE_UNAVAILABLE_TEXTS: Record<ServiceUnavailableReason, { title
     title: t('components.service.notInstalledTitle'),
     body: t('components.service.notInstalledBody'),
   },
-  InstallDeclined: {
-    title: t('components.service.installDeclinedTitle'),
-    body: t('components.service.installDeclinedBody'),
-  },
-  InstallFailed: {
-    title: t('components.service.installFailedTitle'),
-    body: t('components.service.installFailedBody'),
-  },
   StartFailed: {
     title: t('components.service.startFailedTitle'),
     body: t('components.service.startFailedBody'),
   },
 }
 
-/** The banner button's label per reason. */
-export const SERVICE_ACTION_LABELS: Record<ServiceUnavailableReason, string> = {
-  NotRunning: t('components.service.retry'),
-  // The service files are gone - nothing to install from; the user reinstalls the app.
-  NotInstalled: t('components.service.retry'),
-  InstallDeclined: t('components.service.retry'),
-  InstallFailed: t('components.service.retry'),
-  StartFailed: t('components.service.repair'),
+/**
+ * Reasons where the banner also offers "open setup" (Modify / Repair) beside "try again" - only
+ * when the installed setup exists. Only the installer installs or repairs the service; the app
+ * never asks for admin rights.
+ */
+export const SERVICE_MAY_NEED_SETUP: Record<ServiceUnavailableReason, boolean> = {
+  NotRunning: false,
+  NotInstalled: true,
+  StartFailed: true,
 }
 
+export const SERVICE_RETRY_LABEL = t('components.service.retry')
 export const SERVICE_RETRYING_LABEL = t('components.service.retrying')
+export const SERVICE_OPEN_SETUP_LABEL = t('components.service.openSetup')
+export const SERVICE_OPENING_SETUP_LABEL = t('components.service.openingSetup')
+
+/** Shown when setup could not be opened (bridge openServiceSetup's error code). */
+export function serviceSetupErrorText(error: string | undefined): string {
+  switch (error) {
+    case 'SetupMissing': return t('components.service.setupMissing')
+    case 'SetupAlreadyOpen': return t('components.service.setupAlreadyOpen')
+    case 'SetupDeclined': return t('components.service.setupDeclined')
+    default: return t('components.service.setupFailed')
+  }
+}
 
 /** Banner texts for a seforim DB left mid-update by Otzaria (hot journal beside the file). */
 export const SEFORIM_DB_UPDATE_INTERRUPTED_TEXTS = {

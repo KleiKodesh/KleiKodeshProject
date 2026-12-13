@@ -96,15 +96,20 @@ namespace KitveiHakodeshLib
                         case "pickDbPath": HandlePickDbPathDialog(id); break;
                         case "pickLibraryArchive": HandlePickLibraryArchiveDialog(id); break;
                         case "resetSettings": HandleResetSettings(id); break;
-                        // The page's "try again" after the service was unavailable: allow one more
-                        // install / repair prompt and bring the service up.
+                        // The page's "try again" after the service was unavailable: bring the
+                        // service (or a console copy) up again. Never an admin prompt.
                         case "retryService": await HandleRetryService(id); break;
-                        // The settings page's "install the service" row (shown while a console
-                        // copy serves instead of the Windows service).
+                        // The settings page's "open setup to install the service" row (shown while
+                        // a console copy serves instead of the Windows service).
                         case "getServiceStatus":
-                            _bridge.Reply(id, new { canInstall = KitveiHakodeshLib.Service.KitveiHakodeshServiceLauncher.CanInstallService() });
+                            _bridge.Reply(id, new
+                            {
+                                canInstall = KitveiHakodeshLib.Service.KitveiHakodeshServiceLauncher.CanInstallService(),
+                                setupAvailable = KitveiHakodeshLib.Service.KitveiHakodeshServiceLauncher.IsSetupAvailable(),
+                            });
                             break;
-                        case "installService": await HandleInstallService(id); break;
+                        // Settings row / banner: open the installed setup's Modify / Repair screen.
+                        case "openServiceSetup": HandleOpenServiceSetup(id); break;
                         // Replies before reloading on purpose, unlike DeleteFtsIndex: the caller
                         // cannot meaningfully await a navigation that destroys the page making the
                         // call, so the reply exists only to settle the promise. Both frontend
@@ -265,7 +270,7 @@ namespace KitveiHakodeshLib
 
         private async Task HandleRetryService(string id)
         {
-            KitveiHakodeshLib.Service.KitveiHakodeshServiceLauncher.AllowAnotherRepairAttempt();
+            KitveiHakodeshLib.Service.KitveiHakodeshServiceLauncher.AllowAnotherStartAttempt();
             try
             {
                 await Task.Run(() => _serviceLauncher.EnsureRunningAsync(System.Threading.CancellationToken.None));
@@ -277,17 +282,10 @@ namespace KitveiHakodeshLib
             }
         }
 
-        private async Task HandleInstallService(string id)
+        private void HandleOpenServiceSetup(string id)
         {
-            try
-            {
-                await Task.Run(() => _serviceLauncher.InstallServiceAsync(System.Threading.CancellationToken.None));
-                _bridge.Reply(id, new { ok = true });
-            }
-            catch (KitveiHakodeshLib.Service.KitveiHakodeshServiceUnavailableException ex)
-            {
-                _bridge.Reply(id, new { ok = false, reason = ex.Reason.ToString(), detail = ex.Message });
-            }
+            string error = KitveiHakodeshLib.Service.KitveiHakodeshServiceLauncher.OpenSetupForService(out string detail);
+            _bridge.Reply(id, new { ok = error == null, error, detail });
         }
 
         /// <summary>
