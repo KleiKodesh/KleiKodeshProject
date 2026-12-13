@@ -736,6 +736,7 @@ export function useFastDocViewEditor(options: {
     if (lastTyping) lastTyping.block = moved(lastTyping.block)
     if (caretPlace.value) caretPlace.value = movedPlace(caretPlace.value)
     if (lastCaret) lastCaret = movedPlace(lastCaret)
+    if (modelCaret) modelCaret = movedPlace(modelCaret)
     if (compositionStart?.places) compositionStart.places = compositionStart.places.map(movedPlace) as [Place, Place]
     const movedEdge = (edge: Edge) => typeof edge === 'string' ? edge : movedPlace(edge)
     for (const cut of queuedCuts) {
@@ -755,6 +756,9 @@ export function useFastDocViewEditor(options: {
   /** Settles when the last queued input's edit work is done - never waits for its caret (animation frames stop in a hidden window). */
   let editsDone: Promise<void> = Promise.resolve()
 
+  /** Where the last queued input left the model's caret (null: unknown); the next queued key is typed there. */
+  let modelCaret: Place | null = null
+
   function run(work: () => Promise<Place | null>): void {
     sendTyping()
     lastTyping = null
@@ -769,6 +773,7 @@ export function useFastDocViewEditor(options: {
       let caret: Place | null
       try {
         caret = await work()
+        modelCaret = caret
         if (caret) lastCaret = caret      // keys flushed after this edit are typed where it left the caret
       } finally {
         workEnded()
@@ -779,6 +784,11 @@ export function useFastDocViewEditor(options: {
       const text = kindAt(caret.block) === 'paragraph' ? await session.paragraphText(caret.block) : undefined
       await placeCaretWhenDrawn(caret, text)
     } catch (error) {
+      modelCaret = null
+      // the drawing and the file disagree (the service refused a place past the paragraph): the caret's block is drawn
+      // from the file again, so the keys after this one are typed against the file's text, never refused one by one
+      const at = lastCaret
+      if (at && /outside the paragraph/i.test(messageOf(error))) fastDocument.refetchBlocks([at.block])
       if (error instanceof RefusedEdit) showToast(t('notebooks.cannotEditHere'))
       else {
         console.error('[FastDocView] edit failed', error)
@@ -883,9 +893,15 @@ export function useFastDocViewEditor(options: {
     if (structureInPage(type, caretAt?.[0] ?? null, caretAt?.[1] ?? null)) return       // the page draws it
     const selected = virtual
     virtual = null
+    // VS Code: a key edits the model at the model's cursor (cursor.ts type -> _executeEditOperation), never at a place read
+    // from the drawing later. Known now (nothing queued): the place it was typed at. Queued behind other inputs: the
+    // caret the input before it left in the model (the drawing may still show an older caret, or none).
+    const typedPlaces: readonly [Place | null, Place | null] | null = pendingInputs === 0 && !virtual
+      ? (targetPlaces?.[0] && targetPlaces[1] ? targetPlaces : caretAt) : null
     run(async () => {
       const places = selected ? await rangeOf(selected)
-        : targetPlaces?.[0] && targetPlaces[1] ? targetPlaces : selectionPlaces()
+        : typedPlaces?.[0] && typedPlaces[1] ? typedPlaces
+          : modelCaret ? [modelCaret, modelCaret] as const : selectionPlaces()
       const start = places?.[0], end = places?.[1]
       if (!start || !end) {
         console.warn('[FastDocView] a key was dropped: the caret is not in the text', { type, text })
