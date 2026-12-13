@@ -58,7 +58,7 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     filePath,
     startCaret,
     edit: (action, drawn, madeBy) => notebook.edit(action, drawn, madeBy),
-    drawLocally: (first, removed, texts) => notebook.drawLocally(first, removed, [], texts),
+    drawLocally: (first, removed, texts) => notebook.drawLocally(first, removed, texts),
     paragraphText: (block) => notebook.paragraphText(block),
     knownText: (block) => notebook.knownText(block),
     save: () => notebook.save().catch(reportSaveFailed),

@@ -261,6 +261,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   let localDelta = 0
   /** Structural edits this view drew (an Enter, a join) whose change has not come back: the file numbers blocks the old way. */
   let unacknowledgedDraws = 0
+  /** Own drawn edits whose change came back as the whole content (the live test reads it). */
+  let ownEditsCameBackWhole = 0
   /** Told when another holder's change renumbered the blocks (the editor moves its places with them). */
   const spliceListeners = new Set<(first: number, oldLast: number, newLast: number, own: boolean) => void>()
   /** Told when another holder's edit changed the notes (FastDocViewContentChange.notesChanged): the notes are listed again. */
@@ -296,12 +298,17 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const countBefore = blockCount.value
     if (change.kind === 'all') {
       cache.markStaleWhere(() => true)
-      // this view's own drawn edit came back as the whole content: the file's count holds every draw it has taken, so
-      // the draws are acknowledged here (counted once - followSavedCopy and the summary check below would add them again)
+      // this view's own drawn edit came back as the whole content: that one draw is acknowledged (as in the 'blocks'
+      // branch below), so it is counted once - followSavedCopy and the summary check below would add it again. Draws
+      // still queued after it stay counted (the notebook marks the view stale and draws it whole once they are in).
       if (change.origin !== undefined && change.origin === origin) {
-        editTrail('own edit came back whole', () => ({ localDelta, unacknowledgedDraws, count: change.blockCount }))
-        localDelta = 0
-        unacknowledgedDraws = 0
+        ownEditsCameBackWhole++
+        editTrail('own edit came back whole', () => ({ localDelta, unacknowledgedDraws, shift: change.drawnShift, count: change.blockCount }))
+        if (unacknowledgedDraws > 0) {
+          unacknowledgedDraws--
+          localDelta -= change.drawnShift ?? 0
+          if (unacknowledgedDraws === 0) localDelta = 0
+        }
       }
       const count = change.blockCount + localDelta
       // blocks past the new end go; the rest stay shown until fetched again
@@ -910,6 +917,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     /** Editing mode: an Enter or a join the editor drew, into the cache at once. */
     drawLocally,
     redrawFromFile,
+    /** Own drawn edits whose change came back as the whole content (the live test). */
+    ownEditsCameBackWhole: () => ownEditsCameBackWhole,
     refetchBlocks,
     refetchRange,
     /** Editing mode: told when another holder's edit changed the notes (the note list is read again). Returns the unsubscribe. */

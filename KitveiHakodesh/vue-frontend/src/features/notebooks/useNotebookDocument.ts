@@ -295,9 +295,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // each view fetches the change itself (the copy tells it, windowed); its typing not sent goes first
     for (const view of caughtUp(targets)) view.beforeRedraw()
   }
-  /** `view` drew an Enter or a join itself (its own blocks; nothing is drawn here): `texts` are the new paragraphs' texts. */
-  /** `view` draws an Enter or a join itself: its blocks [first, first + removed) become `html`; `texts` the new paragraphs' texts. */
-  function drawLocally(_view: NotebookView, first: number, removed: number, _html: { kind: string; html: string }[], texts: [number, string][]): void {
+  /** `view` drew an Enter or a join itself (in its own blocks): `texts` are the paragraph texts it now knows, by block. */
+  function drawLocally(_view: NotebookView, first: number, removed: number, texts: [number, string][]): void {
     editTrail('drawn locally', () => ({ first, removed, texts }))
     paragraphTexts.clear()
     for (const [index, text] of texts) paragraphTexts.set(index, text)
@@ -384,7 +383,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const drawn = !!drawnAs
     let { before, last } = shape
     // a view drawing no blocks counts the copy's blocks when the edit's turn comes (the edits queued before are in it)
-    if (!drawn && copy) before = copy.summary.blockCount
+    if (!drawn && copy) {
+      before = copy.summary.blockCount
+      // a view with no shapeOf counts the edit's last block on the copy too, now (lastBlockOf), not when it was queued
+      if (!view.shapeOf) last = lastBlockOf(view, action)
+    }
     if (!summary.value && (action.action === 'undo' || action.action === 'redo' || action.action === 'flush')) {
       // nothing to take back in a notebook not made yet: no file is made for it
       return { blockCount: view.blocks.value.length, caretBlock: -1, hasEdits: false, canUndo: false, canRedo: false,
@@ -428,7 +431,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       : action.action === 'replace' ? action.lines.length - 1 - (action.endBlock - action.block) : 0
     copy?.noteContentChanged(!reopened && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged }
-      : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin })
+      : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
     const others = [...views].filter((one) => one !== view)
     const unexpected = !reopened && last >= 0 && drawn && result.blockCount !== before
     if (reopened || last < 0) editTrail('reload all', () => ({ action: action.action, reopened, last, before, result: result.blockCount }))
@@ -642,8 +645,8 @@ export function useNotebookDocument() {
     isLoading: computed(() => shared.value?.isLoading.value ?? false),
     load, close,
     edit: (action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown) => current().edit(view, action, drawn, madeBy),
-    drawLocally: (first: number, removed: number, html: { kind: string; html: string }[], texts: [number, string][]) =>
-      current().drawLocally(view, first, removed, html, texts),
+    drawLocally: (first: number, removed: number, texts: [number, string][]) =>
+      current().drawLocally(view, first, removed, texts),
     save: () => shared.value?.save() ?? Promise.resolve(),
     paragraphText: (index: number) => current().paragraphText(view, index),
     knownText: (index: number) => shared.value?.knownText(view, index),

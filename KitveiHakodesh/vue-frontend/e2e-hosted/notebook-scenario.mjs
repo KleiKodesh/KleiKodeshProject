@@ -548,10 +548,15 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.press('Enter')
     await page.evaluate(() => window.__fastDocViewTest.pastePlain('טאב\tבגד צהוב'))
     await settle()
-    const norm = async () => (await pageParagraphs(page)).map((p) => p.replace(/ /g, ' '))
+    const norm = async () => (await pageParagraphs(page)).map((p) => p.replace(/\u00a0/g, ' '))
     await waitFor('the tab paragraph drawn', async () => (await norm()).includes('טאב\tבגד צהוב'), 15_000)
       .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify((await norm()).slice(-4))}`) })
-    await page.evaluate(() => window.__fastDocViewTest.hideDrawnRowsFromFind(true))
+    // a picture with an error handler in the file's copy: the landing's parse must neither load it nor run the handler
+    const probeUrl = 'http://127.0.0.1:9/fallback-probe.png'
+    let probeRequested = false
+    const onRequest = (request) => { if (request.url().includes('fallback-probe')) probeRequested = true }
+    page.on('request', onRequest)
+    await page.evaluate((url) => { window.__fdvProbeFired = false; window.__fastDocViewTest.hideDrawnRowsFromFind(true, `<img src="${url}" onerror="window.__fdvProbeFired = true">`) }, probeUrl)
     let selected
     try {
       await page.keyboard.press('Control+f')
@@ -568,6 +573,10 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     } finally {
       await page.evaluate(() => window.__fastDocViewTest.hideDrawnRowsFromFind(false))
     }
+    await sleep(500)
+    page.off('request', onRequest)
+    const probeFired = await page.evaluate(() => window.__fdvProbeFired)
+    if (probeRequested || probeFired) throw new Error(`the fallback's parse was live: picture requested ${probeRequested}, handler ran ${probeFired}`)
     if (selected !== 'צהוב') throw new Error(`the landing selected ${JSON.stringify(selected)}, not the match (offset after the tab)`)
     await page.keyboard.type('ירוק')
     await waitFor('the key replaced exactly the match', async () => (await norm()).includes('טאב\tבגד ירוק'), 15_000)
@@ -582,6 +591,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await settle()
     const before = (await fdv()).blockCount
     const shownBefore = (await pageParagraphs(page)).length
+    const wholeBefore = (await fdv()).ownEditsCameBackWhole
     try {
       // edits held back (the test gate): the save and the Enter both wait in the queue, the Enter drawn at once
       await page.evaluate(() => { window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve }) })
@@ -596,11 +606,13 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const after = (await fdv()).blockCount
     const shownAfter = await pageParagraphs(page)
     if (after !== before + 1) throw new Error(`block count ${before} -> ${after}, expected exactly ${before + 1}`)
+    const wholeAfter = (await fdv()).ownEditsCameBackWhole
+    if (!(wholeAfter > wholeBefore)) throw new Error(`the Enter's change did not come back whole (${wholeBefore} -> ${wholeAfter}): the path was not raced`)
     if (shownAfter.length !== shownBefore + 1) throw new Error(`shown rows ${shownBefore} -> ${shownAfter.length}: ${JSON.stringify(shownAfter.slice(-4))}`)
     const at = shownAfter.indexOf('לפני')
     if (at < 0 || shownAfter[at + 1] !== 'אחרי') throw new Error(`rows ${JSON.stringify(shownAfter.slice(-4))}`)
     await saveAndRead((d) => { const i = d.paragraphs.indexOf('לפני'); return i >= 0 && d.paragraphs[i + 1] === 'אחרי' }, 'Enter during a save')
-    return `${before} -> ${after} blocks, ${shownBefore} -> ${shownAfter.length} shown rows; the saved file has the two rows once`
+    return `${before} -> ${after} blocks, ${shownBefore} -> ${shownAfter.length} shown rows; ${wholeAfter - wholeBefore} own edit(s) came back whole; the saved file has the two rows once`
   })
 
   await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {
@@ -697,6 +709,27 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const used = (await fdv()).findFallbackLandings - fallbacks
     if (used !== 0) throw new Error(`the landing read the file instead of the drawn row (${used} times)`)
     return `the match at ${Math.round(seen.top)} px of a ${Math.round(seen.height)} px viewport; selected inactive while the bar had the focus; the key replaced it`
+  })
+
+  await check('notebook: a find reveal of at most one line scrolls at once, a longer one smoothly (viewLines.ts onRevealRangeRequest)', async () => {
+    if (!big) throw new Error('no 50k document')
+    await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(20_000))
+    await sleep(500)
+    const measure = (delta) => page.evaluate(async (d) => {
+      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+      const top0 = host.scrollTop
+      const told = window.__fastDocViewTest.revealScrollBy(d)
+      await new Promise((r) => requestAnimationFrame(r))
+      const afterFrame = host.scrollTop - top0
+      for (let i = 0; i < 120 && Math.abs(host.scrollTop - top0 - d) > 1; i++) await new Promise((r) => requestAnimationFrame(r))
+      return { ...told, afterFrame, final: host.scrollTop - top0 }
+    }, delta)
+    const lineHeight = (await page.evaluate(() => window.__fastDocViewTest.revealScrollBy(0))).lineHeight
+    const small = await measure(Math.floor(lineHeight * 0.8))
+    if (small.behavior !== 'instant' || Math.abs(small.afterFrame - Math.floor(lineHeight * 0.8)) > 1) throw new Error(`one line: ${JSON.stringify(small)}`)
+    const large = await measure(400)
+    if (large.behavior !== 'smooth' || !(large.afterFrame < 399) || Math.abs(large.final - 400) > 1) throw new Error(`400 px: ${JSON.stringify(large)}`)
+    return `line ${lineHeight.toFixed(1)} px: ${small.afterFrame} px in one frame (instant); 400 px: ${Math.round(large.afterFrame)} px after one frame, ${Math.round(large.final)} at the end (smooth)`
   })
 
   await check('notebook: a refetch over 50k paragraphs in the Pages view lays out only the shown pages, the rest when shown', async () => {
