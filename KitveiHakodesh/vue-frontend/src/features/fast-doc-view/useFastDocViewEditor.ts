@@ -769,7 +769,8 @@ export function useFastDocViewEditor(options: {
     // typed after "Clear character formatting" at this caret: one service edit makes it plain (the browser would type it
     // into the formatted run); anything else drops the plain typing
     const plainAt = plainTypingAt
-    plainTypingAt = null
+    // a place not known now (inputs still replayed): the plain typing is kept for when it is
+    if (typedAt?.[0]) plainTypingAt = null
     const plain = !!plainAt && (type === 'insertText' || type === 'insertReplacementText') && !!text && !/[\r\n]/.test(text)
       && !!typedAt?.[0] && !!typedAt[1] && typedAt[0].block === plainAt.block && typedAt[0].offset === plainAt.offset
       && typedAt[1].block === plainAt.block && typedAt[1].offset === plainAt.offset
@@ -1333,6 +1334,12 @@ export function useFastDocViewEditor(options: {
    * place comes without direct run formatting. Dropped once the caret moves elsewhere or anything else is typed.
    */
   let plainTypingAt: Place | null = null
+  useEventListener(hostWindow.document, 'selectionchange', () => {
+    if (!plainTypingAt) return
+    const places = selectionPlaces()
+    if (places && (places[0].block !== plainTypingAt.block || places[0].offset !== plainTypingAt.offset
+        || places[1].block !== plainTypingAt.block || places[1].offset !== plainTypingAt.offset)) plainTypingAt = null
+  })
 
   /**
    * Word's "Clear character formatting" (Ctrl+Space; `resetParagraphs`: Home > Font "Clear All Formatting", which resets the
@@ -1340,12 +1347,12 @@ export function useFastDocViewEditor(options: {
    * is typed next at it comes plain.
    */
   function clearFormatting(target: CapturedSelection | null, resetParagraphs: boolean): void {
+    // set now, not in the queued edit: a key typed right after Ctrl+Space comes plain
+    const caret = !target?.selected && target?.places ? target.places : null
+    if (caret && caret[0].block === caret[1].block && caret[0].offset === caret[1].offset) plainTypingAt = caret[0]
     applyFormatEdit(target, (start, end) => {
       const collapsed = start.block === end.block && start.offset === end.offset
-      if (collapsed) {
-        plainTypingAt = start
-        if (!resetParagraphs) return null
-      }
+      if (collapsed && !resetParagraphs) return null
       return { action: 'format', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, clearFormat: true, resetParagraphs }
     })
   }
