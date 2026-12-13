@@ -48,6 +48,20 @@ VS Code-grade performance.
 - Files beside the app only (AppFileLocator); no new disk caches or whole documents in memory without asking.
 - Replies to the user: English only, short, first line = the answer, full information in few words.
 
+## Autonomy and live testing (user, 2026-12-13)
+
+- Develop CONTINUOUSLY without the user's input: finish a task, report briefly, start the next one in the
+  queue below. Do not stop to ask for approval of ordinary steps (commit, push master, CI runs, next task).
+  Ask only where this brief says to ask (a design that departs from the dogma or from what was asked).
+- Test LIVE yourself in GitHub Actions, never hand testing to the user. First task before anything else:
+  a workflow (windows-latest) that builds the Core/service and the vue-frontend, starts the service and the
+  page, opens a notebook in editing mode and drives it with Playwright: typing, Enter, Backspace, paste,
+  undo/redo, formatting, find & replace, footnotes, spelling, Pages view - in both views. It asserts the
+  result (text in the page AND in the saved docx, Word opening it without repair) and measures keydown-to-paint,
+  Pages relayout, spelling cost, pipe round trip. It prints key results and the page console into the log and
+  uploads screenshots/traces as artifacts. Every new feature adds its own live test there, and is "done" only
+  when that test passes in CI.
+
 ## What exists (master)
 
 - Editing in the continuous and Pages views (local relayout), caret kept across redraws, "cannot edit here"
@@ -72,6 +86,8 @@ our windowed on-disk index.
 
 ## Tasks, in order
 
+0. The live-test workflow above; run it on master and try find & replace, footnotes, spelling and Pages-view
+   editing in it - fix what fails.
 1. Piece tree edit layer: FastDocView branch `piece-tree` (161fb942, WIP, does NOT build). Follow
    docs/PIECE-TREE-DESIGN.md "Status / next step":
    a) DocxPieceTree.RedBlack.cs = 1:1 port of rbTreeBase.ts with block-count metadata; random-edit test against
@@ -107,5 +123,5 @@ our windowed on-disk index.
    One ribbon group per subagent: VS Code source for mechanics, Word (or LibreOffice source) for semantics,
    local edits, measured on 50k paragraphs, committed, QA'd, fixed.
 
-Report after each task: what works, numbers, commits, CI result, what was NOT checked, and what the user should
-try live.
+Report after each task: what works, numbers, commits, CI result (incl. the live test), what was NOT checked.
+Then continue with the next task without waiting.
