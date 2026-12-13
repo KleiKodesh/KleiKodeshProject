@@ -45,3 +45,13 @@ export const rowTextRoot = (row: HTMLElement) => row.matches(`[${FAST_DOC_VIEW_T
 
 /** A note's reference mark in a block's HTML (the library's <sup class="note-reference" data-note-kind data-note-id>). */
 export const NOTE_REFERENCE = '.note-reference[data-note-kind]'
+
+/**
+ * The note references of one drawn copy of a block, in body order (`kind`: only that kind). Every copy of a block cut by a
+ * page edge is the whole block, clipped (pagedFlow), so the place among them is the same in each copy; only the header rows
+ * a page repeats over a cut table (.paged-repeated-header, a copy) are not the block's own and are left out.
+ */
+export function blockNoteReferences(row: Element, kind?: string): HTMLElement[] {
+  const selector = kind === undefined ? NOTE_REFERENCE : `.note-reference[data-note-kind="${kind}"]`
+  return [...row.querySelectorAll<HTMLElement>(selector)].filter((element) => !element.closest('.paged-repeated-header'))
+}

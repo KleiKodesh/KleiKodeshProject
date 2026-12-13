@@ -25,7 +25,7 @@ import {
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewParagraphStyleId, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { cutDrawnParagraphs, domOffset, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
-import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, NOTE_REFERENCE, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
+import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { FastDocViewEditSkipped, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { FastDocViewStaleFetchError, type useFastDocViewDocument } from './useFastDocViewDocument'
@@ -811,7 +811,7 @@ export function useFastDocViewEditor(options: {
     const start = target.startContainer.nodeType === Node.ELEMENT_NODE ? target.startContainer as Element : target.startContainer.parentElement
     const row = start?.closest<HTMLElement>(BLOCK_ROW)
     if (!row) return null
-    const references = [...row.querySelectorAll<HTMLElement>(NOTE_REFERENCE)]
+    const references = blockNoteReferences(row)
     const ordinal = references.findIndex((element) => range.intersectsNode(element))
     return ordinal < 0 ? null : { block: rowBlock(row), ordinal }
   }

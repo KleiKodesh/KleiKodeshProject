@@ -18,10 +18,10 @@ import { useDebounceFn, useMutationObserver } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import { domPosition, domText } from '@/features/notebooks/notebookDomText'
+import { domOffset, domPosition, domText } from '@/features/notebooks/notebookDomText'
 import { fastDocViewFind, type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
-import { BLOCK_ROW, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
+import { BLOCK_ROW, NOTE_REFERENCE, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import type { FastDocViewMatch, useFastDocViewSearch } from './useFastDocViewSearch'
 
 /** The highlights' names (styled in FastDocViewPage: `::highlight(...)`). */
@@ -61,9 +61,11 @@ export function findPattern(options: FastDocViewFindOptions): RegExp | null {
 
 /**
  * The matches of `pattern` in `text`, as [start, end) offsets: VS Code's Searcher.next (textModelSearch.ts) - empty
- * matches count (stepped past), a match that is not a whole word is passed over, the line's end stops it.
+ * matches count (stepped past), a match that is not a whole word is passed over, the line's end stops it. A match with a
+ * note mark (`marks`: text offsets) strictly inside is passed over too, as the service's find does (DocxParagraphFind.MarkPlaces:
+ * Word counts a reference mark as a character, so a match never runs across one).
  */
-function matchesIn(pattern: RegExp, text: string, wholeWord: boolean): [number, number][] {
+function matchesIn(pattern: RegExp, text: string, wholeWord: boolean, marks: readonly number[] = []): [number, number][] {
   const found: [number, number][] = []
   pattern.lastIndex = 0
   let previousStart = -1
@@ -81,7 +83,7 @@ function matchesIn(pattern: RegExp, text: string, wholeWord: boolean): [number, 
     }
     previousStart = start
     previousLength = length
-    if (!wholeWord || isWholeWordMatch(text, start, length)) found.push([start, start + length])
+    if ((!wholeWord || isWholeWordMatch(text, start, length)) && !marks.some((mark) => mark > start && mark < start + length)) found.push([start, start + length])
   }
   return found
 }
@@ -173,7 +175,8 @@ export function useFastDocViewFindReplace(options: {
         if (!found.has(block)) continue
         const root = rowTextRoot(row)
         if (!root) continue
-        const inRow = matchesIn(regex, domText(root), wholeWord.value)
+        const marks = [...root.querySelectorAll(NOTE_REFERENCE)].map((mark) => domOffset(root, mark, 0))
+        const inRow = matchesIn(regex, domText(root), wholeWord.value, marks)
         // the current match is marked only where the browser counts the block's matches as the service did (a .NET-only
         // regex construct, \w / \d read otherwise): never a wrong match shown as the one Replace changes
         const countsAgree = inRow.length === found.firstAtOrAfter(block + 1) - found.firstAtOrAfter(block)

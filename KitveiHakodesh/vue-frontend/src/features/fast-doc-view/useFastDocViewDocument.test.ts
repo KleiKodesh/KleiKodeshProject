@@ -146,7 +146,8 @@ describe('useFastDocViewDocument', () => {
     await document.ensureBlocks(0, 40)
     await document.ensureBlocks(20, 60)
     const blockCalls = calls.filter((call) => call.op === 'blocks').map((call) => call.args.slice(1))
-    expect(blockCalls).toEqual([[0, 40], [40, 20]])
+    // each ask also reads 100 blocks ahead (FAST_DOC_VIEW_READ_AHEAD_BLOCKS): [20, 60) is cached, only [140, 160) of its read-ahead is new
+    expect(blockCalls).toEqual([[0, 40], [40, 100], [140, 20]])
     expect(document.blockAt(30)?.html).toBe('<p>30</p>')
     await document.ensureBlocks(5000, 5250)
     expect(document.cachedBlockCount()).toBeLessThanOrEqual(250)
@@ -163,7 +164,7 @@ describe('useFastDocViewDocument', () => {
     const document = scope.run(() => useFastDocViewDocument({ api }))!
     await document.open('x')
     await document.ensureBlocks(0, 250)
-    expect(calls.filter((call) => call.op === 'blocks').map((call) => call.args[2])).toEqual([100, 100, 50])
+    expect(calls.filter((call) => call.op === 'blocks').map((call) => call.args[2])).toEqual([100, 100, 50, 100])   // the last 100 = the read-ahead past the ask
     scope.stop()
   })
 

@@ -72,7 +72,7 @@ import ReadAloudPanel from '@/components/readAloud/ReadAloudPanel.vue'
 import { useReadAloud } from '@/composables/readAloud/useReadAloud'
 import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighlight'
 import type { FastDocViewEditingSession } from './fastDocViewEditing'
-import { BLOCK_ROW, NOTE_REFERENCE, rowBlock } from './fastDocViewEditableParts'
+import { BLOCK_ROW, blockNoteReferences, rowBlock } from './fastDocViewEditableParts'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
@@ -1215,7 +1215,7 @@ function closeNoteEditor() {
 function editNoteOfReference(element: HTMLElement) {
   const row = element.closest<HTMLElement>(BLOCK_ROW)
   if (!row) return
-  const ordinal = [...row.querySelectorAll<HTMLElement>(NOTE_REFERENCE)].indexOf(element)
+  const ordinal = blockNoteReferences(row).indexOf(element)
   if (ordinal >= 0) void openNoteEditor(rowBlock(row), ordinal, Number(element.dataset.noteNumber ?? 0))
 }
 // doc.insertFootnote (Ctrl+Alt+F, Word's key) in the text: a note at the caret, its editor opened on it
@@ -1250,7 +1250,7 @@ function openNoteFromReference(element: HTMLElement) {
   const row = element.closest<HTMLElement>('[data-index]')
   if (!row) return
   const blockIndex = Number(row.dataset.index)
-  const occurrence = [...row.querySelectorAll<HTMLElement>('.note-reference[data-note-kind]')].indexOf(element)
+  const occurrence = blockNoteReferences(row).indexOf(element)
   const key = referenceKey(element)
   notesVisible.value = true
   // Only the latest click lands: an earlier click's slower lookup must not land over it.
@@ -1272,7 +1272,7 @@ async function noteHtmlOfBlock(blockIndex: number, occurrence: number, key: stri
 function noteHtmlForReference(element: HTMLElement): Promise<string | null> {
   const row = element.closest<HTMLElement>('[data-index]')
   if (!row) return Promise.resolve(null)
-  const occurrence = [...row.querySelectorAll<HTMLElement>('.note-reference[data-note-kind]')].indexOf(element)
+  const occurrence = blockNoteReferences(row).indexOf(element)
   return noteHtmlOfBlock(Number(row.dataset.index), occurrence, referenceKey(element))
 }
 /** The block (and its position among the block's references) a note reference in the Pages view belongs to. */
@@ -1280,14 +1280,14 @@ function pagedReferenceBlock(element: HTMLElement): { block: number; ordinal: nu
   const row = element.closest<HTMLElement>('.paged-block[data-block]')
   if (!row) return null
   const kind = element.dataset.noteKind ?? ''
-  const ordinal = [...row.querySelectorAll<HTMLElement>(`.note-reference[data-note-kind="${kind}"]`)].indexOf(element)
+  const ordinal = blockNoteReferences(row, kind).indexOf(element)
   return { block: Number(row.dataset.block), ordinal: Math.max(0, ordinal), row }
 }
 /** The Pages view's tooltip: the note's HTML from its block (the note is not mounted when it sits on a page not shown). */
 async function pagedNoteHtml(element: HTMLElement): Promise<string | null> {
   const found = pagedReferenceBlock(element)
   if (!found) return null
-  const occurrence = [...found.row.querySelectorAll<HTMLElement>('.note-reference[data-note-kind]')].indexOf(element)
+  const occurrence = blockNoteReferences(found.row).indexOf(element)
   return noteHtmlOfBlock(found.block, occurrence, referenceKey(element))
 }
 /** A click on a reference in the Pages view: the page shows its footnote at its foot - scroll there and flash it. */
@@ -1306,7 +1306,7 @@ function landPagedNoteReference(event: MouseEvent): boolean {
   const page = note?.closest<HTMLElement>('.paged-page')
   if (!note || !page) return false
   const row = page.querySelector<HTMLElement>(`.paged-block[data-block="${note.dataset.noteBlock}"]`)
-  const reference = row?.querySelectorAll<HTMLElement>('.note-reference[data-note-kind="footnote"]')[Number(note.dataset.noteOrdinal)]
+  const reference = (row ? blockNoteReferences(row, 'footnote') : [])[Number(note.dataset.noteOrdinal)]
   if (!reference) return false
   reference.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   return true

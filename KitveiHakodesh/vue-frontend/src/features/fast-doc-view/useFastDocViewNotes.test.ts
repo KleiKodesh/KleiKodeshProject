@@ -16,7 +16,8 @@ describe('useFastDocViewNotes - provisional notes', () => {
       return { kind: 'footnote', number: index + 1, label: String(index + 1), html: isProvisional ? 'see' : `note ${index}`, ...(isProvisional ? { provisional: true } : {}) }
     }
     const api = {
-      noteBlocks: async () => Int32Array.from([0, 1, 2, 3]),
+      // like the service: only the notes from `from` on
+      noteBlocks: async (_id: string, from: number) => Int32Array.from([0, 1, 2, 3]).slice(from),
       notes: async (_id: string, first: number, count: number) => {
         state.fetches.push([first, count])
         return Array.from({ length: Math.max(0, Math.min(4, first + count) - first) }, (_, i) => note(first + i))
