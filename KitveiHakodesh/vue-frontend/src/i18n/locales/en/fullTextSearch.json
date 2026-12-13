@@ -69,6 +69,16 @@
     "showMore": "Show more"
   },
   "options": {
+    "syntax": "Search syntax",
+    "syntaxWildcard": "Prefixes and suffixes",
+    "syntaxOptional": "Optional character (defective/full spelling)",
+    "syntaxFuzzy": "Similar with a typo (distance 1)",
+    "syntaxFuzzyN": "Similar with custom typo distance (1–3)",
+    "syntaxOr": "Or (one or more alternatives)",
+    "syntaxGrammar": "Grammatical prefixes/suffixes",
+    "syntaxKetiv": "Defective/full spelling for a word",
+    "syntaxInflections": "Inflections of a word",
+    "syntaxSynonyms": "Synonyms for a word",
     "regularSearch": "Regular search",
     "title": "Search options",
     "allWords": "All words",

@@ -69,6 +69,16 @@
     "showMore": "הצג עוד"
   },
   "options": {
+    "syntax": "תחביר חיפוש",
+    "syntaxWildcard": "תחיליות וסופיות",
+    "syntaxOptional": "תו אופציונלי (כתיב חסר/מלא)",
+    "syntaxFuzzy": "דומה עם שגיאה (מרחק 1)",
+    "syntaxFuzzyN": "דומה עם שגיאה מותאמת (1–3)",
+    "syntaxOr": "או (בחירה אחת או יותר)",
+    "syntaxGrammar": "קידומות/סיומות דקדוקיות",
+    "syntaxKetiv": "כתיב חסר/מלא למילה",
+    "syntaxInflections": "נטיות למילה",
+    "syntaxSynonyms": "מילים נרדפות למילה",
     "regularSearch": "חיפוש רגיל",
     "title": "אפשרויות חיפוש",
     "allWords": "כל המילים",
