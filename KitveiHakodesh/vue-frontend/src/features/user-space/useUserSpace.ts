@@ -192,7 +192,21 @@ export function useUserSpace() {
   /** Root node id → the stored root it shows, for removing it. */
   const rootKeyById = new Map<number, string>()
 
+  /** Root nodes of roots whose drive is not connected, by root key: greyed, marked, removable, never opened (no path to list). */
+  const offlineNodes = new Map<string, CategoryNode>()
+  let nextOfflineId = FIRST_COMPUTER_NODE_ID + 1   // counts up: never meets the computer-folder ids, which count down
+
   function rootNode(root: UserSpaceRoot): CategoryNode {
+    if (root.kind === 'computer' && store.isOffline(root)) {
+      const key = userSpaceRootKey(root)
+      let node = offlineNodes.get(key)
+      if (!node) {
+        node = { id: nextOfflineId++, parentId: null, title: '', level: 0, children: [], books: [], files: [], offline: true }
+        offlineNodes.set(key, node)
+      }
+      node.title = `${store.rootTitle(root)} · ${t('userSpace.notConnected')}`
+      return node
+    }
     if (root.kind === 'computer') {
       const node = computerNode(root.path, store.rootTitle(root), 0)
       node.title = store.rootTitle(root)   // the Hebrew name may arrive after the node was made
@@ -213,7 +227,8 @@ export function useUserSpace() {
   const ROOT = computed<CategoryNode>(() => {
     void version.value
     rootKeyById.clear()
-    const children = roots.value.map((root) => {
+    // a root whose drive is not connected shows greyed with a mark (removable, not opened); one whose drive was not asked yet waits
+    const children = roots.value.filter((root) => store.isConnected(root) || store.isOffline(root)).map((root) => {
       const node = rootNode(root)
       rootKeyById.set(node.id, userSpaceRootKey(root))
       return node

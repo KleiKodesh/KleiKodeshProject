@@ -806,7 +806,32 @@ export async function globalSearchRows(searchId: string, mask: number, from: num
 }
 
 /** One UserSpace root as the search sees it: a catalog category OR a computer folder. */
-export type UserSpaceSearchRoot = { categoryId?: number; folder?: string }
+/** A user-space folder kept by its drive's identity (any drive but the system drive): found whatever letter the drive has now. */
+export type UserSpaceVolumeRef = { volumeId: string; volumeSerial: number; volumeLabel: string; relativePath: string }
+
+export type UserSpaceSearchRoot = { categoryId?: number; folder?: string; volume?: UserSpaceVolumeRef }
+
+/** Gives the service user-space folders kept by drive identity: it indexes them per drive while connected. Only adds. */
+export async function addUserSpaceVolumeFolders(folders: UserSpaceVolumeRef[]): Promise<void> {
+  await serviceCall('addUserSpaceVolumeFolders', { folders })
+}
+
+/** The user removed a folder kept by drive identity: the service drops it from that drive's index (the last one, the index). */
+export async function removeUserSpaceVolumeFolder(folder: UserSpaceVolumeRef): Promise<void> {
+  await serviceCall('removeUserSpaceVolumeFolder', folder)
+}
+
+/** Each folder kept by drive identity under its drive's current letter; "" while the drive is not connected. */
+export async function resolveUserSpaceVolumeFolders(folders: UserSpaceVolumeRef[]): Promise<string[]> {
+  if (!folders.length) return []
+  const r = await serviceCall<{ paths?: string[] }>('resolveUserSpaceVolumeFolders', { folders })
+  return folders.map((_, i) => r?.paths?.[i] ?? '')
+}
+
+/** A frame at once and one each time drives come or go (plugged in, pulled, given another letter). Abort `signal` to stop. */
+export function userSpaceVolumesStream(signal?: AbortSignal): AsyncGenerator<{ version: number }, void, void> {
+  return serviceStream<{ version: number }>('userSpaceVolumesStream', {}, signal)
+}
 
 /** One `userSpaceSearch` hit: a catalog hit (bookId > 0, tocPath "" for a book title) or a file (filePath). */
 export type UserSpaceSearchHit = { bookId: number; lineIndex: number; tocPath: string; filePath: string; title?: string; displayFolder?: string }
@@ -905,6 +930,8 @@ export type FolderIndexState = {
   lastPassUtcMs: number
   error: string
   fmSidecarProblem: string
+  /** False while the folder's drive is not connected: its files are hidden, not deleted. */
+  connected?: boolean
 }
 export type FolderIndexStatus = { indexes: FolderIndexState[] }
 
@@ -1023,9 +1050,9 @@ export async function userSpaceRootTitles(folders: string[]): Promise<string[]> 
 }
 
 /** Whether file search covers a folder - UserSpace only accepts folders its search can reach. */
-export async function checkUserSpaceFolder(folderPath: string): Promise<{ covered: boolean; reason: UserSpaceFolderReason }> {
-  const r = await serviceCall<{ covered?: boolean; reason?: UserSpaceFolderReason }>('checkUserSpaceFolder', { value: folderPath })
-  return { covered: !!r?.covered, reason: r?.reason ?? '' }
+export async function checkUserSpaceFolder(folderPath: string): Promise<{ covered: boolean; reason: UserSpaceFolderReason; volume: UserSpaceVolumeRef | null }> {
+  const r = await serviceCall<{ covered?: boolean; reason?: UserSpaceFolderReason; volume?: UserSpaceVolumeRef | null }>('checkUserSpaceFolder', { value: folderPath })
+  return { covered: !!r?.covered, reason: r?.reason ?? '', volume: r?.volume ?? null }
 }
 
 /** Result of a book-title search (catalogTitleSearch wire shape, camelCased). The not-ready

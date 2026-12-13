@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using KitveiHakodesh.Core.Common;
+using KitveiHakodesh.Core.LocalFiles;
 using KitveiHakodesh.Core.PdfText;
 using SeforimSearch.Engine;
 
@@ -168,6 +169,10 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
     private void Process(UserSpaceFolderIndexEntry entry, string path)
     {
         if (entry.IsRemoved || !IsStillWaiting(entry, path)) return;
+        // its drive is not connected: it stays waiting (the pass after the next connect queues it again)
+        if (!UserSpaceFolderIndexes.IsReachable(entry)) return;
+        // being removed right now ("Safely remove"): it stays waiting for the next pass
+        if (!string.IsNullOrEmpty(entry.Meta.VolumeId) && LocalVolumeWatcher.IsRemovalPending(LocalVolumes.AliasRootOf(entry.Meta.VolumeId))) return;
         var file = new FileInfo(path);
         if (!file.Exists)
         {
@@ -176,14 +181,23 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         }
         string stamp = UserSpaceFolderIndexPass.StampOf(file);
 
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, _shutdown.Token);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, _shutdown.Token, entry.VolumeStop.Token);
+        // "Safely remove" while the PDF is read: stop THIS read and let go of the drive (it stays waiting; a vetoed removal leaves
+        // the next read free to run)
+        using IDisposable? removalNotice = string.IsNullOrEmpty(entry.Meta.VolumeId) ? null
+            : LocalVolumes.FindExact(LocalVolumeWatcher.Volumes, entry.Meta.VolumeId) is { } volume
+                ? LocalVolumeWatcher.RegisterRemovalNotice(volume.AliasRoot, () => { try { stop.Cancel(); } catch (ObjectDisposedException) { } })
+                : null;
         string?[]? pages = null;
         Exception? failure = null;
         // FAST: one open, the file read only where PDFium needs it; a scan without a text layer (its first pages blank) stops
         // after them (put with no pages, tried again only when the file changes, like a failure)
         try { pages = PdfiumTextExtractor.ExtractFile(path, ScanProbePages, stop.Token); }
+        // stopped for a "Safely remove" (or the drive went): no failure - the file stays waiting for the next pass
+        catch (OperationCanceledException) when (!_shutdown.IsCancellationRequested && !entry.Cancellation.IsCancellationRequested) { return; }
         catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException) { failure = exception; }
         if (entry.IsRemoved) return;
+        if (pages is null && (stop.IsCancellationRequested || !UserSpaceFolderIndexes.IsReachable(entry))) return;   // unplugged while read: not a failure, it stays waiting
 
         var lines = new List<UserDocumentLine>();
         if (pages is not null)

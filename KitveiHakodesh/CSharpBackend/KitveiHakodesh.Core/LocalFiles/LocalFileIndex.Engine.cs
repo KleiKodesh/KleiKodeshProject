@@ -12,7 +12,7 @@ namespace KitveiHakodesh.Core.LocalFiles
     {
         /// <summary>The engine index's document format (the payload of every commit). A different
         /// or missing stamp starts the index over, as the Lucene format file did.</summary>
-        internal const string EngineIndexFormatVersion = "8";
+        internal const string EngineIndexFormatVersion = "9";   // 9: the "parent" term (a folder's own files in one term lookup)
         internal const string EnginePayloadPrefix = "local-files-format=";
         internal static string EnginePayload => EnginePayloadPrefix + EngineIndexFormatVersion;
 
@@ -21,6 +21,7 @@ namespace KitveiHakodesh.Core.LocalFiles
         internal const string EngineSchemaSpec = """
             {"fields":[
               {"name":"path","type":"text","indexed":true,"fast":true,"stored":true},
+              {"name":"parent","type":"text","indexed":true},
               {"name":"date","type":"i64","fast":true,"stored":true},
               {"name":"name_words","type":"text","indexed":true},
               {"name":"folder_words","type":"text","indexed":true},
@@ -36,12 +37,23 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         internal const string ENG_NAME_SHAPE = "name_shape";   // = name_shape_dv
 
+        /// <summary>The folder a document is directly in, as the walk spells folders: lower case, no trailing separator ("c:" for a file
+        /// at a drive's root). One exact term per document: a folder's own files are one term lookup, not a range of the whole path.</summary>
+        internal const string FLD_PARENT = "parent";
+
+        internal static string ParentTerm(string lowerPath)
+        {
+            int cut = lowerPath.LastIndexOf('\\');
+            return cut > 0 ? lowerPath.Substring(0, cut) : "";
+        }
+
         /// <summary>The engine document of one path: the same values as <see cref="MakeDocument(DocumentParts)"/>.</summary>
         internal static Dictionary<string, object?> MakeEngineDocument(DocumentParts parts)
         {
             var doc = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 [FLD_PATH] = parts.LowerPath,
+                [FLD_PARENT] = ParentTerm(parts.LowerPath),
                 [FLD_DATE] = parts.Date,
                 [ENG_NAME_SHAPE] = (ulong)parts.Shape,
             };

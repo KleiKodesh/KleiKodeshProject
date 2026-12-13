@@ -14,6 +14,14 @@ public sealed class UserSpaceFolderIndexMeta
     /// <summary>Taken BEFORE the last complete pass over the folder (full listing or change scan); null until the first pass
     /// finished - the next pass then lists the whole folder again (files already indexed with the same stamp are skipped).</summary>
     public UserSpaceFolderChangeMarker? Marker { get; set; }
+    /// <summary>The volume the folder is on when it is not the system drive ("" = kept by its path): the folder is then stored
+    /// under the volume's letter-free alias ("\\?\Volume{GUID}\...") and searched, listed and passed only while it is connected.</summary>
+    public string VolumeId { get; set; } = "";
+    public long VolumeSerial { get; set; }
+    public string VolumeLabel { get; set; } = "";
+    /// <summary>Where the folder was last seen under a letter: shown (with the label) while its drive is not connected - never the
+    /// letter-free alias.</summary>
+    public string LastMountPath { get; set; } = "";
     /// <summary>Unix milliseconds of the last complete pass; 0 = none yet.</summary>
     public long LastPassUtcMs { get; set; }
     /// <summary>PDFs (Windows form) found new or changed whose page texts are not in the index yet: the queue of the background

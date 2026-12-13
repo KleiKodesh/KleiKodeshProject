@@ -249,13 +249,16 @@ namespace KitveiHakodesh.Core.LocalFiles
         // ── Public API ────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// Returns all ready NTFS drives on the system.
+        /// Returns all ready FIXED, not hot-pluggable NTFS drives: the drives the shared file index crawls whole. Removable and external drives (USB sticks, SD
+        /// cards, even NTFS ones) are not crawled whole: only the folders the user added to user space are, by volume identity, in
+        /// their own per-volume index (<see cref="LocalVolumeFileIndexes"/>).
         /// </summary>
         public static List<DriveInfo> GetNtfsDrives()
         {
             var list = new List<DriveInfo>();
             foreach (var d in DriveInfo.GetDrives())
-                if (d.IsReady && d.DriveFormat.Equals("NTFS", StringComparison.OrdinalIgnoreCase))
+                if (d.DriveType == DriveType.Fixed && d.IsReady && d.DriveFormat.Equals("NTFS", StringComparison.OrdinalIgnoreCase)
+                    && !LocalVolumes.IsHotPluggable(d.Name))   // an external USB/SD/1394 drive reports Fixed too
                     list.Add(d);
             return list;
         }
@@ -281,16 +284,34 @@ namespace KitveiHakodesh.Core.LocalFiles
             Action<int>       progress = null,
             CancellationToken ct       = default)
         {
+            char letter = char.ToUpper(driveLetter);
+            return EnumeratePaths($@"\\.\{letter}:", letter + ":", null, progress, ct);
+        }
+
+        /// <summary>
+        /// As <see cref="EnumeratePaths(char, Action{int}, CancellationToken)"/>, on the volume opened as
+        /// <paramref name="volumeDevice"/> (e.g. "\\?\Volume{GUID}": never a stale letter), its paths spelled under
+        /// <paramref name="pathRoot"/> (no trailing separator), keeping only the lower-cased paths <paramref name="keep"/> accepts
+        /// (null = all). The whole volume's folder records are held while paths are resolved (that is the MFT read): the shared
+        /// index's whole-drive crawl only; the per-volume indexes never read the MFT (their first time is the windowed walk).
+        /// </summary>
+        public static List<string> EnumeratePaths(
+            string             volumeDevice,
+            string             pathRoot,
+            Func<string, bool> keep,
+            Action<int>        progress,
+            CancellationToken  ct)
+        {
             // NOT an iterator: everything that owns a resource happens here, eagerly, so the
             // volume handle is opened AND closed within this call. An iterator's try/finally
             // only runs when the enumerator is disposed, so a caller doing .First()/.Take(n)/
             // .Any() — or abandoning the enumerator — would strand the volume handle and the
             // whole MFT snapshot (hundreds of MB). Since the MFT read completed before the
             // first yield anyway, deferring bought nothing and risked exactly that.
-            char drive = char.ToUpper(driveLetter);
+            string drive = pathRoot;
 
             IntPtr hVol = CreateFileW(
-                $@"\\.\{drive}:",
+                volumeDevice,
                 GENERIC_READ,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 IntPtr.Zero, OPEN_EXISTING,
@@ -299,7 +320,7 @@ namespace KitveiHakodesh.Core.LocalFiles
 
             if (hVol == INVALID_HANDLE)
                 throw new InvalidOperationException(
-                    $"Cannot open volume {drive}: (error {Marshal.GetLastWin32Error()}). " +
+                    $"Cannot open volume {drive} (error {Marshal.GetLastWin32Error()}). " +
                     "Run as Administrator.");
 
             Dictionary<ulong, MftEntry> entries;
@@ -314,7 +335,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                     if (!DeviceIoControl(hVol, FSCTL_GET_NTFS_VOLUME_DATA,
                             IntPtr.Zero, 0, volBuf, (uint)volBufSize, out ret, IntPtr.Zero))
                         throw new InvalidOperationException(
-                            $"Volume {drive}: is not NTFS (error {Marshal.GetLastWin32Error()}).");
+                            $"Volume {drive} is not NTFS (error {Marshal.GetLastWin32Error()}).");
                 }
                 finally { Marshal.FreeHGlobal(volBuf); }
 
@@ -332,14 +353,15 @@ namespace KitveiHakodesh.Core.LocalFiles
             // Directories were kept only for parent chain resolution — skip them here.
             // Extension filtering already happened in Pass 1.
             var results = new List<string>();
-            string root = drive + ":";
+            string root = pathRoot;
             foreach (var entry in entries.Values)
             {
                 ct.ThrowIfCancellationRequested();
                 if (entry.IsDirectory) continue;
                 string fullPath = BuildPath(entry, entries, root);
                 if (IsInSkippedDirectory(fullPath)) continue;
-                results.Add(fullPath.ToLowerInvariant());
+                string lower = fullPath.ToLowerInvariant();
+                if (keep == null || keep(lower)) results.Add(lower);
             }
             return results;
         }

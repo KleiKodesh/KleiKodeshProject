@@ -211,7 +211,7 @@ async function addComputerFolder() {
     notice.value = `${t('userSpace.folderNotSupported')} ${t(`userSpace.folderReason.${check.reason || 'notIndexedDrive'}`)}`
     return
   }
-  if (!userSpaceStore.addComputerFolder(picked)) notice.value = t('userSpace.alreadyAdded')
+  if (!userSpaceStore.addComputerFolder(picked, check.volume)) notice.value = t('userSpace.alreadyAdded')
 }
 function addWholeCatalog() {
   pickingFromCatalog.value = false

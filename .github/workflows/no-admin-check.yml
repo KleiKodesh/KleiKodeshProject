@@ -172,3 +172,96 @@ jobs:
           }
           AsUser '--walk-measure --drive C --index D:\kkwalk\index --wide C:\Users\Public\walktest' 'full drive C: walk numbers' 60
           if ($fail) { throw "$fail standard-user walk run(s) failed" }
+
+  removable-drives:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: Build the selftests and the service
+        shell: pwsh
+        run: |
+          dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -c Debug -v q -nologo -o C:\kk\tests
+          if ($LASTEXITCODE) { throw 'tests build failed' }
+          dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService -c Debug -v q -nologo -o C:\kk\service
+          if ($LASTEXITCODE) { throw 'service build failed' }
+      - name: Selftests as admin and as a standard user (NTFS + FAT32 VHD)
+        shell: pwsh
+        run: |
+          . ./.github/scripts/no-admin-vhd.ps1
+          $T = 'C:\kk\tests\KitveiHakodeshService.Tests.exe'
+          New-Vhd "$env:RUNNER_TEMP\fat.vhdx" fat32 R KKFAT
+          New-Vhd "$env:RUNNER_TEMP\ntfs.vhdx" ntfs Q KKNTFS
+          $fail = 0
+          foreach ($run in @(
+              @('--removable-drives-selftest --root C:\kkrd\{0}', 'removable drives (simulated volumes)'),
+              @('--resumable-walk-selftest --root C:\kkrw\{0}', 'resumable walk, NTFS system drive'),
+              @('--resumable-walk-selftest --root R:\kkrw{0}', 'resumable walk, FAT32 VHD'),
+              @('--resumable-walk-selftest --root Q:\kkrw{0}', 'resumable walk, NTFS VHD'),
+              @('--userspace-selftest', 'user space selftest'))) {
+            foreach ($who in 'admin', 'user') {
+              $a = $run[0] -f $who
+              if ($a -match '--root (\S+)') { New-Item -ItemType Directory -Force $Matches[1] | Out-Null; icacls $Matches[1] /grant 'Users:(OI)(CI)F' | Out-Null }
+              if ($who -eq 'admin') {
+                Write-Host "`n### $($run[1]) as admin"
+                & $T @($a -split ' '); if ($LASTEXITCODE) { $fail++ }
+              } else {
+                if (-not (Invoke-AsStandardUser $T $a "$($run[1]) as a standard user" 15)) { $fail++ }
+              }
+            }
+          }
+          # NTFS with its USN journal deleted: the walk must still work (elevated: no journal -> walk fallback)
+          fsutil usn deletejournal /d Q: | Out-Host
+          New-Item -ItemType Directory -Force Q:\kkrw-nojournal | Out-Null
+          Write-Host "`n### resumable walk, NTFS VHD without a USN journal, as admin"
+          & $T --resumable-walk-selftest --root Q:\kkrw-nojournal; if ($LASTEXITCODE) { $fail++ }
+          if ($fail) { throw "$fail selftest run(s) failed" }
+      - name: Real Windows service (LocalSystem) follows VHD arrival, letter change and removal
+        shell: pwsh
+        run: |
+          . ./.github/scripts/no-admin-vhd.ps1
+          $T = 'C:\kk\tests\KitveiHakodeshService.Tests.exe'
+          & C:\kk\service\KitveiHakodeshService.exe --install | Out-Host
+          $svc = Get-CimInstance Win32_Service -Filter "Name='KitveiHakodeshSvc'"
+          Write-Host "service: $($svc.PathName) as $($svc.StartName), state $($svc.State)"
+          if (-not $svc) { throw 'service not registered' }
+          if ($svc.State -ne 'Running') { Start-Service KitveiHakodeshSvc }
+          $up = $false; for ($i = 0; $i -lt 120 -and -not $up; $i++) { $up = Test-Path '\\.\pipe\KitveiHakodesh'; if (-not $up) { Start-Sleep -Milliseconds 500 } }
+          if (-not $up) { throw 'service pipe never opened' }
+          New-Vhd "$env:RUNNER_TEMP\a.vhdx" fat32 R KKA
+          New-Item -ItemType Directory -Force R:\docs | Out-Null; Set-Content R:\docs\note.pdf 'x'
+          New-Vhd "$env:RUNNER_TEMP\b.vhdx" ntfs P KKB
+          Dismount-Vhd "$env:RUNNER_TEMP\b.vhdx"
+          $idLine = & $T --volume-identity --letter R; Write-Host "volume A: $idLine"
+          if ($idLine -notmatch 'id=(\S+) serial=(\d+) label=(\S*)') { throw 'no identity for R:' }
+          $id = $Matches[1]; $serial = $Matches[2]; $label = $Matches[3]
+          $out = "$env:RUNNER_TEMP\probe.txt"
+          $probe = Start-Process $T -ArgumentList '--volumes-service-probe', '--out', $out, '--id', $id, '--serial', $serial, '--label', $label, '--rel', 'docs', '--seconds', '150' -PassThru -NoNewWindow
+          function Mark([string]$what) { Start-Sleep -Seconds 10; Add-Content $out "---- $what"; Write-Host "---- $what" }
+          Mark 'attached at R'
+          Get-Partition -DriveLetter R | Set-Partition -NewDriveLetter S; Mark 'letter R -> S'
+          Dismount-Vhd "$env:RUNNER_TEMP\a.vhdx"; Mark 'A detached'
+          Mount-Vhd "$env:RUNNER_TEMP\b.vhdx" S; Mark 'B (other drive) attached at the same letter S'
+          Dismount-Vhd "$env:RUNNER_TEMP\b.vhdx"; Mount-Vhd "$env:RUNNER_TEMP\a.vhdx" T; Mark 'A back at T'
+          Dismount-Vhd "$env:RUNNER_TEMP\a.vhdx"; Mark 'A detached again'
+          $probe.WaitForExit(200000) | Out-Null
+          $lines = Get-Content $out
+          Write-Host "`n--- probe log ---"; $lines | ForEach-Object { Write-Host $_ }
+          # resolve state at each mark = the last "resolve" line before it
+          $state = ''; $at = @{}
+          foreach ($l in $lines) { if ($l -match "resolve '(.*)'$") { $state = $Matches[1] } elseif ($l -match '^---- (.*)$') { $at[$Matches[1]] = $state } }
+          $versions = @($lines -match ' version ').Count
+          $fail = 0
+          function Expect([bool]$ok, [string]$what) { if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what"; $script:fail++ } }
+          Expect ($at['attached at R'] -ieq 'R:\docs') "attached at R: resolves to R:\docs ($($at['attached at R']))"
+          Expect ($at['letter R -> S'] -ieq 'S:\docs') "letter change: resolves to S:\docs ($($at['letter R -> S']))"
+          Expect ($at['A detached'] -eq '') "detached: not connected ('$($at['A detached'])')"
+          Expect ($at['B (other drive) attached at the same letter S'] -eq '') "other drive at the same letter: A stays not connected ('$($at['B (other drive) attached at the same letter S'])')"
+          Expect ($at['A back at T'] -ieq 'T:\docs') "attached again at T: resolves to T:\docs ($($at['A back at T']))"
+          Expect ($at['A detached again'] -eq '') "detached again: not connected"
+          Expect ($versions -ge 6) "volume stream sent a frame per change ($versions frames)"
+          Get-ChildItem C:\kk\service\logs -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Tail 40 | ForEach-Object { Write-Host "  $_" } }
+          if ($fail) { throw "$fail service check(s) failed" }

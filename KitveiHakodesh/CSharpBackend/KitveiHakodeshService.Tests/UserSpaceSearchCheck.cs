@@ -274,7 +274,11 @@ internal static class UserSpaceSearchCheck
         Check(Reason(Path.GetTempPath()) == "systemFolder", "temp folder -> systemFolder");
         var nonNtfs = DriveInfo.GetDrives().FirstOrDefault(d => d.IsReady && d.DriveFormat != "NTFS");
         if (nonNtfs != null)
-            Check(Reason(nonNtfs.RootDirectory.FullName) == "notIndexedDrive", $"non-NTFS {nonNtfs.Name} -> notIndexedDrive");
+        {
+            // a drive the shared index does not crawl gets its own per-volume index: covered, kept by its identity
+            var check = UserSpaceFolderCheck.Check(nonNtfs.RootDirectory.FullName, []);
+            Check(check.Covered && check.Volume is not null, $"non-NTFS {nonNtfs.Name} -> covered by its own volume index");
+        }
         else
             Console.WriteLine("  SKIP notIndexedDrive (no ready non-NTFS drive on this machine)");
     }

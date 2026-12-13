@@ -14,7 +14,10 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// </summary>
 public static class UserSpaceFolderIndexPaths
 {
-    public static string IndexesRoot => Path.Combine(AppFileLocator.DataRoot, "UserSpaceIndexes");
+    public static string IndexesRoot => TestIndexesRoot ?? Path.Combine(AppFileLocator.DataRoot, "UserSpaceIndexes");
+
+    /// <summary>Selftests: the folder indexes' folder instead of the one beside the app.</summary>
+    internal static string? TestIndexesRoot;
 
     /// <summary>The folder index's own directory (everything of one indexed folder is under it).</summary>
     public static string DirectoryOf(string folder) => Path.Combine(IndexesRoot, Hash(folder));
@@ -32,7 +35,9 @@ public static class UserSpaceFolderIndexPaths
     public static string EngineForm(string realCasingPath) => UserSpaceIndex.NormalizePath(realCasingPath);
 
     /// <summary>The engine's stored form back to a Windows path.</summary>
-    public static string WindowsForm(string enginePath) => enginePath.Replace('/', '\\');
+    public static string WindowsForm(string enginePath) =>
+        // a folder on a drive kept by identity is stored under its letter-free alias "\\?\Volume{GUID}\..." ("?/Volume{GUID}/...")
+        enginePath.StartsWith("?/", StringComparison.Ordinal) ? "\\\\" + enginePath.Replace('/', '\\') : enginePath.Replace('/', '\\');
 
     /// <summary>Full path, no trailing separator, every existing segment in the file system's own casing (the drive letter upper
     /// case). Segments that do not exist are kept as given.</summary>

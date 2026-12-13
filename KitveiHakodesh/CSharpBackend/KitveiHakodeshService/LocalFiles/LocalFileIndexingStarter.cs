@@ -16,6 +16,9 @@ public sealed class LocalFileIndexingStarter(LocalFileIndexService localFiles) :
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // the per-volume indexes of user-space folders on removable drives: open the connected ones, watch volumes come and go
+        try { localFiles.Coordinator.Volumes.Start(); }
+        catch (Exception exception) { global::KitveiHakodesh.Core.Common.HandledErrorLog.Report("Volume file indexes: start failed", exception); }
         try { await Task.Delay(StartDelay, stoppingToken); }
         catch (OperationCanceledException) { return; }
         if (localFiles.IsBuiltOnDisk) return;
