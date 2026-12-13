@@ -443,6 +443,7 @@ export function useFastDocViewEditor(options: {
     if (type === 'insertCompositionText') typed.compositionAt = [start.offset, end.offset]
     else typed.text = typed.text.slice(0, start.offset) + (kind === 'insert' ? text : '') + typed.text.slice(end.offset)
     lastTyping = { block, kind, caret: start.offset, endsWithSpace: kind === 'insert' && /\s$/.test(text) }
+    modelCaret = null      // typed where the page's caret is: that is the caret now
     if ((import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1')) console.debug('[edit-trail] key in page', JSON.stringify({ type, text, block, from: start.offset, to: end.offset, sent: typed.sentText, typed: typed.text }))
     return true
   }
@@ -466,9 +467,15 @@ export function useFastDocViewEditor(options: {
     // Typed through the page only when the editing host has the focus and the caret is in its text: with the focus in
     // another editable (the find box, the note editor) execCommand would type there too. Otherwise the key goes to the
     // model at the caret's last place (VS Code types into the model, whatever the DOM does); none known: dropped, told.
+    // A key that waited for an edit goes where that edit left the model's caret (VS Code: the model's cursor, not the
+    // drawing's, which may lag a redraw behind); resolved when its own turn comes, after the inputs queued before it.
+    if (modelCaret && input.type !== 'deleteByCut') {
+      typeReplayedIntoModel(input, null)
+      return
+    }
     const places = hostWindow.document.activeElement === host.value ? selectionPlaces() : null
     if (!places && lastCaret) {
-      typeReplayedIntoModel(input, [lastCaret, lastCaret])
+      typeReplayedIntoModel(input, null)
       return
     }
     if (!places) {
@@ -511,10 +518,16 @@ export function useFastDocViewEditor(options: {
   }
 
   /** A replayed key typed as a model edit over [start, end) (no page typing): text, Enter, the deletes, word deletes too. */
-  function typeReplayedIntoModel(input: FastDocViewReplayedInput, [start, end]: [Place, Place]): void {
+  function typeReplayedIntoModel(input: FastDocViewReplayedInput, at: [Place, Place] | null): void {
     const data = input.data ?? ''
     const type = input.type
     run(async () => {
+      const caret = modelCaret ?? lastCaret
+      const [start, end] = at ?? (caret ? [caret, caret] : [null, null])
+      if (!start || !end) {
+        console.warn('[FastDocView] a queued key was dropped: no caret place is known', type)
+        return null
+      }
       const collapsed = start.block === end.block && start.offset === end.offset
       if (!collapsed && type.startsWith('delete')) return replace(start, end, '')
       switch (type) {
@@ -1113,6 +1126,7 @@ export function useFastDocViewEditor(options: {
 
   function onKeyDown(event: KeyboardEvent) {
     userActs++
+    if (NAVIGATION_KEYS.has(event.key)) modelCaret = null      // the user moves the caret: the drawing's is the caret
     const control = event.ctrlKey || event.metaKey
     if (virtual && NAVIGATION_KEYS.has(event.key) && !(control && event.shiftKey && (event.key === 'Home' || event.key === 'End'))) virtual = null
     // by the key's place, not its letter: a Hebrew layout types other letters on these keys
@@ -1158,7 +1172,7 @@ export function useFastDocViewEditor(options: {
   const listenOn = () => host.value?.parentElement ?? null
   useEventListener(listenOn, 'keydown', onKeyDown, { capture: true })
   // a left click selects anew; a right click (the context menu) keeps the selection
-  useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; if (event.button === 0) virtual = null })
+  useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; modelCaret = null; if (event.button === 0) virtual = null })
   useEventListener(host, 'beforeinput', onBeforeInput as (event: Event) => void)
   useEventListener(host, 'input', onInput)
   useEventListener(host, 'compositionstart', onCompositionStart)
