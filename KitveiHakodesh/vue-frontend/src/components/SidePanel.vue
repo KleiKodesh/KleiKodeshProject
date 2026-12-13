@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
-import { useHostResizeObserver, useHostElementSize } from '@/composables/useHostResizeObserver'
+import { useHostResizeObserver, useHostElementSize, useHostBoundingUpdates } from '@/composables/useHostResizeObserver'
 
 /**
  * The readers' side panel (book view, FastDocView, PDF view, through ReaderSideBar). The page
@@ -94,6 +94,9 @@ function placePanel() {
   }
 }
 useHostResizeObserver([shellRef, areaEl], placePanel)
+// The toolbar can move to another side without the row changing size: follow the button too.
+useHostBoundingUpdates(computed(() => props.toggleButtonEl ?? null), placePanel)
+watch(() => props.toggleButtonEl, () => nextTick(placePanel))
 </script>
 
 <template>
