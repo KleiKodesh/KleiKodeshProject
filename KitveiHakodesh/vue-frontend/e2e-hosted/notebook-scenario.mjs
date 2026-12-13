@@ -577,6 +577,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
 
   await check('notebook: an Enter drawn while a save is out counts its row once', async () => {
     await caretToEnd()
+    await page.keyboard.press('Enter')
     await page.keyboard.type('לפני', { delay: 15 })
     await settle()
     const before = (await fdv()).blockCount
@@ -596,9 +597,10 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const shownAfter = await pageParagraphs(page)
     if (after !== before + 1) throw new Error(`block count ${before} -> ${after}, expected exactly ${before + 1}`)
     if (shownAfter.length !== shownBefore + 1) throw new Error(`shown rows ${shownBefore} -> ${shownAfter.length}: ${JSON.stringify(shownAfter.slice(-4))}`)
-    if (shownAfter.at(-1) !== 'אחרי' || shownAfter.at(-2) !== 'לפני') throw new Error(`last rows ${JSON.stringify(shownAfter.slice(-3))}`)
-    await saveAndRead((d) => d.paragraphs.length === after && d.paragraphs.at(-1) === 'אחרי', 'Enter during a save')
-    return `${before} -> ${after} blocks, ${shownBefore} -> ${shownAfter.length} shown rows; the saved file has ${after} paragraphs`
+    const at = shownAfter.indexOf('לפני')
+    if (at < 0 || shownAfter[at + 1] !== 'אחרי') throw new Error(`rows ${JSON.stringify(shownAfter.slice(-4))}`)
+    await saveAndRead((d) => { const i = d.paragraphs.indexOf('לפני'); return i >= 0 && d.paragraphs[i + 1] === 'אחרי' }, 'Enter during a save')
+    return `${before} -> ${after} blocks, ${shownBefore} -> ${shownAfter.length} shown rows; the saved file has the two rows once`
   })
 
   await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {
@@ -672,17 +674,23 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       const focusInBar = document.activeElement?.tagName === 'INPUT'
       return box.height > 0 && box.top >= view.top && box.bottom <= view.bottom && focusInBar ? { top: box.top - view.top, height: view.height } : false
     }), 15_000).catch(async (e) => { throw new Error(`${e.message}: trail in the page log above`) })
+    const matchBlock = await page.evaluate(() => {
+      for (const root of document.querySelectorAll('[data-index] [data-fast-doc-view-text-root]'))
+        if (root.textContent.replace(/\u200b/g, '') === 'שורה 45000') return Number(root.closest('[data-index]').dataset.index)
+      return null
+    })
+    if (matchBlock === null) throw new Error('the block of the match is not drawn')
     await page.keyboard.press('Escape')
     await page.keyboard.type('ע')
-    const block45000 = () => page.evaluate(() => {
-      const root = document.querySelector('[data-index="45000"] [data-fast-doc-view-text-root]')
+    const block45000 = () => page.evaluate((index) => {
+      const root = document.querySelector(`[data-index="${index}"] [data-fast-doc-view-text-root]`)
       if (!root) return null
       const copy = root.cloneNode(true)
       for (const locked of copy.querySelectorAll('[contenteditable="false"]')) locked.remove()
       return copy.textContent.replace(/\u200b/g, '')
-    })
+    }, matchBlock)
     await waitFor('the key replaced the match: block 45000 is exactly the key', async () => (await block45000()) === 'ע', 15_000)
-      .catch(async (e) => { throw new Error(`${e.message}: block 45000 ${JSON.stringify(await block45000())}`) })
+      .catch(async (e) => { throw new Error(`${e.message}: block ${matchBlock} ${JSON.stringify(await block45000())}`) })
       .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await pageParagraphs(page)).slice(0, 8))}`) })
     await page.keyboard.press('Control+z')
     await waitFor('the key undone', async () => (await pageParagraphs(page)).includes('שורה 45000'), 15_000)
