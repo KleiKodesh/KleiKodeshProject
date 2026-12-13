@@ -4,6 +4,7 @@
  * side (Core FastDocView + one Dispatcher case per op) must match it exactly.
  */
 import { serviceCall, serviceGetUrl } from './serviceClient'
+import { logged } from '@/utils/errorLog'
 
 /** What `fastDocViewOpen` returns: the document's identity for every later call, and its shape. */
 export interface FastDocViewSummary {
@@ -305,7 +306,22 @@ export function decodeFastDocViewWeights(bytes: Uint8Array | ArrayLike<number> |
   return weights
 }
 
-export const fastDocViewApi: FastDocViewApi = {
+/** Each open copy's calls still running: its close waits for them, so none lands on a closed copy ("not open"). */
+const callsByDocument = new Map<string, Set<Promise<unknown>>>()
+function onDocument<T>(documentId: string, call: Promise<T>): Promise<T> {
+  let calls = callsByDocument.get(documentId)
+  if (!calls) callsByDocument.set(documentId, (calls = new Set()))
+  const running = calls
+  running.add(call)
+  const done = () => {
+    running.delete(call)
+    if (!running.size && callsByDocument.get(documentId) === running) callsByDocument.delete(documentId)
+  }
+  void call.then(done, done)
+  return call
+}
+
+const serviceFastDocViewApi: FastDocViewApi = {
   open: (path, openId) => serviceCall<FastDocViewSummary>('fastDocViewOpen', { path, openId }),
   cancelOpen: async (openId) => {
     await serviceCall('fastDocViewCancelOpen', { openId })
@@ -344,8 +360,15 @@ export const fastDocViewApi: FastDocViewApi = {
     if (!reply?.bytes?.length) return null
     return URL.createObjectURL(new Blob([reply.bytes as BlobPart], { type: reply.contentType }))
   },
-  close: async (documentId) => {
-    await serviceCall('fastDocViewClose', { documentId })
+  close: (documentId) => {
+    // A call sent before the close but answered after it would fail ("not open"): the copy closes once they have
+    // landed. Nobody waits for that: the next open goes on at once (every open is a new id, so a late close
+    // never reaches it), and a slow or stuck call delays only this close.
+    const running = [...(callsByDocument.get(documentId) ?? [])]
+    void Promise.allSettled(running)
+      .then(() => serviceCall('fastDocViewClose', { documentId }))
+      .catch(logged('fastDocViewApi: close'))
+    return Promise.resolve()
   },
   properties: async (documentId) =>
     (await serviceCall<FastDocViewProperties>('fastDocViewProperties', { documentId })) ?? null,
@@ -363,6 +386,19 @@ export const fastDocViewApi: FastDocViewApi = {
   noteKinds: async (documentId) =>
     (await serviceCall<Uint8Array>('fastDocViewNoteKinds', { documentId })) ?? new Uint8Array(0),
 }
+
+/** The calls that take no open copy's id (or end it): not tracked. Every other method's FIRST argument must be a
+ * document id - a new method that takes something else first belongs here. */
+const UNTRACKED = new Set<keyof FastDocViewApi>(['open', 'cancelOpen', 'toratEmetLinkTarget', 'close'])
+
+export const fastDocViewApi: FastDocViewApi = Object.fromEntries(
+  Object.entries(serviceFastDocViewApi).map(([name, call]) => [
+    name,
+    UNTRACKED.has(name as keyof FastDocViewApi)
+      ? call
+      : (documentId: string, ...rest: unknown[]) => onDocument(documentId, (call as (...args: unknown[]) => Promise<unknown>)(documentId, ...rest)),
+  ]),
+) as unknown as FastDocViewApi
 
 /** One side of a page border: line style, width in eighths of a point, colour (RRGGBB, null = auto), distance in points. */
 export interface FastDocViewPageBorderSide { style: string; widthEighths: number; color?: string | null; spacePoints: number }
