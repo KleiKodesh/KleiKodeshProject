@@ -1918,6 +1918,21 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
 }
 /* The scroller's class lands on its inner viewport (not the component root), which carries no scope
    attribute: anchor on this page's own element instead. */
+/* The scrollbar follows the APP's direction (left in RTL, like the book view), not the document's:
+   the scroller takes the app's direction (rtl unless <html dir="ltr">, as ContextMenu reads it),
+   its rows take the document's. */
+.fast-doc-view-content > :deep(.windowed-scroller) {
+  direction: rtl;
+}
+:global(html[dir='ltr']) .fast-doc-view-content > :deep(.windowed-scroller) {
+  direction: ltr;
+}
+.fast-doc-view-content[dir='rtl'] :deep(.fast-doc-view-scroller > .windowed-scroller-content) {
+  direction: rtl;
+}
+.fast-doc-view-content[dir='ltr'] :deep(.fast-doc-view-scroller > .windowed-scroller-content) {
+  direction: ltr;
+}
 .fast-doc-view-content :deep(.fast-doc-view-scroller > .windowed-scroller-content) {
   padding-block-start: var(--fast-doc-view-scroller-start-padding, 24px);
   padding-block-end: var(--fast-doc-view-scroller-end-padding, 24px);

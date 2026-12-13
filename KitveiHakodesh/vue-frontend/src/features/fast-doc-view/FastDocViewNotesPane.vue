@@ -200,6 +200,19 @@ export function fastDocViewNoteKey(kind: string, number: number, label: string):
 .notes-scroller {
   padding-block-start: 6px;
 }
+/* the scroller's outer box places its bar: on the app's side (left in RTL); rows in the notes' direction */
+.notes-body > :deep(.windowed-scroller) {
+  direction: rtl;
+}
+:global(html[dir='ltr']) .notes-body > :deep(.windowed-scroller) {
+  direction: ltr;
+}
+.fast-doc-view-notes-pane[dir='rtl'] .notes-scroller > :deep(.windowed-scroller-content) {
+  direction: rtl;
+}
+.fast-doc-view-notes-pane[dir='ltr'] .notes-scroller > :deep(.windowed-scroller-content) {
+  direction: ltr;
+}
 /* The document column above, exactly: its page text width (columnStyle sets
    --fast-doc-view-column-max-width per note, from its reference's section) and the page's gutter. */
 .line {

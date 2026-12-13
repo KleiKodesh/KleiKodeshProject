@@ -612,6 +612,15 @@ function pageAt(rect: DOMRect): HTMLElement | null {
   display: flex;
   flex-direction: column;
 }
+/* Vertical pages: the scrollbar follows the APP's direction (left in RTL, like the book view), not
+   the document's (rtl unless <html dir="ltr">, as ContextMenu reads it). The pages lay themselves
+   out LTR (pagedView.ts .paged-view-layer); a horizontal arrangement sets its own direction inline. */
+.paged-view-scope > :deep(.windowed-scroller) {
+  direction: rtl;
+}
+:global(html[dir='ltr']) .paged-view-scope > :deep(.windowed-scroller) {
+  direction: ltr;
+}
 .paged-view-scope > :deep(.windowed-scroller) {
   flex: 1;
   min-height: 0;
