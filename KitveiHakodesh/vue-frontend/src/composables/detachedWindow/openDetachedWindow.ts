@@ -79,6 +79,14 @@ export function openDetachedWindow(
   if (!popup) return null
 
   const popupDocument = popup.document
+  // about:blank is in quirks mode (no doctype), and quirks mode lays out text differently from the page: a line holding only
+  // inline elements gets no strut, so a Word paragraph with exact line spacing (runs at line-height 0, the strut on the <p>)
+  // drew all its lines on top of each other in every app window but not in a browser tab. Rewrite it as a standards-mode document.
+  if (popupDocument.compatMode !== 'CSS1Compat') {
+    popupDocument.open()
+    popupDocument.write('<!DOCTYPE html><html><head></head><body></body></html>')
+    popupDocument.close()
+  }
   // A reused name hands back the same popup with whatever it held before.
   popupDocument.head.replaceChildren()
   popupDocument.body.replaceChildren()

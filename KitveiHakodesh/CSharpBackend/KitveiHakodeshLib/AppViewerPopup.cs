@@ -101,7 +101,8 @@ namespace KitveiHakodeshLib
             // From a local HTML page, or any frame inside one (http://kitvei-pages-<n>, sandboxed with allow-popups):
             // never a window over the app. A web address opens like in the Websites pane (OpenWebLinkLikeWebsitesPane);
             // anything else (its own files, script popups, other app hosts) opens nowhere. Which sources count: IsFromLocalHtmlPage.
-            if (IsFromLocalHtmlPage(e.OriginalSourceFrameInfo?.Source))
+            if (IsFromLocalHtmlPage(e.OriginalSourceFrameInfo?.Source)
+                || (sender != _webView?.CoreWebView2 && IsAppWindowDocument(e.OriginalSourceFrameInfo?.Source)))
             {
                 e.Handled = true;
                 bool web = OpenWebLinkLikeWebsitesPane(e.Uri, e.OriginalSourceFrameInfo?.Name);
@@ -327,9 +328,8 @@ namespace KitveiHakodeshLib
         /// The frame that opens a popup is a local HTML page or a frame inside one (see OnNewWindowRequested).
         /// - A kitvei-pages-&lt;n&gt; document: a page, or one of its nested frames (its CSP lets it frame only its own files).
         /// - about:srcdoc: only a page makes those (the app has none).
-        /// - about:blank: a page's script-made child frame, or an app window's own document (the app's windows are
-        ///   about:blank popups). The app opens only web addresses from those (About page links), which go to the
-        ///   system browser under this rule too, so judging every about:blank source this way changes nothing for the app.
+        /// - about:blank: a page's script-made child frame. (An app window's own document is no longer about:blank: the page
+        ///   rewrites it as a standards-mode document, which gives it the page's address - see IsAppWindowDocument.)
         /// blob: and data: sources are NOT pages: a page's CSP (frame-src 'self') never lets it frame them, so they
         /// can only be the app's own frames (PDF viewer, downloads), which keep the usual handling.
         /// </summary>
@@ -340,6 +340,16 @@ namespace KitveiHakodeshLib
             return Uri.TryCreate(source, UriKind.Absolute, out Uri uri)
                 && LocalHtmlPages.SlotOf(uri.Host, LocalHtmlPages.PagesHostPrefix, HtmlPageHostCount) >= 0;
         }
+
+        /// <summary>
+        /// An app window's own document (asked only for a request from an app window's view, never the main view's): the page
+        /// opens its windows as about:blank popups and rewrites each as a standards-mode document (openDetachedWindow.ts), which
+        /// gives it the page's address, http://kitveihakodesh-app/. The app opens only web addresses from those (About page
+        /// links), so they get the local-page handling, as when the window's address was about:blank.
+        /// </summary>
+        internal static bool IsAppWindowDocument(string source) =>
+            Uri.TryCreate(source, UriKind.Absolute, out Uri uri)
+            && uri.Host.Equals("kitveihakodesh-app", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
         /// An extra app window's view gets what the main view has for the frames inside it:
