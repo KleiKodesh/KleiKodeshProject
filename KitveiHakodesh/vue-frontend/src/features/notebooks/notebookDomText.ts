@@ -7,10 +7,19 @@
  * are not the paragraph's text and are skipped - except a tab's span, which is the tab character itself.
  */
 
-/** A locked (drawn-only) element's share of the text ('' for most; a tab span is its tab), or null for any other node. */
+import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR } from '@/features/fast-doc-view/fastDocViewEditableParts'
+
+/**
+ * A locked (drawn-only) element's share of the text ('' for most; a tab span is its tab), or null for any other node.
+ * A drawn-only part counts as locked by what it is, not only by its contenteditable="false": a copy drawn without the
+ * lock (a Pages-view block drawn from the typed HTML, a paragraph half split by an Enter) must not count a note mark's
+ * number as text - that shifted every offset after it, and the service refused the typing there.
+ */
 function lockedText(node: Node): string | null {
-  if (node.nodeType !== Node.ELEMENT_NODE || (node as Element).getAttribute('contenteditable') !== 'false') return null
-  return (node as Element).classList.contains('tab-space') ? '\t' : ''
+  if (node.nodeType !== Node.ELEMENT_NODE) return null
+  const element = node as Element
+  if (element.getAttribute('contenteditable') !== 'false' && !element.matches(FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)) return null
+  return element.classList.contains('tab-space') ? '\t' : ''
 }
 
 /** Elements the drawing adds that are not the paragraph's own text (list labels, note marks are text too, so they fail the check). */
