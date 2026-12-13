@@ -399,10 +399,15 @@ export async function* serviceStream<T = unknown>(
 
   const reader = res.body.getReader()
   let buf = new Uint8Array(0)
+  // How the read loop left: the body ended, or a read failed (that failure is thrown to the caller).
+  let bodyEnded = false
+  let readFailed = false
   try {
     for (;;) {
-      const { value, done } = await reader.read()
-      if (done) break
+      let chunk: ReadableStreamReadResult<Uint8Array>
+      try { chunk = await reader.read() } catch (error) { readFailed = true; throw error }
+      const { value, done } = chunk
+      if (done) { bodyEnded = true; break }
       if (!value || value.length === 0) continue
 
       const merged = new Uint8Array(buf.length + value.length)
@@ -426,6 +431,12 @@ export async function* serviceStream<T = unknown>(
       }
     }
   } finally {
-    reader.cancel().catch(logged('serviceClient: reader.cancel'))
+    // Cancel only a body still streaming (the consumer stopped early or a frame failed): that
+    // closes the connection, the service's cancel signal. A body that ended has nothing to cancel,
+    // and one whose read failed is already errored - its cancel only rejects again with the same
+    // failure ("TypeError: network error"), which the read already threw to the caller.
+    // A cancel that rejects found the connection already gone - the very end the cancel asks for;
+    // nothing is lost (every failure of the data itself came through read).
+    if (!bodyEnded && !readFailed) reader.cancel().catch((error) => console.warn('[serviceClient] stream already closed when cancelled', op, error))
   }
 }

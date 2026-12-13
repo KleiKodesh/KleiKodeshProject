@@ -104,8 +104,13 @@ public sealed class HttpHostServer(
                     continue;
                 }
 
-                // Detach: one connection = one request/response, so the accept loop never blocks.
-                _ = HandleAsync(socket, stoppingToken);
+                // Detach onto the thread pool: one connection = one request/response, so the accept
+                // loop never blocks. A plain `_ = HandleAsync(...)` ran the request on THIS loop up to
+                // its first incomplete await - and the ops answer synchronously (SQLite reads), so a
+                // request whose bytes had already arrived was handled to the end before the next
+                // accept: a 480 ms whole-book link scan held every later request (the book's open
+                // among them) in the accept queue for its whole run.
+                _ = Task.Run(() => HandleAsync(socket, stoppingToken), CancellationToken.None);
             }
         }
         finally

@@ -65,10 +65,12 @@ public sealed class PipeServer(
                 await pipe.WaitForConnectionAsync(stoppingToken);
 
                 // Hand off to a detached task so this loop can immediately accept the
-                // next client. Each connection serves exactly one request/response.
+                // next client. Each connection serves exactly one request/response. On the thread
+                // pool, not called inline: the ops answer synchronously, so an inline call whose
+                // request had already arrived ran to its end before this loop accepted again.
                 var connected = pipe;
                 pipe = null;
-                _ = HandleClientAsync(connected, stoppingToken);
+                _ = Task.Run(() => HandleClientAsync(connected, stoppingToken), CancellationToken.None);
             }
             catch (OperationCanceledException)
             {
