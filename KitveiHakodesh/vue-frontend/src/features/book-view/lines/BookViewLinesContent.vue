@@ -43,7 +43,7 @@ const emit = defineEmits<{
   scrolled: [firstVisible: number, firstFull: number, isUserScroll: boolean]
   /** The lines scroller stopped moving (WindowedScroller's moveend). */
   moveend: []
-  lineSelected: [lineId: number, isShiftClick: boolean]
+  lineSelected: [lineId: number, isCtrlClick: boolean]
   'ctrl-f': []
   createBookmark: []
   /** The "add note" tool armed / disarmed (a note dropped, Esc). */
@@ -384,8 +384,9 @@ function onLineClick(index: number, event: MouseEvent) {
   if (props.commentaryVisible && line) emit('lineSelected', line.id, event.ctrlKey || event.metaKey)
 }
 
+// Paragraph view (flow): a selected heading highlights only itself, not its whole section.
 const selectedSectionLineIdSet = computed(() =>
-  props.selectedSectionLineIds ? new Set(props.selectedSectionLineIds) : null,
+  linesLayout.value !== 'flow' && props.selectedSectionLineIds ? new Set(props.selectedSectionLineIds) : null,
 )
 
 const multiSelectLineIdSet = computed(() =>

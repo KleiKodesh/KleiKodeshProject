@@ -14,7 +14,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
  *
  * Concerns extracted into focused composables:
  * - useBookViewKeyboardShortcuts  — Ctrl+zoom and Ctrl+arrow section navigation
- * - useBookViewLineSelection      — single-click and shift-click multi-select
+ * - useBookViewLineSelection      — single-click and Ctrl-click multi-select
  * - useBookViewSidePanel          — TOC / commentary-tree panel open/close
  * - useBookViewSearchPanel        — search panel state and match navigation
  * - useCommentaryPanelSlot        — everything one commentary panel owns
@@ -328,19 +328,19 @@ export function useBookView(
    * created at. The place repopulates as soon as the new list is on screen — the
    * panel reports where it is on every scroll.
    */
-  function onLineSelected(lineId: number, isShiftClick: boolean) {
+  function onLineSelected(lineId: number, isCtrlClick: boolean) {
     // Before the no-op check below: a click on the line the commentary already sits on
     // is still the reader's own choice of what to follow.
     forgetFollowedLevel()
     // A click on the very line the scroll sync loaded: no value changes, so the panels on
     // their own line are told directly that the reader picked it.
-    if (commentarySync.lastLiveCommit === lineId && commentaryLineId.value === lineId && !isShiftClick) {
+    if (commentarySync.lastLiveCommit === lineId && commentaryLineId.value === lineId && !isCtrlClick) {
       commentarySync.lastLiveCommit = null
       for (const take of commentarySync.readerPicks) take()
     }
     // Re-clicking the already-selected line is a no-op: the panels keep their
     // scroll positions instead of being reset to their pinned group.
-    if (!onLineSelectedRaw(lineId, isShiftClick)) return
+    if (!onLineSelectedRaw(lineId, isCtrlClick)) return
     // The invalidation runs after the raw handler but in the same tick, before
     // the commentary reload watcher flushes.
     for (const slot of COMMENTARY_SLOTS) {
