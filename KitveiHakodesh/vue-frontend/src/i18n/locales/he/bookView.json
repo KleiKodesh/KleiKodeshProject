@@ -83,9 +83,6 @@
   "copyLimitedByPublisher": "המו״ל הגביל ספר זה: ניתן להעתיק עד {max} שורות בכל פעם.",
   "exportRestricted": "המו״ל הגביל ספר זה: לא ניתן לייצא אותו לוורד.",
   "printRestricted": "המו״ל הגביל ספר זה: לא ניתן להדפיס אותו.",
-  "scanned": {
-    "openFailed": "לא ניתן היה לפתוח את הספר הסרוק"
-  },
   "hebrewBooks": {
     "addFile": "הוסף קובץ PDF מהמחשב לרשימה...",
     "addFromHebrewBooks": "הוסף מהיברו בוקס לרשימה...",
@@ -302,7 +299,6 @@
     "scanDownloadTitle": "להוריד את הש״ס הסרוק?",
     "scanDownloadDesc": "דפי התלמוד הבבלי הסרוקים אינם במחשב זה.\nההורדה כ־450 MB; הש״ס כולו יורד פעם אחת, נשמר ליד התוכנה ומתעדכן מעצמו.",
     "scanDownloadConfirm": "הורדה",
-    "scanDownloading": "מוריד את הש״ס הסרוק...",
     "scanDownloadFailed": "הורדת הש״ס הסרוק נכשלה. נסו שוב מאוחר יותר.",
     "flowTextOn": "הפעל תצוגת פסקה",
     "flowTextOff": "כבה תצוגת פסקה",

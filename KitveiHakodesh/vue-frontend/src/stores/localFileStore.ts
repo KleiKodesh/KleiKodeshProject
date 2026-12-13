@@ -15,6 +15,9 @@ import {
   pendingPickOpenInNewTab,
 } from '@/webview-host/bridge'
 import { onWebviewEvent } from '@/webview-host/seforimDb'
+import { getHebrewBooksEditions } from '@/webview-host/seforimApi'
+import { serviceCall } from '@/webview-host/serviceClient'
+import { useSeforimLibraryDownload, SeforimLibraryDownloadPhase } from '@/composables/useSeforimLibraryDownload'
 import { useSettingsStore } from './settingsStore'
 import { t } from '@/i18n'
 import { opensInFastDocView } from '@/utils/fastDocViewFiles'
@@ -26,6 +29,23 @@ function stripFileExtension(fileName: string): string {
 
 /** A HebrewBooks download that receives no new byte for this long is a hang (aborted, the reason shown). */
 const HB_STALL_MS = 30_000
+/** How long the service may stay idle (not running, no scan yet) before the Talmud scans' download is asked again. */
+const TALMUD_IDLE_RESTART_MS = 5000
+/** Talmud download starts asked at most: a start finding another run busy is a no-op, so it is asked again once that run ends. */
+const TALMUD_MAX_STARTS = 4
+
+/** A tab leaving its file: every field of the file it showed, so nothing of it is taken for the next one. */
+export const NO_FILE = {
+  localFileName: undefined,
+  localFilePath: undefined,
+  localFileHbBookId: undefined,
+  localFileHbBookTitle: undefined,
+  localFileVirtualUrl: undefined,
+  localFileHbPath: undefined,
+  localFileConverting: false,
+  localFileLoadingType: undefined,
+  localFileDownloadProgress: undefined,
+} as const satisfies Partial<Tab>
 
 export const useLocalFileStore = defineStore('localFile', () => {
   const tabStore = useTabStore()
@@ -330,6 +350,8 @@ export const useLocalFileStore = defineStore('localFile', () => {
   function cancelConversion(tabId: string) {
     clearDownloadFailure(tabId)
     _converting.delete(tabId)
+    // The Talmud scans' download keeps running in the service (other tractates' tabs may wait on it): only this tab stops waiting.
+    if (leaveTalmudScan(tabId)) return
     const tab = tabStore.tabs.find((t) => t.id === tabId)
     // HebrewBooks download in flight → tell the service to abort it (deletes the partial file).
     if (tab?.localFileHbBookId) {
@@ -356,10 +378,14 @@ export const useLocalFileStore = defineStore('localFile', () => {
   /** Navigate a tab to /pdf-view placeholder while a HebrewBooks download is in progress.
    *  When a bookId is given (dev), start polling the service for live download progress so the
    *  loading text under the spinner shows MB / %. */
-  function startHbDownload(bookTitle: string, tabId: string, bookId?: string) {
+  /**
+   * `placeholder`: the tab already shows this download's /pdf-view placeholder (its own history entry, made by
+   * useBookEditionOpen): stamped without a second entry, so Back returns to where the reader was in one step.
+   */
+  function startHbDownload(bookTitle: string, tabId: string, bookId?: string, placeholder = false) {
     clearDownloadFailure(tabId)
     _converting.add(tabId)
-    tabStore.updateTab(tabId, {
+    ;(placeholder ? tabStore.stampPlaceholderFile : tabStore.updateTab)(tabId, {
       route: '/pdf-view',
       title: bookTitle,
       localFileName: bookTitle,
@@ -465,12 +491,18 @@ export const useLocalFileStore = defineStore('localFile', () => {
   /** Try again: the same book in the same tab (restoreTab: folder, cache, then a download). */
   function retryHbDownload(tabId: string) {
     clearDownloadFailure(tabId)
+    const tab = tabStore.tabs.find((x) => x.id === tabId)
+    if (tab && isTalmudScanWait(tab)) {
+      startTalmudScanDownload(tabId, tab.pdfSourceBookId!, tab.title ?? '')
+      return
+    }
     void restoreTab(tabId, true)
   }
 
-  /** Close the popup: the tab goes back to the HebrewBooks page. */
+  /** Close the popup: the tab goes back to the HebrewBooks page (a Talmud scan's: to its book). */
   function closeFailedDownload(tabId: string) {
     clearDownloadFailure(tabId)
+    if (leaveTalmudScan(tabId)) return
     tabStore.updateTab(tabId, {
       route: '/hebrewbooks',
       title: t('stores.tabTitle.hebrewbooks'),
@@ -478,6 +510,104 @@ export const useLocalFileStore = defineStore('localFile', () => {
       localFileVirtualUrl: undefined,
       localFileName: undefined,
     })
+  }
+
+  // ── Otzaria's Talmud Bavli scans: downloaded (the library came without them), then the tractate opens in its tab ──
+  const libraryDownload = useSeforimLibraryDownload()
+  /**
+   * A tab waiting for its tractate's scan: a PDF tab of a text book (pdfSourceBookId) with no file of its own yet -
+   * no path, no HebrewBooks book (every other PDF tab has one of them from its first patch). Read off the tab, so a
+   * restart mid-download resumes it (restoreTab) and a tab that moved on is never taken for one.
+   */
+  function isTalmudScanWait(tab: Tab): boolean {
+    return tab.route === '/pdf-view' && tab.pdfSourceBookId != null && !tab.localFilePath && !tab.localFileHbBookId
+  }
+
+  /** The tab stops waiting for a Talmud scan and goes back to its book's text. False when it was not waiting for one. */
+  function leaveTalmudScan(tabId: string): boolean {
+    const tab = tabStore.tabs.find((x) => x.id === tabId)
+    if (!tab || !isTalmudScanWait(tab)) return false
+    tabStore.updateTab(tabId, {
+      ...NO_FILE,
+      route: '/book-view',
+      title: '',
+      bookId: tab.pdfSourceBookId,
+      openTocLineIndex: tab.pdfSourceLineIndex,
+    })
+    return true
+  }
+
+  /**
+   * The tab (already its /pdf-view placeholder, opened from the book by useBookEditionOpen) shows the download, then
+   * the tractate's scan - its path saved in the tab, so a restore never downloads again.
+   */
+  function startTalmudScanDownload(tabId: string, bookId: number, title: string) {
+    clearDownloadFailure(tabId)
+    _converting.add(tabId)
+    tabStore.stampPlaceholderFile(tabId, {
+      title,
+      localFileName: title,
+      localFileConverting: true,
+      localFileLoadingType: 'downloading',
+      localFileDownloadProgress: undefined,
+      localFileVirtualUrl: undefined,
+    }, false)
+    void downloadTalmudScan(tabId, bookId)
+  }
+
+  /**
+   * Polls, never waits on one frame: the stream's last frame may be an older run's (a stale Failed),
+   * a start may come while another run is busy (a no-op), and a short run may pass between frames.
+   * So: until the scan is on disk, a failure seen after our run ran, or too many starts.
+   */
+  async function downloadTalmudScan(tabId: string, bookId: number) {
+    const waiting = () => {
+      const tab = tabStore.tabs.find((x) => x.id === tabId)
+      return _converting.has(tabId) && !!tab && isTalmudScanWait(tab) && tab.pdfSourceBookId === bookId
+    }
+    const talmudPath = async () => (await getHebrewBooksEditions(bookId)).talmudPdfPath
+    let path: string | null = null
+    try {
+      path = await talmudPath()
+      let starts = 0
+      let sawRunning = false
+      let idleSince = 0
+      while (!path && waiting()) {
+        if (Date.now() - idleSince > TALMUD_IDLE_RESTART_MS) {
+          if (starts >= TALMUD_MAX_STARTS) break
+          await serviceCall('startTalmudPdfDownload', {})
+          starts++
+          sawRunning = false
+          idleSince = Date.now()
+        }
+        await new Promise<void>((done) => setTimeout(done, 1000))
+        if (!waiting()) return
+        const frame = libraryDownload.frame.value
+        if (frame?.running) {
+          sawRunning = true
+          idleSince = Date.now()
+          const percent = frame.phase === SeforimLibraryDownloadPhase.DownloadingTalmudPdfs && frame.total > 0
+            ? Math.min(100, (frame.received / frame.total) * 100) : NaN
+          tabStore.updateTabWithoutHistory(tabId, {
+            localFileDownloadProgress: Number.isNaN(percent) ? libraryDownload.statusText.value || undefined : `${percent.toFixed(0)}%`,
+          })
+          continue
+        }
+        path = await talmudPath()
+        if (sawRunning && frame?.phase === SeforimLibraryDownloadPhase.Failed) break
+      }
+    } catch (error) {
+      console.error('[talmud-scan] downloading the Talmud scans failed', { tabId, bookId, error })
+    }
+    if (!waiting()) return
+    if (!path) {
+      console.error('[talmud-scan] the Talmud scan is still missing after the download', { bookId, frame: libraryDownload.frame.value })
+      failHbDownload(tabId, t('bookView.toolbar.scanDownloadFailed'))
+      return
+    }
+    _converting.delete(tabId)
+    tabStore.stampPlaceholderFile(tabId, { localFilePath: path, localFileConverting: false, localFileLoadingType: undefined, localFileDownloadProgress: undefined })
+    void restoreTab(tabId, true)
   }
 
   /** Open a HebrewBooks PDF directly (used by session restore). */
@@ -547,6 +677,9 @@ export const useLocalFileStore = defineStore('localFile', () => {
         })
       }
       // redownload: true — stays in _converting, poller runs, hbPdfReady push event will finish it
+    } else if (isTalmudScanWait(tab)) {
+      // Closed mid-download: the download goes on.
+      startTalmudScanDownload(tabId, tab.pdfSourceBookId!, tab.title ?? '')
     } else if (tab.localFilePath) {
       const ext = tab.localFilePath.substring(tab.localFilePath.lastIndexOf('.')).toLowerCase()
       if (ext === '.txt') {
@@ -666,6 +799,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
     loadingType,
     downloadErrorMessage,
     downloadFailures,
+    startTalmudScanDownload,
     retryHbDownload,
     closeFailedDownload,
     startLocalFileConversion,

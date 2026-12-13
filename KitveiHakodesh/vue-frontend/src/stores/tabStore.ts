@@ -1803,6 +1803,21 @@ export const useTabStore = defineStore('tabs', () => {
     if (tab) Object.assign(tab, patch)
   }
 
+  /**
+   * A placeholder tab learns which file it shows (a download's book id, the downloaded file's path): the tab's
+   * CURRENT history frame and its recents row take the file too, with no new frame. So Back from the placeholder's
+   * navigation is one step, and Forward / the recents row reopen the file, not an empty page. `inRecents` false:
+   * the file is not known yet (a download's name only), so no recents row that could not reopen it.
+   */
+  function stampPlaceholderFile(tabId: string, patch: Partial<Omit<Tab, 'id'>>, inRecents = true) {
+    const tab = tabs.value.find((t) => t.id === tabId)
+    if (!tab) return
+    Object.assign(tab, patch)
+    const location = locationFromTab(tab, nextRecentStamp(), capturePosition(tab))
+    updateCurrentLocation(tabId, location)
+    if (inRecents && isRecentsWorthy(tab) && !isUnlistedSite(tab)) recentLocations.value = recordVisit(recentLocations.value, location)
+  }
+
   // ── Moving a tab to another desktop window (webview-host/tabMove.ts) ─────────
   // A moved tab arrives exactly like a tab restored after a restart: the entry it
   // carries is what persistTabs would write for it, and nothing transient travels.
@@ -1969,6 +1984,7 @@ export const useTabStore = defineStore('tabs', () => {
     updateActiveTab,
     updateTab,
     updateTabWithoutHistory,
+    stampPlaceholderFile,
     openNewHomeTab,
     navigateToDestination,
     consumeFreshSearch,

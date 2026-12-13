@@ -2,7 +2,8 @@
  * The commentary panels of a reading view that has no library book of its own - the PDF
  * viewer and FastDocView. They are the book view's panels (useCommentaryPanelSlot), each
  * always linked to a library book (useLinkedCommentaryBook): by default the book whose
- * title the file's name gives (`defaultBookName`, the word "על" disregarded), else the one
+ * title the file's name gives (`defaultBookName`, the word "על" disregarded) - or the text book a
+ * scanned edition was opened from (`defaultBookId`) - else the one
  * the reader picks in the panel's book tab. A panel follows the reader's place (`hostPlace`:
  * the titles of the PDF's outline entry or the document's headings at the place shown) to
  * the matching section of its book while its sync mode is on.
@@ -42,12 +43,18 @@ export function useDocumentCommentaryPanels(options: {
   tabId: string
   /** The file's name: the default book of every panel is the library book it names. */
   defaultBookName: () => string | null
+  /** The text book a scanned edition of it was opened from: the default book, ahead of the file's name. */
+  defaultBookId?: () => number | null
+  /** The PDF is a scanned edition of the default book: its panels leave out the commentaries printed on the page. */
+  scannedEdition?: () => boolean
   /** The titles of the reader's place, root first, or null when unknown. */
   hostPlace: () => readonly string[] | null
   /** Each panel's view (CommentaryPanelsLayout.view). */
   viewRefs: Record<CommentarySlot, ViewRef>
 }) {
   const userAnnotations = createCommentaryUserAnnotations()
+  /** Every panel's default book (below). */
+  const defaultBook = ref<{ bookId: number; title: string } | null>(null)
   // No book of its own: no line to pick, no TOC, nothing that follows a scroll of lines.
   const noLine = ref<number | null>(null)
   const shared = {
@@ -61,7 +68,7 @@ export function useDocumentCommentaryPanels(options: {
     tocEntries: () => [],
     tocSearchTree: () => undefined,
     selectTocEntryLine: () => {},
-    scannedDafBookTitle: () => null,
+    scannedDafBookTitle: () => (options.scannedEdition?.() ? defaultBook.value?.title ?? null : null),
     sectionLineIds: () => null,
     sectionRange: () => null,
     userAnnotations,
@@ -98,12 +105,19 @@ export function useDocumentCommentaryPanels(options: {
     userAnnotations,
   )
 
-  // ── The default book: the one the file's name names ─────────────────────────
-  const defaultBook = ref<{ bookId: number; title: string } | null>(null)
+  // ── The default book: the text book the scan was opened from, else the one the file's name names ──
   watch(
-    options.defaultBookName,
-    (name) => {
+    () => [options.defaultBookId?.() ?? null, options.defaultBookName()] as const,
+    ([bookId, name]) => {
       defaultBook.value = null
+      if (bookId != null) {
+        void getBookById(bookId)
+          .then((book) => {
+            if (book?.title && options.defaultBookId?.() === bookId) defaultBook.value = { bookId, title: book.title }
+          })
+          .catch(logged('useDocumentCommentaryPanels: getBookById'))
+        return
+      }
       if (!name) return
       const candidates = bookNameCandidates(name)
       void findBooksByName([candidates.map((title) => ({ title }))])

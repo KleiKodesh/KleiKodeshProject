@@ -156,6 +156,7 @@ useIntervalFn(() => {
     :key="`${paneNavigation.activeTab.id}|${paneNavigation.activeTab.localFilePath ?? paneNavigation.activeTab.localFileName ?? ''}`"
     :tab-id="paneNavigation.activeTab.id"
     :default-book-name="defaultBookName"
+    :default-book-id="paneNavigation.activeTab.pdfSourceBookId ?? null"
     :host-place="outlinePlace"
     :title="paneNavigation.activeTab.title ?? ''"
   >

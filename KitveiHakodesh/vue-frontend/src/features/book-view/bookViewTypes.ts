@@ -183,18 +183,3 @@ export interface TocPersistState {
   altScroll?: TreeViewScrollPosition | null
 }
 
-
-/**
- * A scanned edition shown in the book's own tab, in the text's place (the editions list's
- * "switch to the PDF"): a PDF on this computer, or a HebrewBooks book. Kept per book in the tab
- * (BookState.scannedPdf) until the reader switches back to the text.
- */
-export interface ScannedPdfSource {
-  title: string
-  /** A PDF on this computer (Otzaria's tractate, the reader's own file). */
-  filePath?: string
-  /** A HebrewBooks book (fetched from the reader's folder, the cache, or the site). */
-  hbId?: string
-  /** A Talmud Bavli tractate whose scan is not on disk yet: the view downloads the scans, then opens it. */
-  talmudBookId?: number
-}

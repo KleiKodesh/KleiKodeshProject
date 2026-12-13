@@ -4,9 +4,8 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import { useUserEditionsStore } from '@/stores/userEditionsStore'
 import { useSettingsStore, type EditionsOpenMode } from '@/stores/settingsStore'
-import { injectScannedPdfSwitch } from './scanned/scannedPdfSwitch'
 import { isVstoEnvironment, pickLocalFilePath } from '@/webview-host/bridge'
-import { useBookEditionOpen, userItemAsEdition } from './useBookEditionOpen'
+import { useBookEditionOpen, userItemAsEdition, type EditionOpenPlace } from './useBookEditionOpen'
 import type { HebrewBooksEdition, UserEdition } from '@/webview-host/queries.types'
 import { useI18n } from 'vue-i18n'
 
@@ -19,8 +18,8 @@ import { useI18n } from 'vue-i18n'
  * time; a PDF whose bookmarks do not match opens at its start (useBookEditionOpen).
  * `onPicked` runs when something was picked (the host closes its list).
  *
- * Where it opens (settings editionsOpenMode): in the text's place in this tab (the book view keeps its
- * commentary panels around it), beside the book, or in a tab of its own (not in the Word pane).
+ * Where it opens (settings editionsOpenMode): in the text's place in this tab (the tab moves to the PDF view,
+ * which has its own commentary panels), beside the book, or in a tab of its own (not in the Word pane).
  * `other` (Ctrl+click) opens it in a new tab this once - or, when that is the choice already, in the text's place.
  */
 export function useBookEditionsChoices(
@@ -36,14 +35,11 @@ export function useBookEditionsChoices(
   const isOnline = useOnline()
   const settings = useSettingsStore()
 
-  const switchToScannedPdf = injectScannedPdfSwitch()
-
-  function whereToOpen(other: boolean): EditionsOpenMode {
-    let where = settings.editionsOpenMode
-    if (where === 'switch' && !switchToScannedPdf) where = 'split'
+  function whereToOpen(other: boolean): EditionOpenPlace {
+    let where: EditionsOpenMode = settings.editionsOpenMode
     if (where === 'tab' && isVstoEnvironment) where = 'split'
-    if (other && !isVstoEnvironment) where = where === 'tab' ? (switchToScannedPdf ? 'switch' : 'split') : 'tab'
-    return where
+    if (other && !isVstoEnvironment) where = where === 'tab' ? 'switch' : 'tab'
+    return where === 'switch' ? 'here' : where === 'tab' ? 'tab' : 'beside'
   }
 
   const bookId = computed(() => paneNavigation.activeTab.bookId ?? 0)
@@ -86,16 +82,12 @@ export function useBookEditionsChoices(
 
   function openHebrewBooksEdition(edition: HebrewBooksEdition, other = false) {
     onPicked()
-    const where = whereToOpen(other)
-    if (where === 'switch') switchToScannedPdf?.({ title: edition.title, hbId: String(edition.id) })
-    else editionOpen.openHebrewBooksEdition(edition, where === 'tab')
+    editionOpen.openHebrewBooksEdition(edition, whereToOpen(other))
   }
 
   function openLocalPdf(filePath: string, title: string, other = false) {
     onPicked()
-    const where = whereToOpen(other)
-    if (where === 'switch') switchToScannedPdf?.({ title, filePath })
-    else editionOpen.openLocalPdf(filePath, title, where === 'tab')
+    editionOpen.openLocalPdf(filePath, title, whereToOpen(other))
   }
 
   function openUserItem(item: UserEdition, other = false) {

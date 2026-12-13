@@ -24,6 +24,8 @@ const props = defineProps<{
   tabId: string
   /** The file's name (or its library title): the panels' default book. */
   defaultBookName: string | null
+  /** The text book a scanned edition was opened from: the default book, ahead of the name; its scan prints that book's commentaries. */
+  defaultBookId?: number | null
   /** The titles of the reader's place, root first (the outline entry or the headings shown). */
   hostPlace: () => readonly string[] | null
   /** A panel's own window title. */
@@ -43,6 +45,8 @@ const viewOf = (slot: CommentarySlot) => () => layoutRef.value?.view(slot) ?? nu
 const commentary = useDocumentCommentaryPanels({
   tabId: props.tabId,
   defaultBookName: () => props.defaultBookName,
+  defaultBookId: () => props.defaultBookId ?? null,
+  scannedEdition: () => props.defaultBookId != null,
   hostPlace: () => props.hostPlace(),
   viewRefs: { bottom: viewOf('bottom'), side: viewOf('side'), 'side-left': viewOf('side-left') },
 })

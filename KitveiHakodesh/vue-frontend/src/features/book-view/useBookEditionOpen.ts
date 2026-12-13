@@ -1,6 +1,6 @@
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useHebrewBooks } from '@/features/hebrewbooks/useHebrewBooks'
-import { useLocalFileStore } from '@/stores/localFileStore'
+import { NO_FILE, useLocalFileStore } from '@/stores/localFileStore'
 import { useTabStore, type Tab } from '@/stores/tabStore'
 import { peekBookViewState } from '@/stores/tabStatePersistence'
 import { isVstoEnvironment } from '@/webview-host/bridge'
@@ -27,8 +27,12 @@ export function userItemAsEdition(item: UserEdition): HebrewBooksEdition {
  * edition instead). The PDF opens at the section the reader is in now (read at call time); one
  * whose bookmarks do not match opens at its start.
  *
- * `inNewTab`: a tab of its own instead (the "open in split view" switch off, or Ctrl+click). In the Word pane it opens beside, as always.
+ * `where`: 'beside' (above), 'tab' (a tab of its own - the "open in split view" switch off, or Ctrl+click; in the Word pane it
+ * opens beside, as always), or 'here' (this tab moves to the PDF view in the text's place; Back, or the PDF toolbar's "back to
+ * the text", returns to the book).
  */
+export type EditionOpenPlace = 'beside' | 'tab' | 'here'
+
 export function useBookEditionOpen() {
   const paneNavigation = usePaneNavigation()
   const tabStore = useTabStore()
@@ -56,6 +60,18 @@ export function useBookEditionOpen() {
     return tabStore.openTab({ ...sourceFields(), ...fields }).id
   }
 
+  /** Moves this tab to a /pdf-view placeholder in the text's place, at the reader's section. Returns its tab id. */
+  function openHere(fields: Omit<Tab, 'id' | 'route'>): string {
+    const tabId = paneNavigation.activeTabId
+    tabStore.updateTab(tabId, { ...sourceFields(), ...NO_FILE, bookId: undefined, navNonce: tabStore.nextNavNonce(), ...fields })
+    return tabId
+  }
+
+  /** Where a pick opens: `where`, except that the Word pane has no tabs of its own. */
+  function placeOf(where: EditionOpenPlace): EditionOpenPlace {
+    return where === 'tab' && isVstoEnvironment ? 'beside' : where
+  }
+
   /**
    * The other pane already shows a PDF with unsaved edits: ask first, once, and run `open` only
    * after the reader agreed (the tab patches inside then pass the same guard without asking again).
@@ -66,9 +82,10 @@ export function useBookEditionOpen() {
     return !!otherId && tabStore.guardPdfLeave(otherId, open)
   }
 
-  function openHebrewBooksEdition(edition: HebrewBooksEdition, inNewTab = false) {
-    if (inNewTab && !isVstoEnvironment) {
-      openEditionIn(edition, openInNewTab({ title: edition.title }))
+  function openHebrewBooksEdition(edition: HebrewBooksEdition, where: EditionOpenPlace = 'beside') {
+    const place = placeOf(where)
+    if (place === 'tab' || place === 'here') {
+      openEditionIn(edition, (place === 'tab' ? openInNewTab : openHere)({ title: edition.title }))
       return
     }
     if (guardOtherPane(() => openHebrewBooksEdition(edition))) return
@@ -77,9 +94,10 @@ export function useBookEditionOpen() {
   }
 
   /** A PDF on this computer (one of the reader's own items, or the Talmud scan). */
-  function openLocalPdf(filePath: string, title: string, inNewTab = false) {
-    if (inNewTab && !isVstoEnvironment) {
-      void localFileStore.restoreTab(openInNewTab({ title, localFileName: title, localFilePath: filePath }))
+  function openLocalPdf(filePath: string, title: string, where: EditionOpenPlace = 'beside') {
+    const place = placeOf(where)
+    if (place === 'tab' || place === 'here') {
+      void localFileStore.restoreTab((place === 'tab' ? openInNewTab : openHere)({ title, localFileName: title, localFilePath: filePath }))
       return
     }
     if (guardOtherPane(() => openLocalPdf(filePath, title))) return
@@ -87,5 +105,5 @@ export function useBookEditionOpen() {
     if (tabId) void localFileStore.restoreTab(tabId)
   }
 
-  return { openHebrewBooksEdition, openLocalPdf }
+  return { openHebrewBooksEdition, openLocalPdf, openHere }
 }
