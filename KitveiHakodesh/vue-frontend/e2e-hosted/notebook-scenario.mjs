@@ -646,8 +646,12 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       await frame()
       return Math.round(performance.now() - t0)
     }, count - 1)
+    const visibleBlocks = () => page.evaluate(() => [...document.querySelectorAll('.paged-block[data-block]')].filter((b) => b.offsetParent).map((b) => Number(b.dataset.block)))
+    const shownAfter = await visibleBlocks()
+    // the block's page brought back into view if the redraw moved it (the view keeps its reading position by anchor)
+    if (!shownAfter.includes(shownBlock)) { log(`block ${shownBlock} not shown after the refetch (shown ${shownAfter.slice(0, 3)}..${shownAfter.slice(-3)}): jumped to it`); await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), shownBlock) }
     await waitFor('the shown page shows the file\'s new text', async () => (await shownText())?.startsWith('קקק '), 15_000)
-      .catch(async (e) => { throw new Error(`${e.message}: block ${shownBlock} shows ${JSON.stringify(await shownText())}`) })
+      .catch(async (e) => { throw new Error(`${e.message}: block ${shownBlock} shows ${JSON.stringify(await shownText())}; shown blocks ${JSON.stringify((await visibleBlocks()).slice(0, 20))}; pages ${JSON.stringify(await page.evaluate(() => { const st = window.__fastDocViewTest.pagesState(); return st && { mounted: st.mountedPages, dirty: st.dirtyBlocks, err: st.lastError, visible: st.visiblePages } }))}`) })
     const after = await page.evaluate(() => window.__fastDocViewTest.pagesState())
     if (after?.lastError) throw new Error(`pages: ${after.lastError}`)
     result('pages.refetch50k.ms', ms)
