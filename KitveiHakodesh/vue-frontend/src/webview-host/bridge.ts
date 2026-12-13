@@ -6,6 +6,7 @@
  * Push events from C# arrive via window.__onWebviewEvent (registered in db.ts).
  */
 
+import { openServiceSetupFailure, type OpenServiceSetupResult } from './openServiceSetupResult'
 import { hasHostBridge, emitWebviewEvent } from './seforimDb'
 import { opensInFastDocView } from '@/utils/fastDocViewFiles'
 import { serviceCall, serviceCallVoid, serviceStream } from './serviceClient'
@@ -1804,13 +1805,13 @@ async function getServiceStatus(): Promise<{ canInstall: boolean; setupAvailable
  * Windows service (the app itself never asks for admin rights). error: SetupMissing,
  * SetupAlreadyOpen, SetupDeclined or SetupFailed; detail: the host's full reason (path, exception).
  */
-export async function openServiceSetup(): Promise<{ ok: boolean; error?: string; detail?: string }> {
+export async function openServiceSetup(): Promise<OpenServiceSetupResult> {
   try {
-    const reply = await action<{ ok?: boolean; error?: string | null; detail?: string | null }>('openServiceSetup')
-    return { ok: reply?.ok ?? false, error: reply?.error ?? undefined, detail: reply?.detail ?? undefined }
+    await action<{ ok?: boolean }>('openServiceSetup')
+    return { ok: true }
   } catch (error) {
     console.error('[service] openServiceSetup failed:', error)
-    return { ok: false, error: 'SetupFailed', detail: String(error) }
+    return openServiceSetupFailure(error)
   }
 }
 
