@@ -84,24 +84,17 @@ namespace KitveiHakodesh.Core.SeforimDb
             return new BookInfoData(book, level, bannerText, bannerBookTitle);
         }
 
-        /// <summary>The (id, title, line) of the book's TOC entries titled exactly <paramref name="title"/> (FindTocEntriesByExactTitle).</summary>
-        internal List<(int Id, string Text, int LineIndex)> ReadTocEntriesByExactTitle(int bookId, string title)
-            => ReadTocCandidates(SeforimDbSqlStrings.FindTocEntriesByExactTitle, bookId, "@title", title);
-
-        /// <summary>The (id, title, line) of the book's TOC entries that may carry the title key <paramref name="key"/> (FindTocEntriesByTitleKey).</summary>
-        internal List<(int Id, string Text, int LineIndex)> ReadTocEntriesByTitleKey(int bookId, string key)
-            => ReadTocCandidates(SeforimDbSqlStrings.FindTocEntriesByTitleKey, bookId, "@key", key);
-
-        private List<(int Id, string Text, int LineIndex)> ReadTocCandidates(string sql, int bookId, string name, string value)
+        /// <summary>The (id, line) of the book's TOC entries titled exactly <paramref name="title"/> (FindTocEntriesByExactTitle).</summary>
+        internal List<(int Id, int LineIndex)> ReadTocEntriesByExactTitle(int bookId, string title)
         {
-            var rows = new List<(int, string, int)>();
+            var rows = new List<(int, int)>();
             using var conn = Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = sql;
+            cmd.CommandText = SeforimDbSqlStrings.FindTocEntriesByExactTitle;
             cmd.Parameters.AddWithValue("@bookId", bookId);
-            cmd.Parameters.AddWithValue(name, value);
+            cmd.Parameters.AddWithValue("@title", title);
             using var reader = cmd.ExecuteReader();
-            while (reader.Read()) rows.Add((reader.GetInt32(0), reader.GetString(1), reader.GetInt32(2)));
+            while (reader.Read()) rows.Add((reader.GetInt32(0), reader.GetInt32(1)));
             return rows;
         }
 
