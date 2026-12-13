@@ -220,6 +220,7 @@ jobs:
           & $T --resumable-walk-selftest --root Q:\kkrw-nojournal; if ($LASTEXITCODE) { $fail++ }
           if ($fail) { throw "$fail selftest run(s) failed" }
       - name: Real Windows service (LocalSystem) follows VHD arrival, letter change and removal
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           . ./.github/scripts/no-admin-vhd.ps1
