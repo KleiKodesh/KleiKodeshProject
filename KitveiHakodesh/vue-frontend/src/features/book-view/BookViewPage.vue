@@ -14,9 +14,6 @@ import type { BookBookmark } from '@/stores/bookBookmarks'
 import BookViewToolbar from './BookViewToolbar.vue'
 import BookViewLinesContent from './lines/BookViewLinesContent.vue'
 import BookViewPagesView from './pages/BookViewPagesView.vue'
-import BookViewScannedPdf from './scanned/BookViewScannedPdf.vue'
-import { provideScannedPdfSwitch } from './scanned/scannedPdfSwitch'
-import type { BookPdfControls } from '@/features/pdf-reader/bookPdfControls'
 import type { TocEntry } from '@/webview-host/queries.types'
 import { usePrintBook } from './pages/usePrintBook'
 import BookViewPrintDialog from './pages/BookViewPrintDialog.vue'
@@ -45,7 +42,6 @@ import { useCommentaryColumns } from './commentary/useCommentaryColumns'
 import { cancelWordExport, isVstoEnvironment } from '@/webview-host/bridge'
 import { getLinesPaged } from '@/webview-host/seforimApi'
 import { slotForSearchMode } from './bookViewTypes'
-import type { ScannedPdfSource } from './bookViewTypes'
 import { useI18n } from 'vue-i18n'
 import ReadAloudPanel from '@/components/readAloud/ReadAloudPanel.vue'
 import { useReadAloud } from '@/composables/readAloud/useReadAloud'
@@ -108,7 +104,7 @@ const {
   bookProtection,
   publisherBanner,
   hasVersions, versions, activeVersionId, selectVersion, versionPersistState, loadVersions, loadHebrewBooksEditions,
-  hebrewBooksEditions, hebrewBooksTalmudPdfPath, hebrewBooksTalmudPdfDownloadable, showingScannedPdf,
+  hebrewBooksEditions, hebrewBooksTalmudPdfPath, hebrewBooksTalmudPdfDownloadable,
   tocEntries, tocSearchTree, altTocPane, tocLoading, tocError, restoredTocState, tocLoaded,
   altTocLabelMap, selectedSectionLineIds, manualSelectionLineIds,
   getHighlightsForLine, applyHighlight, clearHighlight,
@@ -118,7 +114,7 @@ const {
   prepareCommentaryExportData, prepareCommentaryExportTargets, resolveCommentaryWordLinkTarget,
   commentaryTocPaths,
   currentScrollLineIndex,
-  idbResolved, restoredPagesView, restoredPages, restoredScannedPdf, initialLineIndex, initialScrollTop, initialScrollOffset,
+  idbResolved, restoredPagesView, restoredPages, initialLineIndex, initialScrollTop, initialScrollOffset,
   flashOpenLine,
   activeMatchCount, activeMatchIdx, contentSearch,
   onLinesScrolled, onLinesMoveEnd, onTocSelect, onAltTocSelect,
@@ -386,87 +382,6 @@ async function togglePagesView() {
   }
 }
 
-// ── A scanned edition in the text's place (the editions list's "switch to the PDF") ──
-// The book view stays around it: its commentary panels (open ones stay open), their places and
-// filters. Kept per book in the tab (BookState.scannedPdf) until the reader switches back.
-const scannedPdf = ref<ScannedPdfSource | null>(bookId != null ? peekBookViewState(tabId, bookId)?.scannedPdf ?? null : null)
-/** Reopened on the PDF (a restore, not a switch): the first section keeps the panels' own saved places. */
-let scannedRestored = scannedPdf.value != null
-watch(restoredScannedPdf, (saved) => {
-  scannedPdf.value = saved ?? null
-  if (saved) scannedRestored = true
-}, { flush: 'sync' })
-// Over the scan the panels leave out the commentaries the daf prints itself.
-watch(scannedPdf, (source) => { showingScannedPdf.value = source != null }, { immediate: true })
-/** The section the PDF opens at: the reader's section when they switched (none on a restore: the PDF's own saved place). */
-const scannedOutlineTarget = ref<string | null>(null)
-/** The book's TOC entry of the PDF's page; null when the PDF's outline is not the book's TOC. */
-const scannedSection = ref<TocEntry | null>(null)
-
-async function switchToScannedPdf(source: ScannedPdfSource) {
-  if (bookId == null) return
-  scannedOutlineTarget.value = tabStore.tabs.find((tab) => tab.id === tabId)?.tocPath ?? null
-  scannedRestored = false
-  scannedSection.value = null
-  scannedPdf.value = source
-  // after the text view's own leaving save (it unmounts with this change)
-  await nextTick()
-  const saved = peekBookViewState(tabId, bookId)
-  void tabStore.setBookViewState(tabId, bookId, { scrollIndex: currentScrollLineIndex.value, scrollOffset: 0, ...saved, scannedPdf: source })
-}
-provideScannedPdfSwitch((source) => void switchToScannedPdf(source))
-/** The Talmud scan downloaded in the view: the tab keeps its path, so a restore opens it and never downloads again. */
-function keepDownloadedScan(filePath: string) {
-  const saved = bookId != null ? peekBookViewState(tabId, bookId) : null
-  if (bookId == null || !saved?.scannedPdf?.talmudBookId) return
-  void tabStore.setBookViewState(tabId, bookId, { ...saved, scannedPdf: { title: saved.scannedPdf.title, filePath } })
-}
-
-/** Back to the text, at the section the PDF shows (when its outline is the book's TOC). */
-function switchBackToText() {
-  if (bookId == null) return
-  const lineIndex = scannedSection.value?.lineIndex ?? null
-  if (lineIndex != null) {
-    initialLineIndex.value = undefined
-    initialScrollTop.value = lineIndex
-    initialScrollOffset.value = 0
-  }
-  scannedPdf.value = null
-  scannedSection.value = null
-  const { scannedPdf: _dropped, ...saved } = peekBookViewState(tabId, bookId) ?? { scrollIndex: 0, scrollOffset: 0 }
-  void tabStore.setBookViewState(tabId, bookId, { ...saved, ...(lineIndex != null ? { scrollIndex: lineIndex, scrollOffset: 0 } : {}) })
-}
-
-/** The PDF shows another section of the book: the TOC, the tab's breadcrumb and every commentary panel follow it (always: the PDF has no line to click). */
-function onScannedSection(entry: TocEntry | null) {
-  scannedSection.value = entry
-  if (!entry) return
-  if (activeTocEntryId.value !== entry.id) {
-    activeTocEntryId.value = entry.id
-    tabStore.updateTabWithoutHistory(tabId, { tocPath: getTocPath(entry) })
-  }
-  if (entry.lineId == null) return
-  if (scannedRestored) {
-    scannedRestored = false
-    return
-  }
-  // As a TOC line picked in the text (the same section again is a no-op).
-  onLineSelected(entry.lineId, false)
-}
-
-/** What the PDF toolbar adds for this book: the way back, the commentary panels, the related books. */
-const scannedPdfControls = computed<BookPdfControls | null>(() => bookId == null ? null : {
-  bookId,
-  relatedLineIndex: () => scannedSection.value?.lineIndex ?? currentScrollLineIndex.value,
-  hasRelatedBooks: hasRelatedBooks.value,
-  canUseSidePanel: isWideScreen.value,
-  open: {
-    bottom: panels.bottom.visible.value,
-    side: sideCommentaryOpen.value || isDetached('side'),
-    'side-left': sideLeftCommentaryOpen.value || isDetached('side-left'),
-  },
-})
-
 /** Print: a dedicated paginator prepares every page from either view; the reader's view is never switched. */
 const print = usePrintBook({
   tabId,
@@ -665,9 +580,8 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
             <template #column-top>
               <!-- The toolbar docks to the edge of the text column only (reading-frame, readingToolbar.css):
                    the side commentary columns run the full height beside it. -->
-              <!-- A scanned edition in the text's place has the PDF's own toolbar (with the book's controls on it). -->
               <BookViewToolbar
-                v-if="toolbarVisible && !scannedPdf"
+                v-if="toolbarVisible"
                 ref="toolbarRefEl"
                 v-bind="toolbarProps"
                 @load-menu-lists="loadVersions(); loadHebrewBooksEditions()"
@@ -700,19 +614,8 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                  scroller takes its start row as an argument of its creation,
                  it is never opened at the top and moved afterwards. -->
             <!-- The Pages view takes the lines view's place (the commentary panels stay as they are). -->
-            <BookViewScannedPdf
-              v-if="idbResolved && scannedPdf && scannedPdfControls"
-              :source="scannedPdf"
-              :outline-target="scannedOutlineTarget"
-              :book="scannedPdfControls"
-              :toc-entries="tocEntries"
-              @section="onScannedSection"
-              @back-to-text="switchBackToText"
-              @downloaded="keepDownloadedScan"
-              @toggle-commentary="toggleCommentaryPanel"
-            />
             <BookViewPagesView
-              v-else-if="idbResolved && pagesView"
+              v-if="idbResolved && pagesView"
               ref="pagesViewRef"
               :lines="lines"
               :active-version-id="activeVersionId"
@@ -802,7 +705,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
           <!-- Search bar (floats inside content-area) -->
           <BookViewSearchBar
             ref="searchBarRef"
-            :visible="searchVisible && !scannedPdf"
+            :visible="searchVisible"
             :toolbar-position="toolbarPosition"
             :match-count="activeMatchCount"
             :current-match="activeMatchIdx"
@@ -819,7 +722,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
 
           <!-- The side panel: a dropdown from its toolbar button (SidePanel). -->
           <ReaderSideBar
-            v-if="sidePanelVisible && !scannedPdf"
+            v-if="sidePanelVisible"
             v-model:mode="sideMode"
             :modes="sideModes"
             :toggle-button-el="sidePanelToggleButtonEl"

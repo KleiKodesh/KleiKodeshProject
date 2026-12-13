@@ -31,7 +31,6 @@ import {
   IconSquareShadow20Regular,
   IconTextT20Regular,
 } from '@iconify-prerendered/vue-fluent'
-import type { BookPdfControls } from './bookPdfControls'
 import type { CommentarySlot } from '@/features/book-view/bookViewTypes'
 import { commentaryPanelButtons, type CommentaryPanelsControls } from '@/features/book-view/commentary/commentaryPanelButtons'
 import { revealFileInFolder } from '@/webview-host/bridge'
@@ -68,6 +67,7 @@ import { MAX_SCALE, MIN_SCALE, ScrollMode, SpreadMode, type ScalePreset } from '
 import BookViewRelatedBooksDropdown from '@/features/book-view/BookViewRelatedBooksDropdown.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
+import { NO_FILE } from '@/stores/localFileStore'
 import { peekBookViewState } from '@/stores/tabStatePersistence'
 
 const props = defineProps<{
@@ -98,9 +98,9 @@ const props = defineProps<{
   dirty?: boolean
   /** A print is being prepared (until its dialog is up): the print button is a turning X that cancels it. */
   printing?: boolean
-  /** A scanned edition shown in its book's tab: the way back to the text, the book's commentary panels and related books. */
-  book?: BookPdfControls | null
-  /** The commentary panels around a PDF of no book (CommentaryPanelsLayout): their buttons. */
+  /** The text book's line of the page shown (the outline matched to the book's TOC), or null: "back to the text" goes there. */
+  shownBookLine?: (bookId: number) => Promise<number | null>
+  /** The commentary panels around the PDF (CommentaryPanelsLayout): their buttons. */
   commentaryPanels?: CommentaryPanelsControls | null
 }>()
 
@@ -137,8 +137,6 @@ const emit = defineEmits<{
   toggleOrganizer: []
   save: []
   saveAs: []
-  /** Back to the book's text (a scanned edition in its book's tab). */
-  backToText: []
   toggleCommentary: [slot: CommentarySlot]
 }>()
 
@@ -154,11 +152,10 @@ const toolbarEl = ref<HTMLElement | null>(null)
 // A scanned edition opened from a text book: that book's related books, as in the book view.
 const paneNavigation = usePaneNavigation()
 const tabStore = useTabStore()
-const sourceBookId = computed(() => props.book?.bookId ?? paneNavigation.activeTab.pdfSourceBookId)
+const sourceBookId = computed(() => paneNavigation.activeTab.pdfSourceBookId)
 const relatedBooksRef = ref<InstanceType<typeof BookViewRelatedBooksDropdown> | null>(null)
 /** The text book's top line: live when it is beside the PDF (the other pane), else where it was when the PDF opened. */
 function sourceLineIndex(): number {
-  if (props.book) return props.book.relatedLineIndex()
   const tab = paneNavigation.activeTab
   const bookId = tab.pdfSourceBookId
   const otherId = tab.splitOf ?? tabStore.splitPaneOf(tab.id)?.id
@@ -167,9 +164,32 @@ function sourceLineIndex(): number {
   return live ?? tab.pdfSourceLineIndex ?? 0
 }
 
-/** The commentary panels' buttons (a scanned edition in its book's tab, or a PDF of no book). */
+/** The text book is in the other pane of this tab (the scan opened beside it). */
+function sourceBookBeside(): boolean {
+  const tab = paneNavigation.activeTab
+  const otherId = tab.splitOf ?? tabStore.splitPaneOf(tab.id)?.id
+  return otherId != null && tabStore.tabs.find((t) => t.id === otherId)?.bookId === tab.pdfSourceBookId
+}
+/**
+ * Back to the book's text in this tab (a scan opened from it, not beside it): at the daf the PDF shows when its
+ * outline is the book's TOC, else where the book was left (its own saved place).
+ */
+const canGoBackToText = computed(() => sourceBookId.value != null && !sourceBookBeside())
+async function backToText() {
+  const tab = paneNavigation.activeTab
+  const bookId = tab.pdfSourceBookId
+  if (bookId == null) return
+  const line = await props.shownBookLine?.(bookId).catch((error) => {
+    console.error('[pdf-reader] matching the page to the book failed', { bookId, error })
+    return null
+  }) ?? null
+  if (paneNavigation.activeTab.id !== tab.id || tab.pdfSourceBookId !== bookId) return
+  tabStore.updateTab(tab.id, { ...NO_FILE, route: '/book-view', title: '', bookId, openTocLineIndex: line ?? undefined, navNonce: tabStore.nextNavNonce() })
+}
+
+/** The commentary panels' buttons. */
 // Even with no commentaries of the book's own: a panel can show another book's.
-const commentaryButtons = computed(() => commentaryPanelButtons(props.book ?? props.commentaryPanels, t))
+const commentaryButtons = computed(() => commentaryPanelButtons(props.commentaryPanels, t))
 
 const pageNumbers = usePageNumberPlace(() => emit('stampPageNumbers'))
 // Dropdowns: the button shows the chosen item's icon, its name in the tooltip.
@@ -223,7 +243,7 @@ const OVERFLOW_ORDER = [
 type OverflowKey = (typeof OVERFLOW_ORDER)[number]
 /** The controls in the order the toolbar shows them, with their group, zone and width. */
 /** A book's scan (the book view's PDF): the bookmark and note buttons sit at the end, with the tools, and the hand tool is in the more menu. Fixed for the toolbar's life. */
-const bookScan = !!props.book
+const bookScan = paneNavigation.activeTab.pdfSourceBookId != null
 const MARK_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
   { key: 'bookmark', group: bookScan ? 'marks' : 'panels', zone: bookScan ? 'end' : 'start' },
   { key: 'note', group: bookScan ? 'marks' : 'panels', zone: bookScan ? 'end' : 'start' },
@@ -303,8 +323,8 @@ const { hasToolbarOverflow, overflowedInToolbarOrder, toolbarButtonVisible: grou
   TOOLBAR_ITEMS,
   OVERFLOW_ORDER,
   // Save only while there is something to save: no room is kept for a button not drawn.
-  (k) => !onThisBar(k) ? false : k === 'related' ? sourceBookId.value != null && (!props.book || props.book.hasRelatedBooks)
-    : k === 'back-to-text' ? !!props.book : k === 'commentaries' ? commentaryButtons.value.length > 0 : k === 'file-location' ? !!props.filePath : k === 'save' ? !!props.canSave : true,
+  (k) => !onThisBar(k) ? false : k === 'related' ? sourceBookId.value != null
+    : k === 'back-to-text' ? canGoBackToText.value : k === 'commentaries' ? commentaryButtons.value.length > 0 : k === 'file-location' ? !!props.filePath : k === 'save' ? !!props.canSave : true,
   isVertical,
 )
 /** Whether a control is drawn on this bar now: it belongs here and has not collapsed. */
@@ -365,7 +385,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       items.push({ icon: IconPdfLastPage, label: t('pdfReader.lastPage'), shortcut: K.lastPage, action: () => emit('jumpToPage', props.pageCount) })
     } else if (key === 'search') items.push({ type: 'checkbox', label: withKey(t('pdfReader.search'), K.search), icon: IconSearch20Regular, checked: props.searchVisible, onChange: () => { emit('toggleSearch'); moreMenu.value?.hide() } })
     else if (key === 'back-to-text') {
-      if (props.book) items.push({ icon: IconTextT20Regular, label: t('pdfReader.backToText'), action: () => emit('backToText') })
+      if (canGoBackToText.value) items.push({ icon: IconTextT20Regular, label: t('pdfReader.backToText'), action: backToText })
     } else if (key === 'commentaries') {
       for (const b of commentaryButtons.value) items.push({ type: 'checkbox', icon: b.open ? b.iconOn : b.iconOff, label: b.label, checked: b.open, onChange: () => { moreMenu.value?.hide(); emit('toggleCommentary', b.slot) } })
     } else if (key === 'related') {
@@ -529,8 +549,8 @@ function discardZoom(event: KeyboardEvent) {
       <IconSearch20Regular />
     </button>
     </template>
-    <template v-if="book && shown('back-to-text')">
-    <button :title="$t('pdfReader.backToText')" @click="emit('backToText')">
+    <template v-if="shown('back-to-text')">
+    <button :title="$t('pdfReader.backToText')" @click="backToText">
       <IconTextT20Regular />
     </button>
     </template>

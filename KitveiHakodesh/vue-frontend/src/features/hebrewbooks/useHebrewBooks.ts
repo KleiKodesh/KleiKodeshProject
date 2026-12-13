@@ -127,13 +127,13 @@ export function useHebrewBooks() {
    * then shows the PDF - the book view opens editions this way in the tab's second pane.
    */
   function openEditionIn(edition: HebrewBooksEdition, tabId: string) {
-    startBookDownload(editionAsHebrewBook(edition), tabId)
+    startBookDownload(editionAsHebrewBook(edition), tabId, true)
   }
 
-  /** Records the access and starts the download into `tabId`, which then shows the PDF. */
-  function startBookDownload(book: HebrewBook, tabId: string) {
+  /** Records the access and starts the download into `tabId`, which then shows the PDF. `placeholder`: see startHbDownload. */
+  function startBookDownload(book: HebrewBook, tabId: string, placeholder = false) {
     trackAccess(book)
-    localFileStore.startHbDownload(book.title, tabId, String(book.id))
+    localFileStore.startHbDownload(book.title, tabId, String(book.id), placeholder)
     triggerHbDownload(
       String(book.id),
       book.title,

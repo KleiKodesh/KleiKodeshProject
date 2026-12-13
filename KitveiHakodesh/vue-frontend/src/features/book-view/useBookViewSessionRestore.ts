@@ -97,8 +97,6 @@ export function useBookViewSessionRestore(
   const restoredPagesView = ref(false)
   /** The tab's saved Pages view choices (fit, paper, arrangement), or null for none. Applied by BookViewPage. */
   const restoredPages = ref<NonNullable<BookState['pages']> | null>(null)
-  /** The scanned edition the tab showed in the text's place, or null for the text. Applied by BookViewPage. */
-  const restoredScannedPdf = ref<BookState['scannedPdf'] | null>(null)
 
   /** Resolved per-panel saved state, filled by _applyRestoreData. */
   let _restoredPanels: CommentaryPanelPersistStates = {}
@@ -149,8 +147,6 @@ export function useBookViewSessionRestore(
     // Lines or pages: a tab's own save (pagesView absent = lines) wins over last-read.
     restoredPagesView.value = bookSaved ? bookSaved.pagesView === true : useLastRead && lastRead?.pagesView === true
     restoredPages.value = bookSaved?.pages ?? null
-    // The tab's own choice only: a book opened anew shows its text.
-    restoredScannedPdf.value = bookSaved?.scannedPdf ?? null
     // Per-panel state: the tab's own save wins, then the book's last-read save.
     // Merged per slot rather than per field so a panel never restores half of one
     // save and half of the other.
@@ -258,5 +254,5 @@ export function useBookViewSessionRestore(
     }
   }
 
-  return { initialLineIndex, initialScrollTop, initialScrollOffset, idbResolved, restoredVersionTitle, restoredPagesView, restoredPages, restoredScannedPdf, restore }
+  return { initialLineIndex, initialScrollTop, initialScrollOffset, idbResolved, restoredVersionTitle, restoredPagesView, restoredPages, restore }
 }

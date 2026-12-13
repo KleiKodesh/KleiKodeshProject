@@ -130,8 +130,11 @@ export function useCommentaryPanelSlot(
     pinned: () => null,
     pinSettled: () => false,
     filter: () => commentaryCheckFilterOf(scopeKey),
-    // The scanned daf prints the book's own commentaries, not a linked book's.
-    scannedDafBookTitle: () => (linked.value ? null : shared.scannedDafBookTitle()),
+    // The scanned daf prints the book's own commentaries, not another linked book's.
+    scannedDafBookTitle: () => {
+      const title = shared.scannedDafBookTitle()
+      return !linked.value || linked.value.title === title ? title : null
+    },
     savedRow: () => null,
     filterOpen: () => false,
   })

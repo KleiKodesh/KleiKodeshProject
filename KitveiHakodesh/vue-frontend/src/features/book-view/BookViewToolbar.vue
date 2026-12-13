@@ -50,7 +50,8 @@ import ToolbarDropPreview from '@/components/ToolbarDropPreview.vue'
 import { useBookViewToolbarOverflow, barHasKey, TOOLBAR_ITEMS, type ToolbarOverflowKey } from './useBookViewToolbarOverflow'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
-import { injectScannedPdfSwitch } from './scanned/scannedPdfSwitch'
+import { useBookEditionOpen } from './useBookEditionOpen'
+import { useLocalFileStore } from '@/stores/localFileStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { ZOOM_CONFIG, PAGES_ZOOM_MIN } from '@/composables/useZoom'
 import { COMMENTARY_SLOTS } from './bookViewTypes'
@@ -297,30 +298,33 @@ const wordLinkMarkersPresent = ref(false)
  * component - or the toolbar counts room for a control that is not there, or misses one
  * that is and leaves it overflowing the pane.
  */
-// Otzaria's scan of this tractate, shown in this tab in the text's place (its own button, whatever the editions list opens in).
-const scannedPdfSwitch = injectScannedPdfSwitch()
+// Otzaria's scan of this tractate: this tab moves to the PDF view in the text's place (its own button, whatever the editions list opens in).
+const editionOpen = useBookEditionOpen()
+const localFileStore = useLocalFileStore()
 const paneNavigation = usePaneNavigation()
 function switchToScan() {
   const filePath = props.hebrewBooksTalmudPdfPath
-  if (!scannedPdfSwitch) return
-  if (filePath) scannedPdfSwitch({ title: paneNavigation.activeTab.title, filePath })
+  if (filePath) editionOpen.openLocalPdf(filePath, paneNavigation.activeTab.title, 'here')
   else if (props.hebrewBooksTalmudPdfDownloadable) void askOrOpenScan()
 }
 const scanAvailable = computed(() => !!(props.hebrewBooksTalmudPdfPath || props.hebrewBooksTalmudPdfDownloadable))
 
-// The scans are not on disk (a library other than Otzaria's): ask, then the scan view downloads them and opens this tractate.
+// The scans are not on disk (a library other than Otzaria's): ask, then the PDF view downloads them and opens this tractate.
 const askScanDownload = ref(false)
 /** Downloaded since the book opened (another tab, the daily update): open it, no question. */
 async function askOrOpenScan() {
   const bookId = props.bookId
   const path = bookId ? (await getHebrewBooksEditions(bookId)).talmudPdfPath : null
   if (props.bookId !== bookId) return
-  if (path && scannedPdfSwitch) scannedPdfSwitch({ title: paneNavigation.activeTab.title, filePath: path })
+  if (path) editionOpen.openLocalPdf(path, paneNavigation.activeTab.title, 'here')
   else askScanDownload.value = true
 }
 function downloadScans() {
   askScanDownload.value = false
-  if (scannedPdfSwitch) scannedPdfSwitch({ title: paneNavigation.activeTab.title, talmudBookId: props.bookId })
+  const bookId = props.bookId
+  if (!bookId) return
+  const title = paneNavigation.activeTab.title
+  localFileStore.startTalmudScanDownload(editionOpen.openHere({ title }), bookId, title)
 }
 
 function isPresent(key: ToolbarOverflowKey): boolean {
@@ -338,7 +342,7 @@ function isRendered(key: ToolbarOverflowKey): boolean {
     case 'pages-paper': return true
     case 'pages-fit': case 'page-box': return !isVstoEnvironment && !!props.pagesView
     case 'related-books': return props.hasRelatedBooks
-    case 'scanned-pdf': return scannedPdfSwitch != null && scanAvailable.value
+    case 'scanned-pdf': return scanAvailable.value
     // Present even for a book with no commentaries: a panel can show another book's.
     case 'side-commentaries': return !!props.canUseSidePanel
     case 'bottom-commentary': return true
@@ -594,7 +598,7 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <IconSearch20Regular />
     </button>
     <button
-      v-if="scannedPdfSwitch && scanAvailable"
+      v-if="scanAvailable"
       v-bind="collapseAttrs('scanned-pdf')"
       class="switch-to-scan"
       :title="$t('bookView.toolbar.switchToScan')"

@@ -239,8 +239,6 @@ export function useBookView(
 
   // ── The commentary panels (one per slot) ──────────────────────────────────
 
-  /** The book view shows the scanned PDF (BookViewPage sets it): the panels leave out what the daf prints. */
-  const showingScannedPdf = ref(false)
   // The lines that follow the scroll: the book's own, and each panel's own while its
   // sync mode differs from the book's (see useBookViewScrollSync).
   const commentarySync = createCommentarySyncRegistry()
@@ -275,7 +273,7 @@ export function useBookView(
     tocSearchTree: () => tocSearchTree.value,
     selectTocEntryLine: (entry: TocEntry) => selectTocEntryLine(entry),
     bookId,
-    scannedDafBookTitle: () => (showingScannedPdf.value ? bookTitleFromLibrary.value ?? null : null),
+    scannedDafBookTitle: () => null,
     sectionLineIds: () => selectedSectionLineIds.value,
     sectionRange: () => selectedSectionLineRange.value,
     userAnnotations: commentaryUserAnnotations,
@@ -780,7 +778,7 @@ export function useBookView(
 
   const {
     initialLineIndex, initialScrollTop, initialScrollOffset,
-    idbResolved, restoredVersionTitle, restoredPagesView, restoredPages, restoredScannedPdf, restore: restoreSession,
+    idbResolved, restoredVersionTitle, restoredPagesView, restoredPages, restore: restoreSession,
   } = useBookViewSessionRestore(
     tabId, bookId, openTocLineIndex, openTocLineOffsetPx,
     panels,
@@ -928,7 +926,6 @@ export function useBookView(
   // ── Public API ────────────────────────────────────────────────────────────
 
   return {
-    showingScannedPdf,
     // store state
     toolbarPosition,
     toolbarVisible: computed(() => bookViewStore.getToolbarVisible()),
@@ -977,7 +974,7 @@ export function useBookView(
     bookTitle,
     // scroll / search state
     currentScrollLineIndex,
-    idbResolved, restoredPagesView, restoredPages, restoredScannedPdf, initialLineIndex, initialScrollTop, initialScrollOffset,
+    idbResolved, restoredPagesView, restoredPages, initialLineIndex, initialScrollTop, initialScrollOffset,
     flashOpenLine,
     activeMatchCount: searchPanel.activeMatchCount,
     activeMatchIdx: searchPanel.activeMatchIdx,

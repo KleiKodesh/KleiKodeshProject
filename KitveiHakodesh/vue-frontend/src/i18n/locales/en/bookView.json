@@ -83,9 +83,6 @@
   "copyLimitedByPublisher": "The publisher has restricted this book: you can copy up to {max} lines at a time.",
   "exportRestricted": "The publisher has restricted this book: it cannot be exported to Word.",
   "printRestricted": "The publisher has restricted this book: it cannot be printed.",
-  "scanned": {
-    "openFailed": "The scanned edition could not be opened"
-  },
   "hebrewBooks": {
     "addFile": "Add a PDF from the computer to the list...",
     "addFromHebrewBooks": "Add from HebrewBooks to the list...",
@@ -302,7 +299,6 @@
     "scanDownloadTitle": "Download the scanned Talmud Bavli?",
     "scanDownloadDesc": "The scanned pages of the Talmud Bavli are not on this computer.\nDownloading them takes about 450 MB; the whole Talmud is downloaded once, saved beside the app and kept up to date.",
     "scanDownloadConfirm": "Download",
-    "scanDownloading": "Downloading the scanned Talmud Bavli...",
     "scanDownloadFailed": "Downloading the scanned Talmud Bavli failed. Please try again later.",
     "flowTextOn": "Turn on paragraph view",
     "flowTextOff": "Turn off paragraph view",

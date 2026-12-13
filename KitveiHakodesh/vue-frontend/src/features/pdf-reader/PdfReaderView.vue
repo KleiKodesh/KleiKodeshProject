@@ -34,6 +34,8 @@ import PdfNotesOverlay from './PdfNotesOverlay.vue'
 import { cancelPrintPdfFile, openUrlInSystemBrowser, printPdfFile, openLocalFile } from '@/webview-host/bridge'
 import { onWebviewEvent } from '@/webview-host/seforimDb'
 import { useTabStore } from '@/stores/tabStore'
+import { getAllTocEntries } from '@/webview-host/seforimApi'
+import { bookLineOfOutlineRow } from './outlineToBookToc'
 import type { PdfOutlineEntry as BridgeOutlineEntry } from '@/stores/bookViewStore'
 import { usePdfSave } from './usePdfSave'
 import { usePdfDraft } from './usePdfDraft'
@@ -77,7 +79,6 @@ import PdfPasswordDialog from './PdfPasswordDialog.vue'
 import { usePdfSelectionActions } from './usePdfSelectionActions'
 import type { OcrScript } from './pdfOcrTypes'
 import { findOutlineItem, type OutlineItemLike } from './findOutlineItem'
-import type { BookPdfControls } from './bookPdfControls'
 import type { CommentaryPanelsControls } from '@/features/book-view/commentary/commentaryPanelButtons'
 import type { CommentarySlot } from '@/features/book-view/bookViewTypes'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
@@ -99,9 +100,7 @@ const props = defineProps<{
   initialSearch?: { query: string; maxWordDistance: number; requireOrdered: boolean } | null
   /** The /pdf-view tab showing this view: registers it for the title bar and the close / leave guards. */
   tabId?: string | null
-  /** A scanned edition shown in its book's own tab (the book view): the toolbar's way back and the book's panels. */
-  book?: BookPdfControls | null
-  /** The commentary panels around this PDF when it is no book's scan (PdfReaderPage): the toolbar's buttons for them. */
+  /** The commentary panels around this PDF (PdfReaderPage): the toolbar's buttons for them. */
   commentaryPanels?: CommentaryPanelsControls | null
 }>()
 
@@ -109,9 +108,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   loading: [loading: boolean]
   progress: [percent: number]
-  /** A scanned edition in its book's tab: back to the book's text. */
-  backToText: []
-  /** A scanned edition in its book's tab: open or close one of the book's commentary panels. */
+  /** Open or close one of the commentary panels around the PDF. */
   toggleCommentary: [slot: CommentarySlot]
 }>()
 
@@ -836,11 +833,14 @@ usePdfReaderShortcuts(root, container, pdf, {
   adjacentSection: goToAdjacentSection,
 })
 /** The option after `current` in `options` (the first when `current` is not among them). */
-/**
- * For the book view, when it shows a scanned edition in the text's place: the outline rows (in
- * document order) and the one the current page is in, so it can match them to the book's TOC.
- */
+/** For the commentary panels around the PDF (PdfReaderPage): the outline rows and the one the current page is in. */
 defineExpose({ outlineNodes: outline.nodes, activeOutlineNodeId: outline.activeNodeId })
+/** The text book's line of the page shown, when the PDF's outline is that book's TOC (a scanned edition of it); else null. */
+async function shownBookLine(bookId: number): Promise<number | null> {
+  const active = outline.activeNodeId.value
+  if (active == null || !outline.nodes.value.length) return null
+  return bookLineOfOutlineRow(outline.nodes.value, active, await getAllTocEntries(bookId))
+}
 function cycle<V>(options: V[], current: V | null): V {
   return options[(options.indexOf(current as V) + 1) % options.length] as V
 }
@@ -865,10 +865,9 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
   <div ref="root" class="pdf-reader reading-frame" :class="`toolbar-at-${toolbarPosition}`" data-local-history>
     <PdfReaderToolbar
       v-if="toolbarVisible"
-      :book="book ?? null"
       :commentary-panels="commentaryPanels ?? null"
-      @back-to-text="emit('backToText')"
       @toggle-commentary="emit('toggleCommentary', $event)"
+      :shown-book-line="shownBookLine"
       :file-path="filePath ?? null"
       :page-number="pdf.pageNumber.value"
       :page-count="pdf.pageCount.value"
