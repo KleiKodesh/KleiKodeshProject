@@ -1412,13 +1412,24 @@ export function useFastDocViewEditor(options: {
       if (!block || taken) return
       taken = true
       queueMicrotask(() => stop())
-      nextTick(() => {
-        host.value?.focus()
+      // The notebook keeps the keys typed meanwhile until the editing host really has the focus: a key that reached the
+      // page while the host was not mounted or focusable yet would land on the body and be lost.
+      (async () => {
+        await nextTick()
+        for (let tries = 0; tries < 600; tries++) {
+          const root = host.value
+          if (root) {
+            if (hostWindow.document.activeElement !== root) root.focus()
+            if (hostWindow.document.activeElement === root) break
+          }
+          await nextFrame()
+        }
+        if (hostWindow.document.activeElement !== host.value) console.warn('[FastDocView] the editor of a notebook just made did not get the focus')
         caretSoon(start)
         const typed = session.takeTypedMeanwhile?.() ?? []
         startPending = false
         if (typed.length) replay.push(...typed)
-      }).catch((error) => {
+      })().catch((error) => {
         startPending = false
         console.error('[FastDocView] placing the caret of a notebook just made failed', error)
       })

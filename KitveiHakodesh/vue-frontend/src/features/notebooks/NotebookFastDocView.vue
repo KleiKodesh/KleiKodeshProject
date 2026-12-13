@@ -70,7 +70,9 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     },
     takeTypedMeanwhile: () => {
       endHandOver()
-      return typedMeanwhile.splice(0)
+      const typed = typedMeanwhile.splice(0)
+      console.debug(`[notebooks] the editor took ${typed.length} key(s) typed while the notebook was made`)
+      return typed
     },
   }
 }
