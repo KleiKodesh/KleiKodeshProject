@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using KitveiHakodesh.Core.Common;
 
@@ -62,11 +63,43 @@ namespace KitveiHakodesh.Core.LocalFiles
                 status?.Invoke(
                     $"{drive}: MFT crawl returned no paths — falling back to directory walk");
 
-            var fallback = new List<string>();
-            foreach (var path in EnumeratePaths(driveLetter, progress, ct))
-                fallback.Add(path);
-            return fallback;
+            // The walk reads every folder of the drive, and without USN journal access it runs
+            // in full at every start: lowest CPU, I/O and memory priority (Windows background
+            // mode), so it never slows the user's programs. Same thread from begin to end: the
+            // mode is per thread, and this loop is synchronous.
+            bool background = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+            if (!background)
+            {
+                int error = Marshal.GetLastWin32Error();
+                status?.Invoke(error == ERROR_PROCESS_MODE_ALREADY_BACKGROUND
+                    ? $"{drive}: thread already in background mode — walking in it"
+                    : $"{drive}: background priority refused (error {error}) — walking at normal priority");
+            }
+            try
+            {
+                var fallback = new List<string>();
+                foreach (var path in EnumeratePaths(driveLetter, progress, ct))
+                    fallback.Add(path);
+                return fallback;
+            }
+            finally
+            {
+                // A pool thread must not stay in background mode: a refused END is reported.
+                if (background && !SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END))
+                    HandledErrorLog.Report("LocalFileIndexDirectoryCrawler.EnumeratePathsWithFallback",
+                        new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "leaving thread background mode failed"));
+            }
         }
+
+        private const int ERROR_PROCESS_MODE_ALREADY_BACKGROUND = 402;
+        private const int THREAD_MODE_BACKGROUND_BEGIN = 0x00010000;
+        private const int THREAD_MODE_BACKGROUND_END = 0x00020000;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetThreadPriority(IntPtr hThread, int nPriority);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentThread();
 
         // ── Recursive directory walk ──────────────────────────────────────────────
 

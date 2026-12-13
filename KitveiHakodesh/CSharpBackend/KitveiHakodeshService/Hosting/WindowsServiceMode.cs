@@ -25,6 +25,25 @@ public static class WindowsServiceMode
     /// <summary>True when the SCM started this process.</summary>
     public static bool IsWindowsService { get; } = OperatingSystem.IsWindows() && WindowsServiceHelpers.IsWindowsService();
 
+    /// <summary>
+    /// True for the installed exe, as the Windows service OR as the console copy the app
+    /// starts from the install folder when the service is not registered (a silent install
+    /// never registers it). Not for a dev build or an unzipped copy: those must never start
+    /// the installer. Only detects where the installer put the exe; nothing is stored there.
+    /// </summary>
+    public static bool IsInstalledCopy { get; } = IsWindowsService || RunsFromInstallFolder();
+
+    private static bool RunsFromInstallFolder()
+    {
+        string? exeDir = Path.GetDirectoryName(Environment.ProcessPath);
+        if (string.IsNullOrEmpty(exeDir)) return false;
+        // The per-user install folder the installer writes (installer-rs layout.rs,
+        // KitveiHakodeshServiceLauncher.InstalledExecutable).
+        string installed = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KleiKodesh", "KitveiHakodeshService");
+        return string.Equals(Path.GetFullPath(exeDir).TrimEnd('\\'), Path.GetFullPath(installed).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Ops that need the user's desktop or the user's Word. The hosts do these
     /// themselves; the service refuses them plainly instead of hanging in session 0.</summary>
     private static readonly HashSet<string> DesktopOnlyOps = new(StringComparer.Ordinal)

@@ -677,8 +677,8 @@ public sealed class Dispatcher(
                 {
                     string checkError = "";
                     Exception? checkException = null;
-                    if (!Hosting.WindowsServiceMode.IsWindowsService)
-                        checkError = "updates are checked only by the installed service";
+                    if (!Hosting.WindowsServiceMode.IsInstalledCopy)
+                        checkError = "updates are checked only by the installed copy";
                     else if (AppSettingsRegistry.GetTurnOffUpdates())
                         checkError = "automatic updates are turned off";
                     else
@@ -700,6 +700,9 @@ public sealed class Dispatcher(
                 }
                 case "installUpdate":
                 {
+                    // A dev build or an unzipped copy never starts the installer (see UpdaterService).
+                    if (!Hosting.WindowsServiceMode.IsInstalledCopy)
+                        return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = false, Error = "updates are installed only by the installed copy" }));
                     var ready = KitveiHakodeshService.KitveiHakodesh.Updater.ReadyInstaller();
                     if (ready is null)
                         return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = false, Error = "no update is ready" }));

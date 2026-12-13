@@ -13,8 +13,9 @@ namespace KitveiHakodeshService.KitveiHakodesh;
 /// asks the user, and on "install now" the service starts the installer as the logged-on user
 /// on their desktop (installUpdate). The installer then asks to close Word and the app.
 ///
-/// Only the INSTALLED Windows service does this. A console instance (dev, a portable copy,
-/// one spawned per host) never updates: the installer installs into the user's profile and
+/// Only the INSTALLED exe does this: the Windows service, or the console copy the app starts
+/// from the install folder when the service is not registered (no admin needed). A dev build
+/// or an unzipped copy never updates: the installer installs into the user's profile and
 /// registers the Word add-in, which a copy someone merely unzipped must never trigger.
 ///
 /// The service is demand-start and may not run for days, so "weekly" is a stamp on disk,
@@ -33,7 +34,7 @@ internal sealed class UpdaterService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!WindowsServiceMode.IsWindowsService) return;
+        if (!WindowsServiceMode.IsInstalledCopy) return;
 
         try { await Task.Delay(StartupDelay, stoppingToken); }
         catch (OperationCanceledException) { return; }
