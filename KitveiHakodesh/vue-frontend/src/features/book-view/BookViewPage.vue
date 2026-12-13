@@ -682,6 +682,8 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
             <BookViewPagesView
               v-if="idbResolved && pagesView"
               ref="pagesViewRef"
+              :toc-persist-state="tocPersistState"
+              :toc-visible="tocVisible"
               :lines="lines"
               :active-version-id="activeVersionId"
               :book-is-commentary="bookIsCommentary"
@@ -731,6 +733,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
               :commentary-visible="anyCommentaryVisible"
               :commentary-persist-state="commentaryPersistState"
               :toc-persist-state="tocPersistState"
+              :toc-visible="tocVisible"
               :version-persist-state="versionPersistState"
               :active-version-id="activeVersionId"
               :initial-line-index="initialLineIndex"

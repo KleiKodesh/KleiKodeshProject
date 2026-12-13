@@ -58,6 +58,8 @@ export interface BookViewLinesScrollProps {
   commentaryPersistState?: () => CommentaryPanelLiveStates
   /** The TOC panel's state, read at save time like the commentary panels'. */
   tocPersistState?: () => TocPersistState
+  /** The side panel is open: saved as soon as it opens or closes. */
+  tocVisible?: boolean
   /**
    * The alternate version the text is being read in, by versionTitle — read at save
    * time like the panels above. null = the book's merged text.
@@ -279,6 +281,9 @@ export function useBookViewLinesScroll(
       versionTitle,
     })
   }
+
+  // The side panel opened or closed: saved now (no scroll may follow before a tab switch).
+  watch(() => props.tocVisible, () => { void savePos() })
 
   watch(
     () => props.commentaryVisible,

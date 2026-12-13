@@ -43,8 +43,13 @@ import { usePagesBookmarkPoint } from './usePagesBookmarkPoint'
 import '../lines/bookTextDecorations.css'
 import type { ScrollToLineOptions } from '../lines/useBookViewLinesNavigation'
 import type { Note } from '../lines/useBookViewNotes'
+import type { TocPersistState } from '../bookViewTypes'
 
 const props = defineProps<{
+  /** The side panel's state (open, TOC tree), saved with the place as the lines view does. */
+  tocPersistState?: () => TocPersistState
+  /** The side panel is open: saved as soon as it opens or closes. */
+  tocVisible?: boolean
   /** The book's lines (ids and count): a line id found by a jump is turned into its index here. */
   lines: LinesTable
   activeVersionId: number | null
@@ -329,9 +334,12 @@ function savePos(): Promise<void> | undefined {
   const saved = peekBookViewState(tabId, bookId)
   const position = { scrollIndex: topLine, scrollOffset: 0 }
   const fontOverrides = bookViewStore.ownBookFont(tabId, bookId)
-  tabStore.setBookViewState(tabId, bookId, { ...saved, ...position, zoom: bookZoom.value, fontOverrides, pagesView: true })
-  return tabStore.setLastReadPos(bookId, { ...saved, ...position, zoom: bookZoom.value, fontOverrides, pagesView: true })
+  const toc = props.tocPersistState?.() ?? saved?.toc
+  tabStore.setBookViewState(tabId, bookId, { ...saved, ...position, zoom: bookZoom.value, fontOverrides, toc, pagesView: true })
+  return tabStore.setLastReadPos(bookId, { ...saved, ...position, zoom: bookZoom.value, fontOverrides, toc, pagesView: true })
 }
+// The side panel opened or closed: saved now (no scroll may follow before a tab switch).
+watch(() => props.tocVisible, () => { void savePos() })
 // The book's own font choices are saved when they change (the font dropdown is no scroll).
 watchDebounced(() => bookViewStore.ownBookFont(tabId, bookId), () => { void savePos() }, { debounce: 300 })
 const unregisterHostFlush = registerPositionCapture(() => savePos(), tabId)
