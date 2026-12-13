@@ -9,7 +9,11 @@ use super::{Action, App, Menu, icons};
 use crate::model;
 
 pub const HEADER: f32 = 48.0;
-pub const SIDE: f32 = 340.0;
+/// The side panel's width, as the Vue calendar (HebrewCalendarPage.vue): the calendar takes three
+/// shares of the width and the panel two, the panel never under 240px.
+pub fn side_width(w: i32, s: f32) -> i32 {
+    (w * 2 / 5).max((240.0 * s) as i32)
+}
 /// The side panel's tabs (זמני היום / לימוד יומי).
 pub const TABS: f32 = 40.0;
 
@@ -55,7 +59,7 @@ pub fn paint(app: &mut App, c: &mut Canvas, w: i32, h: i32) {
         tooltip(app, c, w, h);
         return;
     }
-    let side = if app.settings.hide_side_panel { 0 } else { c.px(SIDE) }; // fixed width: only the calendar resizes
+    let side = if app.settings.hide_side_panel { 0 } else { side_width(w, c.s) };
     if side > 0 {
         side_panel(app, c, rect(0, top, side, h - top));
     }

@@ -900,10 +900,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     }
                     let s = app.scale();
                     let compact = app.compact();
-                    let side = if app.settings.hide_side_panel { 0 } else { (view::SIDE * s) as i32 };
+                    let mut rc = RECT::default();
+                    let _ = GetClientRect(hwnd, &mut rc);
+                    let side = if app.settings.hide_side_panel { 0 } else { view::side_width(rc.right, s) };
                     if compact || p.x < side {
-                        let mut rc = RECT::default();
-                        let _ = GetClientRect(hwnd, &mut rc);
                         let chrome = if compact { view::HEADER } else { view::HEADER + view::TABS };
                         let visible = rc.bottom - (chrome * s) as i32;
                         let max = (app.side_content - visible).max(0);
