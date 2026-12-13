@@ -148,7 +148,7 @@ export function useFastDocViewEditor(options: {
   /** Selects from `start` to `end`; the DOM shows the mounted part (`draw` selects it). */
   function selectVirtual(start: Edge, end: Edge, draw: (selection: Selection, root: HTMLElement) => void): void {
     sendTyping()
-    modelCaret = null      // a selection made now is where the next key goes
+    userMovedCaret()      // a selection made now is where the next key goes
     const root = host.value
     const selection = hostWindow.getSelection()
     virtual = { start, end, shown: null }
@@ -586,6 +586,16 @@ export function useFastDocViewEditor(options: {
    * Enter, a join, or a delete over paragraphs, drawn by the page when the paragraphs it changes are known and shown as
    * their text: the cache spliced at once (only the changed blocks; the rest renumbered), then one edit to the service.
    */
+  /**
+   * Splices this editor makes (its own Enter / join drawn here, its queued edits while they run) move the model caret
+   * with the blocks; any other (another view's edit, a redraw) leaves its place unknown, so it is dropped.
+   */
+  let ownSplices = 0
+  function drawOwn(draw: () => void): void {
+    ownSplices++
+    try { draw() } finally { ownSplices-- }
+  }
+
   function structureInPage(type: string, start: Place | null, end: Place | null): boolean {
     if (pendingInputs > 0 || composing.value || virtual || !start || !end) return false
     if (start.block !== end.block || start.offset !== end.offset) return deleteRangeInPage(type, start, end)
@@ -613,7 +623,7 @@ export function useFastDocViewEditor(options: {
     if (type === 'insertParagraph') {
       const halves = splitDrawnParagraph(firstElement, start.offset)
       if (!halves) return false
-      fastDocument.drawLocally(first, first, [{ kind: 'paragraph', html: halves[0] }, { kind: 'paragraph', html: halves[1] }])
+      drawOwn(() => fastDocument.drawLocally(first, first, [{ kind: 'paragraph', html: halves[0] }, { kind: 'paragraph', html: halves[1] }]))
       session.drawLocally(first, 1, [[first, firstText.slice(0, start.offset)], [first + 1, firstText.slice(start.offset)]])
       action = { action: 'split', block: first, offset: start.offset }
       caret = { block: first + 1, offset: 0 }
@@ -629,7 +639,7 @@ export function useFastDocViewEditor(options: {
       }
       // the join's extent counted before the page draws it (its count then has one block less)
       joinLast = second
-      fastDocument.drawLocally(first, second, [{ kind: 'paragraph', html: joined }, ...between])
+      drawOwn(() => fastDocument.drawLocally(first, second, [{ kind: 'paragraph', html: joined }, ...between]))
       session.drawLocally(first, 1, [[first, firstText + secondText]])
       action = { action: 'join', block: first }
       caret = { block: first, offset: firstText.length }
@@ -661,7 +671,7 @@ export function useFastDocViewEditor(options: {
     const html = cutDrawnParagraphs(firstElement, start.offset, lastElement, end.offset)
     if (html === null) return false
     lastTyping = null
-    fastDocument.drawLocally(start.block, end.block, [{ kind: 'paragraph', html }])
+    drawOwn(() => fastDocument.drawLocally(start.block, end.block, [{ kind: 'paragraph', html }]))
     session.drawLocally(start.block, end.block - start.block + 1, [[start.block, startText.slice(0, start.offset) + endText.slice(end.offset)]])
     caretSoon(start)
     sendDrawn({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines: [''] })
@@ -707,7 +717,7 @@ export function useFastDocViewEditor(options: {
     if (caretBeforeMark()) return       // the selection moved: this runs again for the new place
     // the selection moved while no input waits and no caret is landing: the user's (Ctrl+A, a find landing, a note jump,
     // a touch) - the next key goes there, not where the last queued edit left the model's caret
-    if (pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) modelCaret = null
+    if (pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) userMovedCaret()
     if (virtual && !virtualShown()) virtual = null
     const places = selectionPlaces()
     caretPlace.value = places && places[0].block === places[1].block && places[0].offset === places[1].offset ? places[0] : null
@@ -750,9 +760,8 @@ export function useFastDocViewEditor(options: {
     if (lastTyping) lastTyping.block = moved(lastTyping.block)
     if (caretPlace.value) caretPlace.value = movedPlace(caretPlace.value)
     if (lastCaret) lastCaret = movedPlace(lastCaret)
-    // a change over the model caret's own block made elsewhere (no input of ours queued): its offset is not known now
-    if (modelCaret && pendingInputs === 0 && modelCaret.block >= _first && modelCaret.block <= oldLast) modelCaret = null
-    if (modelCaret) modelCaret = movedPlace(modelCaret)
+    // ours (drawOwn, or a queued edit of ours running): the model caret moves with the blocks; another's: dropped
+    if (modelCaret) modelCaret = ownSplices > 0 ? movedPlace(modelCaret) : null
     if (compositionStart?.places) compositionStart.places = compositionStart.places.map(movedPlace) as [Place, Place]
     const movedEdge = (edge: Edge) => typeof edge === 'string' ? edge : movedPlace(edge)
     for (const cut of queuedCuts) {
@@ -774,6 +783,15 @@ export function useFastDocViewEditor(options: {
 
   /** Where the last queued input left the model's caret (null: unknown); the next queued key is typed there. */
   let modelCaret: Place | null = null
+  /**
+   * Counts the user's own caret moves (a click, a touch, a navigation key, a selection made): an edit queued before one
+   * leaves the caret where the user put it (VS Code sets the cursor from the mouse explicitly), not where the edit ends.
+   */
+  let caretMoves = 0
+  function userMovedCaret(): void {
+    caretMoves++
+    modelCaret = null
+  }
 
   function run(work: () => Promise<Place | null>): void {
     sendTyping()
@@ -781,16 +799,22 @@ export function useFastDocViewEditor(options: {
     pendingInputs++
     let workEnded!: () => void
     editsDone = new Promise<void>((resolve) => { workEnded = resolve })
-    inputs = inputs.then(() => runNow(work, workEnded)).finally(() => { pendingInputs--; workEnded() })
+    const moves = caretMoves
+    inputs = inputs.then(() => runNow(work, workEnded, moves)).finally(() => { pendingInputs--; workEnded() })
   }
 
-  async function runNow(work: () => Promise<Place | null>, workEnded: () => void): Promise<void> {
+  async function runNow(work: () => Promise<Place | null>, workEnded: () => void, moves: number): Promise<void> {
     try {
       let caret: Place | null
       try {
-        caret = await work()
-        modelCaret = caret
-        if (caret) lastCaret = caret      // keys flushed after this edit are typed where it left the caret
+        ownSplices++
+        try { caret = await work() } finally { ownSplices-- }
+        // the user put the caret elsewhere since this was queued: it stays there (the keys after go there too)
+        if (caretMoves !== moves) caret = null
+        else {
+          modelCaret = caret
+          if (caret) lastCaret = caret      // keys flushed after this edit are typed where it left the caret
+        }
       } finally {
         workEnded()
       }
@@ -1144,7 +1168,7 @@ export function useFastDocViewEditor(options: {
 
   function onKeyDown(event: KeyboardEvent) {
     userActs++
-    if (NAVIGATION_KEYS.has(event.key)) modelCaret = null      // the user moves the caret: the drawing's is the caret
+    if (NAVIGATION_KEYS.has(event.key)) userMovedCaret()      // the user moves the caret: the drawing's is the caret
     const control = event.ctrlKey || event.metaKey
     if (virtual && NAVIGATION_KEYS.has(event.key) && !(control && event.shiftKey && (event.key === 'Home' || event.key === 'End'))) virtual = null
     // by the key's place, not its letter: a Hebrew layout types other letters on these keys
@@ -1190,7 +1214,9 @@ export function useFastDocViewEditor(options: {
   const listenOn = () => host.value?.parentElement ?? null
   useEventListener(listenOn, 'keydown', onKeyDown, { capture: true })
   // a left click selects anew; a right click (the context menu) keeps the selection
-  useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; modelCaret = null; if (event.button === 0) virtual = null })
+  useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; userMovedCaret(); if (event.button === 0) virtual = null })
+  // VS Code sets the cursor from the mouse explicitly: a click or touch puts the caret where it lands, queued keys follow it
+  useEventListener(host, 'pointerdown', () => { userMovedCaret() })
   useEventListener(host, 'beforeinput', onBeforeInput as (event: Event) => void)
   useEventListener(host, 'input', onInput)
   useEventListener(host, 'compositionstart', onCompositionStart)

@@ -429,9 +429,14 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
         const fileText = await onOpenCopy((id) => fastDocViewParagraphText(id, action.block)).then((r) => r.value, () => null)
         editTrail('refused', () => ({ action, fileText, message: String(error) }))
       }
-      // the page's place and the file disagree: told by the service's code, with the block the edit was for
-      if ('block' in action && String(error instanceof Error ? error.message : error).includes(FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH))
-        throw new FastDocViewPlaceOutsideParagraph(action.block, error)
+      // the page's place and the file disagree: told by the service's code with the block it was in (a range's own
+      // paragraph), "FastDocViewPlaceOutsideParagraph:<block>: detail"
+      const message = String(error instanceof Error ? error.message : error)
+      if (message.includes(FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH)) {
+        const told = new RegExp(`${FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH}:(\\d+):`).exec(message)
+        const block = told ? Number(told[1]) : 'block' in action ? action.block : -1
+        if (block >= 0) throw new FastDocViewPlaceOutsideParagraph(block, error)
+      }
       throw error
     })
     hasUnsavedEdits.value = result.hasEdits

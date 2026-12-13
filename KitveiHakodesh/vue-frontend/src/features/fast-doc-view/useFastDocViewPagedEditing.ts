@@ -145,7 +145,7 @@ export function useFastDocViewPagedEditing(options: {
     const caretBlock = elementOf(selection?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
     const keep = typedHere && caretBlock && Number(caretBlock.dataset.block) === first ? caretBlock.closest<HTMLElement>('.paged-page') : null
     // drawn from the file (not this page's own typing): a throttled typing layout of that block is stale now
-    if (!typedHere && typedBlock >= first && typedBlock <= oldLast) typedRedrawn = true
+    if (!typedHere && typedBlock >= first && typedBlock <= oldLast) { typedRedrawn = true; typedBlock = -1 }
     else if (typedBlock > oldLast) typedBlock += newLast - oldLast
     const version = ++changedVersion
     const settled = () => { laidOutVersion = Math.max(laidOutVersion, version) }

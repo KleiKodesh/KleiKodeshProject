@@ -419,7 +419,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.press('Enter')
     await page.keyboard.type('אבג, דהו.', { delay: 15 })
     await settle()
-    const last = async () => (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
+    // the browser may draw a trailing space as a non-breaking one: compared as the text's space
+    const last = async () => (await pageParagraphs(page)).map((p) => p.replace(/\u00a0/g, ' ')).filter((p) => p.trim()).at(-1)
     await page.keyboard.press('Control+Backspace')
     await waitFor('the dot alone deleted', async () => (await last()) === 'אבג, דהו', 10_000)
       .catch(async (e) => { throw new Error(`${e.message}: last paragraph ${JSON.stringify(await last())}`) })
@@ -431,6 +432,28 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       .catch(async (e) => { throw new Error(`${e.message}: last paragraph ${JSON.stringify(await last())}`) })
     await saveAndRead((d) => d.paragraphs.includes('אבג') && !d.paragraphs.some((p) => p.startsWith('אבג,')), 'word deletes')
     return 'dot, word, then comma with its space: each its own word'
+  })
+
+  await check('notebook: a click right after a queued edit, then a key, types where the click put the caret', async () => {
+    await caretToEnd()
+    const nonEmpty = async () => (await pageParagraphs(page)).filter((x) => x !== '')
+    const before = await nonEmpty()
+    // a paste goes through the model (queued); the click lands in the first paragraph before it is done
+    await page.evaluate(() => {
+      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+      const dt = new DataTransfer(); dt.setData('text/plain', 'קליק')
+      host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+    })
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+    await page.keyboard.type('צ')
+    await waitFor('the key at the click, the paste at the end', async () => {
+      const p = await nonEmpty()
+      // the paste lands in the last paragraph, or in the empty one the document ends with (then one more is not empty)
+      const intoEmpty = p.at(-1) === 'קליק'
+      return p.length === before.length + (intoEmpty ? 1 : 0) && p[0].includes('צ') && p[0].replace('צ', '') === before[0]
+        && (intoEmpty || p.at(-1) === before.at(-1) + 'קליק')
+    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await nonEmpty())} before ${JSON.stringify(before)}`) })
+    return `exactly ${before.length} paragraphs; the key went to the clicked paragraph`
   })
 
   await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {

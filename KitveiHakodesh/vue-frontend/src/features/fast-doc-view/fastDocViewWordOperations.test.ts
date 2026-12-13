@@ -24,4 +24,24 @@ describe('word deletes (VS Code deleteWordLeft / deleteWordRight)', () => {
     expect(deleteWordRightTo('שלום, עולם', 5)).toBe(6)
     expect(deleteWordRightTo('אחת', 3)).toBe(3)
   })
+  test('Ctrl+Delete: two or more spaces after the caret go alone', () => {
+    expect(deleteWordRightTo('אחת   שתיים', 3)).toBe(6)
+  })
+  test('Ctrl+Delete: a separator run is its own word', () => {
+    expect(deleteWordRightTo('..אב', 0)).toBe(2)
+    expect(deleteWordRightTo('..אב', 2)).toBe(4)
+  })
+  test('all-whitespace text', () => {
+    expect(deleteWordLeftFrom('   ', 3)).toBe(0)
+    expect(deleteWordLeftFrom(' ', 1)).toBe(0)
+    expect(deleteWordRightTo('   ', 0)).toBe(3)
+  })
+  test('Hebrew abbreviations stay one word (LibreOffice edit_word.txt rules 7a-7c)', () => {
+    expect(deleteWordLeftFrom('ספר רש"י', 8)).toBe(4)
+    expect(deleteWordLeftFrom('דברי רמב"ם', 10)).toBe(5)
+    expect(deleteWordRightTo('רש"י כתב', 0)).toBe(4)
+    expect(deleteWordLeftFrom('ראה גמ\'', 7)).toBe(4)           // a geresh after a letter
+    expect(deleteWordLeftFrom('אמר "שלום"', 10)).toBe(9)          // a closing quote after a word is punctuation
+    expect(deleteWordLeftFrom('word"s', 6)).toBe(5)               // not Hebrew: VS Code's separators
+  })
 })
