@@ -99,6 +99,8 @@ const { justClosed } = useDropdownClose(popupRef, () => props.panel.closeFilter(
   // WebView where focus routinely moves into an iframe. Blur-closing it would
   // shut the tree mid-search; click-outside is the only close we want.
   closeOnBlur: false,
+  // The filter rows' menus are teleported out of the popup (CommentaryScopePills).
+  ignore: ['.commentary-scope-menu'],
 })
 
 // Without this the pointerdown that closes the popup is followed by a click on
@@ -182,6 +184,7 @@ defineExpose({ view })
       :list="panel.source.data.list.value"
       :ensure-rows="panel.source.data.ensureRows"
       :ensure-all-rows="panel.source.data.ensureAllRows"
+      :ensure-group-details="panel.source.data.ensureGroupDetails"
       :trim-rows="panel.source.data.trimRows"
       :saved-scroll-index="panel.scrollIndex.value"
       :saved-scroll-offset="panel.scrollOffset.value"
@@ -276,7 +279,8 @@ defineExpose({ view })
   inset-inline-start: 6px;
   z-index: 60;
   display: flex;
-  max-width: calc(100% - 12px);
+  /* At most two thirds of the commentary panel's width. */
+  max-width: min(calc(100% - 12px), calc(100% * 2 / 3));
   overflow: hidden;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);

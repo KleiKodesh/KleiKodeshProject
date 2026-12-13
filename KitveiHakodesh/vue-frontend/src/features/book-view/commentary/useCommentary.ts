@@ -32,6 +32,8 @@ export interface CommentaryGroup {
   /** The details below have arrived. */
   detailsLoaded: boolean
   bookTitle: string
+  /** The book's own title, with its "על" (bookTitle drops it): where there is room, e.g. the commentator picker. */
+  fullTitle?: string
   path: string
   connectionTypes: string[]
   category?: string
@@ -64,46 +66,6 @@ export {
   STATIC_FILTER_CONNECTION_TYPES,
   SECTION_LABEL_TO_CONNECTION_TYPE,
 } from './commentaryConnectionTypes'
-
-/** Tree node used by buildCommentaryTree — sections hold child nodes, books are leaves. */
-export interface CommentaryTreeNode {
-  label: string
-  bookId?: number
-  firstLineIndex?: number
-  children: CommentaryTreeNode[]
-}
-
-export function buildCommentaryTree(groups: CommentaryGroup[]): CommentaryTreeNode[] {
-  const root: CommentaryTreeNode[] = []
-  let currentSection: CommentaryTreeNode | null = null
-  let currentSubSection: CommentaryTreeNode | null = null
-
-  for (const group of groups) {
-    const sectionLabel = group.sectionLabel ?? group.bookTitle
-    const subLabel = group.subSectionLabel ?? null
-
-    if (!currentSection || currentSection.label !== sectionLabel) {
-      currentSection = { label: sectionLabel, children: [] }
-      currentSubSection = null
-      root.push(currentSection)
-    }
-
-    const effectiveSubLabel = subLabel && subLabel !== sectionLabel ? subLabel : null
-    const leaf = { label: group.bookTitle, bookId: group.bookId, firstLineIndex: group.firstLineIndex, children: [] }
-    if (effectiveSubLabel) {
-      if (!currentSubSection || currentSubSection.label !== effectiveSubLabel) {
-        currentSubSection = { label: effectiveSubLabel, children: [] }
-        currentSection.children.push(currentSubSection)
-      }
-      currentSubSection.children.push(leaf)
-    } else {
-      currentSubSection = null
-      currentSection.children.push(leaf)
-    }
-  }
-
-  return root
-}
 
 const NO_TEXT_PLACEHOLDER_CONTENT = 'אין טקסט לשורה זו'
 
@@ -154,6 +116,7 @@ function newGroup(head: CommentaryGroupHead): CommentaryGroup {
 
 function applyDetails(group: CommentaryGroup, details: CommentaryGroupDetails): void {
   group.bookTitle = details.bookTitle
+  group.fullTitle = details.fullTitle || details.bookTitle
   group.path = details.path
   group.connectionTypes = details.connectionTypes
   group.category = details.category
@@ -438,16 +401,22 @@ export function useCommentary(
       releaseAllText()
       inflight = []
       bookIdOfLineId.clear()
-      liveFilterToken++
-      liveFilterGroups.value = []
-      liveFilterGroupsLoaded.value = false
+      // The filter's books are the lines' books with no filter: the same lines (only the
+      // filter, the commentator or the scanned daf changed) keep them, so the open filter
+      // list does not empty and refill on every check.
+      const sameLines = key === loadedKey && loadedArgs !== null
+      if (!sameLines) {
+        liveFilterToken++
+        liveFilterGroups.value = []
+        liveFilterGroupsLoaded.value = false
+      }
       applyRows(built, answer.window, true)
       loadedArgs = args
       loadedKey = key
       install(built, built.length ? { row: answer.startRow, reason: answer.startReason } : null)
       // Against the list now held (the commentator may now be in it, as its "no text" row).
       requestedSignature = signatureOf(lineId)
-      if (panel.filterOpen()) void loadLiveFilterGroups().catch(logged('useCommentary: filter groups'))
+      if (!sameLines && panel.filterOpen()) void loadLiveFilterGroups().catch(logged('useCommentary: filter groups'))
     } catch (error) {
       if (token === loadToken) {
         dropList()
@@ -529,6 +498,27 @@ export function useCommentary(
 
   /** Copies in progress: the held text is not trimmed meanwhile (a copy reads what it fetched). */
   let copying = 0
+
+  /**
+   * Every group's details (titles, paths) at once - small metadata, read in one call - for what
+   * lists all the commentators (the header's commentator picker). Text stays windowed: this
+   * reads no lines. Only when some group still misses them; the list must be the one loaded.
+   */
+  let detailsInflight: Promise<void> | null = null
+  function ensureGroupDetails(): Promise<void> {
+    const list = groups.value
+    const args = loadedArgs
+    if (!args || list.every((group) => group.detailsLoaded)) return Promise.resolve()
+    if (detailsInflight) return detailsInflight
+    detailsInflight = getCommentaryGroupDetails(args)
+      .then((details) => {
+        // Same args as the list, so the same groups in the same order; a newer list is left alone.
+        if (groups.value !== list || details.length !== list.length) return
+        details.forEach((detail, i) => { if (!list[i]!.detailsLoaded) applyDetails(list[i]!, detail) })
+      })
+      .finally(() => { detailsInflight = null })
+    return detailsInflight
+  }
 
   /**
    * Every row with its text, for a select-all copy: ONE read of every missing range. A copy of the
@@ -701,6 +691,7 @@ export function useCommentary(
     ensureStaticFilterGroupsLoaded: () => staticFilter.ensure(),
     ensureRows,
     ensureAllRows,
+    ensureGroupDetails,
     /** What the held list was loaded for (null: none): the panel's search sends it. */
     listArgs: () => loadedArgs,
     /** The book of a line of the held list (once the line arrived); undefined for none. */

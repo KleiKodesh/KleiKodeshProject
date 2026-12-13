@@ -48,6 +48,8 @@ namespace KitveiHakodesh.Core.SeforimDb
             public int LineCount;
             public bool Placeholder;
             public string Title = "";
+            /// <summary>The book's own title, before CommentaryDisplayTitle drops its "al" (the commentator picker shows it).</summary>
+            public string FullTitle = "";
             public string Path = "";
             public string SectionLabel = "";
             public string? SubSectionLabel;
@@ -362,6 +364,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 {
                     BookId = c.BookId,
                     Title = TitleOf(book, c.BookId),
+                    FullTitle = FullTitleOf(book, c.BookId),
                     ConnectionTypes = c.Canon == "SOURCE" && c.FirstDir == 2 ? new List<string> { "SOURCE" } : linkedTypes.GetValueOrDefault(c.BookId) ?? new List<string> { c.Canon },
                     Category = book?.Category ?? SeforimDbBookCommentaryCategory.OtherCategory,
                     TreeOrder = book?.TreeOrder ?? 999999,
@@ -378,12 +381,16 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
             var groups = OrderCommentaryEntries(entries).Select(ToPanelGroup).ToList();
             if (placeholder != null && placeholder.PrimaryType == "")
-                groups.Insert(0, new PanelGroup { BookId = placeholder.BookId, LineCount = 1, Placeholder = true, Title = placeholder.Title, Path = placeholder.Title });
+                groups.Insert(0, new PanelGroup { BookId = placeholder.BookId, LineCount = 1, Placeholder = true, Title = placeholder.Title, FullTitle = placeholder.FullTitle, Path = placeholder.Title });
             return groups;
         }
 
         private static string TitleOf(CommentaryBookFacts.Facts? book, int bookId) =>
             !string.IsNullOrEmpty(book?.Title) ? CommentaryDisplayTitle(book!.Title) : bookId.ToString();
+
+        /// <summary>The book's title as it is ("X al Y"), for where there is room for it.</summary>
+        private static string FullTitleOf(CommentaryBookFacts.Facts? book, int bookId) =>
+            !string.IsNullOrEmpty(book?.Title) ? book!.Title : bookId.ToString();
 
         private static ListEntry PlaceholderEntry(CommentaryPinnedRef pinned, CommentaryBookFacts.Facts? book)
         {
@@ -392,6 +399,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             {
                 BookId = pinned.BookId,
                 Title = TitleOf(book, pinned.BookId),
+                FullTitle = FullTitleOf(book, pinned.BookId),
                 ConnectionTypes = type != null ? new List<string> { type } : new List<string>(),
                 Category = !string.IsNullOrEmpty(pinned.SubSectionLabel) ? pinned.SubSectionLabel : book?.Category ?? SeforimDbBookCommentaryCategory.OtherCategory,
                 TreeOrder = book?.TreeOrder ?? 999999,
@@ -448,6 +456,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             LineCount = o.Entry.LineCount,
             Placeholder = o.Entry.Placeholder,
             Title = o.Entry.Title,
+            FullTitle = o.Entry.FullTitle,
             Path = o.Path,
             SectionLabel = o.SectionLabel,
             SubSectionLabel = o.SubSectionLabel,
@@ -614,6 +623,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             BookId = group.BookId,
             Type = group.Type,
             BookTitle = group.Title,
+            FullTitle = group.FullTitle.Length > 0 ? group.FullTitle : group.Title,
             Path = group.Path,
             ConnectionTypes = group.ConnectionTypes,
             Category = group.Category,
@@ -639,6 +649,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                     {
                         BookId = range.BookId,
                         Title = TitleOf(book, range.BookId),
+                        FullTitle = FullTitleOf(book, range.BookId),
                         ConnectionTypes = range.BookTypes is { Count: > 0 } types ? types : new List<string> { range.Type },
                         Category = book?.Category ?? SeforimDbBookCommentaryCategory.OtherCategory,
                         PrimaryType = range.Type,
@@ -647,7 +658,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 var ordered = OrderCommentaryEntries(new List<ListEntry> { entry });
                 result.Add(ordered.Count > 0
                     ? ToPanelGroup(ordered[0])
-                    : new PanelGroup { BookId = entry.BookId, Type = range.Type, Title = entry.Title, Path = entry.Title, Placeholder = range.Placeholder, LineCount = 1 });
+                    : new PanelGroup { BookId = entry.BookId, Type = range.Type, Title = entry.Title, FullTitle = entry.FullTitle, Path = entry.Title, Placeholder = range.Placeholder, LineCount = 1 });
                 result[^1]!.LineCount = range.Placeholder ? 1 : result[^1]!.LineCount;
             }
             return result;

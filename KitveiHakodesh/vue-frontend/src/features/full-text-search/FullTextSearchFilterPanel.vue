@@ -557,7 +557,7 @@ function onInputKeydown(e: KeyboardEvent) {
    fence the field off from the tree when the panel had no edges of its own; now the
    panel's border does that job. */
 .panel-search {
-  /* On top, like the commentary filter's search field (CommentaryTreePanel). */
+  /* On top, like the commentary filter's search field (CommentaryFilterList). */
   order: -1;
   padding: 6px 8px;
   flex-shrink: 0;

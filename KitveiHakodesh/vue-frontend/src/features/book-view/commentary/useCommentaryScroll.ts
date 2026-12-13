@@ -1,25 +1,18 @@
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { setCurrentMark } from '../lines/useBookViewLineRenderer'
 import type { WindowedScrollerApi, WindowedScrollerMoveSource } from 'vue-windowed-scroller'
 import { SECTION_LABEL_TO_CONNECTION_TYPE } from './commentaryConnectionTypes'
 
 /**
- * How much of the list's top a landing leaves clear (plus LANDING_GAP_PX): a landed
- * group or search hit sits below this, clear of what covers the top of the text.
- * That is the sticky group header (CommentaryHeader's height).
- */
-const COVERED_TOP_PX = 36
-
-/**
- * What covers the top of the text when a match is landed: the sticky header, plus a find bar
+ * What covers the top of the text when a match is landed (plus LANDING_GAP_PX): a find bar
  * floating over the text when one is open (a detached panel's own bar sets
  * --commentary-find-inset on an ancestor while it is open).
  */
 function coveredTopPx(element: HTMLElement | null | undefined): number {
-  if (!element) return COVERED_TOP_PX
+  if (!element) return 0
   const view = element.ownerDocument.defaultView ?? window
   const findInset = parseFloat(view.getComputedStyle(element).getPropertyValue('--commentary-find-inset')) || 0
-  return COVERED_TOP_PX + findInset
+  return findInset
 }
 const LANDING_GAP_PX = 8
 
@@ -86,7 +79,7 @@ export function useCommentaryScroll<Item extends { type: string }>(
    * below the nav, so a group just opened on is the active one. Mounted headers are
    * measured; a header above the mounted window is the last one before it in the list.
    */
-  const stickyHeader = computed(() => {
+  const currentGroupHeader = computed(() => {
     const api = scroller()
     const headers = headerIndexes()
     const top = scrollTop.value + LANDING_GAP_PX + 1
@@ -105,60 +98,8 @@ export function useCommentaryScroll<Item extends { type: string }>(
     return active
   })
 
-  /**
-   * Sticky group headers (the scroller is windowed, so no group element exists for CSS
-   * sticky to stick in). CommentaryView draws, inside the scrolled content, one box per
-   * group in the mounted window - from its header row (`topPx`; 0 for the group begun
-   * above the window) to the next header (`heightPx`; null = to the end) - each holding
-   * a `position: sticky` header. Every box exists before it is needed, so the browser
-   * does each handover itself, in step with the native scroll.
-   *
-   * Measured AFTER the DOM is patched (measureStickyBoxes: on open, after the
-   * window or list changes, on a content resize), never inside a render - there the rows
-   * are still the previous ones. The array is replaced only when a box really changed:
-   * it is read inside the scroller's render, so a new array per measure would
-   * re-render every row.
-   */
-  type StickyBox = { item: Item & { type: 'header' }; flatIndex: number; topPx: number; heightPx: number | null }
-  const stickyBoxes = shallowRef<StickyBox[]>([])
-
-  function measureStickyBoxes() {
-    // A new list is being swapped in: while the old rows stay on screen, so do their boxes.
-    // Once the rows show the new list (before the scroller has opened it), a box may never
-    // hold the old list's header - that flashed another commentator's header.
-    if (!rowsLaidOut) {
-      if (stickyBoxes.value.some((box) => itemAt(box.flatIndex) !== box.item)) stickyBoxes.value = []
-      return
-    }
-    const api = scroller()
-    if (!api) { stickyBoxes.value = []; return }
-    const headers = headerIndexes()
-    const { start, end } = api.renderedRange
-    const tops: { flatIndex: number; topPx: number }[] = []
-    const before = lastHeaderAtOrBefore(headers, start - 1)
-    if (before >= 0) tops.push({ flatIndex: headers[before]!, topPx: 0 })
-    for (let h = before + 1; h < headers.length && headers[h]! < end; h++) {
-      const row = api.rowElement(headers[h]!)
-      if (row) tops.push({ flatIndex: headers[h]!, topPx: row.offsetTop })
-    }
-    const next: StickyBox[] = tops.map((box, i) => {
-      const following = tops[i + 1]
-      return {
-        // headerIndexes lists header rows only.
-        item: itemAt(box.flatIndex) as Item & { type: 'header' },
-        flatIndex: box.flatIndex,
-        topPx: box.topPx,
-        heightPx: following ? Math.max(0, following.topPx - box.topPx) : null,
-      }
-    })
-    const previous = stickyBoxes.value
-    const same = previous.length === next.length && previous.every((box, i) =>
-      box.item === next[i]!.item && box.topPx === next[i]!.topPx && box.heightPx === next[i]!.heightPx)
-    if (!same) stickyBoxes.value = next
-  }
-
   const activeHeader = computed(() => {
-    if (stickyHeader.value) return stickyHeader.value
+    if (currentGroupHeader.value) return currentGroupHeader.value
     const first = headerIndexes()[0]
     return first == null ? null : (itemAt(first) as any) ?? null
   })
@@ -178,7 +119,7 @@ export function useCommentaryScroll<Item extends { type: string }>(
     const api = scroller()
     if (!api) return 0
     void api.renderedRange
-    return api.readFirstVisible(COVERED_TOP_PX)?.index ?? 0
+    return api.readFirstVisible(0)?.index ?? 0
   })
 
   function onScroll(emitScroll: (scrollIndex: number, scrollOffset: number) => void) {
@@ -189,7 +130,7 @@ export function useCommentaryScroll<Item extends { type: string }>(
 
   /** The scroller stopped moving (its moveend): if the READER moved it, the commentator at the top is theirs. */
   function onMoveEnd(source: WindowedScrollerMoveSource) {
-    if (source === 'reader' && isOpen && stickyHeader.value) onReaderCommentator(activePinnedGroup.value)
+    if (source === 'reader' && isOpen && currentGroupHeader.value) onReaderCommentator(activePinnedGroup.value)
   }
 
   function captureScrollPos(): { scrollIndex: number; scrollOffset: number } | null {
@@ -278,7 +219,6 @@ export function useCommentaryScroll<Item extends { type: string }>(
   /** The rows in the DOM are the current list's (false while `restart` swaps a new one in). */
   let rowsLaidOut = false
   /** The scrolled content changed size (CommentaryView's resize observer): rows moved. */
-  function contentResized() { measureStickyBoxes() }
   /** The current list's scroller has opened: what is at its top is real from now on. */
   const isScrollerOpen = ref(false)
   function scrollerOpened() {
@@ -302,10 +242,9 @@ export function useCommentaryScroll<Item extends { type: string }>(
     rowsLaidOut = false
   }
   // The scroller went with its list: nothing is on screen until the next one opens.
-  watch(scroller, (api) => { if (!api) { isOpen = false; rowsLaidOut = false; isScrollerOpen.value = false; stickyBoxes.value = [] } }, { flush: 'sync' })
+  watch(scroller, (api) => { if (!api) { isOpen = false; rowsLaidOut = false; isScrollerOpen.value = false } }, { flush: 'sync' })
 
   // The mounted window or the list changed: measure once the DOM shows it.
-  watch([() => scroller()?.renderedRange, rowCount, headerIndexes], measureStickyBoxes, { flush: 'post' })
 
   // ── Navigation on a live scroller ───────────────────────────────────────────
 
@@ -384,9 +323,7 @@ export function useCommentaryScroll<Item extends { type: string }>(
     scrollTop,
     activeHeader,
     activePinnedGroup,
-    stickyBoxes,
     isScrollerOpen,
-    contentResized,
     onMoveEnd,
     startRow,
     scrollerOpened,

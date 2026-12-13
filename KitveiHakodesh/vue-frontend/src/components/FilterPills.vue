@@ -30,6 +30,8 @@ const props = defineProps<{
 const selected = defineModel<string[]>({ required: true })
 
 const NARROW_WIDTH = 480
+/** The app's pill look (main.css .app-pill): small = the address bar dropdown's pills; normal = page rows. */
+const pillClass = computed(() => (props.size === 'small' ? 'app-pill' : 'app-pill app-pill--large app-pill--filled'))
 /** Room kept for the "+N" pill when some pills overflow. */
 const MORE_PILL_WIDTH = computed(() => (props.size === 'small' ? 42 : 52))
 
@@ -100,16 +102,14 @@ watch(hiddenItems, (items) => { if (!items.length) isMoreOpen.value = false })
 <template>
   <div ref="rootRef" class="filter-pills" :class="{ narrow: isNarrow, small: size === 'small' }" role="group">
     <button
-      class="filter-pill"
-      :class="{ active: !selected.length }"
+      class="filter-pill" :class="[pillClass, { active: !selected.length }]"
       @mousedown.prevent
       @click="selected = []"
     >{{ allLabel }}</button>
     <button
       v-for="item in visibleItems"
       :key="item.key"
-      class="filter-pill"
-      :class="{ active: selected.includes(item.key), placeholder: item.placeholder, danger: item.danger }"
+      class="filter-pill" :class="[pillClass, { active: selected.includes(item.key), placeholder: item.placeholder, danger: item.danger }]"
       :disabled="item.placeholder"
       :title="item.title ?? item.label"
       :data-testid="itemTestId"
@@ -119,8 +119,7 @@ watch(hiddenItems, (items) => { if (!items.length) isMoreOpen.value = false })
     <div v-if="hiddenItems.length" class="more-host">
       <button
         ref="moreButtonRef"
-        class="filter-pill more-pill"
-        :class="{ active: hiddenSelectedCount > 0, open: isMoreOpen }"
+        class="filter-pill more-pill" :class="[pillClass, { active: hiddenSelectedCount > 0, open: isMoreOpen }]"
         aria-haspopup="menu"
         :aria-expanded="isMoreOpen"
         @mousedown.prevent
@@ -147,8 +146,8 @@ watch(hiddenItems, (items) => { if (!items.length) isMoreOpen.value = false })
 
     <!-- Invisible copy of the full row, for measuring pill widths. -->
     <div ref="measureRef" class="measure" aria-hidden="true">
-      <span class="filter-pill">{{ allLabel }}</span>
-      <span v-for="item in items" :key="item.key" class="filter-pill">{{ item.label }}</span>
+      <span class="filter-pill" :class="pillClass">{{ allLabel }}</span>
+      <span v-for="item in items" :key="item.key" class="filter-pill" :class="pillClass">{{ item.label }}</span>
     </div>
   </div>
 </template>
@@ -163,35 +162,9 @@ watch(hiddenItems, (items) => { if (!items.length) isMoreOpen.value = false })
 .filter-pills.narrow {
   flex-wrap: nowrap;
 }
-.filter-pill {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  max-width: 260px;
-  height: 28px;
-  padding: 0 14px;
-  font-size: 13px;
-  font-family: inherit;
-  line-height: 1;
-  border: none;
-  border-radius: 999px;
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
+/* Look: main.css .app-pill (pillClass). */
 .filter-pills.small { gap: 4px; }
-.filter-pills.small .filter-pill {
-  height: 22px;
-  padding: 0 10px;
-  font-size: 12px;
-  max-width: 180px;
-}
 .filter-pills.small .measure { gap: 4px; }
-.filter-pill:hover,
-.filter-pill.open { background: var(--hover-bg); color: var(--text-primary); }
 /* A state, not a filter: no hover, no pointer, dashed so it never reads as a pickable pill. */
 .filter-pill.placeholder,
 .filter-pill.placeholder:hover {
@@ -207,13 +180,6 @@ watch(hiddenItems, (items) => { if (!items.length) isMoreOpen.value = false })
 }
 .option-row:disabled { color: var(--text-secondary); cursor: default; }
 .option-row:disabled:hover { background: transparent; }
-/* Same active look as the toolbar / commentary-nav toggle buttons. */
-.filter-pill.active,
-.filter-pill.active:hover {
-  background: var(--active-bg);
-  color: var(--text-primary);
-}
-
 .measure {
   position: absolute;
   visibility: hidden;

@@ -214,12 +214,11 @@ export function useBookViewLinesScroll(
 
   let lastKnownPos: { scrollIndex: number; scrollOffset: number } | null = null
 
-  /** Copy for storage: the reader's search input only — see CommentaryTreeStatePersist. */
+  /** Copy for storage: the reader's custom groups only — see CommentaryTreeStatePersist. */
   function cloneFilterState(state: CommentaryTreeState): CommentaryTreeStatePersist {
-    return {
-      searchQuery: state.searchQuery,
-      tokens: [...state.tokens],
-    }
+    return state.groups.length
+      ? { groups: state.groups.map((group) => ({ name: group.name, books: group.books.map((book) => ({ ...book })) })) }
+      : {}
   }
 
   /** Every panel's state for this save. */

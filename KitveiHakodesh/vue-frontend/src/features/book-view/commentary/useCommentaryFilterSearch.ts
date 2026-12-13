@@ -1,7 +1,7 @@
 /**
- * Search logic for the commentary tree panel.
+ * Search logic for the commentary filter panel.
  * Builds a hierarchical search tree from the visibility list and provides
- * token-based search with union matching (any token matches).
+ * token-based search with union matching (any token matches), and the sections for its pills.
  */
 import { computed } from 'vue'
 import { SegmentSearchTree } from '@/utils/segmentSearchTree'
@@ -10,13 +10,13 @@ import { normalize } from '@/utils/normalizeText'
 import type { CommentaryGroup } from './useCommentary'
 import { isCommentaryBookUnchecked } from './uncheckedCommentaryBooks'
 import type { CommentaryTreeState, CommentaryVisibilityItem } from '../bookViewTypes'
-import type { CommentaryTreeNode } from './commentaryTreeTypes'
+import type { CommentaryScopeSection } from './CommentaryScopePills.vue'
 
 interface CommentarySearchNode extends SearchableNode {
   itemIndex: number // index into visibilityList; -1 for section/subsection nodes
 }
 
-export function useCommentaryTreeSearch(
+export function useCommentaryFilterSearch(
   groups: () => CommentaryGroup[],
   treeState: CommentaryTreeState,
   scopeKey: string,
@@ -153,59 +153,44 @@ export function useCommentaryTreeSearch(
     })
   }
 
-  // ── Hierarchical tree ─────────────────────────────────────────────────────
-  const tree = computed((): CommentaryTreeNode[] => {
-    const root: CommentaryTreeNode[] = []
-    let currentSection: CommentaryTreeNode | null = null
-    let currentSubSection: CommentaryTreeNode | null = null
-
+  // ── Sections for the pills ────────────────────────────────────────────────
+  // Each section with its subsections, in list order. A subsection that repeats its section's
+  // name is not one of its own (the section pill covers it).
+  const sections = computed((): CommentaryScopeSection[] => {
+    const bySection = new Map<string, CommentaryScopeSection>()
     for (const item of treeState.visibilityList) {
-      const sectionLabel = item.sectionLabel || String(item.bookId)
-      const subLabel = item.subSectionLabel || null
-
-      if (!currentSection || currentSection.label !== sectionLabel) {
-        currentSection = { label: sectionLabel, children: [] }
-        currentSubSection = null
-        root.push(currentSection)
+      if (!item.sectionLabel) continue
+      let section = bySection.get(item.sectionLabel)
+      if (!section) {
+        section = { label: item.sectionLabel, subsections: [] }
+        bySection.set(item.sectionLabel, section)
       }
-
-      // When the subsection label duplicates the section label, promote the book
-      // directly into the section rather than nesting a redundant child node.
-      const effectiveSubLabel = subLabel && subLabel !== sectionLabel ? subLabel : null
-
-      if (effectiveSubLabel) {
-        if (!currentSubSection || currentSubSection.label !== effectiveSubLabel) {
-          currentSubSection = { label: effectiveSubLabel, children: [] }
-          currentSection.children.push(currentSubSection)
-        }
-        currentSubSection.children.push(item)
-      } else {
-        currentSubSection = null
-        currentSection.children.push(item)
-      }
+      const sub = item.subSectionLabel
+      if (sub && sub !== item.sectionLabel && !section.subsections.includes(sub)) section.subsections.push(sub)
     }
-    return root
+    return [...bySection.values()]
   })
 
-  // ── Search results (flat list with display path) ──────────────────────────
-  const searchResults = computed(() => {
-    if (!isSearching.value) return []
+  // ── List rows (every book with its section path; the search filters them) ──
+  const listRows = computed(() => {
+    const leafByIndex = new Map<number, CommentarySearchNode>()
+    for (const node of searchNodes.value) if (!node.hasChildren) leafByIndex.set(node.itemIndex, node)
     return treeState.visibilityList
       .map((item, index) => {
-        const leafNode = searchNodes.value.find((n) => !n.hasChildren && (n as CommentarySearchNode).itemIndex === index)
-        const parentPath = leafNode?.parentId != null
+        const leafNode = leafByIndex.get(index)
+        const displayPath = leafNode?.parentId != null
           ? (searchTree.value.displayPaths.get(leafNode.parentId) ?? '')
           : ''
-        return { item, displayPath: parentPath }
+        return { item, displayPath }
       })
-      .filter(({ item }) => item.isSearchMatch)
+      .filter(({ item }) => !isSearching.value || item.isSearchMatch)
   })
 
   return {
     syncVisibilityList,
     applyFilter,
     isSearching,
-    tree,
-    searchResults,
+    sections,
+    listRows,
   }
 }

@@ -187,7 +187,7 @@ export function useCommentaryPanelSlot(
     { immediate: true },
   )
 
-  const treeState = reactive<CommentaryTreeState>({ searchQuery: '', tokens: [], visibilityList: [] })
+  const treeState = reactive<CommentaryTreeState>({ searchQuery: '', tokens: [], visibilityList: [], groups: [] })
   const fraction = ref(DEFAULT_FRACTION[slot])
 
   const { pinnedCommentaryGroup, isPinSettled: isPinKnown, restorePin, setCommentator, pinExplicitly } = usePinnedCommentary(

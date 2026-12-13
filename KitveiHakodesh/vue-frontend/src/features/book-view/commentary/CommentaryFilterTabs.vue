@@ -15,7 +15,7 @@ import ReaderSideModes from '@/components/sideBar/ReaderSideModes.vue'
 import type { ReaderSideMode } from '@/components/sideBar/readerSideBarTypes'
 import TocTreeLayout from '@/components/TocTreeLayout.vue'
 import TocTreeSection from '@/components/TocTreeSection.vue'
-import CommentaryTreePanel from './CommentaryTreePanel.vue'
+import CommentaryFilterList from './CommentaryFilterList.vue'
 import type { CommentaryPanel, CommentaryFilterTab } from './useCommentaryPanelSlot'
 import type { CommentaryGroup } from './useCommentary'
 import type { TocEntry } from '@/webview-host/queries.types'
@@ -65,8 +65,8 @@ function onTocSelect(entry: TocEntry) {
 
 <template>
   <div class="filter-tabs" dir="rtl">
-    <ReaderSideModes v-if="modes.length > 1" v-model="tab" :modes="modes" />
-    <CommentaryTreePanel
+    <ReaderSideModes v-model="tab" :modes="modes.length > 1 ? modes : []" @close="panel.closeFilter()" />
+    <CommentaryFilterList
       v-if="tab === 'tree'"
       class="tab-body"
       :groups="groups"
@@ -141,6 +141,11 @@ function onTocSelect(entry: TocEntry) {
   min-width: var(--commentary-filter-width);
   max-width: 100%;
   --mini-catalog-min-width: var(--commentary-filter-width);
+  /* The catalog's search bar the size of this side bar's other search bars (SidePanelSearchBar:
+     6px 8px around a 24px field, 11.5px text), through TopSearchBar's own size hooks. */
+  --page-bar-padding: 6px 8px;
+  --page-search-height: 24px;
+  --page-search-font: 11.5px;
 }
 /* In the side panel the list sits on the panel's own fill, like the other tabs. */
 .book-tab :deep(.mini-catalog) {
@@ -148,6 +153,8 @@ function onTocSelect(entry: TocEntry) {
 }
 /* The list sets the tab's width, not this line: it adds no width of its own and wraps. */
 .linked-row {
+  /* The filter rows' section fill (CommentaryScopePills), a touch darker than the list. */
+  background: color-mix(in srgb, var(--text-primary) 1%, var(--tree-bg, var(--bg-secondary)));
   display: flex;
   align-items: center;
   gap: 8px;

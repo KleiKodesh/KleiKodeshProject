@@ -249,6 +249,8 @@ export interface CommentaryGroupHead {
 export interface CommentaryGroupDetails extends CommentaryGroupHead {
   groupIndex: number
   bookTitle: string
+  /** The book's own title ("X על Y"); bookTitle is the header's short form ("X Y"). */
+  fullTitle?: string
   path: string
   connectionTypes: string[]
   category: string

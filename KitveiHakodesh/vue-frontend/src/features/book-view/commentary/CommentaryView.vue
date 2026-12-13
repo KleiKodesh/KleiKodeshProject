@@ -106,6 +106,8 @@ const props = defineProps<{
    * The windowed scroller asks for a range before mounting it, so a row is never on screen empty.
    */
   ensureRows: (start: number, end: number, direction?: 'down' | 'up') => Promise<void>
+  /** Every group's title and path (the header's commentator picker lists them all). */
+  ensureGroupDetails?: () => Promise<void>
   /** Every row with its text (a select-all copy: a full read by nature), in one read; resolves
    *  to a release - nothing is trimmed until it is called. */
   ensureAllRows: () => Promise<() => void>
@@ -194,8 +196,8 @@ type HeaderItem = {
 // re-renders that row alone.
 type FlatItem = HeaderItem | { type: 'line'; line: CommentaryLine }
 
-// One item object per group header and per line, for as long as they live: the sticky boxes
-// compare header items by identity. The header reads its group live (details arrive by window).
+// One item object per group header and per line, for as long as they live: rows compare
+// items by identity. The header reads its group live (details arrive by window).
 const headerItems = new WeakMap<CommentaryGroup, HeaderItem>()
 const lineItems = new WeakMap<CommentaryLine, FlatItem>()
 function headerItemOf(group: CommentaryGroup): HeaderItem {
@@ -285,15 +287,6 @@ function itemIn(groups: CommentaryGroup[], rows: CommentaryLayout, index: number
   if (position < 0) return headerItemOf(group)
   const line = group.lines[position]
   return line ? lineItemOf(line) : undefined
-}
-
-/**
- * A plain click on a stuck header goes to its commentator's start. Not Ctrl+click (it opens
- * the book, CommentaryHeader), nor a double-click's second click (the first one has scrolled).
- */
-function onStickyHeaderClick(event: MouseEvent, header: { bookId: number; sectionLabel?: string; subSectionLabel?: string }) {
-  if (event.ctrlKey || event.metaKey || event.detail > 1) return
-  scrollToGroup(header.bookId, header.sectionLabel, header.subSectionLabel)
 }
 
 /**
@@ -479,8 +472,6 @@ const {
   captureScrollPos,
   topVisibleFlatIndex,
   listChanging,
-  stickyBoxes,
-  contentResized,
 } = useCommentaryScroll(
   itemAt,
   () => rowCount.value,
@@ -489,13 +480,6 @@ const {
   (group) => emit('commentator', group),
 )
 
-// The sticky boxes sit at row offsets: re-place them whenever the scrolled content
-// changes size (rows measured, a new list laid out), not only on scroll.
-// (Through the host window's observer: one from the page's own window freezes in app windows.)
-useHostResizeObserver(
-  () => scroller()?.scrollerElement?.firstElementChild as HTMLElement | null | undefined,
-  () => contentResized(),
-)
 
 // ── The scroller: one per loaded list, created at its start row ───────────────
 //
@@ -1015,6 +999,7 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
           :groups="visibleGroups"
           :active-index="activeGroupIndex"
           :scroll-to-group-index="scrollToGroupIndex"
+          :ensure-group-details="props.ensureGroupDetails"
           :filter-visible="props.filterVisible"
           :detached="props.detached"
           :follows-book="props.followsBook"
@@ -1088,31 +1073,6 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
                 :style="teamimFontStyle((itemAt(index) as any).line.content)"
                 v-html="renderContent((itemAt(index) as any).line.content, index, (itemAt(index) as any).line.lineId, rowSearchQuery(index))"
               />
-            </template>
-            <!-- Sticky headers: a box per group, in the scrolled content, each holding a
-                 position: sticky header - the browser moves them with the scroll (useCommentaryScroll). -->
-            <template #content>
-              <div
-                v-for="box in stickyBoxes"
-                :key="box.flatIndex"
-                class="sticky-group-box"
-                :style="{ top: `${box.topPx}px`, ...(box.heightPx == null ? { bottom: '0' } : { height: `${box.heightPx}px` }) }"
-              >
-                <!-- data-index: the header's row, for what reads the row under a click (copy link, bookmark);
-                     the real row comes first in the DOM, so lookups by index still find it. -->
-                <div class="sticky-group-header" :data-index="box.flatIndex" @click="onStickyHeaderClick($event, box.item)">
-                  <CommentaryHeader
-                    :book-id="box.item.bookId"
-                    :book-title="box.item.bookTitle"
-                    :first-line-index="box.item.firstLineIndex"
-                    :section-label="box.item.sectionLabel"
-                    :sub-section-label="box.item.subSectionLabel"
-                    :own-toc-path="tocPathOf(box.item)"
-                    @navigate-section="(d, id) => emit('navigate-section', d, id)"
-                    @open-book="(bookId, lineIndex) => emit('open-book', bookId, lineIndex)"
-                  />
-                </div>
-              </div>
             </template>
           </WindowedScroller>
         </div>
@@ -1218,21 +1178,6 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
 .scroller-host {
   flex: 1;
   min-height: 0;
-}
-/* Spans the active group in the scrolled content; clicks pass through to the text. */
-.sticky-group-box {
-  position: absolute;
-  inset-inline: 0;
-  pointer-events: none;
-  z-index: 2;
-}
-.sticky-group-header {
-  position: sticky;
-  top: 0;
-  pointer-events: auto;
-  cursor: pointer;
-  /* Opaque base: the header's hover fill is translucent and would show the text below. */
-  background: var(--bg-primary);
 }
 .line {
   padding-inline: var(--commentary-pad-inline, 12px);

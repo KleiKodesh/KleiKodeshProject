@@ -50,15 +50,33 @@ export function isCommentaryItemVisible(item: CommentaryVisibilityItem): boolean
   return item.isChecked
 }
 
-/** Live state for the commentary tree panel. */
+/** One book of a custom group: enough to check it on any line (its check-tree path). */
+export interface CommentaryGroupBook {
+  bookId: number
+  sectionLabel: string
+  subSectionLabel: string
+  bookTitle: string
+}
+
+/** A custom group: the books a filter search listed when it was saved, under the search's text. */
+export interface CommentaryBookGroup {
+  name: string
+  books: CommentaryGroupBook[]
+}
+
+/** Live state for the commentary filter panel. */
 export interface CommentaryTreeState {
+  /** The + search (only while it is open; not saved). */
   searchQuery: string
   tokens: string[]
   visibilityList: CommentaryVisibilityItem[]
+  /** The reader's custom groups, one pill each (CommentaryScopePills). */
+  groups: CommentaryBookGroup[]
 }
 
 /**
- * The saved form of the above: the reader's search input, and nothing else.
+ * The saved form of the above: the reader's custom groups, and nothing else (older records
+ * carry the search text instead; it is no longer restored - the search opens from +).
  *
  * `visibilityList` is deliberately NOT persisted. Every field of it is derived —
  * `bookId`/`sectionLabel`/`bookTitle` are book data already in the seforim DB,
@@ -69,8 +87,7 @@ export interface CommentaryTreeState {
  * saved record, and restoring it flashed a screen of untitled rows.
  */
 export interface CommentaryTreeStatePersist {
-  searchQuery: string
-  tokens: string[]
+  groups?: CommentaryBookGroup[]
 }
 
 /**
@@ -115,7 +132,8 @@ export interface CommentaryCheckStateSnapshot {
   sections: [string, boolean][]
   subsections: [string, boolean][]
   books: [number, string, boolean][]
-  expanded: string[]
+  /** The section pills unpicked (see uncheckedCommentaryBooks ScopeCheckState.hidden); older records have none. */
+  hidden?: string[]
 }
 
 /**

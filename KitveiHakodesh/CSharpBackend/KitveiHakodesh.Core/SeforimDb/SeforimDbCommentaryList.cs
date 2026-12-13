@@ -32,6 +32,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             public int BookId;
             public string Title = "";
+            /// <summary>The book's own title (Title drops its "al"; see FullTitleOf).</summary>
+            public string FullTitle = "";
             public List<string> ConnectionTypes = new();
             public string Category = "";
             public int TreeOrder;
