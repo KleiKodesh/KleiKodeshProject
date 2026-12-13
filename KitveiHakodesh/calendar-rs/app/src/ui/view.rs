@@ -55,7 +55,7 @@ pub fn paint(app: &mut App, c: &mut Canvas, w: i32, h: i32) {
         tooltip(app, c, w, h);
         return;
     }
-    let side = if app.settings.hide_side_panel { 0 } else { c.px(SIDE).min(w / 2) };
+    let side = if app.settings.hide_side_panel { 0 } else { c.px(SIDE) }; // fixed width: only the calendar resizes
     if side > 0 {
         side_panel(app, c, rect(0, top, side, h - top));
     }
