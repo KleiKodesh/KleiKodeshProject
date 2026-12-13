@@ -24,7 +24,7 @@ import {
   FAST_DOC_VIEW_EDIT_REFUSED,
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewParagraphStyleId, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
-import { cutDrawnParagraphs, domOffset, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
+import { afterEmptyDrawnPart, cutDrawnParagraphs, positionBeforeEmptyDrawnPart, domOffset, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { FastDocViewEditSkipped, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
@@ -329,7 +329,7 @@ export function useFastDocViewEditor(options: {
    * is sent is this text, never read back from the DOM: a Pages relayout may redraw or swap the block's copy mid-typing.
    * `compositionAt`: an IME composing over [start, end) of `text` (its result comes at compositionend).
    */
-  let typing: { block: number; sentText: string; text: string; kind: TypingKind; continuesUndoStep: boolean; compositionAt?: [number, number] } | null = null
+  let typing: { block: number; sentText: string; text: string; kind: TypingKind; continuesUndoStep: boolean; compositionAt?: [number, number]; shownText?: string } | null = null
   let lastTyping: { block: number; kind: TypingKind; caret: number; endsWithSpace: boolean } | null = null
   const composing = ref(false)
   /** Blocks with typing sent and not applied in the file yet (by block, how many): their drawing is ahead of the file. */
@@ -356,7 +356,13 @@ export function useFastDocViewEditor(options: {
     const { block, sentText, continuesUndoStep, compositionAt } = typing
     // an IME cut short mid-composition (a close or redraw): its text is only in the DOM
     const element = compositionAt ? blockElement(block) : null
-    const text = element ? domText(element) : typing.text
+    let text = typing.text
+    if (element) text = domText(element)
+    else if (compositionAt) {
+      // its row is gone: the composed text as last shown (onInput keeps it), told - never dropped silently
+      text = typing.shownText ?? typing.text
+      console.warn('[FastDocView] an IME composition was cut short with its row gone; its last shown text is sent', { block, text })
+    }
     typing = null
     if (text === sentText) return
     let start = 0
@@ -370,6 +376,7 @@ export function useFastDocViewEditor(options: {
     const held = { block }
     holdSent(block, 1)
     sentHolds.add(held)
+    if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') console.debug('[edit-trail] typing sent', JSON.stringify({ block, offset: start, length: sentText.length - start - end, text: text.slice(start, text.length - end), sentLength: sentText.length, newLength: text.length, redraw, shown: blockElement(block) ? domText(blockElement(block)!) : null }))
     let sent: Promise<FastDocViewEditResult>
     try {
       sent = session.edit({
@@ -411,6 +418,12 @@ export function useFastDocViewEditor(options: {
         : type === 'deleteContentBackward' || type === 'deleteContentForward' || type === 'deleteWordBackward' || type === 'deleteWordForward' ? 'delete'
           : null
     if (!kind || /[\r\n]/.test(text)) return false
+    // a caret right after a note's reference mark: the model types before the mark, the browser would type after it -
+    // the model's edit (drawn from the file after it), so the page never shows the text on the other side
+    const selection = hostWindow.getSelection()
+    const anchor = selection?.anchorNode
+    const anchorRoot = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)?.closest(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
+    if (kind === 'insert' && anchor && anchorRoot && afterEmptyDrawnPart(anchorRoot, anchor, selection!.anchorOffset)) return false
     const block = start.block
     const sentText = drawnTextKnown(block)
     if (sentText === null) return false
@@ -430,12 +443,15 @@ export function useFastDocViewEditor(options: {
     if (type === 'insertCompositionText') typed.compositionAt = [start.offset, end.offset]
     else typed.text = typed.text.slice(0, start.offset) + (kind === 'insert' ? text : '') + typed.text.slice(end.offset)
     lastTyping = { block, kind, caret: start.offset, endsWithSpace: kind === 'insert' && /\s$/.test(text) }
+    if ((import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1')) console.debug('[edit-trail] key in page', JSON.stringify({ type, text, block, from: start.offset, to: end.offset, sent: typed.sentText, typed: typed.text }))
     return true
   }
 
   // ---- The caret after an edit: keys typed before it lands wait, then are replayed one by one ----
 
   let awaitingCaret = 0
+  /** A notebook just made: its start caret not placed yet (keys wait in the replay, as for a caret landing). */
+  let startPending = !!session.startCaret
   let pendingInputs = 0
 
   /** Types one replayed input at the caret (it goes through beforeinput again; a paste as lines). */
@@ -447,8 +463,15 @@ export function useFastDocViewEditor(options: {
       else console.warn('[FastDocView] a queued format key was dropped: formatting is not supported here yet', input.type)
       return
     }
-    // the caret must be in the text: a key replayed elsewhere would land between rows (or nowhere)
-    if (!selectionPlaces()) {
+    // Typed through the page only when the editing host has the focus and the caret is in its text: with the focus in
+    // another editable (the find box, the note editor) execCommand would type there too. Otherwise the key goes to the
+    // model at the caret's last place (VS Code types into the model, whatever the DOM does); none known: dropped, told.
+    const places = hostWindow.document.activeElement === host.value ? selectionPlaces() : null
+    if (!places && lastCaret) {
+      typeReplayedIntoModel(input, [lastCaret, lastCaret])
+      return
+    }
+    if (!places) {
       const taken = replay.takeAll()
       for (const left of [input, ...taken]) if (left.cut) queuedCuts.delete(left.cut)
       const dropped = taken.length + 1
@@ -458,8 +481,8 @@ export function useFastDocViewEditor(options: {
     if (input.type === 'insertFromPaste' || input.type === 'insertFromDrop') {
       const text = input.data ?? ''
       run(async () => {
-        const places = selectionPlaces()
-        return places ? insertLines(places[0], places[1], text) : null
+        const at = selectionPlaces() ?? places
+        return insertLines(at[0], at[1], text)
       })
       return
     }
@@ -479,10 +502,42 @@ export function useFastDocViewEditor(options: {
       if (captured) copyCaptured(captured, true).catch((error) => console.error('[FastDocView] a queued cut failed', error))
       return
     }
-    if (command) hostWindow.document.execCommand(command, false, input.data ?? '')
-    else console.warn('[FastDocView] a queued input of an unknown kind was dropped', input.type)
+    if (!command) { console.warn('[FastDocView] a queued input of an unknown kind was dropped', input.type); return }
+    replayReachedEditor = false
+    hostWindow.document.execCommand(command, false, input.data ?? '')
+    if (replayReachedEditor) return
+    // the browser typed nothing (no editable selection after all): the key goes to the model at the caret's place
+    typeReplayedIntoModel(input, selectionPlaces() ?? places)
   }
-  const replay = new FastDocViewInputReplay<FastDocViewReplayedInput>(() => awaitingCaret > 0 || pendingInputs > 0, () => new Promise((resolve) => hostWindow.requestAnimationFrame(resolve)), typeReplayed)
+
+  /** A replayed key typed as a model edit over [start, end) (no page typing): text, Enter, the deletes, word deletes too. */
+  function typeReplayedIntoModel(input: FastDocViewReplayedInput, [start, end]: [Place, Place]): void {
+    const data = input.data ?? ''
+    const type = input.type
+    run(async () => {
+      const collapsed = start.block === end.block && start.offset === end.offset
+      if (!collapsed && type.startsWith('delete')) return replace(start, end, '')
+      switch (type) {
+        case 'insertText': case 'insertReplacementText': return replace(start, end, data)
+        case 'insertFromPaste': case 'insertFromDrop': return insertLines(start, end, data)
+        case 'insertLineBreak': return replace(start, end, '\n')
+        case 'insertParagraph': return replaceLines(start, end, ['', ''])
+        case 'deleteContentBackward': return deleteBackward(start)
+        case 'deleteContentForward': return deleteForward(start)
+        case 'deleteWordBackward': case 'deleteWordForward': {
+          const text = await session.paragraphText(start.block)
+          const edge = wordEdge(text, start.offset, type === 'deleteWordBackward')
+          if (edge === start.offset) return type === 'deleteWordBackward' ? deleteBackward(start) : deleteForward(start)
+          const from = Math.min(edge, start.offset), to = Math.max(edge, start.offset)
+          return replace({ block: start.block, offset: from }, { block: start.block, offset: to }, '')
+        }
+        default:
+          console.warn('[FastDocView] a queued input of an unknown kind was dropped', type)
+          return null
+      }
+    })
+  }
+  const replay = new FastDocViewInputReplay<FastDocViewReplayedInput>(() => startPending || awaitingCaret > 0 || pendingInputs > 0, () => new Promise((resolve) => hostWindow.requestAnimationFrame(resolve)), typeReplayed)
 
   /**
    * Puts the caret at `place` once its row is drawn (a new row mounts a frame later; with `text`, once it shows the
@@ -605,6 +660,15 @@ export function useFastDocViewEditor(options: {
 
   function onInput() {
     if (!typing) return
+    const element = blockElement(typing.block)
+    if (element && typing.compositionAt) typing.shownText = domText(element)
+    // The page drew something other than the keys' model text (autocorrect, a grapheme Backspace without target ranges, a
+    // caret inside a drawn-only part): the model wins - it is sent, and the block is drawn again from the file after it.
+    else if (element && !composing.value && domText(element) !== typing.text) {
+      if (import.meta.env.DEV) console.warn('[FastDocView] the drawing differs from the typed text; drawn again from the text', { block: typing.block, shown: domText(element), text: typing.text })
+      sendTyping()
+      return
+    }
     const places = selectionPlaces()
     if (lastTyping && places && places[0].block === typing.block) lastTyping.caret = places[0].offset
     if (!composing.value) sendTypingSoon().catch((error) => console.error('[FastDocView] sending typed text failed', error))
@@ -614,7 +678,23 @@ export function useFastDocViewEditor(options: {
   const caretPlace = shallowRef<Place | null>(null)
   /** The caret's last place in the text (kept when its row is windowed away; pinned while editing). */
   let lastCaret: Place | null = null
+  // A caret right after a note's reference mark stands before it (VS Code injected text, cursor stops Left): where the
+  // model types. Tried once per place: a browser that puts it back is left alone (typeInPage then types via the model).
+  let markStopTried: Node | null = null
+  function caretBeforeMark(): boolean {
+    const selection = hostWindow.getSelection()
+    const anchor = selection?.anchorNode
+    if (!selection?.isCollapsed || !anchor || composing.value || !host.value?.contains(anchor)) return false
+    if ((import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') && (hostWindow as unknown as { __fdvNoMarkStop?: boolean }).__fdvNoMarkStop) return false
+    const root = (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)?.closest(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
+    const moved = root && positionBeforeEmptyDrawnPart(root, anchor, selection.anchorOffset)
+    if (!moved || markStopTried === anchor) { if (!moved) markStopTried = null; return false }
+    markStopTried = anchor
+    selection.collapse(moved.node, moved.offset)
+    return true
+  }
   useEventListener(hostWindow.document, 'selectionchange', () => {
+    if (caretBeforeMark()) return       // the selection moved: this runs again for the new place
     if (virtual && !virtualShown()) virtual = null
     const places = selectionPlaces()
     caretPlace.value = places && places[0].block === places[1].block && places[0].offset === places[1].offset ? places[0] : null
@@ -651,10 +731,12 @@ export function useFastDocViewEditor(options: {
   options.fastDocument.onSpliced((_first, oldLast, newLast) => {
     const moved = (index: number) => index > oldLast ? index + newLast - oldLast : index > newLast ? newLast : index
     const movedPlace = (place: Place) => ({ ...place, block: moved(place.block) })
+    if ((import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1')) console.debug('[edit-trail] spliced', JSON.stringify({ first: _first, oldLast, newLast, typingBlock: typing?.block ?? null }))
     if (typing) typing.block = moved(typing.block)
     if (lastTyping) lastTyping.block = moved(lastTyping.block)
     if (caretPlace.value) caretPlace.value = movedPlace(caretPlace.value)
     if (lastCaret) lastCaret = movedPlace(lastCaret)
+    if (modelCaret) modelCaret = movedPlace(modelCaret)
     if (compositionStart?.places) compositionStart.places = compositionStart.places.map(movedPlace) as [Place, Place]
     const movedEdge = (edge: Edge) => typeof edge === 'string' ? edge : movedPlace(edge)
     for (const cut of queuedCuts) {
@@ -674,6 +756,9 @@ export function useFastDocViewEditor(options: {
   /** Settles when the last queued input's edit work is done - never waits for its caret (animation frames stop in a hidden window). */
   let editsDone: Promise<void> = Promise.resolve()
 
+  /** Where the last queued input left the model's caret (null: unknown); the next queued key is typed there. */
+  let modelCaret: Place | null = null
+
   function run(work: () => Promise<Place | null>): void {
     sendTyping()
     lastTyping = null
@@ -688,6 +773,7 @@ export function useFastDocViewEditor(options: {
       let caret: Place | null
       try {
         caret = await work()
+        modelCaret = caret
         if (caret) lastCaret = caret      // keys flushed after this edit are typed where it left the caret
       } finally {
         workEnded()
@@ -698,6 +784,11 @@ export function useFastDocViewEditor(options: {
       const text = kindAt(caret.block) === 'paragraph' ? await session.paragraphText(caret.block) : undefined
       await placeCaretWhenDrawn(caret, text)
     } catch (error) {
+      modelCaret = null
+      // the drawing and the file disagree (the service refused a place past the paragraph): the caret's block is drawn
+      // from the file again, so the keys after this one are typed against the file's text, never refused one by one
+      const at = lastCaret
+      if (at && /outside the paragraph/i.test(messageOf(error))) fastDocument.refetchBlocks([at.block])
       if (error instanceof RefusedEdit) showToast(t('notebooks.cannotEditHere'))
       else {
         console.error('[FastDocView] edit failed', error)
@@ -727,12 +818,15 @@ export function useFastDocViewEditor(options: {
     })
   }
 
+  /** A replayed key's execCommand reached onBeforeInput (else the browser typed nothing and the replay types it itself). */
+  let replayReachedEditor = false
   function onBeforeInput(event: InputEvent) {
+    if (replay.typingNow) replayReachedEditor = true
     if (event.isComposing || event.inputType === 'insertCompositionText') return
     const type = event.inputType
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
     // a caret still landing (an Enter's new row mounting) or inputs still replayed: the key waits its turn
-    if (!replay.typingNow && (awaitingCaret > 0 || replay.pending)) {
+    if (!replay.typingNow && (startPending || awaitingCaret > 0 || replay.pending)) {
       event.preventDefault()
       replay.push({ type, data: text })
       return
@@ -793,16 +887,26 @@ export function useFastDocViewEditor(options: {
       return
     }
     if (typeInPage(type, text, typedAt?.[0] ?? null, typedAt?.[1] ?? null)) return      // the browser draws it
+    if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') console.debug('[edit-trail] key via the model', JSON.stringify({ type, text, at: typedAt?.[0] ?? null, pendingInputs, known: typedAt?.[0] ? session.knownText(typedAt[0].block) ?? null : null, shown: typedAt?.[0] && blockElement(typedAt[0].block) ? domText(blockElement(typedAt[0].block)!) : null }))
     event.preventDefault()
     const caretAt = pendingInputs === 0 && !virtual ? selectionPlaces() : null
     if (structureInPage(type, caretAt?.[0] ?? null, caretAt?.[1] ?? null)) return       // the page draws it
     const selected = virtual
     virtual = null
+    // VS Code: a key edits the model at the model's cursor (cursor.ts type -> _executeEditOperation), never at a place read
+    // from the drawing later. Known now (nothing queued): the place it was typed at. Queued behind other inputs: the
+    // caret the input before it left in the model (the drawing may still show an older caret, or none).
+    const typedPlaces: readonly [Place | null, Place | null] | null = pendingInputs === 0 && !virtual
+      ? (targetPlaces?.[0] && targetPlaces[1] ? targetPlaces : caretAt) : null
     run(async () => {
       const places = selected ? await rangeOf(selected)
-        : targetPlaces?.[0] && targetPlaces[1] ? targetPlaces : selectionPlaces()
+        : typedPlaces?.[0] && typedPlaces[1] ? typedPlaces
+          : modelCaret ? [modelCaret, modelCaret] as const : selectionPlaces()
       const start = places?.[0], end = places?.[1]
-      if (!start || !end) return null
+      if (!start || !end) {
+        console.warn('[FastDocView] a key was dropped: the caret is not in the text', { type, text })
+        return null
+      }
       const collapsed = start.block === end.block && start.offset === end.offset
       switch (type) {
         case 'insertText':
@@ -1378,25 +1482,150 @@ export function useFastDocViewEditor(options: {
   session.attachEditor({ shapeOf, beforeRedraw: () => sendTyping(true), redrawn: () => fastDocument.redrawFromFile(), flush })
 
   // The first typing of a notebook just made: the caret goes where it ended, then the keys typed meanwhile.
+  /** One input typed as edits at `at` (the model's place), the place after it returned; an input of another kind is told. */
+  /** The previous / next word edge from `offset` in `text` (spaces skipped first): Ctrl+Backspace / Ctrl+Delete in the model. */
+  function wordEdge(text: string, offset: number, backward: boolean): number {
+    let at = offset
+    if (backward) {
+      while (at > 0 && /\s/.test(text[at - 1]!)) at--
+      while (at > 0 && !/\s/.test(text[at - 1]!)) at--
+    } else {
+      while (at < text.length && /\s/.test(text[at]!)) at++
+      while (at < text.length && !/\s/.test(text[at]!)) at++
+    }
+    return at
+  }
+
+  /**
+   * One input typed as edits at `at` (the model's place), as the regular path types it; the place after it returned.
+   * Deletes at a paragraph edge join with the paragraph beside only when it is a paragraph (never into a table or markup).
+   */
+  async function typeIntoModel(input: { type: string; data: string | null }, at: Place): Promise<Place> {
+    const type = input.type
+    if (type === 'deleteContentBackward' || type === 'deleteWordBackward') {
+      if (at.offset > 0) {
+        const known = await session.paragraphText(at.block)
+        const from = type === 'deleteWordBackward' ? wordEdge(known, at.offset, true)
+          : at.offset - (at.offset > 1 && /[\uDC00-\uDFFF]/.test(known[at.offset - 1] ?? '') ? 2 : 1)
+        await session.edit({ action: 'text', block: at.block, offset: from, length: at.offset - from, text: '' })
+        return { block: at.block, offset: from }
+      }
+      if (at.block === 0) return at
+      if (kindAt(at.block - 1) !== 'paragraph') {
+        console.warn('[FastDocView] a Backspace typed while the notebook was made was not typed: the block before is not a paragraph', at)
+        return at
+      }
+      const previous = (await session.paragraphText(at.block - 1)).length
+      await session.edit({ action: 'join', block: at.block - 1 })
+      return { block: at.block - 1, offset: previous }
+    }
+    if (type === 'deleteContentForward' || type === 'deleteWordForward') {
+      const known = await session.paragraphText(at.block)
+      if (at.offset < known.length) {
+        const to = type === 'deleteWordForward' ? wordEdge(known, at.offset, false)
+          : at.offset + (/[\uD800-\uDBFF]/.test(known[at.offset] ?? '') && at.offset + 1 < known.length ? 2 : 1)
+        await session.edit({ action: 'text', block: at.block, offset: at.offset, length: to - at.offset, text: '' })
+        return at
+      }
+      if (kindAt(at.block + 1) !== 'paragraph') {
+        if (at.block + 1 < count()) console.warn('[FastDocView] a Delete typed while the notebook was made was not typed: the block after is not a paragraph', at)
+        return at
+      }
+      await session.edit({ action: 'join', block: at.block })
+      return at
+    }
+    if (!type.startsWith('insert')) {
+      console.warn('[FastDocView] a key typed while the notebook was made is not typed (its kind is not text)', type)
+      return at
+    }
+    const text = type === 'insertParagraph' || type === 'insertLineBreak' ? '\n' : input.data ?? ''
+    let place = at
+    const lines = text.split(/\r\n?|\n/)
+    for (let index = 0; index < lines.length; index++) {
+      if (index > 0) {
+        await session.edit({ action: 'split', block: place.block, offset: place.offset })
+        place = { block: place.block + 1, offset: 0 }
+      }
+      const line = lines[index]!
+      if (!line) continue
+      await session.edit({ action: 'text', block: place.block, offset: place.offset, length: 0, text: line })
+      place = { block: place.block, offset: place.offset + line.length }
+    }
+    return place
+  }
+
+  /** The longest wait for a new notebook's start block to be drawn: past it the keys are typed anyway, never held for good. */
+  const START_BLOCK_WAIT_MS = 15_000
+
+  /**
+   * The hand-over of a notebook just made: the editing host focused, the keys typed meanwhile typed into the model in
+   * order from the start caret (VS Code: input is a model edit; the view only draws it - never replayed through the DOM,
+   * whose drawing may still be the draft's), then the caret placed. Whatever fails, startPending ends (in `finally`), so
+   * the keys queued meanwhile are typed after; a key that fails is logged and the next ones still go.
+   */
+  async function handOver(start: Place, blockShown: boolean): Promise<void> {
+    try {
+      await nextTick()
+      for (let tries = 0; blockShown && tries < 600; tries++) {
+        const root = host.value
+        if (root) {
+          if (hostWindow.document.activeElement !== root) root.focus()
+          if (hostWindow.document.activeElement === root) break
+        }
+        await nextFrame()
+      }
+      if (hostWindow.document.activeElement !== host.value) console.warn('[FastDocView] the editor of a notebook just made did not get the focus')
+      const typed = session.takeTypedMeanwhile?.() ?? []
+      let at: Place = start
+      for (const input of typed) {
+        try { at = await typeIntoModel(input, at) }
+        catch (error) { console.error('[FastDocView] a key typed while the notebook was made could not be typed', { input, at, error }) }
+      }
+      startPending = false
+      if (!blockShown) return
+      const text = kindAt(at.block) === 'paragraph' ? await session.paragraphText(at.block) : undefined
+      await placeCaretWhenDrawn(at, text)
+    } finally {
+      startPending = false
+    }
+  }
+
   if (session.startCaret) {
     const start = session.startCaret
-    const stop = watch(() => fastDocument.blockAt(start.block), (block) => {
-      if (!block) return
-      stop()
-      nextTick(() => {
-        host.value?.focus()
-        caretSoon(start)
-        const typed = session.takeTypedMeanwhile?.() ?? []
-        if (typed.length) replay.push(...typed)
-      }).catch((error) => console.error('[FastDocView] placing the caret of a notebook just made failed', error))
+    let taken = false
+    let stop: (() => void) | null = null
+    const take = (blockShown: boolean) => {
+      if (taken) return
+      taken = true
+      clearTimeout(timer)
+      queueMicrotask(() => stop?.())
+      handOver(start, blockShown).catch((error) => console.error('[FastDocView] the hand-over of a notebook just made failed', error))
+    }
+    // the start block never drawn (a read failed, the block is not there): the keys are typed into the model anyway
+    const timer = setTimeout(() => {
+      if (taken) return
+      console.warn('[FastDocView] the start block of a notebook just made was not drawn; its keys are typed without it', start)
+      take(false)
+    }, START_BLOCK_WAIT_MS)
+    onScopeDispose(() => {
+      clearTimeout(timer)
+      if (!taken) { taken = true; startPending = false }
     })
+    try {
+      stop = watch(() => fastDocument.blockAt(start.block), (block) => { if (block) take(true) }, { immediate: true })
+    } catch (error) {
+      console.error('[FastDocView] watching for the start block of a notebook just made failed', error)
+      take(false)
+    }
   }
 
   return {
     /** A block the editor holds (typing drawn and not sent or not applied yet): its drawing is not replaced. */
     isBlockHeld,
+    /** Typing still buffered (100-500 ms) sent now, queued before anything asked after it (a find sees every key). */
+    sendPendingTyping: () => sendTyping(),
     /** No key waiting (a caret landing, keys queued for replay, an edit running): the test hook's settle flag. */
-    inputIdle: () => awaitingCaret === 0 && !replay.pending && pendingInputs === 0,
+    inputIdle: () => !startPending && awaitingCaret === 0 && !replay.pending && pendingInputs === 0,
     flush,
     insertNote,
     setNoteText,

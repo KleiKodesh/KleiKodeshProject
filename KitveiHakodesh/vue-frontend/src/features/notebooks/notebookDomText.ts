@@ -7,10 +7,19 @@
  * are not the paragraph's text and are skipped - except a tab's span, which is the tab character itself.
  */
 
-/** A locked (drawn-only) element's share of the text ('' for most; a tab span is its tab), or null for any other node. */
+import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR } from '@/features/fast-doc-view/fastDocViewEditableParts'
+
+/**
+ * A locked (drawn-only) element's share of the text ('' for most; a tab span is its tab), or null for any other node.
+ * A drawn-only part counts as locked by what it is, not only by its contenteditable="false": a copy drawn without the
+ * lock (a Pages-view block drawn from the typed HTML, a paragraph half split by an Enter) must not count a note mark's
+ * number as text - that shifted every offset after it, and the service refused the typing there.
+ */
 function lockedText(node: Node): string | null {
-  if (node.nodeType !== Node.ELEMENT_NODE || (node as Element).getAttribute('contenteditable') !== 'false') return null
-  return (node as Element).classList.contains('tab-space') ? '\t' : ''
+  if (node.nodeType !== Node.ELEMENT_NODE) return null
+  const element = node as Element
+  if (element.getAttribute('contenteditable') !== 'false' && !element.matches(FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)) return null
+  return element.classList.contains('tab-space') ? '\t' : ''
 }
 
 /** Elements the drawing adds that are not the paragraph's own text (list labels, note marks are text too, so they fail the check). */
@@ -183,4 +192,56 @@ function indexOf(node: Node): number {
   let index = 0
   for (let sibling = node.previousSibling; sibling; sibling = sibling.previousSibling) index++
   return index
+}
+
+/**
+ * True when the DOM position (node, offset) in `root` comes right after a drawn-only part with no text of its own (a
+ * note's reference mark), with no text between. The model types at that text offset BEFORE such a mark (the service
+ * joins the run before the place; at a paragraph's start a run of its own before the mark), so a key the browser would
+ * type after it is the model's to type there, not the page's.
+ */
+export function afterEmptyDrawnPart(root: Node, node: Node, offset: number): boolean {
+  return emptyDrawnPartBefore(root, node, offset) !== null
+}
+
+/** The drawn-only part with no text right before (node, offset) - no text between - or null. */
+function emptyDrawnPartBefore(root: Node, node: Node, offset: number): Element | null {
+  if (node.nodeType === Node.TEXT_NODE && offset > 0) return null
+  // the node just before the position
+  let previous: Node | null = node.nodeType === Node.TEXT_NODE ? node.previousSibling
+    : offset > 0 ? node.childNodes[offset - 1] ?? null : node.previousSibling
+  let at: Node | null = node.nodeType === Node.TEXT_NODE || offset === 0 ? node : null
+  for (;;) {
+    while (!previous && at && at !== root) { at = at.parentNode; previous = at && at !== root ? at.previousSibling : null }
+    if (!previous) return null
+    const locked = lockedText(previous)
+    if (locked !== null) return locked.length === 0 ? previous as Element : null
+    if (previous.nodeType === Node.TEXT_NODE) {
+      if ((previous as Text).data.length > 0) return null
+    } else if (previous.nodeName === 'BR') return null
+    else if (previous.lastChild) { previous = previous.lastChild; continue }
+    at = previous
+    previous = previous.previousSibling
+  }
+}
+
+/**
+ * VS Code's injected text with cursor stops on its left only (model.ts InjectedTextCursorStops.Left): a caret right after
+ * a note's reference mark stands before it instead - before the mark and every wrapper that holds nothing but it (the
+ * reference's superscript run), where the model types (the text goes before the mark, in a plain run). Null: the
+ * position is not after such a mark.
+ */
+export function positionBeforeEmptyDrawnPart(root: Node, node: Node, offset: number): { node: Node; offset: number } | null {
+  let part: Node | null = emptyDrawnPartBefore(root, node, offset)
+  if (!part) return null
+  while (part.parentNode && part.parentNode !== root && part.parentNode.nodeType === Node.ELEMENT_NODE
+         && domText(part.parentNode) === '' && !(part.parentNode as Element).hasAttribute('data-fast-doc-view-text-root')
+         && (part.parentNode as Element).tagName !== 'P' && !/^H[1-6]$/.test((part.parentNode as Element).tagName))
+    part = part.parentNode
+  const parent = part.parentNode
+  if (!parent) return null
+  // the end of the text just before, when there is one: the browser types into that text node (its run, as the model does)
+  const before = part.previousSibling
+  if (before?.nodeType === Node.TEXT_NODE) return { node: before, offset: (before as Text).data.length }
+  return { node: parent, offset: Array.prototype.indexOf.call(parent.childNodes, part) }
 }

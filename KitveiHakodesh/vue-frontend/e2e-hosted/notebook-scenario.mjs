@@ -124,10 +124,19 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     }, [BOOK_ID, TITLE, folder])
     const draft = page.locator('.notebook-draft')
     await draft.waitFor({ timeout: 30_000 })
+    await page.evaluate(() => {
+      const trail = window.__nbKeyTrail = []
+      const where = (t) => t ? `${t.tagName ?? t.nodeName}.${String(t.className ?? '').slice(0, 40)}` : String(t)
+      for (const type of ['keydown', 'beforeinput', 'input', 'focusin', 'compositionend'])
+        window.addEventListener(type, (e) => trail.push(`${type} ${e.key ?? e.data ?? ''} -> ${where(e.target)} active=${where(document.activeElement)}`), true)
+    })
     await draft.click()
     await page.keyboard.type('א')
     // more keys at once, while the notebook is made and its editor comes up (the hand-over): none may be lost
     await page.keyboard.type(HAND_OVER_KEYS, { delay: 15 })
+    // a key and its Backspace in the hand-over too (deletes are typed into the model as well)
+    await page.keyboard.type('ך', { delay: 15 })
+    await page.keyboard.press('Backspace')
     await waitFor('the editor on the made file', async () => {
       const s = await fdv()
       return s && s.blockCount > 0 && await page.locator('[data-fast-doc-view-text-root]').count() > 0
@@ -138,7 +147,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     // the editor settled: no key waiting for its caret or replay, no edit running (the test hook's flag)
     await waitFor('the editor idle', async () => (await fdv())?.editorIdle === true, 15_000)
     const first = (await pageParagraphs(page))[0] ?? ''
-    if (first !== 'א' + HAND_OVER_KEYS) throw new Error(`keys typed while the notebook was made: page shows ${JSON.stringify(first)}`)
+    if (first !== 'א' + HAND_OVER_KEYS) throw new Error(`keys typed while the notebook was made: trail ${JSON.stringify(await page.evaluate(() => window.__nbKeyTrail))}; page shows ${JSON.stringify(first)} (all ${JSON.stringify(await pageParagraphs(page))}, editorIdle ${(await fdv())?.editorIdle})`)
     const view = await page.evaluate(() => ({ pages: !!document.querySelector('.paged-block[data-block]'), active: document.activeElement?.className ?? null }))
     log(`notebook open settled: ${JSON.stringify(view)}`)
     file = (await call('notebookFile', { folder, categoryPath: [], title: TITLE, create: false })).path
@@ -216,7 +225,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.type('לביטול', { delay: 15 })
     await settle()
     const typed = await pageParagraphs(page)
-    if (JSON.stringify(typed) !== JSON.stringify([...before.slice(0, -1), before.at(-1) + 'לביטול'])) throw new Error(`typed: ${JSON.stringify(typed)} before ${JSON.stringify(before)}`)
+    const changed = typed.map((p, i) => p !== before[i] ? i : -1).filter((i) => i >= 0)
+    if (typed.length !== before.length || changed.length !== 1 || typed[changed[0]] !== before[changed[0]] + 'לביטול') throw new Error(`typed: ${JSON.stringify(typed)} before ${JSON.stringify(before)}`)
     const same = (want) => async () => JSON.stringify(await pageParagraphs(page)) === JSON.stringify(want)
     await page.keyboard.press('Control+z')
     await waitFor('undo restores the paragraphs exactly', same(before), 10_000)
@@ -271,8 +281,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.type('תפוח ועוד תפוח', { delay: 15 })
     await page.keyboard.press('Enter')
     await page.keyboard.type('גם כאן תפוח', { delay: 15 })
-    await settle()
-    const beforeReplace = await pageParagraphs(page)
+    // the find opened at once, the last word still in the typing buffer: the find must see it (3 matches)
     const t0 = Date.now()
     await page.keyboard.press('Control+h')
     const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
@@ -281,6 +290,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const s = await waitFor('3 matches', async () => { const st = (await fdv()).search; return !st.isSearching && st.matchCount === 3 ? st : false }, 15_000)
       .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await fdv()).search)}`) })
     const findMs = Date.now() - t0
+    const beforeReplace = await pageParagraphs(page)
     await page.locator('.replace-input').fill('אגס')
     const t1 = Date.now()
     await page.locator('button.replace-all').click()
@@ -356,6 +366,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
 
   await check('notebook: editing in the Pages view', async () => {
     await takePerf()
+    if (process.env.NB_NO_MARK_STOP === '1') { await page.evaluate(() => { window.__fdvNoMarkStop = true }); log('diagnostics: caret normalization after a note mark is off') }
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
     await waitFor('pages drawn', () => page.evaluate(() => document.querySelectorAll('.paged-block[data-block] [data-fast-doc-view-text-root], .paged-block[data-block][data-fast-doc-view-text-root]').length > 0), 30_000)
     await shot('05-pages')
@@ -393,7 +404,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       const caret = await page.evaluate(() => {
         const n = getSelection()?.anchorNode; const el = n && (n.nodeType === 1 ? n : n.parentElement)
         const b = el?.closest('.paged-block[data-block]')
-        return b ? { block: b.dataset.block, text: b.textContent, offset: getSelection().anchorOffset } : null
+        return b ? { block: b.dataset.block, text: b.textContent, offset: getSelection().anchorOffset, html: b.innerHTML.slice(0, 1500) } : null
       })
       throw new Error(`page: ${JSON.stringify(shown)}; caret ${JSON.stringify(caret)}`)
     }

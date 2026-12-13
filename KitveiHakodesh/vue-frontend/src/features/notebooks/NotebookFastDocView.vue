@@ -39,7 +39,11 @@ const rootElement = ref<HTMLElement | null>(null)
 let draftEdits: Promise<unknown> = Promise.resolve()
 let pendingDraftEdits = 0
 /** The page is being shown with the notebook just made: keys typed until its editor takes them are kept, then replayed. */
-let handingOver = false
+/**
+ * The hand-over runs (reactive: the draft stays mounted, unseen, and keeps the focus until the editor takes it - every
+ * input reaches it as beforeinput, keyboards without keydown too (an IME, an on-screen keyboard, dictation)).
+ */
+const handingOver = ref(false)
 const typedMeanwhile: { type: string; data: string | null }[] = []
 const LOW_SURROGATE = /[\uDC00-\uDFFF]/
 const HIGH_SURROGATE_START = /^[\uD800-\uDBFF]/
@@ -70,7 +74,9 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     },
     takeTypedMeanwhile: () => {
       endHandOver()
-      return typedMeanwhile.splice(0)
+      const typed = typedMeanwhile.splice(0)
+      console.debug(`[notebooks] the editor took ${typed.length} key(s) typed while the notebook was made`)
+      return typed
     },
   }
 }
@@ -138,6 +144,12 @@ function typeIntoDraft(text: string) {
 function onDraftInput(event: InputEvent) {
   if (event.isComposing || event.inputType === 'insertCompositionText') return     // the IME finishes first (compositionend)
   event.preventDefault()
+  // the notebook is being handed to its editor: the input is kept for the editor to replay (never typed into a draft gone)
+  if (handingOver.value) {
+    const data = event.data ?? event.dataTransfer?.getData('text/plain') ?? null
+    typedMeanwhile.push({ type: event.inputType, data })
+    return
+  }
   const lines = draft.value
   const last = lines.length - 1
   const type = event.inputType
@@ -160,6 +172,10 @@ function onDraftCompositionStart() {
 function onDraftCompositionEnd(event: CompositionEvent) {
   draftComposing = false
   draftKey.value++          // the lines drawn anew: the IME's own DOM goes
+  if (handingOver.value) {
+    if (event.data) typedMeanwhile.push({ type: 'insertText', data: event.data })
+    return
+  }
   typeIntoDraft(event.data)
   nextTick(() => {
     draftElement.value?.focus()
@@ -187,12 +203,15 @@ function sendDraftEdit(action: Parameters<typeof notebook.edit>[0]) {
 // timer, which dropped the keys typed after it (VS Code never drops a key: input goes to the model whenever it comes) -
 // and only for keys aimed at the notebook.
 function beginHandOver() {
-  handingOver = true
+  handingOver.value = true
   stopHandOverKeys?.()
   const stopListening = useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
-    if (!handingOver || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+    if (!handingOver.value || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
     const target = event.target as Node | null
-    if (target !== hostWindow.document.body && !(target && rootElement.value?.contains(target))) return
+    if (target !== hostWindow.document.body && !(target && rootElement.value?.contains(target))) {
+      console.warn('[notebooks] a key typed while the notebook was handed over went elsewhere', { key: event.key, target: (target as Element | null)?.outerHTML?.slice(0, 120) ?? String(target) })
+      return
+    }
     const input = event.key === 'Enter' ? { type: 'insertParagraph', data: null }
       : event.key === 'Backspace' ? { type: 'deleteContentBackward', data: null }
         : event.key.length === 1 || HIGH_SURROGATE_START.test(event.key) ? { type: 'insertText', data: event.key } : null
@@ -203,7 +222,7 @@ function beginHandOver() {
   stopHandOverKeys = stopListening
 }
 function endHandOver() {
-  handingOver = false
+  handingOver.value = false
   stopHandOverKeys?.()
   stopHandOverKeys = null
 }
@@ -230,10 +249,10 @@ function saveNow(event: KeyboardEvent) {
     <!-- keyed by the file: FastDocViewPage reads its file once -->
     <FastDocViewPage v-if="session" :key="session.filePath" :editing="session" />
     <div
-      v-else-if="!notebook.isLoading.value"
+      v-if="(!session && !notebook.isLoading.value) || handingOver"
       ref="draftElement"
       class="notebook-draft word-document"
-      :class="{ 'is-empty': draft.length === 1 && !draft[0] }"
+      :class="{ 'is-empty': draft.length === 1 && !draft[0], 'is-handing-over': handingOver }"
       :data-placeholder="$t('notebooks.editorPlaceholder')"
       contenteditable="true"
       spellcheck="true"
@@ -247,8 +266,16 @@ function saveNow(event: KeyboardEvent) {
 
 <style scoped>
 .notebook-fast-doc-view {
+  position: relative;
   height: 100%;
   min-height: 0;
+}
+/* the draft while the editor comes up: unseen and untouchable, it only keeps the focus and takes the keys */
+.notebook-draft.is-handing-over {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 .notebook-draft {
   position: relative;

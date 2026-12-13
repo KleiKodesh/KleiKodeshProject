@@ -28,7 +28,10 @@ export const FAST_DOC_VIEW_INDEX_BLOCKS_PER_SCAN = 5000
 export const FAST_DOC_VIEW_SCAN_RETRY_DELAYS_MS: readonly number[] = [500, 1000, 2000, 4000, 8000]
 
 /** A fetch that lost its document (closed, replaced, reopened meanwhile): the scroller just asks again - never shown. */
-export class FastDocViewStaleFetchError extends Error {}
+export class FastDocViewStaleFetchError extends Error {
+  /** Read by the Pages view (paged-view isSupersededFetchError): a fetch a later edit or a replaced document made pointless. */
+  readonly staleFetch = true
+}
 
 /** A note with the block whose text references it - for jumping between reference and note. */
 export type FastDocViewPlacedNote = FastDocViewNote & { blockIndex: number }

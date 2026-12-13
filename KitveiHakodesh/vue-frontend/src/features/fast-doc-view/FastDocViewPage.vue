@@ -810,7 +810,9 @@ findReplace = editor ? useFastDocViewFindReplace({
   documentId: () => fastDocument.summary.value?.documentId,
   host: editingHost,
   editor,
-  find: props.editing?.find ? (options, from, max) => props.editing!.find!(options, from, max) : undefined,
+  // the typing still buffered is sent first: the find runs after it in the notebook's queue (VS Code searches a model that
+  // holds every key)
+  find: props.editing?.find ? (options, from, max) => { editor?.sendPendingTyping(); return props.editing!.find!(options, from, max) } : undefined,
   shown: () => contentSearchShown.value,
   onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast) => listener(first, oldLast, newLast)),
   land: (match) => landOnRow(match.block, { occurrence: match.occurrence, direction: 'forward' }),
