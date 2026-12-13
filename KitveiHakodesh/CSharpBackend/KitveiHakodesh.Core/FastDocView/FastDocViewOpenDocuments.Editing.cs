@@ -223,6 +223,13 @@ public sealed partial class FastDocViewOpenDocuments
 
     private FastDocViewEditResult ApplyEditAction(FastDocViewEditArgs args)
     {
+        try { return ApplyEditActionCore(args); }
+        // a place past a paragraph (the page's place and the file disagree): told to the page as a typed error with its block
+        catch (global::FastDocView.Docx.DocxPlaceOutsideParagraphException exception) { throw new FastDocViewPlaceOutsideParagraphException(exception); }
+    }
+
+    private FastDocViewEditResult ApplyEditActionCore(FastDocViewEditArgs args)
+    {
         FastDocViewEditResult edited = Use(args.DocumentId, document =>
         {
             DocxWindowedDocument docx = Editable(document);
@@ -288,7 +295,10 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = args.Block;
                     break;
                 case "split":
-                    (int run, int offset) = DocxParagraphEditor.RunAt(docx.BlockXml(args.Block), args.Offset);
+                    int run, offset;
+                    // the place is read here, before the document's edit: the refusal is told with its block as the document's own are
+                    try { (run, offset) = DocxParagraphEditor.RunAt(docx.BlockXml(args.Block), args.Offset); }
+                    catch (global::FastDocView.Docx.DocxPlaceOutsideParagraphException exception) when (exception.Block < 0) { throw exception.AtBlock(args.Block); }
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphSplit(run, offset));
                     caret = args.Block + 1;
                     break;

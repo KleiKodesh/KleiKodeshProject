@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { fastDocViewEdit, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
+import { typedServiceError } from '@/webview-host/serviceClient'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -42,9 +44,10 @@ import FastDocViewNoteEditor from './FastDocViewNoteEditor.vue'
 import FastDocViewToc, { type FastDocViewTocState } from './FastDocViewToc.vue'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
 import { useWindowedRowLanding } from '@/composables/useWindowedRowLanding'
+import { domPosition } from '@/features/notebooks/notebookDomText'
 import type { WindowedScrollerApi, WindowedScrollerMoveSource } from 'vue-windowed-scroller'
 import { slotForSearchMode, type CommentarySlot, type SearchMode } from '@/components/readingSearchModes'
-import { useFastDocViewSearch } from './useFastDocViewSearch'
+import { useFastDocViewSearch, type FastDocViewMatch } from './useFastDocViewSearch'
 import { useFastDocViewSearchResults } from './useFastDocViewSearchResults'
 import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
 import { useFastDocViewCopy } from './useFastDocViewCopy'
@@ -436,7 +439,8 @@ function openSearch() {
 }
 function closeSearch() {
   searchVisible.value = false
-  scrollerElement.value?.focus({ preventScroll: true })
+  // back to the text shown (VS Code closeFindWidget: editor.focus()); in the Pages view its pages
+  ;(editor ? editingHost.value : scrollerElement.value)?.focus({ preventScroll: true })
 }
 /**
  * The text scrolled: the block at the top is read at once, so the TOC's current heading keeps
@@ -571,8 +575,62 @@ async function onSearchStep(direction: 'forward' | 'backward') {
   // editing mode marks nothing in the HTML (find / replace highlights the drawn rows): the page holding the block is shown
   if (pagesView.value && !isEditable) { pagedStep.value++; return }
   findReplace?.noteShown(match)
+  if (editor) { await landInEditor(match); return }
   // The block's nth mark becomes the current one (setCurrentMark), as the book view's per-line occurrence.
   await landOnRow(match.block, { occurrence: match.occurrence, direction })
+}
+/**
+ * Editing mode, both views: a find landing is a user command, as VS Code's findModel.ts _setCurrentFindMatch - the
+ * selection becomes the match, then revealRangeInCenterIfOutsideViewport(match, Smooth): the view moves only when the
+ * match is not inside the viewport (here: below the find bar), and then puts it in the viewport's center.
+ */
+let landings = 0
+async function landInEditor(match: FastDocViewMatch) {
+  if (!editor || !findReplace) return
+  const mine = ++landings
+  // the block not drawn: brought into the view first (the Pages view through its block lookup), then measured
+  if (!editingHostElementOf(match.block)) {
+    await Promise.resolve(pagesView.value ? pagedView.value?.jumpToBlock(match.block) : windowedScroller.value?.scrollToIndex(match.block))
+    await nextTick()
+    // the Pages view: the page is placed before it is filled (PagedView buildPage: element.filled) - its text awaited
+    for (let frame = 0; pagesView.value && !editingHostElementOf(match.block) && frame < 120; frame++)
+      await new Promise((resolve) => hostWindow.requestAnimationFrame(resolve))
+    const shownPage = editingHostElementOf(match.block)?.closest('.paged-page') as (HTMLElement & { filled?: Promise<void> }) | null | undefined
+    await shownPage?.filled
+    if (!editingHostElementOf(match.block)) console.warn('[FastDocView] the find match\'s block is not drawn after the jump', match)
+  }
+  const places = await findReplace.matchPlaces(match)
+  if (mine !== landings) return                 // a newer landing (the user stepped on)
+  editor.landOnMatch(places)
+  revealInCenterIfOutsideViewport(places)
+}
+/** The drawn element of a block in the view being edited (the Pages view's chosen copy), or null. */
+function editingHostElementOf(block: number): HTMLElement | null {
+  if (pagesView.value) return editingBlockElement(block) ?? null
+  return scrollerElement.value?.querySelector<HTMLElement>(`[data-index="${block}"]`) ?? null
+}
+/**
+ * VS Code's revealRangeInCenterIfOutsideViewport (ScrollType.Smooth) for a match's places: viewLines.ts
+ * _computeScrollTopToRevealRange, VerticalRevealType.CenterIfOutsideViewport - no scroll when the range is inside the
+ * viewport, else its middle at the viewport's middle (cursorSurroundingLines 0 by default: no padding). The find widget
+ * overlays the text and is not taken off the viewport (findWidget.ts adds a view zone above line 1 only).
+ */
+function revealInCenterIfOutsideViewport(places: [{ block: number; offset: number }, { block: number; offset: number }]) {
+  const viewport = editingHost.value
+  const startElement = editingHostElementOf(places[0].block)
+  if (!viewport || !startElement) return
+  const root = startElement.querySelector<HTMLElement>('[data-fast-doc-view-text-root]') ?? startElement
+  const start = domPosition(root, places[0].offset)
+  const endRoot = places[1].block === places[0].block ? root : editingHostElementOf(places[1].block)
+  const end = endRoot && domPosition(endRoot, places[1].offset)
+  const range = viewport.ownerDocument.createRange()
+  if (start) range.setStart(start.node, start.offset); else range.selectNodeContents(root)
+  if (start && end) range.setEnd(end.node, end.offset)
+  const rect = range.getBoundingClientRect().height ? range.getBoundingClientRect() : startElement.getBoundingClientRect()
+  const view = viewport.getBoundingClientRect()
+  if (rect.top >= view.top && rect.bottom <= view.bottom) return
+  const center = (view.top + view.bottom) / 2
+  viewport.scrollBy({ top: (rect.top + rect.bottom) / 2 - center, behavior: 'smooth' })
 }
 /** A block's HTML with the search query's matches marked (only while searching, only rendered blocks). */
 // Pictures: the block HTML names them by id; their sources come one by one, for the shown blocks only.
@@ -815,7 +873,17 @@ findReplace = editor ? useFastDocViewFindReplace({
   find: props.editing?.find ? (options, from, max) => { editor?.sendPendingTyping(); return props.editing!.find!(options, from, max) } : undefined,
   shown: () => contentSearchShown.value,
   onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast) => listener(first, oldLast, newLast)),
-  land: (match) => landOnRow(match.block, { occurrence: match.occurrence, direction: 'forward' }),
+  blockRow: (block) => editingHostElementOf(block),
+  fileBlock: props.editing ? async (block) => {
+    const session = props.editing!
+    editor?.sendPendingTyping()
+    await session.settled()                                // the file as the edits queued before leave it
+    const documentId = fastDocument.summary.value?.documentId
+    if (!documentId) return null
+    const [[one], text] = await Promise.all([fastDocViewApi.blocks(documentId, block, 1), session.paragraphText(block)])
+    return one ? { html: one.html, text } : null
+  } : undefined,
+  land: (match) => landInEditor(match),
 }) : null
 const replaceInputRef = ref<HTMLInputElement | null>(null)
 /** Ctrl+H: the bar open on the text with its replace row, the caret in the replace field (the find field when empty). */
@@ -873,6 +941,7 @@ function onSideSearchSelect(index: number) {
   aimSearchAtText()
   const match = search.select(index)
   findReplace?.noteShown(match)
+  if (match && editor) { void landInEditor(match); return }
   if (match && pagesView.value) { pagedStep.value++; return }
   if (match) void landOnRow(match.block, { occurrence: match.occurrence, direction: 'forward' })
 }
@@ -1142,6 +1211,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
           matchCount: search.matchCount.value,
           currentMatch: search.currentMatch.value,
           current: search.currentMatchAsBlock() ?? null,
+          /** The query the shown results belong to (the typed text runs after a debounce). */
+          resultsQuery: search.resultsQuery.value,
         },
         notesSearch: {
           active: isNotesSearch.value,
@@ -1154,6 +1225,9 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         tocState: tocState.value ?? null,
         /** Editing: no key waiting for its caret or replay, no edit running (null: not editing). */
         editorIdle: editor?.inputIdle() ?? null,
+        editorPendingInputs: editor?.pendingInputs() ?? null,
+        /** Find landings that could not use the drawn row (read from the file instead). */
+        findFallbackLandings: findReplace?.fallbackLandings() ?? null,
       }
     },
     /** Saves the TOC's per-file state (search, expanded headings, scroll) as closing the panel does. */
@@ -1172,6 +1246,28 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     /** Shows the Pages view (true) or the continuous view (false), as the toolbar's Pages button does. */
     setPagesView: (on: boolean) => { if (pagesView.value !== on) void togglePagesView() },
     reopen: () => fastDocument.reopen(),
+    /** Editing: blocks [first, last] read again from the file, the count unchanged (the place-error fallback's refetch). */
+    refetchRange: (first: number, last: number) => fastDocument.refetchRange(first, last),
+    /** Editing: one edit made in the file behind the page's back (the page is not told): a redraw test changes the file. */
+    serviceEdit: async (edit: FastDocViewEditAction) => {
+      const documentId = fastDocument.summary.value?.documentId
+      if (!documentId) return { error: 'no document' }
+      try { await fastDocViewEdit(documentId, edit); return {} } catch (error) { return { error: String(error) } }
+    },
+    /** Editing: every view drawn again from the file (the session's reloadAll), windowed. */
+    reloadAll: () => props.editing?.reloadAll(),
+    /** Editing: a plain-text paste at the caret, as the context menu's Paste. */
+    pastePlain: (text: string) => editor?.pasteText(text),
+    /**
+     * Sends one edit straight to the service, past the editor, and returns its typed error (code + data) as the page got it
+     * through the pipe: the live test's proof that a typed error round-trips the AOT service's MessagePack envelope.
+     */
+    serviceEditError: async (edit: FastDocViewEditAction) => {
+      const documentId = fastDocument.summary.value?.documentId
+      if (!documentId) return { error: 'no document' }
+      try { await fastDocViewEdit(documentId, edit); return { error: 'the edit was accepted' } }
+      catch (error) { return { typed: typedServiceError(error), message: String(error) } }
+    },
   }
   const target = window as unknown as { __fastDocViewTest?: typeof hook }
   onMounted(() => { target.__fastDocViewTest = hook })
@@ -1473,6 +1569,7 @@ async function goToBookmark(href: string) {
 async function goToNoteReference(note: FastDocViewIndexedNote) {
   // Sync on: the text's jump must not move the notes off the note the reader came from.
   followPinnedNote.value = note.index
+  editor?.userMovedCaret()
   await windowedScroller.value?.scrollToIndex(note.blockIndex)
   const row = windowedScroller.value?.rowElement(note.blockIndex) as HTMLElement | null | undefined
   const references = [...(row?.querySelectorAll<HTMLElement>(`.note-reference[data-note-kind="${note.kind}"]`) ?? [])]
@@ -1818,6 +1915,10 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
 :global(::highlight(fast-doc-view-find-current)) {
   background-color: #f5a623;
   color: #000;
+}
+:global(::highlight(fast-doc-view-inactive-selection)) {
+  /* VS Code's editor.inactiveSelectionBackground: the selection while the focus is outside the text */
+  background-color: color-mix(in srgb, Highlight 35%, transparent);
 }
 :global(::highlight(fast-doc-view-spelling)) {
   text-decoration: underline wavy #d13438;

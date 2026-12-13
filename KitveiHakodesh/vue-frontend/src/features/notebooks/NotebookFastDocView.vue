@@ -23,7 +23,7 @@ const props = defineProps<{ location: NotebookLocation }>()
 
 const hostWindow = useHostWindow()
 // windowed: the page reads the blocks it shows from the shared copy; the notebook never reads them all
-const notebook = useNotebookDocument({ drawsBlocks: false })
+const notebook = useNotebookDocument()
 const { reportSaveFailed, messageOf } = useNotebookNotices(notebook)
 
 /** The page's session, once the notebook's file is open (null: not opened yet, or no file until the first edit). */
@@ -57,7 +57,7 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
   return {
     filePath,
     startCaret,
-    edit: (action, drawn) => notebook.edit(action, drawn),
+    edit: (action, drawn, madeBy) => notebook.edit(action, drawn, madeBy),
     drawLocally: (first, removed, texts) => notebook.drawLocally(first, removed, [], texts),
     paragraphText: (block) => notebook.paragraphText(block),
     knownText: (block) => notebook.knownText(block),

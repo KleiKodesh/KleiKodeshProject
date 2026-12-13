@@ -493,6 +493,14 @@ onBeforeUnmount(() => {
   shown?.dispose()
 })
 
+/** The thumbnails of the pages drawn anew: out of the cache, drawn again where shown. */
+function dropThumbnails(changed: { fromPage: number; toPage: number } | null | undefined) {
+  if (!changed) return
+  for (const page of [...thumbnailSource.cache.keys()]) if (page >= changed.fromPage && page <= changed.toPage) thumbnailSource.cache.delete(page)
+  const changes = thumbnailSource.changes!
+  changes.value = { from: changed.fromPage, to: changed.toPage, version: changes.value.version + 1 }
+}
+
 defineExpose({
   /** Shows block `block` at the top (the TOC, search, links, line and section steps). */
   jumpToBlock: (block: number) => view.value?.jumpToBlock(block).catch(logged('PagedViewHost: jumpToBlock')),
@@ -509,12 +517,18 @@ defineExpose({
    */
   blocksChanged: async (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string) => {
     layoutSaved = false                                           // laid out again: saved again once complete
-    const changed = await view.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml)
-    if (!changed) return
-    // the thumbnails of the pages drawn anew: out of the cache, drawn again where shown
-    for (const page of [...thumbnailSource.cache.keys()]) if (page >= changed.fromPage && page <= changed.toPage) thumbnailSource.cache.delete(page)
-    const changes = thumbnailSource.changes!
-    changes.value = { from: changed.fromPage, to: changed.toPage, version: changes.value.version + 1 }
+    dropThumbnails(await view.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml))
+  },
+  /**
+   * Blocks [first, last] read again, their count unchanged: only the shown pages are laid out again now (and their
+   * thumbnails dropped); a page over the rest is laid out again when it is shown (PagedView.blocksRefetched).
+   */
+  blocksRefetched: async (first: number, last: number) => {
+    const shown = view.value
+    if (!shown) return
+    layoutSaved = false
+    shown.onDirtyMeasured ??= (changed) => { void changed.then(dropThumbnails) }
+    await shown.blocksRefetched(first, last)
   },
   /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */
   hostElement: () => host.value,

@@ -55,6 +55,21 @@ export class FastDocViewBlockCache<T extends { index: number } = FastDocViewBloc
     return marked
   }
 
+  /**
+   * Marks the cached blocks in [first, last] to be fetched again; returns how many. Walks the cache (bounded by its
+   * capacity), never the range: a range over the whole document costs what the cache holds.
+   */
+  markStaleRange(first: number, last: number): number {
+    let marked = 0
+    for (const index of this.blocks.keys()) {
+      if (index >= first && index <= last && !this.stale.has(index)) {
+        this.stale.add(index)
+        marked++
+      }
+    }
+    return marked
+  }
+
   /** Marks the given cached blocks to be fetched again (no walk over the cache); returns how many. */
   markStale(indexes: Iterable<number>): number {
     let marked = 0

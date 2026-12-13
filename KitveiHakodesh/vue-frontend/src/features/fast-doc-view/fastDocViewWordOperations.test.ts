@@ -1,0 +1,63 @@
+import { describe, expect, test } from 'vitest'
+import { deleteWordLeftFrom, deleteWordRightTo } from './fastDocViewWordOperations'
+
+// Expected edges worked out from VS Code's cursorWordOperations.ts deleteWordLeft (WordStart) / deleteWordRight (WordEnd).
+describe('word deletes (VS Code deleteWordLeft / deleteWordRight)', () => {
+  test('Ctrl+Backspace stops at punctuation: a run of separators is its own word', () => {
+    expect(deleteWordLeftFrom('שלום, עולם', 4)).toBe(0)           // after "שלום": the word
+    expect(deleteWordLeftFrom('שלום, עולם', 5)).toBe(4)           // after the comma: the comma alone
+    expect(deleteWordLeftFrom('שלום...', 7)).toBe(4)              // the dots alone, the word stays
+    expect(deleteWordLeftFrom('ספר.פרק', 7)).toBe(4)              // after "פרק": the word up to the dot
+  })
+  test('one space then a word: the word and the space', () => {
+    expect(deleteWordLeftFrom('אחת שתיים ', 10)).toBe(4)
+  })
+  test('two or more spaces before the caret: the spaces alone (whitespace heuristics)', () => {
+    expect(deleteWordLeftFrom('אחת   ', 6)).toBe(3)
+  })
+  test('at the start: nothing on the line (the caller joins)', () => {
+    expect(deleteWordLeftFrom('אחת', 0)).toBe(0)
+  })
+  test('Ctrl+Delete: to the word end, punctuation alone, spaces alone', () => {
+    expect(deleteWordRightTo('שלום, עולם', 0)).toBe(4)
+    expect(deleteWordRightTo('שלום, עולם', 4)).toBe(5)
+    expect(deleteWordRightTo('שלום, עולם', 5)).toBe(6)
+    expect(deleteWordRightTo('אחת', 3)).toBe(3)
+  })
+  test('Ctrl+Delete: two or more spaces after the caret go alone', () => {
+    expect(deleteWordRightTo('אחת   שתיים', 3)).toBe(6)
+  })
+  test('Ctrl+Delete: a separator run is its own word', () => {
+    expect(deleteWordRightTo('..אב', 0)).toBe(2)
+    expect(deleteWordRightTo('..אב', 2)).toBe(4)
+  })
+  test('all-whitespace text', () => {
+    expect(deleteWordLeftFrom('   ', 3)).toBe(0)
+    expect(deleteWordLeftFrom(' ', 1)).toBe(0)
+    expect(deleteWordRightTo('   ', 0)).toBe(3)
+  })
+  test('Hebrew abbreviations stay one word (LibreOffice edit_word.txt rules 7a-7c)', () => {
+    expect(deleteWordLeftFrom('ספר רש"י', 8)).toBe(4)
+    expect(deleteWordLeftFrom('דברי רמב"ם', 10)).toBe(5)
+    expect(deleteWordRightTo('רש"י כתב', 0)).toBe(4)
+    expect(deleteWordLeftFrom('ראה גמ\'', 7)).toBe(4)           // a geresh after a letter
+    expect(deleteWordLeftFrom('אמר "שלום"', 10)).toBe(9)          // a closing quote after a word is punctuation
+    expect(deleteWordLeftFrom('word"s', 6)).toBe(5)               // not Hebrew: VS Code's separators
+  })
+  test('marks between the letters and the quote are passed over ($ExFm from ICU data)', () => {
+    const cases = ['\u05E8\u05B7\u05E9"\u05D9', '\u05E8\u05E9\u200F"\u05D9', '\u05E8\u05E9\u201D\u05D9', '\u05E9\u05C1\u05E8"\u05D9']
+    for (const word of cases) {
+      const text = 'ספר ' + word
+      expect(deleteWordLeftFrom(text, text.length), word).toBe(4)
+      expect(deleteWordRightTo(word + ' כתב', 0), word).toBe(word.length)
+    }
+  })
+  test('an astral Extend mark (two UTF-16 units) between a letter and the quote is passed over whole', () => {
+    // U+1D167 MUSICAL SYMBOL COMBINING TREMOLO-1: Word_Break=Extend, outside the BMP (a surrogate pair)
+    for (const word of ['\u05E8\u05E9\u{1D167}"\u05D9', '\u05E8\u05E9"\u{1D167}\u05D9']) {
+      const text = 'ספר ' + word
+      expect(deleteWordLeftFrom(text, text.length), word).toBe(4)
+      expect(deleteWordRightTo(word + ' כתב', 0), word).toBe(word.length)
+    }
+  })
+})

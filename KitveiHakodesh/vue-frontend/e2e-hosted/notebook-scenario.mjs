@@ -414,6 +414,301 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     return `key ${fmt(median(keys))} ms median, Enter relayout ${fmt(relayout)} ms`
   })
 
+  await check('notebook: Ctrl+Backspace over punctuation (VS Code word deletes)', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('אבג, דהו.', { delay: 15 })
+    await settle()
+    // the browser may draw a trailing space as a non-breaking one: compared as the text's space
+    const last = async () => (await pageParagraphs(page)).map((p) => p.replace(/\u00a0/g, ' ')).filter((p) => p.trim()).at(-1)
+    await page.keyboard.press('Control+Backspace')
+    await waitFor('the dot alone deleted', async () => (await last()) === 'אבג, דהו', 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: last paragraph ${JSON.stringify(await last())}`) })
+    await page.keyboard.press('Control+Backspace')
+    await waitFor('the word deleted, the comma kept', async () => (await last()) === 'אבג, ', 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: last paragraph ${JSON.stringify(await last())}`) })
+    await page.keyboard.press('Control+Backspace')
+    await waitFor('the comma and the space deleted, the word kept', async () => (await last()) === 'אבג', 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: last paragraph ${JSON.stringify(await last())}`) })
+    await saveAndRead((d) => d.paragraphs.includes('אבג') && !d.paragraphs.some((p) => p.startsWith('אבג,')), 'word deletes')
+    return 'dot, word, then comma with its space: each its own word'
+  })
+
+  await check('notebook: a click right after a queued edit, then a key, types where the click put the caret', async () => {
+    await caretToEnd()
+    const nonEmpty = async () => (await pageParagraphs(page)).filter((x) => x !== '')
+    const before = await nonEmpty()
+    // a paste goes through the model (queued) and is held back (a test gate on the editor's edits), so the click and the
+    // key surely come while it waits; then it is let go
+    await page.evaluate(() => {
+      window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve })
+      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+      const dt = new DataTransfer(); dt.setData('text/plain', 'קליק')
+      host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+    })
+    let pendingAtClick
+    try {
+      await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+      pendingAtClick = (await fdv())?.editorPendingInputs
+      await page.keyboard.type('צ')
+    } finally {
+      await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    }
+    if (!(pendingAtClick > 0)) throw new Error(`the paste was not pending at the click (pending inputs ${pendingAtClick}): the race was not raced`)
+    await waitFor('the key at the click, the paste at the end', async () => {
+      const p = await nonEmpty()
+      // the paste lands in the last paragraph, or in the empty one the document ends with (then one more is not empty)
+      const intoEmpty = p.at(-1) === 'קליק'
+      return p.length === before.length + (intoEmpty ? 1 : 0) && p[0].includes('צ') && p[0].replace('צ', '') === before[0]
+        && (intoEmpty || p.at(-1) === before.at(-1) + 'קליק')
+    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await nonEmpty())} before ${JSON.stringify(before)}`) })
+    return `pending inputs at the click: ${pendingAtClick}; exactly the paragraphs expected; the key went to the clicked paragraph`
+  })
+
+  await check('notebook: a find landing right after a queued edit, then a key, types at the find landing', async () => {
+    const fallbacksBefore = (await fdv()).findFallbackLandings
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('יעד ענבלים כאן', { delay: 15 })
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('סוף', { delay: 15 })
+    await settle()
+    const nonEmpty = async () => (await pageParagraphs(page)).map((p) => p.replace(/\u00a0/g, ' ')).filter((x) => x.trim())
+    // the find first (a search waits for the queued edits, so it is run before the paste is held back)
+    await page.keyboard.press('Control+f')
+    const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+    await input.waitFor({ timeout: 5_000 })
+    await input.fill('ענבלים')
+    await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'ענבלים' && !st.isSearching && st.matchCount === 1 }, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await fdv()).search)}`) })
+    await page.keyboard.press('Escape')
+    await caretToEnd()
+    let pendingAtKey
+    try {
+      // a paste at the end (the text has the focus) goes through the model (queued) and is held back; meanwhile the find
+      // bar comes back and steps to its match (a user command), Escape gives the text the focus, and a key is typed
+      await page.evaluate(() => {
+        window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve })
+        const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+        const dt = new DataTransfer(); dt.setData('text/plain', 'מוצמד')
+        host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+      })
+      await page.keyboard.press('Control+f')
+      await input.waitFor({ timeout: 5_000 })
+      // the step is the find box's own Enter: the box must hold the focus (else the Enter would be the text's)
+      await waitFor('the find box focused', () => page.evaluate(() => document.activeElement?.tagName === 'INPUT' && !!document.activeElement.closest('.fast-doc-view-main')), 5_000)
+        .catch(async (e) => { throw new Error(`${e.message}: focus on ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200))}`) })
+      await page.keyboard.press('Enter')
+      await settle()
+      await page.keyboard.press('Escape')
+      pendingAtKey = (await fdv())?.editorPendingInputs
+      await page.keyboard.type('ש')
+    } finally {
+      await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    }
+    if (!(pendingAtKey > 0)) throw new Error(`the paste was not pending at the key (pending inputs ${pendingAtKey}): the race was not raced`)
+    await waitFor('the key replaced the found word, the paste at the end', async () => {
+      const p = await nonEmpty()
+      return p.includes('יעד ש כאן') && p.some((x) => x.endsWith('מוצמד'))
+    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await nonEmpty())}`) })
+    if ((await fdv()).findFallbackLandings !== fallbacksBefore) throw new Error('the landing read the file instead of the drawn row')
+    return `pending inputs at the key: ${pendingAtKey}; the key replaced the find's match`
+  })
+
+  await check('notebook: find in the Pages view lands the caret on the match', async () => {
+    const fallbacksBefore = (await fdv()).findFallbackLandings
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+    await waitFor('pages drawn', () => page.evaluate(() => document.querySelectorAll('.paged-block[data-block]').length > 0), 30_000)
+    await page.locator('.paged-block[data-block]:visible').last().click()
+    await page.keyboard.press('Control+f')
+    const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+    await input.waitFor({ timeout: 5_000 })
+    await input.fill('שנייה')
+    await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'שנייה' && !st.isSearching && st.matchCount === 1 }, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await fdv()).search)}`) })
+    await input.press('Enter')
+    await settle()
+    await page.keyboard.press('Escape')
+    await page.keyboard.type('ז')
+    const norm = async () => (await pageParagraphs(page)).map((p) => p.replace(/\u00a0/g, ' '))
+    try {
+      await waitFor('the key replaced the found word on the pages', async () => (await norm()).includes('שורה ז'), 15_000)
+        .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await norm())}`) })
+      await saveAndRead((d) => d.paragraphs.includes('שורה ז'), 'Pages-view find landing')
+    } finally {
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    }
+    if ((await fdv()).findFallbackLandings !== fallbacksBefore) throw new Error('the landing read the file instead of the drawn row')
+    return 'the find selected its match on the pages; the key replaced it'
+  })
+
+  await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {
+    await caretToEnd()
+    const before = await pageParagraphs(page)
+    // a paste goes through the model (queued); Ctrl+A and a key right after it wait for it, then go where the user put them
+    await page.evaluate(() => {
+      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+      const dt = new DataTransfer(); dt.setData('text/plain', 'זמני')
+      host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+    })
+    await page.keyboard.press('Control+a')
+    await page.keyboard.type('ט')
+    await waitFor('the whole text replaced by the key', async () => {
+      // the empty block the document ends with (its section) stays
+      const p = (await pageParagraphs(page)).filter((x) => x !== '')
+      return p.length === 1 && p[0] === 'ט'
+    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
+    await page.keyboard.press('Control+z')
+    await waitFor('one undo brings the text back with the paste', async () => {
+      const p = (await pageParagraphs(page)).filter((x) => x !== '')
+      const was = before.filter((x) => x !== '')
+      return p.length >= was.length && p[0] === was[0] && p.some((x) => x.endsWith('זמני')) && !p.includes('ט')
+    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))} before ${JSON.stringify(before)}`) })
+    return 'the key replaced the selection; undo restored it'
+  })
+
+  await check('notebook: a typed service error round-trips the pipe (code + data through the AOT MessagePack envelope)', async () => {
+    const errorsBefore = consoleErrors.length
+    // a split far past the first paragraph's text: FastDocView refuses it as a place outside the paragraph
+    const r = await page.evaluate(() => window.__fastDocViewTest.serviceEditError({ action: 'split', block: 0, offset: 1_000_000 }))
+    // the probe's own '[service] ... failed' console line is expected, not a failure
+    consoleErrors.splice(errorsBefore, consoleErrors.length - errorsBefore, ...consoleErrors.slice(errorsBefore).filter((e) => !e.includes("'fastDocViewEdit' failed")))
+    if (r.typed?.code !== 'FastDocViewPlaceOutsideParagraph' || r.typed?.data?.block !== '0') throw new Error(`got ${JSON.stringify(r)}`)
+    return `code ${r.typed.code}, data ${JSON.stringify(r.typed.data)}`
+  })
+
+  let big = false
+  await check('notebook: 50k paragraphs pasted and saved', async () => {
+    const lines = Array.from({ length: 50_000 }, (_, i) => `שורה ${i}`).join('\n')
+    await page.locator('[data-fast-doc-view-text-root]:visible').last().click()
+    await page.keyboard.press('Control+End')
+    await page.evaluate((text) => window.__fastDocViewTest.pastePlain(text), lines)
+    await waitFor('50k paragraphs', async () => (await fdv()).blockCount >= 50_000, 60_000)
+    await waitFor('the paste done', async () => (await fdv()).editorIdle === true, 60_000)
+    // saved first: a save opens the copy anew (a new document id), not to race the measurements
+    await saveAndRead((d) => d.paragraphs.length >= 50_000, '50k paragraphs pasted')
+    big = true
+    return `${(await fdv()).blockCount} blocks`
+  })
+
+  await check('notebook: find lands on an off-screen match: inside the viewport, an inactive selection while the bar has the focus', async () => {
+    if (!big) throw new Error('no 50k document')
+    await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(0))
+    await sleep(500)
+    const fallbacks = (await fdv()).findFallbackLandings
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+    await page.keyboard.press('Control+f')
+    const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+    await input.waitFor({ timeout: 5_000 })
+    await input.fill('שורה 45000')
+    await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'שורה 45000' && !st.isSearching && st.matchCount === 1 }, 30_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await fdv()).search)}`) })
+    await input.press('Enter')
+    const seen = await waitFor('the inactive selection on the match, in the viewport', () => page.evaluate(() => {
+      const highlight = CSS.highlights.get('fast-doc-view-inactive-selection')
+      const range = highlight && [...highlight][0]
+      if (!range || range.toString() !== 'שורה 45000') return false
+      const box = range.getBoundingClientRect()
+      const view = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])').getBoundingClientRect()
+      const focusInBar = document.activeElement?.tagName === 'INPUT'
+      return box.height > 0 && box.top >= view.top && box.bottom <= view.bottom && focusInBar ? { top: box.top - view.top, height: view.height } : false
+    }), 15_000).catch(async (e) => { throw new Error(`${e.message}: trail in the page log above`) })
+    await page.keyboard.press('Escape')
+    await page.keyboard.type('ע')
+    await waitFor('the key replaced the match', async () => (await pageParagraphs(page)).includes('ע'), 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await pageParagraphs(page)).slice(0, 8))}`) })
+    await page.keyboard.press('Control+z')
+    await waitFor('the key undone', async () => (await pageParagraphs(page)).includes('שורה 45000'), 15_000)
+    const used = (await fdv()).findFallbackLandings - fallbacks
+    if (used !== 0) throw new Error(`the landing read the file instead of the drawn row (${used} times)`)
+    return `the match at ${Math.round(seen.top)} px of a ${Math.round(seen.height)} px viewport; selected inactive while the bar had the focus; the key replaced it`
+  })
+
+  await check('notebook: a refetch over 50k paragraphs in the Pages view lays out only the shown pages, the rest when shown', async () => {
+    if (!big) throw new Error('no 50k document')
+    const count = (await fdv()).blockCount
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+    await waitFor('pages shown', async () => {
+      const st = await page.evaluate(() => window.__fastDocViewTest.pagesState())
+      return st && st.mountedPages > 0 && (await pageParagraphs(page)).length > 0
+    }, 60_000)
+    await sleep(1_000)
+    // a shown block changed in the file behind the page's back: the page still shows the old text
+    // the block at the middle of the window (on screen, not a mounted page above or below it)
+    const shownBlock = await page.evaluate(() => {
+      for (let y = innerHeight / 2; y < innerHeight - 20; y += 20) {
+        const block = document.elementFromPoint(innerWidth / 2, y)?.closest('.paged-block[data-block]')
+        if (block && /שורה \d/.test(block.textContent)) return Number(block.dataset.block)
+      }
+      return NaN
+    })
+    if (!Number.isFinite(shownBlock)) throw new Error('no block with text inside the Pages viewport')
+    const changed = await page.evaluate((block) => window.__fastDocViewTest.serviceEdit({ action: 'text', block, offset: 0, length: 0, text: 'קקק ' }), shownBlock)
+    if (changed.error) throw new Error(`the service edit failed: ${changed.error}`)
+    const shownText = () => page.evaluate((block) => document.querySelector(`.paged-block[data-block="${block}"]`)?.textContent ?? null, shownBlock)
+    const before = await page.evaluate(() => window.__fastDocViewTest.pagesState())
+    // timed inside the page: the call, then until the shown pages are filled again and two frames painted
+    const ms = await page.evaluate(async (last) => {
+      const t0 = performance.now()
+      window.__fastDocViewTest.refetchRange(0, last)
+      const frame = () => new Promise((r) => requestAnimationFrame(r))
+      await frame()
+      for (let i = 0; i < 600 && document.querySelector('.paged-page-loading'); i++) await frame()
+      await frame()
+      return Math.round(performance.now() - t0)
+    }, count - 1)
+    const visibleBlocks = () => page.evaluate(() => [...document.querySelectorAll('.paged-block[data-block]')].filter((b) => b.offsetParent).map((b) => Number(b.dataset.block)))
+    const shownAfter = await visibleBlocks()
+    // the block's page brought back into view if the redraw moved it (the view keeps its reading position by anchor)
+    if (!shownAfter.includes(shownBlock)) { log(`block ${shownBlock} not shown after the refetch (shown ${shownAfter.slice(0, 3)}..${shownAfter.slice(-3)}): jumped to it`); await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), shownBlock) }
+    await waitFor('the shown page shows the file\'s new text', async () => (await shownText())?.startsWith('קקק '), 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: block ${shownBlock} shows ${JSON.stringify(await shownText())}; shown blocks ${JSON.stringify((await visibleBlocks()).slice(0, 20))}; pages ${JSON.stringify(await page.evaluate(() => { const st = window.__fastDocViewTest.pagesState(); return st && { mounted: st.mountedPages, dirty: st.dirtyBlocks, err: st.lastError, visible: st.visiblePages } }))}`) })
+    const after = await page.evaluate(() => window.__fastDocViewTest.pagesState())
+    if (after?.lastError) throw new Error(`pages: ${after.lastError}`)
+    result('pages.refetch50k.ms', ms)
+    result('pages.refetch50k.dirtyBlocks', after.dirtyBlocks)
+    result('pages.refetch50k.editPasses', after.editPasses - before.editPasses)
+    if (!(after.dirtyBlocks > count / 2)) throw new Error(`most blocks should wait until shown: dirty ${after.dirtyBlocks} of ${count}`)
+    // laid out: the shown pages (a pass of 6 from the page before each change, as an edit) - not every page in the range
+    if (after.editPasses - before.editPasses > before.mountedPages + 2) throw new Error(`edit layout passes ${before.editPasses} -> ${after.editPasses} for ${before.mountedPages} shown pages`)
+    // far away: those pages are laid out when shown, so fewer blocks wait
+    await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(40_000))
+    const later = await waitFor('the dirty blocks shrink once far pages are shown', async () => {
+      const st = await page.evaluate(() => window.__fastDocViewTest.pagesState())
+      return st && st.dirtyBlocks < after.dirtyBlocks ? st : false
+    }, 30_000)
+    // a whole redraw from the file (reloadAll), the count unchanged: windowed too
+    const reloadMs = await page.evaluate(async () => {
+      const t0 = performance.now()
+      await window.__fastDocViewTest.reloadAll()
+      const frame = () => new Promise((r) => requestAnimationFrame(r))
+      await frame()
+      for (let i = 0; i < 600 && document.querySelector('.paged-page-loading'); i++) await frame()
+      await frame()
+      return Math.round(performance.now() - t0)
+    })
+    const reloaded = await page.evaluate(() => window.__fastDocViewTest.pagesState())
+    result('pages.reloadAll50k.ms', reloadMs)
+    if (!(reloaded.dirtyBlocks > count / 2)) throw new Error(`a whole redraw laid out every page: dirty ${reloaded.dirtyBlocks} of ${count}`)
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    return `refetch ${ms} ms (${after.editPasses - before.editPasses} edit passes, ${before.mountedPages} shown pages); ${after.dirtyBlocks} -> ${later.dirtyBlocks} dirty after a jump; reloadAll ${reloadMs} ms`
+  })
+
+  await check('notebook: the 50k paste undone', async () => {
+    if (!big) throw new Error('no 50k document')
+    await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(0))
+    await sleep(300)
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+    // the service edit above is its own undo step, then the paste: undone until the paste is gone (at most 3)
+    for (let presses = 0; presses < 3 && (await fdv()).blockCount >= 1_000; presses++) {
+      await page.keyboard.press('Control+z')
+      await waitFor('an undo done', async () => (await fdv()).editorIdle === true, 60_000)
+      await sleep(500)
+    }
+    await waitFor('the paste undone', async () => (await fdv()).blockCount < 1_000, 60_000)
+    return `${(await fdv()).blockCount} blocks`
+  })
+
   await check('notebook: Word opens the saved docx without repair', async () => {
     const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', "if (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Winword.exe' -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }"], { encoding: 'utf8' })
     if (!r.stdout.includes('yes')) { console.log('RESULT word-repair not-checked'); return { notChecked: 'Word is not installed on this runner' } }

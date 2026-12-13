@@ -885,8 +885,21 @@ internal static class RpcResponse
     public static byte[] Err(string message, string? detail = null) =>
         MsgPack.Ser(new RpcEnvelope { Ok = false, Error = message, Detail = detail, HandledErrors = AllHandledErrors() });
 
-    /// <summary>An op threw: short message for callers, the whole exception for the console.</summary>
-    public static byte[] Err(string op, Exception ex) => Err(ex.Message, $"op '{op}' threw:\n{ex}");
+    /// <summary>
+    /// An op threw: short message for callers, the whole exception for the console; a typed error (Core
+    /// ITypedServiceError, itself or an inner exception) also its code and fields.
+    /// </summary>
+    public static byte[] Err(string op, Exception ex)
+    {
+        global::KitveiHakodesh.Core.ITypedServiceError? typed = null;
+        for (Exception? at = ex; at is not null && typed is null; at = at.InnerException) typed = at as global::KitveiHakodesh.Core.ITypedServiceError;
+        return MsgPack.Ser(new RpcEnvelope
+        {
+            Ok = false, Error = ex.Message, Detail = $"op '{op}' threw:\n{ex}", HandledErrors = AllHandledErrors(),
+            ErrorCode = typed?.ErrorCode,
+            ErrorData = typed is null ? null : new Dictionary<string, string>(typed.ErrorData),
+        });
+    }
 }
 
 

@@ -13,6 +13,8 @@
  *   index update - FastDocView DocxParagraphReplaceMatches), then the query is searched again.
  * - The text changing under the search (typing) searches again after a pause, as VS Code's model listener does.
  */
+import { USUAL_WORD_SEPARATORS } from './fastDocViewWordOperations'
+import { editTrail } from './editTrail'
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useDebounceFn, useMutationObserver } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -21,7 +23,7 @@ import { t } from '@/i18n'
 import { domOffset, domPosition, domText } from '@/features/notebooks/notebookDomText'
 import { fastDocViewFind, type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
-import { BLOCK_ROW, NOTE_REFERENCE, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
+import { BLOCK_ROW, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import type { FastDocViewMatch, useFastDocViewSearch } from './useFastDocViewSearch'
 
 /** The highlights' names (styled in FastDocViewPage: `::highlight(...)`). */
@@ -33,7 +35,7 @@ const REFRESH_AFTER_EDIT_MS = 100
 interface SharedHighlight { add(range: Range): unknown; delete(range: Range): boolean }
 
 /** VS Code's default editor.wordSeparators (wordHelper.ts USUAL_WORD_SEPARATORS) and its whitespace: what ends a word. */
-const WORD_SEPARATORS = '`~!@#$%^&*()-=+[{]}\\|;:\'",.<>/? \t\r\n'
+const WORD_SEPARATORS = USUAL_WORD_SEPARATORS + ' \t\r\n'
 const isSeparator = (char: string | undefined) => char !== undefined && WORD_SEPARATORS.includes(char)
 
 /** VS Code's whole-word test (textModelSearch.ts isValidMatch), as the service's DocxParagraphFind.IsWholeWord. */
@@ -100,6 +102,13 @@ export function useFastDocViewFindReplace(options: {
   onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number) => void) => () => void
   /** The editing session's find (queued with its edits and saves); absent: the service is called on `documentId`. */
   find?: (options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number) => Promise<FastDocViewSearchStep>
+  /** The drawn row of a block in the view being edited (the Pages view's chosen copy of a page-cut block); null: not drawn. */
+  blockRow?: (block: number) => HTMLElement | null
+  /**
+   * The block as the file has it after the edits queued before (its HTML, and its text as edit offsets count it), for a
+   * landing whose row is not drawn here; absent: such a landing goes to the block start.
+   */
+  fileBlock?: (block: number) => Promise<{ html: string; text?: string } | null>
   /** Brings a match into view (the bar's own landing). */
   land: (match: FastDocViewMatch) => Promise<unknown> | void
 }) {
@@ -178,8 +187,7 @@ export function useFastDocViewFindReplace(options: {
         if (!found.has(block)) continue
         const root = rowTextRoot(row)
         if (!root) continue
-        const marks = [...root.querySelectorAll(NOTE_REFERENCE)].map((mark) => domOffset(root, mark, 0))
-        const inRow = matchesIn(regex, domText(root), wholeWord.value, marks)
+        const inRow = matchesInRoot(regex, row, root)
         // the current match is marked only where the browser counts the block's matches as the service did (a .NET-only
         // regex construct, \w / \d read otherwise): never a wrong match shown as the one Replace changes
         const countsAgree = inRow.length === found.firstAtOrAfter(block + 1) - found.firstAtOrAfter(block)
@@ -246,6 +254,72 @@ export function useFastDocViewFindReplace(options: {
     console.error(`[FastDocView] ${what} failed`, error)
     showToast(t('fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
   }
+
+  /**
+   * A match's places ([start, end), text offsets) for the caret to land on - always some place in its block. The drawn
+   * row's text is read first (counted as the highlights count it); when the row is not drawn or the browser counts the
+   * block's matches otherwise than the service did, the file's own paragraph text (the service) is matched instead, and
+   * the mismatch goes to the edit trail; nothing matched there either: the block's start.
+   */
+  async function matchPlaces(match: FastDocViewMatch): Promise<[{ block: number; offset: number }, { block: number; offset: number }]> {
+    const at = (range: [number, number]) => [{ block: match.block, offset: range[0] }, { block: match.block, offset: range[1] }] as [{ block: number; offset: number }, { block: number; offset: number }]
+    const regex = pattern.value
+    if (!regex) return at([0, 0])
+    const found = search.matches.value
+    const expected = found.firstAtOrAfter(match.block + 1) - found.firstAtOrAfter(match.block)
+    let drawnCount: number | null = null
+    const rows = options.blockRow ? [options.blockRow(match.block)].filter((row): row is HTMLElement => !!row)
+      : [...options.host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []]
+    for (const row of rows) {
+      if (rowBlock(row) !== match.block) continue
+      const root = rowTextRoot(row)
+      if (!root) break
+      const inRow = matchesInRoot(regex, row, root)
+      drawnCount = inRow.length
+      const range = inRow.length === expected ? inRow[match.occurrence] : undefined
+      if (range) return at(range)
+      break
+    }
+    // not drawn here (or drawn otherwise than the service counted): the block as the file has it after the queued edits,
+    // drawn off-screen from its own HTML and counted exactly as the drawn row is (its text, its note references)
+    fallbackLandings++
+    editTrail('find landing from the file', () => ({ match, expected, drawnCount }))
+    const fileRange = await fileMatch(regex, match).catch((error: unknown) => {
+      console.error('[FastDocView] reading a find match from the file failed', { match, error })
+      return null
+    })
+    if (fileRange) return at(fileRange)
+    console.error('[FastDocView] a find match was not found in its block: the caret goes to the block start', { match, expected, drawnCount })
+    return at([0, 0])
+  }
+
+  /** The matches of a drawn copy of a block, as the highlights count them: its text, never across a note reference. */
+  function matchesInRoot(regex: RegExp, row: HTMLElement, root: HTMLElement): [number, number][] {
+    const marks = blockNoteReferences(row).map((mark) => domOffset(root, mark, 0))
+    return matchesIn(regex, domText(root), wholeWord.value, marks)
+  }
+
+  /**
+   * The match in the block's file HTML (after the edits queued before: the session's settled), parsed off-screen and
+   * counted by matchesInRoot; its text checked against the session's own paragraph text (edit offsets).
+   */
+  async function fileMatch(regex: RegExp, match: FastDocViewMatch): Promise<[number, number] | null> {
+    const file = options.fileBlock
+    if (!file) return null
+    const block = await file(match.block)
+    if (!block) return null
+    const row = hostWindow.document.createElement('div')
+    row.innerHTML = block.html
+    const root = rowTextRoot(row) ?? row
+    if (block.text !== undefined && domText(root) !== block.text) {
+      editTrail('find landing: the file HTML counts otherwise than the edit offsets', () => ({ match, html: domText(root), text: block.text }))
+      return null
+    }
+    return matchesInRoot(regex, row, root)[match.occurrence] ?? null
+  }
+
+  /** How many landings needed the file (the live test asserts none when the row is drawn). */
+  let fallbackLandings = 0
 
   /** The match the bar last brought into view (a step, a side bar row, a replace): VS Code's "selection sits on a find match". */
   let shownMatch: FastDocViewMatch | null = null
@@ -319,5 +393,5 @@ export function useFastDocViewFindReplace(options: {
     }
   }
 
-  return { matchCase, wholeWord, isRegex, replaceVisible, replaceText, invalidPattern, isReplacing, stepper, replaceOne, replaceAll, noteShown }
+  return { matchCase, wholeWord, isRegex, replaceVisible, replaceText, invalidPattern, isReplacing, stepper, replaceOne, replaceAll, noteShown, matchPlaces, fallbackLandings: () => fallbackLandings }
 }

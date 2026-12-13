@@ -29,3 +29,9 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run type-check
+      # The word-delete Unicode tables are generated from ICU's data at a pinned revision: regenerated, they must match.
+      - name: Unicode word-break tables match their generator
+        shell: bash
+        run: |
+          python KitveiHakodesh/vue-frontend/scripts/gen-unicode-word-break.py
+          git diff --exit-code -- KitveiHakodesh/vue-frontend/src/features/fast-doc-view/unicodeWordBreak.ts
