@@ -13,7 +13,7 @@ import type { FastDocViewHeading } from '@/webview-host/fastDocViewApi'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 
 export type FastDocViewFormatEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
-  'captureFormatTarget' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'caretBlock'>
+  'captureFormatTarget' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'caretBlock'>
 
 /** The last colour / highlight used, for every notebook of the session (as Word's split buttons). */
 const lastColor = ref('C00000')
@@ -32,6 +32,8 @@ export function useFastDocViewFormatting(options: {
   headings: Ref<readonly FastDocViewHeading[]>
   /** Changes when the drawn content changes (a format edit redrawn): the looks are read again. */
   contentVersion: () => number
+  /** The bar is on screen: the selection's looks are read only then (the keys work either way). */
+  barShown: () => boolean
 }) {
   const { editor, host, headings } = options
   const hostWindow = useHostWindow()
@@ -41,6 +43,7 @@ export function useFastDocViewFormatting(options: {
   const selectionBlock = ref<number | null>(null)
   const looks = ref({ bold: false, italic: false, underline: false })
   function refreshLooks() {
+    if (!options.barShown()) return
     const selection = hostWindow.getSelection()
     const anchor = selection?.anchorNode
     if (!anchor || !host.value?.contains(anchor)) return
@@ -59,19 +62,19 @@ export function useFastDocViewFormatting(options: {
     const none = { sizePt: null, color: null, highlight: null }
     if (selection.rangeCount === 0 || !host.value) return none
     const range = selection.getRangeAt(0)
-    // an element start (select all, triple click): the node at the offset
-    const container = range.startContainer
-    const start = container.nodeType === Node.ELEMENT_NODE ? container.childNodes[range.startOffset] ?? container : container
-    const element = start.nodeType === Node.ELEMENT_NODE ? start as Element : start.parentElement
+    // the same run B/I/U are read from (the first character inside the selection, the caret's when collapsed)
+    const element = editor.firstTextInSelection()
     if (!element || !host.value.contains(element)) return none
     const style = hostWindow.getComputedStyle(element)
     const px = parseFloat(style.fontSize)
     let sizePt: number | null = Number.isFinite(px) ? Math.round(px * 0.75 * 2) / 2 : null
     if (!range.collapsed && sizePt != null) {
       const walker = hostWindow.document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT)
+      const start = range.startContainer
       walker.currentNode = start
       let seen = 0
       for (let node: Node | null = start.nodeType === Node.TEXT_NODE ? start : walker.nextNode(); node && seen < SIZE_SAMPLE; node = walker.nextNode()) {
+        if (range.comparePoint(node, 0) > 0) break      // past the range's end: the rows after it are not walked
         if (!(node as Text).data.trim() || !range.intersectsNode(node) || !node.parentElement) continue
         seen++
         if (hostWindow.getComputedStyle(node.parentElement).fontSize !== style.fontSize) { sizePt = null; break }
@@ -81,6 +84,8 @@ export function useFastDocViewFormatting(options: {
     // the run's own highlight: opaque backgrounds inside the paragraph's text only (not cell shading, not marks)
     const textRoot = element.closest('.fast-doc-view-block-text')
     for (let at: Element | null = element; at && at !== textRoot && at !== host.value; at = at.parentElement) {
+      // search hits and other marks the page draws are not the document's highlight
+      if (at.tagName === 'MARK' || /(^|\s)(search|spell|note-reference)/.test(at.getAttribute('class') ?? '')) continue
       const background = hostWindow.getComputedStyle(at).backgroundColor
       if (background.startsWith('rgb(')) { highlight = cssToHex(background); break }
     }
@@ -90,6 +95,7 @@ export function useFastDocViewFormatting(options: {
   const refreshLooksSoon = useThrottleFn(refreshLooks, 80, true)
   useEventListener(hostWindow.document, 'selectionchange', refreshLooksSoon)
   watch(options.contentVersion, () => nextTick(refreshLooks))
+  watch(options.barShown, (shown) => { if (shown) void nextTick(refreshLooks) })
 
   /** A style just applied, shown until the outline (asked again a moment after edits) catches up. */
   const appliedStyle = shallowRef<{ block: number; style: FastDocViewParagraphStyleId } | null>(null)

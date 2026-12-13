@@ -136,6 +136,7 @@ const formatting = editor ? useFastDocViewFormatting({
   host: scrollerElement,
   headings: fastDocument.headings,
   contentVersion: () => fastDocument.contentVersion.value + fastDocument.refetchVersion.value,
+  barShown: () => formatBarVisible.value && !pagesView.value,
 }) : null
 /** The rows kept mounted: the selection's ends, and in editing mode the caret's row (a collapsed selection pins nothing). */
 const scrollerPins = computed(() => {
@@ -341,7 +342,8 @@ const spelling = editor ? useFastDocViewSpelling({ host: scrollerElement, editor
 const contextMenuItems = computed(() => spelling && spelling.menuItems.value.length > 0 ? [...spelling.menuItems.value, ...contextMenu.items] : contextMenu.items)
 async function onScrollerContextMenu(event: MouseEvent): Promise<void> {
   event.preventDefault()
-  await spelling?.prepareMenu(event.clientX, event.clientY)
+  // a newer menu request took over while the suggestions came: that one shows
+  if (spelling && !(await spelling.prepareMenu(event.clientX, event.clientY))) return
   void contextMenuRef.value?.showAtPosition(event.clientX, event.clientY)
 }
 const { selectAllInContainer, isSelectAll: isContinuousSelectAll } = useScopedKeys(scrollerElement, {
@@ -351,7 +353,7 @@ const { selectAllInContainer, isSelectAll: isContinuousSelectAll } = useScopedKe
 })
 useContextMenuLongPress(scrollerElement, (event) => {
   void (async () => {
-    await spelling?.prepareMenu(event.clientX, event.clientY)
+    if (spelling && !(await spelling.prepareMenu(event.clientX, event.clientY))) return
     await contextMenuRef.value?.showAtPosition(event.clientX, event.clientY)
   })().catch(logged('FastDocViewPage: long-press menu'))
 })

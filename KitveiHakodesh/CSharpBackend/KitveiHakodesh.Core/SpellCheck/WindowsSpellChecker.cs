@@ -24,8 +24,10 @@ public static unsafe class WindowsSpellChecker
     /// <summary>Languages Windows had no dictionary for, and when: each call fails at once for a while, then Windows is asked again (the user may add the language).</summary>
     static readonly ConcurrentDictionary<string, (string Message, DateTime At)> Unsupported = new(StringComparer.OrdinalIgnoreCase);
     static readonly TimeSpan UnsupportedRetry = TimeSpan.FromMinutes(5);
-    /// <summary>This thread entered COM (MTA, or the mode it already had).</summary>
+    /// <summary>This thread entered COM as MTA.</summary>
     [ThreadStatic] static bool threadInCom;
+    /// <summary>This thread is already single-threaded (RPC_E_CHANGED_MODE): its calls go to a pool (MTA) thread.</summary>
+    [ThreadStatic] static bool threadIsSta;
     const int CoinitMultithreaded = 0;
     const int RpcEChangedMode = unchecked((int)0x80010106);
 
@@ -47,19 +49,30 @@ public static unsafe class WindowsSpellChecker
         Unsupported.TryRemove(language, out _);
     }
 
-    /// <summary>Every thread that calls the checker enters COM first (a native-AOT thread is not made MTA for us); S_FALSE / another mode: fine.</summary>
-    static void EnsureThreadInCom()
+    /// <summary>
+    /// Every thread that calls the checker enters the MTA first (a native-AOT thread is not made MTA for us); S_FALSE: fine.
+    /// False on a thread already in a single-threaded apartment: the cached checkers were made in the MTA and are not
+    /// to be called from there (no marshalling here), so the caller moves the call to an MTA thread (OnMtaThread).
+    /// </summary>
+    static bool EnsureThreadInMta()
     {
-        if (threadInCom) return;
+        if (threadInCom) return true;
+        if (threadIsSta) return false;
         int init = CoInitializeEx(0, CoinitMultithreaded);
-        if (init < 0 && init != RpcEChangedMode) Check(init, "CoInitializeEx");
+        if (init == RpcEChangedMode) { threadIsSta = true; return false; }
+        Check(init, "CoInitializeEx");
         threadInCom = true;
+        return true;
     }
+
+    /// <summary>Runs `work` here when this thread is in the MTA, else on a thread-pool thread (never an STA) and waits.</summary>
+    static T OnMtaThread<T>(Func<T> work) =>
+        EnsureThreadInMta() ? work() : Task.Run(() => { if (!EnsureThreadInMta()) throw new InvalidOperationException("Windows spell checker: no MTA thread."); return work(); }).GetAwaiter().GetResult();
 
     /// <summary>The checker for `language`; throws when Windows has no dictionary for it.</summary>
     static nint CheckerFor(string language)
     {
-        EnsureThreadInCom();
+        if (!EnsureThreadInMta()) throw new InvalidOperationException("Windows spell checker: called on an STA thread.");
         if (Checkers.TryGetValue(language, out nint found)) return found;
         ThrowIfKnownUnsupported(language);
         lock (CreateLock)
@@ -92,7 +105,9 @@ public static unsafe class WindowsSpellChecker
     }
 
     /// <summary>The misspelled words of each text. With Hebrew only words holding a Hebrew letter count (English is the page's own checker's).</summary>
-    public static SpellCheckResult CheckTexts(SpellCheckArgs args)
+    public static SpellCheckResult CheckTexts(SpellCheckArgs args) => OnMtaThread(() => CheckTextsInMta(args));
+
+    static SpellCheckResult CheckTextsInMta(SpellCheckArgs args)
     {
         string language = string.IsNullOrWhiteSpace(args.Language) ? "he" : args.Language;
         nint checker = CheckerFor(language);
@@ -140,7 +155,9 @@ public static unsafe class WindowsSpellChecker
     }
 
     /// <summary>Up to `Max` suggestions for the word, best first.</summary>
-    public static string[] Suggest(SpellSuggestArgs args)
+    public static string[] Suggest(SpellSuggestArgs args) => OnMtaThread(() => SuggestInMta(args));
+
+    static string[] SuggestInMta(SpellSuggestArgs args)
     {
         string word = args.Word ?? "";
         if (word.Length == 0) return [];

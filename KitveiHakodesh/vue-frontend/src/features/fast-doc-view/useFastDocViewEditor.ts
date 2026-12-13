@@ -1286,6 +1286,7 @@ export function useFastDocViewEditor(options: {
     /** The caret's row: pinned while editing (windowing never unmounts it). */
     caretBlock: computed(() => caretPlace.value?.block ?? null),
     captureFormatTarget,
+    firstTextInSelection,
     selectionLooks,
     applyRunFormat,
     applyParagraphStyle,

@@ -235,17 +235,18 @@ export function useFastDocViewSpelling(options: {
    * Waits at most SUGGESTIONS_WAIT_MS for suggestions not known yet; later than that the menu shows with one "loading"
    * row, replaced IN PLACE by one submenu row of the suggestions - the menu's height and the rows below never move.
    */
-  async function prepareMenu(clientX: number, clientY: number): Promise<void> {
+  // Resolves false when a newer request took over meanwhile (its caller then shows nothing).
+  async function prepareMenu(clientX: number, clientY: number): Promise<boolean> {
     const token = ++menuToken
     menuItems.value = []
     target = noDictionary ? null : wordAt(clientX, clientY)
-    if (!target) return
+    if (!target) return true
     const word = target.word
     let found = suggestions.get(word) ?? null
     if (!found) {
       const request = spellSuggest(word, MAX_SUGGESTIONS).then((result) => { rememberSuggestions(word, result); return result })
       found = await Promise.race([request.catch(() => null), new Promise<null>((resolve) => hostWindow.setTimeout(() => resolve(null), SUGGESTIONS_WAIT_MS))])
-      if (token !== menuToken || disposed) return
+      if (token !== menuToken || disposed) return false
       if (!found) {
         menuItems.value = [{ type: 'heading', label: t('notebooks.spelling.loading') }, ...ignoreItems(word)]
         request
@@ -260,13 +261,14 @@ export function useFastDocViewSpelling(options: {
             if (!stopIfNoDictionary(error)) console.error('[FastDocView] spelling suggestions failed', { word, error })
             if (token === menuToken && !disposed) menuItems.value = [{ type: 'heading', label: t('notebooks.spelling.noSuggestions') }, ...ignoreItems(word)]
           })
-        return
+        return true
       }
     }
     menuItems.value = [
       ...(found.length > 0 ? found.map(suggestionItem) : [{ type: 'heading' as const, label: t('notebooks.spelling.noSuggestions') }]),
       ...ignoreItems(word),
     ]
+    return true
   }
 
   return { menuItems, prepareMenu }
