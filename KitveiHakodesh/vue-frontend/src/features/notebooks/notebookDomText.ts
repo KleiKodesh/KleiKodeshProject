@@ -193,3 +193,29 @@ function indexOf(node: Node): number {
   for (let sibling = node.previousSibling; sibling; sibling = sibling.previousSibling) index++
   return index
 }
+
+/**
+ * True when the DOM position (node, offset) in `root` comes right after a drawn-only part with no text of its own (a
+ * note's reference mark), with no text between. The model types at that text offset BEFORE such a mark (the service
+ * joins the run before the place; at a paragraph's start a run of its own before the mark), so a key the browser would
+ * type after it is the model's to type there, not the page's.
+ */
+export function afterEmptyDrawnPart(root: Node, node: Node, offset: number): boolean {
+  if (node.nodeType === Node.TEXT_NODE && offset > 0 && (node as Text).data.slice(0, offset).length > 0) return false
+  // the node just before the position
+  let previous: Node | null = node.nodeType === Node.TEXT_NODE ? node.previousSibling
+    : offset > 0 ? node.childNodes[offset - 1] ?? null : node.previousSibling
+  let at: Node | null = node.nodeType === Node.TEXT_NODE || offset === 0 ? node : null
+  for (;;) {
+    while (!previous && at && at !== root) { at = at.parentNode; previous = at && at !== root ? at.previousSibling : null }
+    if (!previous) return false
+    const locked = lockedText(previous)
+    if (locked !== null) return locked.length === 0
+    if (previous.nodeType === Node.TEXT_NODE) {
+      if ((previous as Text).data.length > 0) return false
+    } else if (previous.nodeName === 'BR') return false
+    else if (previous.lastChild) { previous = previous.lastChild; continue }
+    at = previous
+    previous = previous.previousSibling
+  }
+}
