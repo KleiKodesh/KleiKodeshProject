@@ -110,7 +110,10 @@ const cardFilterStyle = computed(() => {
 // Out of the card (dock button): the dropdown hangs from the dock button the same way. Its containing
 // block is the dock here, so the top is measured from the dock's top; the left edge is the same width as the results area's.
 const dockRef = ref<HTMLElement | null>(null)
-const { top: dockTop, update: updateDock } = useElementBounding(dockRef)
+const { top: dockTop, width: dockWidth, update: updateDock } = useElementBounding(dockRef)
+// A narrow dock (the side panel) shows the filter button as just its icon, leaving the room to the search field.
+const DOCK_FILTER_ICON_ONLY_BELOW_PX = 360
+const dockFilterIconOnly = computed(() => dockWidth.value > 0 && dockWidth.value < DOCK_FILTER_ICON_ONLY_BELOW_PX)
 useHostBoundingUpdates(dockRef, updateDock)
 const dockAnchor = useElementBounding(dockFilterEl)
 useHostBoundingUpdates(dockFilterEl, dockAnchor.update)
@@ -150,6 +153,7 @@ const dockFilterStyle = computed(() => {
         <FullTextSearchCardFilterButton
           v-if="dockFilterButton"
           ref="dockFilterBtn"
+          :icon-only="dockFilterIconOnly"
           :label="cardFilterLabel"
           :active="dockFilterActive ?? cardFilterActive"
           :expanded="isFilterOpen"
