@@ -45,6 +45,7 @@ VS Code-grade performance.
 - UI: every window alike (useHostWindow(), Teleport to hostWindow.document.body, never global window/document);
   i18n he + en; every shortcut in shortcutRegistry.ts (scope docEditing) so it shows in Settings; reuse existing
   UI first (props/slots); professional Word/Office look.
+- Icons: use MS Office icons for now, ahead of existing app icons (user, 2026-12-13).
 - Files beside the app only (AppFileLocator); no new disk caches or whole documents in memory without asking.
 - Replies to the user: English only, short, first line = the answer, full information in few words.
 
