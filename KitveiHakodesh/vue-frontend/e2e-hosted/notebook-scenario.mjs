@@ -117,6 +117,11 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     // the continuous view first (the Pages view has its own check below)
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     await waitFor('the continuous view', () => page.evaluate(() => !document.querySelector('.paged-block[data-block]')), 15_000)
+    // the hand-over of a notebook just made ends (its keys window is 3 s; the start caret lands): the run 3 keys were lost
+    // when typed 2.5 s after the first key - see the report; the typing checks below start from a settled editor
+    await sleep(3500)
+    const view = await page.evaluate(() => ({ pages: !!document.querySelector('.paged-block[data-block]'), active: document.activeElement?.className ?? null }))
+    log(`notebook open settled: ${JSON.stringify(view)}`)
     file = (await call('notebookFile', { folder, categoryPath: [], title: TITLE, create: false })).path
     if (!fs.existsSync(file)) throw new Error(`no notebook file at ${file}`)
     await shot('01-opened')
