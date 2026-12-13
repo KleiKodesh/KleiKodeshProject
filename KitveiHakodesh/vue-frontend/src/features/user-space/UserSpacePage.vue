@@ -194,6 +194,11 @@ async function onSelectFile(file: LocalFileItem, openInNewTab = false) {
 // ── Adding and removing roots ────────────────────────────────────────────────
 const notice = ref<string | null>(null)
 const pickingFromCatalog = ref(false)
+const catalogPickerBtn = ref<HTMLElement | null>(null)
+/** The library button opens the dropdown or closes it (the dropdown leaves clicks on it to the button). */
+function toggleCatalogPicker() {
+  pickingFromCatalog.value = !pickingFromCatalog.value
+}
 
 // Only folders the file search covers can be added for now - the search could not reach the
 // rest. The message names the reason, so a refusal is never a mystery.
@@ -269,7 +274,7 @@ function confirmRemove() {
           <InputSpinner :active="isSearching && searchBusy" />
         </template>
         <template #actions>
-          <button class="bar-btn pill-btn" :title="$t('userSpace.addCatalogFolder')" @mousedown.prevent @click="pickingFromCatalog = true">
+          <button ref="catalogPickerBtn" class="bar-btn pill-btn" :title="$t('userSpace.addCatalogFolder')" @mousedown.prevent @click="toggleCatalogPicker">
             <IconLibrary20Regular />
           </button>
           <button class="bar-btn pill-btn" :title="$t('userSpace.addComputerFolder')" @mousedown.prevent @click="addComputerFolder">
@@ -336,7 +341,7 @@ function confirmRemove() {
         </template>
       </template>
     </div>
-    <UserSpaceCatalogPicker v-if="pickingFromCatalog" @pick="addCatalogFolder" @pick-all="addWholeCatalog" @cancel="pickingFromCatalog = false" />
+    <UserSpaceCatalogPicker v-if="pickingFromCatalog" :anchor="catalogPickerBtn" @pick="addCatalogFolder" @pick-all="addWholeCatalog" @cancel="pickingFromCatalog = false" />
     <ConfirmDialog
       v-if="removing"
       :title="$t('userSpace.removeConfirm', { title: removing.title })"

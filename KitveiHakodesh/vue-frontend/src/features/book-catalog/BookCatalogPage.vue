@@ -40,6 +40,11 @@ const props = defineProps<{
    * and its books are books, not notebooks.
    */
   embedded?: boolean
+  /**
+   * With `embedded`: a folder picker (the user space's add-from-catalog). Folders only, no
+   * search (a hit is a book, not a folder); the caller reads the open folder from `path`.
+   */
+  folderPicker?: boolean
 }>()
 
 const paneNavigation = usePaneNavigation()
@@ -67,7 +72,7 @@ const {
   navigateToSibling,
   loadFolder,
   ROOT,
-} = useBookCatalog(!!props.openBook)
+} = useBookCatalog(!!props.openBook || !!props.folderPicker)
 provide(CATALOG_BOOKS_AS_NOTEBOOKS, !!props.openBook && !props.embedded)
 
 // Root pills under the bar while searching (as on UserSpace): narrow the search to some
@@ -87,13 +92,15 @@ const view = props.embedded ? ref<BooksView>('list') : storedView
 // The grid sizes itself in CSS (.catalog-cards); measuring it here cost a second
 // layout on every resize frame.
 const contentRef = ref<HTMLElement | null>(null)
+// The folder picker lists folders only.
+const shownItems = props.folderPicker ? computed(() => treeItems.value.filter((i) => i.kind === 'folder')) : treeItems
 
 const {
   activeViewComponent, activeViewProps, searchResultsView, isCardsView, setView,
   activeViewRef, searchResultsRef, searchInputRef,
   editingSearch, showSearch, focusSearchInput, openSearch, onSearchBlur, onSearchKeydown: onShellKeydown,
   onEnterFolder, onNavigate, onNavigateToSibling, onGoHome,
-} = useCatalogPageShell({ view, root: ROOT, path, treeItems, searchQuery, isSearching, enter, navigateTo, navigateToSibling })
+} = useCatalogPageShell({ view, root: ROOT, path, treeItems: shownItems, searchQuery, isSearching, enter, navigateTo, navigateToSibling })
 
 // This tab's id, captured at mount. The catalog is NOT a singleton (multiple
 // '/books' tabs can coexist), so we persist against the specific tab, never the
@@ -164,7 +171,9 @@ function onSearchKeydown(event: KeyboardEvent) {
 
 // The notebooks catalog (openBook) finds books only: book-title examples, no chapters or pages.
 const PLACEHOLDERS = props.openBook ? ['בראשית', 'בבלי ברכות', 'רמב"ם משנה תורה'] : ['בראשית פרק ד', 'בבלי ברכות דף יד', 'רמב"ם משנה תורה']
-const { placeholder } = useAnimatedPlaceholder(PLACEHOLDERS, () => searchQuery.value)
+const { placeholder: animatedPlaceholder } = useAnimatedPlaceholder(PLACEHOLDERS, () => searchQuery.value)
+// The compact catalog in other pages (MiniCatalog) gets a plain placeholder, not the typed examples.
+const placeholder = computed(() => (props.embedded ? tHe('components.searchPlaceholder') : animatedPlaceholder.value))
 
 // A category to open at, stamped on the tab by a home folder card. One-shot like
 // catalogQuery; Core resolves the category's chain, so it opens at once even on a cold start. Arriving at a folder is like
@@ -210,7 +219,9 @@ onMounted(() => {
   // arrive at looking for something. openSearch (not a bare focus call) because
   // the input only exists while showSearch is true: the default is the crumbs, so
   // the field has to be swapped in before there is anything to focus.
-  openSearch()
+  // The folder picker has no search: it shows its path, and the hidden field only takes the keys.
+  if (props.folderPicker) focusSearchInput()
+  else openSearch()
 })
 
 // Add an extra book library (a .db like seforim.db) right here, as Settings > Library does; its
@@ -261,6 +272,7 @@ function onSearchEnter() {
   const only = searchSource.itemAt(0)
   if (isSearching.value && searchSource.count.value === 1 && only && only.kind !== 'file') onSelectBook(only.book)
 }
+defineExpose({ path })
 </script>
 
 <template>
@@ -273,6 +285,7 @@ function onSearchEnter() {
         :path="path"
         :show-search="showSearch"
         :hide-view-menu="embedded"
+        :no-search="folderPicker"
         @set-view="setView"
         @navigate="onNavigate"
         @navigate-to-sibling="onNavigateToSibling($event.atIndex, $event.node)"
@@ -287,6 +300,7 @@ function onSearchEnter() {
             class="search-input"
             :placeholder="placeholder"
             spellcheck="true"
+            :readonly="folderPicker"
             autocomplete="off"
             @keydown="onSearchKeydown"
             @blur="onSearchBlur"
@@ -294,7 +308,7 @@ function onSearchEnter() {
           <!-- A running search shows in the field, like the address bar's - not in the content. -->
           <InputSpinner :active="isSearching && tocSearching" />
         </template>
-        <template v-if="!openBook" #actions>
+        <template v-if="!openBook && !folderPicker" #actions>
           <button
             class="bar-btn pill-btn add-library-btn"
             :title="$t('bookCatalog.titleBar.addLibrary')"

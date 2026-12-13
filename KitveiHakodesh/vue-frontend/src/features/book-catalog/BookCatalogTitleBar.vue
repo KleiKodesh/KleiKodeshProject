@@ -14,6 +14,8 @@ defineProps<{
   showSearch: boolean
   /** A fixed view (the embedded book picker): no view menu. */
   hideViewMenu?: boolean
+  /** No search (the folder picker): the path is only a path. */
+  noSearch?: boolean
 }>()
 defineEmits<{
   setView: [BooksView]
@@ -42,7 +44,7 @@ const VIEW_LABELS = {
        height and pill come from there, which is what keeps this and
        the full-text-search bar the same control. `gap` is tightened because this
        one has a button at each end rather than an input filling it. -->
-  <TopSearchBar gap="4px">
+  <TopSearchBar gap="4px" :class="{ 'no-search': noSearch }">
     <!-- mousedown.prevent on every button: blur fires BEFORE click, so without it
          clicking one while typing would collapse the field first and move the
          button out from under the pointer. -->
@@ -59,7 +61,7 @@ const VIEW_LABELS = {
          nothing (see .pill-middle.is-hidden) rather than with `display: none` or a
          `v-if`, either of which would stop it holding focus and kill the keyboard
          the moment you opened a category. -->
-    <div class="pill-middle" :class="{ 'is-hidden': !showSearch }">
+    <div class="pill-middle" :class="{ 'is-hidden': !showSearch || noSearch }">
       <slot name="search" />
       <!-- After the field, not before it: the path face carries the same icon at
            this same end, so putting it anywhere else would make it jump across the
@@ -70,7 +72,7 @@ const VIEW_LABELS = {
     <!-- The path. Clicking anywhere that is not a crumb opens the field, the way
          an address bar does — the crumbs and chevrons stop their own clicks, so
          what reaches here is the slack around them, including the icon below. -->
-    <div v-show="!showSearch" class="pill-middle pill-path" @click="$emit('openSearch')">
+    <div v-show="!showSearch || noSearch" class="pill-middle pill-path" @click="noSearch || $emit('openSearch')">
       <!-- The tree has no "current folder" — the whole catalog is on screen — so
            the path means nothing there and the bar shows only home. -->
       <BookCatalogBreadcrumb
@@ -84,7 +86,7 @@ const VIEW_LABELS = {
            clicking the blank space beside it does. A button would have been a
            second way to do one thing, with its own focus and hover to keep in
            step. -->
-      <IconSearch20Regular class="search-icon path-search-icon" />
+      <IconSearch20Regular v-if="!noSearch" class="search-icon path-search-icon" />
     </div>
     <template #right>
       <!-- Page-specific buttons beside the view menu (UserSpace's add/remove). -->
@@ -121,6 +123,13 @@ const VIEW_LABELS = {
    takes a text caret rather than the default arrow. */
 .pill-path {
   cursor: text;
+}
+/* No search (the folder picker): a plain breadcrumb row, not a field - no fill, no text caret. */
+.no-search :deep(.search-inner) {
+  background: transparent;
+}
+.no-search .pill-path {
+  cursor: default;
 }
 /* Pushed to the far end of the path stretch, where the button used to be. */
 .path-search-icon {

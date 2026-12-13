@@ -10,10 +10,7 @@
   "alreadyAdded": "התיקייה כבר נמצאת באזור האישי",
   "folderReadError": "לא ניתן לקרוא את התיקייה: {error}",
   "picker": {
-    "title": "בחר תיקייה מהקטלוג",
-    "back": "חזרה",
     "addThis": "הוסף את \"{title}\"",
-    "noSubfolders": "אין תיקיות משנה",
     "addWholeCatalog": "הוסף את כל הקטלוג"
   },
   "folderNotSupported": "בשלב זה אפשר להוסיף רק תיקיות שחיפוש הקבצים מכסה, כדי שהחיפוש יגיע אליהן.",

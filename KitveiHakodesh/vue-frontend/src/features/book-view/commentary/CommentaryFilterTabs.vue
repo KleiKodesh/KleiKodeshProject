@@ -7,7 +7,8 @@
  * panel (useLinkedCommentaryBook). A linked panel's TOC tab is the linked book's. The dropdown's place and
  * frame belong to whoever renders it (CommentaryPanelHost, BookViewPage for 'bottom').
  */
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { computed, ref } from 'vue'
+import MiniCatalog from '@/features/book-catalog/MiniCatalog.vue'
 import { IconLibrary16Regular, IconFilter16Regular, IconTextBulletListTree16Regular } from '@iconify-prerendered/vue-fluent'
 import type { BookRow } from '@/webview-host/queries.types'
 import ReaderSideModes from '@/components/sideBar/ReaderSideModes.vue'
@@ -25,8 +26,6 @@ const props = defineProps<{
   scrollToBook: (bookId: number) => void
 }>()
 
-// The catalog page, loaded only when the book tab is first shown.
-const BookCatalogPage = defineAsyncComponent(() => import('@/features/book-catalog/BookCatalogPage.vue'))
 
 const tocEntries = computed(() => props.panel.source.tocEntries())
 const modes = computed<ReaderSideMode<CommentaryFilterTab>[]>(() => [
@@ -87,7 +86,7 @@ function onTocSelect(entry: TocEntry) {
           {{ $t('bookView.commentary.backToOwnBook') }}
         </button>
       </div>
-      <BookCatalogPage class="catalog" embedded :open-book="onBookPicked" />
+      <MiniCatalog :open-book="onBookPicked" />
     </div>
     <TocTreeLayout v-else v-model:query="tocQuery" class="tab-body toc-tab">
       <div v-if="panel.source.noTocMatch.value" class="no-match">{{ $t('bookView.commentary.noTocMatch') }}</div>
@@ -141,31 +140,7 @@ function onTocSelect(entry: TocEntry) {
   width: max-content;
   min-width: var(--commentary-filter-width);
   max-width: 100%;
-}
-/* Every row counts toward the width, not only the ones drawn so far. */
-.book-tab :deep(.fs-item) {
-  content-visibility: visible;
-  /* Compact, like the tree tab's rows. */
-  min-height: 26px;
-  padding: 2px 6px;
-  gap: 6px;
-  border-radius: 4px;
-}
-.book-tab :deep(.list-items),
-.book-tab :deep(.row) {
-  padding-inline: 4px;
-}
-.book-tab :deep(.icon) {
-  font-size: 16px;
-}
-.book-tab :deep(.title),
-.book-tab :deep(.item-title) {
-  font-size: 12px;
-}
-.book-tab :deep(.info),
-.book-tab :deep(.item-path) {
-  font-size: 10.5px;
-  line-height: 1.2;
+  --mini-catalog-min-width: var(--commentary-filter-width);
 }
 .linked-row {
   display: flex;
@@ -190,9 +165,5 @@ function onTocSelect(entry: TocEntry) {
   background: transparent;
   color: inherit;
   font: inherit;
-}
-.catalog {
-  flex: 1;
-  min-height: 0;
 }
 </style>

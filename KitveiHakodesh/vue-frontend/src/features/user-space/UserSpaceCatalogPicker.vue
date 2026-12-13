@@ -1,168 +1,100 @@
 <script setup lang="ts">
-import DialogShell from '@/components/DialogShell.vue'
-import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
-import { IconArrowRight20Regular, IconFolder20Filled } from '@iconify-prerendered/vue-fluent'
-import { getCategoryContents } from '@/webview-host/seforimApi'
+/**
+ * The user space's add-from-catalog dropdown: the catalog in a small list (MiniCatalog, the
+ * same one a commentary panel's book tab shows), folders only. The footer adds the open
+ * folder, or at the top the whole catalog. A user-space root is a folder, never a book.
+ */
+import { computed, ref } from 'vue'
+import { useEventListener } from '@vueuse/core'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useDropdownClose } from '@/composables/useDropdownClose'
+import MiniCatalog from '@/features/book-catalog/MiniCatalog.vue'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
-import { t } from '@/i18n'
 
-
-// Walks the catalog's folders - the same shelves the catalog page browses - and hands back
-// the one the user picks. Folders only: a user-space root is a folder, never a book.
-// Each folder's subfolders load from Core when it is entered (GetCategoryContents).
+const props = defineProps<{
+  /** The button that opened it: the dropdown hangs under it, and a click on it closes it. */
+  anchor: HTMLElement | null
+}>()
 const emit = defineEmits<{ pick: [CategoryNode]; pickAll: []; cancel: [] }>()
 
-const browseRoot = reactive<CategoryNode>({ id: -1, parentId: null, title: '', level: -1, children: [], books: [] }) as CategoryNode
-const loadedIds = new Set<number>()
-const busy = ref(false)
-/** Why the last folder could not be read; cleared on the next try. */
-const loadError = ref<string | null>(null)
-/** The folder whose read failed, for the retry. */
-const failedNode = shallowRef<CategoryNode | null>(null)
+const hostWindow = useHostWindow()
+const popupRef = ref<HTMLElement | null>(null)
+const catalog = ref<{ path: CategoryNode[] } | null>(null)
+const current = computed(() => catalog.value?.path.at(-1) ?? null)
 
-async function loadFolder(node: CategoryNode): Promise<boolean> {
-  if (loadedIds.has(node.id)) return true
-  busy.value = true
-  loadError.value = null
-  try {
-    const top = node === browseRoot
-    const contents = await getCategoryContents(top ? null : node.id)
-    node.children = contents.folders.map(
-      (f) => reactive<CategoryNode>({ id: f.id, parentId: top ? null : node.id, title: f.title, level: node.level + 1, bookCount: f.bookCount, children: [], books: [] }) as CategoryNode,
-    )
-    loadedIds.add(node.id)
-    return true
-  } catch (e) {
-    loadError.value = (e instanceof Error && e.message) || t('stores.loadError')
-    failedNode.value = node
-    return false
-  } finally {
-    busy.value = false
+useDropdownClose(popupRef, () => emit('cancel'), {
+  toggleButton: computed(() => props.anchor),
+  // The catalog's breadcrumb menus are teleported out of the popup.
+  ignore: ['.chevron-dropdown'],
+  // The catalog's keyboard lives in its (read-only) field; a frame taking focus must not close it.
+  closeOnBlur: false,
+})
+
+// Placed once, under the button, hanging from its right edge (the page is RTL).
+const GAP = 4
+const MARGIN = 8
+const place = computed(() => {
+  const rect = props.anchor?.getBoundingClientRect()
+  const top = (rect?.bottom ?? 48) + GAP
+  const right = Math.min(hostWindow.innerWidth - MARGIN, rect?.right ?? hostWindow.innerWidth - MARGIN)
+  return {
+    top: `${top}px`,
+    right: `${hostWindow.innerWidth - right}px`,
+    maxWidth: `${right - MARGIN}px`,
+    height: `${Math.min(480, hostWindow.innerHeight - top - MARGIN)}px`,
   }
-}
-onMounted(() => void loadFolder(browseRoot))
+})
 
-/** The folders entered so far, below the root. */
-const trail = shallowRef<CategoryNode[]>([])
-const current = computed(() => trail.value[trail.value.length - 1] ?? browseRoot)
-
-async function enter(node: CategoryNode) {
-  if (busy.value) return
-  if (await loadFolder(node)) trail.value = [...trail.value, node]
-}
-function back() {
-  trail.value = trail.value.slice(0, -1)
-  loadError.value = null
-}
-/** The error line retries what failed: the top level, or the folder that could not be entered. */
-function retry() {
-  if (busy.value) return
-  if (failedNode.value === browseRoot) void loadFolder(browseRoot)
-  else if (failedNode.value) void enter(failedNode.value)
-}
-
+useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
+  if (e.key === 'Escape') emit('cancel')
+})
 </script>
 
 <template>
-  <DialogShell
-    width="420px"
-    :card-style="{ height: 'min(520px, calc(100vh - 64px))', maxHeight: 'none' }"
-    :aria-label="$t('userSpace.picker.title')"
-    @close="emit('cancel')"
-  >
-    <template #title><p class="dlg-title">{{ $t('userSpace.picker.title') }}</p></template>
-        <div class="picker-path">
-          <button v-if="trail.length" class="bar-btn" :title="$t('userSpace.picker.back')" @click="back">
-            <IconArrowRight20Regular />
-          </button>
-          <span class="picker-path-text">{{ trail.map((n) => n.title).join(' / ') }}</span>
-        </div>
-        <div class="picker-list">
-          <button v-if="loadError" class="picker-empty picker-error" :title="$t('bookCatalog.retry')" @click="retry">{{ loadError }}</button>
-          <p v-else-if="!current.children.length && !busy && !loadError" class="picker-empty">{{ $t('userSpace.picker.noSubfolders') }}</p>
-          <button v-for="node in current.children" :key="node.id" class="picker-row" @click="enter(node)">
-            <IconFolder20Filled class="picker-folder-icon" />
-            <span class="picker-row-title">{{ node.title }}</span>
-          </button>
-        </div>
-    <template #actions>
-      <div class="dlg-actions">
-        <button class="dlg-btn" @click="emit('cancel')">{{ $t('components.cancel') }}</button>
-        <!-- At the top: the whole catalog is one root of its own. -->
-        <button v-if="!trail.length" class="dlg-btn primary picker-ok-btn" @click="emit('pickAll')">{{ $t('userSpace.picker.addWholeCatalog') }}</button>
-        <button
-          v-if="trail.length"
-          class="dlg-btn primary picker-ok-btn"
-          @click="emit('pick', current)"
-        >{{ $t('userSpace.picker.addThis', { title: current.title }) }}</button>
+  <Teleport :to="hostWindow.document.body">
+    <div ref="popupRef" class="catalog-picker" dir="rtl" :style="place">
+      <MiniCatalog ref="catalog" folder-picker />
+      <div class="picker-footer">
+        <button v-if="current" class="add-btn c-pointer hover-bg" @click="emit('pick', current)">
+          {{ $t('userSpace.picker.addThis', { title: current.title }) }}
+        </button>
+        <button v-else class="add-btn c-pointer hover-bg" @click="emit('pickAll')">
+          {{ $t('userSpace.picker.addWholeCatalog') }}
+        </button>
       </div>
-    </template>
-  </DialogShell>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
-.picker-path {
+/* The app's floating-panel chrome, as the commentary panel's dropdown (CommentaryPanelHost .filter-popup). */
+.catalog-picker {
+  position: fixed;
+  z-index: 1000;
   display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 24px;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.picker-path-text {
+  flex-direction: column;
+  width: max-content;
+  --mini-catalog-min-width: 220px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 24%);
 }
-/* Compact rows, the same as the commentary panel's book picker (CommentaryFilterTabs .book-tab).
-   The list fills the card's height and scrolls itself (the dialog body would otherwise grow with it). */
-.picker-list {
-  flex: 1 1 0;
-  min-height: 120px;
-  overflow-y: auto;
-  scrollbar-width: thin;
+.picker-footer {
+  display: flex;
+  padding: 4px;
+  border-top: 1px solid var(--border-color);
+}
+.add-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
   border: 1px solid var(--border-color);
   border-radius: 4px;
-  padding: 2px 4px;
-}
-.picker-empty {
-  padding: 16px;
-  font-size: 13px;
-  color: var(--text-secondary);
-  text-align: center;
-}
-.picker-error {
-  width: 100%;
-  cursor: pointer;
-  color: var(--status-error, var(--text-secondary));
-}
-.picker-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 26px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  text-align: start;
+  background: transparent;
+  color: inherit;
   font-size: 12px;
-  color: var(--text-primary);
-}
-.picker-row:hover {
-  background: var(--hover-bg);
-}
-.picker-folder-icon {
-  flex-shrink: 0;
-  font-size: 16px;
-  color: #E3AC2A; /* the catalog list's folder colour */
-}
-.picker-row-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.picker-ok-btn {
-  max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

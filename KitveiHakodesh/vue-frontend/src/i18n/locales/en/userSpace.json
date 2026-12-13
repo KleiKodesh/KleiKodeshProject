@@ -10,10 +10,7 @@
   "alreadyAdded": "This folder is already in UserSpace",
   "folderReadError": "Cannot read this folder: {error}",
   "picker": {
-    "title": "Choose a catalog folder",
-    "back": "Back",
     "addThis": "Add \"{title}\"",
-    "noSubfolders": "No subfolders",
     "addWholeCatalog": "Add the whole catalog"
   },
   "folderNotSupported": "For now, only folders covered by file search can be added, so search can reach them.",
