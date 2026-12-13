@@ -145,6 +145,27 @@ function onTocSelect(entry: TocEntry) {
 /* Every row counts toward the width, not only the ones drawn so far. */
 .book-tab :deep(.fs-item) {
   content-visibility: visible;
+  /* Compact, like the tree tab's rows. */
+  min-height: 26px;
+  padding: 2px 6px;
+  gap: 6px;
+  border-radius: 4px;
+}
+.book-tab :deep(.list-items),
+.book-tab :deep(.row) {
+  padding-inline: 4px;
+}
+.book-tab :deep(.icon) {
+  font-size: 16px;
+}
+.book-tab :deep(.title),
+.book-tab :deep(.item-title) {
+  font-size: 12px;
+}
+.book-tab :deep(.info),
+.book-tab :deep(.item-path) {
+  font-size: 10.5px;
+  line-height: 1.2;
 }
 .linked-row {
   display: flex;
