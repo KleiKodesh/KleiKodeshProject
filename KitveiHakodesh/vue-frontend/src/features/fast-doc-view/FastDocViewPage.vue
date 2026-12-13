@@ -439,7 +439,8 @@ function openSearch() {
 }
 function closeSearch() {
   searchVisible.value = false
-  scrollerElement.value?.focus({ preventScroll: true })
+  // back to the text shown (VS Code closeFindWidget: editor.focus()); in the Pages view its pages
+  ;(editor ? editingHost.value : scrollerElement.value)?.focus({ preventScroll: true })
 }
 /**
  * The text scrolled: the block at the top is read at once, so the TOC's current heading keeps
@@ -862,6 +863,7 @@ findReplace = editor ? useFastDocViewFindReplace({
   find: props.editing?.find ? (options, from, max) => { editor?.sendPendingTyping(); return props.editing!.find!(options, from, max) } : undefined,
   shown: () => contentSearchShown.value,
   onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast) => listener(first, oldLast, newLast)),
+  blockRow: (block) => editingHostElementOf(block),
   land: (match) => landInEditor(match),
 }) : null
 const replaceInputRef = ref<HTMLInputElement | null>(null)

@@ -102,6 +102,8 @@ export function useFastDocViewFindReplace(options: {
   onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number) => void) => () => void
   /** The editing session's find (queued with its edits and saves); absent: the service is called on `documentId`. */
   find?: (options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number) => Promise<FastDocViewSearchStep>
+  /** The drawn row of a block in the view being edited (the Pages view's chosen copy of a page-cut block); null: not drawn. */
+  blockRow?: (block: number) => HTMLElement | null
   /** Brings a match into view (the bar's own landing). */
   land: (match: FastDocViewMatch) => Promise<unknown> | void
 }) {
@@ -262,7 +264,9 @@ export function useFastDocViewFindReplace(options: {
     const found = search.matches.value
     const expected = found.firstAtOrAfter(match.block + 1) - found.firstAtOrAfter(match.block)
     let drawnCount: number | null = null
-    for (const row of options.host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []) {
+    const rows = options.blockRow ? [options.blockRow(match.block)].filter((row): row is HTMLElement => !!row)
+      : [...options.host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []]
+    for (const row of rows) {
       if (rowBlock(row) !== match.block) continue
       const root = rowTextRoot(row)
       if (!root) break

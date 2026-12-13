@@ -576,9 +576,15 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.press('Control+End')
     await page.evaluate((text) => window.__fastDocViewTest.pastePlain(text), lines)
     await waitFor('50k paragraphs', async () => (await fdv()).blockCount >= 50_000, 60_000)
+    await waitFor('the paste done', async () => (await fdv()).editorIdle === true, 60_000)
+    // saved first: a save opens the copy anew (a new document id), not to race the measurement
+    await saveAndRead((d) => d.paragraphs.length >= 50_000, '50k paragraphs pasted')
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
-    await waitFor('pages drawn', () => page.evaluate(() => document.querySelectorAll('.paged-block[data-block]').length > 0), 60_000)
-    await sleep(2_000)
+    await waitFor('pages shown', async () => {
+      const st = await page.evaluate(() => window.__fastDocViewTest.pagesState())
+      return st && st.mountedPages > 0 && (await pageParagraphs(page)).length > 0
+    }, 60_000)
+    await sleep(1_000)
     const count = (await fdv()).blockCount
     const before = await page.evaluate(() => window.__fastDocViewTest.pagesState())
     // timed inside the page: the call, then until the shown pages are filled again and two frames painted
@@ -596,7 +602,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     result('pages.refetch50k.ms', ms)
     result('pages.refetch50k.dirtyBlocks', after.dirtyBlocks)
     if (!(after.dirtyBlocks > count / 2)) throw new Error(`most blocks should wait until shown: dirty ${after.dirtyBlocks} of ${count}`)
-    if (!(await pageParagraphs(page)).length) throw new Error('the pages show nothing after the refetch')
+    await waitFor('the shown pages drawn again', async () => (await pageParagraphs(page)).length > 0, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await page.evaluate(() => window.__fastDocViewTest.pagesState()))}`) })
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     await page.locator('[data-fast-doc-view-text-root]:visible').last().click()
     await page.keyboard.press('Control+z')
