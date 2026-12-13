@@ -4,7 +4,7 @@
 # Runs the silent install as a STANDARD local user (scheduled task with that user's password) and as the
 # runner's admin, watches every process start (WMI Win32_ProcessStartTrace), and checks exit code, time,
 # files, service registration and setup.log. Prints everything; exits 1 on any failure.
-param([Parameter(Mandatory)][string]$NewSetup, [Parameter(Mandatory)][string]$OldSetup)
+param([Parameter(Mandatory)][string]$NewSetup, [Parameter(Mandatory)][string]$OldSetup, [string]$LauncherDll)
 $ErrorActionPreference = 'Stop'
 $script:failures = 0
 $TimeoutSec = 300
@@ -146,6 +146,56 @@ Assert-NoElevation $w 'update'
 Check (-not (ServiceRegistered)) "service still not registered"
 Check ($r.Log -match 'silent: service registration skipped') "log: 'silent: service registration skipped'"
 Assert-Installed $UserLocal 'update'
+
+# 2b/2c. The app's launcher (KitveiHakodeshLib, this commit): never asks for admin.
+if ($LauncherDll) {
+    $libDir = 'C:\Users\Public\kklib'
+    New-Item -ItemType Directory -Force $libDir | Out-Null
+    Copy-Item (Join-Path (Split-Path $LauncherDll) '*') $libDir -Recurse -Force
+    $dll = Join-Path $libDir (Split-Path $LauncherDll -Leaf)
+    $checker = 'C:\Users\Public\launcher-check.ps1'
+    Copy-Item (Join-Path $PSScriptRoot 'launcher-check.ps1') $checker -Force
+
+    Section '2b. App launcher as standard user, service not registered: console copy, no prompt'
+    $out = 'C:\Users\Public\kk-launcher-console.txt'; Remove-Item $out -ErrorAction SilentlyContinue
+    Start-Watch
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File $checker -Dll $dll -Mode console -Out $out"
+    Register-ScheduledTask -TaskName kklauncher -Action $action -User $User -Password $Pass -RunLevel Limited -Force | Out-Null
+    Start-ScheduledTask -TaskName kklauncher; Start-Sleep -Milliseconds 500
+    while ((Get-ScheduledTask -TaskName kklauncher).State -eq 'Running' -and $sw.Elapsed.TotalSeconds -lt 180) { Start-Sleep -Milliseconds 200 }
+    $timedOut = (Get-ScheduledTask -TaskName kklauncher).State -eq 'Running'
+    if ($timedOut) { Stop-ScheduledTask -TaskName kklauncher }
+    Unregister-ScheduledTask -TaskName kklauncher -Confirm:$false
+    $w = Stop-Watch
+    $res = @(Get-Content $out -ErrorAction SilentlyContinue)
+    $res | ForEach-Object { Write-Host "    $_" }
+    Check (-not $timedOut) 'launcher run finished in time'
+    Check (-not ($res -match '^ERROR')) 'EnsureRunningAsync succeeded'
+    Check ($res -contains 'pipe=True') 'service pipe listening'
+    Check (@($res -match "^process=\d+ C:\\Users\\$User\\AppData\\Local\\KleiKodesh\\KitveiHakodeshService\\KitveiHakodeshService.exe$").Count -ge 1) "console copy runs from $User's install folder"
+    Check (-not ($w.Names -contains 'consent.exe')) 'no consent.exe (UAC prompt)'
+    Check (-not ($w.Commands -match '--install|sc (stop|delete|create)')) "no '--install' / sc command line"
+    Check (-not (ServiceRegistered)) 'service still not registered'
+    Get-Process KitveiHakodeshService -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Seconds 2
+
+    Section '2c. Open setup (--manage) from the app'
+    $out = 'C:\Users\Public\kk-launcher-setup.txt'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $checker -Dll $dll -Mode opensetup -Out $out | Out-Null
+    $res = @(Get-Content $out -ErrorAction SilentlyContinue)
+    $res | ForEach-Object { Write-Host "    $_" }
+    Check (-not ($res -match '^ERROR')) 'open-setup run without errors'
+    Check ($res -contains 'available(missing)=False') 'IsSetupAvailable false when setup is missing'
+    Check (@($res -match '^missing: code=SetupMissing detail=Setup was not found at .+KleiKodesh\\KleiKodeshSetup\.exe\.$').Count -eq 1) 'missing setup -> SetupMissing with the path'
+    Check ($res -contains 'available(present)=True') 'IsSetupAvailable true when setup exists'
+    Check ($res -contains 'first: code= detail=') 'first call starts setup (null code)'
+    Check (@($res -match '^second: code=SetupAlreadyOpen').Count -eq 1) 'second call while open -> SetupAlreadyOpen'
+    Check ($res -contains 'after-exit: code= detail=') 'after setup exits it can be opened again'
+    $launched = @($res -match '^launched: ')
+    Check ($launched.Count -eq 2) "setup started exactly twice ($($launched.Count))"
+    Check (@($launched | Where-Object { $_ -match 'KleiKodeshSetup\.exe"? +--manage \| cwd .+\\KleiKodesh$' }).Count -eq 2) 'started with --manage in the install folder'
+}
 
 # 3. Admin install with the released setup (registers the service), then the new silent setup over it.
 Section '3. Admin: released setup registers the service (positive control for the watcher)'

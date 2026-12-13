@@ -13,10 +13,23 @@ permissions:
 jobs:
   installer:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
+        with: { submodules: recursive }
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - uses: microsoft/setup-msbuild@v3
+      - name: App launcher never elevates (code) + build KitveiHakodeshLib (Debug)
+        shell: pwsh
+        run: |
+          $hits = git grep -n -i -E 'runas|Verb *=' -- 'KitveiHakodesh/CSharpBackend/KitveiHakodeshLib/*.cs' 'KitveiHakodesh/CSharpBackend/KitveiHakodeshDesktopApp/*.cs' 'KitveiHakodesh/vue-frontend/src/*.ts'
+          Write-Host "runas / Verb in the app: $(if ($hits) { $hits -join "`n" } else { 'none' })"
+          if ($hits) { throw 'the app still elevates somewhere' }
+          nuget restore KitveiHakodesh/CSharpBackend/KitveiHakodeshLib/packages.config -PackagesDirectory KitveiHakodesh/CSharpBackend/packages -NonInteractive
+          msbuild KitveiHakodesh/CSharpBackend/KitveiHakodeshLib/KitveiHakodeshLib.csproj /restore /p:Configuration=Debug /nologo /v:minimal
+          if ($LASTEXITCODE) { throw 'KitveiHakodeshLib build failed' }
       - name: Unit tests (may_elevate) + only SilentReporter overrides it
         shell: bash
         working-directory: Build/installer-rs
@@ -56,7 +69,7 @@ jobs:
         run: choco install vstor2010 -y --no-progress
       - name: Silent install end to end (standard user + admin)
         shell: pwsh
-        run: ./Build/installer-rs/tests/silent-install-e2e.ps1 -NewSetup "$env:RUNNER_TEMP/KleiKodeshSetup-new.exe" -OldSetup "$env:RUNNER_TEMP/KleiKodeshSetup-old.exe"
+        run: ./Build/installer-rs/tests/silent-install-e2e.ps1 -NewSetup "$env:RUNNER_TEMP/KleiKodeshSetup-new.exe" -OldSetup "$env:RUNNER_TEMP/KleiKodeshSetup-old.exe" -LauncherDll "$env:GITHUB_WORKSPACE\KitveiHakodesh\CSharpBackend\KitveiHakodeshLib\bin\Debug\KitveiHakodeshLib.dll"
 
   service:
     runs-on: windows-latest
