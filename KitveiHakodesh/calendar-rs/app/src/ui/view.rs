@@ -50,6 +50,7 @@ fn label_button(app: &mut App, c: &mut Canvas, x: i32, h: i32, text: &str, menu:
 pub fn paint(app: &mut App, c: &mut Canvas, w: i32, h: i32) {
     app.hits.clear();
     app.tips.clear();
+    app.week_thumb = None;
     let t = app.theme;
     c.fill(rect(0, 0, w, h), t.bg);
     header(app, c, w);
@@ -59,9 +60,23 @@ pub fn paint(app: &mut App, c: &mut Canvas, w: i32, h: i32) {
         tooltip(app, c, w, h);
         return;
     }
-    let side = if app.settings.hide_side_panel { 0 } else { side_width(w, c.s) };
-    if side > 0 {
+    // The side panel keeps its text size when the window shrinks or grows (DPI and zoom only, like
+    // the Vue calendar's panel); only the calendar fits itself to the window.
+    let mut side = 0;
+    if !app.settings.hide_side_panel {
+        // Shrinks slightly with the calendar (the fourth root of its fit, never larger than normal), and
+        // a little more when the day's lines would be cut off at the bottom; never under 85% (stays readable), past that it
+        // scrolls. The content's height comes from the last paint (logical pixels, so any scale reuses it).
+        let fixed = app.dialog_scale();
+        let follow = fixed * (c.s / fixed).powf(0.25).min(1.0);
+        let logical = app.side_content as f32 / app.side_scale.max(0.01) + TABS;
+        let fits = if app.side_content > 0 { (h - top) as f32 / logical } else { fixed };
+        let ps = follow.min(fits).max(fixed * 0.85);
+        side = side_width(w, ps);
+        let fit = std::mem::replace(&mut c.s, ps);
         side_panel(app, c, rect(0, top, side, h - top));
+        app.side_scale = ps;
+        c.s = fit;
     }
     let area = rect(side, top, w - side, h - top);
     if app.weekly() {
@@ -80,7 +95,7 @@ fn compact(app: &mut App, c: &mut Canvas, area: RECT) {
     unsafe {
         let saved = SaveDC(c.dc);
         IntersectClipRect(c.dc, area.left, area.top, area.right, area.bottom);
-        let start = area.top - app.side_scroll;
+        let start = area.top - app.week_scroll;
         let mut y = start;
         let line = mix(t.bg, t.border, 0.8);
         let mut opened = None;
@@ -101,20 +116,26 @@ fn compact(app: &mut App, c: &mut Canvas, area: RECT) {
                 c.fill(rect(area.left, y - 1, area.right - area.left, 1), line);
             }
         }
-        app.side_content = y - start;
+        let content = y - start;
+        // Content that got shorter (a day closed, from a scrolled week view) shows no blank space.
+        let max = (content - (area.bottom - area.top)).max(0);
+        if app.week_scroll > max {
+            app.week_scroll = max;
+            app.invalidate();
+        }
         // A day just opened: scroll so its row and what opened are in view (the row first).
         if std::mem::take(&mut app.reveal)
             && let Some((top, bottom)) = opened
         {
             let view = area.bottom - area.top;
             let (top, bottom) = (top - start, bottom - start);
-            let mut s = app.side_scroll;
+            let mut s = app.week_scroll;
             if bottom - s > view {
                 s = bottom - view;
             }
             s = s.min(top).max(0);
-            if s != app.side_scroll {
-                app.side_scroll = s;
+            if s != app.week_scroll {
+                app.week_scroll = s;
                 app.invalidate();
             }
         }
@@ -123,6 +144,7 @@ fn compact(app: &mut App, c: &mut Canvas, area: RECT) {
             hit.0.bottom = hit.0.bottom.min(area.bottom);
         }
         let _ = RestoreDC(c.dc, saved);
+        scrollbar(app, c, area, content);
     }
 }
 
@@ -368,17 +390,59 @@ fn month(app: &mut App, c: &mut Canvas, area: RECT) {
 /// them the parasha, holidays, candle lighting, havdalah, fasts, omer and molad.
 fn week(app: &mut App, c: &mut Canvas, area: RECT) {
     let rows = app.week.clone();
-    let n = rows.len().max(1) as f32;
-    let rh = (area.bottom - area.top) as f32 / n;
-    for (i, row) in rows.iter().enumerate() {
-        let r = RECT {
-            left: area.left,
-            top: area.top + (i as f32 * rh).round() as i32,
-            right: area.right,
-            bottom: area.top + ((i + 1) as f32 * rh).round() as i32,
-        };
-        day_row(app, c, r, row);
+    let n = rows.len().max(1) as i32;
+    let view = area.bottom - area.top;
+    // The rows fill the height, but never get shorter than their dates need; then the week scrolls.
+    let min = c.px(72.0);
+    let overflow = view < min * n;
+    let content = if overflow { min * n } else { view };
+    app.week_scroll = app.week_scroll.clamp(0, (content - view).max(0));
+    let first_hit = app.hits.len();
+    unsafe {
+        let saved = SaveDC(c.dc);
+        IntersectClipRect(c.dc, area.left, area.top, area.right, area.bottom);
+        let top = area.top - app.week_scroll;
+        for (i, row) in rows.iter().enumerate() {
+            let r = RECT {
+                left: area.left,
+                top: top + (i as i64 * content as i64 / n as i64) as i32,
+                right: area.right,
+                bottom: top + ((i as i64 + 1) * content as i64 / n as i64) as i32,
+            };
+            if r.bottom > area.top && r.top < area.bottom {
+                day_row(app, c, r, row);
+            }
+        }
+        // Targets scrolled out of view cannot be clicked.
+        for hit in app.hits[first_hit..].iter_mut() {
+            hit.0.top = hit.0.top.max(area.top);
+            hit.0.bottom = hit.0.bottom.min(area.bottom);
+        }
+        let _ = RestoreDC(c.dc, saved);
     }
+    scrollbar(app, c, area, content);
+}
+
+/// A thin scrollbar on the calendar's left edge for the week
+/// (`app.week_scroll` over `content`), when it is taller than `area`; its thumb can be dragged.
+fn scrollbar(app: &mut App, c: &mut Canvas, area: RECT, content: i32) {
+    let view = area.bottom - area.top;
+    app.week_content = content;
+    app.week_view = area;
+    app.week_thumb = None;
+    if content <= view || view <= 0 {
+        return;
+    }
+    let t = app.theme;
+    let bw = c.px(6.0);
+    let x = area.left + c.px(2.0);
+    let len = ((view as i64 * view as i64) / content as i64) as i32;
+    let pos = ((app.week_scroll as i64 * view as i64) / content as i64) as i32;
+    let thumb = rect(x, area.top + pos, bw, len.max(c.px(24.0)));
+    let hot = app.week_drag.is_some() || contains(&thumb, app.mouse.0, app.mouse.1);
+    c.round(thumb, Some(mix(t.bg, t.text, if hot { 0.45 } else { 0.25 })), None, 3.0);
+    // A little wider to grab.
+    app.week_thumb = Some(rect(x - c.px(2.0), thumb.top, bw + c.px(6.0), thumb.bottom - thumb.top));
 }
 
 /// One day of the week view in `r` (DayRow.vue): the Hebrew date on the right, the Gregorian on

@@ -17,13 +17,13 @@ use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CAPTUREBLT, ClientToScreen, CreateCompatibleBitmap,
     CreateCompatibleDC, CreateDIBSection, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC,
-    HBRUSH, InvalidateRect, MONITOR_DEFAULTTONEAREST, MonitorFromWindow, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW,
+    HBRUSH, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MonitorFromRect, MonitorFromWindow, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW,
     RedrawWindow, ReleaseDC, SRCCOPY, ScreenToClient, SelectObject, SetLayout, DC_LAYOUT, UpdateWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_DOWN, VK_HOME, VK_LEFT,
+    EnableWindow, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_DOWN, VK_HOME, VK_LEFT,
     VK_NEXT, VK_PRIOR, VK_RIGHT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -130,6 +130,16 @@ pub struct App {
     /// Scroll the opened day into view at the next paint.
     reveal: bool,
     side_content: i32,
+    /// The week view, when its seven rows are taller than the window: how far it is scrolled, its
+    /// whole height, the rows' visible area and the scrollbar's thumb (None = everything fits).
+    week_scroll: i32,
+    week_content: i32,
+    week_view: RECT,
+    week_thumb: Option<RECT>,
+    /// Dragging the week's scrollbar thumb: where the drag started (mouse y, scroll).
+    week_drag: Option<(i32, i32)>,
+    /// The scale the side panel was last drawn at (DPI and zoom, shrunk a little to fit the height).
+    side_scale: f32,
     settings_dlg: Option<dialogs::SettingsDialog>,
     reminders_dlg: Option<dialogs::RemindersDialog>,
     /// `--shot <folder>`: screenshots of each screen, then exit (GitHub Actions).
@@ -225,6 +235,7 @@ impl App {
         let start = model::add_days(self.selected, -(model::day_of_week(self.selected) as i64));
         if self.week.first().map(|r| r.date) != Some(start) || self.week_stale {
             self.week = model::week_rows(&self.settings, start);
+            self.week_scroll = 0;
             self.week_stale = false;
         }
     }
@@ -836,6 +847,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             WM_MOUSEMOVE => {
                 let (x, y) = (unmirror(hwnd, loword(lp.0 as usize)), hiword(lp.0 as usize));
                 with_app(|app| {
+                    if let Some((y0, s0)) = app.week_drag {
+                        let view = app.week_view.bottom - app.week_view.top;
+                        let max = (app.week_content - view).max(0);
+                        // Scroll per pixel of thumb travel (the thumb is at least 24px tall).
+                        let len = (view as i64 * view as i64 / app.week_content.max(1) as i64) as i32;
+                        let len = len.max((24.0 * app.scale()) as i32);
+                        let per = max as f32 / (view - len).max(1) as f32;
+                        app.week_scroll = (s0 + ((y - y0) as f32 * per) as i32).clamp(0, max);
+                        app.invalidate();
+                        return;
+                    }
                     let before = app.hit(app.mouse.0, app.mouse.1);
                     app.mouse = (x, y);
                     if app.hit(x, y) != before {
@@ -868,8 +890,27 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 });
                 LRESULT(0)
             }
+            // Capture lost mid-drag (Alt+Tab, a dialog): the drag ends.
+            WM_CAPTURECHANGED => {
+                with_app(|app| app.week_drag = None);
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                let (x, y) = (unmirror(hwnd, loword(lp.0 as usize)), hiword(lp.0 as usize));
+                with_app(|app| {
+                    if (app.weekly() || app.compact()) && app.week_thumb.is_some_and(|th| gfx::contains(&th, x, y)) {
+                        app.week_drag = Some((y, app.week_scroll));
+                        SetCapture(hwnd);
+                    }
+                });
+                LRESULT(0)
+            }
             WM_LBUTTONUP => {
                 let (x, y) = (unmirror(hwnd, loword(lp.0 as usize)), hiword(lp.0 as usize));
+                if with_app(|app| app.week_drag.take().is_some()) == Some(true) {
+                    let _ = ReleaseCapture();
+                    return LRESULT(0);
+                }
                 if let Some(Some(a)) = with_app(|app| {
                     app.hide_tip();
                     app.hit(x, y)
@@ -902,12 +943,28 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     let compact = app.compact();
                     let mut rc = RECT::default();
                     let _ = GetClientRect(hwnd, &mut rc);
-                    let side = if app.settings.hide_side_panel { 0 } else { view::side_width(rc.right, s) };
-                    if compact || p.x < side {
-                        let chrome = if compact { view::HEADER } else { view::HEADER + view::TABS };
-                        let visible = rc.bottom - (chrome * s) as i32;
+                    let fixed = app.side_scale;
+                    let side = if app.settings.hide_side_panel { 0 } else { view::side_width(rc.right, fixed) };
+                    if compact {
+                        let view = app.week_view.bottom - app.week_view.top;
+                        let max = (app.week_content - view).max(0);
+                        app.week_scroll = (app.week_scroll - delta * (48.0 * s) as i32 / 120).clamp(0, max);
+                        app.invalidate();
+                        None
+                    } else if p.x < side {
+                        // The side panel is drawn at the fixed scale; the header and compact view at the fit.
+                        let chrome = view::HEADER * s + view::TABS * fixed;
+                        let ps = fixed;
+                        let visible = rc.bottom - chrome as i32;
                         let max = (app.side_content - visible).max(0);
-                        app.side_scroll = (app.side_scroll - delta * (48.0 * s) as i32 / 120).clamp(0, max);
+                        app.side_scroll = (app.side_scroll - delta * (48.0 * ps) as i32 / 120).clamp(0, max);
+                        app.invalidate();
+                        None
+                    } else if app.weekly() && app.week_thumb.is_some() {
+                        // A week taller than the window scrolls first.
+                        let view = app.week_view.bottom - app.week_view.top;
+                        let max = (app.week_content - view).max(0);
+                        app.week_scroll = (app.week_scroll - delta * (48.0 * s) as i32 / 120).clamp(0, max);
                         app.invalidate();
                         None
                     } else {
@@ -1004,6 +1061,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 LRESULT(0)
             }
             WM_DESTROY => {
+                // Remember the window's size and place for the next start.
+                let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+                if GetWindowPlacement(hwnd, &mut wp).is_ok() {
+                    let r = wp.rcNormalPosition;
+                    with_app(|app| {
+                        app.settings.window = Some((r.left, r.top, r.right, r.bottom, wp.showCmd == SW_SHOWMAXIMIZED.0 as u32));
+                        app.save_settings();
+                    });
+                }
                 PostQuitMessage(0);
                 LRESULT(0)
             }
@@ -1090,6 +1156,12 @@ pub fn run() {
             open: shot.is_some().then_some(0),
             reveal: false,
             side_content: 0,
+            week_scroll: 0,
+            week_content: 0,
+            week_view: RECT::default(),
+            week_thumb: None,
+            week_drag: None,
+            side_scale: 1.0,
             settings_dlg: None,
             reminders_dlg: None,
             shot,
@@ -1108,6 +1180,7 @@ pub fn run() {
         app.refresh_month();
         let dark = app.settings.dark;
         let shooting = app.shot.is_some();
+        let saved_window = app.settings.window.filter(|_| !shooting);
         APP.with(|a| *a.borrow_mut() = Some(app));
 
         // Mirrored: the title bar reads right to left (icon and title on the right).
@@ -1148,13 +1221,31 @@ pub fn run() {
         let x = work.left + (work.right - work.left - w) / 2;
         let y = work.top + (work.bottom - work.top - h) / 2;
         let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER);
+        // The last size and place, when it is still on a screen.
+        let mut show = SW_SHOW;
+        if let Some((l, t, r, b, max)) = saved_window
+            && r > l
+            && b > t
+            && !MonitorFromRect(&RECT { left: l, top: t, right: r, bottom: b }, MONITOR_DEFAULTTONULL).is_invalid()
+        {
+            let wp = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                showCmd: SW_HIDE.0 as u32,
+                rcNormalPosition: RECT { left: l, top: t, right: r, bottom: b },
+                ..Default::default()
+            };
+            let _ = SetWindowPlacement(hwnd, &wp);
+            if max {
+                show = SW_SHOWMAXIMIZED;
+            }
+        }
         with_app(|app| {
             app.hwnd = hwnd;
             app.s = s;
             app.refresh_day();
         });
         dark_title(hwnd, dark);
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = ShowWindow(hwnd, show);
         SetTimer(hwnd, TIMER_NOW, 30_000, None);
         if shooting {
             SetTimer(hwnd, TIMER_SHOT, 1500, None);

@@ -66,6 +66,9 @@ pub struct Settings {
     pub zoom: Option<f32>,
     /// The week view instead of the month.
     pub weekly: bool,
+    /// The window's last normal position in screen pixels (left, top, right, bottom) and whether it
+    /// was maximized, restored at the next start; None = the default size, centred.
+    pub window: Option<(i32, i32, i32, i32, bool)>,
 }
 
 impl Settings {
