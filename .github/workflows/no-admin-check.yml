@@ -144,7 +144,8 @@ jobs:
           function AsUser([string]$arguments, [string]$what, [int]$minutes) {
             Write-Host "`n### $what (as $user, not admin)"
             $out = "C:\Users\Public\kkwalk-$([guid]::NewGuid().ToString('N')).txt"
-            $cmd = "/c `"$bin\KitveiHakodeshService.Tests.exe`" $arguments > `"$out`" 2>&1 & echo exit=%errorlevel% >> `"$out`""
+            # /s /c "...": cmd keeps the inner quotes (a bare /c strips the first and last one)
+            $cmd = "/s /c `"`"$bin\KitveiHakodeshService.Tests.exe`" $arguments > `"$out`" 2>&1 && echo exit=0 >> `"$out`" || echo exit=1 >> `"$out`"`""
             $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $cmd
             $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes ($minutes + 5))
             Register-ScheduledTask -TaskName kkwalk -Action $action -Settings $settings -User $user -Password $pass -RunLevel Limited -Force | Out-Null
@@ -159,5 +160,11 @@ jobs:
           }
           AsUser '--resumable-walk-selftest --root C:\Users\Public\walktest' 'resumable walk on NTFS' 10
           AsUser "--resumable-walk-selftest --root $($env:TESTDRIVE):\walktest" 'resumable walk on FAT32' 10
+          foreach ($root in 'C:\Users\Public\walktest-admin', "$($env:TESTDRIVE):\walktest-admin") {
+            Write-Host "`n### resumable walk + fingerprint + user-space selftests as admin on $root"
+            New-Item -ItemType Directory -Force $root | Out-Null
+            & "$bin\KitveiHakodeshService.Tests.exe" --resumable-walk-selftest --root $root
+            if ($LASTEXITCODE) { $fail++ }
+          }
           AsUser '--walk-measure --drive C --index D:\kkwalk\index --wide C:\Users\Public\walktest' 'full drive C: walk numbers' 40
           if ($fail) { throw "$fail standard-user walk run(s) failed" }
