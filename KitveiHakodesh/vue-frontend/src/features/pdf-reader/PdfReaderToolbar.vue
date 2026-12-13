@@ -326,6 +326,8 @@ const { hasToolbarOverflow, overflowedInToolbarOrder, toolbarButtonVisible: grou
   (k) => !onThisBar(k) ? false : k === 'related' ? sourceBookId.value != null
     : k === 'back-to-text' ? canGoBackToText.value : k === 'commentaries' ? commentaryButtons.value.length > 0 : k === 'file-location' ? !!props.filePath : k === 'save' ? !!props.canSave : true,
   isVertical,
+  // The file and layout controls live only in "more", so its button is always drawn and always takes its room.
+  () => MORE_ONLY_KEYS.size > 0,
 )
 /** Whether a control is drawn on this bar now: it belongs here and has not collapsed. */
 const shown = (k: OverflowKey) => onThisBar(k) && groupedShown(k)
