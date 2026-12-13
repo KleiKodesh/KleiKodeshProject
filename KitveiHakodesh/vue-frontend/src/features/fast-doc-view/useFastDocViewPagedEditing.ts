@@ -109,7 +109,11 @@ export function useFastDocViewPagedEditing(options: {
     for (const mark of copy.querySelectorAll('mark.search-match, mark.search-match-continued')) mark.replaceWith(...mark.childNodes)
     return copy.innerHTML
   }
+  // The block change counted when the page last typed: a throttled layout that runs after an edit was drawn from the file
+  // since (a key typed through the model) would lay out the page's older drawing over the file's - it is skipped.
+  let typedAtVersion = 0
   const layOutTyping = useThrottleFn(() => {
+    if (typedAtVersion !== changedVersion) return
     const pages = options.pages()
     const block = elementOf(hostWindow.getSelection()?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
     if (!pages || !block || !options.host.value?.contains(block)) return
@@ -120,9 +124,10 @@ export function useFastDocViewPagedEditing(options: {
   }, 120, true, true)
   useEventListener(options.host, 'input', (event: Event) => {
     if ((event as InputEvent).isComposing) return
+    typedAtVersion = changedVersion
     void layOutTyping()
   })
-  useEventListener(options.host, 'compositionend', () => { void layOutTyping() })
+  useEventListener(options.host, 'compositionend', () => { typedAtVersion = changedVersion; void layOutTyping() })
 
   // every block change laid out again from the edited page on; the page typed into stays (the browser drew the typing)
   const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere) => {
