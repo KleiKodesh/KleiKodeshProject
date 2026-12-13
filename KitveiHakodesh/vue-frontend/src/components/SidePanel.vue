@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
-import { useHostResizeObserver, useHostElementSize, useHostBoundingUpdates } from '@/composables/useHostResizeObserver'
+import { useHostResizeObserver, useHostElementSize } from '@/composables/useHostResizeObserver'
 
 /**
  * The readers' side panel (book view, FastDocView, PDF view, through ReaderSideBar). The page
@@ -22,11 +22,11 @@ const shellRef = ref<HTMLElement | null>(null)
 
 const DOCK_MIN_WIDTH = 900
 const areaEl = computed(() => shellRef.value?.parentElement ?? null)
-const { width: areaWidth } = useHostElementSize(areaEl)
+const { width: areaWidth } = useHostElementSize(areaEl, undefined, { box: 'border-box' })
 // Measured once on mount too: the observer reports only after the first paint, and the panel
 // must not flash as a dropdown before it docks.
 const mountedWidth = ref(0)
-onMounted(() => { mountedWidth.value = shellRef.value?.parentElement?.clientWidth ?? 0 })
+onMounted(() => { mountedWidth.value = shellRef.value?.parentElement?.getBoundingClientRect().width ?? 0 })
 const docked = computed(() => (areaWidth.value || mountedWidth.value) >= DOCK_MIN_WIDTH)
 
 // A click outside closes the dropdown (never the docked panel). A menu opened from the panel (teleported to the body) is part of
@@ -95,7 +95,7 @@ function placePanel() {
 }
 useHostResizeObserver([shellRef, areaEl], placePanel)
 // The toolbar can move to another side without the row changing size: follow the button too.
-useHostBoundingUpdates(computed(() => props.toggleButtonEl ?? null), placePanel)
+useHostResizeObserver(computed(() => props.toggleButtonEl ?? null), placePanel)
 watch(() => props.toggleButtonEl, () => nextTick(placePanel))
 </script>
 
