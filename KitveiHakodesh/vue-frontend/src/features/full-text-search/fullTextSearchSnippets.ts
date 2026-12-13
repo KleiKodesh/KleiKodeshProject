@@ -4,8 +4,8 @@
  * Every hit carries its snippet DESCRIPTOR — the raw window and highlight ranges over the
  * MATCHED LINE's text, located once by the search's own check (see FtsHit in
  * SeforimDbFtsModels.cs). Only the rows the results list mounts fetch their texts
- * (ftsSnippetTexts, one batched request) and have their HTML built here; both are kept in
- * small LRUs. A hit flagged SNIPPET_FLAG_SHORT is fetched with its neighbour lines too, and
+ * (ftsResultRows, one batched request that also brings each row's TOC path and book) and
+ * have their HTML built here; both are kept in small LRUs. A hit flagged SNIPPET_FLAG_SHORT is fetched with its neighbour lines too, and
  * gets them as plain context around the highlighted window — never part of the descriptor,
  * so nothing is re-located and no offset shifts.
  *
@@ -13,7 +13,8 @@
  * and must produce the very same string for the window — keep the two in step.
  */
 import { shallowRef } from 'vue'
-import { ftsSnippetTexts, ftsEvaluateLines, type FtsSnippetText } from '@/webview-host/seforimApi'
+import { ftsResultRows, ftsEvaluateLines, type BookSummary, type FtsSnippetText } from '@/webview-host/seforimApi'
+import { seedBookSummaries } from '@/stores/bookSummaries'
 import { logged } from '@/utils/errorLog'
 import {
   SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_SHORT, SNIPPET_FLAG_TRAILING_ELLIPSIS, SNIPPET_MARK_STRIDE,
@@ -214,6 +215,8 @@ function cachedTextFor(hit: FullTextSearchResult): CachedText | undefined {
 const TEXT_CAP = 1500
 /** Built snippet HTML by hit. */
 const SNIPPET_HTML_CAP = 1500
+/** Row headers' TOC paths held, by line id. A screenful of rows plus lookahead is far below this. */
+const TOC_PATH_CAP = 3000
 /** One request's ids; the service binds one parameter per id, well under SQLite's limit. */
 const FETCH_BATCH = 200
 
@@ -222,17 +225,30 @@ const FETCH_BATCH = 200
 type CachedText = FtsSnippetText & { withContext: boolean }
 
 const snippetTexts = new Map<number, CachedText>()
+/** Row headers' TOC paths ('' = none), by line id - the header fills in when its path lands;
+ *  the text never waits for it. */
+const tocPaths = new Map<number, string>()
 const snippetHtml = new Map<FullTextSearchResult, string>()
-/** The fetch each in-flight line id rides on, so a second caller awaits it instead of asking again. */
+/** The fetch each in-flight line id's TEXT rides on, so a second caller awaits it instead of asking again. */
 const inFlight = new Map<number, Promise<void>>()
+/** Lines whose header is asked for (queued or sent), so it is asked once. */
+const headerAsked = new Set<number>()
 
-/** Bumped whenever fetched texts land — the reactive dependency of snippetHtmlOf. */
+/** Bumped whenever fetched texts or headers land — the reactive dependency of the readers. */
 const snippetsVersion = shallowRef(0)
 
 function touch<K, V>(map: Map<K, V>, key: K, value: V, cap: number) {
   map.delete(key)
   map.set(key, value)
   if (map.size > cap) map.delete(map.keys().next().value as K)
+}
+
+/** Remembers a fetched, seeded or follow-up row: its text (unless only the header came), its
+ *  TOC path when read, its book's summary (collected into `books` for the summaries store). */
+function remember(row: FtsSnippetText, withContext: boolean, books: BookSummary[]): void {
+  if (row.book) books.push(row.book)
+  if (row.tocPath != null) touch(tocPaths, row.lineId, row.tocPath, TOC_PATH_CAP)
+  if (!row.headerOnly) touch(snippetTexts, row.lineId, { ...row, book: null, withContext }, TEXT_CAP)
 }
 
 /**
@@ -266,52 +282,221 @@ export function seedSnippetTexts(texts: readonly FtsSnippetText[] | undefined | 
   if (!texts) return
   // A seeded text with neighbours was read as short; one without may be either, and a short
   // hit then asks once more (a line with no neighbours at all — rare and cheap).
-  for (const text of texts) touch(snippetTexts, text.lineId, { ...text, withContext: !!(text.before || text.after) }, TEXT_CAP)
+  const books: BookSummary[] = []
+  for (const text of texts) remember(text, !!(text.before || text.after), books)
+  seedBookSummaries(books)
+}
+
+/** The hit's TOC path, '' when it has none, or undefined while it is not fetched yet.
+ *  Reactive: re-evaluates when headers land. */
+export function snippetTocPathOf(hit: FullTextSearchResult): string | undefined {
+  void snippetsVersion.value
+  const path = tocPaths.get(hit.lineId)
+  if (path !== undefined) touch(tocPaths, hit.lineId, path, TOC_PATH_CAP)
+  return path
+}
+
+// ── Headers a stream frame promised ─────────────────────────────────────────────────
+
+/** Seeded lines whose header (title + TOC path) a follow-up frame of their stream will bring
+ *  (FtsStreamChunk.SeedReferences), by the stream that owes it: no row fetch asks for those. */
+const promisedHeaders = new Map<number, object>()
+
+/**
+ * One search stream's seeded rows. `texts` seeds a frame's snippet texts (they paint at once)
+ * and marks their headers as owed by this stream; `references` merges the follow-up frame;
+ * `end` (Done, error, cancel) gives up what this stream still owes. A header that did not come
+ * is asked for (header only) in the next row request.
+ */
+export function seedStreamReferences() {
+  const owner = {}
+  /** Owed headers: line id -> its hit's book id (a header asked for later names the book). */
+  const owed = new Map<number, number>()
+  const giveUp = (lineIds: Iterable<number>) => {
+    const asks: RowAsk[] = []
+    for (const lineId of lineIds) {
+      if (promisedHeaders.get(lineId) !== owner) continue
+      promisedHeaders.delete(lineId)
+      if (!tocPaths.has(lineId)) asks.push({ lineId, bookId: owed.get(lineId) ?? 0, short: false, headerOnly: true, shown: true })
+    }
+    if (asks.length) void queueAsks(asks, true).catch(logged('fullTextSearchSnippets: header fetch'))
+  }
+  return {
+    /** A frame's seed texts and the hits they belong to (for the hits' book ids). */
+    texts(texts: readonly FtsSnippetText[] | undefined | null, hits: readonly FullTextSearchResult[] | undefined | null): void {
+      seedSnippetTexts(texts)
+      if (!texts?.length) return
+      const bookOf = new Map((hits ?? []).map((hit) => [hit.lineId, hit.bookId]))
+      for (const text of texts) {
+        if (tocPaths.has(text.lineId)) continue
+        owed.set(text.lineId, bookOf.get(text.lineId) ?? 0)
+        promisedHeaders.set(text.lineId, owner)
+      }
+    },
+    references(rows: readonly FtsSnippetText[] | undefined | null): void {
+      if (!rows?.length) return
+      const books: BookSummary[] = []
+      for (const row of rows) {
+        if (row.book) books.push(row.book)
+        if (row.tocPath != null) touch(tocPaths, row.lineId, row.tocPath, TOC_PATH_CAP)
+      }
+      seedBookSummaries(books)
+      snippetsVersion.value++
+      giveUp(rows.map((row) => row.lineId))   // releases them; asks for any that could not be read
+      for (const row of rows) owed.delete(row.lineId)
+    },
+    end(): void {
+      giveUp(owed.keys())
+      owed.clear()
+    },
+  }
+}
+
+// ── Row requests: one in flight ─────────────────────────────────────────────────────
+
+/** One row a request asks for: its text (and header), or only its header; `shown` = a row on
+ *  screen (or about to be) asked for it, not only a lookahead. */
+interface RowAsk { lineId: number; bookId: number; short: boolean; headerOnly: boolean; shown: boolean }
+
+/** Asks waiting for the next request, by line. */
+const queuedAsks = new Map<number, RowAsk>()
+let nextRequest: { promise: Promise<void>; resolve: () => void; reject: (err: unknown) => void } | null = null
+/** A shown row is among the queued asks: the next request goes out as soon as the slot is free.
+ *  Lookahead asks alone never take the slot - they ride on the next shown rows' request. */
+let sendWanted = false
+let requesting = false
+
+/** Queues asks for the next ftsResultRows request; resolves when that request has landed. */
+function queueAsks(asks: readonly RowAsk[], shown: boolean): Promise<void> {
+  if (!nextRequest) {
+    let resolve!: () => void
+    let reject!: (err: unknown) => void
+    const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej })
+    nextRequest = { promise, resolve, reject }
+  }
+  for (const ask of asks) {
+    const held = queuedAsks.get(ask.lineId)
+    if (!held) queuedAsks.set(ask.lineId, { ...ask })
+    else {
+      // One ask per line, upgraded to cover both: text over header-only, short over plain.
+      if (held.headerOnly && !ask.headerOnly) { held.headerOnly = false; held.short = ask.short }
+      else if (!ask.headerOnly && ask.short) held.short = true
+      if (ask.shown) held.shown = true
+      if (!held.bookId) held.bookId = ask.bookId
+    }
+    if (ask.headerOnly) headerAsked.add(ask.lineId)
+    else inFlight.set(ask.lineId, nextRequest.promise)
+  }
+  if (shown) sendWanted = true
+  const promise = nextRequest.promise
+  if (sendWanted && !requesting) void sendQueued()
+  return promise
+}
+
+/** Sends the queued asks, one request at a time, while shown rows are waiting. */
+async function sendQueued(): Promise<void> {
+  requesting = true
+  while (nextRequest && sendWanted) {
+    const request = nextRequest
+    nextRequest = null
+    sendWanted = false
+    const batch = [...queuedAsks.values()]
+    queuedAsks.clear()
+    try {
+      try {
+        for (let i = 0; i < batch.length; i += FETCH_BATCH) await fetchRows(batch.slice(i, i + FETCH_BATCH))
+      } catch (err) {
+        // A request that also carried lookahead rows failed: the shown rows are asked once more
+        // alone, so a lookahead never takes them down.
+        const shownAsks = batch.filter((ask) => ask.shown)
+        if (shownAsks.length === batch.length || shownAsks.length === 0) throw err
+        console.error('[fullTextSearchSnippets] row request failed, asking the shown rows again:', err)
+        for (let i = 0; i < shownAsks.length; i += FETCH_BATCH) await fetchRows(shownAsks.slice(i, i + FETCH_BATCH))
+      }
+      request.resolve()
+    } catch (err) {
+      request.reject(err)
+    } finally {
+      for (const ask of batch) {
+        headerAsked.delete(ask.lineId)
+        if (inFlight.get(ask.lineId) === request.promise) inFlight.delete(ask.lineId)
+      }
+      snippetsVersion.value++
+    }
+  }
+  requesting = false
+}
+
+async function fetchRows(batch: readonly RowAsk[]): Promise<void> {
+  const rows = await ftsResultRows(batch.map(({ lineId, bookId, short, headerOnly }) => ({ lineId, bookId, short, headerOnly })))
+  const asShort = new Set(batch.filter((ask) => ask.short).map((ask) => ask.lineId))
+  const books: BookSummary[] = []
+  for (const row of rows) remember({ ...row, tocPath: row.tocPath ?? '' }, asShort.has(row.lineId), books)
+  seedBookSummaries(books)
+  // An id the service did not return has no line (any more): remember it as empty so
+  // the row renders what it can instead of asking forever.
+  for (const ask of batch) {
+    if (!tocPaths.has(ask.lineId)) touch(tocPaths, ask.lineId, '', TOC_PATH_CAP)
+    const held = snippetTexts.get(ask.lineId)
+    if (!ask.headerOnly && (!held || (ask.short && !held.withContext))) touch(snippetTexts, ask.lineId, { lineId: ask.lineId, text: '', before: '', after: '', withContext: true }, TEXT_CAP)
+  }
 }
 
 /**
- * Resolves once every given hit's snippet can be built — fetching the texts that are
- * missing in one batched request (split only at FETCH_BATCH ids; short hits ask for their
- * neighbour context in the same request) and awaiting those another call already has in
- * flight. The windowed results list calls this BEFORE it mounts a range of rows, so a row
- * is never on screen without its snippet. Rejects when a fetch fails, so the list mounts
- * nothing rather than empty rows.
+ * Resolves once every given hit's snippet can be built — asking for the missing texts in the
+ * next ftsResultRows request (one request in flight; rows asked meanwhile ride on the next),
+ * and awaiting those already asked. A missing header (title + TOC path) is asked for in the
+ * same request but never awaited: the row paints with its text and the header fills in. A
+ * header a stream's follow-up frame will bring is not asked for at all. The windowed results
+ * list calls this BEFORE it mounts a range of rows, so a row is never on screen without its
+ * snippet; `lookahead` rows only ride on the next shown rows' request. Rejects when a fetch
+ * fails, so the list mounts nothing rather than empty rows.
  */
-export async function ensureSnippets(hits: readonly FullTextSearchResult[]): Promise<void> {
+export async function ensureSnippets(hits: readonly FullTextSearchResult[], options: { lookahead?: boolean } = {}): Promise<void> {
   // Descriptors located under other settings are located again first (their flags decide
   // whether the text needs neighbour context).
   const stale = hits.filter(needsRelocate)
   if (stale.length) await relocate(stale)
-  const missing: FullTextSearchResult[] = []
+  const shown = !options.lookahead
+  // A row still without its text after the waits (its line was asked as plain while it needs
+  // context, or by a request that landed before it) is asked again; a line the service does
+  // not return is remembered as empty, so the second round always settles it.
+  for (let round = 0; round < 3; round++) {
+    const waits = askMissing(hits, shown)
+    if (!waits.size) return
+    await Promise.all(waits)
+    if (!shown || hits.every((hit) => cachedTextFor(hit))) return
+  }
+}
+
+/** Queues the asks these hits need; answers the waits their texts ride on. */
+function askMissing(hits: readonly FullTextSearchResult[], shown: boolean): Set<Promise<void>> {
+  const asks = new Map<number, RowAsk>()
   const waits = new Set<Promise<void>>()
+  let waitsOnQueued = false
   for (const hit of hits) {
-    if (snippetHtml.has(hit) || cachedTextFor(hit)) continue
-    const pending = inFlight.get(hit.lineId)
-    if (pending) { waits.add(pending); continue }
-    if (missing.some((m) => m.lineId === hit.lineId)) continue
-    missing.push(hit)
+    const lineId = hit.lineId
+    if (!cachedTextFor(hit)) {
+      const queued = queuedAsks.get(lineId)
+      const pending = inFlight.get(lineId)
+      // A pending ask that is still queued is upgraded below (short, shown); one already sent
+      // that cannot answer a short hit is waited for and asked again in the next round.
+      if (pending && !queued) { waits.add(pending); continue }
+      if (pending) waitsOnQueued = true
+      asks.set(lineId, { lineId, bookId: hit.bookId, short: isShort(hit), headerOnly: false, shown })
+      continue
+    }
+    if (!tocPaths.has(lineId) && !headerAsked.has(lineId) && !promisedHeaders.has(lineId))
+      asks.set(lineId, { lineId, bookId: hit.bookId, short: false, headerOnly: true, shown })
   }
-  for (let i = 0; i < missing.length; i += FETCH_BATCH) {
-    const batch = missing.slice(i, i + FETCH_BATCH)
-    const lineIds: number[] = []
-    const shortLineIds: number[] = []
-    for (const hit of batch) (isShort(hit) ? shortLineIds : lineIds).push(hit.lineId)
-    const fetching = ftsSnippetTexts(lineIds, shortLineIds)
-      .then((rows) => {
-        const asShort = new Set(shortLineIds)
-        for (const row of rows) touch(snippetTexts, row.lineId, { ...row, withContext: asShort.has(row.lineId) }, TEXT_CAP)
-        // An id the service did not return has no line (any more): remember it as empty so
-        // the row renders what it can instead of asking forever.
-        for (const hit of batch) {
-          if (!cachedTextFor(hit)) touch(snippetTexts, hit.lineId, { lineId: hit.lineId, text: '', before: '', after: '', withContext: true }, TEXT_CAP)
-        }
-      })
-      .finally(() => {
-        for (const hit of batch) if (inFlight.get(hit.lineId) === fetching) inFlight.delete(hit.lineId)
-        snippetsVersion.value++
-      })
-    for (const hit of batch) inFlight.set(hit.lineId, fetching)
-    waits.add(fetching)
+  if (asks.size) {
+    const landed = queueAsks([...asks.values()], shown)
+    if ([...asks.values()].some((ask) => !ask.headerOnly)) waits.add(landed)
+    // A header-only ask is not awaited: its failure is only logged.
+    else void landed.catch(logged('fullTextSearchSnippets: header fetch'))
+  } else if (shown && waitsOnQueued) {
+    sendWanted = true
+    if (!requesting) void sendQueued()
   }
-  if (waits.size) await Promise.all(waits)
+  return waits
 }

@@ -92,6 +92,15 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public string After { get; set; } = "";
         /// <summary>The line's row could not be decoded: <see cref="Text"/> is empty (issue #13).</summary>
         public bool Unreadable { get; set; }
+        /// <summary>The row header's TOC path (a note's: its source line's); "" when the line has
+        /// none; null when it was not read (<see cref="FtsResultRows"/> reads it).</summary>
+        public string? TocPath { get; set; }
+        /// <summary>The summary of the row's book (a note's: its source book), on the first row of
+        /// each book of the answer only; null on the others and when not read.</summary>
+        public KitveiHakodesh.Core.SeforimDb.BookSummaryRow? Book { get; set; }
+        /// <summary>Only the header was asked (ftsResultRows HeaderOnly): <see cref="Text"/> is not
+        /// the line's, the page keeps the text it holds.</summary>
+        public bool HeaderOnly { get; set; }
     }
 
     /// <summary>
@@ -281,6 +290,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// at once instead of placeholders. Later frames carry none. Hits themselves stay
         /// numbers only.</summary>
         public List<FtsSnippetText> SnippetTexts { get; set; } = new List<FtsSnippetText>();
+        /// <summary>A follow-up to a frame that carried <see cref="SnippetTexts"/>: the same lines'
+        /// <see cref="FtsSnippetText.TocPath"/> and <see cref="FtsSnippetText.Book"/> (no text); TocPath
+        /// null = could not be read. Each such frame gets exactly one, sent before Done.</summary>
+        public List<FtsSnippetText>? SeedReferences { get; set; }
         public bool Done { get; set; }
         public string? Error { get; set; }
         /// <summary>A RESUMED search (ftsSearchStream's resumeAfterLineId) whose resume line could
@@ -298,5 +311,19 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public List<long> UnreadableLineIds { get; set; } = new List<long>();
         public int UnreadableRowCount { get; set; }
         public string? UnreadableError { get; set; }
+        /// <summary>A FOLLOW-UP frame (no hits): flat (bookId, flags) pairs for every book first seen in
+        /// one hits frame (flags 0 or <see cref="BookFlagNonBase"/>). Read off the search thread after
+        /// that hits frame, so it may arrive after later hits frames - never before its own, and always
+        /// before Done. The receiver applies them to every hit of the book it holds (a note hit takes
+        /// its source book's flags).</summary>
+        public List<int> BookFlags { get; set; } = new List<int>();
+
+        /// <summary>The library does not mark the book a base book (book.isBaseBook): the
+        /// relevance sort ranks its hits down.</summary>
+        public const int BookFlagNonBase = 1;
+
+        /// <summary>A pair's flags could not be read: the page treats the search as incomplete
+        /// (its results are not kept for a later visit).</summary>
+        public const int BookFlagUnknown = -1;
     }
 }

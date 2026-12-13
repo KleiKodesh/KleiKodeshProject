@@ -57,7 +57,13 @@ interface SearchCacheMeta {
   terms: string[]
   /** Bytes of every chunk written so far. Missing on metas from before the size budget (0). */
   bytes?: number
+  /** The entry's chunks carry each hit's bookFlags (CACHE_FORMAT). A meta without it is from an
+   *  older format: read as a miss (the caller searches again and overwrites it). */
+  format?: number
 }
+
+/** Bumped when a stored hit gains data a reader needs: 2 = chunks carry bookFlags. */
+const CACHE_FORMAT = 2
 
 /**
  * One chunk of hits as COLUMNS of int32: IndexedDB's structured clone copies a typed array
@@ -74,6 +80,8 @@ interface PackedChunk {
   snippetStart: Int32Array
   snippetEnd: Int32Array
   snippetFlags: Int32Array
+  /** Only in CACHE_FORMAT 2 entries (older ones are never read). */
+  bookFlags?: Int32Array
   /** Float64: an index position (up to the library's line count, kept exact). */
   indexPosition: Float64Array
   snippetDistance: Int32Array
@@ -87,7 +95,7 @@ function pack(hits: readonly FullTextSearchResult[]): PackedChunk {
   const columns = {
     lineId: new Float64Array(n), bookId: new Float64Array(n), score: new Int32Array(n),
     wordDistance: new Int32Array(n), snippetStart: new Int32Array(n), snippetEnd: new Int32Array(n),
-    snippetFlags: new Int32Array(n), markEnds: new Int32Array(n),
+    snippetFlags: new Int32Array(n), bookFlags: new Int32Array(n), markEnds: new Int32Array(n),
     indexPosition: new Float64Array(n), snippetDistance: new Int32Array(n), snippetContext: new Int32Array(n),
   }
   let markCount = 0
@@ -103,6 +111,7 @@ function pack(hits: readonly FullTextSearchResult[]): PackedChunk {
     columns.snippetStart[i] = hit.snippetStart
     columns.snippetEnd[i] = hit.snippetEnd
     columns.snippetFlags[i] = hit.snippetFlags ?? 0
+    columns.bookFlags[i] = hit.bookFlags ?? 0
     columns.indexPosition[i] = hit.indexPosition ?? 0
     columns.snippetDistance[i] = hit.snippetDistance ?? 0
     columns.snippetContext[i] = hit.snippetContext ?? 0
@@ -115,8 +124,8 @@ function pack(hits: readonly FullTextSearchResult[]): PackedChunk {
 }
 
 function packedBytes(chunk: PackedChunk): number {
-  // Three 8-byte columns (ids, position), eight 4-byte columns, and the marks.
-  return chunk.lineId.byteLength * 3 + chunk.score.byteLength * 8 + chunk.marks.byteLength
+  // Three 8-byte columns (ids, position), nine 4-byte columns, and the marks.
+  return chunk.lineId.byteLength * 3 + chunk.score.byteLength * 9 + chunk.marks.byteLength
 }
 
 function unpackInto(chunk: PackedChunk, out: FullTextSearchResult[]): void {
@@ -131,6 +140,7 @@ function unpackInto(chunk: PackedChunk, out: FullTextSearchResult[]): void {
       snippetStart: chunk.snippetStart[i]!,
       snippetEnd: chunk.snippetEnd[i]!,
       snippetFlags: chunk.snippetFlags[i]!,
+      bookFlags: chunk.bookFlags![i]!,
       indexPosition: chunk.indexPosition[i]!,
       snippetDistance: chunk.snippetDistance[i]!,
       snippetContext: chunk.snippetContext[i]!,
@@ -368,8 +378,8 @@ export const useSearchCacheStore = defineStore('searchCache', () => {
     // Queued chunk writes must land before they are read.
     await writeChain
     const meta = await idbGet<SearchCacheMeta>(metaKey(key))
-    // No meta, or one from before packed chunks (no id): a miss — the caller searches.
-    if (!meta || meta.id == null) return null
+    // No meta, one from before packed chunks (no id), or an older format: a miss — the caller searches.
+    if (!meta || meta.id == null || meta.format !== CACHE_FORMAT) return null
     // Read every chunk in one go, concatenated in write order (the exact streamed order).
     const chunks = await Promise.all(
       Array.from({ length: meta.chunks }, (_, i) => idbGet<PackedChunk>(chunkKey(meta.id, i))),
@@ -392,7 +402,7 @@ export const useSearchCacheStore = defineStore('searchCache', () => {
     await settleActiveWrite()
     await evictIfNeeded(key)
     await deleteEntry(key)
-    const meta: SearchCacheMeta = { id: await nextId(), chunks: 0, complete: false, indexingComplete, terms: [] }
+    const meta: SearchCacheMeta = { id: await nextId(), chunks: 0, complete: false, indexingComplete, terms: [], format: CACHE_FORMAT }
     await idbSet(metaKey(key), meta)
     await touchLru(key, displayQuery)
     activeWriteFailed = false
@@ -406,7 +416,7 @@ export const useSearchCacheStore = defineStore('searchCache', () => {
   async function resume(key: string, terms: string[]): Promise<boolean> {
     await settleActiveWrite()
     const meta = await idbGet<SearchCacheMeta>(metaKey(key))
-    if (!meta || meta.id == null) return false
+    if (!meta || meta.id == null || meta.format !== CACHE_FORMAT) return false
     activeWriteFailed = false
     activeWrite = { key, meta: { ...meta }, terms, bufferedHits: [], bufferedFrames: 0 }
     return true

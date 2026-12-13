@@ -18,7 +18,7 @@ namespace KitveiHakodesh.Core.SeforimDb
     {
         /// <summary>line id -> its path: each line's TOC entry looked up in the paths, the first one found
         /// per line (a line can sit under several entries).</summary>
-        private static Dictionary<long, string> TocPathOfLines(TocPathsForLinesResult result)
+        internal static Dictionary<long, string> TocPathOfLines(TocPathsForLinesResult result)
         {
             var pathOfEntry = new Dictionary<long, string>();
             foreach (var path in result.Paths) pathOfEntry.TryAdd(path.TocEntryId, path.Path);

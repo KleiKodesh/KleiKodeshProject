@@ -20,7 +20,7 @@ import MessageBanner from '@/components/MessageBanner.vue'
 import { INDEX_REBUILD_BUTTON_LABELS } from '@/composables/useSearchIndexStatus'
 import { buildSelectedResultsHtml, resultReference } from './fullTextSearchResultsCopy'
 import { ensureSnippets, snippetHtmlOf } from './fullTextSearchSnippets'
-import { bookLibraryOf, bookTitleOf, requestReferences, tocPathOf } from './fullTextSearchReferences'
+import { bookLibraryOf, bookTitleOf, tocPathOf } from './fullTextSearchReferences'
 import type { FullTextSearchResult, SearchFailReason } from './fullTextSearchTypes'
 import { teamimFontStyle } from '@/utils/teamimFont'
 import SemanticGradeButtons from './semantic/SemanticGradeButtons.vue'
@@ -100,7 +100,7 @@ const scroller = (): WindowedScrollerApi | null => shell.value?.scroller ?? null
 /** The scrollbar label of a row the pointer reached that is not mounted: its title and path are fetched now. */
 function requestLabelAt(index: number): Promise<void> {
   const result = shownResults.value[index]
-  return result ? requestReferences([result]) : Promise.resolve()
+  return result ? ensureSnippets([result]).catch(() => { /* the label shows what there is */ }) : Promise.resolve()
 }
 
 function labelAt(index: number): { bookTitle: string; path: string } {
@@ -148,10 +148,8 @@ function renderSnippet(snippet: string): string {
 }
 
 /**
- * The scroller's row source: a range's snippets are fetched before the range mounts,
- * so every row arrives complete. Its reference (book title, TOC path) is asked for at
- * the same time but not awaited — the header is one line either way, so the path
- * filling in a moment later changes no row's height.
+ * The scroller's row source: a range's rows (snippet text, book title, TOC path - one
+ * ftsResultRows call) are fetched before the range mounts, so every row arrives complete.
  *
  * Results stream in, so the scroller can ask for rows that are not there yet — a
  * scroller created at a saved row deep in the list asks for that row first. The
@@ -160,7 +158,6 @@ function renderSnippet(snippet: string): string {
 async function ensureRows(start: number, end: number): Promise<void> {
   if (start >= shownCount.value) await whenRowHasArrived(start)
   const hits = shownResults.value.slice(start, end)
-  requestReferences(hits)
   scheduleLookahead(start, end)
   return ensureSnippets(hits)
 }
@@ -182,7 +179,7 @@ function whenRowHasArrived(index: number): Promise<void> {
 // ── Lookahead ──────────────────────────────────────────────────────────────────
 //
 // The scroller asks for a range only when the viewport nears the mounted edge, and
-// waits for its snippets (two service round trips) before mounting it — so a steady
+// waits for its rows (one service round trip) before mounting it — so a steady
 // wheel scroll caught up with the fetch and SAT at the edge for the wait. Each asked
 // range therefore also warms, without being awaited, the next windows in the scroll
 // direction (and a smaller margin behind): by the time the scroller asks for them,
@@ -209,8 +206,8 @@ function scheduleLookahead(start: number, end: number) {
       : [end, Math.min(list.length, end + LOOKAHEAD_BEHIND)]
     const hits = [...list.slice(aheadFrom, aheadTo), ...list.slice(behindFrom, behindTo)]
     if (!hits.length) return
-    requestReferences(hits)
-    ensureSnippets(hits).catch(() => { /* the real ask retries on its own */ })
+    // Rides on the next shown rows' request: a lookahead never takes the request slot itself.
+    ensureSnippets(hits, { lookahead: true }).catch(() => { /* the real ask retries on its own */ })
   }, LOOKAHEAD_DEBOUNCE_MS)
 }
 onScopeDispose(() => { if (lookaheadTimer) clearTimeout(lookaheadTimer) })
