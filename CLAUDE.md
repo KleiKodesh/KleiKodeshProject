@@ -73,6 +73,8 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
   index the user named); if the asked way seems wrong, say why and ASK before doing anything else.
 - Never state a fact about the code, data or tools ("X can't do Y", "it's lazy", "it's instant")
   unless you checked it in the code or measured it in this session. Unchecked = say "not checked".
+- (user, 2026-12-13) Notes, docs, comments, commit messages, handoffs, subagent reports and memory are unverified
+  until checked (read the code path, run it, measure it); never pass them on as fact.
 
 # Shabbat (VITAL)
 
