@@ -1404,6 +1404,40 @@ export function useFastDocViewEditor(options: {
   session.attachEditor({ shapeOf, beforeRedraw: () => sendTyping(true), redrawn: () => fastDocument.redrawFromFile(), flush })
 
   // The first typing of a notebook just made: the caret goes where it ended, then the keys typed meanwhile.
+  /** One input typed as edits at `at` (the model's place), the place after it returned; an input of another kind is told. */
+  async function typeIntoModel(input: { type: string; data: string | null }, at: Place): Promise<Place> {
+    const text = input.type === 'insertParagraph' || input.type === 'insertLineBreak' ? '\n' : input.data ?? ''
+    if (input.type === 'deleteContentBackward') {
+      if (at.offset > 0) {
+        const known = await session.paragraphText(at.block)
+        const size = at.offset > 1 && /[\uDC00-\uDFFF]/.test(known[at.offset - 1] ?? '') ? 2 : 1
+        await session.edit({ action: 'text', block: at.block, offset: at.offset - size, length: size, text: '' })
+        return { block: at.block, offset: at.offset - size }
+      }
+      if (at.block === 0) return at
+      const previous = (await session.paragraphText(at.block - 1)).length
+      await session.edit({ action: 'join', block: at.block - 1 })
+      return { block: at.block - 1, offset: previous }
+    }
+    if (!input.type.startsWith('insert')) {
+      console.warn('[FastDocView] a key typed while the notebook was made is not typed (its kind is not text)', input.type)
+      return at
+    }
+    let place = at
+    const lines = text.split(/\r\n?|\n/)
+    for (let index = 0; index < lines.length; index++) {
+      if (index > 0) {
+        await session.edit({ action: 'split', block: place.block, offset: place.offset })
+        place = { block: place.block + 1, offset: 0 }
+      }
+      const line = lines[index]!
+      if (!line) continue
+      await session.edit({ action: 'text', block: place.block, offset: place.offset, length: 0, text: line })
+      place = { block: place.block, offset: place.offset + line.length }
+    }
+    return place
+  }
+
   // Until then the keys typed meanwhile are the notebook's (its hand-over), and the editor is not idle.
   if (session.startCaret) {
     const start = session.startCaret
@@ -1425,10 +1459,18 @@ export function useFastDocViewEditor(options: {
           await nextFrame()
         }
         if (hostWindow.document.activeElement !== host.value) console.warn('[FastDocView] the editor of a notebook just made did not get the focus')
-        caretSoon(start)
+        // The keys typed meanwhile go to the model as edits, in order, from the start caret (VS Code: input is a model
+        // edit; the view only draws it) - never replayed through the DOM, whose drawing of a notebook just made may still
+        // be the draft's. Keys typed from now on wait in the replay (startPending) and are typed at the caret after.
         const typed = session.takeTypedMeanwhile?.() ?? []
-        startPending = false
-        if (typed.length) replay.push(...typed)
+        let at: Place = start
+        try {
+          for (const input of typed) at = await typeIntoModel(input, at)
+        } finally {
+          startPending = false
+        }
+        const text = kindAt(at.block) === 'paragraph' ? await session.paragraphText(at.block) : undefined
+        await placeCaretWhenDrawn(at, text)
       })().catch((error) => {
         startPending = false
         console.error('[FastDocView] placing the caret of a notebook just made failed', error)
