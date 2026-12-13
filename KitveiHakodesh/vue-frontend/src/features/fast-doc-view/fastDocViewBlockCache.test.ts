@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest'
+import { shallowReactive } from 'vue'
+import { FastDocViewBlockCache } from './fastDocViewBlockCache'
+
+type Block = { index: number; html: string }
+const withIndex = (block: Block, index: number): Block => ({ ...block, index })
+
+function fullCache(from: number): FastDocViewBlockCache<Block> {
+  const cache = new FastDocViewBlockCache<Block>(800, shallowReactive(new Map<number, Block>()), 0.9)
+  cache.store(Array.from({ length: 800 }, (_, i) => ({ index: from + i, html: `<p>${from + i}</p>` })), [from, from + 800])
+  return cache
+}
+
+describe('FastDocViewBlockCache.splice', () => {
+  it('follows a splice: blocks after move, removed ones go, edited ones turn stale', () => {
+    const cache = fullCache(0)
+    cache.splice(10, 12, 10, withIndex)            // a join of three blocks into one
+    expect(cache.get(10)?.html).toBe('<p>10</p>')
+    expect(cache.isFresh(10)).toBe(false)
+    expect(cache.get(11)?.html).toBe('<p>13</p>')
+    expect(cache.get(797)?.html).toBe('<p>799</p>')
+    expect(cache.has(798)).toBe(false)
+    cache.splice(5, 5, 7, withIndex)               // an Enter twice
+    expect(cache.get(8)?.html).toBe('<p>6</p>')
+  })
+
+  it('costs the cache, not the range: a select-all delete over 1M blocks and a 1M-block paste', () => {
+    const cache = fullCache(500_000)
+    let started = performance.now()
+    cache.splice(0, 1_000_000, 0, withIndex)
+    const deleteMs = performance.now() - started
+    expect(cache.size).toBe(0)
+    const pasted = fullCache(0)
+    started = performance.now()
+    pasted.splice(0, 0, 1_000_000, withIndex)
+    const pasteMs = performance.now() - started
+    expect(pasted.get(1_000_001)?.html).toBe('<p>1</p>')
+    console.log(`[bench] cache splice: select-all delete over 1M blocks ${deleteMs.toFixed(2)} ms, 1M-block paste ${pasteMs.toFixed(2)} ms`)
+    expect(deleteMs).toBeLessThan(50)
+    expect(pasteMs).toBeLessThan(50)
+  })
+})

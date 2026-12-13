@@ -88,10 +88,14 @@ export class FastDocViewBlockCache<T extends { index: number } = FastDocViewBloc
    */
   splice(first: number, oldLast: number, newLast: number, withIndex: (block: T, index: number) => T): void {
     const shift = newLast - oldLast
-    for (let index = first; index <= Math.min(oldLast, newLast); index++) if (this.blocks.has(index)) this.stale.add(index)
-    for (let index = newLast + 1; index <= oldLast; index++) {
-      this.blocks.delete(index)
-      this.stale.delete(index)
+    // the cached blocks in the edited range (a walk over the cache, never over the range: a select-all costs the cache)
+    for (const index of [...this.blocks.keys()]) {
+      if (index < first || index > oldLast) continue
+      if (index <= newLast) this.stale.add(index)
+      else {
+        this.blocks.delete(index)
+        this.stale.delete(index)
+      }
     }
     if (shift === 0) return
     const moved = [...this.blocks.entries()].filter(([index]) => index > oldLast)

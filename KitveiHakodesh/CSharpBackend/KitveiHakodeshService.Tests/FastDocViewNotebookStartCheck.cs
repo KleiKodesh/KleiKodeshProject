@@ -57,6 +57,55 @@ public static class FastDocViewNotebookStartCheck
         return failures == 0 ? 0 : 1;
     }
 
+    /// <summary>
+    ///   --fastdocview-edit-timing &lt;a .docx&gt;: Core's edit calls as the service runs them for the page (start, then per
+    ///   action the median of 11: a key typed, Enter, Backspace join, undo, and the 30-block fetch that redraws the window).
+    ///   In-process: the pipe's own cost is not in these numbers.
+    /// </summary>
+    public static int RunEditTiming(string source)
+    {
+        string folder = Path.Combine(AppContext.BaseDirectory, "TestOutput", "notebook-edit-timing");
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, "notebook.docx");
+        File.Copy(source, path);
+        using var documents = new FastDocViewOpenDocuments();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        FastDocViewSummary opened = documents.Open(path);
+        FastDocViewEditResult started = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "start" });
+        Console.WriteLine($"  open + start: {watch.ElapsedMilliseconds} ms, {started.BlockCount} blocks");
+        string id = opened.DocumentId;
+        try { return TimeEdits(documents, id, started.BlockCount); }
+        finally { documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "revert" }); }   // the journal goes too
+    }
+
+    private static int TimeEdits(FastDocViewOpenDocuments documents, string id, int blockCount)
+    {
+        int block = -1;
+        for (int b = blockCount / 2; b < blockCount && block < 0; b++)
+            try { if (documents.ParagraphText(id, b).Length > 3) block = b; } catch (Exception) { }
+        if (block < 0) { Console.WriteLine("  FAIL: no paragraph to edit"); return 1; }
+        double Median(Func<double> one)
+        {
+            var times = Enumerable.Range(0, 11).Select(_ => one()).OrderBy(t => t).ToList();
+            return times[5];
+        }
+        double Time(Action action)
+        {
+            var w = System.Diagnostics.Stopwatch.StartNew();
+            action();
+            return w.Elapsed.TotalMilliseconds;
+        }
+        int typed = 0;
+        Console.WriteLine($"  key typed:      {Median(() => Time(() => documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "text", Block = block, Offset = typed++, Length = 0, Text = "x", ContinuesUndoStep = typed > 1 }))):F2} ms");
+        Console.WriteLine($"  Enter:          {Median(() => { double t = Time(() => documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "split", Block = block, Offset = 2 })); documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "undo" }); return t; }):F2} ms");
+        Console.WriteLine($"  Backspace join: {Median(() => { double t = Time(() => documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "join", Block = block })); documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "undo" }); return t; }):F2} ms");
+        Console.WriteLine($"  undo (a join):  {Median(() => { documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "join", Block = block }); return Time(() => documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "undo" })); }):F2} ms");
+        Console.WriteLine($"  30-block fetch after an edit: {Median(() => { documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "split", Block = block, Offset = 2 }); double t = Time(() => documents.Blocks(id, block, 30)); documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "undo" }); return t; }):F2} ms");
+        Console.WriteLine("ALL PASSED");
+        return 0;
+    }
+
     public static int Run(string source)
     {
         int failures = 0;
