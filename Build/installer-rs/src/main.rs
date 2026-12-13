@@ -43,6 +43,13 @@ fn main() {
         Some(dir) => Layout::sandbox(&PathBuf::from(dir)),
         None => Layout::real(),
     };
+    // The app starts setup from its updates folder, which then becomes setup's working
+    // directory: a clean install could not delete that folder (os error 32). Work from
+    // outside the install folder. Screenshot runs (--shot <relative folder>) keep theirs.
+    if let Some(parent) = layout.install_dir.parent().filter(|_| layout.install_dir.is_absolute() && !flag("--shot")) {
+        let _ = std::fs::create_dir_all(parent);
+        let _ = std::env::set_current_dir(parent);
+    }
     log::init(layout.install_dir.join(layout::LOG_FILE));
     // Release builds abort on panic with no window to show it: keep the reason in the log.
     std::panic::set_hook(Box::new(|info| log::line(&format!("panic: {info}"))));
@@ -64,7 +71,12 @@ fn main() {
 
 /// No window: updates exactly what is installed (or installs everything on a fresh machine).
 fn run_silent(layout: &Layout, payload: Option<&Payload>, installed: &HashSet<Product>, uninstall: bool, close_apps: bool, english: bool) -> i32 {
-    let products = if installed.is_empty() { products::ALL.into_iter().collect() } else { installed.clone() };
+    // A fresh silent install brings everything but the opt-in standalone calendar.
+    let products = if installed.is_empty() {
+        products::ALL.into_iter().filter(|p| *p != Product::CalendarApp).collect()
+    } else {
+        installed.clone()
+    };
     let request = Request {
         action: if uninstall { Action::Uninstall } else { Action::Apply },
         products,

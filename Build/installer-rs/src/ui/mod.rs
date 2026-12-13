@@ -1239,7 +1239,8 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             kitvei_selected: false,
             kitvei_installed: false,
             delete_kitvei_files: true,
-            calendar_selected: fresh || calendar_installed,
+            // Opt-in: the standalone calendar comes only when the user ticks it.
+            calendar_selected: calendar_installed,
             calendar_installed,
             apps_selected: false,
             addin_selected: false,

@@ -691,7 +691,11 @@ impl<'a> P<'a> {
     fn progress(&self) -> Node<'a> {
         let app = self.app;
         let t = self.t;
-        let icons: Vec<Node> = app.products.iter().map(|p| self.icon(p.id, 40.0).opacity(if p.selected || p.installed { 1.0 } else { 0.25 })).collect();
+        let mut icons: Vec<Node> = app.products.iter().map(|p| self.icon(p.id, 40.0).opacity(if p.selected || p.installed { 1.0 } else { 0.25 })).collect();
+        // The standalone calendar is a Kitvei Hakodesh option, not a product row: shown when chosen.
+        if app.calendar_selected {
+            icons.push(self.icon(crate::products::Product::CalendarApp.id(), 40.0));
+        }
         let (bar, en) = (app.bar, self.en);
         let track = Node::rect().height(4.0).paint(move |c, r| {
             c.rrect(r, 2.0, Some(t.border), None);
