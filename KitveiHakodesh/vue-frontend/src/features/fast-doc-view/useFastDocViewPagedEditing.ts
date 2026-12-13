@@ -25,8 +25,11 @@ export function useFastDocViewPagedEditing(options: {
   /** The editor: its caret put back after a page is drawn again; a block with typing not sent keeps its copy. */
   editor: () => { keepCaret(): void; isBlockHeld(index: number): boolean } | null
   /** The Pages view, told of every block change. */
-  pages: () => { blocksChanged(first: number, oldLast: number, newLast: number, keep: HTMLElement | null, drawnHtml?: string): Promise<unknown> } | null
-  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean) => void) => () => unknown
+  pages: () => {
+    blocksChanged(first: number, oldLast: number, newLast: number, keep: HTMLElement | null, drawnHtml?: string): Promise<unknown>
+    blocksRefetched(first: number, last: number): Promise<unknown>
+  } | null
+  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean) => void) => () => unknown
 }) {
   const hostWindow = useHostWindow()
 
@@ -137,10 +140,17 @@ export function useFastDocViewPagedEditing(options: {
   useEventListener(options.host, 'compositionend', () => { typedRedrawn = false; typedBlock = caretBlockIndex(); void layOutTyping() })
 
   // every block change laid out again from the edited page on; the page typed into stays (the browser drew the typing)
-  const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere) => {
+  const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere, refetchOnly) => {
     const pages = options.pages()
     // Pages not shown: nothing laid out to update (an editable document keeps no saved layout).
     if (!pages) return
+    // only read again, nothing moved: the shown pages now, the others when shown (PagedView.blocksRefetched)
+    if (refetchOnly) {
+      if (typedBlock >= first && typedBlock <= oldLast) { typedRedrawn = true; typedBlock = -1 }
+      pages.blocksRefetched(first, oldLast)
+        .catch((error: unknown) => console.error('[FastDocView] laying out the pages after a refetch failed', { first, last: oldLast, error }))
+      return
+    }
     const selection = hostWindow.getSelection()
     const caretBlock = elementOf(selection?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
     const keep = typedHere && caretBlock && Number(caretBlock.dataset.block) === first ? caretBlock.closest<HTMLElement>('.paged-page') : null

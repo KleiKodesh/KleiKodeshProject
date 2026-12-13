@@ -264,9 +264,10 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    * Told whenever blocks change, for a view that lays them out itself (the Pages view): blocks [first, oldLast] are
    * [first, newLast] now. `typedHere`: this view's own typing in one paragraph, already drawn by the browser.
    */
-  const changeListeners = new Set<(first: number, oldLast: number, newLast: number, typedHere: boolean) => void>()
-  function blocksChanged(first: number, oldLast: number, newLast: number, typedHere = false) {
-    for (const listener of [...changeListeners]) listener(first, oldLast, newLast, typedHere)
+  /** refetchOnly: blocks [first, last] only to be read again, the count unchanged (refetchRange): nothing moved. */
+  const changeListeners = new Set<(first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean) => void>()
+  function blocksChanged(first: number, oldLast: number, newLast: number, typedHere = false, refetchOnly = false) {
+    for (const listener of [...changeListeners]) listener(first, oldLast, newLast, typedHere, refetchOnly)
   }
 
   /** Marks the cached blocks from `first` on stale (an edit may change their list numbers): fetched when the scroller asks. */
@@ -365,7 +366,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (last < first) return
     cache.markStaleRange(first, last)
     refetchVersion.value++
-    blocksChanged(first, last, last)
+    blocksChanged(first, last, last, false, true)
   }
 
   const withIndex = (block: FastDocViewBlock, index: number): FastDocViewBlock => ({ ...block, index })
@@ -908,7 +909,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       return () => spliceListeners.delete(listener)
     },
     /** Told whenever blocks change (a view that lays them out itself: the Pages view). Returns the unsubscribe. */
-    onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean) => void) => {
+    onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean) => void) => {
       changeListeners.add(listener)
       return () => changeListeners.delete(listener)
     },

@@ -24,7 +24,7 @@ import {
   FAST_DOC_VIEW_EDIT_REFUSED,
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewParagraphStyleId, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
-import { afterEmptyDrawnPart, cutDrawnParagraphs, positionBeforeEmptyDrawnPart, domOffset, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
+import { afterEmptyDrawnPart, cutDrawnParagraphs, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { typedServiceError } from '@/webview-host/serviceClient'
@@ -791,24 +791,47 @@ export function useFastDocViewEditor(options: {
   function userMovedCaret(): void {
     caretMoves++
     modelCaret = null
+    if (landedSelection) drawInactiveSelection(null)
     landedSelection = null
   }
 
   /**
-   * Find landed on a match (a user command): the selection is the match, as VS Code's find moves the editor's selection
-   * to it (findModel.ts _setCurrentFindMatch). The focus stays in the find box; the selection is drawn when the text gets
-   * the focus back (Escape), and keys queued meanwhile go there, not where a queued edit would leave the caret.
+   * Find landed on a match (a user command): the selection is the match at once, as VS Code's find sets the editor's
+   * selection (findModel.ts _setCurrentFindMatch: setSelection, then revealRangeInCenterIfOutsideViewport). The find box
+   * keeps the focus (VS Code: the selection is drawn inactive meanwhile; closeFindWidget then calls editor.focus(),
+   * findController.ts closeFindWidget). Here the page has one DOM selection and it follows the focus, so while the focus
+   * is outside the text the match is drawn as an inactive selection (a CSS highlight) and the DOM selection is set when
+   * the text gets the focus back; with the focus in the text it is set at once. Keys queued meanwhile go to the match.
    */
   let landedSelection: [Place, Place] | null = null
+  const INACTIVE_SELECTION = 'fast-doc-view-inactive-selection'
+  function drawInactiveSelection(places: [Place, Place] | null): void {
+    const registry = (hostWindow as unknown as { CSS?: { highlights?: Map<string, unknown> } }).CSS?.highlights
+    const HighlightClass = (hostWindow as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight
+    if (!registry || !HighlightClass) return
+    registry.delete(INACTIVE_SELECTION)
+    if (!places) return
+    const startElement = blockElement(places[0].block), endElement = blockElement(places[1].block)
+    const start = startElement && domPosition(startElement, places[0].offset)
+    const end = endElement && domPosition(endElement, places[1].offset)
+    if (!start || !end) return
+    const range = hostWindow.document.createRange()
+    range.setStart(start.node, start.offset)
+    range.setEnd(end.node, end.offset)
+    registry.set(INACTIVE_SELECTION, new HighlightClass(range))
+  }
   function landOnMatch(places: [Place, Place]): void {
     userMovedCaret()
-    landedSelection = places
     lastCaret = places[1]
+    if (hostWindow.document.activeElement === host.value && selectPlaces(places[0], places[1])) return
+    landedSelection = places
+    drawInactiveSelection(places)
   }
   useEventListener(host, 'focus', () => {
     const places = landedSelection
     if (!places) return
     landedSelection = null
+    drawInactiveSelection(null)
     if (!selectPlaces(places[0], places[1])) console.warn('[FastDocView] the find match was not selected: its row is not drawn', places)
   })
 

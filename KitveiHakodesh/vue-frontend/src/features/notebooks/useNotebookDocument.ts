@@ -457,9 +457,21 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged }
       : { kind: 'all', blockCount: result.blockCount, notesChanged })
     const others = [...views].filter((one) => one !== view)
-    if (reopened || last < 0 || (drawn && result.blockCount !== before))
-      editTrail('reload all', () => ({ action: action.action, reopened, last, before, result: result.blockCount, copy: copy?.summary.blockCount ?? null }))
-    if (reopened || last < 0 || (drawn && result.blockCount !== before)) await reloadBlocks(result.blockCount)
+    const unexpected = !reopened && last >= 0 && drawn && result.blockCount !== before
+    if (reopened || last < 0) editTrail('reload all', () => ({ action: action.action, reopened, last, before, result: result.blockCount }))
+    // a drawn edit the file counts otherwise than the view drew it: a bug (the live test fails on this error)
+    if (unexpected) console.error('[notebooks] a drawn edit was counted otherwise by the file: the views are drawn whole again',
+      { action, before, result: result.blockCount, copy: copy?.summary.blockCount ?? null, ahead: view.ahead })
+    if (reopened || last < 0 || unexpected) {
+      // A view with drawn edits still queued after this one is drawn whole only once the file has them all (the finally
+      // in edit()): drawing it now from the file would drop rows and typing it drew and has not sent yet.
+      const ready = [...views].filter((one) => {
+        if (one.ahead <= (one === view && drawn ? 1 : 0)) return true
+        one.stale = true
+        return false
+      })
+      await reloadBlocks(result.blockCount, ready)
+    }
     else if (!drawn && 'block' in action) await redrawRange(action.block, last, last + result.blockCount - before, views)
     else if (action.action === 'text') await redrawRange(action.block, action.block, action.block, others, true)
     else await reloadBlocks(result.blockCount, caughtUp(others))      // an Enter or a join another view drew

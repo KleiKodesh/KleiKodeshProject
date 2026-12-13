@@ -14,13 +14,14 @@
  * - The text changing under the search (typing) searches again after a pause, as VS Code's model listener does.
  */
 import { USUAL_WORD_SEPARATORS } from './fastDocViewWordOperations'
+import { editTrail } from './editTrail'
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useDebounceFn, useMutationObserver } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import { domOffset, domPosition, domText } from '@/features/notebooks/notebookDomText'
-import { fastDocViewFind, type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions } from '@/webview-host/notebooksApi'
+import { fastDocViewFind, fastDocViewParagraphText, type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import { BLOCK_ROW, NOTE_REFERENCE, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import type { FastDocViewMatch, useFastDocViewSearch } from './useFastDocViewSearch'
@@ -249,24 +250,34 @@ export function useFastDocViewFindReplace(options: {
   }
 
   /**
-   * A shown match's places in its drawn row ([start, end), text offsets), counted as the highlights count it; null when its
-   * row is not drawn or the browser counts the block's matches otherwise than the service did.
+   * A match's places ([start, end), text offsets) for the caret to land on - always some place in its block. The drawn
+   * row's text is read first (counted as the highlights count it); when the row is not drawn or the browser counts the
+   * block's matches otherwise than the service did, the file's own paragraph text (the service) is matched instead, and
+   * the mismatch goes to the edit trail; nothing matched there either: the block's start.
    */
-  function matchPlaces(match: FastDocViewMatch): [{ block: number; offset: number }, { block: number; offset: number }] | null {
+  async function matchPlaces(match: FastDocViewMatch): Promise<[{ block: number; offset: number }, { block: number; offset: number }]> {
+    const at = (range: [number, number]) => [{ block: match.block, offset: range[0] }, { block: match.block, offset: range[1] }] as [{ block: number; offset: number }, { block: number; offset: number }]
     const regex = pattern.value
-    if (!regex) return null
+    if (!regex) return at([0, 0])
+    const found = search.matches.value
+    const expected = found.firstAtOrAfter(match.block + 1) - found.firstAtOrAfter(match.block)
+    let drawnCount: number | null = null
     for (const row of options.host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []) {
       if (rowBlock(row) !== match.block) continue
       const root = rowTextRoot(row)
-      if (!root) return null
+      if (!root) break
       const marks = [...root.querySelectorAll(NOTE_REFERENCE)].map((mark) => domOffset(root, mark, 0))
       const inRow = matchesIn(regex, domText(root), wholeWord.value, marks)
-      const found = search.matches.value
-      if (inRow.length !== found.firstAtOrAfter(match.block + 1) - found.firstAtOrAfter(match.block)) return null
-      const range = inRow[match.occurrence]
-      return range ? [{ block: match.block, offset: range[0] }, { block: match.block, offset: range[1] }] : null
+      drawnCount = inRow.length
+      const range = inRow.length === expected ? inRow[match.occurrence] : undefined
+      if (range) return at(range)
+      break
     }
-    return null
+    editTrail('find landing from the file', () => ({ match, expected, drawnCount }))
+    const documentId = options.documentId()
+    const text = documentId ? await fastDocViewParagraphText(documentId, match.block).catch(() => '') : ''
+    const range = matchesIn(regex, text, wholeWord.value, [])[match.occurrence]
+    return at(range ?? [0, 0])
   }
 
   /** The match the bar last brought into view (a step, a side bar row, a replace): VS Code's "selection sits on a find match". */
