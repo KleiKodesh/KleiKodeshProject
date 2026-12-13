@@ -75,6 +75,47 @@ pub fn kill(pid: u32) {
     }
 }
 
+/// Ends every copy of one of our programs, except a developer's build output (`\bin\`).
+pub fn kill_all_except_build_output(exe_name: &str) {
+    for pid in find(exe_name) {
+        let in_build_output = image_path(pid).is_some_and(|p| p.to_lowercase().contains(r"\bin\"));
+        if !in_build_output {
+            kill(pid);
+        }
+    }
+}
+
+/// Waits until no copy of the program shows a window (the user closed or saved them).
+/// False = a window is still up (e.g. a save prompt the user cancelled).
+pub fn wait_until_no_visible_window(exe_name: &str, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while find(exe_name).into_iter().any(has_visible_window) {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    true
+}
+
+fn has_visible_window(pid: u32) -> bool {
+    unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let state = &mut *(lparam.0 as *mut (u32, bool));
+        let mut owner = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut owner));
+        if owner == state.0 && IsWindowVisible(hwnd).as_bool() {
+            state.1 = true;
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+    let mut state = (pid, false);
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut state as *mut (u32, bool) as isize));
+    }
+    state.1
+}
+
 fn post_close_to_windows_of(pid: u32) {
     unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let mut owner = 0u32;

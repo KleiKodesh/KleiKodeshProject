@@ -35,12 +35,7 @@ pub fn stop(layout: &Layout) {
     send_op("shutdown");
     let exe_name = SERVICE_EXE;
     if !processes::wait_until_gone(exe_name, Duration::from_secs(5)) {
-        for pid in processes::find(exe_name) {
-            let in_build_output = processes::image_path(pid).is_some_and(|p| p.to_lowercase().contains(r"\bin\"));
-            if !in_build_output {
-                processes::kill(pid);
-            }
-        }
+        processes::kill_all_except_build_output(exe_name);
         processes::wait_until_gone(exe_name, Duration::from_secs(3));
     }
 }
