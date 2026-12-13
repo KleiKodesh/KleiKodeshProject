@@ -87,6 +87,8 @@ for (int i = 0; i < args.Length; i++)
         case "--files-golden-synth":return KitveiHakodeshService.Tests.FilesGoldenRig.RunSynthetic(args[++i], args[++i]);
         case "--walk-measure": return KitveiHakodeshService.Tests.NoAdminChecks.RunWalkMeasure(args[Array.IndexOf(args, "--drive") + 1][0], args[Array.IndexOf(args, "--index") + 1], args[Array.IndexOf(args, "--wide") + 1]);
         case "--walk-tree-measure": return KitveiHakodeshService.Tests.NoAdminChecks.RunWalkTreeMeasure(args[Array.IndexOf(args, "--root") + 1], int.Parse(args[Array.IndexOf(args, "--folders") + 1])) == 0 ? 0 : 1;
+        case "--volume-identity": return KitveiHakodeshService.Tests.ServiceVolumeProbe.Identity(args[Array.IndexOf(args, "--letter") + 1][0]);
+        case "--volumes-service-probe": { string A(string n) => args[Array.IndexOf(args, n) + 1]; return KitveiHakodeshService.Tests.ServiceVolumeProbe.Probe(A("--out"), A("--id"), long.Parse(A("--serial")), Array.IndexOf(args, "--label") >= 0 ? A("--label") : "", A("--rel"), Array.IndexOf(args, "--seconds") >= 0 ? int.Parse(A("--seconds")) : 300); }
         case "--removable-drives-selftest": return KitveiHakodeshService.Tests.RemovableDriveChecks.Run(args[Array.IndexOf(args, "--root") + 1]) == 0 ? 0 : 1;
         case "--resumable-walk-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunResumableWalk(args[Array.IndexOf(args, "--root") + 1]) == 0 ? 0 : 1;
         case "--crawler-background-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunCrawler(args[Array.IndexOf(args, "--drive") + 1][0]) == 0 ? 0 : 1;
