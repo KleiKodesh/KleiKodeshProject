@@ -1,0 +1,69 @@
+# Notebook editor, live: the real desktop app with a notebook in editing mode, driven with real keys
+# (KitveiHakodesh/vue-frontend/e2e-hosted/notebook-scenario.mjs): typing, Enter, Backspace, paste, undo/redo,
+# B/I/U + styles, find & replace, footnotes, spelling, Pages-view editing; text checked in the page and the saved
+# docx; RESULT lines (timings) and the page console in the log; screenshots + the saved docx as artifacts.
+name: Notebook live test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  notebook:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: microsoft/setup-msbuild@v3
+
+      # The service's AOT publish requires the HebrewBooks mirror settings (RequireHebrewBooksMirrorConfig).
+      - name: hb-mirror.json
+        shell: pwsh
+        env:
+          HB_MIRROR_JSON: ${{ secrets.HB_MIRROR_JSON }}
+        run: ./Build/seal-hb-mirror.ps1
+
+      # The desktop app is a packages.config project: its packages need nuget restore (as Build/build.ps1).
+      - name: NuGet restore
+        shell: pwsh
+        run: |
+          foreach ($config in git ls-files '*packages.config') {
+            nuget restore $config -PackagesDirectory (Join-Path (Split-Path $config) '..\packages') -NonInteractive
+            if ($LASTEXITCODE) { throw "nuget restore $config failed" }
+          }
+
+      - name: npm ci
+        working-directory: KitveiHakodesh/vue-frontend
+        run: npm ci --no-audit --no-fund
+
+      # The host build copies vue-frontend/dist (SyncVue); the rig then rebuilds it with its test hooks.
+      - name: Frontend build
+        working-directory: KitveiHakodesh/vue-frontend
+        run: npx vite build
+
+      - name: Run the notebook scenario
+        working-directory: KitveiHakodesh/vue-frontend
+        env:
+          NOTEBOOK_ARTIFACTS: ${{ github.workspace }}\notebook-artifacts
+        shell: pwsh
+        run: |
+          node e2e-hosted/run-hosted-rig.mjs --aot --notebook 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
+          exit $LASTEXITCODE
+
+      - name: RESULT lines
+        if: always()
+        shell: pwsh
+        run: |
+          $log = "${{ github.workspace }}\notebook-artifacts-log.txt"
+          if (Test-Path $log) { Select-String -Path $log -Pattern '^(RESULT|PASS|FAIL) ' | ForEach-Object { $_.Line } }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: notebook-live
+          path: notebook-artifacts
+          if-no-files-found: ignore

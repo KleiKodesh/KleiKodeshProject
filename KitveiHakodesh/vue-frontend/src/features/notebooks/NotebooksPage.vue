@@ -36,7 +36,11 @@ const location = ref<NotebookLocation | null>(null)
 watch([openBookId, () => settings.notebooksFolder], async ([bookId, folder]) => {
   location.value = null
   if (bookId === undefined || !folder) return
-  const book = await getBookById(bookId)
+  // the hosted rig's notebook checks (e2e-hosted, test-hook builds only): a book the runner's missing library cannot give
+  const testBook = import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1'
+    ? (window as unknown as { __khTestNotebookBooks?: Record<number, { title: string; categoryPath?: string[] }> }).__khTestNotebookBooks?.[bookId]
+    : undefined
+  const book = testBook ?? await getBookById(bookId)
   if (bookId !== openBookId.value) return
   // the file is named after the book itself (the tab title carries a "Notebook -" prefix)
   if (!book?.title) { console.error('[Notebooks] book not found, no notebook to open', bookId); return }

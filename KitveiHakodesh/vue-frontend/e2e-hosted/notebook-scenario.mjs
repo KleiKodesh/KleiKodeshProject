@@ -1,0 +1,356 @@
+/**
+ * `--notebook` scenario of the hosted rig: a notebook (FastDocView in editing mode) in the real desktop host, driven
+ * with real keys through the real relay -> service -> Core path. Typing, Enter, Backspace, paste, undo / redo, B/I/U,
+ * styles, find & replace (Replace All = one undo step), footnotes, spelling, and editing in the Pages view; the text
+ * is checked in the page AND in the saved .docx. Prints RESULT lines (timings) for the log.
+ *
+ * The runner has no library (seforim.db): the notebook's book is given through the test-hook seam
+ * `window.__khTestNotebookBooks` (NotebooksPage, test-hook builds only). The nav's DEV gates are untouched: the rig
+ * opens the notebook tab directly. No Divine Name in any text typed here.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+
+const BOOK_ID = 990001
+const TITLE = 'מחברת בדיקה'
+
+const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : NaN }
+const max = (xs) => xs.reduce((a, b) => Math.max(a, b), 0)
+const fmt = (x) => Number.isFinite(x) ? x.toFixed(1) : 'n/a'
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+/** The paragraphs the page shows, in block order (one copy per block; drawn-only parts left out). */
+const pageParagraphs = (page) => page.evaluate(() => {
+  const byBlock = new Map()
+  for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
+    const row = root.closest('[data-index], .paged-block[data-block]')
+    if (!row || row.offsetParent === null) continue
+    const index = Number(row.dataset.index ?? row.dataset.block)
+    if (byBlock.has(index)) continue
+    const copy = root.cloneNode(true)
+    for (const locked of copy.querySelectorAll('[contenteditable="false"]')) locked.remove()
+    byBlock.set(index, copy.textContent.replace(/​/g, ''))
+  }
+  return [...byBlock.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1])
+})
+
+/** The saved .docx: its body paragraphs' text, the raw document.xml and footnotes.xml. */
+function readDocx(file, scratch) {
+  const out = path.join(scratch, `docx-${Date.now()}.json`)
+  const ps = `$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
+$fs = [IO.File]::Open('${file}', 'Open', 'Read', 'ReadWrite, Delete')
+$z = New-Object IO.Compression.ZipArchive($fs)
+$r = @{}
+foreach ($n in 'word/document.xml', 'word/footnotes.xml') {
+  $e = $z.GetEntry($n)
+  if ($e) { $s = New-Object IO.StreamReader($e.Open(), [Text.Encoding]::UTF8); $r[$n] = $s.ReadToEnd(); $s.Dispose() } else { $r[$n] = '' }
+}
+$z.Dispose(); $fs.Dispose()
+[IO.File]::WriteAllText('${out}', ($r | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)`
+  const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8' })
+  if (r.status !== 0) throw new Error('reading the docx failed: ' + r.stderr)
+  const json = JSON.parse(fs.readFileSync(out, 'utf8').replace(/^﻿/, ''))
+  const documentXml = json['word/document.xml'], footnotesXml = json['word/footnotes.xml']
+  const body = documentXml.split(/<w:body>/)[1] ?? ''
+  const paragraphs = body.split('</w:p>').slice(0, -1).map((p) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join(''))
+  return { paragraphs, documentXml, footnotesXml }
+}
+
+export async function runNotebookChecks({ page, check, waitFor, root, consoleErrors, log }) {
+  const call = (op, args) => page.evaluate(([o, a]) => window.__khTest.serviceCall(o, a), [op, args])
+  const fdv = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
+  const result = (name, value) => console.log(`RESULT ${name} ${value}`)
+  const shot = async (name) => { try { await page.screenshot({ path: path.join(shots, `${name}.png`) }) } catch (e) { log(`screenshot ${name} failed: ${e.message}`) } }
+  const shots = path.resolve(process.env.NOTEBOOK_ARTIFACTS ?? path.join(root, 'notebook-artifacts'))
+  fs.mkdirSync(shots, { recursive: true })
+  const scratch = path.join(root, 'notebook-scratch')
+  fs.mkdirSync(scratch, { recursive: true })
+  const folder = path.join(root, 'notebooks')
+  fs.mkdirSync(folder, { recursive: true })
+  let file = null
+
+  // keydown -> next paint, for every key from here on
+  await page.evaluate(() => {
+    window.__nbPerf = []
+    window.addEventListener('keydown', (e) => {
+      const t0 = performance.now()
+      requestAnimationFrame(() => setTimeout(() => window.__nbPerf.push({ key: e.key, ms: performance.now() - t0 }), 0))
+    }, true)
+  })
+  const takePerf = () => page.evaluate(() => window.__nbPerf.splice(0))
+
+  const editingHost = () => page.locator('[contenteditable="true"]:has([data-fast-doc-view-text-root])').first()
+  /** The caret at the end of the document (Ctrl+End), in the editing host. */
+  async function caretToEnd() {
+    const rows = page.locator('[data-fast-doc-view-text-root]')
+    await rows.last().click()
+    await page.keyboard.press('Control+End')
+    await sleep(100)
+  }
+  const settle = async () => { await sleep(700) }   // the typing run is sent (100-500 ms) and drawn back
+
+  async function saveAndRead(expectFn, what) {
+    await page.keyboard.press('Control+s')
+    let last = null
+    return waitFor(`saved docx: ${what}`, async () => {
+      try { last = readDocx(file, scratch) } catch (e) { last = e; return false }
+      return expectFn(last) ? last : false
+    }, 20_000, 500).catch((e) => { throw new Error(`${e.message}; docx paragraphs: ${JSON.stringify(last?.paragraphs ?? String(last))}`) })
+  }
+
+  await check('notebook: a new notebook opens and takes the first key', async () => {
+    await page.evaluate(([id, title, dir]) => {
+      window.__khTestNotebookBooks = { [id]: { title, categoryPath: [] } }
+      window.__khTest.settingsStore.notebooksFolder = dir
+      window.__khTest.tabStore.openTab({ route: '/notebooks', bookId: id, title })
+    }, [BOOK_ID, TITLE, folder])
+    const draft = page.locator('.notebook-draft')
+    await draft.waitFor({ timeout: 30_000 })
+    await draft.click()
+    await page.keyboard.type('א')
+    await waitFor('the editor on the made file', async () => {
+      const s = await fdv()
+      return s && s.blockCount > 0 && await page.locator('[data-fast-doc-view-text-root]').count() > 0
+    }, 30_000)
+    file = (await call('notebookFile', { folder, categoryPath: [], title: TITLE, create: false })).path
+    if (!fs.existsSync(file)) throw new Error(`no notebook file at ${file}`)
+    await shot('01-opened')
+    return path.basename(file)
+  })
+  if (!file) return
+
+  await check('notebook: typing, Enter, Backspace (page and docx)', async () => {
+    await caretToEnd()
+    await page.keyboard.type('בדיקה ראשונה', { delay: 15 })
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('שורה שנייה', { delay: 15 })
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('שלישית ומחוקה', { delay: 15 })
+    for (let i = 0; i < ' ומחוקה'.length; i++) await page.keyboard.press('Backspace')
+    await settle()
+    const shown = await pageParagraphs(page)
+    if (!shown.some((p) => p.endsWith('בדיקה ראשונה')) || !shown.includes('שורה שנייה') || !shown.includes('שלישית'))
+      throw new Error(`page: ${JSON.stringify(shown)}`)
+    await saveAndRead((d) => d.paragraphs.some((p) => p.endsWith('בדיקה ראשונה')) && d.paragraphs.includes('שורה שנייה') && d.paragraphs.includes('שלישית'), 'typed lines')
+    const perf = await takePerf()
+    const keys = perf.filter((p) => p.key.length === 1).map((p) => p.ms)
+    const enters = perf.filter((p) => p.key === 'Enter').map((p) => p.ms)
+    const backs = perf.filter((p) => p.key === 'Backspace').map((p) => p.ms)
+    result('keydown-to-paint.char.median.ms', fmt(median(keys))); result('keydown-to-paint.char.max.ms', fmt(max(keys)))
+    result('keydown-to-paint.enter.median.ms', fmt(median(enters)))
+    result('keydown-to-paint.backspace.median.ms', fmt(median(backs)))
+    return `${shown.length} paragraphs; key ${fmt(median(keys))} ms median (n=${keys.length}), Enter ${fmt(median(enters))}, Backspace ${fmt(median(backs))}`
+  })
+
+  await check('notebook: Backspace at a paragraph start joins it', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('מצורפת', { delay: 15 })
+    await page.keyboard.press('Home')
+    await page.keyboard.press('Backspace')
+    await settle()
+    const shown = await pageParagraphs(page)
+    if (!shown.includes('שלישיתמצורפת')) throw new Error(`page: ${JSON.stringify(shown)}`)
+    return 'joined'
+  })
+
+  await check('notebook: paste (clipboard, two lines)', async () => {
+    const lines = ['הדבקה אחת', 'הדבקה שתיים']
+    const set = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `Set-Clipboard -Value ([string]::Join([char]13 + [char]10, @('${lines[0]}', '${lines[1]}')))`])
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    let how = 'OS clipboard + Ctrl+V'
+    if (set.status === 0) await page.keyboard.press('Control+v')
+    await sleep(1500)
+    let shown = await pageParagraphs(page)
+    if (!shown.includes(lines[1])) {
+      how = 'beforeinput insertFromPaste (OS clipboard paste not seen)'
+      await page.evaluate((text) => {
+        const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+        const dt = new DataTransfer(); dt.setData('text/plain', text)
+        host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+      }, lines.join('\r\n'))
+      await sleep(1500)
+      shown = await pageParagraphs(page)
+    }
+    if (!shown.includes(lines[0]) || !shown.includes(lines[1])) throw new Error(`page: ${JSON.stringify(shown)}`)
+    await saveAndRead((d) => d.paragraphs.includes(lines[0]) && d.paragraphs.includes(lines[1]), 'pasted lines')
+    return how
+  })
+
+  await check('notebook: undo / redo (Ctrl+Z, Ctrl+Y)', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('לביטול', { delay: 15 })
+    await settle()
+    if (!(await pageParagraphs(page)).includes('לביטול')) throw new Error('typed text not shown')
+    await page.keyboard.press('Control+z')
+    await waitFor('undo', async () => !(await pageParagraphs(page)).some((p) => p.includes('לביטול')), 10_000)
+    await page.keyboard.press('Control+y')
+    await waitFor('redo', async () => (await pageParagraphs(page)).includes('לביטול'), 10_000)
+    return 'undone and redone'
+  })
+
+  await check('notebook: bold / italic / underline and a heading style (docx)', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('מודגש נטוי', { delay: 15 })
+    await settle()
+    await page.keyboard.press('Shift+Home')
+    await page.keyboard.press('Control+b'); await sleep(400)
+    await page.keyboard.press('Control+i'); await sleep(400)
+    await page.keyboard.press('Control+u'); await sleep(400)
+    await page.keyboard.press('End')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('כותרת ראשית', { delay: 15 })
+    await settle()
+    await page.keyboard.press('Control+Alt+Digit1')
+    await sleep(800)
+    const looks = await page.evaluate(() => {
+      for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
+        if (!root.textContent.includes('מודגש נטוי')) continue
+        const el = [...root.querySelectorAll('*')].find((e) => e.textContent === 'מודגש נטוי' && e.children.length === 0) ?? root
+        const cs = getComputedStyle(el)
+        return { weight: cs.fontWeight, style: cs.fontStyle, deco: cs.textDecorationLine }
+      }
+      return null
+    })
+    if (!looks || Number(looks.weight) < 600 || looks.style !== 'italic' || !String(looks.deco).includes('underline')) throw new Error(`page looks ${JSON.stringify(looks)}`)
+    const d = await saveAndRead((x) => x.paragraphs.includes('כותרת ראשית') && /<w:b\/>|<w:b /.test(x.documentXml), 'formatting')
+    const para = d.documentXml.split('</w:p>').find((p) => p.includes('מודגש נטוי')) ?? ''
+    const missing = ['<w:b', '<w:i', '<w:u '].filter((tag) => !para.includes(tag))
+    if (missing.length) throw new Error(`docx run lacks ${missing.join(', ')}: ${para.slice(0, 400)}`)
+    const heading = d.documentXml.split('</w:p>').find((p) => p.includes('כותרת ראשית')) ?? ''
+    const style = heading.match(/<w:pStyle w:val="([^"]+)"/)?.[1]
+    if (!style) throw new Error(`heading paragraph has no style: ${heading.slice(0, 300)}`)
+    await shot('02-formatting')
+    return `B/I/U in page and docx, heading style ${style}`
+  })
+
+  await check('notebook: find & replace, Replace All is one undo step', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('תפוח ועוד תפוח', { delay: 15 })
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('גם כאן תפוח', { delay: 15 })
+    await settle()
+    const t0 = Date.now()
+    await page.keyboard.press('Control+h')
+    const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+    await input.waitFor({ timeout: 5_000 })
+    await input.fill('תפוח')
+    const s = await waitFor('3 matches', async () => { const st = (await fdv()).search; return !st.isSearching && st.matchCount === 3 ? st : false }, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await fdv()).search)}`) })
+    const findMs = Date.now() - t0
+    await page.locator('.replace-input').fill('אגס')
+    const t1 = Date.now()
+    await page.locator('button.replace-all').click()
+    await waitFor('replaced', async () => { const p = await pageParagraphs(page); return p.includes('אגס ועוד אגס') && p.includes('גם כאן אגס') }, 15_000)
+    const replaceMs = Date.now() - t1
+    result('find.3matches.ms', findMs); result('replaceAll.ms', replaceMs)
+    await shot('03-replaced')
+    await page.keyboard.press('Escape')
+    await caretToEnd()
+    await page.keyboard.press('Control+z')
+    await waitFor('one undo takes all back', async () => { const p = await pageParagraphs(page); return p.includes('תפוח ועוד תפוח') && p.includes('גם כאן תפוח') }, 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageParagraphs(page))}`) })
+    await page.keyboard.press('Control+y')
+    await waitFor('redo', async () => (await pageParagraphs(page)).includes('גם כאן אגס'), 10_000)
+    await saveAndRead((d) => d.paragraphs.includes('אגס ועוד אגס') && d.paragraphs.includes('גם כאן אגס'), 'replaced text')
+    return `${s.matchCount} matches in ${findMs} ms, Replace All ${replaceMs} ms, one Ctrl+Z restored all`
+  })
+
+  await check('notebook: footnote (Ctrl+Alt+F), page and docx', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Control+Alt+f')
+    const editor = page.locator('textarea.note-editor-text')
+    await editor.waitFor({ timeout: 10_000 })
+    await editor.fill('הערה ראשונה לבדיקה')
+    await page.locator('.dlg-btn.primary').click()
+    await waitFor('a note reference in the text', () => page.evaluate(() => document.querySelectorAll('[data-fast-doc-view-text-root] .note-reference').length > 0), 10_000)
+    const d = await saveAndRead((x) => x.footnotesXml.includes('הערה ראשונה לבדיקה') && x.documentXml.includes('w:footnoteReference'), 'footnote')
+    await shot('04-footnote')
+    return `reference in page; footnotes.xml ${d.footnotesXml.length} chars`
+  })
+
+  await check('notebook: spelling', async () => {
+    let ms
+    try {
+      const t0 = Date.now()
+      await call('spellCheck', { language: 'he', texts: ['בדיקה ראשונה', 'שורה שנייה', 'מלהשגויהבכוונה'] })
+      ms = Date.now() - t0
+    } catch (e) {
+      if (/no spell checking dictionary/i.test(e.message)) { log('spelling: this runner has no Windows Hebrew spelling dictionary - not checked'); return 'skipped: no Hebrew dictionary on the runner' }
+      throw e
+    }
+    const texts = Array.from({ length: 50 }, (_, i) => `שורה מספר ${i} עם כמה מילים לבדיקת האיות`)
+    const t1 = Date.now()
+    await call('spellCheck', { language: 'he', texts })
+    const fifty = Date.now() - t1
+    result('spellCheck.3texts.ms', ms); result('spellCheck.50paragraphs.ms', fifty)
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('מלהשגויהבכוונה ', { delay: 15 })
+    const underlined = await waitFor('an underline', () => page.evaluate(() => (CSS.highlights?.get('fast-doc-view-spelling')?.size ?? 0) > 0), 8_000).then(() => true, () => false)
+    if (!underlined) throw new Error(`no misspelling underlined (service answered in ${ms} ms)`)
+    return `${ms} ms for 3 texts, ${fifty} ms for 50 paragraphs, underline drawn`
+  })
+
+  await check('notebook: pipe round trip (ping)', async () => {
+    const times = []
+    for (let i = 0; i < 30; i++) times.push(await page.evaluate(async () => { const t = performance.now(); await window.__khTest.serviceCall('ping', {}); return performance.now() - t }))
+    result('pipe.ping.median.ms', fmt(median(times))); result('pipe.ping.max.ms', fmt(max(times)))
+    return `median ${fmt(median(times))} ms, max ${fmt(max(times))} ms (n=30)`
+  })
+
+  await check('notebook: editing in the Pages view', async () => {
+    await takePerf()
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+    await waitFor('pages drawn', () => page.evaluate(() => document.querySelectorAll('.paged-block[data-block] [data-fast-doc-view-text-root], .paged-block[data-block][data-fast-doc-view-text-root]').length > 0), 30_000)
+    await shot('05-pages')
+    const blocks = page.locator('.paged-block[data-block]')
+    await blocks.last().click()
+    await page.keyboard.press('Control+End')
+    await page.keyboard.type('בעמודים', { delay: 15 })
+    await settle()
+    if (!(await pageParagraphs(page)).some((p) => p.endsWith('בעמודים'))) throw new Error(`page: ${JSON.stringify(await pageParagraphs(page))}`)
+    const before = await page.evaluate(() => Math.max(...[...document.querySelectorAll('.paged-block[data-block]')].map((b) => Number(b.dataset.block))))
+    const t0 = await page.evaluate(() => performance.now())
+    await page.keyboard.press('Enter')
+    const relayout = await waitFor('a new block on the pages', () => page.evaluate(([b, t]) => {
+      const now = Math.max(...[...document.querySelectorAll('.paged-block[data-block]')].map((x) => Number(x.dataset.block)))
+      return now > b ? performance.now() - t : false
+    }, [before, t0]), 10_000, 10)
+    await page.keyboard.type('שורה בעמודים', { delay: 15 })
+    await settle()
+    const perf = await takePerf()
+    const keys = perf.filter((p) => p.key.length === 1).map((p) => p.ms)
+    result('pages.keydown-to-paint.char.median.ms', fmt(median(keys))); result('pages.enter-relayout.ms', fmt(relayout))
+    const shown = await pageParagraphs(page)
+    if (!shown.includes('שורה בעמודים')) throw new Error(`page: ${JSON.stringify(shown)}`)
+    await saveAndRead((d) => d.paragraphs.some((p) => p.endsWith('בעמודים')) && d.paragraphs.includes('שורה בעמודים'), 'Pages-view typing')
+    await shot('06-pages-typed')
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    return `key ${fmt(median(keys))} ms median, Enter relayout ${fmt(relayout)} ms`
+  })
+
+  await check('notebook: Word opens the saved docx without repair', async () => {
+    const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', "if (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Winword.exe' -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }"], { encoding: 'utf8' })
+    if (!r.stdout.includes('yes')) { log('Word is not installed on this runner - "opens without repair" not checked'); return 'skipped: no Word on the runner' }
+    const ps = `$w = New-Object -ComObject Word.Application; $w.Visible = $false; $w.DisplayAlerts = 0
+try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragraphs.Count; $d.Close($false); "ok $n" } finally { $w.Quit() }`
+    const o = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 120_000 })
+    if (!o.stdout.includes('ok')) throw new Error(`Word: ${o.stdout} ${o.stderr}`)
+    return o.stdout.trim()
+  })
+
+  try { fs.copyFileSync(file, path.join(shots, 'notebook-saved.docx')) } catch { /* best effort */ }
+  const noise = (e) => /__dev-console/.test(e)
+  await check('notebook: no console errors', async () => {
+    const errors = consoleErrors.filter((e) => !noise(e))
+    if (errors.length) throw new Error(errors.join(' | '))
+    return 'none'
+  })
+}

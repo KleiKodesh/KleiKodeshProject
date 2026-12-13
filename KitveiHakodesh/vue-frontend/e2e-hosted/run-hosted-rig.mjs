@@ -28,6 +28,7 @@ import { makeFixtures } from './torat-emet-fixtures.mjs'
 import { runToratEmetChecks, toratEmetEnv } from './torat-emet-scenario.mjs'
 import { runApiChecks } from './api-scenario.mjs'
 import { runIssueChecks } from './issue-checks.mjs'
+import { runNotebookChecks } from './notebook-scenario.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const frontendDir = path.resolve(here, '..')
@@ -52,6 +53,8 @@ const api = flag('--api')
 const pdfOnly = flag('--pdf-only')
 // --issue-checks: after the other checks, live checks for closed GitHub issues (issue-checks.mjs)
 const issueChecks = flag('--issue-checks')
+// --notebook: a notebook in editing mode driven with real keys (notebook-scenario.mjs); the host starts with no file
+const notebook = flag('--notebook')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
 const apiBigPdf = option('--big-pdf', null)
 
@@ -368,7 +371,7 @@ async function runChecks(page, consoleErrors) {
 // ── main ────────────────────────────────────────────────────────────────────
 async function main() {
   if (aot) publishAotService()
-  for (const f of [...(api ? [apiPdf] : [textDoc, pictureDoc]), path.join(serviceBuildDir, 'KitveiHakodeshService.exe')])
+  for (const f of [...(notebook ? [] : api ? [apiPdf] : [textDoc, pictureDoc]), path.join(serviceBuildDir, 'KitveiHakodeshService.exe')])
     if (!fs.existsSync(f)) throw new Error(`missing ${f}`)
   log(`rig folder ${root}`)
   // --host-dir <folder>: reuse a host build this rig made (the "host" folder of a --keep run)
@@ -398,7 +401,7 @@ async function main() {
     bigPdf = path.join(root, 'pdfs', apiBigPdf ? path.basename(apiBigPdf) : 'עותק גדול.pdf')
     fs.copyFileSync(apiBigPdf ? path.resolve(apiBigPdf) : apiPdf, bigPdf)
   }
-  startProcess('host', hostExe, [api ? launchPdf : textDoc], {
+  startProcess('host', hostExe, notebook ? [] : [api ? launchPdf : textDoc], {
     KH_TEST_CDP_PORT: String(port), KH_TEST_PROFILE_DIR: profile, KHS_PIPE_NAME: pipeName, KHS_APP_ROOT: appRoot,
   })
   await waitFor('DevTools endpoint', async () => (await fetch(`http://127.0.0.1:${port}/json/version`)).ok, 90_000, 500)
@@ -409,6 +412,8 @@ async function main() {
     // Errors keep where they came from: a console error its source line, an uncaught one its stack.
     page.on('console', (m) => { if (m.type() === 'error') { const at = m.location(); consoleErrors.push(m.text() + (at?.url ? `  @ ${at.url}:${at.lineNumber}` : '')) } })
     page.on('pageerror', (e) => consoleErrors.push(e.stack || String(e)))
+    // the notebook run prints the whole page console into the log
+    if (notebook) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
     await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
     // a fresh profile shows the first-run wizard over everything: seed the two settings it checks
     // (settingsStore app.setupDone / app.termsAccepted under the persistence prefix) and reload once
@@ -426,7 +431,8 @@ async function main() {
       for (const err of consoleErrors.splice(0)) log(`before the seeding reload (not counted): ${err}`)
     }
     log(`attached to ${page.url()}`)
-    if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
+    if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log })
+    else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
     else await runChecks(page, consoleErrors)
     if (issueChecks) await runIssueChecks({ page, check, waitFor, hostAlive: () => started.some((s) => s.name === 'host' && s.child.exitCode == null) })
   } finally {
