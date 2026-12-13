@@ -165,6 +165,7 @@ internal static class NoAdminChecks
 
         RunUserSpaceMovedInAndFailed(Path.GetFullPath(scratch));
         RunFingerprintCheck(Path.GetFullPath(scratch));
+        RunFormatUpgradeCheck(Path.GetFullPath(scratch));
 
         Console.WriteLine(_failures == 0 ? "resumable walk selftest: all ok" : $"resumable walk selftest: {_failures} FAILED");
         return _failures;
@@ -337,6 +338,39 @@ internal static class NoAdminChecks
     }
 
     /// <summary>DbFileFingerprint: FSCTL_READ_FILE_USN_DATA on a file handle (documented as needing no administrator rights).</summary>
+    /// <summary>The shared file index written by an older format (8: no "parent" term) is started over once on open: the old
+    /// documents, USN cursors and walk state go, the new stamp is written, search works, and a second open keeps it.</summary>
+    private static void RunFormatUpgradeCheck(string scratch)
+    {
+        string dir = Path.Combine(scratch, "format-upgrade");
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        string engineDir = Path.Combine(dir, "engine");
+        Directory.CreateDirectory(engineDir);
+        // a format-8 index: the schema without the "parent" field, one document, stamped "local-files-format=8"
+        string oldSchema = string.Join("\n", LocalFileIndex.EngineSchemaSpec.Split('\n').Where(l => !l.Contains("\"parent\"", StringComparison.Ordinal)));
+        using (var old = SeforimSearch.Engine.DocumentsIndex.Create(engineDir, oldSchema))
+        using (var writer = old.OpenWriter(32L << 20, 1))
+        {
+            writer.Add(new[] { new[] { new KeyValuePair<string, object?>("path", @"c:\old\stalefmtfile.pdf"), new KeyValuePair<string, object?>("date", 1L) } });
+            writer.Commit(LocalFileIndex.EnginePayloadPrefix + "8");
+        }
+        string cursor = LocalFileIndexUsnJournal.CursorPath(dir, 'C');
+        string walkState = LocalFileIndex.WalkStatePath(dir, 'C');
+        File.WriteAllText(cursor, "old");
+        File.WriteAllText(walkState, "old");
+        using (var index = new LocalFileIndex(dir))
+        {
+            Check(index.Count() == 0, $"format 8 -> 9: the old documents are gone ({index.Count()})");
+            Check(!File.Exists(cursor) && !File.Exists(walkState), "format 8 -> 9: the old USN cursor and walk state are gone (every drive is crawled afresh)");
+            using (var reopened = SeforimSearch.Engine.DocumentsIndex.Open(engineDir))
+                Check(reopened.Info().Payload == LocalFileIndex.EnginePayload, $"format 8 -> 9: stamped {reopened.Info().Payload}");
+            index.AddOrUpdate(@"C:\new\freshfmtfile.pdf");
+            Check(index.Search("freshfmtfile", null, 10, out int found).Count == 1 && found == 1, "format 8 -> 9: search works on the new index");
+        }
+        using (var again = new LocalFileIndex(dir))
+            Check(again.Count() == 1, "format 9: a second open keeps the index (no second rebuild)");
+    }
+
     private static void RunFingerprintCheck(string scratch)
     {
         string file = Path.Combine(scratch, "fingerprint.db");
@@ -346,9 +380,44 @@ internal static class NoAdminChecks
         bool admin = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
             .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
         Console.WriteLine($"  info fingerprint run elevated={admin} ntfs={ntfs}: usn={first[4]} fileId={first[5]}");
-        if (ntfs) Check(first[4] != "0" && first[5] != "0", "fingerprint: per-file USN and file id read on NTFS");
+        if (ntfs)
+        {
+            // a fresh NTFS volume (or one whose journal was deleted) has no USN journal: every file's USN is 0 there, and the
+            // fingerprint rests on size + times + file id (checked below: a write still changes it)
+            bool? journal = VolumeHasUsnJournal(Path.GetPathRoot(Path.GetFullPath(file))!);
+            Console.WriteLine($"  info fingerprint volume USN journal: {(journal is null ? "unknown" : journal.Value ? "active" : "none")}");
+            Check(first[5] != "0", "fingerprint: file id read on NTFS");
+            if (journal == false) Check(first[4] == "0", "fingerprint: no USN journal on the volume - the per-file USN is 0 (size + times + file id carry it)");
+            else Check(first[4] != "0", "fingerprint: per-file USN read on NTFS with a journal");
+        }
         File.AppendAllText(file, "two");
         Check(global::KitveiHakodesh.Core.Common.DbFileFingerprint.Compute(file) != string.Join("|", first), "fingerprint: a write changes it");
+        // the same size, its write time put back: the change time (and the USN, with a journal) still moves it
+        string before = global::KitveiHakodesh.Core.Common.DbFileFingerprint.Compute(file);
+        DateTime written = File.GetLastWriteTimeUtc(file);
+        Thread.Sleep(20);
+        File.WriteAllText(file, "onesix");   // the same 6 bytes long as "onetwo"
+        File.SetLastWriteTimeUtc(file, written);
+        Check(global::KitveiHakodesh.Core.Common.DbFileFingerprint.Compute(file) != before, "fingerprint: a same-size write with its write time restored still changes it");
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle device, uint code, IntPtr inBuffer, int inSize,
+        byte[] outBuffer, int outSize, out int returned, IntPtr overlapped);
+
+    /// <summary>FSCTL_QUERY_USN_JOURNAL on the volume's root folder (no administrator needed): true = active, false = none
+    /// (ERROR_JOURNAL_NOT_ACTIVE / deletion in progress), null = could not ask.</summary>
+    private static bool? VolumeHasUsnJournal(string root)
+    {
+        using var handle = CreateFileW(root.TrimEnd('\\') + "\\", 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);   // FILE_FLAG_BACKUP_SEMANTICS
+        if (handle.IsInvalid) return null;
+        var data = new byte[80];
+        if (DeviceIoControl(handle, 0x000900f4, IntPtr.Zero, 0, data, data.Length, out _, IntPtr.Zero)) return true;
+        int error = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+        return error is 1179 or 1178 ? false : null;
     }
 
     public static int RunCrawler(char drive)

@@ -259,8 +259,17 @@ internal static class UserSpaceSearchCheck
 
     private static void FolderCheck()
     {
+        // a folder this check makes (a clean runner has no project folder there; the public documents folder exists on every
+        // Windows and any user may write it)
         string existing = @"C:\Users\Public\Documents";
-        string child = Path.Combine(existing, "KleiKodeshProject");
+        string child = Path.Combine(existing, "KhUserSpaceCheck-" + Environment.ProcessId);
+        Directory.CreateDirectory(child);
+        try { FolderCheckIn(existing, child); }
+        finally { try { Directory.Delete(child); } catch (IOException) { } }
+    }
+
+    private static void FolderCheckIn(string existing, string child)
+    {
         string Reason(string f, params string[] excl) => UserSpaceFolderCheck.Check(f, excl.ToList()).Reason;
 
         Check(UserSpaceFolderCheck.Check(child, []).Covered, "plain user folder is covered");
