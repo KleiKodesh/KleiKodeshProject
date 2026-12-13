@@ -6,6 +6,11 @@ name: Notebook live test
 
 on:
   workflow_dispatch:
+    inputs:
+      no_mark_stop:
+        description: 'Diagnostics: turn off moving a caret after a note mark to before it'
+        type: boolean
+        default: false
 
 jobs:
   notebook:
@@ -49,6 +54,7 @@ jobs:
         working-directory: KitveiHakodesh/vue-frontend
         env:
           NOTEBOOK_ARTIFACTS: ${{ github.workspace }}\notebook-artifacts
+          NB_NO_MARK_STOP: ${{ inputs.no_mark_stop && '1' || '' }}
         shell: pwsh
         run: |
           node e2e-hosted/run-hosted-rig.mjs --aot --notebook 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"

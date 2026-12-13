@@ -376,6 +376,7 @@ export function useFastDocViewEditor(options: {
     const held = { block }
     holdSent(block, 1)
     sentHolds.add(held)
+    if (import.meta.env.DEV) console.debug('[edit-trail] typing sent', JSON.stringify({ block, offset: start, length: sentText.length - start - end, text: text.slice(start, text.length - end), sentLength: sentText.length, newLength: text.length, redraw, shown: blockElement(block) ? domText(blockElement(block)!) : null }))
     let sent: Promise<FastDocViewEditResult>
     try {
       sent = session.edit({
@@ -683,6 +684,7 @@ export function useFastDocViewEditor(options: {
     const selection = hostWindow.getSelection()
     const anchor = selection?.anchorNode
     if (!selection?.isCollapsed || !anchor || composing.value || !host.value?.contains(anchor)) return false
+    if (import.meta.env.DEV && (hostWindow as unknown as { __fdvNoMarkStop?: boolean }).__fdvNoMarkStop) return false
     const root = (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)?.closest(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
     const moved = root && positionBeforeEmptyDrawnPart(root, anchor, selection.anchorOffset)
     if (!moved || markStopTried === anchor) { if (!moved) markStopTried = null; return false }
@@ -873,6 +875,7 @@ export function useFastDocViewEditor(options: {
       return
     }
     if (typeInPage(type, text, typedAt?.[0] ?? null, typedAt?.[1] ?? null)) return      // the browser draws it
+    if (import.meta.env.DEV) console.debug('[edit-trail] key via the model', JSON.stringify({ type, text, at: typedAt?.[0] ?? null, pendingInputs, known: typedAt?.[0] ? session.knownText(typedAt[0].block) ?? null : null, shown: typedAt?.[0] && blockElement(typedAt[0].block) ? domText(blockElement(typedAt[0].block)!) : null }))
     event.preventDefault()
     const caretAt = pendingInputs === 0 && !virtual ? selectionPlaces() : null
     if (structureInPage(type, caretAt?.[0] ?? null, caretAt?.[1] ?? null)) return       // the page draws it

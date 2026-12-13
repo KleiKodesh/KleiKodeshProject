@@ -366,6 +366,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
 
   await check('notebook: editing in the Pages view', async () => {
     await takePerf()
+    if (process.env.NB_NO_MARK_STOP === '1') { await page.evaluate(() => { window.__fdvNoMarkStop = true }); log('diagnostics: caret normalization after a note mark is off') }
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
     await waitFor('pages drawn', () => page.evaluate(() => document.querySelectorAll('.paged-block[data-block] [data-fast-doc-view-text-root], .paged-block[data-block][data-fast-doc-view-text-root]').length > 0), 30_000)
     await shot('05-pages')
