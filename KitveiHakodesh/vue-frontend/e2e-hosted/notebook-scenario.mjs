@@ -473,22 +473,27 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.type('סוף', { delay: 15 })
     await settle()
     const nonEmpty = async () => (await pageParagraphs(page)).map((p) => p.replace(/\u00a0/g, ' ')).filter((x) => x.trim())
-    // the find first (a find waits for the queued edits, so it is run before the paste is held back)
+    // the find first (a search waits for the queued edits, so it is run before the paste is held back)
     await page.keyboard.press('Control+f')
     const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
     await input.waitFor({ timeout: 5_000 })
     await input.fill('ענבלים')
     await waitFor('1 match', async () => { const st = (await fdv()).search; return !st.isSearching && st.matchCount === 1 }, 15_000)
       .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await fdv()).search)}`) })
+    await page.keyboard.press('Escape')
+    await caretToEnd()
     let pendingAtKey
     try {
-      // a paste at the end goes through the model (queued) and is held back; the find steps to its match meanwhile
+      // a paste at the end (the text has the focus) goes through the model (queued) and is held back; meanwhile the find
+      // bar comes back and steps to its match (a user command), Escape gives the text the focus, and a key is typed
       await page.evaluate(() => {
         window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve })
         const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
         const dt = new DataTransfer(); dt.setData('text/plain', 'מוצמד')
         host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
       })
+      await page.keyboard.press('Control+f')
+      await input.waitFor({ timeout: 5_000 })
       await input.press('Enter')
       await settle()
       await page.keyboard.press('Escape')
