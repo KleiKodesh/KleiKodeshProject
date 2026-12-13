@@ -35,7 +35,7 @@ export function resetZoom(): number {
 
 export interface ZoomHandlerOptions {
   zoom: Ref<number>
-  target?: Ref<HTMLElement | undefined | null> | HTMLElement | Window
+  target?: Ref<HTMLElement | undefined | null> | HTMLElement | Document | Window
   enabled?: Ref<boolean> | boolean
   /** Set to false to skip attaching the keyboard (Ctrl+±/0) handler. Defaults to true. */
   keyboard?: boolean

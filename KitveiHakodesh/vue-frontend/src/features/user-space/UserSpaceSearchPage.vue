@@ -85,7 +85,7 @@ const searchQuery = ref('')
 // The results' zoom, highlight and keyboard are the library search's (shared with FullTextSearchPage).
 const zoom = ref<number>(ZOOM_CONFIG.DEFAULT)
 const isSearchActive = computed(() => paneNavigation.activeTab?.route === '/user-space-search')
-useZoomHandler({ zoom, enabled: isSearchActive })
+useZoomHandler({ zoom, target: hostWindow.document, enabled: isSearchActive })
 watch(isSearchActive, (active) => { if (active) void refreshIndexes() })
 const resultsListRef = ref<InstanceType<typeof FolderTextSearchResultsList> | null>(null)
 function onResultsKeydown(event: KeyboardEvent): boolean {

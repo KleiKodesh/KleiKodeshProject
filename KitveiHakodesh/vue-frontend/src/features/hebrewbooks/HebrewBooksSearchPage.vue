@@ -112,7 +112,7 @@ const showOptionsCard = computed(() => (!indexesLoaded.value || indexReady.value
 
 const zoom = ref<number>(ZOOM_CONFIG.DEFAULT)
 const isSearchActive = computed(() => paneNavigation.activeTab?.route === '/hebrewbooks-search')
-useZoomHandler({ zoom, enabled: isSearchActive })
+useZoomHandler({ zoom, target: hostWindow.document, enabled: isSearchActive })
 // a book downloaded since is being indexed: its progress shows when the page is back
 watch(isSearchActive, (active) => { if (active) void refreshIndexes() })
 const resultsListRef = ref<InstanceType<typeof FolderTextSearchResultsList> | null>(null)
