@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace KitveiHakodesh.Core.SeforimDb
 {
@@ -22,6 +23,44 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (seifimId == null) return main;
             var seifim = GetAllAltTocEntries(seifimId.Value);
             return SeifimTocMerge.Merge(main, seifim, seifimId.Value);
+        }
+
+        /// <summary>
+        /// The line of the book's TOC entry that a scanned edition's bookmark stands for (the daf the PDF shows), or
+        /// null. <paramref name="titles"/> = the bookmark before it, the bookmark, the bookmark after it (null at an
+        /// end). A TOC entry with the bookmark's title counts only when the PDF's outline runs parallel to the TOC
+        /// there: the entry before or after it has the neighbouring bookmark's title (so a PDF whose bookmarks merely
+        /// share a title, an introduction or a chapter, keeps the book's saved place). Candidates: the same title
+        /// (FindTocEntriesByExactTitle, an index lookup), else a title written otherwise (more or fewer words, quotes;
+        /// <see cref="TocTitleKey"/>), equal keys first, then the longest. Each candidate costs two index seeks.
+        /// The main library's books only.
+        /// </summary>
+        public int? FindTocLineByTitle(int bookId, string? previousTitle, string title, string? nextTitle)
+        {
+            if (bookId >= SeforimDbLibraryId.SmallIdBand) return null;
+            var key = TocTitleKey.Of(title);
+            if (key.Length < 2) return null;
+            var previousKey = previousTitle is null ? "" : TocTitleKey.Of(previousTitle);
+            var nextKey = nextTitle is null ? "" : TocTitleKey.Of(nextTitle);
+            if (previousKey.Length == 0 && nextKey.Length == 0) return null;
+
+            return ParallelLineOf(bookId, ReadTocEntriesByExactTitle(bookId, title.Trim()), key, previousKey, nextKey)
+                ?? ParallelLineOf(bookId, ReadTocEntriesByTitleKey(bookId, key), key, previousKey, nextKey);
+        }
+
+        /// <summary>The line of the first candidate titled like <paramref name="key"/> (equal keys first) whose TOC neighbour has a neighbouring bookmark's title.</summary>
+        private int? ParallelLineOf(int bookId, List<(int Id, string Text, int LineIndex)> candidates, string key, string previousKey, string nextKey)
+        {
+            foreach (var candidate in candidates
+                .Where(c => TocTitleKey.Same(TocTitleKey.Of(c.Text), key))
+                .OrderBy(c => TocTitleKey.Of(c.Text) == key ? 0 : 1))
+            {
+                var (previous, next) = ReadTocNeighbourTitles(bookId, candidate.Id);
+                bool previousAgrees = previousKey.Length > 0 && previous is not null && TocTitleKey.Same(TocTitleKey.Of(previous), previousKey);
+                bool nextAgrees = nextKey.Length > 0 && next is not null && TocTitleKey.Same(TocTitleKey.Of(next), nextKey);
+                if (previousAgrees || nextAgrees) return candidate.LineIndex;
+            }
+            return null;
         }
 
         /// <summary>The book's Seifim structure when it merges into the main TOC: it exists, no

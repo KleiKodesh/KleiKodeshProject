@@ -69,6 +69,20 @@ public sealed class LineCharSumsArgs
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class LineCharSumsResult { public long[]? Sums { get; set; } }
 
+/// <summary><c>findTocLineByTitle</c>: the book line of the TOC entry titled like a scanned edition's bookmark.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class TocLineByTitleArgs
+{
+    public int BookId { get; set; }
+    /// <summary>The bookmarks before and after it (null at an end): the outline must run parallel to the TOC there.</summary>
+    public string? PreviousTitle { get; set; }
+    public string Title { get; set; } = "";
+    public string? NextTitle { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class TocLineByTitleResult { public int? LineIndex { get; set; } }
+
 /// <summary><c>getBookOpen</c>: the book and the window it opens on (see Core BookOpen).</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class BookOpenArgs

@@ -1237,6 +1237,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new BookByIdResult { Book = seforim.Queries.GetBookById(a.Id) }));
                 }
 
+                // A scanned edition's bookmark -> the book's line of that TOC entry (one indexed lookup).
+                case "findTocLineByTitle":
+                {
+                    var a = MsgPack.De<TocLineByTitleArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new TocLineByTitleResult { LineIndex = seforim.Queries.FindTocLineByTitle(a.BookId, a.PreviousTitle, a.Title ?? "", a.NextTitle) }));
+                }
+
                 // The flow layout's stretch weights, asked per stretch on demand (indexed range sums).
                 case "getLineCharSums":
                 {

@@ -155,6 +155,45 @@ namespace KitveiHakodesh.Core.SeforimDb
             WHERE te.bookId = @bookId
             ORDER BY te.id";
 
+        /// <summary>A book's TOC entries titled exactly @title (id, title, line): idx_toc_text, then the entries of that title.</summary>
+        public const string FindTocEntriesByExactTitle = @"
+            SELECT te.id, tt.text, l.lineIndex
+            FROM tocText tt
+            JOIN tocEntry te ON te.textId = tt.id AND te.bookId = @bookId
+            JOIN line l ON l.id = te.lineId
+            WHERE tt.text = @title
+            ORDER BY l.lineIndex
+            LIMIT 50";
+
+        /// <summary>
+        /// A book's TOC entries whose title, spaces and quotes dropped, ends with @key or is the end of it (a PDF
+        /// bookmark may carry more words, or fewer, before the same daf): longest titles first, at most 50. One
+        /// book's entries through the bookId index; the caller checks each candidate's title exactly.
+        /// </summary>
+        public const string FindTocEntriesByTitleKey = @"
+            WITH t AS (
+              SELECT te.id, tt.text, l.lineIndex, REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(tt.text, ' ', ''), '""', ''), '''', ''), '״', ''), '׳', '') AS bare
+              FROM tocEntry te
+              JOIN tocText tt ON tt.id = te.textId
+              JOIN line l ON l.id = te.lineId
+              WHERE te.bookId = @bookId)
+            SELECT id, text, lineIndex FROM t
+            WHERE length(bare) >= 2 AND (bare LIKE '%' || @key OR @key LIKE '%' || bare)
+            ORDER BY length(bare) DESC, lineIndex
+            LIMIT 50";
+
+        /// <summary>The title of the book's TOC entry just before @id in TOC order (idx_toc_book seek), or no row.</summary>
+        public const string GetPreviousTocTitle = @"
+            SELECT tt.text FROM tocEntry te JOIN tocText tt ON tt.id = te.textId
+            WHERE te.bookId = @bookId AND te.id < @id
+            ORDER BY te.id DESC LIMIT 1";
+
+        /// <summary>The title of the book's TOC entry just after @id in TOC order (idx_toc_book seek), or no row.</summary>
+        public const string GetNextTocTitle = @"
+            SELECT tt.text FROM tocEntry te JOIN tocText tt ON tt.id = te.textId
+            WHERE te.bookId = @bookId AND te.id > @id
+            ORDER BY te.id LIMIT 1";
+
         /// <summary>All alt_toc structures for a book.</summary>
         public const string GetAltTocStructures = @"
             SELECT id, key, title, heTitle

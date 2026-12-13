@@ -440,6 +440,14 @@ export async function getBookLineWindow(
   return toBookLineWindow(res, withDecorations)
 }
 
+/**
+ * The book's line of the TOC entry a scanned edition's bookmark stands for, or null (Core, indexed lookups): the bookmark
+ * with the ones before and after it, which must match the TOC entries around it (the outline runs parallel to the TOC).
+ */
+export async function findTocLineByTitle(bookId: number, previousTitle: string | null, title: string, nextTitle: string | null): Promise<number | null> {
+  return (await seforimOp<{ lineIndex: number | null }>('findTocLineByTitle', { bookId, previousTitle, title, nextTitle })).lineIndex ?? null
+}
+
 /** The summed character count of each [from[i], to[i]) range of a book's lines (the flow layout's
  *  stretch weights, asked per stretch). null on a library without `line.charCount`. */
 export async function getLineCharSums(bookId: number, from: number[], to: number[]): Promise<number[] | null> {

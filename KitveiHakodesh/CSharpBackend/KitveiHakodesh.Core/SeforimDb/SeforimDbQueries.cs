@@ -84,6 +84,41 @@ namespace KitveiHakodesh.Core.SeforimDb
             return new BookInfoData(book, level, bannerText, bannerBookTitle);
         }
 
+        /// <summary>The (id, title, line) of the book's TOC entries titled exactly <paramref name="title"/> (FindTocEntriesByExactTitle).</summary>
+        internal List<(int Id, string Text, int LineIndex)> ReadTocEntriesByExactTitle(int bookId, string title)
+            => ReadTocCandidates(SeforimDbSqlStrings.FindTocEntriesByExactTitle, bookId, "@title", title);
+
+        /// <summary>The (id, title, line) of the book's TOC entries that may carry the title key <paramref name="key"/> (FindTocEntriesByTitleKey).</summary>
+        internal List<(int Id, string Text, int LineIndex)> ReadTocEntriesByTitleKey(int bookId, string key)
+            => ReadTocCandidates(SeforimDbSqlStrings.FindTocEntriesByTitleKey, bookId, "@key", key);
+
+        private List<(int Id, string Text, int LineIndex)> ReadTocCandidates(string sql, int bookId, string name, string value)
+        {
+            var rows = new List<(int, string, int)>();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.Parameters.AddWithValue("@bookId", bookId);
+            cmd.Parameters.AddWithValue(name, value);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read()) rows.Add((reader.GetInt32(0), reader.GetString(1), reader.GetInt32(2)));
+            return rows;
+        }
+
+        /// <summary>The titles of the book's TOC entries just before and just after entry <paramref name="id"/> (null at either end).</summary>
+        internal (string? Previous, string? Next) ReadTocNeighbourTitles(int bookId, int id)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.Parameters.AddWithValue("@bookId", bookId);
+            cmd.Parameters.AddWithValue("@id", id);
+            cmd.CommandText = SeforimDbSqlStrings.GetPreviousTocTitle;
+            var previous = cmd.ExecuteScalar() as string;
+            cmd.CommandText = SeforimDbSqlStrings.GetNextTocTitle;
+            var next = cmd.ExecuteScalar() as string;
+            return (previous, next);
+        }
+
         /// <summary>The summed character count of each [from, to) range of a book's lines, at most
         /// <paramref name="maxRows"/> rows each (needs <c>line.charCount</c>; GetLineCharSums checks).</summary>
         internal long[] ReadLineCharSums(int bookId, int[] fromIndexes, int[] toIndexes, int maxRows)

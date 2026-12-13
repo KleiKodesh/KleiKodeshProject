@@ -34,8 +34,7 @@ import PdfNotesOverlay from './PdfNotesOverlay.vue'
 import { cancelPrintPdfFile, openUrlInSystemBrowser, printPdfFile, openLocalFile } from '@/webview-host/bridge'
 import { onWebviewEvent } from '@/webview-host/seforimDb'
 import { useTabStore } from '@/stores/tabStore'
-import { getAllTocEntries } from '@/webview-host/seforimApi'
-import { bookLineOfOutlineRow } from './outlineToBookToc'
+import { findTocLineByTitle } from '@/webview-host/seforimApi'
 import type { PdfOutlineEntry as BridgeOutlineEntry } from '@/stores/bookViewStore'
 import { usePdfSave } from './usePdfSave'
 import { usePdfDraft } from './usePdfDraft'
@@ -835,11 +834,15 @@ usePdfReaderShortcuts(root, container, pdf, {
 /** The option after `current` in `options` (the first when `current` is not among them). */
 /** For the commentary panels around the PDF (PdfReaderPage): the outline rows and the one the current page is in. */
 defineExpose({ outlineNodes: outline.nodes, activeOutlineNodeId: outline.activeNodeId })
-/** The text book's line of the page shown, when the PDF's outline is that book's TOC (a scanned edition of it); else null. */
+/**
+ * The text book's line of the page shown, when the PDF's outline runs parallel to the book's TOC there: the page's
+ * bookmark with its neighbours (outline order) looked up in Core; else null.
+ */
 async function shownBookLine(bookId: number): Promise<number | null> {
-  const active = outline.activeNodeId.value
-  if (active == null || !outline.nodes.value.length) return null
-  return bookLineOfOutlineRow(outline.nodes.value, active, await getAllTocEntries(bookId))
+  const nodes = outline.nodes.value
+  const at = nodes.findIndex((node) => node.id === outline.activeNodeId.value)
+  if (at < 0) return null
+  return findTocLineByTitle(bookId, nodes[at - 1]?.text ?? null, nodes[at]!.text, nodes[at + 1]?.text ?? null)
 }
 function cycle<V>(options: V[], current: V | null): V {
   return options[(options.indexOf(current as V) + 1) % options.length] as V
