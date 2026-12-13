@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 
@@ -8,6 +8,9 @@ const drive = vi.hoisted(() => ({
   path: 'R:\\docs' as string,                       // where the service says the folder is now ('' = not connected)
   frames: [] as Array<() => void>,                  // pending waits of the volumes stream
   listed: [] as string[],                           // folders listed, in order
+  deep: true,                                       // docs\sub\deep exists
+  held: [] as Array<() => void>,                    // listings held back while hold is on
+  hold: false,
 }))
 const VOLUME = vi.hoisted(() => ({ volumeId: '{0a0a0a0a-0000-4000-8000-00000000000a}', volumeSerial: 1, volumeLabel: 'STICK', relativePath: 'docs' }))
 
@@ -30,9 +33,12 @@ vi.mock('@/webview-host/bridge', () => ({
       yield { version: v }
     }
   },
+  // docs > sub > deep on every letter, unless the test took "deep" away
   listLocalFolder: async (path: string) => {
     drive.listed.push(path)
-    return { folders: [], folderTitles: [], files: ['note.txt'], fileTitles: [''] }
+    if (drive.hold) await new Promise<void>((resolve) => drive.held.push(resolve))
+    const folders = /\\docs$/i.test(path) ? ['sub'] : /\\sub$/i.test(path) && drive.deep ? ['deep'] : []
+    return { folders, folderTitles: folders.map(() => ''), files: ['note.txt'], fileTitles: [''] }
   },
 }))
 vi.mock('@/webview-host/seforimApi', () => ({ getCategoryContents: async () => ({ folders: [], books: [] }), getCategoryChain: async () => [] }))
@@ -45,11 +51,13 @@ import { useUserSpace } from './useUserSpace'
 const settle = async () => { for (let i = 0; i < 20; i++) { await nextTick(); await new Promise((r) => setTimeout(r, 0)) } }
 async function volumeChange(path: string) {
   drive.path = path
-  drive.frames.shift()?.()
+  for (const resolve of drive.frames.splice(0)) resolve()   // earlier tests' streams wait here too
   await settle()
 }
 
 describe('an open user-space root follows its drive live', () => {
+  beforeEach(() => { drive.listed = []; drive.deep = true; drive.hold = false; drive.held = [] })
+
   it('pulled out: the view leaves the root; back under another letter: the root opens under the new letter', async () => {
     setActivePinia(createPinia())
     await useUserSpaceStore().ensureLoaded()
@@ -58,7 +66,7 @@ describe('an open user-space root follows its drive live', () => {
     const root = space.ROOT.value.children[0]!
     space.enter(root)
     await settle()
-    expect(space.treeItems.value.map((i) => (i.kind === 'file' ? i.file.path : ''))).toEqual(['R:\\docs\\note.txt'])
+    expect(space.treeItems.value.filter((i) => i.kind === 'file').map((i) => (i.kind === 'file' ? i.file.path : ''))).toEqual(['R:\\docs\\note.txt'])
 
     await volumeChange('')   // pulled out
     expect(space.path.value.length).toBe(1)
@@ -77,6 +85,61 @@ describe('an open user-space root follows its drive live', () => {
     await volumeChange('S:\\docs')   // another letter while open: the view moves to the new letter's listing
     expect(space.path.value.length).toBe(2)
     expect(drive.listed.at(-1)).toBe('S:\\docs')
-    expect(space.treeItems.value.map((i) => (i.kind === 'file' ? i.file.path : ''))).toEqual(['S:\\docs\\note.txt'])
+    expect(space.treeItems.value.filter((i) => i.kind === 'file').map((i) => (i.kind === 'file' ? i.file.path : ''))).toEqual(['S:\\docs\\note.txt'])
+  })
+
+  const openPath = (space: ReturnType<typeof useUserSpace>) => space.path.value.slice(1).map((n) => n.title)
+  async function openDeep(space: ReturnType<typeof useUserSpace>) {
+    space.enter(space.ROOT.value.children[0]!)
+    await settle()
+    space.enter(space.path.value.at(-1)!.children.find((c) => c.title === 'sub')!)
+    await settle()
+    space.enter(space.path.value.at(-1)!.children.find((c) => c.title === 'deep')!)
+    await settle()
+  }
+
+  it('a new letter while folders below the root are open: each level opens again under the new letter', async () => {
+    setActivePinia(createPinia())
+    drive.path = 'S:\\docs'; drive.deep = true
+    await useUserSpaceStore().ensureLoaded()
+    const space = useUserSpace()
+    await settle()
+    await openDeep(space)
+    expect(openPath(space)).toEqual(['docs', 'sub', 'deep'])
+    await volumeChange('T:\\docs')
+    expect(openPath(space)).toEqual(['docs', 'sub', 'deep'])
+    expect(drive.listed.slice(-3)).toEqual(['T:\\docs', 'T:\\docs\\sub', 'T:\\docs\\sub\\deep'])
+    expect(space.treeItems.value.filter((i) => i.kind === 'file').map((i) => (i.kind === 'file' ? i.file.path : ''))).toEqual(['T:\\docs\\sub\\deep\\note.txt'])
+  })
+
+  it('a level that no longer exists under the new letter: the deepest one that does stays open', async () => {
+    setActivePinia(createPinia())
+    drive.path = 'T:\\docs'; drive.deep = true
+    await useUserSpaceStore().ensureLoaded()
+    const space = useUserSpace()
+    await settle()
+    await openDeep(space)
+    drive.deep = false
+    await volumeChange('U:\\docs')
+    expect(openPath(space)).toEqual(['docs', 'sub'])
+    expect(space.path.value.slice(1).map((n) => space.pathOf(n))).toEqual(['U:\\docs', 'U:\\docs\\sub'])
+    expect(space.treeItems.value.filter((i) => i.kind === 'file').map((i) => (i.kind === 'file' ? i.file.path : ''))).toEqual(['U:\\docs\\sub\\note.txt'])
+  })
+
+  it('the letter changes again before the reopen is done: the whole open path still opens under the newest letter', async () => {
+    setActivePinia(createPinia())
+    drive.path = 'V:\\docs'
+    await useUserSpaceStore().ensureLoaded()
+    const space = useUserSpace()
+    await settle()
+    await openDeep(space)
+    drive.hold = true
+    await volumeChange('W:\\docs')   // the reopen waits on the root listing
+    drive.hold = false
+    await volumeChange('X:\\docs')
+    for (const resolve of drive.held.splice(0)) resolve()
+    await settle()
+    expect(openPath(space)).toEqual(['docs', 'sub', 'deep'])
+    expect(space.pathOf(space.path.value.at(-1)!)).toBe('X:\\docs\\sub\\deep')
   })
 })
