@@ -201,21 +201,47 @@ function indexOf(node: Node): number {
  * type after it is the model's to type there, not the page's.
  */
 export function afterEmptyDrawnPart(root: Node, node: Node, offset: number): boolean {
-  if (node.nodeType === Node.TEXT_NODE && offset > 0 && (node as Text).data.slice(0, offset).length > 0) return false
+  return emptyDrawnPartBefore(root, node, offset) !== null
+}
+
+/** The drawn-only part with no text right before (node, offset) - no text between - or null. */
+function emptyDrawnPartBefore(root: Node, node: Node, offset: number): Element | null {
+  if (node.nodeType === Node.TEXT_NODE && offset > 0) return null
   // the node just before the position
   let previous: Node | null = node.nodeType === Node.TEXT_NODE ? node.previousSibling
     : offset > 0 ? node.childNodes[offset - 1] ?? null : node.previousSibling
   let at: Node | null = node.nodeType === Node.TEXT_NODE || offset === 0 ? node : null
   for (;;) {
     while (!previous && at && at !== root) { at = at.parentNode; previous = at && at !== root ? at.previousSibling : null }
-    if (!previous) return false
+    if (!previous) return null
     const locked = lockedText(previous)
-    if (locked !== null) return locked.length === 0
+    if (locked !== null) return locked.length === 0 ? previous as Element : null
     if (previous.nodeType === Node.TEXT_NODE) {
-      if ((previous as Text).data.length > 0) return false
-    } else if (previous.nodeName === 'BR') return false
+      if ((previous as Text).data.length > 0) return null
+    } else if (previous.nodeName === 'BR') return null
     else if (previous.lastChild) { previous = previous.lastChild; continue }
     at = previous
     previous = previous.previousSibling
   }
+}
+
+/**
+ * VS Code's injected text with cursor stops on its left only (model.ts InjectedTextCursorStops.Left): a caret right after
+ * a note's reference mark stands before it instead - before the mark and every wrapper that holds nothing but it (the
+ * reference's superscript run), where the model types (the text goes before the mark, in a plain run). Null: the
+ * position is not after such a mark.
+ */
+export function positionBeforeEmptyDrawnPart(root: Node, node: Node, offset: number): { node: Node; offset: number } | null {
+  let part: Node | null = emptyDrawnPartBefore(root, node, offset)
+  if (!part) return null
+  while (part.parentNode && part.parentNode !== root && part.parentNode.nodeType === Node.ELEMENT_NODE
+         && domText(part.parentNode) === '' && !(part.parentNode as Element).hasAttribute('data-fast-doc-view-text-root')
+         && (part.parentNode as Element).tagName !== 'P' && !/^H[1-6]$/.test((part.parentNode as Element).tagName))
+    part = part.parentNode
+  const parent = part.parentNode
+  if (!parent) return null
+  // the end of the text just before, when there is one: the browser types into that text node (its run, as the model does)
+  const before = part.previousSibling
+  if (before?.nodeType === Node.TEXT_NODE) return { node: before, offset: (before as Text).data.length }
+  return { node: parent, offset: Array.prototype.indexOf.call(parent.childNodes, part) }
 }

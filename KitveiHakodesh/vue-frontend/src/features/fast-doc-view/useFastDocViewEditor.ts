@@ -24,7 +24,7 @@ import {
   FAST_DOC_VIEW_EDIT_REFUSED,
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewParagraphStyleId, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
-import { afterEmptyDrawnPart, cutDrawnParagraphs, domOffset, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
+import { afterEmptyDrawnPart, cutDrawnParagraphs, positionBeforeEmptyDrawnPart, domOffset, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { FastDocViewEditSkipped, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
@@ -676,7 +676,22 @@ export function useFastDocViewEditor(options: {
   const caretPlace = shallowRef<Place | null>(null)
   /** The caret's last place in the text (kept when its row is windowed away; pinned while editing). */
   let lastCaret: Place | null = null
+  // A caret right after a note's reference mark stands before it (VS Code injected text, cursor stops Left): where the
+  // model types. Tried once per place: a browser that puts it back is left alone (typeInPage then types via the model).
+  let markStopTried: Node | null = null
+  function caretBeforeMark(): boolean {
+    const selection = hostWindow.getSelection()
+    const anchor = selection?.anchorNode
+    if (!selection?.isCollapsed || !anchor || composing.value || !host.value?.contains(anchor)) return false
+    const root = (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)?.closest(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
+    const moved = root && positionBeforeEmptyDrawnPart(root, anchor, selection.anchorOffset)
+    if (!moved || markStopTried === anchor) { if (!moved) markStopTried = null; return false }
+    markStopTried = anchor
+    selection.collapse(moved.node, moved.offset)
+    return true
+  }
   useEventListener(hostWindow.document, 'selectionchange', () => {
+    if (caretBeforeMark()) return       // the selection moved: this runs again for the new place
     if (virtual && !virtualShown()) virtual = null
     const places = selectionPlaces()
     caretPlace.value = places && places[0].block === places[1].block && places[0].offset === places[1].offset ? places[0] : null
