@@ -12,6 +12,7 @@ import TreeNode from '@/components/TreeNode.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import type { TreeNodeItem } from '@/components/treeTypes'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { showToast } from '@/composables/useToast'
 import { SegmentSearchTree } from '@/utils/segmentSearchTree'
 import type { PdfOutlineNode } from './usePdfOutline'
 import type { OutlineDropPosition, PdfOutlineEdit } from './usePdfOutlineEdit'
@@ -202,6 +203,7 @@ async function generateFromHeaders() {
   try {
     const added = await props.edit.generateFromHeaders(t('pdfReader.outline.fromHeadersGroup'))
     noHeaders.value = added === 0
+    if (added === 0) showToast(t('pdfReader.outline.fromHeadersNone'))
   } catch (error) {
     console.error('PdfReaderToc: building the contents from page headers failed', error)
   }
@@ -462,13 +464,9 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 .outline-row:hover .outline-row-menu {
   display: flex;
 }
-/* The button takes the page number's place instead of covering it. */
+/* On hover the button swaps in for the page number. */
 .outline-row:hover:has(.outline-row-menu) :deep(.tree-trailing) {
   visibility: hidden;
-}
-/* Rows without a page number: keep the label's text clear of the button. */
-.outline-row:hover:has(.outline-row-menu) :deep(.tree-label) {
-  padding-inline-end: 26px;
 }
 .is-dragging .outline-row-menu {
   display: none !important;
