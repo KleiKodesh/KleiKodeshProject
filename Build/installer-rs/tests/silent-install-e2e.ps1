@@ -48,7 +48,7 @@ function Start-Watch {
     Register-CimIndicationEvent -Query "SELECT * FROM __InstanceCreationEvent WITHIN 0.2 WHERE TargetInstance ISA 'Win32_Process'" -SourceIdentifier pcl | Out-Null
 }
 function Stop-Watch {
-    Start-Sleep -Milliseconds 800
+    Start-Sleep -Seconds 3   # WMI start events can lag a few seconds
     $events = @(Get-Event -SourceIdentifier pst -ErrorAction SilentlyContinue | ForEach-Object { $_.SourceEventArgs.NewEvent })
     $names = @($events | ForEach-Object { $_.ProcessName })
     $pidName = @{}; foreach ($e in $events) { $pidName[[int]$e.ProcessID] = $e.ProcessName }
