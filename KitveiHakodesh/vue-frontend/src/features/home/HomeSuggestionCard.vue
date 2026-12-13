@@ -234,8 +234,8 @@ function onRemove() {
         type="button"
         class="card-action card-action--remove"
         tabindex="-1"
-        :title="$t('home.card.remove')"
-        :aria-label="$t('home.card.remove')"
+        :title="card.removeTitle ?? $t('home.card.remove')"
+        :aria-label="card.removeTitle ?? $t('home.card.remove')"
         @click.stop="onRemove"
       >
         <IconDelete16Filled />

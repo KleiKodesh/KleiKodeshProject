@@ -191,6 +191,8 @@ export function useUserSpace() {
   // ── The tree ──────────────────────────────────────────────────────────────
   /** Root node id → the stored root it shows, for removing it. */
   const rootKeyById = new Map<number, string>()
+  /** Root node → the stored root it showed (kept across recomputes: the path's root step is matched by it when the root changes). */
+  const rootKeyByNode = new WeakMap<CategoryNode, string>()
 
   /** Root nodes of roots whose drive is not connected, by root key: greyed, marked, removable, never opened (no path to list). */
   const offlineNodes = new Map<string, CategoryNode>()
@@ -231,14 +233,30 @@ export function useUserSpace() {
     const children = roots.value.filter((root) => store.isConnected(root) || store.isOffline(root)).map((root) => {
       const node = rootNode(root)
       rootKeyById.set(node.id, userSpaceRootKey(root))
+      rootKeyByNode.set(node, userSpaceRootKey(root))
       return node
     })
     return { id: AREA_ROOT_ID, parentId: null, title: '', level: -1, children, books: [] }
   })
 
   const path = shallowRef<CategoryNode[]>([ROOT.value])
+  // The roots changed. The open path stays while its root step is still one of them. A root whose drive was pulled out (now an
+  // offline node) or whose drive came back under another letter (a new node for the new path) is another node: the view goes
+  // back to that root's new node, read afresh (its old listing is of the old letter, or of a drive that is gone) - or, offline
+  // or removed, to the top. Never an old listing left on screen.
   watch(ROOT, (root) => {
-    path.value = [root, ...path.value.slice(1)]
+    const step = path.value[1]
+    if (!step || root.children.includes(step)) {
+      path.value = [root, ...path.value.slice(1)]
+      return
+    }
+    const key = rootKeyByNode.get(step)
+    const now = key === undefined ? undefined : root.children.find((n) => rootKeyByNode.get(n) === key)
+    for (const node of path.value.slice(1)) unload(node)
+    if (now && !now.offline) {
+      path.value = [root, now]
+      void ensureLoaded(now)
+    } else path.value = [root]
   })
 
   const currentNode = computed(() => path.value[path.value.length - 1]!)

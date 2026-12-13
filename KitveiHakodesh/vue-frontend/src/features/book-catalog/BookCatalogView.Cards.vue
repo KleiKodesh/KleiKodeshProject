@@ -87,7 +87,9 @@ const cards = computed((): CardData[] =>
       : asNotebooks ? NOTEBOOK_ICON : isExtensionLibraryId(item.book.id) ? extensionLibraryIcon(item.book.id) : BOOK_ICON,
     color: item.kind === 'folder' ? documentIcon('folder').color : item.kind === 'file' ? fileIcon(item.file).color
       : asNotebooks ? NOTEBOOK.color : '#B5451B',
-    remove: item.kind === 'folder' && props.canRemove?.(item.node) ? () => emit('removeFolder', item.node) : undefined,
+    ...(item.kind === 'folder' && props.canRemove?.(item.node)
+      ? { remove: () => emit('removeFolder', item.node), removeTitle: t('userSpace.removeRoot') }
+      : {}),
     move:
       item.kind === 'folder' && props.canRemove?.(item.node)
         ? { title: t('userSpace.moveRoot'), events: reorder.handleEvents(item.node) as Record<string, (e: never) => void> }
