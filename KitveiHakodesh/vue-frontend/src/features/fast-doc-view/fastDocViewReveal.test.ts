@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { revealScroll } from './fastDocViewReveal'
+import { revealScroll, validRevealDelta } from './fastDocViewReveal'
 
 const view = { top: 0, bottom: 600 }
 describe('revealScroll (viewLines.ts CenterIfOutsideViewport)', () => {
@@ -11,4 +11,16 @@ describe('revealScroll (viewLines.ts CenterIfOutsideViewport)', () => {
     expect(revealScroll(view, { top: -500, bottom: 2000 }, () => ({ top: 1000, bottom: 1020 }))).toBe(710))
   it('a match taller than the viewport goes to its top', () =>
     expect(revealScroll(view, { top: -500, bottom: 3000 }, () => ({ top: 700, bottom: 1500 }))).toBe(700))
+})
+
+describe('revealScroll without a match rect', () => {
+  it('a tall block with its top outside goes to its top', () => expect(revealScroll(view, { top: 900, bottom: 3000 }, () => null)).toBe(900))
+  it('a tall block with its top inside: no scroll', () => expect(revealScroll(view, { top: 100, bottom: 3000 }, () => null)).toBeNull())
+})
+
+describe('validRevealDelta (scrollable.ts withScrollPosition)', () => {
+  it('kept inside the scroll range', () => expect(validRevealDelta(300, 100, 5000, 600)).toBe(300))
+  it('clamped at the end', () => expect(validRevealDelta(300, 4300, 5000, 600)).toBe(100))
+  it('clamped at the start', () => expect(validRevealDelta(-300, 20, 5000, 600)).toBe(-20))
+  it('a long reveal near the end becomes a short one', () => expect(Math.abs(validRevealDelta(500, 4390, 5000, 600))).toBe(10))
 })
