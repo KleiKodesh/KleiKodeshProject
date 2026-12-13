@@ -1414,7 +1414,7 @@ export function useFastDocViewEditor(options: {
       queueMicrotask(() => stop())
       // The notebook keeps the keys typed meanwhile until the editing host really has the focus: a key that reached the
       // page while the host was not mounted or focusable yet would land on the body and be lost.
-      (async () => {
+      void (async () => {
         await nextTick()
         for (let tries = 0; tries < 600; tries++) {
           const root = host.value
