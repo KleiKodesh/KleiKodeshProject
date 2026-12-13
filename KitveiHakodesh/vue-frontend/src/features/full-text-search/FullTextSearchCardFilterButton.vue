@@ -6,7 +6,7 @@ import { IconFilter20Regular } from '@iconify-prerendered/vue-fluent'
  * The filter button beside the search bar on a search page's empty card (library search, personal
  * files search). The page opens its filter panel on `toggle`; `el` is what the panel hangs from.
  */
-defineProps<{ label: string; active?: boolean; expanded?: boolean }>()
+defineProps<{ label: string; active?: boolean; expanded?: boolean; iconOnly?: boolean }>()
 const emit = defineEmits<{ toggle: [] }>()
 const el = ref<HTMLElement | null>(null)
 defineExpose({ el })
@@ -18,10 +18,11 @@ defineExpose({ el })
     class="card-filter-btn c-pointer hover-bg"
     :class="{ 'filter-active': active }"
     :aria-expanded="expanded"
+    :title="label"
     @click.stop="emit('toggle')"
   >
     <IconFilter20Regular />
-    <span class="card-filter-label">{{ label }}</span>
+    <span v-if="!iconOnly" class="card-filter-label">{{ label }}</span>
   </button>
 </template>
 

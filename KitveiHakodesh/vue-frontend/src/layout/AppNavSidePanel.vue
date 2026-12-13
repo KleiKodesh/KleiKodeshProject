@@ -169,7 +169,7 @@ function onSashDoubleClick() {
      the 28px search pill sits centred on it. */
   --page-bar-padding: 4px 6px 6px;
   /* The filter button's margin that centres it on the pill under this padding (default bar: 6px). */
-  --page-filter-btn-margin-top: -2px;
+  --page-filter-btn-margin-top: 0px;
 }
 .nav-side-panel.dragging {
   user-select: none;

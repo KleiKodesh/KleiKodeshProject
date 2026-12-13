@@ -392,7 +392,14 @@ internal static class NoAdminChecks
         }
         File.AppendAllText(file, "two");
         Check(global::KitveiHakodesh.Core.Common.DbFileFingerprint.Compute(file) != string.Join("|", first), "fingerprint: a write changes it");
-        // the same size, its write time put back: the change time (and the USN, with a journal) still moves it
+        // the same size, its write time put back: the change time (and the USN, with a journal) still moves it. NTFS only:
+        // FAT/exFAT keep no change time, so there the fingerprint is size + write time and this rewrite is not visible
+        // (a file-system limit; only hashing the content would catch it).
+        if (!ntfs)
+        {
+            Console.WriteLine("  info fingerprint: same-size rewrite with restored write time not checked (no change time on this file system)");
+            return;
+        }
         string before = global::KitveiHakodesh.Core.Common.DbFileFingerprint.Compute(file);
         DateTime written = File.GetLastWriteTimeUtc(file);
         Thread.Sleep(20);
