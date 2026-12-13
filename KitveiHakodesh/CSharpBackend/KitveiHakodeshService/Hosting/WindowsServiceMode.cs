@@ -33,15 +33,19 @@ public static class WindowsServiceMode
     /// </summary>
     public static bool IsInstalledCopy { get; } = IsWindowsService || RunsFromInstallFolder();
 
-    private static bool RunsFromInstallFolder()
+    private static bool RunsFromInstallFolder() => IsInstallFolder(
+        Path.GetDirectoryName(Environment.ProcessPath),
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+
+    /// <summary>True when <paramref name="exeDir"/> is the per-user install folder the installer
+    /// writes (installer-rs layout.rs, KitveiHakodeshServiceLauncher.InstalledExecutable) under
+    /// <paramref name="localAppData"/>: case-insensitive, trailing separators and "." / ".."
+    /// segments ignored. Internal for the selftest (KitveiHakodeshService.Tests --installed-copy-selftest).</summary>
+    internal static bool IsInstallFolder(string? exeDir, string? localAppData)
     {
-        string? exeDir = Path.GetDirectoryName(Environment.ProcessPath);
-        if (string.IsNullOrEmpty(exeDir)) return false;
-        // The per-user install folder the installer writes (installer-rs layout.rs,
-        // KitveiHakodeshServiceLauncher.InstalledExecutable).
-        string installed = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KleiKodesh", "KitveiHakodeshService");
-        return string.Equals(Path.GetFullPath(exeDir).TrimEnd('\\'), Path.GetFullPath(installed).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(exeDir) || string.IsNullOrEmpty(localAppData)) return false;
+        string installed = Path.Combine(localAppData, "KleiKodesh", "KitveiHakodeshService");
+        return string.Equals(Path.GetFullPath(exeDir).TrimEnd('\\', '/'), Path.GetFullPath(installed).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Ops that need the user's desktop or the user's Word. The hosts do these

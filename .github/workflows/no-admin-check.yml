@@ -1,0 +1,110 @@
+# "Never ask for admin" checks (installer --silent, file index background walk, updates in the
+# installed console copy). Everything prints into the log (NetFree blocks artifact downloads).
+#   gh workflow run no-admin-check.yml
+name: No-admin check
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release whose setup payload is reused (the setup exe itself is built from this commit)
+        default: v11.1.0
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Unit tests (may_elevate) + only SilentReporter overrides it
+        shell: bash
+        working-directory: Build/installer-rs
+        run: |
+          cargo test --bin kleikodesh-setup -- --nocapture
+          echo "may_elevate definitions:"; grep -rn "fn may_elevate" src
+          test "$(grep -rln 'fn may_elevate' src | sort | tr '\n' ' ')" = "src/install/mod.rs src/main.rs "
+          echo "run_elevated callers:"; grep -rn "run_elevated(" src | grep -v "pub fn run_elevated"
+          test "$(grep -rn 'run_elevated(' src | grep -v 'pub fn run_elevated' | wc -l)" -eq 2
+          grep -n "ensure_registered\|remove_service(\|service::remove" src/install/mod.rs
+      - name: Setup exe from this commit over the release payload
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: Build/installer-rs
+        run: |
+          $env:KK_VERSION = '99.0.0'
+          cargo build --release
+          if ($LASTEXITCODE) { throw 'cargo build failed' }
+          $rel = '${{ inputs.release }}'
+          gh release download $rel -R $env:GITHUB_REPOSITORY -p 'KleiKodeshSetup-*.exe' -D $env:RUNNER_TEMP/old
+          $old = (Get-ChildItem $env:RUNNER_TEMP/old -Filter *.exe)[0].FullName
+          $b = [IO.File]::ReadAllBytes($old)
+          $f = $b.Length - 32
+          if ([Text.Encoding]::ASCII.GetString($b, $f + 24, 8) -ne 'KKPAYLD2') { throw 'no payload footer' }
+          $offset = [BitConverter]::ToUInt64($b, $f)
+          $bare = [IO.File]::ReadAllBytes("$PWD/target/release/kleikodesh-setup.exe")
+          $out = [IO.File]::Create("$env:RUNNER_TEMP/KleiKodeshSetup-new.exe")
+          $out.Write($bare, 0, $bare.Length)
+          $out.Write($b, [int]$offset, $f - [int]$offset)
+          $footer = [byte[]]::new(32); [Array]::Copy($b, $f, $footer, 0, 32)
+          [Array]::Copy([BitConverter]::GetBytes([uint64]$bare.Length), 0, $footer, 0, 8)
+          $out.Write($footer, 0, 32); $out.Dispose()
+          Copy-Item $old "$env:RUNNER_TEMP/KleiKodeshSetup-old.exe"
+          Write-Host "release $rel setup $($b.Length) bytes, payload at $offset; new bare exe $($bare.Length) bytes"
+      - name: Install VSTO runtime (setup prerequisite)
+        run: choco install vstor2010 -y --no-progress
+      - name: Silent install end to end (standard user + admin)
+        shell: pwsh
+        run: ./Build/installer-rs/tests/silent-install-e2e.ps1 -NewSetup "$env:RUNNER_TEMP/KleiKodeshSetup-new.exe" -OldSetup "$env:RUNNER_TEMP/KleiKodeshSetup-old.exe"
+
+  service:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: Build the selftests
+        run: dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -c Debug -v q -nologo -o ${{ runner.temp }}/tests
+      - name: FAT32 test volume (MFT crawl fails there -> directory walk)
+        shell: pwsh
+        run: |
+          $vhd = "$env:RUNNER_TEMP\fat.vhdx"
+          $letter = 'RSTUVWXYZ'.ToCharArray() | Where-Object { -not (Test-Path "$($_):\") } | Select-Object -First 1
+          @("create vdisk file=`"$vhd`" maximum=128 type=expandable", "select vdisk file=`"$vhd`"", 'attach vdisk', 'convert mbr', 'create partition primary', 'format fs=fat32 quick label=KKTEST', "assign letter=$letter") | Set-Content "$env:RUNNER_TEMP\dp.txt" -Encoding ascii
+          diskpart /s "$env:RUNNER_TEMP\dp.txt" | Out-Host
+          "TESTDRIVE=$letter" >> $env:GITHUB_ENV
+      - name: File index walk in background mode
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP/tests/KitveiHakodeshService.Tests.exe" --crawler-background-selftest --drive $env:TESTDRIVE
+          if ($LASTEXITCODE) { throw "crawler selftest failed" }
+      - name: Installed copy gates (updates, installUpdate)
+        shell: pwsh
+        run: |
+          # The installer's version stamp, so the update check gets as far as the network (fake in the test).
+          New-Item HKCU:\SOFTWARE\KleiKodesh -Force | Out-Null
+          Set-ItemProperty HKCU:\SOFTWARE\KleiKodesh -Name Version -Value '0.0.1'
+          $tests = "$env:RUNNER_TEMP/tests"
+          $fail = 0
+          function Run([string]$exe, [string]$expect, [string]$what) {
+            Write-Host "`n### $what ($exe)"
+            & $exe --installed-copy-selftest --expect-installed $expect
+            if ($LASTEXITCODE) { $script:fail++ }
+          }
+          Run "$tests/KitveiHakodeshService.Tests.exe" false 'build output folder'
+          $inst = Join-Path $env:LOCALAPPDATA 'KleiKodesh\KitveiHakodeshService'
+          New-Item -ItemType Directory -Force $inst | Out-Null
+          Copy-Item "$tests/*" $inst -Recurse -Force
+          Run (Join-Path $inst 'KitveiHakodeshService.Tests.exe') true 'install folder'
+          Run (Join-Path $inst.ToUpperInvariant() 'KitveiHakodeshService.Tests.exe') true 'install folder, upper-case path'
+          $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($inst).ShortPath
+          Write-Host "short path: $short"
+          if ($short -ne $inst) { Run (Join-Path $short 'KitveiHakodeshService.Tests.exe') true 'install folder, 8.3 short path' }
+          $sib = Join-Path $env:LOCALAPPDATA 'KleiKodesh\KitveiHakodeshService2'
+          New-Item -ItemType Directory -Force $sib | Out-Null
+          Copy-Item "$tests/*" $sib -Recurse -Force
+          Run (Join-Path $sib 'KitveiHakodeshService.Tests.exe') false 'sibling folder'
+          if ($fail) { throw "$fail installed-copy run(s) failed" }

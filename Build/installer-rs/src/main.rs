@@ -97,3 +97,32 @@ impl install::Reporter for SilentReporter {
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A reporter that keeps the trait default, as the window's reporter does.
+    struct Interactive;
+
+    impl install::Reporter for Interactive {
+        fn step(&self, _: i18n::Text) {}
+        fn progress(&self, _: f32) {}
+        fn confirm_close(&self, _: &[RunningApp]) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn silent_mode_never_elevates() {
+        use install::Reporter;
+        assert!(!SilentReporter { close_apps: false }.may_elevate());
+        assert!(!SilentReporter { close_apps: true }.may_elevate());
+    }
+
+    #[test]
+    fn interactive_mode_may_elevate() {
+        use install::Reporter;
+        assert!(Interactive.may_elevate());
+    }
+}
