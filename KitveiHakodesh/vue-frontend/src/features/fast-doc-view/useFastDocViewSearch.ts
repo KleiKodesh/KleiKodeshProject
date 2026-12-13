@@ -33,6 +33,12 @@ export interface FastDocViewSearchOptions {
   language?: (text: string) => FastDocViewSearchLanguage | null
   /** A failed step: reopens on a "source changed" error (true), else false - useFastDocViewDocument's reopenIfSourceChanged. */
   reopenIfSourceChanged?: (caught: unknown, documentId: string) => Promise<boolean>
+  /**
+   * Another step source over the blocks (find / replace in editing mode: the paragraphs' own text with its options). Set:
+   * every run scans, never narrows to the previous query's hits (a longer regex may match where a shorter did not).
+   * An invalid pattern: the stepper answers an empty step that reached the end (and tells the user itself).
+   */
+  stepper?: (documentId: string, text: string, fromBlock: number, maxBlocks: number) => Promise<FastDocViewSearchStep>
   /** Rows the service scans per call at most (its own cap: a step past it would leave rows unsearched). Default FAST_DOC_VIEW_SEARCH_BLOCKS_PER_STEP. */
   blocksPerStep?: number
 }
@@ -86,7 +92,8 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
 
   /** One bounded scan of this search's scope. */
   const searchStep = (documentId: string, text: string, from: number, max: number) =>
-    options.scope === 'notes'
+    options.stepper ? options.stepper(documentId, text, from, max)
+    : options.scope === 'notes'
       ? options.api.searchNotes(documentId, text, false, from, max, options.language?.(text) ?? null)
       : options.api.search(documentId, text, false, from, max, options.language?.(text) ?? null)
 
@@ -219,7 +226,7 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
   const MAX_NARROWED_RUNS = 40
   /** Blocks per block-list search call (the service's FastDocViewOpenDocuments.MaxBlocksPerBlockListSearch). */
   const BLOCK_LIST_MAX = 20000
-  const searchBlocks = options.scope === 'notes' ? undefined : options.api.searchBlocks?.bind(options.api)
+  const searchBlocks = options.scope === 'notes' || options.stepper ? undefined : options.api.searchBlocks?.bind(options.api)
 
   /** The runs of adjacent blocks among `blocks` (ascending), each at most one search step long: [first, count]. */
   function blockRuns(blocks: readonly number[]): [number, number][] {
@@ -262,7 +269,7 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
     isSearching.value = true
     const startBlock = Math.max(0, options.currentBlock())
     const isCurrent = () => myGeneration === generation && options.documentId() === documentId
-    const isPlain = !options.language?.(text)
+    const isPlain = !options.language?.(text) && !options.stepper
     const isFinal = options.isIndexComplete?.() ?? true
     // Typed on from a finished plain search: only its hit blocks can match the longer text.
     const narrowedBlocks = previousRun && isPlain && isFinal && previousRun.documentId === documentId && text.trim() !== previousRun.text.trim() &&
@@ -388,6 +395,36 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
     isNavigationArmed = false
   }
 
+  /** The query searched again now (the text changed under it, or its options did), from the reader's block. */
+  function refresh() {
+    if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null }
+    return run(query.value)
+  }
+
+  /**
+   * Blocks `blocks` (ascending) searched again now (a replace changed them) and their counts replaced in one publish; the
+   * current match kept where it can be. Always scans (unlike the provisional recount, it waits for nothing).
+   */
+  async function recount(blocks: readonly number[]): Promise<void> {
+    const myGeneration = generation
+    const documentId = runningDocumentId
+    const text = runningText
+    if (!documentId || !text.trim() || blocks.length === 0) return
+    const recounted: number[] = []
+    const counts: number[] = []
+    for (const [first, count] of blockRuns(blocks)) {
+      const step = await searchStep(documentId, text, first, count)
+      if (myGeneration !== generation || options.documentId() !== documentId) return
+      let hit = 0
+      for (let block = first; block < first + count; block++) {
+        while (hit < step.hitBlocks.length && step.hitBlocks[hit]! < block) hit++
+        recounted.push(block)
+        counts.push(step.hitBlocks[hit] === block ? Math.max(1, step.hitCounts[hit] ?? 1) : 0)
+      }
+    }
+    replaceMatches(matches.value.withRowsRecounted(recounted, counts))
+  }
+
   function clear() {
     if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null }
     generation++
@@ -402,5 +439,5 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
     isNavigationArmed = false
   }
 
-  return { query, resultsQuery, matches, markWords, isLanguageSearch, matchCount, currentMatch, currentMatchAsBlock, isSearching, step, select, onReaderScroll, clear }
+  return { query, resultsQuery, matches, markWords, isLanguageSearch, matchCount, currentMatch, currentMatchAsBlock, isSearching, step, select, onReaderScroll, clear, refresh, recount }
 }

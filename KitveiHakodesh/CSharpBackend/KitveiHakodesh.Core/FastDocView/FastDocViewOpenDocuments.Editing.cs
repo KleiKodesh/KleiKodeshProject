@@ -46,6 +46,26 @@ public sealed class FastDocViewEditArgs
     public int? FontSizeHalfPoints { get; set; }
     /// <summary>"style": "Normal" or "Heading1".."Heading3" (the notebook's styles, found in the document by their Word names); null = Normal.</summary>
     public string? StyleId { get; set; }
+    /// <summary>"replaceMatches" (find / replace): what is found - <see cref="Query"/> as typed, or a .NET regex when <see cref="IsRegex"/>.</summary>
+    public string? Query { get; set; }
+    public bool MatchCase { get; set; }
+    public bool WholeWord { get; set; }
+    public bool IsRegex { get; set; }
+    /// <summary>"replaceMatches": the new text (<see cref="Text"/>; a regex's $1... expanded); -1 every match in <see cref="Block"/>..<see cref="EndBlock"/>, else only match number <see cref="Occurrence"/> of <see cref="Block"/>.</summary>
+    public int Occurrence { get; set; } = -1;
+}
+
+/// <summary>fastDocViewFind: one bounded find step of find / replace over the paragraphs (as the edit offsets count their text).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewFindArgs
+{
+    public string DocumentId { get; set; } = "";
+    public string Query { get; set; } = "";
+    public bool MatchCase { get; set; }
+    public bool WholeWord { get; set; }
+    public bool IsRegex { get; set; }
+    public int FromBlock { get; set; }
+    public int MaxBlocks { get; set; }
 }
 
 /// <summary>The document after an edit: the page lays it out again from <see cref="BlockCount"/> and puts the caret in <see cref="CaretBlock"/>.</summary>
@@ -66,6 +86,8 @@ public sealed class FastDocViewEditResult
     public int UnformattedRuns { get; set; }
     /// <summary>"format": tables in the range, left unformatted (not formatted yet); the page tells the user.</summary>
     public int SkippedTables { get; set; }
+    /// <summary>"replaceMatches": how many matches were replaced (0: nothing changed, no undo step).</summary>
+    public int Replaced { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -210,6 +232,14 @@ public sealed partial class FastDocViewOpenDocuments
                         Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
+                case "replaceMatches":
+                {
+                    var find = new DocxFindOptions(args.Query ?? "", args.MatchCase, args.WholeWord, args.IsRegex);
+                    int endBlock = args.Occurrence >= 0 ? args.Block : args.EndBlock;
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceMatches(endBlock, find, args.Text ?? "", args.Occurrence)));
+                    caret = outcome.Changed ? args.Block : -1;
+                    break;
+                }
                 case "split":
                     (int run, int offset) = DocxParagraphEditor.RunAt(docx.BlockXml(args.Block), args.Offset);
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphSplit(run, offset));
@@ -228,12 +258,26 @@ public sealed partial class FastDocViewOpenDocuments
             {
                 BlockCount = docx.BlockCount, CaretBlock = caret, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
-                UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables,
+                UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
             };
         });
         if (args.Action == "revert") Close(args.DocumentId);
         return edited;
     }
+
+    /// <summary>
+    /// One bounded step of find / replace: up to <see cref="FastDocViewOpenDocuments.MaxBlocksPerSearch"/> blocks from
+    /// <see cref="FastDocViewFindArgs.FromBlock"/>, each paragraph's text as the edit offsets count it (FastDocView
+    /// FindInParagraphs): hit blocks and counts only, as the library search's steps. An invalid regex: ArgumentException.
+    /// </summary>
+    public FastDocViewSearchResult Find(FastDocViewFindArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            DocxFindStep step = Editable(document).FindInParagraphs(args.FromBlock, Math.Min(Math.Max(0, args.MaxBlocks), MaxBlocksPerSearch),
+                new DocxFindOptions(args.Query, args.MatchCase, args.WholeWord, args.IsRegex));
+            return new FastDocViewSearchResult { HitBlocks = step.HitBlocks, HitCounts = step.HitCounts, NextBlock = step.NextBlock, ReachedEnd = step.ReachedEnd,
+                                                 ProvisionalBlocks = [], Words = [], Language = false };
+        });
 
     /// <summary>The paragraph's text as the edit offsets count it; the page edits a paragraph only when it shows this text.</summary>
     public string ParagraphText(string documentId, int block) =>

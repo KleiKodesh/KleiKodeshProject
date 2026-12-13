@@ -278,7 +278,7 @@ defineExpose({ focus: focusInput })
 
 <template>
   <Transition name="search-bar">
-    <div v-if="visible" class="search-bar" :class="{ 'bottom-anchored': isBottomAnchored }">
+    <div v-if="visible" class="search-bar" :class="{ 'bottom-anchored': isBottomAnchored, 'has-below': !!$slots.below }">
       <div class="search-inner">
         <!-- data-ctrlf-enabled: Ctrl+F with the caret already in this field is a no-op
              (useAppTitleBarShortcuts defers to it) instead of falling through to
@@ -376,6 +376,11 @@ defineExpose({ focus: focusInput })
 
       <slot name="panel" />
 
+      <!-- Optional second row under the field (e.g. the notebook editor's replace field and buttons). -->
+      <div v-if="$slots.below" class="below-row">
+        <slot name="below" />
+      </div>
+
     </div>
   </Transition>
 </template>
@@ -402,6 +407,16 @@ defineExpose({ focus: focusInput })
   border-radius: 8px;
   box-sizing: border-box;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.search-bar.has-below { flex-wrap: wrap; }
+
+.below-row {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-block-start: 2px;
 }
 
 .search-inner {

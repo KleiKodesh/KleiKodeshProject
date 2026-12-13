@@ -471,6 +471,8 @@
     "formatHeading2": "Heading 2",
     "formatHeading3": "Heading 3",
     "formatNormal": "Normal text",
+    "findInNotebook": "Find in the notebook",
+    "replaceInNotebook": "Replace in the notebook",
     "searchResults": "Search results",
     "moveBetweenResults": "Move between results",
     "openResult": "Open result",

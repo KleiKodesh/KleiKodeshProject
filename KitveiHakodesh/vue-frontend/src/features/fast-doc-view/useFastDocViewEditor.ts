@@ -205,7 +205,7 @@ export function useFastDocViewEditor(options: {
     const before = count()
     switch (action.action) {
       case 'text': case 'split': return { before, last: action.block }
-      case 'replace': case 'format': case 'style': return { before, last: action.endBlock }
+      case 'replace': case 'format': case 'style': case 'replaceMatches': return { before, last: action.endBlock }
       case 'join': {
         const last = joinLast ?? nextParagraph(action.block)
         joinLast = null
@@ -1314,6 +1314,18 @@ export function useFastDocViewEditor(options: {
      */
     replaceText: (block: number, offset: number, length: number, text: string) =>
       run(() => replace({ block, offset }, { block, offset: offset + length }, text)),
+    /**
+     * Find / replace (useFastDocViewFindReplace): one replace edit the service makes over its own matches, after the
+     * typing sent before it and the edits running (one undo step); resolves with the edit's result. The caret is not
+     * moved. Not queued behind keys waiting for their caret (those may be dropped, and this must always settle).
+     */
+    replaceMatches: (action: Extract<FastDocViewEditAction, { action: 'replaceMatches' }>): Promise<FastDocViewEditResult> =>
+      new Promise((resolve, reject) => {
+        run(async () => {
+          try { resolve(await session.edit(action)) } catch (error) { reject(error) }
+          return null
+        })
+      }),
   }
 }
 

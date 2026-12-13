@@ -52,6 +52,8 @@ import SelectionToolbar from '@/components/SelectionToolbar.vue'
 import { useContextMenuLongPress } from '@/composables/useContextMenuLongPress'
 import { useFastDocViewContextMenu } from './useFastDocViewContextMenu'
 import { useFastDocViewSpelling } from './useFastDocViewSpelling'
+import { useFastDocViewFindReplace } from './useFastDocViewFindReplace'
+import { IconTextCaseTitle16Regular, IconTextWholeWord16Regular, IconCodeText16Regular, IconChevronRight16Regular, IconArrowSwap16Regular } from '@iconify-prerendered/vue-fluent'
 import WordLinkTooltip from '@/features/book-view/lines/WordLinkTooltip.vue'
 import { useLinkPreviewTooltip } from '@/features/book-view/lines/useWordLinkTooltip'
 import FastDocViewNotesPane, { fastDocViewNoteKey } from './FastDocViewNotesPane.vue'
@@ -386,6 +388,8 @@ const searchVisible = ref(false)
 // A folder search's hit opens with its query in the bar (fastDocViewPendingSearch): while the bar still holds that text, the search reads
 // the same query language (wildcards, fuzzy words, several words) the folder search did, and the text marks the words it matched.
 const openedSearch = ref<{ query: string; maxWordDistance: number; requireOrdered: boolean } | null>(null)
+/** Editing mode's find / replace (made below, once the search and its shown state exist): the text search's step source. */
+let findReplace: ReturnType<typeof useFastDocViewFindReplace> | null = null
 const search = useFastDocViewSearch({
   api: fastDocViewApi,
   documentId: () => fastDocument.summary.value?.documentId,
@@ -393,6 +397,8 @@ const search = useFastDocViewSearch({
   language: (text) => (openedSearch.value && text.trim() === openedSearch.value.query ? openedSearch.value : null),
   isIndexComplete: () => fastDocument.isIndexComplete.value,
   reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
+  // editing mode: find / replace's own search over the paragraphs' text (match case, whole word, regex)
+  stepper: isEditable ? (documentId, text, from, max) => findReplace!.stepper(documentId, text, from, max) : undefined,
 })
 // The notes (footnotes, endnotes) are searched SEPARATELY, in the notes pane - as the book view
 // searches its commentary panel apart from its lines. A match in a note is never a match on the
@@ -451,6 +457,7 @@ function onScrollerMoveEnd(source: WindowedScrollerMoveSource) {
   if (source !== 'reader') return
   followPinnedNote.value = null
   search.onReaderScroll()
+  findReplace?.noteShown(null)       // the reader moved off the shown match: the next Replace shows the nearest first
   lastNavigatedHeadingId = null
 }
 // The book view's own landing (shared useWindowedRowLanding): a match never rests under the
@@ -559,8 +566,10 @@ async function onSearchStep(direction: 'forward' | 'backward') {
   }
   const match = search.step(direction)
   if (!match) return
-  // the Pages view follows the search bar's current match itself (FastDocViewPagedView: it draws the marks and brings it into view)
-  if (pagesView.value) { pagedStep.value++; return }
+  // the Pages view follows the search bar's current match itself (FastDocViewPagedView: it draws the marks and brings it into view);
+  // editing mode marks nothing in the HTML (find / replace highlights the drawn rows): the page holding the block is shown
+  if (pagesView.value && !isEditable) { pagedStep.value++; return }
+  findReplace?.noteShown(match)
   // The block's nth mark becomes the current one (setCurrentMark), as the book view's per-line occurrence.
   await landOnRow(match.block, { occurrence: match.occurrence, direction })
 }
@@ -578,7 +587,8 @@ const { blockHtml } = useFastDocViewBlockHtml({
   searchMarksFor(index) {
     // The query the shown results belong to (never the text still being typed), and only on a block that has matches.
     const resultsQuery = search.resultsQuery.value
-    const query = resultsQuery.trim() && contentSearchShown.value && search.matches.value.has(index) ? resultsQuery : ''
+    // editing mode: no marks in the editable HTML (find / replace highlights the drawn rows with the Custom Highlight API)
+    const query = !isEditable && resultsQuery.trim() && contentSearchShown.value && search.matches.value.has(index) ? resultsQuery : ''
     return { query, words: query && search.isLanguageSearch.value ? search.markWords.value : null }
   },
   readAloudWordFor(index) {
@@ -784,7 +794,7 @@ watch(() => shownSideMode.value, (mode, previous) => { if (previous === 'toc' &&
 const sideSearchShown = computed(() => tocVisible.value && sideMode.value === 'search')
 /** The text's search marks show: the bar open on the text, or the side bar's search tab. */
 /** What the Pages view marks: the query (and the words a query language matched) while the text search is shown. */
-const pagedHighlight = computed(() => search.resultsQuery.value.trim() && contentSearchShown.value
+const pagedHighlight = computed(() => !isEditable && search.resultsQuery.value.trim() && contentSearchShown.value
   ? { query: search.resultsQuery.value, words: search.isLanguageSearch.value ? search.markWords.value : null } : null)
 /** The match the search bar is on (its block and which of that block's matches). */
 const pagedStep = ref(0)                                          // each step of the bar lands again, also on the match it is already on
@@ -792,6 +802,36 @@ const pagedStep = ref(0)                                          // each step o
 watch(() => search.query.value, () => { pagedStep.value = 0 }, { flush: 'sync' })
 const pagedCurrentMatch = computed(() => (pagedStep.value > 0 &&pagedHighlight.value && search.matchCount.value ? search.currentMatchAsBlock() ?? null : null))
 const contentSearchShown = computed(() => (searchVisible.value && !isNotesSearch.value) || sideSearchShown.value)
+// Editing mode: find / replace (Ctrl+F, Ctrl+H) - the service finds over the paragraphs, the drawn rows are highlighted,
+// Replace changes one paragraph, Replace All is one edit (useFastDocViewFindReplace).
+findReplace = editor ? useFastDocViewFindReplace({
+  search,
+  documentId: () => fastDocument.summary.value?.documentId,
+  host: editingHost,
+  editor,
+  shown: () => contentSearchShown.value,
+  onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast) => listener(first, oldLast, newLast)),
+  land: (match) => landOnRow(match.block, { occurrence: match.occurrence, direction: 'forward' }),
+}) : null
+const replaceInputRef = ref<HTMLInputElement | null>(null)
+/** Ctrl+H: the bar open on the text with its replace row, the caret in the replace field (the find field when empty). */
+function openReplace() {
+  if (!findReplace) return
+  searchMode.value = 'content'
+  findReplace.replaceVisible.value = true
+  openSearch()
+  void nextTick(() => {
+    if (search.query.value.trim()) replaceInputRef.value?.focus()
+  })
+}
+function onReplaceKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') { closeSearch(); return }
+  if (event.key !== 'Enter' || !findReplace) return
+  event.preventDefault()
+  // Enter replaces the current match, Ctrl+Enter (VS Code: Ctrl+Alt+Enter) replaces all
+  if (event.ctrlKey || event.metaKey) void findReplace.replaceAll()
+  else void findReplace.replaceOne()
+}
 const sideSearchResults = useFastDocViewSearchResults({
   api: fastDocViewApi,
   documentId: () => fastDocument.summary.value?.documentId,
@@ -828,6 +868,7 @@ function onSideStep(previous: boolean) {
 function onSideSearchSelect(index: number) {
   aimSearchAtText()
   const match = search.select(index)
+  findReplace?.noteShown(match)
   if (match && pagesView.value) { pagedStep.value++; return }
   if (match) void landOnRow(match.block, { occurrence: match.occurrence, direction: 'forward' })
 }
@@ -914,6 +955,16 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   event.preventDefault()
   toolbarRef.value?.openCleanText()
 })
+// Editing mode: doc.find (Ctrl+F) and doc.replace (Ctrl+H) from the text or the find bar (re-bindable in Settings).
+useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
+  if (!findReplace || !pageElement.value?.contains(hostWindow.document.activeElement)) return
+  const id = shortcuts.which(event, ['doc.find', 'doc.replace'] as const)
+  if (!id) return
+  event.preventDefault()
+  event.stopImmediatePropagation()       // the app's Ctrl+H (app bar) and the reader's Ctrl+F listeners on this window too
+  if (id === 'doc.replace') openReplace()
+  else { searchMode.value = 'content'; openSearch() }
+}, { capture: true })
 // Ctrl+Arrow, as in the book view (RTL: Ctrl+Left = next). On the text, outside inputs.
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
@@ -1514,7 +1565,41 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           @query-change="activeSearch.query.value = $event"
           @next="onSearchStep('forward')"
           @prev="onSearchStep('backward')"
-        />
+        >
+          <!-- editing mode: VS Code's find options and the replace row (useFastDocViewFindReplace) -->
+          <template v-if="findReplace && !isNotesSearch" #options>
+            <button class="find-option" :class="{ on: findReplace.matchCase.value }" :aria-pressed="findReplace.matchCase.value"
+                    :title="$t('fastDocView.findReplace.matchCase')" @click="findReplace.matchCase.value = !findReplace.matchCase.value">
+              <IconTextCaseTitle16Regular />
+            </button>
+            <button class="find-option" :class="{ on: findReplace.wholeWord.value }" :aria-pressed="findReplace.wholeWord.value"
+                    :title="$t('fastDocView.findReplace.wholeWord')" @click="findReplace.wholeWord.value = !findReplace.wholeWord.value">
+              <IconTextWholeWord16Regular />
+            </button>
+            <button class="find-option" :class="{ on: findReplace.isRegex.value, invalid: findReplace.invalidPattern.value }" :aria-pressed="findReplace.isRegex.value"
+                    :title="findReplace.invalidPattern.value ? $t('fastDocView.findReplace.invalidRegex') : $t('fastDocView.findReplace.regex')"
+                    @click="findReplace.isRegex.value = !findReplace.isRegex.value">
+              <IconCodeText16Regular />
+            </button>
+            <button class="find-option replace-toggle" :class="{ open: findReplace.replaceVisible.value }" :aria-expanded="findReplace.replaceVisible.value"
+                    :title="shortcuts.textFor('doc.replace') ? `${$t('fastDocView.findReplace.toggleReplace')} (${shortcuts.textFor('doc.replace')})` : $t('fastDocView.findReplace.toggleReplace')"
+                    @click="findReplace.replaceVisible.value = !findReplace.replaceVisible.value">
+              <IconChevronRight16Regular />
+            </button>
+          </template>
+          <template v-if="findReplace && findReplace.replaceVisible.value && !isNotesSearch" #below>
+            <input ref="replaceInputRef" v-model="findReplace.replaceText.value" class="replace-input" type="text" spellcheck="false" autocomplete="off"
+                   :placeholder="$t('fastDocView.findReplace.replacePlaceholder')" @keydown="onReplaceKeydown" />
+            <button class="find-option" :disabled="activeSearch.matchCount.value === 0 || findReplace.isReplacing.value"
+                    :title="$t('fastDocView.findReplace.replace')" @click="findReplace.replaceOne()">
+              <IconArrowSwap16Regular />
+            </button>
+            <button class="replace-all" :disabled="activeSearch.matchCount.value === 0 || findReplace.isReplacing.value"
+                    :title="$t('fastDocView.findReplace.replaceAllTitle')" @click="findReplace.replaceAll()">
+              {{ $t('fastDocView.findReplace.replaceAll') }}
+            </button>
+          </template>
+        </ReadingSearchBar>
         <MessageBanner
           v-if="fastDocument.indexBuildFailed.value"
           severity="warning"
@@ -1676,9 +1761,51 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
 </template>
 
 <style scoped>
+:global(::highlight(fast-doc-view-find)) {
+  background-color: color-mix(in srgb, #f5a623 45%, transparent);
+}
+:global(::highlight(fast-doc-view-find-current)) {
+  background-color: #f5a623;
+  color: #000;
+}
 :global(::highlight(fast-doc-view-spelling)) {
   text-decoration: underline wavy #d13438;
   text-decoration-skip-ink: none;
+}
+.find-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  color: var(--text-secondary);
+}
+.find-option svg { width: 16px; height: 16px; }
+.find-option.on { color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 14%, transparent); }
+.find-option.invalid { color: var(--status-danger); }
+.find-option:disabled, .replace-all:disabled { opacity: 0.3; cursor: default; }
+.replace-toggle svg { transition: transform 120ms ease; }
+.replace-toggle.open svg { transform: rotate(90deg); }
+.replace-input {
+  width: 130px;
+  height: 24px;
+  margin-inline-start: 6px;
+  border: none;
+  background: none;
+  outline: none;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.replace-input::placeholder { color: var(--text-secondary); }
+.replace-all {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--text-primary);
+  white-space: nowrap;
 }
 .fast-doc-view-banner-action {
   flex: none;

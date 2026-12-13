@@ -3,7 +3,7 @@
  * FastDocViewOpenDocuments.Editing + NotebookFiles; one Dispatcher case per op).
  */
 import { serviceCall } from './serviceClient'
-import type { FastDocViewSummary } from './fastDocViewApi'
+import type { FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
 
 export interface NotebookFile {
   path: string
@@ -25,6 +25,8 @@ export interface FastDocViewEditResult {
   unformattedRuns: number
   /** 'format': tables in the range, left unformatted (not formatted yet); tell the user when > 0 */
   skippedTables: number
+  /** 'replaceMatches': how many matches were replaced (0: nothing changed, no undo step) */
+  replaced?: number
 }
 
 /** A save: the saved file opened again, or `changedOutside` (nothing written, the edits kept: ask the user). */
@@ -60,6 +62,19 @@ export type FastDocViewEditAction =
   | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number } & FastDocViewRunFormat)
   /** paragraph style on paragraphs block..endBlock; styleId null = Normal */
   | { action: 'style'; block: number; endBlock: number; styleId: FastDocViewParagraphStyleId | null }
+  /**
+   * find / replace: every match (FastDocViewFindOptions) in paragraphs block..endBlock becomes `text` (a regex's $1...
+   * expanded), or with `occurrence` >= 0 only that match of paragraph `block`; one undo step
+   */
+  | ({ action: 'replaceMatches'; block: number; endBlock: number; text: string; occurrence: number } & FastDocViewFindOptions)
+
+/** What find / replace looks for: `query` as typed, or a .NET regular expression (`isRegex`). */
+export interface FastDocViewFindOptions {
+  query: string
+  matchCase: boolean
+  wholeWord: boolean
+  isRegex: boolean
+}
 
 /** Paragraph styles the notebook template defines (NotebookTemplate.cs). */
 export type FastDocViewParagraphStyleId = 'Normal' | 'Heading1' | 'Heading2' | 'Heading3'
@@ -88,6 +103,16 @@ export async function notebookFile(folder: string, categoryPath: string[], title
 
 export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction): Promise<FastDocViewEditResult> {
   return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit }))!
+}
+
+/**
+ * One bounded find step of find / replace: up to `maxBlocks` blocks from `fromBlock` (the service caps it at 2000), each
+ * paragraph's text as edit offsets count it; hit blocks and counts only (the in-document search's step). Tables are not
+ * searched. An invalid regular expression rejects.
+ */
+export async function fastDocViewFind(documentId: string, options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep> {
+  return (await serviceCall<FastDocViewSearchStep>('fastDocViewFind', { documentId, ...options, fromBlock, maxBlocks }))
+    ?? { hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true }
 }
 
 /** The paragraph's text as edit offsets count it (its runs' texts; a tab '\t', a line break '\n'). */

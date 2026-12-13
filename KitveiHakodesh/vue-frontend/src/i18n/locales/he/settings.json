@@ -471,6 +471,8 @@
     "formatHeading2": "כותרת 2",
     "formatHeading3": "כותרת 3",
     "formatNormal": "טקסט רגיל",
+    "findInNotebook": "חיפוש במחברת",
+    "replaceInNotebook": "החלפה במחברת",
     "searchResults": "תוצאות חיפוש",
     "moveBetweenResults": "מעבר בין תוצאות",
     "openResult": "פתח תוצאה",

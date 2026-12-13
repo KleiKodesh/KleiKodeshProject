@@ -356,7 +356,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const blocks = view.blocks.value
     switch (action.action) {
       case 'text': case 'split': return action.block
-      case 'replace': case 'format': case 'style': return action.endBlock
+      case 'replace': case 'format': case 'style': case 'replaceMatches': return action.endBlock
       case 'join': {
         let next = action.block + 1
         while (blocks[next]?.kind === 'other') next++

@@ -231,6 +231,8 @@ public sealed class Dispatcher(
                 // Editing an open .docx (notebooks): edits, undo / redo, the crash journal, save (replies with the reopened document).
                 case "fastDocViewEdit":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Edit(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewEditArgs>(req.Args))));
+                case "fastDocViewFind":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Find(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewFindArgs>(req.Args))));
                 case "fastDocViewParagraphText":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewParagraphTextArgs>(req.Args);

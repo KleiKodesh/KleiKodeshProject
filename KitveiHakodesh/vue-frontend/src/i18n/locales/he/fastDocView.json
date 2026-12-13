@@ -96,6 +96,19 @@
   "pageNumberLeft": "שמאל",
   "pageNumberRight": "ימין",
   "pageNumberHebrew": "מספר עברי (א, ב, ג)",
+  "findReplace": {
+    "matchCase": "התאמת רישיות",
+    "wholeWord": "מילה שלמה בלבד",
+    "regex": "ביטוי רגולרי",
+    "invalidRegex": "ביטוי רגולרי לא תקין (או איטי מדי)",
+    "toggleReplace": "החלפה",
+    "replacePlaceholder": "החלף ב...",
+    "replace": "החלף (Enter)",
+    "replaceAll": "החלף הכול",
+    "replaceAllTitle": "החלף הכול (Ctrl+Enter)",
+    "replacedAll": "הוחלפו {count}",
+    "failed": "ההחלפה נכשלה"
+  },
   "formatBar": {
     "toggle": "סרגל עיצוב",
     "title": "עיצוב",

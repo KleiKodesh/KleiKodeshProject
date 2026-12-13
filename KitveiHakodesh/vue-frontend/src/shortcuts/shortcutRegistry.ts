@@ -156,6 +156,9 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'doc.format.heading2', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+Digit2'], label: L + 'formatHeading2' },
   { id: 'doc.format.heading3', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+Digit3'], label: L + 'formatHeading3' },
   { id: 'doc.format.normal', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+Digit0', 'Ctrl+Shift+KeyN'], label: L + 'formatNormal' },
+  // Find / replace in the notebook (useFastDocViewFindReplace): over the reader's Ctrl+F, and over the app bar's Ctrl+H while editing.
+  { id: 'doc.find', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyF'], label: L + 'findInNotebook' },
+  { id: 'doc.replace', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyH'], label: L + 'replaceInNotebook' },
 
   // ── PDF files: PDF.js's own keys plus the app's copy keys (usePdfReaderShortcuts) - fixed ──
   { id: 'pdf.find', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyF'], label: L + 'searchInDocument', fixed: true },
