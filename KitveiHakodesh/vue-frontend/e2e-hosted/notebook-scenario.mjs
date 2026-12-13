@@ -542,6 +542,65 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     return 'the find selected its match on the pages; the key replaced it'
   })
 
+  await check('notebook: a find landing read from the file (the drawn row hidden) lands on the right offset after a tab', async () => {
+    const fallbacksBefore = (await fdv()).findFallbackLandings
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.evaluate(() => window.__fastDocViewTest.pastePlain('טאב\tבגד צהוב'))
+    await settle()
+    const norm = async () => (await pageParagraphs(page)).map((p) => p.replace(/ /g, ' '))
+    await waitFor('the tab paragraph drawn', async () => (await norm()).includes('טאב\tבגד צהוב'), 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify((await norm()).slice(-4))}`) })
+    await page.evaluate(() => window.__fastDocViewTest.hideDrawnRowsFromFind(true))
+    let selected
+    try {
+      await page.keyboard.press('Control+f')
+      const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+      await input.waitFor({ timeout: 5_000 })
+      await input.fill('צהוב')
+      await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'צהוב' && !st.isSearching && st.matchCount === 1 }, 15_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await fdv()).search)}`) })
+      await input.press('Enter')
+      await waitFor('the landing read the file', async () => (await fdv()).findFallbackLandings > fallbacksBefore, 15_000)
+      await settle()
+      await page.keyboard.press('Escape')
+      selected = await page.evaluate(() => getSelection()?.toString() ?? null)
+    } finally {
+      await page.evaluate(() => window.__fastDocViewTest.hideDrawnRowsFromFind(false))
+    }
+    if (selected !== 'צהוב') throw new Error(`the landing selected ${JSON.stringify(selected)}, not the match (offset after the tab)`)
+    await page.keyboard.type('ירוק')
+    await waitFor('the key replaced exactly the match', async () => (await norm()).includes('טאב\tבגד ירוק'), 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify((await norm()).slice(-4))}`) })
+    return `the file's copy landed on offset ${'טאב\tבגד '.length} (after a tab); the key replaced the match`
+  })
+
+  await check('notebook: an Enter drawn while a save is out counts its row once', async () => {
+    await caretToEnd()
+    await page.keyboard.type('לפני', { delay: 15 })
+    await settle()
+    const before = (await fdv()).blockCount
+    const shownBefore = (await pageParagraphs(page)).length
+    try {
+      // edits held back (the test gate): the save and the Enter both wait in the queue, the Enter drawn at once
+      await page.evaluate(() => { window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve }) })
+      await page.keyboard.press('Control+s')
+      await page.keyboard.press('Enter')
+      await page.keyboard.type('אחרי', { delay: 15 })
+    } finally {
+      await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    }
+    await waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
+    await settle()
+    const after = (await fdv()).blockCount
+    const shownAfter = await pageParagraphs(page)
+    if (after !== before + 1) throw new Error(`block count ${before} -> ${after}, expected exactly ${before + 1}`)
+    if (shownAfter.length !== shownBefore + 1) throw new Error(`shown rows ${shownBefore} -> ${shownAfter.length}: ${JSON.stringify(shownAfter.slice(-4))}`)
+    if (shownAfter.at(-1) !== 'אחרי' || shownAfter.at(-2) !== 'לפני') throw new Error(`last rows ${JSON.stringify(shownAfter.slice(-3))}`)
+    await saveAndRead((d) => d.paragraphs.length === after && d.paragraphs.at(-1) === 'אחרי', 'Enter during a save')
+    return `${before} -> ${after} blocks, ${shownBefore} -> ${shownAfter.length} shown rows; the saved file has ${after} paragraphs`
+  })
+
   await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {
     await caretToEnd()
     const before = await pageParagraphs(page)
@@ -615,7 +674,15 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     }), 15_000).catch(async (e) => { throw new Error(`${e.message}: trail in the page log above`) })
     await page.keyboard.press('Escape')
     await page.keyboard.type('ע')
-    await waitFor('the key replaced the match', async () => (await pageParagraphs(page)).includes('ע'), 15_000)
+    const block45000 = () => page.evaluate(() => {
+      const root = document.querySelector('[data-index="45000"] [data-fast-doc-view-text-root]')
+      if (!root) return null
+      const copy = root.cloneNode(true)
+      for (const locked of copy.querySelectorAll('[contenteditable="false"]')) locked.remove()
+      return copy.textContent.replace(/\u200b/g, '')
+    })
+    await waitFor('the key replaced the match: block 45000 is exactly the key', async () => (await block45000()) === 'ע', 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: block 45000 ${JSON.stringify(await block45000())}`) })
       .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await pageParagraphs(page)).slice(0, 8))}`) })
     await page.keyboard.press('Control+z')
     await waitFor('the key undone', async () => (await pageParagraphs(page)).includes('שורה 45000'), 15_000)
@@ -660,7 +727,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const visibleBlocks = () => page.evaluate(() => [...document.querySelectorAll('.paged-block[data-block]')].filter((b) => b.offsetParent).map((b) => Number(b.dataset.block)))
     const shownAfter = await visibleBlocks()
     // the block's page brought back into view if the redraw moved it (the view keeps its reading position by anchor)
-    if (!shownAfter.includes(shownBlock)) { log(`block ${shownBlock} not shown after the refetch (shown ${shownAfter.slice(0, 3)}..${shownAfter.slice(-3)}): jumped to it`); await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), shownBlock) }
+    // the view keeps its reading position across a refetch: the block must still be shown, no jump to bring it back
+    if (!shownAfter.includes(shownBlock)) throw new Error(`block ${shownBlock} not shown after the refetch (shown ${shownAfter.slice(0, 3)}..${shownAfter.slice(-3)}): the view moved`)
     await waitFor('the shown page shows the file\'s new text', async () => (await shownText())?.startsWith('קקק '), 15_000)
       .catch(async (e) => { throw new Error(`${e.message}: block ${shownBlock} shows ${JSON.stringify(await shownText())}; shown blocks ${JSON.stringify((await visibleBlocks()).slice(0, 20))}; pages ${JSON.stringify(await page.evaluate(() => { const st = window.__fastDocViewTest.pagesState(); return st && { mounted: st.mountedPages, dirty: st.dirtyBlocks, err: st.lastError, visible: st.visiblePages } }))}`) })
     const after = await page.evaluate(() => window.__fastDocViewTest.pagesState())
@@ -669,8 +737,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     result('pages.refetch50k.dirtyBlocks', after.dirtyBlocks)
     result('pages.refetch50k.editPasses', after.editPasses - before.editPasses)
     if (!(after.dirtyBlocks > count / 2)) throw new Error(`most blocks should wait until shown: dirty ${after.dirtyBlocks} of ${count}`)
-    // laid out: the shown pages (a pass of 6 from the page before each change, as an edit) - not every page in the range
-    if (after.editPasses - before.editPasses > before.mountedPages + 2) throw new Error(`edit layout passes ${before.editPasses} -> ${after.editPasses} for ${before.mountedPages} shown pages`)
+    // one pass: the shown pages' dirty blocks are batched into one blocksChanged (FastDocView a29b4d7a)
+    if (after.editPasses - before.editPasses > 1) throw new Error(`edit layout passes ${before.editPasses} -> ${after.editPasses} for ${before.mountedPages} shown pages`)
     // far away: those pages are laid out when shown, so fewer blocks wait
     await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(40_000))
     const later = await waitFor('the dirty blocks shrink once far pages are shown', async () => {

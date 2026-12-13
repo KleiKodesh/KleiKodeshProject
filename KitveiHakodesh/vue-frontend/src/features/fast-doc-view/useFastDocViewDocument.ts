@@ -296,6 +296,13 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const countBefore = blockCount.value
     if (change.kind === 'all') {
       cache.markStaleWhere(() => true)
+      // this view's own drawn edit came back as the whole content: the file's count holds every draw it has taken, so
+      // the draws are acknowledged here (counted once - followSavedCopy and the summary check below would add them again)
+      if (change.origin !== undefined && change.origin === origin) {
+        editTrail('own edit came back whole', () => ({ localDelta, unacknowledgedDraws, count: change.blockCount }))
+        localDelta = 0
+        unacknowledgedDraws = 0
+      }
       const count = change.blockCount + localDelta
       // blocks past the new end go; the rest stay shown until fetched again
       if (count < blockCount.value) cache.splice(count, blockCount.value - 1, count - 1, withIndex)

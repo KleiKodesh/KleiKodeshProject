@@ -295,13 +295,12 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // each view fetches the change itself (the copy tells it, windowed); its typing not sent goes first
     for (const view of caughtUp(targets)) view.beforeRedraw()
   }
-
+  /** `view` drew an Enter or a join itself (its own blocks; nothing is drawn here): `texts` are the new paragraphs' texts. */
   /** `view` draws an Enter or a join itself: its blocks [first, first + removed) become `html`; `texts` the new paragraphs' texts. */
-  function drawLocally(view: NotebookView, first: number, removed: number, html: { kind: string; html: string }[], texts: [number, string][]): void {
+  function drawLocally(_view: NotebookView, first: number, removed: number, _html: { kind: string; html: string }[], texts: [number, string][]): void {
     editTrail('drawn locally', () => ({ first, removed, texts }))
     paragraphTexts.clear()
     for (const [index, text] of texts) paragraphTexts.set(index, text)
-    view.blocks.value.splice(first, removed, ...html.map((one) => block(one.kind, one.html)))
   }
 
   /** The paragraph's text as the service counts edit offsets ('' for a notebook not made yet), after the edits queued before it. */
@@ -330,17 +329,16 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     return othersAhead(view) ? undefined : paragraphTexts.get(index)
   }
 
-  /** The last block an edit changes, counted in `view` before it: a join takes the next paragraph and the markup before it. */
-  function lastBlockOf(view: NotebookView, action: FastDocViewEditAction): number {
-    const blocks = view.blocks.value
+  /**
+   * The last block an edit changes, for a view with no shapeOf (it draws no blocks): counted on the copy's block count. A
+   * join takes the next block (the view cannot see a markup block between; a view that can counts it in shapeOf).
+   */
+  function lastBlockOf(_view: NotebookView, action: FastDocViewEditAction): number {
+    const count = copy?.summary.blockCount ?? 0
     switch (action.action) {
       case 'text': case 'split': return action.block
       case 'replace': case 'format': case 'style': case 'replaceMatches': return action.endBlock
-      case 'join': {
-        let next = action.block + 1
-        while (blocks[next]?.kind === 'other') next++
-        return Math.min(next, blocks.length - 1)
-      }
+      case 'join': return Math.max(action.block, Math.min(action.block + 1, count - 1))
       default: return -1
     }
   }
@@ -418,7 +416,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
         const told = Number(typed?.data.block ?? -1)
         const detail = typed?.data.detail ?? message
         if (Number.isInteger(told) && told >= 0) throw new FastDocViewPlaceOutsideParagraph(told, told, detail, error)
-        throw new FastDocViewPlaceOutsideParagraph(action.block, Math.max(action.block, lastBlockOf(view, action)), detail, error)
+        throw new FastDocViewPlaceOutsideParagraph(action.block, Math.max(action.block, last), detail, error)
       }
       throw error
     })
@@ -430,7 +428,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       : action.action === 'replace' ? action.lines.length - 1 - (action.endBlock - action.block) : 0
     copy?.noteContentChanged(!reopened && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged }
-      : { kind: 'all', blockCount: result.blockCount, notesChanged })
+      : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin })
     const others = [...views].filter((one) => one !== view)
     const unexpected = !reopened && last >= 0 && drawn && result.blockCount !== before
     if (reopened || last < 0) editTrail('reload all', () => ({ action: action.action, reopened, last, before, result: result.blockCount }))

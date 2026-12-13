@@ -610,28 +610,43 @@ function editingHostElementOf(block: number): HTMLElement | null {
   return scrollerElement.value?.querySelector<HTMLElement>(`[data-index="${block}"]`) ?? null
 }
 /**
- * VS Code's revealRangeInCenterIfOutsideViewport (ScrollType.Smooth) for a match's places: viewLines.ts
- * _computeScrollTopToRevealRange, VerticalRevealType.CenterIfOutsideViewport - no scroll when the range is inside the
- * viewport, else its middle at the viewport's middle (cursorSurroundingLines 0 by default: no padding). The find widget
- * overlays the text and is not taken off the viewport (findWidget.ts adds a view zone above line 1 only).
+ * VS Code's revealRangeInCenterIfOutsideViewport (ScrollType.Smooth) for a match's places (viewLines.ts, read from main):
+ * - _computeScrollTopToRevealRange, VerticalRevealType.CenterIfOutsideViewport: the box is the whole lines of the range
+ *   (rule a: the blocks' rows); no scroll when it lies inside the viewport, else its middle goes to the viewport's middle.
+ *   A box taller than the viewport: VS Code's lines are wrapped view lines, never taller than it, so the match's own
+ *   rect is centred instead (a block's top could leave the match off screen).
+ * - Padding 0: paddingTop is max(cursorSurroundingLines, sticky lines) lines; cursorSurroundingLines is 0 by default and
+ *   there is no sticky scroll here.
+ * - onCursorStateChanged's reveal: a move of at most one line height scrolls at once (ScrollType.Immediate), else smooth.
+ * The find widget overlays the text and is not taken off the viewport (findWidget.ts adds a view zone above line 1 only).
  */
 function revealInCenterIfOutsideViewport(places: [{ block: number; offset: number }, { block: number; offset: number }]) {
   const viewport = editingHost.value
   const startElement = editingHostElementOf(places[0].block)
   if (!viewport || !startElement) return
+  const endElement = places[1].block === places[0].block ? startElement : editingHostElementOf(places[1].block) ?? startElement
   const root = startElement.querySelector<HTMLElement>('[data-fast-doc-view-text-root]') ?? startElement
-  const start = domPosition(root, places[0].offset)
-  const endRoot = places[1].block === places[0].block ? root : editingHostElementOf(places[1].block)
-  const end = endRoot && domPosition(endRoot, places[1].offset)
-  const range = viewport.ownerDocument.createRange()
-  if (start) range.setStart(start.node, start.offset); else range.selectNodeContents(root)
-  if (start && end) range.setEnd(end.node, end.offset)
-  const rect = range.getBoundingClientRect().height ? range.getBoundingClientRect() : startElement.getBoundingClientRect()
   const view = viewport.getBoundingClientRect()
-  if (rect.top >= view.top && rect.bottom <= view.bottom) return
-  const center = (view.top + view.bottom) / 2
-  viewport.scrollBy({ top: (rect.top + rect.bottom) / 2 - center, behavior: 'smooth' })
+  const boxTop = startElement.getBoundingClientRect().top
+  const boxBottom = endElement.getBoundingClientRect().bottom
+  if (boxTop >= view.top && boxBottom <= view.bottom) return
+  let middle = (boxTop + boxBottom) / 2
+  if (boxBottom - boxTop > view.height) {
+    const start = domPosition(root, places[0].offset)
+    const endRoot = endElement.querySelector<HTMLElement>('[data-fast-doc-view-text-root]') ?? endElement
+    const end = domPosition(endRoot, places[1].offset)
+    const range = viewport.ownerDocument.createRange()
+    if (start) range.setStart(start.node, start.offset); else range.selectNodeContents(root)
+    if (start && end) range.setEnd(end.node, end.offset)
+    const rect = range.getBoundingClientRect()
+    if (rect.height) middle = (rect.top + rect.bottom) / 2
+  }
+  const delta = middle - (view.top + view.bottom) / 2
+  const lineHeight = parseFloat(hostWindow.getComputedStyle(root).lineHeight) || root.getBoundingClientRect().height
+  viewport.scrollBy({ top: delta, behavior: Math.abs(delta) <= lineHeight ? 'instant' : 'smooth' })
 }
+/** Test builds: find landings read the file's copy of a block, never the drawn row (the fallback's live check). */
+let testHideDrawnRowsFromFind = false
 /** A block's HTML with the search query's matches marked (only while searching, only rendered blocks). */
 // Pictures: the block HTML names them by id; their sources come one by one, for the shown blocks only.
 // An empty picture may mean the file changed on disk (the service closed it): a cheap call on the document finds out and reopens.
@@ -873,7 +888,8 @@ findReplace = editor ? useFastDocViewFindReplace({
   find: props.editing?.find ? (options, from, max) => { editor?.sendPendingTyping(); return props.editing!.find!(options, from, max) } : undefined,
   shown: () => contentSearchShown.value,
   onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast) => listener(first, oldLast, newLast)),
-  blockRow: (block) => editingHostElementOf(block),
+  // the live test can hide the drawn rows from the landing (test builds only), to drive the file's copy of the block
+  blockRow: (block) => testHideDrawnRowsFromFind ? null : editingHostElementOf(block),
   fileBlock: props.editing ? async (block) => {
     const session = props.editing!
     editor?.sendPendingTyping()
@@ -1256,6 +1272,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     },
     /** Editing: every view drawn again from the file (the session's reloadAll), windowed. */
     reloadAll: () => props.editing?.reloadAll(),
+    /** Find landings read the file's copy of the block (matchPlaces' fallback), never the drawn row. */
+    hideDrawnRowsFromFind: (on: boolean) => { testHideDrawnRowsFromFind = on },
     /** Editing: a plain-text paste at the caret, as the context menu's Paste. */
     pastePlain: (text: string) => editor?.pasteText(text),
     /**

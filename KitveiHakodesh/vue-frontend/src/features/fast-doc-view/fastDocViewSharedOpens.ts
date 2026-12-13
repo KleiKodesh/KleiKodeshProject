@@ -44,7 +44,8 @@ export type FastDocViewContentChange =
   /** `notesChanged`: the notes changed too (made, deleted, renumbered, a note's text): the notes are listed again */
   /** `madeBy`: the view whose editor made the edit, drawn or not (its own splices move its editor's places) */
   | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean }
-  | { kind: 'all'; blockCount: number; notesChanged?: boolean }
+  /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block) */
+  | { kind: 'all'; blockCount: number; notesChanged?: boolean; origin?: unknown }
 
 /** One holder's hold on a shared copy. */
 export interface SharedOpenHandle {
