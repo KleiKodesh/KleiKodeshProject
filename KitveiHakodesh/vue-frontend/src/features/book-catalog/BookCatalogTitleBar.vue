@@ -12,6 +12,8 @@ defineProps<{
   path: CategoryNode[]
   /** Which face the bar is showing: the search field, or the path. */
   showSearch: boolean
+  /** A fixed view (the embedded book picker): no view menu. */
+  hideViewMenu?: boolean
 }>()
 defineEmits<{
   setView: [BooksView]
@@ -88,6 +90,7 @@ const VIEW_LABELS = {
       <!-- Page-specific buttons beside the view menu (UserSpace's add/remove). -->
       <slot name="actions" />
       <ViewModeDropdown
+        v-if="!hideViewMenu"
         class="pill-btn"
         :model-value="view"
         :labels="VIEW_LABELS"

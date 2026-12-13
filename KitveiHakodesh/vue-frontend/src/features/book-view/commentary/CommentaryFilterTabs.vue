@@ -8,7 +8,7 @@
  * frame belong to whoever renders it (CommentaryPanelHost, BookViewPage for 'bottom').
  */
 import { computed, defineAsyncComponent, ref } from 'vue'
-import { IconBookOpen16Regular, IconFilter16Regular, IconTextBulletListTree16Regular } from '@iconify-prerendered/vue-fluent'
+import { IconLibrary16Regular, IconFilter16Regular, IconTextBulletListTree16Regular } from '@iconify-prerendered/vue-fluent'
 import type { BookRow } from '@/webview-host/queries.types'
 import ReaderSideModes from '@/components/sideBar/ReaderSideModes.vue'
 import type { ReaderSideMode } from '@/components/sideBar/readerSideBarTypes'
@@ -34,7 +34,7 @@ const modes = computed<ReaderSideMode<CommentaryFilterTab>[]>(() => [
   ...(tocEntries.value.length
     ? [{ id: 'toc' as const, icon: IconTextBulletListTree16Regular, label: 'bookView.commentary.toc', iconClass: 'dir-icon-ltr' }]
     : []),
-  { id: 'book', icon: IconBookOpen16Regular, label: 'bookView.commentary.book' },
+  { id: 'book', icon: IconLibrary16Regular, label: 'bookView.commentary.book' },
 ])
 const tab = computed<CommentaryFilterTab>({
   get: () => {
@@ -134,11 +134,11 @@ function onTocSelect(entry: TocEntry) {
   font-size: 12px;
   color: var(--text-secondary);
 }
-/* The catalog needs room: the dropdown takes the column's full width on this tab. */
+/* The catalog in list view: a narrow column is enough. */
 .book-tab {
   display: flex;
   flex-direction: column;
-  width: 100vw;
+  width: 260px;
   max-width: 100%;
 }
 .linked-row {
