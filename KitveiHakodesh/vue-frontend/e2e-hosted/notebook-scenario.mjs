@@ -495,7 +495,10 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       })
       await page.keyboard.press('Control+f')
       await input.waitFor({ timeout: 5_000 })
-      await input.press('Enter')
+      // the step is the find box's own Enter: the box must hold the focus (else the Enter would be the text's)
+      await waitFor('the find box focused', () => page.evaluate(() => document.activeElement?.tagName === 'INPUT' && !!document.activeElement.closest('.fast-doc-view-main')), 5_000)
+        .catch(async (e) => { throw new Error(`${e.message}: focus on ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200))}`) })
+      await page.keyboard.press('Enter')
       await settle()
       await page.keyboard.press('Escape')
       pendingAtKey = (await fdv())?.editorPendingInputs
@@ -631,7 +634,13 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     }, 60_000)
     await sleep(1_000)
     // a shown block changed in the file behind the page's back: the page still shows the old text
-    const shownBlock = await page.evaluate(() => Number([...document.querySelectorAll('.paged-block[data-block]')].find((b) => b.offsetParent && /שורה \d/.test(b.textContent)).dataset.block))
+    // a block inside the viewport (not a mounted page above or below it)
+    const shownBlock = await page.evaluate(() => {
+      const view = document.querySelector('[contenteditable="true"]:has(.paged-block)')?.getBoundingClientRect()
+      const inside = (b) => { const r = b.getBoundingClientRect(); return view && r.height > 0 && r.top >= view.top && r.bottom <= view.bottom }
+      return Number([...document.querySelectorAll('.paged-block[data-block]')].find((b) => inside(b) && /שורה \d/.test(b.textContent))?.dataset.block ?? NaN)
+    })
+    if (!Number.isFinite(shownBlock)) throw new Error('no block with text inside the Pages viewport')
     const changed = await page.evaluate((block) => window.__fastDocViewTest.serviceEdit({ action: 'text', block, offset: 0, length: 0, text: 'קקק ' }), shownBlock)
     if (changed.error) throw new Error(`the service edit failed: ${changed.error}`)
     const shownText = () => page.evaluate((block) => document.querySelector(`.paged-block[data-block="${block}"]`)?.textContent ?? null, shownBlock)
@@ -659,7 +668,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     result('pages.refetch50k.passes', after.passes - before.passes)
     if (!(after.dirtyBlocks > count / 2)) throw new Error(`most blocks should wait until shown: dirty ${after.dirtyBlocks} of ${count}`)
     // laid out: the shown pages (a pass of 6 from the page before each change, as an edit) - not every page in the range
-    if (after.passes - before.passes > after.mountedPages + 2) throw new Error(`layout passes ${before.passes} -> ${after.passes} for ${after.mountedPages} shown pages`)
+    if (after.passes - before.passes > before.mountedPages + 2) throw new Error(`layout passes ${before.passes} -> ${after.passes} for ${before.mountedPages} shown pages`)
     // far away: those pages are laid out when shown, so fewer blocks wait
     await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(40_000))
     const later = await waitFor('the dirty blocks shrink once far pages are shown', async () => {
@@ -680,7 +689,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     result('pages.reloadAll50k.ms', reloadMs)
     if (!(reloaded.dirtyBlocks > count / 2)) throw new Error(`a whole redraw laid out every page: dirty ${reloaded.dirtyBlocks} of ${count}`)
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
-    return `refetch ${ms} ms (${after.passes - before.passes} passes, ${after.mountedPages} shown pages); ${after.dirtyBlocks} -> ${later.dirtyBlocks} dirty after a jump; reloadAll ${reloadMs} ms`
+    return `refetch ${ms} ms (${after.passes - before.passes} passes, ${before.mountedPages} shown pages); ${after.dirtyBlocks} -> ${later.dirtyBlocks} dirty after a jump; reloadAll ${reloadMs} ms`
   })
 
   await check('notebook: the 50k paste undone', async () => {
