@@ -184,6 +184,7 @@ function onDraftCompositionEnd(event: CompositionEvent) {
 }
 
 function sendDraftEdit(action: Parameters<typeof notebook.edit>[0]) {
+  console.debug('[notebooks] draft edit', JSON.stringify(action), JSON.stringify(draft.value))
   pendingDraftEdits++
   draftEdits = draftEdits.then(() => notebook.edit(action)).catch((error) => {
     console.error('[notebooks] typing in a new notebook failed', error)
@@ -194,6 +195,7 @@ function sendDraftEdit(action: Parameters<typeof notebook.edit>[0]) {
     const path = notebook.filePath()
     if (!path || !notebook.summary.value) return
     beginHandOver()
+    console.debug('[notebooks] hand-over at', JSON.stringify(draft.value))
     session.value = sessionFor(path, { block: draft.value.length - 1, offset: draft.value.at(-1)!.length })
   })
 }

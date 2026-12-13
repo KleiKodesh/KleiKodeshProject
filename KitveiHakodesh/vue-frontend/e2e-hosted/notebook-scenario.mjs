@@ -124,16 +124,14 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     }, [BOOK_ID, TITLE, folder])
     const draft = page.locator('.notebook-draft')
     await draft.waitFor({ timeout: 30_000 })
-    await draft.click()
-    // where each key of the hand-over goes (printed when a key is lost)
     await page.evaluate(() => {
       const trail = window.__nbKeyTrail = []
       const where = (t) => t ? `${t.tagName ?? t.nodeName}.${String(t.className ?? '').slice(0, 40)}` : String(t)
-      window.addEventListener('keydown', (e) => trail.push(`kd ${e.key} -> ${where(e.target)} draft=${!!document.querySelector('.notebook-draft')}`), true)
-      window.addEventListener('keydown', (e) => trail.push(`kd-end ${e.key} prevented=${e.defaultPrevented}`), false)
-      window.addEventListener('beforeinput', (e) => trail.push(`bi ${e.inputType} ${e.data} -> ${where(e.target)}`), true)
-      window.addEventListener('beforeinput', (e) => trail.push(`bi-end ${e.data} prevented=${e.defaultPrevented}`), false)
+      for (const type of ['keydown', 'beforeinput', 'input', 'focusin', 'compositionend'])
+        window.addEventListener(type, (e) => trail.push(`${type} ${e.key ?? e.data ?? ''} -> ${where(e.target)} active=${where(document.activeElement)}`), true)
     })
+    await draft.click()
+    await page.keyboard.type('א')
     // more keys at once, while the notebook is made and its editor comes up (the hand-over): none may be lost
     await page.keyboard.type(HAND_OVER_KEYS, { delay: 15 })
     await waitFor('the editor on the made file', async () => {
