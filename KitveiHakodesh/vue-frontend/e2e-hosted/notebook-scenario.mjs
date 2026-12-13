@@ -446,10 +446,14 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       const dt = new DataTransfer(); dt.setData('text/plain', 'קליק')
       host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
     })
-    await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
-    const pendingAtClick = (await fdv())?.editorPendingInputs
-    await page.keyboard.type('צ')
-    await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    let pendingAtClick
+    try {
+      await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+      pendingAtClick = (await fdv())?.editorPendingInputs
+      await page.keyboard.type('צ')
+    } finally {
+      await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    }
     if (!(pendingAtClick > 0)) throw new Error(`the paste was not pending at the click (pending inputs ${pendingAtClick}): the race was not raced`)
     await waitFor('the key at the click, the paste at the end', async () => {
       const p = await nonEmpty()
@@ -469,23 +473,30 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.type('סוף', { delay: 15 })
     await settle()
     const nonEmpty = async () => (await pageParagraphs(page)).map((p) => p.replace(/\u00a0/g, ' ')).filter((x) => x.trim())
-    await page.evaluate(() => {
-      window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve })
-      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
-      const dt = new DataTransfer(); dt.setData('text/plain', 'מוצמד')
-      host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
-    })
+    // the find first (a find waits for the queued edits, so it is run before the paste is held back)
     await page.keyboard.press('Control+f')
     const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
     await input.waitFor({ timeout: 5_000 })
     await input.fill('ענבלים')
     await waitFor('1 match', async () => { const st = (await fdv()).search; return !st.isSearching && st.matchCount === 1 }, 15_000)
-    await input.press('Enter')
-    await settle()
-    await page.keyboard.press('Escape')
-    const pendingAtKey = (await fdv())?.editorPendingInputs
-    await page.keyboard.type('ש')
-    await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await fdv()).search)}`) })
+    let pendingAtKey
+    try {
+      // a paste at the end goes through the model (queued) and is held back; the find steps to its match meanwhile
+      await page.evaluate(() => {
+        window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve })
+        const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+        const dt = new DataTransfer(); dt.setData('text/plain', 'מוצמד')
+        host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+      })
+      await input.press('Enter')
+      await settle()
+      await page.keyboard.press('Escape')
+      pendingAtKey = (await fdv())?.editorPendingInputs
+      await page.keyboard.type('ש')
+    } finally {
+      await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    }
     if (!(pendingAtKey > 0)) throw new Error(`the paste was not pending at the key (pending inputs ${pendingAtKey}): the race was not raced`)
     await waitFor('the key replaced the found word, the paste at the end', async () => {
       const p = await nonEmpty()
