@@ -345,10 +345,27 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
 
   /** Editing mode: these blocks fetched from the file again now (a drawing found to differ from the file's text). */
   function refetchBlocks(indexes: Iterable<number>) {
-    const stale = [...indexes]
+    let first = Infinity, last = -Infinity
+    const stale: number[] = []
+    for (const index of indexes) {
+      stale.push(index)
+      if (index < first) first = index
+      if (index > last) last = index
+    }
     cache.markStale(stale)
     refetchVersion.value++
-    if (stale.length) blocksChanged(Math.min(...stale), Math.max(...stale), Math.max(...stale))
+    if (stale.length) blocksChanged(first, last, last)
+  }
+
+  /**
+   * Editing mode: blocks [first, last] fetched from the file again - only those cached (the ones shown or near) are marked;
+   * no list of the range is made, so a range over the whole document costs what the cache holds.
+   */
+  function refetchRange(first: number, last: number) {
+    if (last < first) return
+    cache.markStaleRange(first, last)
+    refetchVersion.value++
+    blocksChanged(first, last, last)
   }
 
   const withIndex = (block: FastDocViewBlock, index: number): FastDocViewBlock => ({ ...block, index })
@@ -879,6 +896,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     drawLocally,
     redrawFromFile,
     refetchBlocks,
+    refetchRange,
     /** Editing mode: told when another holder's edit changed the notes (the note list is read again). Returns the unsubscribe. */
     onNotesChanged: (listener: () => void) => {
       notesChangedListeners.add(listener)

@@ -380,6 +380,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const shape = view.shapeOf?.(action) ?? { before: countOf(view), last: lastBlockOf(view, action) }
     if (drawn) view.ahead++
     return enqueue(async () => {
+      // the live test holds queued edits back here (test builds only), after the shape was counted, as a slow service would
+      if (import.meta.env.VITE_KH_TEST_HOOKS === '1') await (globalThis as { __fdvEditGate?: Promise<void> }).__fdvEditGate
       try {
         if (drawn && view.failed) throw new NotebookTypingSkipped('An earlier typing edit failed.')
         return await applyEdit(view, action, drawn, shape, madeBy)

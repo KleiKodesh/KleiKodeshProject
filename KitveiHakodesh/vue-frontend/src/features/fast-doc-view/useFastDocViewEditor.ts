@@ -64,7 +64,7 @@ export interface FastDocViewReplayedInput {
 export function useFastDocViewEditor(options: {
   session: FastDocViewEditingSession
   fastDocument: Pick<ReturnType<typeof useFastDocViewDocument>,
-    'blockAt' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'refetchBlocks' | 'onSpliced' | 'readBlocks' | 'origin' | 'summary'>
+    'blockAt' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'refetchBlocks' | 'refetchRange' | 'onSpliced' | 'readBlocks' | 'origin' | 'summary'>
   /** The view's scrolling element: the editing host (the continuous view's scroller, or the Pages view's). */
   host: Ref<HTMLElement | null>
   /** Block `index`'s text root to work in, when the view draws a block more than once (the Pages view); undefined: the one drawn. */
@@ -592,9 +592,6 @@ export function useFastDocViewEditor(options: {
    * come back marked as its own (onSpliced `own`), told apart from another view's without a flag held across an await.
    */
   function editHere(action: Parameters<typeof session.edit>[0], drawn?: Parameters<typeof session.edit>[1]): ReturnType<typeof session.edit> {
-    // the live test holds edits back (a promise it resolves) to race a click against a queued one: test builds only
-    const gate = import.meta.env.VITE_KH_TEST_HOOKS === '1' ? (hostWindow as unknown as { __fdvEditGate?: Promise<void> }).__fdvEditGate : undefined
-    if (gate) return gate.then(() => session.edit(action, drawn, fastDocument.origin))
     return session.edit(action, drawn, fastDocument.origin)
   }
 
@@ -794,7 +791,26 @@ export function useFastDocViewEditor(options: {
   function userMovedCaret(): void {
     caretMoves++
     modelCaret = null
+    landedSelection = null
   }
+
+  /**
+   * Find landed on a match (a user command): the selection is the match, as VS Code's find moves the editor's selection
+   * to it (findModel.ts _setCurrentFindMatch). The focus stays in the find box; the selection is drawn when the text gets
+   * the focus back (Escape), and keys queued meanwhile go there, not where a queued edit would leave the caret.
+   */
+  let landedSelection: [Place, Place] | null = null
+  function landOnMatch(places: [Place, Place]): void {
+    userMovedCaret()
+    landedSelection = places
+    lastCaret = places[1]
+  }
+  useEventListener(host, 'focus', () => {
+    const places = landedSelection
+    if (!places) return
+    landedSelection = null
+    if (!selectPlaces(places[0], places[1])) console.warn('[FastDocView] the find match was not selected: its row is not drawn', places)
+  })
 
   function run(work: () => Promise<Place | null>): void {
     sendTyping()
@@ -833,9 +849,7 @@ export function useFastDocViewEditor(options: {
         // the service's own account kept visible (a run editor's offset bug would show here, not only a page drift)
         editTrail('place outside the paragraph', () => ({ first: error.first, last: error.last, detail: error.detail }))
         if (import.meta.env.DEV) console.warn('[FastDocView] an edit place was past the paragraph\'s text: drawn from the file again', { first: error.first, last: error.last, detail: error.detail })
-        const blocks: number[] = []
-        for (let block = error.first; block <= error.last; block++) blocks.push(block)
-        fastDocument.refetchBlocks(blocks)
+        fastDocument.refetchRange(error.first, error.last)
         return
       }
       if (error instanceof RefusedEdit) showToast(t('notebooks.cannotEditHere'))
@@ -1694,6 +1708,8 @@ export function useFastDocViewEditor(options: {
     sendPendingTyping: () => sendTyping(),
     /** No key waiting (a caret landing, keys queued for replay, an edit running): the test hook's settle flag. */
     inputIdle: () => !startPending && awaitingCaret === 0 && !replay.pending && pendingInputs === 0,
+    landOnMatch,
+    userMovedCaret,
     /** Inputs queued and not done yet (the live test's proof that a race was raced). */
     pendingInputs: () => pendingInputs,
     flush,

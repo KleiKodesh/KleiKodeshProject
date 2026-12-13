@@ -52,4 +52,12 @@ describe('word deletes (VS Code deleteWordLeft / deleteWordRight)', () => {
       expect(deleteWordRightTo(word + ' כתב', 0), word).toBe(word.length)
     }
   })
+  test('an astral Extend mark (two UTF-16 units) between a letter and the quote is passed over whole', () => {
+    // U+1D167 MUSICAL SYMBOL COMBINING TREMOLO-1: Word_Break=Extend, outside the BMP (a surrogate pair)
+    for (const word of ['\u05E8\u05E9\u{1D167}"\u05D9', '\u05E8\u05E9"\u{1D167}\u05D9']) {
+      const text = 'ספר ' + word
+      expect(deleteWordLeftFrom(text, text.length), word).toBe(4)
+      expect(deleteWordRightTo(word + ' כתב', 0), word).toBe(word.length)
+    }
+  })
 })

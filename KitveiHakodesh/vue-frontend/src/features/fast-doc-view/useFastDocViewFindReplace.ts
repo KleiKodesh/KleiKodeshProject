@@ -248,6 +248,27 @@ export function useFastDocViewFindReplace(options: {
     showToast(t('fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
   }
 
+  /**
+   * A shown match's places in its drawn row ([start, end), text offsets), counted as the highlights count it; null when its
+   * row is not drawn or the browser counts the block's matches otherwise than the service did.
+   */
+  function matchPlaces(match: FastDocViewMatch): [{ block: number; offset: number }, { block: number; offset: number }] | null {
+    const regex = pattern.value
+    if (!regex) return null
+    for (const row of options.host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []) {
+      if (rowBlock(row) !== match.block) continue
+      const root = rowTextRoot(row)
+      if (!root) return null
+      const marks = [...root.querySelectorAll(NOTE_REFERENCE)].map((mark) => domOffset(root, mark, 0))
+      const inRow = matchesIn(regex, domText(root), wholeWord.value, marks)
+      const found = search.matches.value
+      if (inRow.length !== found.firstAtOrAfter(match.block + 1) - found.firstAtOrAfter(match.block)) return null
+      const range = inRow[match.occurrence]
+      return range ? [{ block: match.block, offset: range[0] }, { block: match.block, offset: range[1] }] : null
+    }
+    return null
+  }
+
   /** The match the bar last brought into view (a step, a side bar row, a replace): VS Code's "selection sits on a find match". */
   let shownMatch: FastDocViewMatch | null = null
   function noteShown(match: FastDocViewMatch | null | undefined) { shownMatch = match ?? null }
@@ -320,5 +341,5 @@ export function useFastDocViewFindReplace(options: {
     }
   }
 
-  return { matchCase, wholeWord, isRegex, replaceVisible, replaceText, invalidPattern, isReplacing, stepper, replaceOne, replaceAll, noteShown }
+  return { matchCase, wholeWord, isRegex, replaceVisible, replaceText, invalidPattern, isReplacing, stepper, replaceOne, replaceAll, noteShown, matchPlaces }
 }

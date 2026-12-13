@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { fastDocViewEdit, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
+import { typedServiceError } from '@/webview-host/serviceClient'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -573,6 +575,14 @@ async function onSearchStep(direction: 'forward' | 'backward') {
   findReplace?.noteShown(match)
   // The block's nth mark becomes the current one (setCurrentMark), as the book view's per-line occurrence.
   await landOnRow(match.block, { occurrence: match.occurrence, direction })
+  editorLandOn(match)
+}
+/** Editing mode: a find landing is a user command, so the caret goes to the match (VS Code findModel _setCurrentFindMatch). */
+function editorLandOn(match: { block: number; occurrence: number }) {
+  if (!editor || !findReplace) return
+  const places = findReplace.matchPlaces(match as Parameters<typeof findReplace.matchPlaces>[0])
+  if (places) editor.landOnMatch(places)
+  else editor.userMovedCaret()
 }
 /** A block's HTML with the search query's matches marked (only while searching, only rendered blocks). */
 // Pictures: the block HTML names them by id; their sources come one by one, for the shown blocks only.
@@ -815,7 +825,7 @@ findReplace = editor ? useFastDocViewFindReplace({
   find: props.editing?.find ? (options, from, max) => { editor?.sendPendingTyping(); return props.editing!.find!(options, from, max) } : undefined,
   shown: () => contentSearchShown.value,
   onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast) => listener(first, oldLast, newLast)),
-  land: (match) => landOnRow(match.block, { occurrence: match.occurrence, direction: 'forward' }),
+  land: async (match) => { await landOnRow(match.block, { occurrence: match.occurrence, direction: 'forward' }); editorLandOn(match) },
 }) : null
 const replaceInputRef = ref<HTMLInputElement | null>(null)
 /** Ctrl+H: the bar open on the text with its replace row, the caret in the replace field (the find field when empty). */
@@ -874,7 +884,7 @@ function onSideSearchSelect(index: number) {
   const match = search.select(index)
   findReplace?.noteShown(match)
   if (match && pagesView.value) { pagedStep.value++; return }
-  if (match) void landOnRow(match.block, { occurrence: match.occurrence, direction: 'forward' })
+  if (match) void landOnRow(match.block, { occurrence: match.occurrence, direction: 'forward' }).then(() => editorLandOn(match))
 }
 
 // The book view's app-level keys, routed to this page (useAppTitleBarShortcuts):
@@ -1173,6 +1183,16 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     /** Shows the Pages view (true) or the continuous view (false), as the toolbar's Pages button does. */
     setPagesView: (on: boolean) => { if (pagesView.value !== on) void togglePagesView() },
     reopen: () => fastDocument.reopen(),
+    /**
+     * Sends one edit straight to the service, past the editor, and returns its typed error (code + data) as the page got it
+     * through the pipe: the live test's proof that a typed error round-trips the AOT service's MessagePack envelope.
+     */
+    serviceEditError: async (edit: FastDocViewEditAction) => {
+      const documentId = fastDocument.summary.value?.documentId
+      if (!documentId) return { error: 'no document' }
+      try { await fastDocViewEdit(documentId, edit); return { error: 'the edit was accepted' } }
+      catch (error) { return { typed: typedServiceError(error), message: String(error) } }
+    },
   }
   const target = window as unknown as { __fastDocViewTest?: typeof hook }
   onMounted(() => { target.__fastDocViewTest = hook })
@@ -1474,6 +1494,7 @@ async function goToBookmark(href: string) {
 async function goToNoteReference(note: FastDocViewIndexedNote) {
   // Sync on: the text's jump must not move the notes off the note the reader came from.
   followPinnedNote.value = note.index
+  editor?.userMovedCaret()
   await windowedScroller.value?.scrollToIndex(note.blockIndex)
   const row = windowedScroller.value?.rowElement(note.blockIndex) as HTMLElement | null | undefined
   const references = [...(row?.querySelectorAll<HTMLElement>(`.note-reference[data-note-kind="${note.kind}"]`) ?? [])]

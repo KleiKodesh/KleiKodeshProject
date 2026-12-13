@@ -461,6 +461,39 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     return `pending inputs at the click: ${pendingAtClick}; exactly the paragraphs expected; the key went to the clicked paragraph`
   })
 
+  await check('notebook: a find landing right after a queued edit, then a key, types at the find landing', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('יעד ענבלים כאן', { delay: 15 })
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('סוף', { delay: 15 })
+    await settle()
+    const nonEmpty = async () => (await pageParagraphs(page)).map((p) => p.replace(/\u00a0/g, ' ')).filter((x) => x.trim())
+    await page.evaluate(() => {
+      window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve })
+      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+      const dt = new DataTransfer(); dt.setData('text/plain', 'מוצמד')
+      host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+    })
+    await page.keyboard.press('Control+f')
+    const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+    await input.waitFor({ timeout: 5_000 })
+    await input.fill('ענבלים')
+    await waitFor('1 match', async () => { const st = (await fdv()).search; return !st.isSearching && st.matchCount === 1 }, 15_000)
+    await input.press('Enter')
+    await settle()
+    await page.keyboard.press('Escape')
+    const pendingAtKey = (await fdv())?.editorPendingInputs
+    await page.keyboard.type('ש')
+    await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    if (!(pendingAtKey > 0)) throw new Error(`the paste was not pending at the key (pending inputs ${pendingAtKey}): the race was not raced`)
+    await waitFor('the key replaced the found word, the paste at the end', async () => {
+      const p = await nonEmpty()
+      return p.includes('יעד ש כאן') && p.some((x) => x.endsWith('מוצמד'))
+    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await nonEmpty())}`) })
+    return `pending inputs at the key: ${pendingAtKey}; the key replaced the find's match`
+  })
+
   await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {
     await caretToEnd()
     const before = await pageParagraphs(page)
@@ -484,6 +517,16 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       return p.length >= was.length && p[0] === was[0] && p.some((x) => x.endsWith('זמני')) && !p.includes('ט')
     }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))} before ${JSON.stringify(before)}`) })
     return 'the key replaced the selection; undo restored it'
+  })
+
+  await check('notebook: a typed service error round-trips the pipe (code + data through the AOT MessagePack envelope)', async () => {
+    const errorsBefore = consoleErrors.length
+    // a split far past the first paragraph's text: FastDocView refuses it as a place outside the paragraph
+    const r = await page.evaluate(() => window.__fastDocViewTest.serviceEditError({ action: 'split', block: 0, offset: 1_000_000 }))
+    // the probe's own '[service] ... failed' console line is expected, not a failure
+    consoleErrors.splice(errorsBefore, consoleErrors.length - errorsBefore, ...consoleErrors.slice(errorsBefore).filter((e) => !e.includes("'fastDocViewEdit' failed")))
+    if (r.typed?.code !== 'FastDocViewPlaceOutsideParagraph' || r.typed?.data?.block !== '0') throw new Error(`got ${JSON.stringify(r)}`)
+    return `code ${r.typed.code}, data ${JSON.stringify(r.typed.data)}`
   })
 
   await check('notebook: Word opens the saved docx without repair', async () => {

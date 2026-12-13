@@ -40,3 +40,16 @@ describe('FastDocViewBlockCache.splice', () => {
     expect(pasteMs).toBeLessThan(50)
   })
 })
+
+describe('FastDocViewBlockCache.markStaleRange', () => {
+  it('marks only the cached blocks of a range, however long the range (a select-all over 50k blocks)', () => {
+    const cache = fullCache(20_000)
+    const t0 = performance.now()
+    const marked = cache.markStaleRange(0, 49_999)
+    const ms = performance.now() - t0
+    console.log(`markStaleRange over 50,000 blocks with 800 cached: ${ms.toFixed(3)} ms`)
+    expect(marked).toBe(800)
+    expect(cache.isFresh(20_000)).toBe(false)
+    expect(cache.markStaleRange(0, 200_000)).toBe(0)         // past ~125k a spread of the range would throw (RangeError)
+  })
+})
