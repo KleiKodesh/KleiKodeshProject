@@ -1,7 +1,7 @@
 /**
  * Per-tab virtual check-tree for the commentary filter.
  *
- * The filter tree (section → subsection → book) only ever shows the books of
+ * The filter list (books under section pills) only ever shows the books of
  * the CURRENT line, but check state must behave as if the full tree of the
  * whole corpus were loaded all the time:
  *
@@ -17,8 +17,7 @@
  * deleted rather than stored, so memory stays minimal ("check all" clears the
  * whole tab entry; "uncheck all" stores a single boolean).
  *
- * Expanded/collapsed state of tree nodes is kept here too, so it survives line
- * changes and tab switches.
+ * The section pills' hidden sections are kept here too (see ScopeCheckState.hidden).
  *
  * Scope: per tab AND per panel. The live map is memory, but each panel's state is
  * serialized into its persisted record (see `serializeCommentaryCheckState` at the
@@ -48,8 +47,13 @@ interface ScopeCheckState {
   subsections: Map<string, boolean>
   /** Individual book overrides; path = `${sectionLabel}::${subSectionLabel}` for cleanup. */
   books: Map<number, { path: string; checked: boolean }>
-  /** Expanded tree nodes, by sectionLabel or `${sectionLabel}::${subSectionLabel}`. */
-  expanded: Set<string>
+  /**
+   * The section pills: what the reader unpicked, by sectionLabel (a whole section) or
+   * `${sectionLabel}::${subSectionLabel}`; under a hidden section, `+${sectionLabel}::${sub}`
+   * picks that one subsection back. Empty = every pill picked (the default). A book under a
+   * hidden node is neither listed nor shown in the panel, whatever its check state.
+   */
+  hidden: Set<string>
 }
 
 const stateByScope = reactive(new Map<string, ScopeCheckState>())
@@ -61,7 +65,7 @@ function subKey(sectionLabel: string, subSectionLabel: string): string {
 function ensureState(scopeKey: string): ScopeCheckState {
   let state = stateByScope.get(scopeKey)
   if (!state) {
-    state = { sections: new Map(), subsections: new Map(), books: new Map(), expanded: new Set() }
+    state = { sections: new Map(), subsections: new Map(), books: new Map(), hidden: new Set() }
     stateByScope.set(scopeKey, state)
   }
   return state
@@ -75,7 +79,7 @@ function dropIfEmpty(scopeKey: string): void {
     state.sections.size === 0 &&
     state.subsections.size === 0 &&
     state.books.size === 0 &&
-    state.expanded.size === 0
+    state.hidden.size === 0
   ) {
     stateByScope.delete(scopeKey)
   }
@@ -109,16 +113,79 @@ export function isCommentaryBookUnchecked(
 /**
  * The panel's check state as Core applies it to the panel's list (isCommentaryBookUnchecked's
  * rules, run there): null when everything is checked. Reactive: a toggle changes it.
+ *
+ * The pills' hidden nodes are folded in as Core's own rules, so Core needs nothing new: a
+ * hidden node is stored unchecked and every entry under it is left out - a book is shown when
+ * its pill is picked AND it is checked.
  */
 export function commentaryCheckFilterOf(scopeKey: string): CommentaryCheckFilterArgs | null {
   const state = stateByScope.get(scopeKey)
-  if (!state || (state.root === undefined && !state.sections.size && !state.subsections.size && !state.books.size)) return null
+  if (!state || (state.root === undefined && !state.sections.size && !state.subsections.size && !state.books.size && !state.hidden.size)) return null
+  const hiddenSections = new Set([...state.hidden].filter((key) => !key.includes('::')))
+  const shownSubs = [...state.hidden].filter((key) => key.startsWith('+')).map((key) => key.slice(1))
+    .filter((key) => hiddenSections.has(sectionOf(key)))
+  const hiddenSubs = [...state.hidden].filter((key) => !key.startsWith('+') && key.includes('::') && !hiddenSections.has(sectionOf(key)))
+  const isHidden = (path: string) => !isPathInScope(state.hidden, path)
   return {
     root: state.root ?? null,
-    sections: [...state.sections].map(([key, checked]) => ({ key, checked })),
-    subsections: [...state.subsections].map(([key, checked]) => ({ key, checked })),
-    books: [...state.books].map(([bookId, entry]) => ({ bookId, checked: entry.checked })),
+    sections: [
+      ...[...state.sections].filter(([key]) => !hiddenSections.has(key)).map(([key, checked]) => ({ key, checked })),
+      ...[...hiddenSections].map((key) => ({ key, checked: false })),
+    ],
+    subsections: [
+      ...[...state.subsections].filter(([key]) => !isHidden(key) && !shownSubs.includes(key)).map(([key, checked]) => ({ key, checked })),
+      ...hiddenSubs.map((key) => ({ key, checked: false })),
+      // A subsection picked back under a hidden section keeps the state it would have had.
+      ...shownSubs.map((key) => ({ key, checked: nodeDefault(state, sectionOf(key), key.slice(key.indexOf('::') + 2)) })),
+    ],
+    books: [...state.books].filter(([, entry]) => !isHidden(entry.path)).map(([bookId, entry]) => ({ bookId, checked: entry.checked })),
   }
+}
+
+function sectionOf(key: string): string {
+  const at = key.indexOf('::')
+  return at < 0 ? key : key.slice(0, at)
+}
+
+/** A `${section}::${sub}` path against the hidden keys (see ScopeCheckState.hidden). */
+function isPathInScope(hidden: ReadonlySet<string>, path: string): boolean {
+  if (hidden.has(sectionOf(path))) return hidden.has(`+${path}`)
+  return !hidden.has(path)
+}
+
+/** True when this book's pill is picked (every pill is, by default). */
+export function isCommentaryBookInScope(scopeKey: string, sectionLabel: string, subSectionLabel: string): boolean {
+  const hidden = stateByScope.get(scopeKey)?.hidden
+  if (!hidden?.size) return true
+  return isPathInScope(hidden, subKey(sectionLabel, subSectionLabel))
+}
+
+/** The unpicked pills (see ScopeCheckState.hidden). */
+export function commentaryHiddenOf(scopeKey: string): ReadonlySet<string> {
+  return stateByScope.get(scopeKey)?.hidden ?? new Set()
+}
+
+/**
+ * Pick or unpick a whole section (subSectionLabel null) or one subsection. Each subsection is
+ * its own key, so books with no subsection and subsections only on other lines are never
+ * changed by a subsection pick.
+ */
+export function setCommentaryPill(scopeKey: string, sectionLabel: string, subSectionLabel: string | null, picked: boolean): void {
+  const state = ensureState(scopeKey)
+  const prefix = `${sectionLabel}::`
+  if (subSectionLabel == null) {
+    for (const k of [...state.hidden]) if (k.startsWith(prefix) || k.startsWith(`+${prefix}`)) state.hidden.delete(k)
+    if (picked) state.hidden.delete(sectionLabel)
+    else state.hidden.add(sectionLabel)
+  } else {
+    const path = subKey(sectionLabel, subSectionLabel)
+    // Under a hidden section a `+` key picks it back; otherwise its own key unpicks it.
+    const sectionHidden = state.hidden.has(sectionLabel)
+    const key = sectionHidden ? `+${path}` : path
+    if (picked === sectionHidden) state.hidden.add(key)
+    else state.hidden.delete(key)
+  }
+  dropIfEmpty(scopeKey)
 }
 
 // ── Toggles ───────────────────────────────────────────────────────────────────
@@ -187,23 +254,6 @@ export function setCommentaryAllChecked(scopeKey: string, checked: boolean): voi
   dropIfEmpty(scopeKey)
 }
 
-// ── Expanded/collapsed persistence ────────────────────────────────────────────
-
-export function isCommentaryNodeExpanded(scopeKey: string, nodeKey: string): boolean {
-  return stateByScope.get(scopeKey)?.expanded.has(nodeKey) ?? false
-}
-
-export function setCommentaryNodeExpanded(scopeKey: string, nodeKey: string, expanded: boolean): void {
-  if (expanded) {
-    ensureState(scopeKey).expanded.add(nodeKey)
-  } else {
-    const state = stateByScope.get(scopeKey)
-    if (!state) return
-    state.expanded.delete(nodeKey)
-    dropIfEmpty(scopeKey)
-  }
-}
-
 // ── Persistence ───────────────────────────────────────────────────────────────
 
 /**
@@ -211,7 +261,7 @@ export function setCommentaryNodeExpanded(scopeKey: string, nodeKey: string, exp
  * structured-cloneable into IndexedDB, and the live state is a reactive proxy,
  * so everything is copied out into arrays.
  *
- * Returns undefined for the default state (nothing unchecked, nothing expanded) —
+ * Returns undefined for the default state (nothing unchecked, every pill picked) —
  * the common case, which then costs nothing in the saved record.
  *
  * This is deliberately the SOURCE state rather than the derived `isChecked` flags
@@ -226,7 +276,7 @@ export function serializeCommentaryCheckState(scopeKey: string): CommentaryCheck
     sections: [...state.sections],
     subsections: [...state.subsections],
     books: [...state.books].map(([bookId, entry]) => [bookId, entry.path, entry.checked]),
-    expanded: [...state.expanded],
+    hidden: [...state.hidden],
   }
 }
 
@@ -249,7 +299,7 @@ export function hydrateCommentaryCheckState(
     sections: new Map(snapshot.sections),
     subsections: new Map(snapshot.subsections),
     books: new Map(snapshot.books.map(([bookId, path, checked]) => [bookId, { path, checked }])),
-    expanded: new Set(snapshot.expanded),
+    hidden: new Set(snapshot.hidden ?? []),
   })
   dropIfEmpty(scopeKey)
 }

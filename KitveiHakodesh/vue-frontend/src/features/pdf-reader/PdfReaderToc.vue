@@ -12,6 +12,7 @@ import TreeNode from '@/components/TreeNode.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import type { TreeNodeItem } from '@/components/treeTypes'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { showToast } from '@/composables/useToast'
 import { SegmentSearchTree } from '@/utils/segmentSearchTree'
 import type { PdfOutlineNode } from './usePdfOutline'
 import type { OutlineDropPosition, PdfOutlineEdit } from './usePdfOutlineEdit'
@@ -202,6 +203,7 @@ async function generateFromHeaders() {
   try {
     const added = await props.edit.generateFromHeaders(t('pdfReader.outline.fromHeadersGroup'))
     noHeaders.value = added === 0
+    if (added === 0) showToast(t('pdfReader.outline.fromHeadersNone'))
   } catch (error) {
     console.error('PdfReaderToc: building the contents from page headers failed', error)
   }
@@ -443,28 +445,35 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 }
 .outline-row-menu {
   position: absolute;
-  inset-inline-end: 0;
+  inset-inline-end: 4px;
   top: 0;
   bottom: 0;
-  width: 24px;
+  margin-block: auto;
+  width: 22px;
+  height: 22px;
   display: none;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: none;
-  background: var(--tree-bg, var(--bg-primary));
+  border-radius: 4px;
+  background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
 }
 .outline-row:hover .outline-row-menu {
   display: flex;
 }
+/* On hover the button swaps in for the page number. */
+.outline-row:hover:has(.outline-row-menu) :deep(.tree-trailing) {
+  visibility: hidden;
+}
 .is-dragging .outline-row-menu {
   display: none !important;
 }
 .outline-row-menu:hover {
   color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-primary) 10%, var(--tree-bg, var(--bg-primary)));
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
 }
 .outline-rename {
   width: 100%;

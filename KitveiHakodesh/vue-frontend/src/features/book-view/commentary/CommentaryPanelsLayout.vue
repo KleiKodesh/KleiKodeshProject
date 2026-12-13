@@ -81,6 +81,8 @@ const { justClosed: bottomFilterJustClosed } = useDropdownClose(bottomFilterRef,
   toggleButton: bottomFilterButtonEl,
   // The tree holds a search input; focus moving into a WebView iframe must not shut it mid-typing.
   closeOnBlur: false,
+  // The filter rows' menus are teleported out of the popup (CommentaryScopePills).
+  ignore: ['.commentary-scope-menu'],
 })
 function onToggleBottomFilter() {
   if (bottomFilterJustClosed.value) return
@@ -286,7 +288,8 @@ function onPointerUp() {
   bottom: 6px;
   z-index: 60;
   display: flex;
-  max-width: calc(100% - var(--bottom-filter-offset, 0px) - 12px);
+  /* At most two thirds of the commentary panel's width. */
+  max-width: min(calc(100% - var(--bottom-filter-offset, 0px) - 12px), calc(100% * 2 / 3));
   overflow: hidden;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);

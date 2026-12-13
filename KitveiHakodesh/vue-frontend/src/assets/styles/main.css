@@ -723,3 +723,44 @@ html.is-reorder-dragging * {
 .switch:checked:focus { background: var(--accent-color) !important; }
 .switch:checked::after { inset-inline-start: 14px; }
 .switch:disabled { opacity: 0.5; cursor: default; }
+
+/* ── App pills: ONE look for every pill in the app (AppPill.vue, FilterPills.vue) ──
+   The address bar dropdown's pills: 22px, 12px text, no fill unless hovered / open / active.
+   --large: the page-level filter rows (28px, 13px text). --filled: a resting fill, for pills
+   that sit on a page background rather than a panel. */
+.app-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 180px;
+  height: 22px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-family: inherit;
+  line-height: 1;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.app-pill--large { height: 28px; padding: 0 14px; font-size: 13px; max-width: 260px; }
+.app-pill--filled { background: var(--bg-secondary); }
+.app-pill:hover,
+.app-pill.open { background: var(--hover-bg); color: var(--text-primary); }
+.app-pill.active,
+.app-pill.active:hover { background: var(--active-bg); color: var(--text-primary); }
+.app-pill:active { transform: none; }
+/* A pill with a check mark (AppPill `check`): the mark and chevron sit at the ends, so tighter
+   sides; the mark shows the state, so no state fill. */
+.app-pill--check { padding: 0 6px; gap: 2px; }
+.app-pill--check.active,
+.app-pill--check.partial { background: transparent; color: var(--text-primary); }
+.app-pill--check.active:hover,
+.app-pill--check.partial:hover { background: var(--hover-bg); }

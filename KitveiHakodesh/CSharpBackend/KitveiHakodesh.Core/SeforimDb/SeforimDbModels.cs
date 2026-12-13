@@ -596,6 +596,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         public int BookId { get; set; }
         public string Type { get; set; } = "";
         public string BookTitle { get; set; } = "";
+        /// <summary>The book's own title ("X al Y"); BookTitle is the header's short form ("X Y").</summary>
+        public string FullTitle { get; set; } = "";
         public string Path { get; set; } = "";
         public string[] ConnectionTypes { get; set; } = System.Array.Empty<string>();
         public string Category { get; set; } = "";

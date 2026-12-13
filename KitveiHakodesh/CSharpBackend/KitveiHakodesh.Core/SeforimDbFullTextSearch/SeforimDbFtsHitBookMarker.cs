@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using KitveiHakodesh.Core.SeforimDb;
 
 namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
@@ -24,8 +25,16 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <summary>Flat (bookId, flags) pairs for EVERY new book of the batch (0 = no flag), so the
         /// receiver knows each book's flags once its pair arrives; null when the batch has no new book.
         /// A book id outside int range (none in a library today) is skipped, never truncated.</summary>
-        public List<int>? TakeNewBookFlags(List<FtsHit> hits)
+        public List<int>? TakeNewBookFlags(List<FtsHit> hits) => TakeNewBookFlags(hits, out _);
+
+        /// <summary>As above, plus each new book's category chain (root first, as
+        /// <see cref="SeforimDbQueries.GetBookCategoryChains"/> answers it), one entry per new book in
+        /// the same order. One batched indexed read (book primary key + category_closure on
+        /// descendantId), for the batch's new books only. A book whose chain could not be read (read
+        /// failed, or the library lacks it) gets an EMPTY CategoryIds: the receiver asks for it itself.</summary>
+        public List<int>? TakeNewBookFlags(List<FtsHit> hits, out List<BookCategoryChain>? chains)
         {
+            chains = null;
             List<int>? fresh = null;
             foreach (var hit in hits)
             {
@@ -39,6 +48,16 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             ReadError = null;
             try { nonBase = new HashSet<int>(_db.GetNonBaseBookIds(fresh)); }
             catch (System.Exception ex) { ReadError = ex; }   // the books still get pairs: flag unknown
+            Dictionary<int, List<int>>? chainOf = null;
+            try { chainOf = _db.GetBookCategoryChains(fresh).ToDictionary(c => c.BookId, c => c.CategoryIds); }
+            catch (System.Exception ex) { ReadError ??= ex; }   // the books still get entries: chain unknown
+            chains = new List<BookCategoryChain>(fresh.Count);
+            foreach (int book in fresh)
+                chains.Add(new BookCategoryChain
+                {
+                    BookId = book,
+                    CategoryIds = chainOf != null && chainOf.TryGetValue(book, out var ids) ? ids : new List<int>(),
+                });
             var pairs = new List<int>(fresh.Count * 2);
             foreach (int book in fresh)
             {

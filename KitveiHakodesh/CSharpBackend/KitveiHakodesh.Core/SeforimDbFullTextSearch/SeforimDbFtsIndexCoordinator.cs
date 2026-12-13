@@ -1176,7 +1176,7 @@ public sealed class SeforimDbFtsIndexCoordinator
                         }
                     }, unreadable, matchMode, scope,
                     skipPositions is { Length: > 0 } ? new FtsLib.FtsPositionSet(skipPositions) : null,
-                    bookFlags => emit(new FtsStreamChunk { BookFlags = bookFlags }),
+                    (bookFlags, bookChains) => emit(new FtsStreamChunk { BookFlags = bookFlags, BookChains = bookChains }),
                     onSeedReferences: references => emit(new FtsStreamChunk { SeedReferences = references }));
                 await pendingStages;
                 if (unreadable.Count > 0)
@@ -1218,7 +1218,7 @@ public sealed class SeforimDbFtsIndexCoordinator
         Action<string>? onStage = null, SeforimDbFtsUnreadableRows? unreadable = null,
         FtsLib.Snippets.SnippetMatchMode matchMode = FtsLib.Snippets.SnippetMatchMode.BestWindow,
         FtsLib.FtsScope? scope = null, FtsLib.FtsPositionSet? skipPositions = null,
-        Func<List<int>, Task>? onBookFlags = null,
+        Func<List<int>, List<BookCategoryChain>?, Task>? onBookFlags = null,
         Func<List<FtsSnippetText>, Task>? onSeedReferences = null)
     {
         // Backpressure is why this awaits per batch rather than collecting: each batch is
@@ -1285,15 +1285,14 @@ public sealed class SeforimDbFtsIndexCoordinator
     /// then sent as one follow-up frame. A failed read is logged and still sends the batch's new
     /// books, flagged unknown (the page then keeps nothing of the search); a cancel drops it.</summary>
     private Task SendBookFlagsAsync(Task previous, SeforimDbFtsHitBookMarker marks, List<FtsHit> hits,
-                                    Func<List<int>, Task> onBookFlags, CancellationToken ct) =>
+                                    Func<List<int>, List<BookCategoryChain>?, Task> onBookFlags, CancellationToken ct) =>
         Task.Run(async () =>
         {
             await previous;
             ct.ThrowIfCancellationRequested();
-            List<int>? flags;
-            flags = marks.TakeNewBookFlags(hits);
-            if (marks.ReadError is { } error) _log(FtsIndexLogLevel.Error, "FTS book flags failed", error);
-            if (flags != null) await onBookFlags(flags);
+            var flags = marks.TakeNewBookFlags(hits, out var chains);
+            if (marks.ReadError is { } error) _log(FtsIndexLogLevel.Error, "FTS book flags/chains failed", error);
+            if (flags != null) await onBookFlags(flags, chains);
         }, ct);
 
     /// <summary>One search's book marker (<see cref="SeforimDbFtsHitBookMarker"/>); null without a DB.</summary>

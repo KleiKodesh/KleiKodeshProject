@@ -109,9 +109,12 @@ const {
   // The filter runs inside the search (FTS5 looks only in those books). Read at search time
   // only, after setup, so the filter state (declared below) exists by then.
   async () => ({ rules: catalog.coreRules(), atBookIds: await atScopeBookIds() }),
+  // Each stream hands its books to the filter: verdicts known to pass, chains off its frames.
+  (rules) => streamBooks(rules),
 )
 
 const {
+  streamBooks,
   searchQuery,
   isFilterOpen,
   catalog,

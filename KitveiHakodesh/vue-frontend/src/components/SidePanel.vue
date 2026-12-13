@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
-import { useHostResizeObserver } from '@/composables/useHostResizeObserver'
+import { useHostResizeObserver, useHostElementSize } from '@/composables/useHostResizeObserver'
 
 /**
- * The readers' side panel (book view, FastDocView, PDF view, through ReaderSideBar): a dropdown
- * from its toolbar button, floating over the page. The page decides when it shows (v-if).
+ * The readers' side panel (book view, FastDocView, PDF view, through ReaderSideBar). The page
+ * decides when it shows (v-if). It must be a child of the page's flex row that holds the text.
+ *   - wide area (DOCK_MIN_WIDTH and up): docked - a column beside the text that pushes it aside,
+ *     on the side of its toolbar button, and stays open until its button or X closes it;
+ *   - narrow area: a dropdown from its toolbar button floating over the page; a click outside
+ *     closes it.
  */
 const props = defineProps<{
   toggleButtonEl?: HTMLElement | null
@@ -14,13 +18,23 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>()
 
 const panelRef = ref<HTMLElement | null>(null)
+const shellRef = ref<HTMLElement | null>(null)
 
-// A click outside closes it. A menu opened from the panel (teleported to the body) is part of
+const DOCK_MIN_WIDTH = 900
+const areaEl = computed(() => shellRef.value?.parentElement ?? null)
+const { width: areaWidth } = useHostElementSize(areaEl, undefined, { box: 'border-box' })
+// Measured once on mount too: the observer reports only after the first paint, and the panel
+// must not flash as a dropdown before it docks.
+const mountedWidth = ref(0)
+onMounted(() => { mountedWidth.value = shellRef.value?.parentElement?.getBoundingClientRect().width ?? 0 })
+const docked = computed(() => (areaWidth.value || mountedWidth.value) >= DOCK_MIN_WIDTH)
+
+// A click outside closes the dropdown (never the docked panel). A menu opened from the panel (teleported to the body) is part of
 // it: choosing an item there does not close the panel.
 useDropdownClose(
   panelRef,
   () => emit('close'),
-  { toggleButton: computed(() => props.toggleButtonEl ?? null), fitToViewport: false, ignore: ['.context-menu'] },
+  { toggleButton: computed(() => props.toggleButtonEl ?? null), fitToViewport: false, ignore: ['.context-menu'], enabled: () => !docked.value },
 )
 
 // The dropdown opens from its toolbar button without covering the toolbar:
@@ -29,7 +43,6 @@ useDropdownClose(
 //   - a toolbar column on the right or left: beside it, top lined up with the button's.
 // Physical left/right, so a side toolbar works in both directions. Placed again whenever the
 // page area resizes (window, toolbar moved).
-const shellRef = ref<HTMLElement | null>(null)
 const panelPlace = ref<Record<string, string>>({ top: '6px', insetInlineStart: '6px' })
 const GAP = 6
 /** The toolbar the button sits in: the first ancestor clearly longer than the button one way. */
@@ -41,12 +54,24 @@ function toolbarOf(button: HTMLElement) {
   }
   return b
 }
+/** Docked: before (-1) or after (1) the text in the row, so it sits on its button's side. */
+const dockOrder = ref(-1)
 function placePanel() {
   const shell = shellRef.value
   const button = props.toggleButtonEl
   if (!shell || !button) return
-  const s = shell.getBoundingClientRect()
   const b = button.getBoundingClientRect()
+  const area = shell.parentElement?.getBoundingClientRect()
+  if (area) {
+    const view = shell.ownerDocument.defaultView
+    const rowStyle = shell.parentElement ? view?.getComputedStyle(shell.parentElement) : undefined
+    const rtl = rowStyle?.direction === 'rtl'
+    const reversed = rowStyle?.flexDirection === 'row-reverse'
+    const buttonOnRight = b.left + b.width / 2 > area.left + area.width / 2
+    const startIsRight = rtl !== reversed
+    dockOrder.value = buttonOnRight === startIsRight ? -1 : 1
+  }
+  const s = shell.getBoundingClientRect()
   const bar = toolbarOf(button)
   const vertical = bar.height > bar.width
   if (vertical) {
@@ -68,14 +93,17 @@ function placePanel() {
       : { ...span, left: `${Math.max(GAP, b.left - s.left)}px`, right: 'auto' }
   }
 }
-useHostResizeObserver(shellRef, placePanel)
+useHostResizeObserver([shellRef, areaEl], placePanel)
+// The toolbar can move to another side without the row changing size: follow the button too.
+useHostResizeObserver(computed(() => props.toggleButtonEl ?? null), placePanel)
+watch(() => props.toggleButtonEl, () => nextTick(placePanel))
 </script>
 
 <template>
   <!-- The shell only lays the dropdown out: it takes no pointer events, so the text under it
        keeps its wheel, pinch and clicks (a click outside closes the panel). -->
-  <div ref="shellRef" class="side-panel-shell">
-    <div ref="panelRef" class="side-panel" :style="panelPlace">
+  <div ref="shellRef" class="side-panel-shell" :class="{ docked }" :style="docked ? { order: dockOrder } : undefined">
+    <div ref="panelRef" class="side-panel" :style="docked ? undefined : panelPlace">
       <slot />
     </div>
   </div>
@@ -109,5 +137,23 @@ useHostResizeObserver(shellRef, placePanel)
   /* Long titles wrap instead of widening the panel without limit: the share keeps it narrow
      in a small window, the pixel cap stops it growing past a normal panel width in a wide one. */
   max-width: min(40%, 240px);
+}
+
+/* Docked: a column in the page's row, beside the text. */
+.side-panel-shell.docked {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  flex: none;
+  display: flex;
+  pointer-events: auto;
+  min-height: 0;
+}
+.side-panel-shell.docked .side-panel {
+  position: static;
+  max-width: 240px;
+  border-radius: 0;
+  border-block: none;
+  box-shadow: none;
 }
 </style>

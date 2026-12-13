@@ -116,14 +116,22 @@ export function useCatalogFilter() {
   const pendingChains = new Map<number, Promise<void>>()
   const chainsVersion = shallowRef(0)
 
-  /** Fetches the chains of the books among these not held yet. */
+  /** Books whose chain a running search stream will send (its BookFlags follow-up frame). */
+  const streamExpected = new Set<number>()
+
+  /** Fetches the chains of the books among these not held yet. A book a running search stream
+   *  will send waits for that frame instead; one the frame could not answer is fetched then. */
   function requestChains(ids: Iterable<number>): Promise<void> {
     const waits = new Set<Promise<void>>()
     const missing: number[] = []
+    let streamed: number[] | null = null
     for (const id of ids) {
       if (bookChains.has(id)) continue
       const held = pendingChains.get(id)
-      if (held) waits.add(held)
+      if (held) {
+        waits.add(held)
+        if (streamExpected.has(id)) (streamed ??= []).push(id)
+      }
       else missing.push(id)
     }
     for (let i = 0; i < missing.length; i += CHAIN_BATCH) {
@@ -142,7 +150,77 @@ export function useCatalogFilter() {
       for (const id of batch) pendingChains.set(id, load)
       waits.add(load)
     }
-    return Promise.all(waits).then(() => {})
+    const all = Promise.all(waits).then(() => {})
+    if (!streamed) return all
+    // A stream frame (or the stream's end) woke them: the ones still due from a later frame wait
+    // again; the ones it could not answer are fetched now.
+    return all.then(() => {
+      const left = streamed!.filter((id) => !bookChains.has(id))
+      return left.length ? requestChains(left) : undefined
+    })
+  }
+
+  /**
+   * One search stream's chains (Core sends each new result book's chain on the follow-up frame
+   * after its hits frame): `expect` the books of a hits frame, `provide` the frame's rows, `end`
+   * when the stream stops. Until its row lands, requestChains / chainOf wait for it instead of
+   * asking Core; an empty row (Core could not read it) or a stream that ends first leaves the book
+   * to the usual fetch. Holds nothing beyond the stream.
+   */
+  function streamChains() {
+    let settle: (() => void) | null = null
+    let waiting: Promise<void> | null = null
+    const mine = new Set<number>()
+    // Books whose row this stream already sent (Core sends each book once per search): never expected
+    // again, so an empty row (a failed read) is left to the usual fetch instead of waiting for a row
+    // that will not come.
+    const answered = new Set<number>()
+    const release = (id: number) => {
+      if (!mine.delete(id)) return
+      streamExpected.delete(id)
+      if (pendingChains.get(id) === waiting) pendingChains.delete(id)
+    }
+    const flushWaiters = () => {
+      const done = settle
+      settle = null
+      waiting = null
+      done?.()
+    }
+    return {
+      expect(ids: Iterable<number>) {
+        for (const id of ids) {
+          if (bookChains.has(id) || pendingChains.has(id) || answered.has(id)) continue
+          if (!waiting) waiting = new Promise<void>((resolve) => { settle = resolve })
+          mine.add(id)
+          streamExpected.add(id)
+          pendingChains.set(id, waiting)
+        }
+      },
+      provide(rows: readonly { bookId: number; categoryIds: number[] }[] | null | undefined) {
+        if (!rows?.length) return
+        for (const row of rows) {
+          if (row.categoryIds.length && !bookChains.has(row.bookId)) bookChains.set(row.bookId, row.categoryIds)
+          answered.add(row.bookId)
+          release(row.bookId)
+        }
+        // Every waiter re-checks: a book still unanswered is fetched by its requestChains.
+        if (mine.size === 0) flushWaiters()
+        else {
+          const done = settle
+          waiting = new Promise<void>((resolve) => { settle = resolve })
+          for (const id of mine) pendingChains.set(id, waiting)
+          done?.()
+        }
+        // New chains drawn; rows whose book was left unanswered ask again (chainOf queues them).
+        chainsVersion.value++
+      },
+      end() {
+        for (const id of [...mine]) release(id)
+        answered.clear()
+        flushWaiters()
+        chainsVersion.value++
+      },
+    }
   }
 
   /** A book's chain, or undefined after asking for it (reactive); null = the library lacks it. */
@@ -425,6 +503,7 @@ export function useCatalogFilter() {
     chainOfNode,
     bookChainIn,
     requestChains,
+    streamChains,
     chainOf,
     heldChain,
     chainsVersion,

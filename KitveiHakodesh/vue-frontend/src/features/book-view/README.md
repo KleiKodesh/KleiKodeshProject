@@ -23,7 +23,7 @@ Each panel opens on a different one of the book's default commentators (bottom t
 
 ### Filter trees are per panel
 
-Each panel renders its own `CommentaryTreePanel` as a dropdown — floating over the content, anchored to that panel's own filter button, closed by clicking outside it, and reflowing nothing. All three can be open at once, each with its own search and its own expanded nodes, and opening one no longer closes the TOC.
+Each panel renders its own `CommentaryFilterList` as a dropdown — floating over the content, anchored to that panel's own filter button, closed by clicking outside it, and reflowing nothing. All three can be open at once, each with its own search and its own section pills, and opening one no longer closes the TOC.
 
 The panels differ only in how tall their dropdown is, and therefore in who renders it:
 

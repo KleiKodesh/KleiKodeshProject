@@ -10,16 +10,14 @@ type MaybeElement = HTMLElement | null | undefined
  * Closes a dropdown when the user clicks outside it OR when the browser window
  * loses focus (e.g. clicking into a WebView iframe or switching apps).
  *
- * Also solves the toggle-button race: when the outside click lands on the
- * toggle button, `justClosed` is set to `true` for the duration of that event
- * loop tick. The toggle handler should guard with:
+ * A click on the toggle button (options.toggleButton) is not an outside click: the button's own
+ * handler toggles. `justClosed` is set for one tick when an outside click DID close the dropdown,
+ * so a toggle handler may still guard with it:
  *
  *   function toggle() {
  *     if (closer.justClosed.value) return
  *     isOpen.value = !isOpen.value
  *   }
- *
- * This prevents the sequence: pointerdown closes → click on button reopens.
  *
  * @param target       - The dropdown root element ref
  * @param handler      - Called when the dropdown should close
@@ -67,13 +65,11 @@ export function useDropdownClose(
     (e) => {
       if (!isEnabled()) return
       const btn = toValue(options?.toggleButton)
-      if (btn && btn.contains(e.target as Node)) {
-        justClosed.value = true
-        setTimeout(() => {
-          justClosed.value = false
-        }, 0)
-        return
-      }
+      // A click on the toggle button is left to the button: its own handler toggles the dropdown
+      // (closes it, here). VueUse reports outside clicks on 'click' in the capture phase - BEFORE
+      // the button's click - so arming justClosed here made that handler skip, and clicking the
+      // button never closed an open dropdown.
+      if (btn && btn.contains(e.target as Node)) return
       close(e)
     },
     { ignore: options?.ignore, window: hostWindow },

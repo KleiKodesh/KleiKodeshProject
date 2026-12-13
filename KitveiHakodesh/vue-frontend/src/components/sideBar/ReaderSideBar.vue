@@ -21,7 +21,7 @@ defineSlots<{ default(props: { mode: Id }): unknown }>()
 <template>
   <SidePanel :toggle-button-el="toggleButtonEl" @close="emit('close')">
     <div class="reader-side-bar">
-      <ReaderSideModes v-model="mode" :modes="modes" />
+      <ReaderSideModes v-model="mode" :modes="modes" @close="emit('close')" />
       <slot :mode="mode" />
     </div>
   </SidePanel>

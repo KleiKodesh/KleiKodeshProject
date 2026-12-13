@@ -213,13 +213,11 @@ export function useBookViewSessionRestore(
   }
 
   function _applyFilterState(panel: RestorableCommentaryPanel, saved: CommentaryTreeStatePersist) {
-    // Only the reader's own input is restored. The visibility list itself is NOT:
+    // Only the reader's custom groups are restored. The visibility list itself is NOT:
     // syncVisibilityList rebuilds it from the live commentary groups as soon as they
     // load, and which entries are ticked comes from the check-tree hydrated from
-    // `checkState` above — so seeding the list here buys nothing and costs a flash of
-    // rows the restored data cannot fully describe (it has no book titles).
-    panel.treeState.searchQuery = saved.searchQuery
-    panel.treeState.tokens = saved.tokens ?? []
+    // `checkState` above.
+    panel.treeState.groups = saved.groups ?? []
   }
 
   function _seedPanel(slot: CommentarySlot, saved: CommentaryPanelPersistState) {

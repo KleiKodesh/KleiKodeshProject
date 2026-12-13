@@ -14,9 +14,10 @@ Commentary display, filtering, and navigation for the book view. All commentary-
 
 **CommentaryPanelHost.vue** - renders one panel: binds a `CommentaryPanel` slot object plus the shared line-level props to `CommentaryView`, so `BookViewPage` does not repeat a thirty-prop block once per panel. For the two SIDE slots it also hosts that panel's filter dropdown, clipped to its own column; the bottom panel's runs the full body height and so is rendered by `BookViewPage` instead.
 
-**CommentaryTreePanel.vue** - the filter tree for toggling individual commentary books on/off. One instance per commentary panel, so its `scopeKey` is fixed by construction (it used to be a single shared instance re-pointed between panels, kept honest only by a `key`). Uses `buildCommentaryTree` from `useCommentary.ts` to render the tree in normal mode. In search mode, renders a flat result list using `SegmentSearchTree` — matches query words across the full path (sectionLabel / subSectionLabel / bookTitle). The search only navigates (arrows move a highlight, Enter goes to the commentator); only the checkboxes decide what the commentary view shows. Tree and results are one flattened, windowed list (CommentaryTreeRow).
+**CommentaryFilterList.vue** - the commentary filter: section pills (`CommentaryScopePills.vue`) over one flat, windowed list of the panel's books, each with its section path. One instance per commentary panel, so its `scopeKey` is fixed by construction. The pills limit both the list and the panel's commentaries (scope in `uncheckedCommentaryBooks.ts`, folded into the filter Core applies); a book's checkbox hides it in the panel; the search box only filters the list (`SegmentSearchTree` over sectionLabel / subSectionLabel / bookTitle) and navigates (arrows move a highlight, Enter goes to the commentator).
 
-**CommentaryTreeRow.vue** - one row (section or book) of the flattened filter tree; the panel draws them in a WindowedScroller.
+**CommentaryScopePills.vue** - the section pills: one per section (3 in a row, 2 by 2 for four), multi-select; a section with subsections opens a menu of them (`AppPill`, teleported to the host window, follows its pill).
+
 
 ## Composables
 
@@ -60,7 +61,7 @@ DB names map to canonical types as follows:
 
 **useCommentarySearch.ts** - the panel's substring search, run by the service over exactly the panel's lines (`linesSubstringSearch`: index narrowing + native confirm, else native scan; numbers only). Typing narrows: an extended query searches only the previous matches, waiting for an in-flight answer rather than discarding it.
 
-**useCommentaryTreeSearch.ts** - search logic for the commentary filter tree. Matches query words across the full path using `SegmentSearchTree`.
+**useCommentaryFilterSearch.ts** - the filter list's rows (book + section path), its search (query words across the full path, `SegmentSearchTree`) and the sections for the pills.
 
 **useCommentaryHighlights.ts** - manages user highlights for all commentary books visible in either commentary panel (one shared instance over the union of every panel's groups). Loads highlights lazily per commentary bookId as groups become visible. Supports apply/clear with overlap rules, persisted to `user_settings.db`.
 
@@ -133,5 +134,5 @@ the tree and recomputes every flag from it.
    - `incoming` exists because Sefaria stores every non-dependant link in alphabetical order of the two English titles, so e.g. all Pilpula Charifta ↔ Rosh links are source=Pilpula, type `OTHER`, and a forward query from the Rosh never sees them. On databases with `link_suppressed_side` (schema 3) Core also drops the ends the data says to hide.
    - `catalogCommentaryBookIds` are the books the catalogue shelves two or more folders below the parent of this book's folder (`Rosh / Mefarshim / …`): links to or from those are shown as commentaries whatever the link type says; every other incoming link lands under `OTHER` (the "links" group). The related-books list adds the same books (`GetStaticFilterBooks`).
 2. `ensureStaticFilterGroupsLoaded()` is called lazily when the filter panel first opens. It runs the same forward + reverse queries without line content to build the full book list for the filter tree. The result promise is cached per book at MODULE level (survives tab switches) — the link-table scans behind it cost seconds on heavily-linked books, and re-running them on every remount was a major part of the slow-tab-return bug.
-3. `CommentaryTreePanel.vue` + `useCommentaryTreeSearch.ts` build a hierarchical tree from `visibilityList` and support token-based search (`@` commits a token, Enter navigates; results are a union across all tokens).
+3. `CommentaryFilterList.vue` + `useCommentaryFilterSearch.ts` list `visibilityList` flat under the section pills and filter it with token-based search (`@` commits a token, Enter navigates; results are a union across all tokens).
 4. `CommentaryView.vue` filters `groups` through `visibilityList` (`isChecked`; the panel search only navigates) before rendering.
