@@ -128,6 +128,14 @@ const VIEW_LABELS = {
    a separator line under it. */
 .no-search {
   border-bottom: 1px solid var(--border-color);
+  /* As compact as the mini catalog's rows. */
+  --page-bar-padding: 2px 4px;
+  --page-search-height: 26px;
+}
+.no-search :deep(.crumb) {
+  height: 20px;
+  padding: 0 4px;
+  font-size: 12px;
 }
 .no-search :deep(.search-inner) {
   background: transparent;
