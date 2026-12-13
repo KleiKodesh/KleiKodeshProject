@@ -14,6 +14,8 @@ import { spawnSync } from 'node:child_process'
 
 const BOOK_ID = 990001
 const TITLE = 'מחברת בדיקה'
+/** Typed right after the first key, while the notebook is made and handed to its editor. */
+const HAND_OVER_KEYS = 'בגדהוזחטי'
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : NaN }
 const max = (xs) => xs.reduce((a, b) => Math.max(a, b), 0)
@@ -43,7 +45,7 @@ Add-Type -AssemblyName System.IO.Compression
 $fs = [IO.File]::Open('${file}', 'Open', 'Read', 'ReadWrite, Delete')
 $z = New-Object IO.Compression.ZipArchive($fs)
 $r = @{}
-foreach ($n in 'word/document.xml', 'word/footnotes.xml') {
+foreach ($n in 'word/document.xml', 'word/footnotes.xml', 'word/styles.xml') {
   $e = $z.GetEntry($n)
   if ($e) { $s = New-Object IO.StreamReader($e.Open(), [Text.Encoding]::UTF8); $r[$n] = $s.ReadToEnd(); $s.Dispose() } else { $r[$n] = '' }
 }
@@ -52,11 +54,25 @@ $z.Dispose(); $fs.Dispose()
   const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8' })
   if (r.status !== 0) throw new Error('reading the docx failed: ' + r.stderr)
   const json = JSON.parse(fs.readFileSync(out, 'utf8').replace(/^﻿/, ''))
-  const documentXml = json['word/document.xml'], footnotesXml = json['word/footnotes.xml']
+  const documentXml = json['word/document.xml'], footnotesXml = json['word/footnotes.xml'], stylesXml = json['word/styles.xml'] ?? ''
   const body = documentXml.split(/<w:body>/)[1] ?? ''
   const paragraphs = body.split('</w:p>').slice(0, -1).map((p) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join(''))
-  return { paragraphs, documentXml, footnotesXml }
+  return { paragraphs, documentXml, footnotesXml, stylesXml }
 }
+
+/** The run properties (<w:rPr>) of the run (<w:r>) whose text holds `text`, or null. */
+function runPropertiesOf(documentXml, text) {
+  for (const run of documentXml.split('</w:r>')) {
+    const start = Math.max(run.lastIndexOf('<w:r>'), run.lastIndexOf('<w:r '))
+    if (start < 0) continue
+    const body = run.slice(start)
+    if (![...body.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].some((m) => m[1].includes(text))) continue
+    return body.match(/<w:rPr>([\s\S]*?)<\/w:rPr>/)?.[1] ?? ''
+  }
+  return null
+}
+/** A toggle property on (<w:b/>, <w:b w:val="1|true|on"/>) - exact element name, so <w:bidi/> or <w:ind> never count. */
+const toggleOn = (rPr, name) => new RegExp(`<w:${name}(?:\\s+w:val="(?:1|true|on)")?\\s*/>`).test(rPr)
 
 export async function runNotebookChecks({ page, check, waitFor, root, consoleErrors, log }) {
   const call = (op, args) => page.evaluate(([o, a]) => window.__khTest.serviceCall(o, a), [op, args])
@@ -110,6 +126,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await draft.waitFor({ timeout: 30_000 })
     await draft.click()
     await page.keyboard.type('א')
+    // more keys at once, while the notebook is made and its editor comes up (the hand-over): none may be lost
+    await page.keyboard.type(HAND_OVER_KEYS, { delay: 15 })
     await waitFor('the editor on the made file', async () => {
       const s = await fdv()
       return s && s.blockCount > 0 && await page.locator('[data-fast-doc-view-text-root]').count() > 0
@@ -117,9 +135,10 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     // the continuous view first (the Pages view has its own check below)
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     await waitFor('the continuous view', () => page.evaluate(() => !document.querySelector('.paged-block[data-block]')), 15_000)
-    // the hand-over of a notebook just made ends (its keys window is 3 s; the start caret lands): the run 3 keys were lost
-    // when typed 2.5 s after the first key - see the report; the typing checks below start from a settled editor
-    await sleep(3500)
+    // the editor settled: no key waiting for its caret or replay, no edit running (the test hook's flag)
+    await waitFor('the editor idle', async () => (await fdv())?.editorIdle === true, 15_000)
+    const first = (await pageParagraphs(page))[0] ?? ''
+    if (first !== 'א' + HAND_OVER_KEYS) throw new Error(`keys typed while the notebook was made: page shows ${JSON.stringify(first)}`)
     const view = await page.evaluate(() => ({ pages: !!document.querySelector('.paged-block[data-block]'), active: document.activeElement?.className ?? null }))
     log(`notebook open settled: ${JSON.stringify(view)}`)
     file = (await call('notebookFile', { folder, categoryPath: [], title: TITLE, create: false })).path
@@ -141,7 +160,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const shown = await pageParagraphs(page)
     if (!shown.some((p) => p.endsWith('בדיקה ראשונה')) || !shown.includes('שורה שנייה') || !shown.includes('שלישית'))
       throw new Error(`page: ${JSON.stringify(shown)}`)
-    await saveAndRead((d) => d.paragraphs.some((p) => p.endsWith('בדיקה ראשונה')) && d.paragraphs.includes('שורה שנייה') && d.paragraphs.includes('שלישית'), 'typed lines')
+    await saveAndRead((d) => d.paragraphs[0] === 'א' + HAND_OVER_KEYS + 'בדיקה ראשונה' && d.paragraphs.includes('שורה שנייה') && d.paragraphs.includes('שלישית'), 'typed lines')
     const perf = await takePerf()
     const keys = perf.filter((p) => p.key.length === 1).map((p) => p.ms)
     const enters = perf.filter((p) => p.key === 'Enter').map((p) => p.ms)
@@ -161,7 +180,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await settle()
     const shown = await pageParagraphs(page)
     if (!shown.includes('שלישיתמצורפת')) throw new Error(`page: ${JSON.stringify(shown)}`)
-    return 'joined'
+    await saveAndRead((d) => d.paragraphs.includes('שלישיתמצורפת') && !d.paragraphs.includes('מצורפת'), 'joined paragraph')
+    return 'joined (page and docx)'
   })
 
   await check('notebook: paste (clipboard, two lines)', async () => {
@@ -191,14 +211,20 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
   await check('notebook: undo / redo (Ctrl+Z, Ctrl+Y)', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')
+    await settle()
+    const before = await pageParagraphs(page)
     await page.keyboard.type('לביטול', { delay: 15 })
     await settle()
-    if (!(await pageParagraphs(page)).includes('לביטול')) throw new Error('typed text not shown')
+    const typed = await pageParagraphs(page)
+    if (JSON.stringify(typed) !== JSON.stringify([...before.slice(0, -1), before.at(-1) + 'לביטול'])) throw new Error(`typed: ${JSON.stringify(typed)} before ${JSON.stringify(before)}`)
+    const same = (want) => async () => JSON.stringify(await pageParagraphs(page)) === JSON.stringify(want)
     await page.keyboard.press('Control+z')
-    await waitFor('undo', async () => !(await pageParagraphs(page)).some((p) => p.includes('לביטול')), 10_000)
+    await waitFor('undo restores the paragraphs exactly', same(before), 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageParagraphs(page))} want ${JSON.stringify(before)}`) })
     await page.keyboard.press('Control+y')
-    await waitFor('redo', async () => (await pageParagraphs(page)).includes('לביטול'), 10_000)
-    return 'undone and redone'
+    await waitFor('redo restores the typed paragraphs exactly', same(typed), 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageParagraphs(page))} want ${JSON.stringify(typed)}`) })
+    return 'undo and redo give back the exact paragraph lists'
   })
 
   await check('notebook: bold / italic / underline and a heading style (docx)', async () => {
@@ -227,12 +253,14 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     })
     if (!looks || Number(looks.weight) < 600 || looks.style !== 'italic' || !String(looks.deco).includes('underline')) throw new Error(`page looks ${JSON.stringify(looks)}`)
     const d = await saveAndRead((x) => x.paragraphs.includes('כותרת ראשית') && /<w:b\/>|<w:b /.test(x.documentXml), 'formatting')
-    const para = d.documentXml.split('</w:p>').find((p) => p.includes('מודגש נטוי')) ?? ''
-    const missing = ['<w:b', '<w:i', '<w:u '].filter((tag) => !para.includes(tag))
-    if (missing.length) throw new Error(`docx run lacks ${missing.join(', ')}: ${para.slice(0, 400)}`)
+    const rPr = runPropertiesOf(d.documentXml, 'מודגש')
+    if (rPr === null) throw new Error('no run holds the formatted text')
+    const missing = [['bold', toggleOn(rPr, 'b')], ['italic', toggleOn(rPr, 'i')], ['underline', /<w:u\s+w:val="(?!none")[^"]+"/.test(rPr)]].filter(([, on]) => !on).map(([n]) => n)
+    if (missing.length) throw new Error(`the run lacks ${missing.join(', ')}: <w:rPr>${rPr}</w:rPr>`)
     const heading = d.documentXml.split('</w:p>').find((p) => p.includes('כותרת ראשית')) ?? ''
     const style = heading.match(/<w:pStyle w:val="([^"]+)"/)?.[1]
-    if (!style) throw new Error(`heading paragraph has no style: ${heading.slice(0, 300)}`)
+    const styleName = style && d.stylesXml.split('</w:style>').find((x) => x.includes(`w:styleId="${style}"`))?.match(/<w:name w:val="([^"]+)"/)?.[1]
+    if (style !== 'Heading1' && !/^heading 1$/i.test(styleName ?? '')) throw new Error(`heading paragraph is not Heading 1: style ${style} (${styleName}): ${heading.slice(0, 300)}`)
     await shot('02-formatting')
     return `B/I/U in page and docx, heading style ${style}`
   })
@@ -244,6 +272,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.press('Enter')
     await page.keyboard.type('גם כאן תפוח', { delay: 15 })
     await settle()
+    const beforeReplace = await pageParagraphs(page)
     const t0 = Date.now()
     await page.keyboard.press('Control+h')
     const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
@@ -261,11 +290,23 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await shot('03-replaced')
     await page.keyboard.press('Escape')
     await caretToEnd()
+    const afterReplace = await pageParagraphs(page)
+    const shownIs = (want) => async () => JSON.stringify(await pageParagraphs(page)) === JSON.stringify(want)
     await page.keyboard.press('Control+z')
-    await waitFor('one undo takes all back', async () => { const p = await pageParagraphs(page); return p.includes('תפוח ועוד תפוח') && p.includes('גם כאן תפוח') }, 10_000)
-      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageParagraphs(page))}`) })
+    await waitFor('one undo restores exactly the text before Replace All', shownIs(beforeReplace), 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageParagraphs(page))} want ${JSON.stringify(beforeReplace)}`) })
+    // a second undo takes back the step before (the typing), not a part of the replace
+    await page.keyboard.press('Control+z')
+    await waitFor('the second undo is the typing before', async () => {
+      const p = await pageParagraphs(page)
+      return !p.includes('גם כאן תפוח') && !p.some((x) => x.includes('אגס'))
+    }, 10_000).catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageParagraphs(page))}`) })
     await page.keyboard.press('Control+y')
-    await waitFor('redo', async () => (await pageParagraphs(page)).includes('גם כאן אגס'), 10_000)
+    await waitFor('redo the typing', shownIs(beforeReplace), 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageParagraphs(page))} want ${JSON.stringify(beforeReplace)}`) })
+    await page.keyboard.press('Control+y')
+    await waitFor('redo the Replace All', shownIs(afterReplace), 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageParagraphs(page))} want ${JSON.stringify(afterReplace)}`) })
     await saveAndRead((d) => d.paragraphs.includes('אגס ועוד אגס') && d.paragraphs.includes('גם כאן אגס'), 'replaced text')
     return `${s.matchCount} matches in ${findMs} ms, Replace All ${replaceMs} ms, one Ctrl+Z restored all`
   })
@@ -290,7 +331,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       await call('spellCheck', { language: 'he', texts: ['בדיקה ראשונה', 'שורה שנייה', 'מלהשגויהבכוונה'] })
       ms = Date.now() - t0
     } catch (e) {
-      if (/no spell checking dictionary/i.test(e.message)) { noDictionary = true; log('spelling: this runner has no Windows Hebrew spelling dictionary - not checked'); return 'skipped: no Hebrew dictionary on the runner' }
+      if (/no spell checking dictionary/i.test(e.message)) { noDictionary = true; log('spelling: this runner has no Windows Hebrew spelling dictionary - not checked'); console.log('RESULT spelling not-checked'); return { notChecked: 'no Windows Hebrew spelling dictionary on the runner' } }
       throw e
     }
     const texts = Array.from({ length: 50 }, (_, i) => `שורה מספר ${i} עם כמה מילים לבדיקת האיות`)
@@ -323,13 +364,25 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.type('בעמודים', { delay: 15 })
     await settle()
     if (!(await pageParagraphs(page)).some((p) => p.endsWith('בעמודים'))) throw new Error(`page: ${JSON.stringify(await pageParagraphs(page))}`)
-    const before = await page.evaluate(() => Math.max(...[...document.querySelectorAll('.paged-block[data-block]')].map((b) => Number(b.dataset.block))))
-    const t0 = await page.evaluate(() => performance.now())
+    // Enter -> the new block on a page, timed inside the page: from the keydown to the frame after the pages show it
+    await page.evaluate(() => {
+      const highest = () => Math.max(...[...document.querySelectorAll('.paged-block[data-block]')].map((x) => Number(x.dataset.block)))
+      const before = highest()
+      window.__nbRelayout = new Promise((resolve) => {
+        window.addEventListener('keydown', (e) => {
+          if (e.key !== 'Enter') return
+          const t0 = performance.now()
+          const seen = () => requestAnimationFrame(() => resolve(performance.now() - t0))
+          if (highest() > before) { seen(); return }
+          const observer = new MutationObserver(() => { if (highest() > before) { observer.disconnect(); seen() } })
+          observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-block'] })
+          setTimeout(() => { observer.disconnect(); resolve(NaN) }, 10_000)
+        }, { capture: true, once: true })
+      })
+    })
     await page.keyboard.press('Enter')
-    const relayout = await waitFor('a new block on the pages', () => page.evaluate(([b, t]) => {
-      const now = Math.max(...[...document.querySelectorAll('.paged-block[data-block]')].map((x) => Number(x.dataset.block)))
-      return now > b ? performance.now() - t : false
-    }, [before, t0]), 10_000, 10)
+    const relayout = await page.evaluate(() => window.__nbRelayout)
+    if (!Number.isFinite(relayout)) throw new Error('no new block on the pages within 10 s of Enter')
     await page.keyboard.type('שורה בעמודים', { delay: 15 })
     await settle()
     const perf = await takePerf()
@@ -352,7 +405,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
 
   await check('notebook: Word opens the saved docx without repair', async () => {
     const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', "if (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Winword.exe' -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }"], { encoding: 'utf8' })
-    if (!r.stdout.includes('yes')) { log('Word is not installed on this runner - "opens without repair" not checked'); return 'skipped: no Word on the runner' }
+    if (!r.stdout.includes('yes')) { console.log('RESULT word-repair not-checked'); return { notChecked: 'Word is not installed on this runner' } }
     const ps = `$w = New-Object -ComObject Word.Application; $w.Visible = $false; $w.DisplayAlerts = 0
 try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragraphs.Count; $d.Close($false); "ok $n" } finally { $w.Quit() }`
     const o = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 120_000 })

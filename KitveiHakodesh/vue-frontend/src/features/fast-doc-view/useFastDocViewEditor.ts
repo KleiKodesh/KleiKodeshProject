@@ -323,8 +323,13 @@ export function useFastDocViewEditor(options: {
 
   // ---- Typing drawn by the browser ----
 
-  /** The typing not sent: its paragraph, its text as the file has it, and as last shown (sent from there when the row is gone). */
-  let typing: { block: number; sentText: string; shownText: string; kind: TypingKind; continuesUndoStep: boolean } | null = null
+  /**
+   * The typing not sent: its paragraph, its text as the file has it, and `text`: the paragraph with every key typed so far
+   * applied, at the key's beforeinput (VS Code's cursor `type()` edits the model at the key; the view only draws it). What
+   * is sent is this text, never read back from the DOM: a Pages relayout may redraw or swap the block's copy mid-typing.
+   * `compositionAt`: an IME composing over [start, end) of `text` (its result comes at compositionend).
+   */
+  let typing: { block: number; sentText: string; text: string; kind: TypingKind; continuesUndoStep: boolean; compositionAt?: [number, number] } | null = null
   let lastTyping: { block: number; kind: TypingKind; caret: number; endsWithSpace: boolean } | null = null
   const composing = ref(false)
   /** Blocks with typing sent and not applied in the file yet (by block, how many): their drawing is ahead of the file. */
@@ -348,10 +353,10 @@ export function useFastDocViewEditor(options: {
   /** Sends the typed paragraph's text as one edit (the part that changed). `redraw`: the owner draws the blocks from the file next. */
   function sendTyping(redraw = false): void {
     if (!typing || (composing.value && !redraw)) return
-    const { block, sentText, continuesUndoStep } = typing
-    const element = blockElement(block)
-    // the row unmounted meanwhile: the text it last showed is sent
-    const text = element ? domText(element) : typing.shownText
+    const { block, sentText, continuesUndoStep, compositionAt } = typing
+    // an IME cut short mid-composition (a close or redraw): its text is only in the DOM
+    const element = compositionAt ? blockElement(block) : null
+    const text = element ? domText(element) : typing.text
     typing = null
     if (text === sentText) return
     let start = 0
@@ -409,7 +414,7 @@ export function useFastDocViewEditor(options: {
     const block = start.block
     const sentText = drawnTextKnown(block)
     if (sentText === null) return false
-    const shown = typing?.block === block ? domText(blockElement(block)!) : sentText
+    const shown = typing?.block === block ? typing.text : sentText
     if (kind === 'delete' && (end.offset === start.offset || shown.length - (end.offset - start.offset) <= 0)) return false
     const backward = type === 'deleteContentBackward' || type === 'deleteWordBackward'
     const from = backward ? end.offset : start.offset
@@ -418,8 +423,12 @@ export function useFastDocViewEditor(options: {
     if (typing && (typing.block !== block || !continues)) sendTyping()
     if (!typing) {
       const known = drawnTextKnown(block) ?? sentText
-      typing = { block, sentText: known, shownText: known, kind, continuesUndoStep: continues }
+      typing = { block, sentText: known, text: known, kind, continuesUndoStep: continues }
     }
+    // the key applied to the typed text now (the browser draws it; the text sent is this one)
+    const typed = typing
+    if (type === 'insertCompositionText') typed.compositionAt = [start.offset, end.offset]
+    else typed.text = typed.text.slice(0, start.offset) + (kind === 'insert' ? text : '') + typed.text.slice(end.offset)
     lastTyping = { block, kind, caret: start.offset, endsWithSpace: kind === 'insert' && /\s$/.test(text) }
     return true
   }
@@ -596,8 +605,6 @@ export function useFastDocViewEditor(options: {
 
   function onInput() {
     if (!typing) return
-    const element = blockElement(typing.block)
-    if (element) typing.shownText = domText(element)
     const places = selectionPlaces()
     if (lastTyping && places && places[0].block === typing.block) lastTyping.caret = places[0].offset
     if (!composing.value) sendTypingSoon().catch((error) => console.error('[FastDocView] sending typed text failed', error))
@@ -878,6 +885,12 @@ export function useFastDocViewEditor(options: {
   function onCompositionEnd(event: CompositionEvent) {
     if (composing.value) {
       composing.value = false
+      // the IME's result over the range it started on, applied to the typed text (as a key is)
+      if (typing?.compositionAt) {
+        const [from, to] = typing.compositionAt
+        typing.text = typing.text.slice(0, from) + (event.data ?? '') + typing.text.slice(to)
+        typing.compositionAt = undefined
+      }
       onInput()
       return
     }
@@ -1382,6 +1395,8 @@ export function useFastDocViewEditor(options: {
   return {
     /** A block the editor holds (typing drawn and not sent or not applied yet): its drawing is not replaced. */
     isBlockHeld,
+    /** No key waiting (a caret landing, keys queued for replay, an edit running): the test hook's settle flag. */
+    inputIdle: () => awaitingCaret === 0 && !replay.pending && pendingInputs === 0,
     flush,
     insertNote,
     setNoteText,

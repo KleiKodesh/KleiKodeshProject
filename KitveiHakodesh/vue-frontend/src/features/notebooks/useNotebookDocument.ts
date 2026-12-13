@@ -27,8 +27,8 @@ import { FastDocViewEditSkipped } from '@/features/fast-doc-view/fastDocViewEdit
 import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY,
-  fastDocViewEdit, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
-  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewNoteText, type FastDocViewSaveResult,
+  fastDocViewEdit, fastDocViewFind, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
+  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewNoteText, type FastDocViewSaveResult,
 } from '@/webview-host/notebooksApi'
 
 export interface NotebookBlock {
@@ -528,6 +528,18 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     })
   }
 
+  /**
+   * A find step on the copy as the edits queued before left it, in the same queue as the edits and the save (VS Code
+   * searches the one text model, never a model being replaced): a save that reopens the file under a new id never has a
+   * find on the old id in flight.
+   */
+  function find(options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number) {
+    return enqueue(async () => {
+      if (!summary.value) return { hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true }
+      return (await onOpenCopy((id) => fastDocViewFind(id, options, fromBlock, maxBlocks))).value
+    })
+  }
+
   /** Resolves once every edit queued before has been made (and told to the copy's holders). */
   function settled(): Promise<void> {
     return enqueue(async () => {})
@@ -543,7 +555,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   return {
     summary, hasUnsavedEdits, isLoading,
-    attach, detach, edit, drawLocally, save, paragraphText, knownText, reloadAll, recover, selectionText, noteText, settled,
+    attach, detach, edit, drawLocally, save, paragraphText, knownText, reloadAll, recover, selectionText, noteText, find, settled,
     filePath: () => path,
   }
 }
@@ -633,6 +645,8 @@ export function useNotebookDocument(options: { drawsBlocks?: boolean } = {}) {
       shared.value?.selectionText(block, offset, endBlock, endOffset) ?? Promise.resolve(''),
     noteText: (block: number, ordinal: number) => shared.value?.noteText(block, ordinal) ?? Promise.resolve({ lines: [''], noteId: -1 }),
     settled: () => shared.value?.settled() ?? Promise.resolve(),
+    find: (options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number) =>
+      shared.value?.find(options, fromBlock, maxBlocks) ?? Promise.resolve({ hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true }),
     /** A view drawing no blocks (FastDocViewPage's editor): how it counts its edits' shapes, and its redraw from the file. */
     attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; beforeRedraw: () => void; redrawn: () => void }) => {
       view.shapeOf = hooks.shapeOf

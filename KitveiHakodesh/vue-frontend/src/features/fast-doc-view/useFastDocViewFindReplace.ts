@@ -98,6 +98,8 @@ export function useFastDocViewFindReplace(options: {
   shown: () => boolean
   /** Told whenever blocks change; returns the unsubscribe (useFastDocViewDocument's onBlocksChanged). */
   onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number) => void) => () => void
+  /** The editing session's find (queued with its edits and saves); absent: the service is called on `documentId`. */
+  find?: (options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number) => Promise<FastDocViewSearchStep>
   /** Brings a match into view (the bar's own landing). */
   land: (match: FastDocViewMatch) => Promise<unknown> | void
 }) {
@@ -118,7 +120,8 @@ export function useFastDocViewFindReplace(options: {
   /** The search's step source (useFastDocViewSearch's `stepper`): the service's find over the paragraphs. */
   async function stepper(documentId: string, text: string, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep> {
     try {
-      const step = await fastDocViewFind(documentId, findOptions(text), fromBlock, maxBlocks)
+      const step = options.find ? await options.find(findOptions(text), fromBlock, maxBlocks)
+        : await fastDocViewFind(documentId, findOptions(text), fromBlock, maxBlocks)
       invalidPattern.value = false
       return step
     } catch (error) {
