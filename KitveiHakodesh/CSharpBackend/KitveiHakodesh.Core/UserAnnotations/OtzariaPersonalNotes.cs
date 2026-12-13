@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.SeforimDb;
 
 namespace KitveiHakodesh.Core.UserAnnotations
@@ -61,6 +62,9 @@ namespace KitveiHakodesh.Core.UserAnnotations
         /// dataRoot\databases, and the default library is dataRoot\books - the same folder); the
         /// library folder holds seforim.db or the folder that does. A custom databases folder
         /// chosen in Otzaria's settings is not found (its settings are a Hive file).
+        /// A file an older Otzaria wrote gets the columns the current Otzaria adds whenever it opens the
+        /// file (_migrateSchema, personal_notes_database.dart); if that fails it is not used (reported to
+        /// the page console) and the notes stay in our own file.
         /// </summary>
         public static OtzariaPersonalNotes? Locate(string? seforimDbPath)
         {
@@ -72,10 +76,33 @@ namespace KitveiHakodesh.Core.UserAnnotations
                 string? parent = Path.GetDirectoryName(libraryFolder);
                 if (parent == null) break;
                 string candidate = Path.Combine(parent, "databases", FileName);
-                if (File.Exists(candidate)) return new OtzariaPersonalNotes(candidate, seforimDbPath!);
+                if (File.Exists(candidate))
+                {
+                    var notes = new OtzariaPersonalNotes(candidate, seforimDbPath!);
+                    return notes.AddOtzariasNewerColumns() ? notes : null;
+                }
                 libraryFolder = parent;
             }
             return null;
+        }
+
+        /// <summary>
+        /// An older Otzaria's file gets the columns the current Otzaria adds whenever it opens one (the same
+        /// ALTER TABLE ADD COLUMN, names and types: <see cref="OtzariaPersonalNotesSqlStrings.ColumnsOtzariaAdds"/>),
+        /// so our reads and writes work on it. False when that fails (reported to the page console).
+        /// </summary>
+        private bool AddOtzariasNewerColumns()
+        {
+            try
+            {
+                _queries.AddMissingNoteColumns(OtzariaPersonalNotesSqlStrings.ColumnsOtzariaAdds);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                HandledErrorLog.Report($"OtzariaPersonalNotes.Locate: adding Otzaria's newer columns to {NotesPath}", ex);
+                return false;
+            }
         }
 
         /// <summary>A book whose notes live in Otzaria's file: a real book of the main library
