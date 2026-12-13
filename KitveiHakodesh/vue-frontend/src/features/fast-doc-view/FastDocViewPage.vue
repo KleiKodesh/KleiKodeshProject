@@ -136,7 +136,6 @@ const pagedEditing = props.editing ? useFastDocViewPagedEditing({
   host: pagedHostElement,
   editor: () => editor,
   pages: () => pagesView.value ? pagedView.value : null,
-  documentKey: () => fastDocument.summary.value?.documentId,
   onBlocksChanged: fastDocument.onBlocksChanged,
 }) : null
 if (props.editing) {

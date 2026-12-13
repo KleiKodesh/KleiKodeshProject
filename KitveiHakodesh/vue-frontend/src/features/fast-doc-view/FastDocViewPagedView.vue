@@ -281,7 +281,6 @@ defineExpose({
   <PagedViewHost
     ref="host"
     class="fast-doc-view-pages"
-    :document-key="summary.documentId"
     :open-source="openSource"
     :layout-store="layoutStore"
     :decorate="decorate"

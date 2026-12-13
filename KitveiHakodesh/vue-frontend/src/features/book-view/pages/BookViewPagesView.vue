@@ -418,7 +418,6 @@ defineExpose({
     :scope-attributes="pageScope"
     :decorate="pageDecorator"
     :level-column-ends="textLayout.twoColumns"
-    :document-key="layoutKey"
     :open-source="openSource"
     :layout-store="layoutStore"
     :zoom="zoom"

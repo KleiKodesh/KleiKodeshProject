@@ -14,7 +14,6 @@
 import { onScopeDispose, type Ref } from 'vue'
 import { useEventListener, useThrottleFn } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { forgetPagedSnapshot } from '@/components/pagedView/pagedViewSnapshots'
 import { domOffset, domPosition, domText } from '@/features/notebooks/notebookDomText'
 import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, lockDrawnPartsIfEditable } from './fastDocViewEditableParts'
 
@@ -27,8 +26,6 @@ export function useFastDocViewPagedEditing(options: {
   editor: () => { keepCaret(): void; isBlockHeld(index: number): boolean } | null
   /** The Pages view, told of every block change. */
   pages: () => { blocksChanged(first: number, oldLast: number, newLast: number, keep: HTMLElement | null, drawnHtml?: string): Promise<unknown> } | null
-  /** The document's key in the Pages view (its kept pages are dropped after an edit made while they were not shown). */
-  documentKey: () => string | null | undefined
   onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean) => void) => () => unknown
 }) {
   const hostWindow = useHostWindow()
@@ -121,11 +118,8 @@ export function useFastDocViewPagedEditing(options: {
   // every block change laid out again from the edited page on; the page typed into stays (the browser drew the typing)
   const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere) => {
     const pages = options.pages()
-    if (!pages) {
-      const key = options.documentKey()
-      if (key) forgetPagedSnapshot(key)
-      return
-    }
+    // Pages not shown: nothing laid out to update (an editable document keeps no saved layout).
+    if (!pages) return
     const selection = hostWindow.getSelection()
     const caretBlock = elementOf(selection?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
     const keep = typedHere && caretBlock && Number(caretBlock.dataset.block) === first ? caretBlock.closest<HTMLElement>('.paged-page') : null

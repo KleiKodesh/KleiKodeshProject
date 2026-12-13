@@ -9,7 +9,6 @@ import { useDebounceFn, useEventListener } from '@vueuse/core'
 import { WindowedScroller, type WindowedScrollerApi, type WindowedScrollerMoveSource } from 'vue-windowed-scroller'
 import { isPaperColor, readableTextOn } from '@/utils/paperColor'
 import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, type PagedDocumentSource, type PagedViewSnapshot, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode, type PagedViewport } from '@fast-doc-view-paged'
-import { pagedSnapshotOf, rememberPagedSnapshot } from './pagedViewSnapshots'
 import TopProgressBar from '@/components/TopProgressBar.vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
@@ -30,8 +29,6 @@ export interface PagedLayoutStore {
 }
 
 const props = defineProps<{
-  /** The document: the pages kept in memory between openings of the view are kept per key. */
-  documentKey: string
   /** Builds the paginator's source (its data read before the first page is laid out). */
   openSource: () => Promise<PagedDocumentSource>
   /** Where the finished page index is saved (none = laid out again on every opening). */
@@ -292,11 +289,10 @@ useHostResizeObserver(scope, () => view.value?.viewportResized())
 
 onMounted(async () => {
   try {
-    const key = props.documentKey
-    const [source, saved] = await Promise.all([props.openSource(), pagedSnapshotOf(key) ? undefined : loadSavedLayout().catch(logged('PagedViewHost: saved layout'))])
+    const [source, saved] = await Promise.all([props.openSource(), loadSavedLayout().catch(logged('PagedViewHost: saved layout'))])
     if (disposed || !engineHost.value) return
-    // a finished layout (from the disk or from this session) is not saved again; a part-finished one is, once it completes
-    const startSnapshot = pagedSnapshotOf(key) ?? saved
+    // a finished layout from the disk is not saved again; a part-finished one is, once it completes
+    const startSnapshot = saved
     layoutSaved = startSnapshot !== undefined && startSnapshot.layout.regions.every(region => region.kind === 'run') && startSnapshot.layout.regions.at(-1)?.kind === 'run'
       && (startSnapshot.layout.regions.at(-1) as { run: { next: unknown } }).run.next === null
     const shown = new PagedView(engineHost.value, source, {
@@ -493,12 +489,6 @@ watch(() => props.readAloudWord, () => { void followReadAloudWord() })
 onBeforeUnmount(() => {
   disposed = true
   const shown = view.value
-  if (shown) {
-    // left before the scroller opened at the saved position (the layout was still running): the pages are kept, the position is not the top
-    const snapshot = shown.snapshot()
-    if (!positionReady) snapshot.anchor = pagedSnapshotOf(props.documentKey)?.anchor ?? null
-    rememberPagedSnapshot(props.documentKey, snapshot)
-  }
   highlightWindow()?.CSS.highlights!.delete(READ_ALOUD_HIGHLIGHT)
   shown?.dispose()
 })
