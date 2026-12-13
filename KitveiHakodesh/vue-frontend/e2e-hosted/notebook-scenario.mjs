@@ -362,7 +362,8 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
 
   try { fs.copyFileSync(file, path.join(shots, 'notebook-saved.docx')) } catch { /* best effort */ }
   // the runner has no library: the home page's library calls fail (not the notebook's doing)
-  const noise = (e) => /no seforim database is configured/.test(e) || (noDictionary && /no spell checking dictionary/i.test(e))
+  // the browser's ResizeObserver loop notice is a deferred-delivery report, not a failure (the observers get the sizes next frame)
+  const noise = (e) => /ResizeObserver loop completed with undelivered notifications/.test(e) || /no seforim database is configured/.test(e) || (noDictionary && /no spell checking dictionary/i.test(e))
   await check('notebook: no console errors', async () => {
     const errors = consoleErrors.filter((e) => !noise(e))
     if (errors.length) throw new Error(errors.join(' | '))
