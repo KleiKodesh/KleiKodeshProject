@@ -422,17 +422,14 @@ const stripStyle = computed(() => ({
   border-radius: 4px;
   background: transparent;
   color: inherit;
-  opacity: 0;
   cursor: pointer;
 }
-.app-tab-strip-tab:hover .app-tab-strip-close,
-.app-tab-strip-tab.active .app-tab-strip-close {
-  opacity: 1;
+/* A hidden close takes no room: the title uses that space. It shows on the active tab, hover and keyboard focus. */
+.app-tab-strip-tab:not(.active):not(:hover):not(:focus-within) .app-tab-strip-close {
+  display: none;
 }
-/* Narrow inactive tabs: icon only (title and close gone). The active tab always keeps icon + close. */
-@container (max-width: 72px) {
-  .app-tab-strip-title { display: none; }
-}
+/* Narrow tabs: the title simply clips away (flex min-width 0), never hidden by a container query -
+   that query could stay stuck on "narrow" and hide titles in wide tabs. The active tab always keeps its close. */
 @container (max-width: 55px) {
   .app-tab-strip-close { display: none; }
 }
