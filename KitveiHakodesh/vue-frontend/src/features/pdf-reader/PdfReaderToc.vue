@@ -443,28 +443,39 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 }
 .outline-row-menu {
   position: absolute;
-  inset-inline-end: 0;
+  inset-inline-end: 4px;
   top: 0;
   bottom: 0;
-  width: 24px;
+  margin-block: auto;
+  width: 22px;
+  height: 22px;
   display: none;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: none;
-  background: var(--tree-bg, var(--bg-primary));
+  border-radius: 4px;
+  background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
 }
 .outline-row:hover .outline-row-menu {
   display: flex;
 }
+/* The button takes the page number's place instead of covering it. */
+.outline-row:hover:has(.outline-row-menu) :deep(.tree-trailing) {
+  visibility: hidden;
+}
+/* Rows without a page number: keep the label's text clear of the button. */
+.outline-row:hover:has(.outline-row-menu) :deep(.tree-label) {
+  padding-inline-end: 26px;
+}
 .is-dragging .outline-row-menu {
   display: none !important;
 }
 .outline-row-menu:hover {
   color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-primary) 10%, var(--tree-bg, var(--bg-primary)));
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
 }
 .outline-rename {
   width: 100%;
