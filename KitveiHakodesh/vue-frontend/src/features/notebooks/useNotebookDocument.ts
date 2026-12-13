@@ -381,7 +381,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (drawn) view.ahead++
     return enqueue(async () => {
       // the live test holds queued edits back here (test builds only), after the shape was counted, as a slow service would
-      if (import.meta.env.VITE_KH_TEST_HOOKS === '1') await (globalThis as { __fdvEditGate?: Promise<void> }).__fdvEditGate
+      // (awaited only while held: an await of nothing would still add a turn production does not have)
+      const gate = import.meta.env.VITE_KH_TEST_HOOKS === '1' ? (globalThis as { __fdvEditGate?: Promise<void> }).__fdvEditGate : undefined
+      if (gate) await gate
       try {
         if (drawn && view.failed) throw new NotebookTypingSkipped('An earlier typing edit failed.')
         return await applyEdit(view, action, drawn, shape, madeBy)
@@ -455,6 +457,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged }
       : { kind: 'all', blockCount: result.blockCount, notesChanged })
     const others = [...views].filter((one) => one !== view)
+    if (reopened || last < 0 || (drawn && result.blockCount !== before))
+      editTrail('reload all', () => ({ action: action.action, reopened, last, before, result: result.blockCount, copy: copy?.summary.blockCount ?? null }))
     if (reopened || last < 0 || (drawn && result.blockCount !== before)) await reloadBlocks(result.blockCount)
     else if (!drawn && 'block' in action) await redrawRange(action.block, last, last + result.blockCount - before, views)
     else if (action.action === 'text') await redrawRange(action.block, action.block, action.block, others, true)
