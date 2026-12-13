@@ -317,6 +317,11 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// before Done. The receiver applies them to every hit of the book it holds (a note hit takes
         /// its source book's flags).</summary>
         public List<int> BookFlags { get; set; } = new List<int>();
+        /// <summary>Rides on the same follow-up frame as <see cref="BookFlags"/>: each of its new books'
+        /// category chain (root first, as getBookCategoryChains answers it), in the same order. An EMPTY
+        /// CategoryIds = could not be read: the receiver fetches that book's chain itself. Null on
+        /// frames without book flags.</summary>
+        public List<KitveiHakodesh.Core.SeforimDb.BookCategoryChain>? BookChains { get; set; }
 
         /// <summary>The library does not mark the book a base book (book.isBaseBook): the
         /// relevance sort ranks its hits down.</summary>
