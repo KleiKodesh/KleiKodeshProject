@@ -137,8 +137,6 @@ const props = defineProps<{
   followsBook?: boolean
   /** How the panel follows the book's scroll (its toolbar's sync menu). */
   syncMode: CommentarySyncMode
-  /** The other book the panel shows the commentaries of (its title), or null for its own book. */
-  linkedBookTitle?: string | null
   /**
    * The place this panel was last at (row + pixels into it), or null. Kept by the
    * panel's owner so it outlives this view. It is what a scroller is CREATED at when
@@ -152,7 +150,6 @@ const emit = defineEmits<{
   'navigate-section': [direction: 'next' | 'prev', bookId: number]
   'open-book': [bookId: number, lineIndex: number]
   'toggle-filter-panel': []
-  'pick-book': []
   'toggle-search': []
   'toggle-detached': []
   'toggle-follows-book': []
@@ -1025,9 +1022,7 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
           @toggle-follows-book="emit('toggle-follows-book')"
           :sync-mode="props.syncMode"
           @set-sync-mode="(mode) => emit('set-sync-mode', mode)"
-          :linked-book-title="props.linkedBookTitle"
           @toggle-filter="emit('toggle-filter-panel')"
-          @pick-book="emit('pick-book')"
           @toggle-search="emit('toggle-search')"
           @close="emit('close')"
         />

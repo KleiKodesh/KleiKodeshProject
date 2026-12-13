@@ -142,6 +142,10 @@ function onTocSelect(entry: TocEntry) {
   max-width: 100%;
   --mini-catalog-min-width: var(--commentary-filter-width);
 }
+/* In the side panel the list sits on the panel's own fill, like the other tabs. */
+.book-tab :deep(.mini-catalog) {
+  background: transparent;
+}
 /* The list sets the tab's width, not this line: it adds no width of its own and wraps. */
 .linked-row {
   display: flex;

@@ -4,7 +4,6 @@ import {
   IconChevronDown20Regular,
   IconChevronUp20Regular,
   IconFilter20Regular,
-  IconLibrary20Regular,
   IconMinimize20Regular,
   IconSearch20Regular,
   IconLink20Regular,
@@ -35,14 +34,10 @@ const props = defineProps<{
   followsBook?: boolean
   /** How the panel follows the book's scroll. */
   syncMode: CommentarySyncMode
-  /** The title of the other book the panel shows the commentaries of, or null for its own book. */
-  linkedBookTitle?: string | null
 }>()
 
 const emit = defineEmits<{
   'toggle-filter': []
-  /** Opens the dropdown on its book tab: pick the book whose commentaries the panel shows. */
-  'pick-book': []
   'toggle-search': []
   'toggle-detached': []
   'toggle-follows-book': []
@@ -161,14 +156,6 @@ const hasNext = computed(
       @click.stop="emit('toggle-filter')"
     >
       <IconFilter20Regular />
-    </button>
-    <button
-      class="btn c-pointer hover-bg"
-      :class="{ active: !!linkedBookTitle }"
-      :title="linkedBookTitle ? $t('bookView.commentary.linkedBook', { title: linkedBookTitle }) : $t('bookView.commentary.pickBook')"
-      @click.stop="emit('pick-book')"
-    >
-      <IconLibrary20Regular />
     </button>
     <template v-if="!collapsedKeys.has('groups')">
     <button

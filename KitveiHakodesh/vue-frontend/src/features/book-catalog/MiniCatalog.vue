@@ -33,6 +33,10 @@ defineExpose({ path })
   min-width: var(--mini-catalog-min-width, 180px);
   max-width: 100%;
 }
+/* The rows set the width: the search bar (its field has a wide default size) adds none of its own. */
+.mini-catalog :deep(.top-search-bar) {
+  contain: inline-size;
+}
 /* Every row counts toward the width, not only the ones drawn so far. */
 .mini-catalog :deep(.fs-item) {
   content-visibility: visible;
