@@ -16,9 +16,29 @@ public sealed class FastDocViewChangedOutsideException(string detail)
 /// one of <see cref="global::FastDocView.Docx.DocxEditRefusal"/> (Field, TrackedChange, Style, Other), so the page can say why.
 /// </summary>
 public sealed class FastDocViewEditRefusedException(global::FastDocView.Docx.DocxEditRefusedException inner)
-    : Exception($"{Marker}:{inner.Reason}: {inner.Message}", inner)
+    : Exception($"{Marker}:{inner.Reason}: {inner.Message}", inner), ITypedServiceError
 {
     public const string Marker = "FastDocViewEditRefused";
+
+    public string ErrorCode => Marker;
+    public IReadOnlyDictionary<string, string> ErrorData { get; } = new Dictionary<string, string> { ["reason"] = inner.Reason.ToString() };
+}
+
+/// <summary>
+/// An edit's place was past a paragraph's text or runs (the page and the file disagree; nothing changed). Typed to the
+/// page (<see cref="ITypedServiceError"/>): code <see cref="Marker"/>, data "block" (-1 when not known) and "detail".
+/// </summary>
+public sealed class FastDocViewPlaceOutsideParagraphException(global::FastDocView.Docx.DocxPlaceOutsideParagraphException inner)
+    : Exception(inner.Message, inner), ITypedServiceError
+{
+    public const string Marker = global::FastDocView.Docx.DocxPlaceOutsideParagraphException.Marker;
+
+    public string ErrorCode => Marker;
+    public IReadOnlyDictionary<string, string> ErrorData { get; } = new Dictionary<string, string>
+    {
+        ["block"] = inner.Block.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        ["detail"] = inner.Detail,
+    };
 }
 
 /// <summary>

@@ -17,7 +17,8 @@ export interface FastDocViewEditingSession {
   /** Where the caret starts (the first typing of a notebook just made), else nowhere. */
   readonly startCaret?: { block: number; offset: number }
   /** One edit. `drawn`: the page drew it already (typing: the paragraph's new text); `origin` names the page's own edits. */
-  edit(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown }): Promise<FastDocViewEditResult>
+  /** `madeBy`: the document view whose editor made the edit (drawn or not): its holders tell their own splices from others'. */
+  edit(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown }, madeBy?: unknown): Promise<FastDocViewEditResult>
   /** The page drew an Enter, a join or a delete over paragraphs: the paragraph texts it now knows (by block). */
   drawLocally(first: number, removed: number, texts: [number, string][]): void
   /** A paragraph's text as edit offsets count it (after the edits queued before), and the same when known at once. */
@@ -55,9 +56,13 @@ export interface FastDocViewEditorHooks {
 /** An edit the page drew was not sent: an earlier one failed, and the page is being drawn from the file again (no message). */
 export class FastDocViewEditSkipped extends Error {}
 
-/** The service refused a place past paragraph `block`'s text (its code FastDocViewPlaceOutsideParagraph): the page and the file disagree. */
+/**
+ * The service refused a place past a paragraph's text (code FastDocViewPlaceOutsideParagraph): the page and the file
+ * disagree in blocks [first, last] (the one block the service told, or the edit's whole range when it did not), and
+ * `detail` is the service's own account (kept visible: a run editor's offset bug shows up there).
+ */
 export class FastDocViewPlaceOutsideParagraph extends Error {
-  constructor(readonly block: number, readonly refusal: unknown) {
+  constructor(readonly first: number, readonly last: number, readonly detail: string, readonly refusal: unknown) {
     super(refusal instanceof Error ? refusal.message : String(refusal))
   }
 }

@@ -438,14 +438,19 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await caretToEnd()
     const nonEmpty = async () => (await pageParagraphs(page)).filter((x) => x !== '')
     const before = await nonEmpty()
-    // a paste goes through the model (queued); the click lands in the first paragraph before it is done
+    // a paste goes through the model (queued) and is held back (a test gate on the editor's edits), so the click and the
+    // key surely come while it waits; then it is let go
     await page.evaluate(() => {
+      window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve })
       const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
       const dt = new DataTransfer(); dt.setData('text/plain', 'קליק')
       host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
     })
     await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+    const pendingAtClick = (await fdv())?.editorPendingInputs
     await page.keyboard.type('צ')
+    await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    if (!(pendingAtClick > 0)) throw new Error(`the paste was not pending at the click (pending inputs ${pendingAtClick}): the race was not raced`)
     await waitFor('the key at the click, the paste at the end', async () => {
       const p = await nonEmpty()
       // the paste lands in the last paragraph, or in the empty one the document ends with (then one more is not empty)
@@ -453,7 +458,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       return p.length === before.length + (intoEmpty ? 1 : 0) && p[0].includes('צ') && p[0].replace('צ', '') === before[0]
         && (intoEmpty || p.at(-1) === before.at(-1) + 'קליק')
     }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await nonEmpty())} before ${JSON.stringify(before)}`) })
-    return `exactly ${before.length} paragraphs; the key went to the clicked paragraph`
+    return `pending inputs at the click: ${pendingAtClick}; exactly the paragraphs expected; the key went to the clicked paragraph`
   })
 
   await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {

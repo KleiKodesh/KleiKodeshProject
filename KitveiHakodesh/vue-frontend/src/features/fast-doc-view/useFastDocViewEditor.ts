@@ -27,6 +27,7 @@ import {
 import { afterEmptyDrawnPart, cutDrawnParagraphs, positionBeforeEmptyDrawnPart, domOffset, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
+import { typedServiceError } from '@/webview-host/serviceClient'
 import { deleteWordLeftFrom, deleteWordRightTo } from './fastDocViewWordOperations'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
@@ -148,7 +149,7 @@ export function useFastDocViewEditor(options: {
   /** Selects from `start` to `end`; the DOM shows the mounted part (`draw` selects it). */
   function selectVirtual(start: Edge, end: Edge, draw: (selection: Selection, root: HTMLElement) => void): void {
     sendTyping()
-    userMovedCaret()      // a selection made now is where the next key goes
+    modelCaret = null      // a selection made now (by the user or put back by code) is where the next key goes
     const root = host.value
     const selection = hostWindow.getSelection()
     virtual = { start, end, shown: null }
@@ -274,7 +275,7 @@ export function useFastDocViewEditor(options: {
     if (start.block === end.block && lines.length === 1) {
       await checkEditable(start.block, shown)
       if (end.offset > start.offset || lines[0]!.length > 0)
-        await session.edit({ action: 'text', block: start.block, offset: start.offset, length: end.offset - start.offset, text: lines[0]! })
+        await editHere({ action: 'text', block: start.block, offset: start.offset, length: end.offset - start.offset, text: lines[0]! })
       return { block: start.block, offset: start.offset + lines[0]!.length }
     }
     // a selection ending in body-level markup (the final section break) ends at the paragraph before's end
@@ -285,7 +286,7 @@ export function useFastDocViewEditor(options: {
     }
     if (start.block !== end.block) await checkEditable(end.block)
     await checkEditable(start.block)
-    await session.edit({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines })
+    await editHere({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines })
     return lines.length === 1
       ? { block: start.block, offset: start.offset + lines[0]!.length }
       : { block: start.block + lines.length - 1, offset: lines.at(-1)!.length }
@@ -306,7 +307,7 @@ export function useFastDocViewEditor(options: {
     if (previous < 0) return at
     const previousLength = await checkEditable(previous)
     await checkEditable(at.block)
-    await session.edit({ action: 'join', block: previous })
+    await editHere({ action: 'join', block: previous })
     return { block: previous, offset: previousLength }
   }
 
@@ -320,7 +321,7 @@ export function useFastDocViewEditor(options: {
     const next = nextParagraph(at.block)
     if (next <= at.block || kindAt(next) === 'other') return at
     await checkEditable(next)
-    await session.edit({ action: 'join', block: at.block })
+    await editHere({ action: 'join', block: at.block })
     return at
   }
 
@@ -382,7 +383,7 @@ export function useFastDocViewEditor(options: {
     editTrail('typing sent', () => ({ block, offset: start, length: sentText.length - start - end, text: text.slice(start, text.length - end), sentLength: sentText.length, newLength: text.length, redraw, shown: blockElement(block) ? domText(blockElement(block)!) : null }))
     let sent: Promise<FastDocViewEditResult>
     try {
-      sent = session.edit({
+      sent = editHere({
         action: 'text', block, offset: start, length: sentText.length - start - end,
         text: text.slice(start, text.length - end), continuesUndoStep: continuesUndoStep && !redraw,
       }, redraw ? undefined : { text, origin: fastDocument.origin })
@@ -587,13 +588,14 @@ export function useFastDocViewEditor(options: {
    * their text: the cache spliced at once (only the changed blocks; the rest renumbered), then one edit to the service.
    */
   /**
-   * Splices this editor makes (its own Enter / join drawn here, its queued edits while they run) move the model caret
-   * with the blocks; any other (another view's edit, a redraw) leaves its place unknown, so it is dropped.
+   * Every edit this editor sends names its view (`madeBy`): the splices it causes - and its own Enter / join drawn here -
+   * come back marked as its own (onSpliced `own`), told apart from another view's without a flag held across an await.
    */
-  let ownSplices = 0
-  function drawOwn(draw: () => void): void {
-    ownSplices++
-    try { draw() } finally { ownSplices-- }
+  function editHere(action: Parameters<typeof session.edit>[0], drawn?: Parameters<typeof session.edit>[1]): ReturnType<typeof session.edit> {
+    // the live test holds edits back (a promise it resolves) to race a click against a queued one: test builds only
+    const gate = import.meta.env.VITE_KH_TEST_HOOKS === '1' ? (hostWindow as unknown as { __fdvEditGate?: Promise<void> }).__fdvEditGate : undefined
+    if (gate) return gate.then(() => session.edit(action, drawn, fastDocument.origin))
+    return session.edit(action, drawn, fastDocument.origin)
   }
 
   function structureInPage(type: string, start: Place | null, end: Place | null): boolean {
@@ -623,7 +625,7 @@ export function useFastDocViewEditor(options: {
     if (type === 'insertParagraph') {
       const halves = splitDrawnParagraph(firstElement, start.offset)
       if (!halves) return false
-      drawOwn(() => fastDocument.drawLocally(first, first, [{ kind: 'paragraph', html: halves[0] }, { kind: 'paragraph', html: halves[1] }]))
+      fastDocument.drawLocally(first, first, [{ kind: 'paragraph', html: halves[0] }, { kind: 'paragraph', html: halves[1] }])
       session.drawLocally(first, 1, [[first, firstText.slice(0, start.offset)], [first + 1, firstText.slice(start.offset)]])
       action = { action: 'split', block: first, offset: start.offset }
       caret = { block: first + 1, offset: 0 }
@@ -639,7 +641,7 @@ export function useFastDocViewEditor(options: {
       }
       // the join's extent counted before the page draws it (its count then has one block less)
       joinLast = second
-      drawOwn(() => fastDocument.drawLocally(first, second, [{ kind: 'paragraph', html: joined }, ...between]))
+      fastDocument.drawLocally(first, second, [{ kind: 'paragraph', html: joined }, ...between])
       session.drawLocally(first, 1, [[first, firstText + secondText]])
       action = { action: 'join', block: first }
       caret = { block: first, offset: firstText.length }
@@ -654,7 +656,7 @@ export function useFastDocViewEditor(options: {
   function sendDrawn(action: FastDocViewEditAction): void {
     let sent: Promise<unknown>
     try {
-      sent = session.edit(action, { origin: fastDocument.origin })
+      sent = editHere(action, { origin: fastDocument.origin })
     } catch (error) {
       sent = Promise.reject(error)
     }
@@ -671,7 +673,7 @@ export function useFastDocViewEditor(options: {
     const html = cutDrawnParagraphs(firstElement, start.offset, lastElement, end.offset)
     if (html === null) return false
     lastTyping = null
-    drawOwn(() => fastDocument.drawLocally(start.block, end.block, [{ kind: 'paragraph', html }]))
+    fastDocument.drawLocally(start.block, end.block, [{ kind: 'paragraph', html }])
     session.drawLocally(start.block, end.block - start.block + 1, [[start.block, startText.slice(0, start.offset) + endText.slice(end.offset)]])
     caretSoon(start)
     sendDrawn({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines: [''] })
@@ -717,7 +719,7 @@ export function useFastDocViewEditor(options: {
     if (caretBeforeMark()) return       // the selection moved: this runs again for the new place
     // the selection moved while no input waits and no caret is landing: the user's (Ctrl+A, a find landing, a note jump,
     // a touch) - the next key goes there, not where the last queued edit left the model's caret
-    if (pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) userMovedCaret()
+    if (pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) modelCaret = null
     if (virtual && !virtualShown()) virtual = null
     const places = selectionPlaces()
     caretPlace.value = places && places[0].block === places[1].block && places[0].offset === places[1].offset ? places[0] : null
@@ -752,7 +754,7 @@ export function useFastDocViewEditor(options: {
   const queuedCuts = new Set<CapturedSelection>()
 
   // An edit renumbered the blocks (another window's, or an Enter / join drawn here): the editor's places move with them.
-  options.fastDocument.onSpliced((_first, oldLast, newLast) => {
+  options.fastDocument.onSpliced((_first, oldLast, newLast, own) => {
     const moved = (index: number) => index > oldLast ? index + newLast - oldLast : index > newLast ? newLast : index
     const movedPlace = (place: Place) => ({ ...place, block: moved(place.block) })
     editTrail('spliced', () => ({ first: _first, oldLast, newLast, typingBlock: typing?.block ?? null }))
@@ -760,8 +762,9 @@ export function useFastDocViewEditor(options: {
     if (lastTyping) lastTyping.block = moved(lastTyping.block)
     if (caretPlace.value) caretPlace.value = movedPlace(caretPlace.value)
     if (lastCaret) lastCaret = movedPlace(lastCaret)
-    // ours (drawOwn, or a queued edit of ours running): the model caret moves with the blocks; another's: dropped
-    if (modelCaret) modelCaret = ownSplices > 0 ? movedPlace(modelCaret) : null
+    // our own splice (an edit this view made, drawn or not): the model caret moves with the blocks; another view's over
+    // the caret's own block: its offset there is not known now, so it is dropped; another's elsewhere: it moves
+    if (modelCaret) modelCaret = !own && modelCaret.block >= _first && modelCaret.block <= oldLast ? null : movedPlace(modelCaret)
     if (compositionStart?.places) compositionStart.places = compositionStart.places.map(movedPlace) as [Place, Place]
     const movedEdge = (edge: Edge) => typeof edge === 'string' ? edge : movedPlace(edge)
     for (const cut of queuedCuts) {
@@ -807,8 +810,7 @@ export function useFastDocViewEditor(options: {
     try {
       let caret: Place | null
       try {
-        ownSplices++
-        try { caret = await work() } finally { ownSplices-- }
+        caret = await work()
         // the user put the caret elsewhere since this was queued: it stays there (the keys after go there too)
         if (caretMoves !== moves) caret = null
         else {
@@ -828,8 +830,12 @@ export function useFastDocViewEditor(options: {
       // the drawing and the file disagree (the service refused a place past the paragraph, by its code): that block is
       // drawn from the file again, so the keys after this one are typed against the file's text, never refused one by one
       if (error instanceof FastDocViewPlaceOutsideParagraph) {
-        console.warn('[FastDocView] an edit place was past the paragraph\'s text: the paragraph is drawn from the file again', { block: error.block })
-        fastDocument.refetchBlocks([error.block])
+        // the service's own account kept visible (a run editor's offset bug would show here, not only a page drift)
+        editTrail('place outside the paragraph', () => ({ first: error.first, last: error.last, detail: error.detail }))
+        if (import.meta.env.DEV) console.warn('[FastDocView] an edit place was past the paragraph\'s text: drawn from the file again', { first: error.first, last: error.last, detail: error.detail })
+        const blocks: number[] = []
+        for (let block = error.first; block <= error.last; block++) blocks.push(block)
+        fastDocument.refetchBlocks(blocks)
         return
       }
       if (error instanceof RefusedEdit) showToast(t('notebooks.cannotEditHere'))
@@ -854,7 +860,7 @@ export function useFastDocViewEditor(options: {
     virtual = null
     const before = shownTexts()
     run(async () => {
-      const result = await session.edit({ action: redo ? 'redo' : 'undo' })
+      const result = await editHere({ action: redo ? 'redo' : 'undo' })
       if (result.caretBlock < 0) return null
       if (kindAt(result.caretBlock) !== 'paragraph') return { block: result.caretBlock, offset: 0 }
       return { block: result.caretBlock, offset: changeEnd(before.get(result.caretBlock) ?? '', await session.paragraphText(result.caretBlock)) }
@@ -907,7 +913,7 @@ export function useFastDocViewEditor(options: {
       if (reference) {
         const at = targetPlaces[0]
         run(async () => {
-          await session.edit({ action: 'deleteNote', block: reference.block, ordinal: reference.ordinal })
+          await editHere({ action: 'deleteNote', block: reference.block, ordinal: reference.ordinal })
           return at
         })
       }
@@ -928,7 +934,7 @@ export function useFastDocViewEditor(options: {
       sendTyping()
       run(async () => {
         await checkEditable(at.block)
-        await session.edit({ action: 'text', block: at.block, offset: at.offset, length: 0, text, clearFormat: true })
+        await editHere({ action: 'text', block: at.block, offset: at.offset, length: 0, text, clearFormat: true })
         return { block: at.block, offset: at.offset + text.length }
       })
       return
@@ -1012,7 +1018,7 @@ export function useFastDocViewEditor(options: {
     run(async () => {
       if (kindAt(at.block) !== 'paragraph') throw new RefusedEdit()
       await checkEditable(at.block)
-      const result = await session.edit({ action: 'insertNote', block: at.block, offset: at.offset })
+      const result = await editHere({ action: 'insertNote', block: at.block, offset: at.offset })
       if (result.noteOrdinal !== undefined && result.noteOrdinal >= 0) inserted(at.block, result.noteOrdinal)
       return at
     })
@@ -1021,7 +1027,7 @@ export function useFastDocViewEditor(options: {
   /** The note referenced `ordinal`-th in paragraph `block` gets `lines` as its text (the note editor's save): one undo step, in its turn. */
   function setNoteText(block: number, ordinal: number, noteId: number, lines: string[]): void {
     run(async () => {
-      await session.edit({ action: 'noteText', block, ordinal, lines, noteId })
+      await editHere({ action: 'noteText', block, ordinal, lines, noteId })
       return null
     })
   }
@@ -1187,6 +1193,7 @@ export function useFastDocViewEditor(options: {
     } else if (control && !event.altKey && !event.shiftKey && event.code === 'KeyA') {
       event.preventDefault()
       event.stopPropagation()
+      userMovedCaret()
       inTurn(selectAll)
     } else if (event.key === 'Tab' && !control && !event.altKey) {
       event.preventDefault()
@@ -1214,7 +1221,7 @@ export function useFastDocViewEditor(options: {
   const listenOn = () => host.value?.parentElement ?? null
   useEventListener(listenOn, 'keydown', onKeyDown, { capture: true })
   // a left click selects anew; a right click (the context menu) keeps the selection
-  useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; userMovedCaret(); if (event.button === 0) virtual = null })
+  useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; if (event.button === 0) virtual = null })
   // VS Code sets the cursor from the mouse explicitly: a click or touch puts the caret where it lands, queued keys follow it
   useEventListener(host, 'pointerdown', () => { userMovedCaret() })
   useEventListener(host, 'beforeinput', onBeforeInput as (event: Event) => void)
@@ -1311,7 +1318,7 @@ export function useFastDocViewEditor(options: {
   /** One edit of a key typed while closing: a throw or a rejection logged, the flush always goes on. */
   function sendClosing(action: FastDocViewEditAction, inputType: string): void {
     try {
-      session.edit(action).catch((error) => console.error('[FastDocView] a key typed while closing was not saved', { inputType, action, error }))
+      editHere(action).catch((error) => console.error('[FastDocView] a key typed while closing was not saved', { inputType, action, error }))
     } catch (error) {
       console.error('[FastDocView] a key typed while closing was not saved', { inputType, action, error })
     }
@@ -1364,9 +1371,10 @@ export function useFastDocViewEditor(options: {
 
   /** The service refused a format / style edit: its reason shown; other errors go on to the usual message. */
   function formatRefusal(error: unknown): string | null {
-    const match = new RegExp(`${FAST_DOC_VIEW_EDIT_REFUSED}:(\\w+)`).exec(messageOf(error))
-    if (!match) return null
-    const reason = match[1] === 'Field' || match[1] === 'TrackedChange' || match[1] === 'Style' ? match[1] : 'Other'
+    const typed = typedServiceError(error)
+    if (typed?.code !== FAST_DOC_VIEW_EDIT_REFUSED) return null
+    const told = typed.data.reason
+    const reason = told === 'Field' || told === 'TrackedChange' || told === 'Style' ? told : 'Other'
     return t('fastDocView.formatBar.refused', { reason: t(`fastDocView.formatBar.refusedReason.${reason}`) })
   }
 
@@ -1473,7 +1481,7 @@ export function useFastDocViewEditor(options: {
           }
           const drawnBefore = drawingsOf([range[0].block, range[1].block])
           try {
-            const result = await session.edit(action)
+            const result = await editHere(action)
             before = drawnBefore
             if (result.unformattedRuns > 0 || result.skippedTables > 0)
               showToast(t('fastDocView.formatBar.partlyFormatted'), { duration: 6000 })
@@ -1567,7 +1575,7 @@ export function useFastDocViewEditor(options: {
         const known = await session.paragraphText(at.block)
         const from = type === 'deleteWordBackward' ? wordEdge(known, at.offset, true)
           : at.offset - (at.offset > 1 && /[\uDC00-\uDFFF]/.test(known[at.offset - 1] ?? '') ? 2 : 1)
-        await session.edit({ action: 'text', block: at.block, offset: from, length: at.offset - from, text: '' })
+        await editHere({ action: 'text', block: at.block, offset: from, length: at.offset - from, text: '' })
         return { block: at.block, offset: from }
       }
       if (at.block === 0) return at
@@ -1576,7 +1584,7 @@ export function useFastDocViewEditor(options: {
         return at
       }
       const previous = (await session.paragraphText(at.block - 1)).length
-      await session.edit({ action: 'join', block: at.block - 1 })
+      await editHere({ action: 'join', block: at.block - 1 })
       return { block: at.block - 1, offset: previous }
     }
     if (type === 'deleteContentForward' || type === 'deleteWordForward') {
@@ -1584,14 +1592,14 @@ export function useFastDocViewEditor(options: {
       if (at.offset < known.length) {
         const to = type === 'deleteWordForward' ? wordEdge(known, at.offset, false)
           : at.offset + (/[\uD800-\uDBFF]/.test(known[at.offset] ?? '') && at.offset + 1 < known.length ? 2 : 1)
-        await session.edit({ action: 'text', block: at.block, offset: at.offset, length: to - at.offset, text: '' })
+        await editHere({ action: 'text', block: at.block, offset: at.offset, length: to - at.offset, text: '' })
         return at
       }
       if (kindAt(at.block + 1) !== 'paragraph') {
         if (at.block + 1 < count()) console.warn('[FastDocView] a Delete typed while the notebook was made was not typed: the block after is not a paragraph', at)
         return at
       }
-      await session.edit({ action: 'join', block: at.block })
+      await editHere({ action: 'join', block: at.block })
       return at
     }
     if (!type.startsWith('insert')) {
@@ -1603,12 +1611,12 @@ export function useFastDocViewEditor(options: {
     const lines = text.split(/\r\n?|\n/)
     for (let index = 0; index < lines.length; index++) {
       if (index > 0) {
-        await session.edit({ action: 'split', block: place.block, offset: place.offset })
+        await editHere({ action: 'split', block: place.block, offset: place.offset })
         place = { block: place.block + 1, offset: 0 }
       }
       const line = lines[index]!
       if (!line) continue
-      await session.edit({ action: 'text', block: place.block, offset: place.offset, length: 0, text: line })
+      await editHere({ action: 'text', block: place.block, offset: place.offset, length: 0, text: line })
       place = { block: place.block, offset: place.offset + line.length }
     }
     return place
@@ -1686,6 +1694,8 @@ export function useFastDocViewEditor(options: {
     sendPendingTyping: () => sendTyping(),
     /** No key waiting (a caret landing, keys queued for replay, an edit running): the test hook's settle flag. */
     inputIdle: () => !startPending && awaitingCaret === 0 && !replay.pending && pendingInputs === 0,
+    /** Inputs queued and not done yet (the live test's proof that a race was raced). */
+    pendingInputs: () => pendingInputs,
     flush,
     insertNote,
     setNoteText,
@@ -1726,7 +1736,7 @@ export function useFastDocViewEditor(options: {
     replaceMatches: (action: Extract<FastDocViewEditAction, { action: 'replaceMatches' }>): Promise<FastDocViewEditResult> =>
       new Promise((resolve, reject) => {
         run(async () => {
-          try { resolve(await session.edit(action)) } catch (error) { reject(error) }
+          try { resolve(await editHere(action)) } catch (error) { reject(error) }
           return null
         })
       }),

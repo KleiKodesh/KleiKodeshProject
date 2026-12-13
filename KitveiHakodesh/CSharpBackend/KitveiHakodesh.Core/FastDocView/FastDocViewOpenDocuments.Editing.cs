@@ -223,6 +223,13 @@ public sealed partial class FastDocViewOpenDocuments
 
     private FastDocViewEditResult ApplyEditAction(FastDocViewEditArgs args)
     {
+        try { return ApplyEditActionCore(args); }
+        // a place past a paragraph (the page's place and the file disagree): told to the page as a typed error with its block
+        catch (global::FastDocView.Docx.DocxPlaceOutsideParagraphException exception) { throw new FastDocViewPlaceOutsideParagraphException(exception); }
+    }
+
+    private FastDocViewEditResult ApplyEditActionCore(FastDocViewEditArgs args)
+    {
         FastDocViewEditResult edited = Use(args.DocumentId, document =>
         {
             DocxWindowedDocument docx = Editable(document);

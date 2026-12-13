@@ -25,6 +25,7 @@ import { useDebounceFn } from '@vueuse/core'
 import { acquireSharedOpen, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph } from '@/features/fast-doc-view/fastDocViewEditing'
 import { EDIT_TRAIL_ON, editTrail } from '@/features/fast-doc-view/editTrail'
+import { typedServiceError } from '@/webview-host/serviceClient'
 import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
@@ -373,7 +374,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * Applies one edit made in `view` (making the notebook first when this is its first), then draws what changed.
    * `drawn`: `view` has drawn it already (typing: the paragraph's new text; an Enter or a join: after `drawLocally`).
    */
-  function edit(view: NotebookView, action: FastDocViewEditAction, drawn?: NotebookDrawnEdit): Promise<FastDocViewEditResult> {
+  function edit(view: NotebookView, action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown): Promise<FastDocViewEditResult> {
     if (drawn?.text !== undefined && action.action === 'text') paragraphTexts.set(action.block, drawn.text)
     // Counted now, not when the edit's turn comes: the view may draw later edits (an Enter, a join) before then.
     const shape = view.shapeOf?.(action) ?? { before: countOf(view), last: lastBlockOf(view, action) }
@@ -381,7 +382,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     return enqueue(async () => {
       try {
         if (drawn && view.failed) throw new NotebookTypingSkipped('An earlier typing edit failed.')
-        return await applyEdit(view, action, drawn, shape)
+        return await applyEdit(view, action, drawn, shape, madeBy)
       } catch (error) {
         if (drawn) {
           view.failed = true
@@ -402,7 +403,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * it, so the file must reach that count). Edits the view drew later are not in the file yet: not counted here.
    */
   async function applyEdit(view: NotebookView, action: FastDocViewEditAction, drawnAs: NotebookDrawnEdit | undefined,
-                           shape: { before: number; last: number }): Promise<FastDocViewEditResult> {
+                           shape: { before: number; last: number }, madeBy?: unknown): Promise<FastDocViewEditResult> {
     const drawn = !!drawnAs
     let { before, last } = shape
     // a view drawing no blocks counts the copy's blocks when the edit's turn comes (the edits queued before are in it)
@@ -429,13 +430,16 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
         const fileText = await onOpenCopy((id) => fastDocViewParagraphText(id, action.block)).then((r) => r.value, () => null)
         editTrail('refused', () => ({ action, fileText, message: String(error) }))
       }
-      // the page's place and the file disagree: told by the service's code with the block it was in (a range's own
-      // paragraph), "FastDocViewPlaceOutsideParagraph:<block>: detail"
+      // the page's place and the file disagree: the service's typed error, with the block it was in (a range's own
+      // paragraph); a block not told (or a reply from a service that does not type it yet): the edit's whole range
+      const typed = typedServiceError(error)
       const message = String(error instanceof Error ? error.message : error)
-      if (message.includes(FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH)) {
-        const told = new RegExp(`${FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH}:(\\d+):`).exec(message)
-        const block = told ? Number(told[1]) : 'block' in action ? action.block : -1
-        if (block >= 0) throw new FastDocViewPlaceOutsideParagraph(block, error)
+      if ('block' in action && (typed?.code === FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH
+          || (!typed && message.startsWith(FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH)))) {
+        const told = Number(typed?.data.block ?? -1)
+        const detail = typed?.data.detail ?? message
+        if (Number.isInteger(told) && told >= 0) throw new FastDocViewPlaceOutsideParagraph(told, told, detail, error)
+        throw new FastDocViewPlaceOutsideParagraph(action.block, Math.max(action.block, lastBlockOf(view, action)), detail, error)
       }
       throw error
     })
@@ -446,7 +450,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const drawnShift = action.action === 'split' ? 1 : action.action === 'join' ? -1
       : action.action === 'replace' ? action.lines.length - 1 - (action.endBlock - action.block) : 0
     copy?.noteContentChanged(!reopened && last >= 0 && 'block' in action
-      ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, notesChanged }
+      ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged }
       : { kind: 'all', blockCount: result.blockCount, notesChanged })
     const others = [...views].filter((one) => one !== view)
     if (reopened || last < 0 || (drawn && result.blockCount !== before)) await reloadBlocks(result.blockCount)
@@ -649,7 +653,7 @@ export function useNotebookDocument(options: { drawsBlocks?: boolean } = {}) {
     hasUnsavedEdits: computed(() => shared.value?.hasUnsavedEdits.value ?? false),
     isLoading: computed(() => shared.value?.isLoading.value ?? false),
     load, close,
-    edit: (action: FastDocViewEditAction, drawn?: NotebookDrawnEdit) => current().edit(view, action, drawn),
+    edit: (action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown) => current().edit(view, action, drawn, madeBy),
     drawLocally: (first: number, removed: number, html: { kind: string; html: string }[], texts: [number, string][]) =>
       current().drawLocally(view, first, removed, html, texts),
     save: () => shared.value?.save() ?? Promise.resolve(),

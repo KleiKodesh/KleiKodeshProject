@@ -257,7 +257,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   /** Structural edits this view drew (an Enter, a join) whose change has not come back: the file numbers blocks the old way. */
   let unacknowledgedDraws = 0
   /** Told when another holder's change renumbered the blocks (the editor moves its places with them). */
-  const spliceListeners = new Set<(first: number, oldLast: number, newLast: number) => void>()
+  const spliceListeners = new Set<(first: number, oldLast: number, newLast: number, own: boolean) => void>()
   /** Told when another holder's edit changed the notes (FastDocViewContentChange.notesChanged): the notes are listed again. */
   const notesChangedListeners = new Set<() => void>()
   /**
@@ -317,7 +317,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       cache.splice(change.first, change.oldLast, change.newLast, withIndex)
       if (change.newLast !== change.oldLast) markStaleFrom(change.newLast + 1)
       blockCount.value = held.summary.blockCount + localDelta
-      for (const listener of [...spliceListeners]) listener(change.first, change.oldLast, change.newLast)
+      for (const listener of [...spliceListeners]) listener(change.first, change.oldLast, change.newLast, change.madeBy === origin)
       refetchVersion.value++
       blocksChanged(change.first, change.oldLast, change.newLast)
     }
@@ -370,7 +370,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     unacknowledgedDraws++
     summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
     // the editor's places move with the blocks (its own Enter renumbers what it holds, as another holder's would)
-    for (const listener of [...spliceListeners]) listener(first, oldLast, newLast)
+    for (const listener of [...spliceListeners]) listener(first, oldLast, newLast, true)
     blocksChanged(first, oldLast, newLast)
   }
 
@@ -885,7 +885,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       return () => notesChangedListeners.delete(listener)
     },
     /** Editing mode: told when another holder's change renumbered blocks [first, oldLast] to [first, newLast]. Returns the unsubscribe. */
-    onSpliced: (listener: (first: number, oldLast: number, newLast: number) => void) => {
+    onSpliced: (listener: (first: number, oldLast: number, newLast: number, own: boolean) => void) => {
       spliceListeners.add(listener)
       return () => spliceListeners.delete(listener)
     },

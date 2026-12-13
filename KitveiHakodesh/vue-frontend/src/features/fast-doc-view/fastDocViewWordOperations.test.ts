@@ -44,4 +44,12 @@ describe('word deletes (VS Code deleteWordLeft / deleteWordRight)', () => {
     expect(deleteWordLeftFrom('אמר "שלום"', 10)).toBe(9)          // a closing quote after a word is punctuation
     expect(deleteWordLeftFrom('word"s', 6)).toBe(5)               // not Hebrew: VS Code's separators
   })
+  test('marks between the letters and the quote are passed over ($ExFm from ICU data)', () => {
+    const cases = ['\u05E8\u05B7\u05E9"\u05D9', '\u05E8\u05E9\u200F"\u05D9', '\u05E8\u05E9\u201D\u05D9', '\u05E9\u05C1\u05E8"\u05D9']
+    for (const word of cases) {
+      const text = 'ספר ' + word
+      expect(deleteWordLeftFrom(text, text.length), word).toBe(4)
+      expect(deleteWordRightTo(word + ' כתב', 0), word).toBe(word.length)
+    }
+  })
 })

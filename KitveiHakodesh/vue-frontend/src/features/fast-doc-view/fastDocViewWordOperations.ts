@@ -13,8 +13,11 @@
  * $Double_Quote including RIGHT DOUBLE QUOTATION MARK (tdf#46950: a substitute for gershayim); "rule 6 and 7":
  * letter (MidLetter | MidNumLet | Single_Quote) letter; "rule 7a: $Hebrew_Letter $ExFm* $Single_Quote". So in רש"י and
  * רמב"ם the quote is a letter of the word, and so is the apostrophe after a Hebrew letter (ר', גמ'); $ExFm (niqqud,
- * cantillation) between them is passed over.
+ * cantillation, ZWJ, LRM / RLM, the soft hyphen) between them is passed over; both classes come from ICU's data
+ * (unicodeWordBreak.ts). LibreOffice's rule for other letters (an apostrophe inside "don't") is intentionally not
+ * ported: outside Hebrew the words stay exactly VS Code's.
  */
+import { EXTEND_FORMAT, HEBREW_LETTER } from './unicodeWordBreak'
 
 /** VS Code's default editor.wordSeparators (core/wordHelper.ts USUAL_WORD_SEPARATORS). */
 export const USUAL_WORD_SEPARATORS = '`~!@#$%^&*()-=+[{]}\\|;:\'",.<>/?'
@@ -22,14 +25,24 @@ export const USUAL_WORD_SEPARATORS = '`~!@#$%^&*()-=+[{]}\\|;:\'",.<>/?'
 const enum CharClass { Regular, Whitespace, WordSeparator }
 const enum WordType { None, Regular, Separator }
 
-const HEBREW_LETTER = /[\u05D0-\u05EA\u05EF-\u05F2\uFB1D-\uFB4F]/
-const HEBREW_MARK = /[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]/        // niqqud and cantillation ($ExFm)
+/** The code point beside UTF-16 index `index` going `step`: its text and where it starts, or null at the edge. */
+function codePointBeside(text: string, index: number, step: 1 | -1): { char: string; at: number } | null {
+  if (step === 1) {
+    const at = index + (index >= 0 && index < text.length && (text.codePointAt(index) ?? 0) > 0xFFFF ? 2 : 1)
+    if (at >= text.length) return null
+    return { char: String.fromCodePoint(text.codePointAt(at)!), at }
+  }
+  let at = index - 1
+  if (at < 0) return null
+  if (at > 0 && /[\uDC00-\uDFFF]/.test(text[at]!) && /[\uD800-\uDBFF]/.test(text[at - 1]!)) at--
+  return { char: String.fromCodePoint(text.codePointAt(at)!), at }
+}
 
-/** The Hebrew letter next to `index` going `step` (marks passed over), or false. */
+/** Whether the code point next to `index` going `step`, $ExFm passed over, is a Hebrew letter (ICU Hebrew_Letter). */
 function hebrewLetterBeside(text: string, index: number, step: 1 | -1): boolean {
-  let at = index + step
-  while (at >= 0 && at < text.length && HEBREW_MARK.test(text[at]!)) at += step
-  return at >= 0 && at < text.length && HEBREW_LETTER.test(text[at]!)
+  let beside = codePointBeside(text, index, step)
+  while (beside && EXTEND_FORMAT.test(beside.char)) beside = codePointBeside(text, beside.at, step)
+  return !!beside && HEBREW_LETTER.test(beside.char)
 }
 
 /** The character class at `index` (wordCharacterClassifier.ts), with LibreOffice's Hebrew quote rules (see the top). */

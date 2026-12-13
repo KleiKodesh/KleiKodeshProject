@@ -186,6 +186,25 @@ interface Envelope {
   Detail?: string
   /** Errors the service handled since its last reply (Core HandledErrorLog), each in full. */
   HandledErrors?: string[]
+  /** A typed error's code (Core ITypedServiceError); absent for any other error. */
+  ErrorCode?: string
+  /** A typed error's fields (e.g. block). */
+  ErrorData?: Record<string, string>
+}
+
+/**
+ * A service op's failure. `code` and `data`: a typed error's code and fields (the service's ITypedServiceError), so a
+ * caller tells it by its code, never by parsing the message; undefined for errors not typed yet.
+ */
+export class ServiceError extends Error {
+  constructor(message: string, readonly code?: string, readonly data?: Readonly<Record<string, string>>) {
+    super(message)
+  }
+}
+
+/** A typed service error's code and fields, or null for any other error. */
+export function typedServiceError(error: unknown): { code: string; data: Readonly<Record<string, string>> } | null {
+  return error instanceof ServiceError && error.code ? { code: error.code, data: error.data ?? {} } : null
 }
 
 /** The service's handled errors that ride on a reply: each printed in full. */
@@ -196,7 +215,7 @@ function printHandledErrors(env: Envelope): void {
 /** A failed envelope: print the service's full failure to the console, then throw the short message. */
 function throwEnvelopeError(op: string, env: Envelope, fallback: string): never {
   console.error(`[service] '${op}' failed:\n${env.Detail || env.Error || fallback}`)
-  throw new Error(env.Error || fallback)
+  throw new ServiceError(env.Error || fallback, env.ErrorCode, env.ErrorData)
 }
 
 /**
