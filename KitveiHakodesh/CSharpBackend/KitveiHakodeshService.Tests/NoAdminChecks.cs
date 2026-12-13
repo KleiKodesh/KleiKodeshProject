@@ -224,6 +224,61 @@ internal static class NoAdminChecks
         return _failures;
     }
 
+    /// <summary>
+    /// --walk-tree-measure --root DIR --folders N: builds a scratch tree of N folders (3 levels; a file in every third folder) under DIR,
+    /// walks it twice into a fresh index (pass 1 empty index, pass 2 over a full one) and prints time and process memory, next to a
+    /// plain directory walk of the same tree. Memory must stay flat: the walk holds one folder listing and the stack.
+    /// </summary>
+    public static int RunWalkTreeMeasure(string scratch, int folderCount)
+    {
+        _failures = 0;
+        string tree = Path.Combine(Path.GetFullPath(scratch), "tree");
+        string indexDir = Path.Combine(Path.GetFullPath(scratch), "tree-index");
+        if (!Directory.Exists(tree) || Directory.GetDirectories(tree).Length == 0)
+        {
+            int made = 0, files = 0;
+            for (int a = 0; made < folderCount; a++)
+                for (int b = 0; b < 50 && made < folderCount; b++)
+                    for (int c = 0; c < 20 && made < folderCount; c++, made++)
+                    {
+                        string d = Path.Combine(tree, "a" + a, "b" + b, "c" + c);
+                        Directory.CreateDirectory(d);
+                        if (made % 3 == 0) { File.WriteAllText(Path.Combine(d, $"treefile{made}.pdf"), "x"); files++; }
+                    }
+            Console.WriteLine($"  tree: {made:N0} folders, {files:N0} files");
+        }
+        if (Directory.Exists(indexDir)) Directory.Delete(indexDir, true);
+        var proc = System.Diagnostics.Process.GetCurrentProcess();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        long plain = 0;
+        foreach (var _ in Directory.EnumerateFileSystemEntries(tree, "*", SearchOption.AllDirectories)) plain++;
+        Console.WriteLine($"  plain directory walk: {plain:N0} entries, {sw.Elapsed.TotalSeconds:F2} s");
+        string lowerTree = tree.ToLowerInvariant().TrimEnd('\\');
+        char drive = char.ToUpperInvariant(tree[0]);
+        using (var index = new LocalFileIndex(indexDir))
+        {
+            for (int pass = 1; pass <= 2; pass++)
+            {
+                proc.Refresh();
+                long before = proc.PrivateMemorySize64;
+                long peak = before;
+                using var sampler = new Timer(_ => { proc.Refresh(); peak = Math.Max(peak, proc.PrivateMemorySize64); }, null, 0, 50);
+                sw.Restart();
+                LocalFileIndex.WalkDiffReadTicks = 0;
+                long n = index.WalkDriveResumable(drive, true, null, null, CancellationToken.None, lowerTree);
+                double sec = sw.Elapsed.TotalSeconds;
+                Console.WriteLine($"  (reading what the index holds: {LocalFileIndex.WalkDiffReadTicks / (double)System.Diagnostics.Stopwatch.Frequency:F2} s)");
+                sampler.Dispose();
+                proc.Refresh();
+                peak = Math.Max(peak, proc.PrivateMemorySize64);
+                Console.WriteLine($"  walk pass {pass}: {n:N0} files, {sec:F2} s, private before {before / 1048576} MB, peak {peak / 1048576} MB (+{(peak - before) / 1048576} MB), after {proc.PrivateMemorySize64 / 1048576} MB, count {index.Count():N0}");
+                Check(peak - before < 300L * 1048576, $"pass {pass}: extra memory under 300 MB (+{(peak - before) / 1048576} MB)");
+            }
+        }
+        Console.WriteLine(_failures == 0 ? "[walk-tree-measure] PASS" : $"[walk-tree-measure] FAIL ({_failures})");
+        return _failures;
+    }
+
     /// <summary>User-space folder index pass by file times (no USN journal here unless elevated): a file moved in with old times
     /// is indexed; a file that fails to index is not read again until it changes.</summary>
     private static void RunUserSpaceMovedInAndFailed(string scratch)

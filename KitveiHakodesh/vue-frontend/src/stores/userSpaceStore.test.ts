@@ -14,8 +14,12 @@ vi.mock('@/webview-host/bridge', () => ({
   userSpaceRootTitles: async (folders: string[]) => folders.map((f) => db.titles[f] ?? ''),
   checkUserSpaceFolder: async () => {
     if (db.throws) throw new Error('service down')
-    return { covered: db.covered, reason: db.covered ? '' : 'notIndexedDrive' }
+    return { covered: db.covered, reason: db.covered ? '' : 'notIndexedDrive', volume: null }
   },
+  addUserSpaceVolumeFolders: async () => {},
+  removeUserSpaceVolumeFolder: async () => {},
+  resolveUserSpaceVolumeFolders: async (folders: unknown[]) => folders.map(() => ''),
+  userSpaceVolumesStream: async function* () {},
 }))
 
 import { useUserSpaceStore } from './userSpaceStore'

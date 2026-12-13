@@ -11,6 +11,11 @@ public sealed class UserSpaceFolderCheckResult
     public bool Covered { get; set; }
     /// <summary>"" when covered; else "notFound", "notIndexedDrive", "excluded" or "systemFolder".</summary>
     public string Reason { get; set; } = "";
+    /// <summary>The folder's volume when it is not the system drive: the root is kept by this identity (found whatever letter the
+    /// drive gets, hidden while it is not connected). Null on the system drive (kept by its path).</summary>
+    public LocalVolumeFolder? Volume { get; set; }
+    /// <summary>The folder's path as Windows spells it now (real casing).</summary>
+    public string Folder { get; set; } = "";
 }
 
 /// <summary>
@@ -35,7 +40,29 @@ public static class UserSpaceFolderCheck
         }
 
         string root = Path.GetPathRoot(full) ?? "";
-        bool onIndexedDrive = false;
+        LocalVolumeFolder? identity = null;
+        bool onOwnVolumeIndex = false;
+        IReadOnlyList<LocalVolume> volumes = LocalVolumeWatcher.CheckNow();
+        if (LocalVolumes.Containing(volumes, full) is { IsSystem: false } volume)
+        {
+            identity = new LocalVolumeFolder
+            {
+                VolumeId = volume.Id, VolumeSerial = volume.Serial, VolumeLabel = volume.Label,
+                RelativePath = LocalVolumes.RelativePath(volume, full) ?? "",
+            };
+            // a drive the shared index does not crawl (removable, or not NTFS): the folder gets its own per-volume index
+            onOwnVolumeIndex = !LocalVolumeFileIndexes.IsCoveredBySharedIndex(volume);
+            root = volume.MountRoot;
+        }
+        var result = Covered(full, root, onOwnVolumeIndex, excludedFolders);
+        result.Volume = result.Covered ? identity : null;
+        result.Folder = full;
+        return result;
+    }
+
+    private static UserSpaceFolderCheckResult Covered(string full, string root, bool onOwnVolumeIndex, IList<string> excludedFolders)
+    {
+        bool onIndexedDrive = onOwnVolumeIndex;
         foreach (var drive in LocalFileIndexMftCrawler.GetNtfsDrives())
             if (string.Equals(drive.Name.TrimEnd('\\'), root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
             { onIndexedDrive = true; break; }
@@ -44,7 +71,7 @@ public static class UserSpaceFolderCheck
         if (LocalFileIndexExcludedFolders.IsExcluded(full, excludedFolders)) return NotCovered("excluded");
 
         // Every segment below the drive root, the folder's own name included.
-        foreach (var segment in full.Substring(root.Length).Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries))
+        foreach (var segment in (full.Length > root.Length ? full.Substring(root.Length) : "").Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries))
             if (LocalFileIndexMftCrawler.IsSkippedDirectoryName(segment)) return NotCovered("systemFolder");
 
         return new UserSpaceFolderCheckResult { Covered = true };

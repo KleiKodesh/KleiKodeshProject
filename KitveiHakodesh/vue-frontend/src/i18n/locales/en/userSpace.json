@@ -1,4 +1,5 @@
 {
+  "notConnected": "not connected",
   "addComputerFolder": "Add a folder from this computer",
   "addCatalogFolder": "Add a folder from the catalog",
   "removeRoot": "Remove from UserSpace",
@@ -56,6 +57,7 @@
     "removeFailed": "Could not remove the index of {folder}",
     "deleteLeft": "The index was removed, but some of its files stayed in {directory}",
     "listing": "Listing files…",
+    "notConnected": "not connected",
     "filesCount": "{n} files",
     "failed": "{n} failed",
     "pdfsWaiting": "{n} PDF files waiting for their text",

@@ -1,4 +1,5 @@
 using KitveiHakodesh.Core.FastDocView;
+using KitveiHakodesh.Core.LocalFiles;
 using MessagePack;
 
 namespace KitveiHakodesh.Core.UserSpace;
@@ -8,6 +9,9 @@ namespace KitveiHakodesh.Core.UserSpace;
 public sealed class UserSpaceFolderVolumeCursor
 {
     public string Drive { get; set; } = "";
+    /// <summary>The volume's GUID: the cursor is found by it first, so it still answers after the drive comes back under another
+    /// letter ("" in markers stored before; those match by <see cref="Drive"/>).</summary>
+    public string VolumeId { get; set; } = "";
     /// <summary>Decimal text: these are 64-bit numbers, more than the page's numbers hold exactly.</summary>
     public string JournalId { get; set; } = "0";
     public string NextUsn { get; set; } = "0";
@@ -50,10 +54,11 @@ public static class UserSpaceFolderChangeScan
     public static UserSpaceFolderChangeMarker Capture(IReadOnlyList<string> folders)
     {
         var marker = new UserSpaceFolderChangeMarker { UtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
-        foreach (char drive in DrivesOf(folders))
+        IReadOnlyList<LocalVolume> volumes = LocalVolumeWatcher.Volumes;
+        foreach (string drive in DevicesOf(folders, volumes))
         {
-            UserSpaceFolderUsnJournal.Cursor? cursor = CaptureCursor(drive);
-            if (cursor is { } c) marker.Cursors.Add(new UserSpaceFolderVolumeCursor { Drive = drive.ToString(), JournalId = c.JournalId.ToString(), NextUsn = c.NextUsn.ToString() });
+            LocalVolumeUsnJournal.Cursor? cursor = CaptureCursor(drive);
+            if (cursor is { } c) marker.Cursors.Add(NewCursor(drive, c, volumes));
         }
         return marker;
     }
@@ -75,31 +80,37 @@ public static class UserSpaceFolderChangeScan
         bool InScope(string path) => fullFolders.Any(f => UserSpaceFolderTextSearch.IsSameOrUnder(path, f)) && !fullSkipped.Any(s => UserSpaceFolderTextSearch.IsSameOrUnder(path, s));
         bool Searchable(string name) => isScannedFile(name) && !name.StartsWith("~$", StringComparison.Ordinal);
 
-        var timeScanDrives = new List<char>();
+        var timeScanDrives = new List<string>();
         bool usedJournal = false;
-        foreach (char drive in DrivesOf(folders))
+        IReadOnlyList<LocalVolume> volumes = LocalVolumeWatcher.Volumes;
+        foreach (string drive in DevicesOf(folders, volumes))
         {
             token.ThrowIfCancellationRequested();
-            UserSpaceFolderVolumeCursor? stored = marker.Cursors.FirstOrDefault(c => c.Drive.Length == 1 && char.ToUpperInvariant(c.Drive[0]) == drive);
+            // by the volume first (the same drive under another letter), else by the letter (markers stored before)
+            string volumeId = VolumeIdOf(drive, volumes);
+            UserSpaceFolderVolumeCursor? stored = volumeId.Length > 0 ? marker.Cursors.FirstOrDefault(c => string.Equals(c.VolumeId, volumeId, StringComparison.OrdinalIgnoreCase)) : null;
+            stored ??= drive.Length == 2 ? marker.Cursors.FirstOrDefault(c => c.VolumeId.Length == 0 && c.Drive.Length == 1 && char.ToUpperInvariant(c.Drive[0]) == drive[0]) : null;
+            // the journal's paths under the letter; a folder kept by identity is compared under its volume's alias
+            string ToScope(string path) => ScopeForm(path, fullFolders, volumes);
             if (stored is not null
-                && UserSpaceFolderUsnJournal.TryRead(drive, new UserSpaceFolderUsnJournal.Cursor(ulong.Parse(stored.JournalId), long.Parse(stored.NextUsn)), out var records, out var after)
-                && ReadJournal(drive, records, InScope, Searchable, changed, deleted))
+                && LocalVolumeUsnJournal.TryRead(drive, new LocalVolumeUsnJournal.Cursor(ulong.Parse(stored.JournalId), long.Parse(stored.NextUsn)), out var records, out var after)
+                && ReadJournal(drive, records, InScope, Searchable, changed, deleted, ToScope))
             {
-                next.Cursors.Add(new UserSpaceFolderVolumeCursor { Drive = drive.ToString(), JournalId = after.JournalId.ToString(), NextUsn = after.NextUsn.ToString() });
+                next.Cursors.Add(NewCursor(drive, after, volumes));
                 usedJournal = true;
                 continue;
             }
             // from now on the journal answers (when it can): the position is taken BEFORE the listing below, so nothing slips between them
-            UserSpaceFolderUsnJournal.Cursor? fresh = CaptureCursor(drive);
-            if (fresh is { } f) next.Cursors.Add(new UserSpaceFolderVolumeCursor { Drive = drive.ToString(), JournalId = f.JournalId.ToString(), NextUsn = f.NextUsn.ToString() });
+            LocalVolumeUsnJournal.Cursor? fresh = CaptureCursor(drive);
+            if (fresh is { } f) next.Cursors.Add(NewCursor(drive, f, volumes));
             timeScanDrives.Add(drive);
         }
 
-        if (timeScanDrives.Count > 0 || folders.Any(f => DriveOf(f) == '\0'))
+        if (timeScanDrives.Count > 0 || folders.Any(f => DeviceOf(f, volumes).Length == 0))
         {
             long since = DateTimeOffset.FromUnixTimeMilliseconds(marker.UtcMs).UtcDateTime.Ticks - SlackTicks;
             // folders without a drive letter (network shares) have no journal here: they are always listed
-            var scoped = folders.Where(f => DriveOf(f) == '\0' || timeScanDrives.Contains(DriveOf(f))).ToList();
+            var scoped = folders.Where(f => DeviceOf(f, volumes) is var d && (d.Length == 0 || timeScanDrives.Contains(d))).ToList();
             foreach (string path in UserSpaceFolderTextSearch.ListFiles(scoped, skipped, token, isListedFile: isScannedFile))
             {
                 var info = new FileInfo(path);
@@ -115,22 +126,22 @@ public static class UserSpaceFolderChangeScan
 
     /// <summary>Sorts a volume's journal records into changed and deleted files inside the scope. False when a FOLDER was created, moved
     /// or deleted: the files under it changed paths without a record each, so the volume is listed by file times instead.</summary>
-    private static bool ReadJournal(char drive, List<UserSpaceFolderUsnJournal.Change> records, Func<string, bool> inScope, Func<string, bool> searchable,
-        HashSet<string> changed, HashSet<string> deleted)
+    private static bool ReadJournal(string drive, List<LocalVolumeUsnJournal.Change> records, Func<string, bool> inScope, Func<string, bool> searchable,
+        HashSet<string> changed, HashSet<string> deleted, Func<string, string> toScope)
     {
-        const uint Structural = UserSpaceFolderUsnJournal.ReasonFileCreate | UserSpaceFolderUsnJournal.ReasonFileDelete
-            | UserSpaceFolderUsnJournal.ReasonRenameOldName | UserSpaceFolderUsnJournal.ReasonRenameNewName;
+        const uint Structural = LocalVolumeUsnJournal.ReasonFileCreate | LocalVolumeUsnJournal.ReasonFileDelete
+            | LocalVolumeUsnJournal.ReasonRenameOldName | LocalVolumeUsnJournal.ReasonRenameNewName;
         var parentPaths = new Dictionary<ulong, string?>();
         string? ParentPath(ulong frn)
         {
-            if (!parentPaths.TryGetValue(frn, out string? path)) parentPaths[frn] = path = UserSpaceFolderUsnJournal.PathOf(drive, frn);
+            if (!parentPaths.TryGetValue(frn, out string? path)) parentPaths[frn] = path = LocalVolumeUsnJournal.PathOf(drive, frn);
             return path;
         }
 
         var seenFrn = new HashSet<ulong>();
         var gone = new List<string>();
         var here = new List<string>();
-        foreach (UserSpaceFolderUsnJournal.Change record in records)
+        foreach (LocalVolumeUsnJournal.Change record in records)
         {
             if (record.IsDirectory)
             {
@@ -138,35 +149,60 @@ public static class UserSpaceFolderChangeScan
                 continue;
             }
             if (!searchable(record.Name)) continue;
-            if ((record.Reason & (UserSpaceFolderUsnJournal.ReasonFileDelete | UserSpaceFolderUsnJournal.ReasonRenameOldName)) != 0)
+            if ((record.Reason & (LocalVolumeUsnJournal.ReasonFileDelete | LocalVolumeUsnJournal.ReasonRenameOldName)) != 0)
             {
                 string? parent = ParentPath(record.ParentFrn);
                 if (parent is not null) gone.Add(Path.Combine(parent, record.Name));
             }
             else if (seenFrn.Add(record.Frn))
             {
-                string? path = UserSpaceFolderUsnJournal.PathOf(drive, record.Frn);
+                string? path = LocalVolumeUsnJournal.PathOf(drive, record.Frn);
                 if (path is not null) here.Add(path);
             }
         }
-        foreach (string path in gone) if (inScope(path) && !File.Exists(path)) deleted.Add(path);
-        foreach (string path in here) if (inScope(path)) changed.Add(path);
+        foreach (string path in gone.Select(toScope)) if (inScope(path) && !File.Exists(path)) deleted.Add(path);
+        foreach (string path in here.Select(toScope)) if (inScope(path)) changed.Add(path);
         return true;
     }
 
-    private static UserSpaceFolderUsnJournal.Cursor? CaptureCursor(char drive)
+    private static LocalVolumeUsnJournal.Cursor? CaptureCursor(string drive)
     {
-        try { return UserSpaceFolderUsnJournal.Capture(drive); }
+        try { return LocalVolumeUsnJournal.Capture(drive); }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
         {
             return null;
         }
     }
 
-    private static IEnumerable<char> DrivesOf(IReadOnlyList<string> folders) =>
-        folders.Select(DriveOf).Where(d => d != '\0').Distinct();
+    private static UserSpaceFolderVolumeCursor NewCursor(string drive, LocalVolumeUsnJournal.Cursor cursor, IReadOnlyList<LocalVolume> volumes) => new()
+    {
+        Drive = drive.Length == 2 ? drive[..1] : "",
+        VolumeId = VolumeIdOf(drive, volumes),
+        JournalId = cursor.JournalId.ToString(),
+        NextUsn = cursor.NextUsn.ToString(),
+    };
 
-    /// <summary>The drive letter of a local path, or NUL (a network path has no change journal here).</summary>
-    private static char DriveOf(string path) =>
-        path.Length >= 2 && path[1] == ':' && char.IsAsciiLetter(path[0]) ? char.ToUpperInvariant(path[0]) : '\0';
+    /// <summary>The GUID of the volume a journal device names ("E:" or an alias root), "" when not connected.</summary>
+    private static string VolumeIdOf(string drive, IReadOnlyList<LocalVolume> volumes) =>
+        (drive.Length == 2 ? volumes.FirstOrDefault(v => v.Letter == char.ToUpperInvariant(drive[0])) : LocalVolumes.Containing(volumes, drive))?.Id ?? "";
+
+    /// <summary>A journal path (under the drive letter) as the folders spell it: under the volume's alias when a folder on that
+    /// volume is kept by identity.</summary>
+    private static string ScopeForm(string path, List<string> folders, IReadOnlyList<LocalVolume> volumes)
+    {
+        string? alias = LocalVolumes.ToAlias(volumes, path);
+        return alias is not null && folders.Any(f => UserSpaceFolderTextSearch.IsSameOrUnder(alias, f)) ? alias : path;
+    }
+
+    private static IEnumerable<string> DevicesOf(IReadOnlyList<string> folders, IReadOnlyList<LocalVolume> volumes) =>
+        folders.Select(f => DeviceOf(f, volumes)).Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The volume a folder's journal is read from: "E:" for a path under a letter, the volume's alias root for a folder kept
+    /// by identity (opened by its GUID, never by a letter that may be stale; its journal paths then come back under the alias), or ""
+    /// (a network path, or a drive not connected: no change journal here).</summary>
+    private static string DeviceOf(string path, IReadOnlyList<LocalVolume> volumes)
+    {
+        if (path.Length >= 2 && path[1] == ':' && char.IsAsciiLetter(path[0])) return char.ToUpperInvariant(path[0]) + ":";
+        return LocalVolumes.IsAliasPath(path) && LocalVolumes.Containing(volumes, path) is { } volume ? volume.AliasRoot : "";
+    }
 }

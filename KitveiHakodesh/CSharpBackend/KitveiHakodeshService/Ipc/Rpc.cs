@@ -661,6 +661,29 @@ public sealed class UserSpaceRootArg
 {
     public int? CategoryId { get; set; }
     public string? Folder { get; set; }
+    /// <summary>A folder kept by its drive's identity (not the system drive): found whatever letter the drive has now.</summary>
+    public global::KitveiHakodesh.Core.LocalFiles.LocalVolumeFolder? Volume { get; set; }
+}
+
+/// <summary>Args for <c>setUserSpaceVolumeFolders</c> / <c>resolveUserSpaceVolumeFolders</c>: user-space folders kept by drive identity.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceVolumeFoldersArgs
+{
+    public List<global::KitveiHakodesh.Core.LocalFiles.LocalVolumeFolder>? Folders { get; set; }
+}
+
+/// <summary>Result of <c>resolveUserSpaceVolumeFolders</c>: each folder under its drive's current letter, "" while not connected.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceVolumeFoldersResult
+{
+    public List<string> Paths { get; set; } = new();
+}
+
+/// <summary>A frame of <c>userSpaceVolumesStream</c>: the volumes changed (a drive plugged in, pulled or given another letter).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceVolumesChangedFrame
+{
+    public long Version { get; set; }
 }
 
 /// <summary>Generic single-string result (e.g. <c>getHbLocalFolder</c>).</summary>

@@ -86,6 +86,8 @@ for (int i = 0; i < args.Length; i++)
         case "--files-engine-smoke": return KitveiHakodeshService.Tests.FilesGoldenRig.EngineSmoke(args[++i]);
         case "--files-golden-synth":return KitveiHakodeshService.Tests.FilesGoldenRig.RunSynthetic(args[++i], args[++i]);
         case "--walk-measure": return KitveiHakodeshService.Tests.NoAdminChecks.RunWalkMeasure(args[Array.IndexOf(args, "--drive") + 1][0], args[Array.IndexOf(args, "--index") + 1], args[Array.IndexOf(args, "--wide") + 1]);
+        case "--walk-tree-measure": return KitveiHakodeshService.Tests.NoAdminChecks.RunWalkTreeMeasure(args[Array.IndexOf(args, "--root") + 1], int.Parse(args[Array.IndexOf(args, "--folders") + 1])) == 0 ? 0 : 1;
+        case "--removable-drives-selftest": return KitveiHakodeshService.Tests.RemovableDriveChecks.Run(args[Array.IndexOf(args, "--root") + 1]) == 0 ? 0 : 1;
         case "--resumable-walk-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunResumableWalk(args[Array.IndexOf(args, "--root") + 1]) == 0 ? 0 : 1;
         case "--crawler-background-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunCrawler(args[Array.IndexOf(args, "--drive") + 1][0]) == 0 ? 0 : 1;
         case "--installed-copy-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunInstalledCopy(bool.Parse(args[Array.IndexOf(args, "--expect-installed") + 1])) == 0 ? 0 : 1;

@@ -265,7 +265,7 @@ function selectRow(index: number, event?: MouseEvent) {
         class="fs-item"
         data-nav-item
         :data-testid="`tree-${row.kind}`"
-        :class="{ 'is-focused': focusedIndex === index, 'is-drop-target': row.kind === 'folder' && reorder.over.value === row.node }"
+        :class="{ 'is-focused': focusedIndex === index, 'is-drop-target': row.kind === 'folder' && reorder.over.value === row.node, 'is-offline': row.kind === 'folder' && row.node.offline }"
         :style="{ '--level': row.level }"
         :title="getTooltip(row)"
         v-bind="row.kind === 'folder' ? reorder.targetAttrs(row.node) : {}"
@@ -439,5 +439,9 @@ function selectRow(index: number, event?: MouseEvent) {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+/* UserSpace: a root whose drive is not connected (shown, greyed, removable; it opens again when the drive is back) */
+.is-offline {
+  opacity: 0.55;
 }
 </style>

@@ -22,6 +22,8 @@ export interface LocalFileItem {
 export interface CategoryNode extends CategoryRow {
   children: CategoryNode[]
   books: BookRow[]
+  /** UserSpace only: a root whose drive is not connected - shown greyed with a "not connected" mark, removable, not opened. */
+  offline?: boolean
   /** UserSpace only: the openable files of a computer folder, listed after its subfolders. */
   files?: LocalFileItem[]
   /**

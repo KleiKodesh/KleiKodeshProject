@@ -231,7 +231,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             {
                 try
                 {
-                    if (d.IsReady && d.DriveType == DriveType.Fixed)
+                    if (d.IsReady && d.DriveType == DriveType.Fixed && !LocalVolumes.IsHotPluggable(d.Name))
                         list.Add(d);
                 }
                 catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexDirectoryCrawler.GetFallbackDrives", swallowed); }   // drive metadata can throw for detached/locked volumes

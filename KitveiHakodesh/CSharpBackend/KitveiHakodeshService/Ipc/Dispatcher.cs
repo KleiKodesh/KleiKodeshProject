@@ -1920,7 +1920,7 @@ public sealed class Dispatcher(
                 case "userSpaceSearch":
                 {
                     var a = MsgPack.De<UserSpaceSearchArgs>(req.Args);
-                    var roots = (a.Roots ?? new()).Select(r => new global::KitveiHakodesh.Core.UserSpace.UserSpaceRoot(r.CategoryId, r.Folder)).ToList();
+                    var roots = (a.Roots ?? new()).Select(r => new global::KitveiHakodesh.Core.UserSpace.UserSpaceRoot(r.CategoryId, r.Folder, r.Volume)).ToList();
                     return RpcResponse.Ok(MsgPack.Ser(await global::KitveiHakodesh.Core.UserSpace.UserSpaceSearch.SearchAsync(
                         a.Query ?? "", roots, catalogToc.Coordinator, locator.Coordinator, ct)));
                 }
@@ -2021,6 +2021,32 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<UserSpaceFolderIndexFolderArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.UnsearchableFilesAsync(a.Folder ?? "")));
+                }
+
+                // User-space folders kept by drive identity, added (never removed by this call: a page that could not read its list
+                // must not empty the indexes) - their per-volume file indexes (Core LocalVolumeFileIndexes).
+                case "addUserSpaceVolumeFolders":
+                {
+                    var a = MsgPack.De<UserSpaceVolumeFoldersArgs>(req.Args);
+                    var volumes = locator.Coordinator.Volumes;
+                    await Task.Run(() => { volumes.Start(); volumes.AddFolders(a.Folders ?? new()); }, ct);
+                    return RpcResponse.Ok(MsgPack.Ser(new PongResult()));
+                }
+
+                // One user-space folder kept by drive identity, removed by the user.
+                case "removeUserSpaceVolumeFolder":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.LocalFiles.LocalVolumeFolder>(req.Args);
+                    var volumes = locator.Coordinator.Volumes;
+                    await Task.Run(() => { volumes.Start(); volumes.RemoveFolder(a); }, ct);
+                    return RpcResponse.Ok(MsgPack.Ser(new PongResult()));
+                }
+
+                // Each folder kept by drive identity under its drive's current letter ("" while the drive is not connected; Core LocalVolumes.Resolve).
+                case "resolveUserSpaceVolumeFolders":
+                {
+                    var a = MsgPack.De<UserSpaceVolumeFoldersArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new UserSpaceVolumeFoldersResult { Paths = global::KitveiHakodesh.Core.LocalFiles.LocalVolumes.Resolve(a.Folders ?? new()) }));
                 }
 
                 case "checkUserSpaceFolder":
@@ -2138,6 +2164,20 @@ public sealed class Dispatcher(
                 var a = MsgPack.De<UserSpaceFolderIndexSearchArgs>(req.Args);
                 await userSpaceFolderIndexes.SearchAsync(a.Options ?? new(), a.Folders ?? new(),
                     frame => writeFrame(RpcResponse.Ok(MsgPack.Ser(frame))), ct);
+                return true;
+            }
+
+            // Volumes came or went (a drive plugged in, pulled, or given another letter): a frame now and on every change (Core LocalVolumeWatcher).
+            case "userSpaceVolumesStream":
+            {
+                global::KitveiHakodesh.Core.LocalFiles.LocalVolumeWatcher.Start();
+                while (!ct.IsCancellationRequested)
+                {
+                    long version = global::KitveiHakodesh.Core.LocalFiles.LocalVolumeWatcher.Version;
+                    await writeFrame(RpcResponse.Ok(MsgPack.Ser(new UserSpaceVolumesChangedFrame { Version = version })));
+                    try { await global::KitveiHakodesh.Core.LocalFiles.LocalVolumeWatcher.WaitForChangeAsync(version, ct); }
+                    catch (OperationCanceledException) { break; }
+                }
                 return true;
             }
 

@@ -1,4 +1,5 @@
 {
+  "notConnected": "לא מחובר",
   "addComputerFolder": "הוסף תיקייה מהמחשב",
   "addCatalogFolder": "הוסף תיקייה מהקטלוג",
   "removeRoot": "הסר מהאזור האישי",
@@ -56,6 +57,7 @@
     "removeFailed": "לא ניתן להסיר את האינדקס של {folder}",
     "deleteLeft": "האינדקס הוסר, אבל חלק מקבציו נשארו בתיקייה {directory}",
     "listing": "אוסף קבצים…",
+    "notConnected": "לא מחובר",
     "filesCount": "{n} קבצים",
     "failed": "{n} נכשלו",
     "pdfsWaiting": "{n} קובצי PDF ממתינים לקריאת הטקסט",

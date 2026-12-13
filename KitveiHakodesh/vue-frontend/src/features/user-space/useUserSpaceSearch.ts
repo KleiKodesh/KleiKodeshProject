@@ -53,7 +53,9 @@ export function useUserSpaceSearch(searchQuery: Ref<string>, roots: Ref<UserSpac
   const searchRoots = computed((): UserSpaceSearchRoot[] =>
     roots.value.flatMap((r): UserSpaceSearchRoot[] => {
       if (r.kind === 'catalogAll') return (topCategoryIds.value ?? []).map((id) => ({ categoryId: id }))
-      return [r.kind === 'catalog' ? { categoryId: r.categoryId } : { folder: r.path }]
+      if (r.kind === 'catalog') return [{ categoryId: r.categoryId }]
+      // the service finds a root kept by drive identity under its current letter (no hits while not connected)
+      return [r.volume ? { folder: r.path, volume: r.volume } : { folder: r.path }]
     }),
   )
 
