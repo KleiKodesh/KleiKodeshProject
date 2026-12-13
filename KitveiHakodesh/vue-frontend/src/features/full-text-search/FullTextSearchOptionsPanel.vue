@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { IconDismiss20Regular } from '@iconify-prerendered/vue-fluent'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { onClickOutside, useElementBounding, useWindowSize } from '@vueuse/core'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useHostBoundingUpdates } from '@/composables/useHostResizeObserver'
+import { IconDismiss20Regular, IconInfo20Regular } from '@iconify-prerendered/vue-fluent'
 import { WORD_OPTIONS, WRAP_OPTIONS, isWrapOption, optionsConflict, parseQueryWord, splitQuery } from './queryWordSyntax'
 import type { AllWords, PerWord, QueryWord, WordOption } from './queryWordSyntax'
 import type { PageToggle } from './useOptionsPanelBinding'
@@ -106,6 +109,63 @@ function toggleWord(core: string, option: WordOption) {
   emit('update:perWord', next)
 }
 
+// Syntax help: an info button at the tab strip's end; opens on hover, a click pins it open.
+const SYNTAX_ROWS: { key: string; examples: string[] }[] = [
+  { key: 'syntaxWildcard', examples: ['ישר*', '*לום'] },
+  { key: 'syntaxOptional', examples: ['שלו?ם'] },
+  { key: 'syntaxFuzzy', examples: ['יצחק~'] },
+  { key: 'syntaxFuzzyN', examples: ['משה~2', 'משה~3'] },
+  { key: 'syntaxOr', examples: ['משה | אהרן'] },
+  { key: 'syntaxGrammar', examples: ['%שלום%', '%שלום', 'שלום%'] },
+  { key: 'syntaxKetiv', examples: ['^שלום'] },
+  { key: 'syntaxInflections', examples: ['שלום+'] },
+  { key: 'syntaxSynonyms', examples: ['שלום=', 'שלום+='] },
+]
+const syntaxHover = ref(false)
+const syntaxPinned = ref(false)
+const syntaxOpen = computed(() => syntaxHover.value || syntaxPinned.value)
+// Leaving the icon for the popover crosses a small gap: close only if the pointer does not arrive.
+let hoverCloseTimer: ReturnType<typeof setTimeout> | undefined
+function hoverSyntax(on: boolean) {
+  clearTimeout(hoverCloseTimer)
+  if (on) syntaxHover.value = true
+  else hoverCloseTimer = setTimeout(() => { syntaxHover.value = false }, 200)
+}
+onBeforeUnmount(() => clearTimeout(hoverCloseTimer))
+// A click pins it open; the next click closes it at once (the pointer still hovers the icon).
+function toggleSyntaxPin() {
+  syntaxPinned.value = !syntaxPinned.value
+  if (!syntaxPinned.value) { clearTimeout(hoverCloseTimer); syntaxHover.value = false }
+}
+// Drawn in the host window's body (outside the card's scroll box) and kept attached to the
+// info button as the layout moves.
+const hostWindow = useHostWindow()
+const infoBtnRef = ref<HTMLElement | null>(null)
+const popoverRef = ref<HTMLElement | null>(null)
+// A click anywhere else closes a pinned popover (the icon itself toggles it).
+onClickOutside(popoverRef, () => { syntaxPinned.value = false; syntaxHover.value = false },
+  { ignore: [infoBtnRef], window: hostWindow })
+const infoBounds = useElementBounding(infoBtnRef)
+useHostBoundingUpdates(infoBtnRef, infoBounds.update)
+const { width: winW, height: winH } = useWindowSize({ window: hostWindow })
+// The strip can move the icon without resizing it (e.g. a tab label changes): measure on open.
+watch(syntaxOpen, (open) => { if (open) infoBounds.update() })
+const POPOVER_WIDTH = 340
+const MARGIN = 8
+const popoverStyle = computed(() => {
+  const top = infoBounds.bottom.value + 4
+  // The icon sits at the strip's end (left in RTL): open toward the panel's inside.
+  const rtl = !!infoBtnRef.value && hostWindow.getComputedStyle(infoBtnRef.value).direction === 'rtl'
+  const width = Math.min(POPOVER_WIDTH, winW.value - 2 * MARGIN)
+  const left = rtl ? infoBounds.left.value : infoBounds.right.value - width
+  return {
+    top: `${top}px`,
+    left: `${Math.max(MARGIN, Math.min(left, winW.value - width - MARGIN))}px`,
+    width: `${width}px`,
+    maxHeight: `${Math.max(0, winH.value - top - MARGIN)}px`,
+  }
+})
+
 function onDistanceInput(event: Event) {
   const value = parseInt((event.target as HTMLInputElement).value, 10)
   if (!isNaN(value) && value >= 0) emit('update:maxWordDistance', value)
@@ -136,6 +196,34 @@ function onContextWordsInput(event: Event) {
         >
           {{ props.extraTabLabel }}
         </button>
+      </div>
+      <div class="syntax-info" @mouseenter="hoverSyntax(true)" @mouseleave="hoverSyntax(false)">
+        <button
+          ref="infoBtnRef"
+          class="close-btn info-btn"
+          :class="{ pinned: syntaxPinned }"
+          :title="$t('fullTextSearch.options.syntax')"
+          :aria-expanded="syntaxOpen"
+          @click="toggleSyntaxPin"
+        >
+          <IconInfo20Regular />
+        </button>
+        <Teleport :to="hostWindow.document.body">
+        <div
+          v-if="syntaxOpen"
+          ref="popoverRef"
+          :style="popoverStyle"
+          class="syntax-popover"
+          @mouseenter="hoverSyntax(true)"
+          @mouseleave="hoverSyntax(false)"
+        >
+          <div class="syntax-title">{{ $t('fullTextSearch.options.syntax') }}</div>
+          <div v-for="row in SYNTAX_ROWS" :key="row.key" class="syntax-row">
+            <span class="intent">{{ $t(`fullTextSearch.options.${row.key}`) }}</span>
+            <span class="usage"><span v-for="ex in row.examples" :key="ex" class="example">{{ ex }}</span></span>
+          </div>
+        </div>
+        </Teleport>
       </div>
       <button v-if="!asCard" class="close-btn" :title="$t('fullTextSearch.close')" @click="emit('close')">
         <IconDismiss20Regular />
@@ -474,6 +562,83 @@ function onContextWordsInput(event: Event) {
   min-height: 0;
   scrollbar-width: thin;
   scrollbar-color: var(--border-color) transparent;
+}
+
+/* Syntax help: a dropdown over the panel body, under the tab strip. */
+.syntax-info {
+  display: flex;
+  align-items: center;
+  padding-inline: 4px;
+}
+/* In the card the icon's outer edge lines up with the book filter button's (its 12px inline margin). */
+.as-card .syntax-info {
+  padding-inline-end: 12px;
+}
+/* The book filter button's look (FullTextSearchCardFilterButton): rounded, hover fill. */
+.info-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: transparent;
+}
+.info-btn:hover {
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+.info-btn :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+.info-btn.pinned,
+.info-btn[aria-expanded='true'] {
+  color: var(--accent-color);
+}
+.syntax-popover {
+  position: fixed;
+  z-index: 1000;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-color) transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  /* PageCard's fill, made opaque over the page background. */
+  background: color-mix(in srgb, var(--text-primary) 6%, var(--bg-primary));
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
+}
+.syntax-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 0 4px 2px;
+}
+.syntax-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+.intent {
+  flex: 1;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.example {
+  font-family: 'Consolas', 'Courier New', monospace;
+  font-size: 11px;
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 8%, transparent);
+  padding: 1px 4px;
+  border-radius: 3px;
+  white-space: nowrap;
 }
 
 .wrap-row {
