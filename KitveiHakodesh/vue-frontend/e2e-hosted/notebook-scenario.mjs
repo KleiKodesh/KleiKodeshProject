@@ -667,10 +667,10 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     if (after?.lastError) throw new Error(`pages: ${after.lastError}`)
     result('pages.refetch50k.ms', ms)
     result('pages.refetch50k.dirtyBlocks', after.dirtyBlocks)
-    result('pages.refetch50k.passes', after.passes - before.passes)
+    result('pages.refetch50k.editPasses', after.editPasses - before.editPasses)
     if (!(after.dirtyBlocks > count / 2)) throw new Error(`most blocks should wait until shown: dirty ${after.dirtyBlocks} of ${count}`)
     // laid out: the shown pages (a pass of 6 from the page before each change, as an edit) - not every page in the range
-    if (after.passes - before.passes > before.mountedPages + 2) throw new Error(`layout passes ${before.passes} -> ${after.passes} for ${before.mountedPages} shown pages`)
+    if (after.editPasses - before.editPasses > before.mountedPages + 2) throw new Error(`edit layout passes ${before.editPasses} -> ${after.editPasses} for ${before.mountedPages} shown pages`)
     // far away: those pages are laid out when shown, so fewer blocks wait
     await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(40_000))
     const later = await waitFor('the dirty blocks shrink once far pages are shown', async () => {
@@ -691,7 +691,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     result('pages.reloadAll50k.ms', reloadMs)
     if (!(reloaded.dirtyBlocks > count / 2)) throw new Error(`a whole redraw laid out every page: dirty ${reloaded.dirtyBlocks} of ${count}`)
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
-    return `refetch ${ms} ms (${after.passes - before.passes} passes, ${before.mountedPages} shown pages); ${after.dirtyBlocks} -> ${later.dirtyBlocks} dirty after a jump; reloadAll ${reloadMs} ms`
+    return `refetch ${ms} ms (${after.editPasses - before.editPasses} edit passes, ${before.mountedPages} shown pages); ${after.dirtyBlocks} -> ${later.dirtyBlocks} dirty after a jump; reloadAll ${reloadMs} ms`
   })
 
   await check('notebook: the 50k paste undone', async () => {
