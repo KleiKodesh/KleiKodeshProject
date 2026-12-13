@@ -102,7 +102,7 @@ watch(() => props.toggleButtonEl, () => nextTick(placePanel))
 <template>
   <!-- The shell only lays the dropdown out: it takes no pointer events, so the text under it
        keeps its wheel, pinch and clicks (a click outside closes the panel). -->
-  <div ref="shellRef" class="side-panel-shell" :class="{ docked }" :style="docked ? { order: dockOrder } : undefined">
+  <div ref="shellRef" class="side-panel-shell" :class="{ docked, 'dock-end': docked && dockOrder > 0 }" :style="docked ? { order: dockOrder } : undefined">
     <div ref="panelRef" class="side-panel" :style="docked ? undefined : panelPlace">
       <slot />
     </div>
@@ -139,21 +139,26 @@ watch(() => props.toggleButtonEl, () => nextTick(placePanel))
   max-width: min(40%, 240px);
 }
 
-/* Docked: a column in the page's row, beside the text. */
+/* Docked: a flat pane in the page's row, beside the text: full height, no gap, frame, corners or
+   shadow; one divider on the text's side. */
 .side-panel-shell.docked {
   position: relative;
   inset: auto;
   z-index: auto;
   flex: none;
   display: flex;
-  pointer-events: auto;
   min-height: 0;
 }
 .side-panel-shell.docked .side-panel {
   position: static;
   max-width: 240px;
+  border: none;
+  border-inline-end: 1px solid var(--border-color);
   border-radius: 0;
-  border-block: none;
   box-shadow: none;
+}
+.side-panel-shell.docked.dock-end .side-panel {
+  border-inline-end: none;
+  border-inline-start: 1px solid var(--border-color);
 }
 </style>

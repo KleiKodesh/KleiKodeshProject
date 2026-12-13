@@ -551,72 +551,8 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
     <!-- dir=rtl in both UI languages: left/right settings and the side/side-left commentary slots name PHYSICAL sides, laid out as in Hebrew. -->
     <div class="body-row" dir="rtl">
 
-      <!-- main-area: the side panel (SidePanel) + the content area. -->
+      <!-- main-area: the content area; the side panel sits in its text column (SidePanel). -->
       <div class="main-area">
-
-          <!-- The side panel (SidePanel): docked beside the content in a wide area, else a dropdown over it. -->
-          <ReaderSideBar
-            v-if="sidePanelVisible"
-            v-model:mode="sideMode"
-            :modes="sideModes"
-            :toggle-button-el="sidePanelToggleButtonEl"
-            @close="closeSidePanel"
-          >
-            <template #default="{ mode }">
-              <BookViewTocTree
-                v-if="mode === 'toc'"
-                ref="tocTreeRef"
-                :active-toc-entry-id="activeTocEntryId"
-                :active-alt-toc-entry-id="activeAltTocEntryId"
-                :toc-entries="tocEntries"
-                :toc-search-tree="tocSearchTree"
-                :alt-toc-pane="altTocPane"
-                :initial-state="restoredTocState"
-                :loading="tocLoading"
-                :error="tocError"
-                @select="onTocSelect"
-                @alt-select="onAltTocSelect"
-              />
-              <SideBarBookmarks
-                v-else-if="mode === 'bookmarks' && bookId != null"
-                :owner="bookId"
-                :empty-text="$t('components.sideBar.noBookmarks')"
-                always-show-place
-                @select="goToBookmark"
-              />
-              <BookViewNotesTab
-                v-else-if="mode === 'notes' && bookId != null"
-                :book-id="bookId"
-                @select="goToNote"
-                @edit="(note) => textView()?.editNote(note)"
-                @delete="(note) => textView()?.deleteNote(note)"
-              />
-              <PagedThumbnails
-                v-else-if="mode === 'thumbnails' && pagesView && pagesViewRef?.thumbnailSource()"
-                :page-count="pageInfo.total"
-                :laid-out-count="pageInfo.laidOut"
-                :page-number="pageInfo.page"
-                :source="pagesViewRef.thumbnailSource()!"
-                @select="pagesViewRef?.goToPage($event)"
-              />
-              <SideBarSearchResults
-                v-else-if="mode === 'search'"
-                ref="sideSearchRef"
-                :count="contentSearch.matchCount.value"
-                :searching="!!contentSearch.query.value.trim() && contentSearch.query.value !== contentSearch.highlightQuery.value"
-                :has-query="!!contentSearch.query.value.trim()"
-                :current-index="contentSearch.matchCount.value ? contentSearch.currentMatchIdx.value : -1"
-                :key-of="sideSearchResults.keyOf"
-                :location-of="sideSearchResults.locationOf"
-                :snippet-of="sideSearchResults.snippetOf"
-                :rows-version="[sideSearchResults.rowsVersion.value, contentSearch.matches.value]"
-                :query="contentSearch.query.value"
-                @select="onSideSearchSelect"
-                @query-change="onSideQueryChange"
-                @next="onSideStep"
-              />
-            </template>
-          </ReaderSideBar>
 
         <!-- content-area: always fills remaining horizontal space -->
         <div ref="contentAreaRef" class="content-area">
@@ -641,6 +577,71 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
             @toggle-search="openCommentarySearch"
             @open-book="openBookTarget"
           >
+            <template #body-side>
+              <!-- The side panel (SidePanel): docked beside the text under the toolbar in a wide area, else a dropdown over it. -->
+              <ReaderSideBar
+                v-if="sidePanelVisible"
+                v-model:mode="sideMode"
+                :modes="sideModes"
+                :toggle-button-el="sidePanelToggleButtonEl"
+                @close="closeSidePanel"
+              >
+                <template #default="{ mode }">
+                  <BookViewTocTree
+                    v-if="mode === 'toc'"
+                    ref="tocTreeRef"
+                    :active-toc-entry-id="activeTocEntryId"
+                    :active-alt-toc-entry-id="activeAltTocEntryId"
+                    :toc-entries="tocEntries"
+                    :toc-search-tree="tocSearchTree"
+                    :alt-toc-pane="altTocPane"
+                    :initial-state="restoredTocState"
+                    :loading="tocLoading"
+                    :error="tocError"
+                    @select="onTocSelect"
+                    @alt-select="onAltTocSelect"
+                  />
+                  <SideBarBookmarks
+                    v-else-if="mode === 'bookmarks' && bookId != null"
+                    :owner="bookId"
+                    :empty-text="$t('components.sideBar.noBookmarks')"
+                    always-show-place
+                    @select="goToBookmark"
+                  />
+                  <BookViewNotesTab
+                    v-else-if="mode === 'notes' && bookId != null"
+                    :book-id="bookId"
+                    @select="goToNote"
+                    @edit="(note) => textView()?.editNote(note)"
+                    @delete="(note) => textView()?.deleteNote(note)"
+                  />
+                  <PagedThumbnails
+                    v-else-if="mode === 'thumbnails' && pagesView && pagesViewRef?.thumbnailSource()"
+                    :page-count="pageInfo.total"
+                    :laid-out-count="pageInfo.laidOut"
+                    :page-number="pageInfo.page"
+                    :source="pagesViewRef.thumbnailSource()!"
+                    @select="pagesViewRef?.goToPage($event)"
+                  />
+                  <SideBarSearchResults
+                    v-else-if="mode === 'search'"
+                    ref="sideSearchRef"
+                    :count="contentSearch.matchCount.value"
+                    :searching="!!contentSearch.query.value.trim() && contentSearch.query.value !== contentSearch.highlightQuery.value"
+                    :has-query="!!contentSearch.query.value.trim()"
+                    :current-index="contentSearch.matchCount.value ? contentSearch.currentMatchIdx.value : -1"
+                    :key-of="sideSearchResults.keyOf"
+                    :location-of="sideSearchResults.locationOf"
+                    :snippet-of="sideSearchResults.snippetOf"
+                    :rows-version="[sideSearchResults.rowsVersion.value, contentSearch.matches.value]"
+                    :query="contentSearch.query.value"
+                    @select="onSideSearchSelect"
+                    @query-change="onSideQueryChange"
+                    @next="onSideStep"
+                  />
+                </template>
+              </ReaderSideBar>
+            </template>
             <template #column-top>
               <!-- The toolbar docks to the edge of the text column only (reading-frame, readingToolbar.css):
                    the side commentary columns run the full height beside it. -->
@@ -808,10 +809,8 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
   min-width: 0;
 }
 
-/* main-area: flex row containing inline side panel (when visible) + content-area.
-   Also serves as the pointer-capture container for side panel drag resizing. */
+/* main-area: flex row holding the content-area (the side panel lives in its text column). */
 .main-area {
-  position: relative;
   flex: 1;
   display: flex;
   flex-direction: row;

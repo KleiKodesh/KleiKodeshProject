@@ -160,6 +160,8 @@ function onPointerUp() {
       <div class="text-column" :class="columnClass">
         <slot name="column-top" />
         <div class="text-column-body" :class="bodyClass">
+          <!-- Beside the text, under the toolbar (the readers' side panel when it is docked). -->
+          <slot name="body-side" />
           <SplitPane v-model="panels.bottom.fraction.value" :bottom-visible="columns.bottomOpen.value">
             <template #top>
               <slot />
@@ -277,7 +279,7 @@ function onPointerUp() {
   flex: 1;
   overflow: hidden;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   min-width: 0;
   min-height: 0;
 }
@@ -296,5 +298,8 @@ function onPointerUp() {
   border-radius: 8px;
   box-shadow: 0 4px 16px rgb(0 0 0 / 24%);
   --tree-bg: var(--bg-secondary);
+}
+.text-column-body > .split-pane {
+  min-width: 0;
 }
 </style>
