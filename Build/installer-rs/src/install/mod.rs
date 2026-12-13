@@ -84,6 +84,13 @@ pub trait Reporter: Send {
     fn progress(&self, fraction: f32);
     /// Programs that must close. True = close them and continue; false = stop.
     fn confirm_close(&self, apps: &[RunningApp]) -> bool;
+    /// May the service steps show the admin (UAC) prompt? Silent mode says no: nobody may be
+    /// there to answer it (first sign-in, a user without the admin password), and the prompt
+    /// waits forever. Without the registration the app offers it once at first launch (one
+    /// prompt per user, never blocking; declined = it runs its own copy of the service).
+    fn may_elevate(&self) -> bool {
+        true
+    }
 }
 
 /// Why an install stopped. `Text` is shown to the user as-is.
@@ -182,14 +189,16 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
     }
     reporter.progress(0.85);
 
-    if core && kitvei {
+    if core && kitvei && !reporter.may_elevate() {
+        crate::log::line("silent: service registration skipped (no admin prompt); the apps will start it themselves");
+    } else if core && kitvei {
         reporter.step(Text::new("מתקין את שירות כתבי הקודש", "Installing the Kitvei Hakodesh service"));
         if !service::ensure_registered(layout, repair) {
             crate::log::line("service registration declined or failed; the apps will start it themselves");
         }
     } else if core && kitvei_before {
         reporter.step(Text::new("מסיר את כתבי הקודש", "Removing Kitvei Hakodesh"));
-        service::remove(layout);
+        remove_service(layout, reporter);
         if request.delete_kitvei_files {
             pdf_shell::move_aside(layout); // Explorer may hold the PDF DLL; gone at next sign-in then
             payload::delete_kitvei_files(&layout.install_dir);
@@ -292,7 +301,7 @@ fn uninstall(layout: &Layout, reporter: &dyn Reporter) -> Result<(), Failure> {
     close_apps(layout, &ALL_APPS, reporter)?;
     reporter.step(Text::new("עוצר את שירות כתבי הקודש", "Stopping the Kitvei Hakodesh service"));
     service::stop(layout);
-    service::remove(layout);
+    remove_service(layout, reporter);
     reporter.progress(0.3);
 
     reporter.step(Text::new("מסיר את הרישומים", "Removing registrations"));
@@ -310,6 +319,15 @@ fn uninstall(layout: &Layout, reporter: &dyn Reporter) -> Result<(), Failure> {
     delete_install_folder(layout);
     reporter.progress(1.0);
     Ok(())
+}
+
+/// Deleting the service registration needs admin; silent mode leaves it (see `may_elevate`).
+fn remove_service(layout: &Layout, reporter: &dyn Reporter) {
+    if reporter.may_elevate() {
+        service::remove(layout);
+    } else {
+        crate::log::line("silent: service registration left in place (no admin prompt)");
+    }
 }
 
 fn check_prerequisites(layout: &Layout, wanted: &HashSet<Product>, reporter: &dyn Reporter) -> Result<(), Failure> {

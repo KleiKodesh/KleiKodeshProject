@@ -9,6 +9,8 @@
 //!   --sandbox <dir>                     everything under <dir> + a test registry key
 //!   --close-apps                        silent mode may close Word / the app
 //!
+//! Silent mode never shows the admin prompt: the service is not registered (or removed);
+//! the app offers it once at first launch, or runs its own copy.
 //! Silent exit codes: 0 done, 1 failed, 2 programs open (pass --close-apps to close them).
 #![windows_subsystem = "windows"]
 
@@ -90,5 +92,8 @@ impl install::Reporter for SilentReporter {
     fn progress(&self, _: f32) {}
     fn confirm_close(&self, _: &[RunningApp]) -> bool {
         self.close_apps
+    }
+    fn may_elevate(&self) -> bool {
+        false
     }
 }
