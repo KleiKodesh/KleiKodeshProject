@@ -29,6 +29,7 @@ import { runToratEmetChecks, toratEmetEnv } from './torat-emet-scenario.mjs'
 import { runApiChecks } from './api-scenario.mjs'
 import { runIssueChecks } from './issue-checks.mjs'
 import { runNotebookChecks } from './notebook-scenario.mjs'
+import { runUserSpaceChecks, runServiceBannerChecks, killSetupStubs } from './userspace-scenario.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const frontendDir = path.resolve(here, '..')
@@ -55,6 +56,13 @@ const pdfOnly = flag('--pdf-only')
 const issueChecks = flag('--issue-checks')
 // --notebook: a notebook in editing mode driven with real keys (notebook-scenario.mjs); the host starts with no file
 const notebook = flag('--notebook')
+// --userspace: user space with a removable drive (FAT32 VHD) + the Settings "open setup" row (userspace-scenario.mjs)
+const userspace = flag('--userspace')
+// --service-banner: afterwards, the host again with NO service (banner, open setup, try again), in he and en
+const serviceBanner = flag('--service-banner')
+// --host-config Release: build the host in Release (what ships; the Settings "open setup" row needs it)
+const hostConfig = option('--host-config', 'Debug')
+const noFileLaunch = notebook || userspace
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
 const apiBigPdf = option('--big-pdf', null)
 
@@ -101,7 +109,7 @@ function buildHost() {
   fs.utimesSync(khsStamp, future, future)
   runStep('host build', findMsBuild(), [
     path.join(backendDir, 'KitveiHakodeshDesktopApp', 'KitveiHakodeshDesktopApp.csproj'),
-    '/p:Configuration=Debug', `/p:OutDir=${hostDir}\\`, `/p:VueBuildStamp=${stamp}`, `/p:KhsPublishedExe=${khsStamp}`,
+    `/p:Configuration=${hostConfig}`, `/p:OutDir=${hostDir}\\`, `/p:VueBuildStamp=${stamp}`, `/p:KhsPublishedExe=${khsStamp}`,
     '/v:m', '/nr:false', '/m:1', '/restore',
   ])
 }
@@ -377,7 +385,7 @@ async function runChecks(page, consoleErrors) {
 // ── main ────────────────────────────────────────────────────────────────────
 async function main() {
   if (aot) publishAotService()
-  for (const f of [...(notebook ? [] : api ? [apiPdf] : [textDoc, pictureDoc]), path.join(serviceBuildDir, 'KitveiHakodeshService.exe')])
+  for (const f of [...(noFileLaunch ? [] : api ? [apiPdf] : [textDoc, pictureDoc]), path.join(serviceBuildDir, 'KitveiHakodeshService.exe')])
     if (!fs.existsSync(f)) throw new Error(`missing ${f}`)
   log(`rig folder ${root}`)
   // --host-dir <folder>: reuse a host build this rig made (the "host" folder of a --keep run)
@@ -407,9 +415,41 @@ async function main() {
     bigPdf = path.join(root, 'pdfs', apiBigPdf ? path.basename(apiBigPdf) : 'עותק גדול.pdf')
     fs.copyFileSync(apiBigPdf ? path.resolve(apiBigPdf) : apiPdf, bigPdf)
   }
-  startProcess('host', hostExe, notebook ? [] : [api ? launchPdf : textDoc], {
+  const hostEnv = {
     KH_TEST_CDP_PORT: String(port), KH_TEST_PROFILE_DIR: profile, KHS_PIPE_NAME: pipeName, KHS_APP_ROOT: appRoot,
+  }
+  startProcess('host', hostExe, noFileLaunch ? [] : [api ? launchPdf : textDoc], hostEnv)
+  await attachAndRun(port, async (page, consoleErrors) => {
+    if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log })
+    else if (userspace) await runUserSpaceChecks({ page, check, waitFor, log, consoleErrors, hostRelease: hostConfig === 'Release' })
+    else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
+    else await runChecks(page, consoleErrors)
+    if (issueChecks) await runIssueChecks({ page, check, waitFor, hostAlive: () => started.some((s) => s.name === 'host' && s.child.exitCode == null) })
   })
+
+  if (serviceBanner) {
+    // The host again, with nothing on its pipe and no service exe to start: the service is "not installed".
+    stopProcess('host')
+    killSetupStubs()
+    for (const p of [path.join(hostDir, 'KitveiHakodeshService.exe'), path.join(hostDir, 'KitveiHakodeshService')])
+      if (fs.existsSync(p)) { fs.renameSync(p, p + '.rig-hidden'); log(`hid ${p} (no service exe to start)`) }
+    const port2 = await freePort()
+    startProcess('host', hostExe, [], { ...hostEnv, KH_TEST_CDP_PORT: String(port2), KHS_PIPE_NAME: `KitveiHakodesh.rig-nosvc-${process.pid}` })
+    await attachAndRun(port2, async (page, consoleErrors) => {
+      for (const lang of ['he', 'en']) await runServiceBannerChecks({ page, check, waitFor, consoleErrors, lang })
+    })
+  }
+}
+
+function stopProcess(name) {
+  for (const s of started) {
+    if (s.name !== name || s.child.exitCode != null) continue
+    log(`stop ${name} (pid ${s.child.pid}, tree)`)
+    spawnSync('taskkill', ['/PID', String(s.child.pid), '/T', '/F'], { stdio: 'ignore' })
+  }
+}
+
+async function attachAndRun(port, run) {
   await waitFor('DevTools endpoint', async () => (await fetch(`http://127.0.0.1:${port}/json/version`)).ok, 90_000, 500)
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
   try {
@@ -419,7 +459,7 @@ async function main() {
     page.on('console', (m) => { if (m.type() === 'error') { const at = m.location(); consoleErrors.push(m.text() + (at?.url ? `  @ ${at.url}:${at.lineNumber}` : '')) } })
     page.on('pageerror', (e) => consoleErrors.push(e.stack || String(e)))
     // the notebook run prints the whole page console into the log
-    if (notebook) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
+    if (notebook || userspace || serviceBanner) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
     await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
     // a fresh profile shows the first-run wizard over everything: seed the two settings it checks
     // (settingsStore app.setupDone / app.termsAccepted under the persistence prefix) and reload once
@@ -437,10 +477,7 @@ async function main() {
       for (const err of consoleErrors.splice(0)) log(`before the seeding reload (not counted): ${err}`)
     }
     log(`attached to ${page.url()}`)
-    if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log })
-    else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
-    else await runChecks(page, consoleErrors)
-    if (issueChecks) await runIssueChecks({ page, check, waitFor, hostAlive: () => started.some((s) => s.name === 'host' && s.child.exitCode == null) })
+    await run(page, consoleErrors)
   } finally {
     await browser.close().catch(() => {})
   }
