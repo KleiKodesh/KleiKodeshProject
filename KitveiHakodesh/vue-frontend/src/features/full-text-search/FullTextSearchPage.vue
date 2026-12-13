@@ -52,7 +52,6 @@ const scrollMirrorKey = `search.scroll:${useWorkspaceStore().storageId}:${tabId}
 const SIDE_PANEL_RESULTS_ZOOM = 85
 const zoom = ref<number>(useIsInNavSidePanel() ? SIDE_PANEL_RESULTS_ZOOM : ZOOM_CONFIG.DEFAULT)
 const isSearchActive = computed(() => paneNavigation.activeTab?.route === '/search')
-useZoomHandler({ zoom, enabled: isSearchActive })
 
 const { state: indexingState } = useFullTextSearchIndexingStatus()
 
@@ -154,6 +153,10 @@ const searchBarRef = ref<InstanceType<typeof FullTextSearchBar> | null>(null)
 // A click anywhere in the page focuses the search field (silently: no recents popup), so the
 // results' keyboard navigation works after a click - in a tab and in the rail's side panel.
 const layoutRef = ref<InstanceType<typeof FullTextSearchLayout> | null>(null)
+// On this page's own element: the side panel's search and a search tab in the same window each zoom
+// only their own results (keys while focus is inside the page). Handled here, the app-zoom fallback
+// on the window leaves it alone.
+useZoomHandler({ zoom, target: computed(() => (layoutRef.value?.$el as HTMLElement | undefined) ?? null), enabled: isSearchActive })
 useFocusSearchOnClick(
   computed(() => layoutRef.value?.$el ?? null),
   () => searchBarRef.value?.focus({ silent: true }),

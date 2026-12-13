@@ -33,6 +33,7 @@ import { onDetachedWindowOpened, onNextHostFrame } from './composables/detachedW
 import { hostDiagLog } from './webview-host/hostDiagLog'
 import { registerFileStreamWorker } from './webview-host/fileStreamWorker'
 import { installErrorConsole, installVueErrorConsole } from './utils/errorLog'
+import { installAppZoomGestures } from './utils/appZoomGestures'
 
 // Startup stages for the speed rig (e2e-hosted/speed-audit.mjs): the bundle has run up to here.
 performance.mark('kh:main')
@@ -41,6 +42,10 @@ performance.mark('kh:main')
 // app window opened later (uncaught errors, unhandled rejections, Vue's own errors below).
 installErrorConsole(window)
 onDetachedWindowOpened(installErrorConsole)
+
+// Zoom gestures no view handled zoom the whole app (the settings page's zoom), never the browser's own.
+installAppZoomGestures(window)
+onDetachedWindowOpened(installAppZoomGestures)
 
 // Synchronous localStorage check — zero cost on normal boots.
 // Only opens IDB if a reset was scheduled (rare safety net).

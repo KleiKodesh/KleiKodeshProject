@@ -64,10 +64,15 @@ const cardBarSlotRef = ref<HTMLElement | null>(null)
 const dockBarSlotRef = ref<HTMLElement | null>(null)
 // Moving a node blurs it (Chromium), so focus given before the bar reaches the card is lost:
 // tell the page once the bar is in the card (after the DOM move) so it can focus it then.
-// Only when nothing holds focus: never take it from another field the user is in.
+// Never take focus from another text field the user is in; a button (the home card or nav
+// item that opened the page) still holding focus must not block it.
 watch(() => props.showOptionsCard && !!cardBarSlotRef.value, (inCard) => {
-  const active = cardBarSlotRef.value?.ownerDocument.activeElement
-  if (inCard && (!active || active === cardBarSlotRef.value?.ownerDocument.body)) emit('barInCard')
+  const active = cardBarSlotRef.value?.ownerDocument.activeElement as HTMLElement | null | undefined
+  // Nor from a frame or an open dialog/menu (focus there belongs to it).
+  const busy = !!active && (active.isContentEditable
+    || active.matches('input, textarea, select, iframe, [role=textbox], [role=combobox]')
+    || !!active.closest('dialog, [role=dialog], [role=menu]'))
+  if (inCard && !busy) emit('barInCard')
 }, { flush: 'post', immediate: true })
 const { bottom: cardBarSlotBottom, update: updateCardBarSlot } = useElementBounding(cardBarSlotRef)
 useHostBoundingUpdates(cardBarSlotRef, updateCardBarSlot)

@@ -67,8 +67,9 @@ function Stop-Watch {
 }
 function Assert-NoElevation($watch, [string]$what) {
     Check (-not ($watch.Names -contains 'consent.exe')) "$($what): no consent.exe (UAC prompt) appeared"
-    # WMI start events can arrive late: this script's own sc.exe / Start-Service from the step before show up here (pwsh parent).
-    Check (-not ($watch.Parents -match '^sc\.exe<-(?!pwsh|powershell)')) "$($what): setup started no sc.exe (service removal)"
+    # Setup removes the service as cmd.exe /C sc ...: an sc.exe under cmd or setup is setup's. Others are Windows' own
+    # (svchost: Windows Update on a fresh runner) or this script's (pwsh), whose start events can arrive late.
+    Check (-not ($watch.Parents -match '^sc\.exe<-(cmd|KleiKodeshSetup|setup)')) "$($what): setup started no sc.exe (service removal)"
     # The SCM may start the registered service itself (services.exe parent); setup must never start it.
     Check (-not ($watch.Parents -match '^KitveiHakodeshService\.exe<-(?!services\b)')) "$($what): setup never started KitveiHakodeshService.exe (no --install)"
     Check (-not ($watch.Commands -match '--install|sc (stop|delete)')) "$($what): no '--install' / 'sc delete' command line"
