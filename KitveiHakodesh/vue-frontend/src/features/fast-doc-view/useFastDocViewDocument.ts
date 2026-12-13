@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import {
+  FastDocViewOpenCancelledError,
   isFastDocViewSourceChangedError,
   type FastDocViewApi,
   type FastDocViewBlock,
@@ -521,6 +522,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     } catch (reopenFailure) {
       // editing mode: the owner told the user what went wrong (Word's changes, a failed save); no banner here
       if (options.recoverCopy) {
+        // a newer open cancelled this one: nothing went wrong
+        if (reopenFailure instanceof FastDocViewOpenCancelledError) return
         console.error('[FastDocView] the editing copy could not be brought back', reopenFailure)
         return
       }

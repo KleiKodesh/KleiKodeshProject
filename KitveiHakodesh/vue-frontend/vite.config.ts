@@ -113,7 +113,13 @@ function copyDirSync(src: string, dst: string): void {
  *  nobody holds are deleted; one still locked (EBUSY/EPERM) is left for next time. */
 function ensureKhsShadowExe(): string {
   if (KHS_EXE_OVERRIDE) return KHS_EXE
-  const stamp = String(Math.floor(fs.statSync(KHS_EXE).mtimeMs))
+  // The newest file of the build, not the exe alone: a change only in a library (Core, FastDocView) rebuilds
+  // its dll but leaves the exe as it was, and an exe-keyed copy would go on running the old dll.
+  let newest = fs.statSync(KHS_EXE).mtimeMs
+  for (const e of fs.readdirSync(KHS_BUILD_DIR, { withFileTypes: true })) {
+    if (e.isFile()) newest = Math.max(newest, fs.statSync(path.join(KHS_BUILD_DIR, e.name)).mtimeMs)
+  }
+  const stamp = String(Math.floor(newest))
   const dir = path.join(KHS_SHADOW_ROOT, stamp)
   const exe = path.join(dir, path.basename(KHS_EXE))
   const done = path.join(dir, '.complete')

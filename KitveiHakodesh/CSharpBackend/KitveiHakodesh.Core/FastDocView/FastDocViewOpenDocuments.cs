@@ -45,8 +45,9 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     /// <summary>Opens <paramref name="validatedPath"/> (the caller validated access). A first open of
     /// a big file returns after its first blocks; the page then calls <see cref="Scan"/> until complete.
     /// <see cref="CancelOpen"/> with <paramref name="openId"/> (or <paramref name="cancellation"/>) stops the open's
-    /// work - the page closed the tab or opened another file before this returned - and throws
-    /// <see cref="OperationCanceledException"/>; nothing stays open.</summary>
+    /// work - the page closed the tab or opened another file before this returned. Nothing stays open: a
+    /// <see cref="CancelOpen"/> answers a summary with <see cref="FastDocViewSummary.Cancelled"/>, a cancelled
+    /// <paramref name="cancellation"/> throws <see cref="OperationCanceledException"/>.</summary>
     public FastDocViewSummary Open(string validatedPath, string? openId = null, CancellationToken cancellation = default)
     {
         using var source = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -54,6 +55,11 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         if (isRegistered && WasCancelledEarly(openId!)) source.Cancel();   // the cancel arrived before this open registered
         string id;
         try { id = _documents.Open(validatedPath, cancellation: source.Token); }
+        // CancelOpen stopped it (the page left; not the caller's own token): an answer, not a failure - the page asked for it
+        catch (OperationCanceledException) when (source.IsCancellationRequested && !cancellation.IsCancellationRequested)
+        {
+            return new FastDocViewSummary { Cancelled = true };
+        }
         catch (Exception exception) when (exception is not OperationCanceledException && FastDocViewOpenFailedException.CodeOf(exception) is { } code)
         {
             throw new FastDocViewOpenFailedException(code, exception.Message, exception);

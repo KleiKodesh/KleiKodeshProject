@@ -27,7 +27,12 @@ export interface FastDocViewSummary {
   sections?: FastDocViewSection[]
   /** The version of `sections` (1 at the open, +1 per change); a scan takes it back so it sends only newer sections. */
   sectionsVersion?: number
+  /** The page cancelled the open before it finished: nothing opened (the service's quiet answer to a cancel). */
+  cancelled?: boolean
 }
+
+/** An open the page itself cancelled (another file, the tab went away): no failure, and nobody waits for it any more. */
+export class FastDocViewOpenCancelledError extends Error {}
 
 /**
  * What `fastDocViewProperties` returns: the properties the file stores about itself (as Word's File > Info shows
@@ -148,7 +153,7 @@ export interface FastDocViewApi {
   open(path: string, openId?: string): Promise<FastDocViewSummary>
   /**
    * Stops the service's work on a running open (the tab closed, or another file opened before it returned);
-   * the open then fails with "Cancelled." and nothing stays open. Optional: a host without it lets the open finish.
+   * the open then fails with FastDocViewOpenCancelledError (no console error) and nothing stays open. Optional: a host without it lets the open finish.
    */
   cancelOpen?(openId: string): Promise<void>
   blocks(documentId: string, first: number, count: number): Promise<FastDocViewBlock[]>
@@ -322,7 +327,11 @@ function onDocument<T>(documentId: string, call: Promise<T>): Promise<T> {
 }
 
 const serviceFastDocViewApi: FastDocViewApi = {
-  open: (path, openId) => serviceCall<FastDocViewSummary>('fastDocViewOpen', { path, openId }),
+  open: async (path, openId) => {
+    const summary = await serviceCall<FastDocViewSummary>('fastDocViewOpen', { path, openId })
+    if (summary.cancelled) throw new FastDocViewOpenCancelledError(`FastDocView: the open of ${path} was cancelled`)
+    return summary
+  },
   cancelOpen: async (openId) => {
     await serviceCall('fastDocViewCancelOpen', { openId })
   },

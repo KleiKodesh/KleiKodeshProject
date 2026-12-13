@@ -71,6 +71,9 @@ public sealed class FastDocViewSummary
     public List<FastDocViewSection> Sections { get; set; } = [];
     /// <summary>The version of <see cref="Sections"/> (1 at the open); a scan takes it back to send only newer sections.</summary>
     public int SectionsVersion { get; set; }
+    /// <summary>The page cancelled this open (<c>fastDocViewCancelOpen</c>) before it finished: nothing opened, and
+    /// nothing else here is set. An answer the page asked for, not a failure.</summary>
+    public bool Cancelled { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
