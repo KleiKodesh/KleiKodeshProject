@@ -1192,6 +1192,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
           matchCount: search.matchCount.value,
           currentMatch: search.currentMatch.value,
           current: search.currentMatchAsBlock() ?? null,
+          /** The query the shown results belong to (the typed text runs after a debounce). */
+          resultsQuery: search.resultsQuery.value,
         },
         notesSearch: {
           active: isNotesSearch.value,
