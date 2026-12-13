@@ -134,11 +134,11 @@ function onTocSelect(entry: TocEntry) {
   font-size: 12px;
   color: var(--text-secondary);
 }
-/* The catalog in list view: a narrow column is enough. */
+/* The catalog in list view: as wide as the filter tree. */
 .book-tab {
   display: flex;
   flex-direction: column;
-  width: 260px;
+  width: var(--commentary-filter-width);
   max-width: 100%;
 }
 .linked-row {
