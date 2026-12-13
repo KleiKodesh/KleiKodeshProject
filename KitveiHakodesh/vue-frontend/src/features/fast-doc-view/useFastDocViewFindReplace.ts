@@ -271,8 +271,9 @@ export function useFastDocViewFindReplace(options: {
         .catch((error: unknown) => { forget(own); throw error })
       if (!result.replaced) forget(own)       // nothing changed: no block change will come
       await search.recount([match.block])
+      forget(own)       // the recount reflects the change: a later block change there is the user's
       // the replaced text (with its neighbours) matches again ("a" -> "aa"): go on past it, never replace it again
-      if ((result.replaced ?? 0) > 0 && countIn(match.block) > before - (result.replaced ?? 0)) search.select(index + 1)
+      if ((result.replaced ?? 0) > 0 && countIn(match.block) > before - (result.replaced ?? 0)) search.select((index + 1) % search.matches.value.total)
       // the match now current (the next one) is shown; later steps go on from it
       const next = search.select(search.currentMatch.value)
       noteShown(next)
@@ -302,6 +303,8 @@ export function useFastDocViewFindReplace(options: {
       if (!result.replaced) forget(own)
       showToast(t('fastDocView.findReplace.replacedAll', { count: result.replaced ?? 0 }))
       await search.refresh()
+      forget(own)       // the new search reflects the change
+      noteShown(null)   // the next Replace shows the current match first
     } catch (error) {
       reportFailure('replace all', error)
     } finally {
