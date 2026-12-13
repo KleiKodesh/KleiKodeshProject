@@ -232,21 +232,21 @@ jobs:
           if ($svc.State -ne 'Running') { Start-Service KitveiHakodeshSvc }
           $up = $false; for ($i = 0; $i -lt 120 -and -not $up; $i++) { $up = Test-Path '\\.\pipe\KitveiHakodesh'; if (-not $up) { Start-Sleep -Milliseconds 500 } }
           if (-not $up) { throw 'service pipe never opened' }
-          New-Vhd "$env:RUNNER_TEMP\a.vhdx" fat32 R KKA
-          New-Item -ItemType Directory -Force R:\docs | Out-Null; Set-Content R:\docs\note.pdf 'x'
-          New-Vhd "$env:RUNNER_TEMP\b.vhdx" ntfs P KKB
+          New-Vhd "$env:RUNNER_TEMP\a.vhdx" fat32 K KKA
+          New-Item -ItemType Directory -Force K:\docs | Out-Null; Set-Content K:\docs\note.pdf 'x'
+          New-Vhd "$env:RUNNER_TEMP\b.vhdx" ntfs N KKB
           Dismount-Vhd "$env:RUNNER_TEMP\b.vhdx"
-          $idLine = & $T --volume-identity --letter R; Write-Host "volume A: $idLine"
-          if ($idLine -notmatch 'id=(\S+) serial=(\d+) label=(\S*)') { throw 'no identity for R:' }
+          $idLine = & $T --volume-identity --letter K; Write-Host "volume A: $idLine"
+          if ($idLine -notmatch 'id=(\S+) serial=(\d+) label=(\S*)') { throw 'no identity for K:' }
           $id = $Matches[1]; $serial = $Matches[2]; $label = $Matches[3]
           $out = "$env:RUNNER_TEMP\probe.txt"
           $probe = Start-Process $T -ArgumentList '--volumes-service-probe', '--out', $out, '--id', $id, '--serial', $serial, '--label', $label, '--rel', 'docs', '--seconds', '150' -PassThru -NoNewWindow
           function Mark([string]$what) { Start-Sleep -Seconds 10; Add-Content $out "---- $what"; Write-Host "---- $what" }
-          Mark 'attached at R'
-          Get-Partition -DriveLetter R | Set-Partition -NewDriveLetter S; Mark 'letter R -> S'
+          Mark 'attached at K'
+          Get-Partition -DriveLetter K | Set-Partition -NewDriveLetter L; Mark 'letter K -> L'
           Dismount-Vhd "$env:RUNNER_TEMP\a.vhdx"; Mark 'A detached'
-          Mount-Vhd "$env:RUNNER_TEMP\b.vhdx" S; Mark 'B (other drive) attached at the same letter S'
-          Dismount-Vhd "$env:RUNNER_TEMP\b.vhdx"; Mount-Vhd "$env:RUNNER_TEMP\a.vhdx" T; Mark 'A back at T'
+          Mount-Vhd "$env:RUNNER_TEMP\b.vhdx" L; Mark 'B (other drive) attached at the same letter L'
+          Dismount-Vhd "$env:RUNNER_TEMP\b.vhdx"; Mount-Vhd "$env:RUNNER_TEMP\a.vhdx" M; Mark 'A back at M'
           Dismount-Vhd "$env:RUNNER_TEMP\a.vhdx"; Mark 'A detached again'
           $probe.WaitForExit(200000) | Out-Null
           $lines = Get-Content $out
@@ -257,11 +257,11 @@ jobs:
           $versions = @($lines -match ' version ').Count
           $fail = 0
           function Expect([bool]$ok, [string]$what) { if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what"; $script:fail++ } }
-          Expect ($at['attached at R'] -ieq 'R:\docs') "attached at R: resolves to R:\docs ($($at['attached at R']))"
-          Expect ($at['letter R -> S'] -ieq 'S:\docs') "letter change: resolves to S:\docs ($($at['letter R -> S']))"
+          Expect ($at['attached at K'] -ieq 'K:\docs') "attached at K: resolves to K:\docs ($($at['attached at K']))"
+          Expect ($at['letter K -> L'] -ieq 'L:\docs') "letter change: resolves to L:\docs ($($at['letter K -> L']))"
           Expect ($at['A detached'] -eq '') "detached: not connected ('$($at['A detached'])')"
-          Expect ($at['B (other drive) attached at the same letter S'] -eq '') "other drive at the same letter: A stays not connected ('$($at['B (other drive) attached at the same letter S'])')"
-          Expect ($at['A back at T'] -ieq 'T:\docs') "attached again at T: resolves to T:\docs ($($at['A back at T']))"
+          Expect ($at['B (other drive) attached at the same letter L'] -eq '') "other drive at the same letter: A stays not connected ('$($at['B (other drive) attached at the same letter L'])')"
+          Expect ($at['A back at M'] -ieq 'M:\docs') "attached again at M: resolves to M:\docs ($($at['A back at M']))"
           Expect ($at['A detached again'] -eq '') "detached again: not connected"
           Expect ($versions -ge 6) "volume stream sent a frame per change ($versions frames)"
           Get-ChildItem C:\kk\service\logs -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Tail 40 | ForEach-Object { Write-Host "  $_" } }
