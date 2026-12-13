@@ -68,6 +68,18 @@ export function requestBookTitles(ids: Iterable<number>): Promise<void> {
   return Promise.all(waits).then(() => {})
 }
 
+/** Holds summaries that rode on another answer (the full-text results' rows), so their
+ *  readers find them without asking. */
+export function seedBookSummaries(rows: Iterable<BookSummary>): void {
+  let any = false
+  for (const row of rows) {
+    if (!(row.id > 0)) continue
+    remember(row.id, row)
+    any = true
+  }
+  if (any) version.value++
+}
+
 /** Makes every reader look again - for books asked for before the database was ready. */
 export function refreshBookSummaries(): void {
   version.value++

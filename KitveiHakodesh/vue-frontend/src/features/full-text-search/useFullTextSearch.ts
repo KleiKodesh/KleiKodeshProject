@@ -18,17 +18,18 @@ import { serviceStream } from '@/webview-host/serviceClient'
 import { useSearchCacheStore } from '@/stores/searchCacheStore'
 import type { SearchCacheEntry } from '@/stores/searchCacheStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { orderBooks, getNonBaseBookIds, isScopeWithin, filterBooksBySelection } from '@/webview-host/seforimApi'
+import { orderBooks, isScopeWithin, filterBooksBySelection } from '@/webview-host/seforimApi'
 import { relevanceKeyFactory, typedWordsOf } from './fullTextSearchRelevance'
 import { serviceCall } from '@/webview-host/serviceClient'
 import { indexBookOrder, type IndexBookOrder } from './useFullTextSearchIndexingStatus'
-import { seedSnippetTexts, registerSnippetHits, snippetSearchChanged, type SnippetSearch } from './fullTextSearchSnippets'
+import { seedSnippetTexts, seedStreamReferences, registerSnippetHits, snippetSearchChanged, type SnippetSearch } from './fullTextSearchSnippets'
 import type { FtsSnippetText } from '@/webview-host/seforimApi'
 import { SNIPPET_MARK_STRIDE, matchedTermIdsOf } from './fullTextSearchTypes'
 import { WORD_OPTIONS, applyWordOptions } from './queryWordSyntax'
 import type { AllWords, PerWord, WordOption } from './queryWordSyntax'
 import type { FullTextSearchResult, SearchFailReason, FullTextSearchSortOrder } from './fullTextSearchTypes'
 import { sourceBookOf } from './noteIds'
+import { createBookFlagStamper } from './fullTextSearchBookFlags'
 import type { BookSelectionRule } from '@/webview-host/seforimApi'
 import { logged } from '@/utils/errorLog'
 import { mergeByPosition, positionBitmap } from './heldResults'
@@ -59,6 +60,11 @@ interface SearchStreamChunk {
    *  seeded into the snippet cache so the first screen paints without a fetch. Later frames
    *  carry none. */
   snippetTexts?: FtsSnippetText[]
+  /** Follow-up frame (no hits) to one with snippetTexts: those lines' TOC paths and books. */
+  seedReferences?: FtsSnippetText[]
+  /** Follow-up frame (no hits): flat (bookId, flags) pairs for the books first named by the
+   *  hits frame before it (fullTextSearchBookFlags.ts). */
+  bookFlags?: number[]
   done: boolean
   error?: string
   /** What the engine is doing right now (stable ASCII key). A frame of its own before the
@@ -343,16 +349,10 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
       // deliberately do NOT tiebreak on `score` (character span) — that reorders equally-adjacent
       // hits by irrelevant length differences (nikud, word length), which reads as nonsense.
       // `?? 0` guards results restored from a cache written before wordDistance existed.
-      const picked = sortOrder.value
-      const sortedFrom = streamedOrder
       const terms = searchTerms
       const typedWords = typedWordsOf(held.value?.query ?? '')
-      const distinctBooks = new Set<number>()
-      for (const r of streamedOrder) distinctBooks.add(sourceBookOf(r.bookId))
-      const nonBaseBooks = new Set(await getNonBaseBookIds([...distinctBooks]))
-      // A newer pick, or a result set replaced meanwhile (merge, scope add), makes this sort stale.
-      if (sortOrder.value !== picked || streamedOrder !== sortedFrom) return
-      const keyOf = relevanceKeyFactory(typedWords, (id) => terms[id], (bookId) => nonBaseBooks.has(sourceBookOf(bookId)))
+      // The non-base-book penalty reads each hit's bookFlags (stamped from the stream's follow-up frames).
+      const keyOf = relevanceKeyFactory(typedWords, (id) => terms[id])
       // Keys once per hit, then an index sort (stable): no per-comparison work.
       const keys = new Int32Array(sorted.length)
       for (let i = 0; i < sorted.length; i++) keys[i] = keyOf(sorted[i] as FullTextSearchResult)
@@ -491,6 +491,17 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     // mapped onto this search's table, and the hits' mark term ids rewritten to match.
     const streamTermToLocal: number[] = []
     let completed = false
+    const bookFlags = createBookFlagStamper()
+    const seedRows = seedStreamReferences()
+    // A hits frame is cached once all its books' flags are in (their follow-up frames may come
+    // several hits frames later), in arrival order; whatever is left at Done or when the stream
+    // stops is cached then.
+    const uncached: FullTextSearchResult[][] = []
+    const cacheUncached = (all: boolean) => {
+      // A book's flags could not be read: the search is not kept (its entry goes in `finally`).
+      if (bookFlags.unknown()) { uncached.length = 0; return }
+      while (uncached.length && (all || bookFlags.settled(uncached[0]!))) cache.appendBatch(cacheKey, uncached.shift()!)
+    }
     try {
       const stream = serviceStream<SearchStreamChunk>('ftsSearchStream', {
         query: state.query,
@@ -515,6 +526,13 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
 
       for await (const chunk of stream) {
         if (isSuperseded()) { abort.abort(); return } // superseded locally
+        if (chunk.bookFlags?.length) bookFlags.apply(chunk.bookFlags)
+        if (chunk.restarted) {
+          // The old run's hits go: nothing of them is written, none waits for flags.
+          uncached.length = 0
+          bookFlags.dropWaiting()
+        }
+        cacheUncached(!!(chunk.done || chunk.error))
         if (chunk.restarted && acc.length) {
           // The resume line could not be placed (the library changed): the service runs the
           // search from the start, so the cached hits go.
@@ -531,7 +549,8 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
             streamTermToLocal.push(known >= 0 ? known : terms.push(term) - 1)
           }
         }
-        seedSnippetTexts(chunk.snippetTexts) // before the hits reach the list: its first render finds them
+        seedRows.references(chunk.seedReferences)
+        seedRows.texts(chunk.snippetTexts, chunk.results) // before the hits reach the list: its first render finds them
         if (chunk.ready === false) {
           searchError.value = 'indexNotReady'
           return
@@ -541,10 +560,11 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
           enterResultsStage()
           if (resumed) for (const hit of hits) remapMarkTerms(hit, streamTermToLocal)
           stampSnippetSettings(hits, state.maxWordDistance, contextWords)
+          bookFlags.hits(hits)
           for (const c of hits) acc.push(c) // spread-push would overflow on very large chunks
           dirty = true
           if (performance.now() - lastFlushAt >= FLUSH_INTERVAL_MS) flush()
-          cache.appendBatch(cacheKey, hits) // buffered, never awaited: the cache keeps its own ordered write chain
+          uncached.push(hits) // cached (buffered, never awaited) once its book flags are in
         }
         if (isSuperseded()) { abort.abort(); return } // superseded while caching
         if (chunk.error) {
@@ -564,7 +584,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
           // Done here rather than in `finally` so it runs only on genuine completion,
           // not when the loop exits early via supersession/error.
           await finalizeSort()
-          await cache.markComplete(cacheKey).catch(() => {/* non-fatal */})
+          if (!bookFlags.unknown()) await cache.markComplete(cacheKey).catch(() => {/* non-fatal */})
           completed = true
           break
         }
@@ -579,8 +599,12 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
         if (!acc.length) searchError.value = 'searchFailed'
       }
     } finally {
+      seedRows.end()
       // Whatever arrived and is still buffered is written, so the next visit resumes after it.
+      cacheUncached(true)
       cache.flush(cacheKey)
+      // Some book's flags could not be read: a later visit searches again instead of sorting wrong.
+      if (bookFlags.unknown()) void cache.remove(cacheKey).catch(() => {/* best-effort */})
       if (_streamAbort === abort) _streamAbort = null
       if (!isSuperseded()) {
         isSearching.value = false
@@ -733,17 +757,23 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
           : {}),
         ...(options.skipPositions ? { skipPositions: options.skipPositions } : {}),
       }, abort.signal)
+      const bookFlags = createBookFlagStamper()
+      const seedRows = seedStreamReferences()
+      try {
       for await (const chunk of stream) {
         if (isSuperseded()) { abort.abort(); return }
+        if (chunk.bookFlags?.length) bookFlags.apply(chunk.bookFlags)
         if (chunk.stage) enterStage(chunk.stage)
         if (chunk.newTerms?.length) streamTermToLocal.push(...mapTerms(chunk.newTerms))
-        seedSnippetTexts(chunk.snippetTexts)
+        seedRows.references(chunk.seedReferences)
+        seedRows.texts(chunk.snippetTexts, chunk.results)
         if (chunk.ready === false) { searchError.value = 'indexNotReady'; return }
         const hits = chunk.results ?? []
         if (hits.length) {
           enterResultsStage()
           for (const hit of hits) remapMarkTerms(hit, streamTermToLocal)
           stampSnippetSettings(hits, state.maxWordDistance, contextWords)
+          bookFlags.hits(hits)
           for (const hit of hits) fresh.push(hit)
           if (performance.now() - lastFlushAt >= MERGE_FLUSH_INTERVAL_MS) flush()
         }
@@ -753,6 +783,8 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
           flush()
           held.value = state
           await finalizeSort()
+          // Some book's flags could not be read: not kept, a later visit searches again.
+          if (bookFlags.unknown()) break
           // Cached under the new state, whole: a restore shows it as is.
           const cacheKey = _buildCacheKey(state)
           if (pinOwner) await cache.pin(pinOwner, cacheKey).catch(() => {/* non-fatal */})
@@ -765,6 +797,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
           break
         }
       }
+      } finally { seedRows.end() }
     } catch (err) {
       if (!abort.signal.aborted) {
         console.error('[useFullTextSearch] FTS merge stream failed:', err)

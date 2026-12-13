@@ -31,6 +31,9 @@ export interface FullTextSearchResult {
   snippetMarks: number[] | Int32Array
   /** Bit flags — see SNIPPET_FLAG_LEADING_ELLIPSIS / _TRAILING_ELLIPSIS / _SHORT. */
   snippetFlags: number
+  /** Bit flags about the hit's (source) book — see BOOK_FLAG_NON_BASE. Stamped on the page from
+   *  the stream's follow-up frames (fullTextSearchBookFlags.ts); 0 until its book's pair lands. */
+  bookFlags?: number
   /** The line's position in the index (the streamed order). Held results are keyed by it: a
    *  widened or loosened search skips them and its new hits merge in by it. */
   indexPosition: number
@@ -39,6 +42,9 @@ export interface FullTextSearchResult {
   snippetDistance: number
   snippetContext: number
 }
+
+/** The hit's (source) book is not a base book (book.isBaseBook): the relevance sort ranks it down. */
+export const BOOK_FLAG_NON_BASE = 1
 
 /** "…" before the snippet window — it starts mid-text. */
 export const SNIPPET_FLAG_LEADING_ELLIPSIS = 1

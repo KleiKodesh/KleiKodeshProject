@@ -1271,6 +1271,13 @@ public sealed class Dispatcher(
                         seforim.Queries, userSettings.AnnotationsOrNull, a.BookId, a.Limit, a.Offset, a.VersionId, a.WithDecorations)));
                 }
 
+                // The search result preview's window, one call: position, lines, anchors, notes (Core).
+                case "getPreviewWindow":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.BookView.SearchResultPreviewWindowRequest>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.BookView.SearchResultPreviewWindow.Read(seforim.Queries, a)));
+                }
+
                 case "getLinesPaged":
                 {
                     var a = MsgPack.De<LinesPagedArgs>(req.Args);
@@ -1544,12 +1551,6 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new OrderBooksResult { BookIds = seforim.Queries.OrderBooks(a.BookIds, a.Order) }));
                 }
 
-                case "getNonBaseBookIds":
-                {
-                    var a = MsgPack.De<NonBaseBookIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new OrderBooksResult { BookIds = seforim.Queries.GetNonBaseBookIds(a.BookIds) }));
-                }
-
                 case "getCategoryContents":
                 {
                     var a = MsgPack.De<CategoryIdArgs>(req.Args);
@@ -1808,6 +1809,14 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<FtsSnippetTextsArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(fts.SnippetTexts(a.LineIds ?? new(), a.ShortLineIds ?? new())));
+                }
+
+                // The results list's rows, one call per window: snippet text, TOC path and book (Core FtsResultRows).
+                case "ftsResultRows":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDbFullTextSearch.FtsResultRowsRequest>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.SeforimDbFullTextSearch.FtsResultRows.Read(
+                        fts.Coordinator, seforim.Queries, a)));
                 }
 
                 // Held results' lines rebuilt under changed settings (context size, a smaller word

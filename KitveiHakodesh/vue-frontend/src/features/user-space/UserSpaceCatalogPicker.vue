@@ -5,7 +5,7 @@
  * folder, or at the top the whole catalog. A user-space root is a folder, never a book.
  */
 import { computed, ref } from 'vue'
-import { useEventListener } from '@vueuse/core'
+import { useElementBounding, useEventListener, useWindowSize } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import MiniCatalog from '@/features/book-catalog/MiniCatalog.vue'
@@ -30,18 +30,24 @@ useDropdownClose(popupRef, () => emit('cancel'), {
   closeOnBlur: false,
 })
 
-// Placed once, under the button, hanging from its right edge (the page is RTL).
+// Hangs under the button from its right edge (the page is RTL), and follows it: the button's
+// box and the window's size are live, so a resize or a moved bar moves the dropdown with it.
 const GAP = 4
 const MARGIN = 8
+const anchorBox = useElementBounding(() => props.anchor)
+// useElementBounding listens to the global window; this picker may be drawn in another one.
+useEventListener(hostWindow, 'resize', () => anchorBox.update())
+useEventListener(hostWindow, 'scroll', () => anchorBox.update(), { capture: true, passive: true })
+const windowSize = useWindowSize({ window: hostWindow })
 const place = computed(() => {
-  const rect = props.anchor?.getBoundingClientRect()
-  const top = (rect?.bottom ?? 48) + GAP
-  const right = Math.min(hostWindow.innerWidth - MARGIN, rect?.right ?? hostWindow.innerWidth - MARGIN)
+  const winW = windowSize.width.value
+  const top = anchorBox.bottom.value + GAP
+  const right = Math.min(winW - MARGIN, anchorBox.right.value)
   return {
     top: `${top}px`,
-    right: `${hostWindow.innerWidth - right}px`,
+    right: `${winW - right}px`,
     maxWidth: `${right - MARGIN}px`,
-    height: `${Math.min(480, hostWindow.innerHeight - top - MARGIN)}px`,
+    height: `${Math.min(480, windowSize.height.value - top - MARGIN)}px`,
   }
 })
 
@@ -75,6 +81,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   flex-direction: column;
   width: max-content;
   --mini-catalog-min-width: 220px;
+  --tree-sticky-bg: var(--bg-secondary);
   overflow: hidden;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);

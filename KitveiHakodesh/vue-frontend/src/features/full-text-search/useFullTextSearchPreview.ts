@@ -12,7 +12,7 @@
  * in the loaded lines.
  */
 import { reactive } from 'vue'
-import { getLineContents, getLinePosition, getLineNotesForLines, getLinesPaged, getWordLinkAnchorsForLines } from '@/webview-host/seforimApi'
+import { getPreviewWindow, type PreviewWindow } from '@/webview-host/seforimApi'
 import { appendUnmarkedNotesMarker } from '@/features/book-view/lines/lineNotes'
 import type { LineNote } from '@/webview-host/queries.types'
 import type { WordLinkAnchor } from '@/webview-host/queries.types'
@@ -20,7 +20,7 @@ import { highlightFromSnippet, withSearchLandingPoint } from '@/features/book-vi
 import { applyWordLinkAnchors } from '@/features/book-view/lines/wordLinkAnchors'
 import { standsAsBlock } from '@/features/book-view/lines/lineStandsAsBlock'
 import type { FullTextSearchResult } from './fullTextSearchTypes'
-import { decodeNoteLine, isNoteId, sourceBookOf, sourceLineOf } from './noteIds'
+import { decodeNoteLine, isNoteId } from './noteIds'
 import { snippetHtmlOf } from './fullTextSearchSnippets'
 
 export interface PreviewLine {
@@ -35,8 +35,10 @@ export interface PreviewLine {
 
 export interface PreviewState {
   loading: boolean
-  /** Matched line's 0-based index within its book (row offset in getLinesPaged). */
+  /** Matched line's 0-based index within its book (-1 when it is not in the line table). */
   lineIndex: number
+  /** The book the window reads (a note's: its source book), as the service found it (search previews only). */
+  bookId?: number
   /** Loaded window bounds — inclusive line indexes. */
   lo: number
   hi: number
@@ -69,18 +71,15 @@ export function useFullTextSearchPreview() {
     previews.clear()
   }
 
-  async function fetchLines(result: FullTextSearchResult, lo: number, count: number): Promise<PreviewLine[]> {
-    const rows = await getLinesPaged(sourceBookOf(result.bookId), count, lo)  // a note previews its source book
-    // Word-level link anchors for the fetched window — one batched call, [] on
-    // schema-v1 DBs (probe short-circuits inside seforimApi). Best-effort: the
-    // preview renders fine without them.
-    const ids = rows.map((row) => row.id)
-    const [anchorsByLine, notesByLine] = await Promise.all([fetchAnchors(ids), fetchNotes(ids)])
+  /** The window's lines built for display from one getPreviewWindow answer. */
+  function buildLines(result: FullTextSearchResult, window: PreviewWindow): PreviewLine[] {
+    const anchorsByLine = groupByLine(window.anchors)
+    const notesByLine = groupByLine(window.notes)
     // A footnote hit (issue #13): its source line carries the note's text under it, with the
     // matched words marked - the words the search found are in the note, not the line.
     const hitNote = decodeNoteLine(result.lineId)
     const snippet = snippetHtmlOf(result) ?? ''
-    return rows.map((row) => {
+    return window.lines.map((row) => {
       const notes = notesByLine.get(row.id) ?? []
       const html = highlightFromSnippet(spliceAnchors(landingPointed(row.content ?? '', row.id, result), anchorsByLine.get(row.id)), snippet)
       // The end-of-line marker of notes without one goes on last: it holds no text.
@@ -93,31 +92,19 @@ export function useFullTextSearchPreview() {
     })
   }
 
-  /** Inline notes for the fetched window - one batched call, [] on DBs without line_note. */
-  async function fetchNotes(lineIds: number[]): Promise<Map<number, LineNote[]>> {
-    const byLine = new Map<number, LineNote[]>()
-    if (!lineIds.length) return byLine
-    try {
-      for (const row of await getLineNotesForLines(lineIds)) {
-        let list = byLine.get(row.lineId)
-        if (!list) byLine.set(row.lineId, (list = []))
-        list.push(row)
-      }
-    } catch { /* best-effort */ }
+  function groupByLine<T extends { lineId: number }>(rows: readonly T[]): Map<number, T[]> {
+    const byLine = new Map<number, T[]>()
+    for (const row of rows) {
+      let list = byLine.get(row.lineId)
+      if (!list) byLine.set(row.lineId, (list = []))
+      list.push(row)
+    }
     return byLine
   }
 
-  async function fetchAnchors(lineIds: number[]): Promise<Map<number, WordLinkAnchor[]>> {
-    const byLine = new Map<number, WordLinkAnchor[]>()
-    if (!lineIds.length) return byLine
-    try {
-      for (const row of await getWordLinkAnchorsForLines(lineIds)) {
-        let list = byLine.get(row.lineId)
-        if (!list) byLine.set(row.lineId, (list = []))
-        list.push(row)
-      }
-    } catch { /* best-effort */ }
-    return byLine
+  /** `count` lines of the preview's book from lineIndex `lo` on - one call. */
+  async function fetchLines(st: PreviewState, result: FullTextSearchResult, lo: number, count: number): Promise<PreviewLine[]> {
+    return buildLines(result, await getPreviewWindow({ bookId: st.bookId ?? 0, fromIndex: lo, count }))
   }
 
   /** The matched line with the search's own spot (the first highlighted word's raw offset) marked by an
@@ -134,9 +121,35 @@ export function useFullTextSearchPreview() {
 
   /** Load the seed window around the matched line, replacing whatever is loaded. */
   async function seedWindow(st: PreviewState, result: FullTextSearchResult) {
-    const lo = Math.max(0, st.lineIndex - SEED_ABOVE)
-    const count = st.lineIndex + SEED_BELOW - lo + 1
-    const lines = await fetchLines(result, lo, count)
+    const window = await getPreviewWindow({ lineId: result.lineId, before: SEED_ABOVE, after: SEED_BELOW })
+    applySeed(st, result, window)
+  }
+
+  /** Puts a seed answer in place: the window around the matched line, or - for a line the line
+   *  table does not reach (e.g. custom books) - a single-line window over the matched line (its
+   *  snippet for a note hit, which has no line row of its own). */
+  function applySeed(st: PreviewState, result: FullTextSearchResult, window: PreviewWindow) {
+    st.lineIndex = window.lineIndex
+    st.bookId = window.bookId
+    if (window.singleLine || !window.lines.length) {
+      const line = window.lines[0]
+      const anchors = window.anchors.filter((a) => a.lineId === line?.id)
+      st.lines = [{
+        id: result.lineId,
+        lineIndex: window.lineIndex,
+        html: line
+          ? highlightFromSnippet(spliceAnchors(landingPointed(line.content, result.lineId, result), anchors), snippetHtmlOf(result) ?? '')
+          : snippetHtmlOf(result) ?? '',
+        notes: [],
+        block: true,
+      }]
+      st.atStart = true
+      st.atEnd = true
+      return
+    }
+    const lo = window.fromIndex
+    const count = window.lineIndex + SEED_BELOW - lo + 1
+    const lines = buildLines(result, window)
     st.lines = lines
     st.lo = lo
     st.hi = lines.length ? lines[lines.length - 1]!.lineIndex : lo - 1
@@ -155,6 +168,7 @@ export function useFullTextSearchPreview() {
     const st: PreviewState = reactive({
       loading: true,
       lineIndex: -1,
+      bookId: 0,
       lo: 0,
       hi: -1,
       atStart: false,
@@ -164,27 +178,7 @@ export function useFullTextSearchPreview() {
     })
     previews.set(result.lineId, st)
     try {
-      st.lineIndex = (await getLinePosition(sourceLineOf(result.lineId)))?.lineIndex ?? -1
-      if (st.lineIndex >= 0) await seedWindow(st, result)
-      if (!st.lines.length) {
-        // Line not reachable through the line table (e.g. custom books) — fall
-        // back to a fixed single-line window over the full matched line. A note hit has
-        // no line row of its own: its snippet stands in.
-        const contents = isNoteId(result.lineId) ? [] : await getLineContents([result.lineId])
-        const content = contents[0]?.content
-        const anchorsByLine = content != null ? await fetchAnchors([result.lineId]) : new Map<number, WordLinkAnchor[]>()
-        st.lines = [{
-          id: result.lineId,
-          lineIndex: st.lineIndex,
-          html: content != null
-            ? highlightFromSnippet(spliceAnchors(landingPointed(content, result.lineId, result), anchorsByLine.get(result.lineId)), snippetHtmlOf(result) ?? '')
-            : snippetHtmlOf(result) ?? '',
-          notes: [],
-          block: true,
-        }]
-        st.atStart = true
-        st.atEnd = true
-      }
+      await seedWindow(st, result)
     } catch (err) {
       console.error('[useFullTextSearchPreview] open failed:', err)
       previews.delete(result.lineId) // let the user retry
@@ -205,7 +199,7 @@ export function useFullTextSearchPreview() {
         st.atStart = true
         return 0
       }
-      const lines = await fetchLines(result, lo, count)
+      const lines = await fetchLines(st, result, lo, count)
       let next = [...lines, ...st.lines]
       if (next.length > MAX_LINES) {
         next = next.slice(0, MAX_LINES)
@@ -230,7 +224,7 @@ export function useFullTextSearchPreview() {
     if (!st || st.loading || st.atEnd) return 0
     st.loading = true
     try {
-      const lines = await fetchLines(result, st.hi + 1, CHUNK)
+      const lines = await fetchLines(st, result, st.hi + 1, CHUNK)
       if (lines.length) {
         let next = [...st.lines, ...lines]
         if (next.length > MAX_LINES) {

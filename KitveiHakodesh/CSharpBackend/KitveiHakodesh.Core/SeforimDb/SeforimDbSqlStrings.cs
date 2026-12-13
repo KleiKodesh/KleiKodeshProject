@@ -933,11 +933,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             $"SELECT id FROM book WHERE COALESCE(isBaseBook, 0) = 0 AND id IN ({InPlaceholders("p", count)})";
 
         /// <summary>The direct subcategories of a category (parent NULL = the top level), in sibling
-        /// order, each with the number of books in its whole subtree (category_closure).</summary>
+        /// order, each with the number of books in its whole subtree (category_closure) and whether it has
+        /// subcategories.</summary>
         public static string GetCategoryChildren(bool hasOrderIndex, bool isRoot) => $@"
             SELECT c.id, c.title,
                    (SELECT COUNT(*) FROM category_closure cc JOIN book b ON b.categoryId = cc.descendantId
-                    WHERE cc.ancestorId = c.id) AS bookCount
+                    WHERE cc.ancestorId = c.id) AS bookCount,
+                   EXISTS (SELECT 1 FROM category s WHERE s.parentId = c.id) AS hasSubfolders
             FROM category c
             WHERE {(isRoot ? TopLevelCategory : "c.parentId = @categoryId")}
             ORDER BY {(hasOrderIndex ? CategorySiblingOrder + ", " : "")}c.id";

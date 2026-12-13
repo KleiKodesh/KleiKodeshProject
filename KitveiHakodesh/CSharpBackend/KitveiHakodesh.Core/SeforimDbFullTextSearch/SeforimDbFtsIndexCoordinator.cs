@@ -1091,6 +1091,9 @@ public sealed class SeforimDbFtsIndexCoordinator
         IReadOnlyList<BookSelectionRule>? selection = null, IReadOnlyCollection<int>? atBookIds = null,
         IReadOnlyList<FtsSearchedScope>? searchedScopes = null, byte[]? skipPositions = null)
     {
+        // One frame at a time: the seeded hits' references frame is written from a pool thread
+        // (SendSeedReferencesAsync), every other frame from the search's own flow.
+        emit = SerializedEmit(emit);
         EnsureIndexing();
         if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query))
         {
@@ -1172,7 +1175,9 @@ public sealed class SeforimDbFtsIndexCoordinator
                             pendingStages = EmitAfterAsync(previous, emit, new FtsStreamChunk { Stage = stage });
                         }
                     }, unreadable, matchMode, scope,
-                    skipPositions is { Length: > 0 } ? new FtsLib.FtsPositionSet(skipPositions) : null);
+                    skipPositions is { Length: > 0 } ? new FtsLib.FtsPositionSet(skipPositions) : null,
+                    bookFlags => emit(new FtsStreamChunk { BookFlags = bookFlags }),
+                    onSeedReferences: references => emit(new FtsStreamChunk { SeedReferences = references }));
                 await pendingStages;
                 if (unreadable.Count > 0)
                     _log(FtsIndexLogLevel.Warning, "FTS search: " + unreadable.Count + " rows unreadable (" + unreadable.FirstError + ")", null);
@@ -1212,7 +1217,9 @@ public sealed class SeforimDbFtsIndexCoordinator
         CancellationToken ct, Func<List<FtsHit>, List<string>, List<FtsSnippetText>, List<long>, Task> onBatch,
         Action<string>? onStage = null, SeforimDbFtsUnreadableRows? unreadable = null,
         FtsLib.Snippets.SnippetMatchMode matchMode = FtsLib.Snippets.SnippetMatchMode.BestWindow,
-        FtsLib.FtsScope? scope = null, FtsLib.FtsPositionSet? skipPositions = null)
+        FtsLib.FtsScope? scope = null, FtsLib.FtsPositionSet? skipPositions = null,
+        Func<List<int>, Task>? onBookFlags = null,
+        Func<List<FtsSnippetText>, Task>? onSeedReferences = null)
     {
         // Backpressure is why this awaits per batch rather than collecting: each batch is
         // written to the caller's pipe before the next one is built. Each batch goes out with
@@ -1235,19 +1242,101 @@ public sealed class SeforimDbFtsIndexCoordinator
             stageStart = now;
         }
         Action<string> timedStage = s => { Mark(s); onStage?.Invoke(s); };
-        foreach (var batch in Searcher.SearchInBatches(
-                     GetEngine(), query, maxWordDistance, requireOrdered, contextWords, terms, ct, timedStage, afterPosition, unreadable,
-                     matchMode, HiddenBookIds(), scope, skipPositions))
+        // The books' flags: read and sent AFTER their hits frame, off this thread, one batch after
+        // the other (a chain), so no hits batch waits for them; all out before Done
+        // (SeforimDbFtsHitBookMarker).
+        var bookMarks = onBookFlags == null ? null : NewBookMarker();
+        Task bookFlagsChain = Task.CompletedTask;
+        List<Task>? seedReferences = null;
+        try
         {
-            Mark("send");
-            await onBatch(batch.Hits, terms.TakeNewTerms(), batch.SnippetTexts, batch.UnreadableLineIds);
-            hits += batch.Hits.Count;
-            batches++;
-            Mark("fetch");
+            foreach (var batch in Searcher.SearchInBatches(
+                         GetEngine(), query, maxWordDistance, requireOrdered, contextWords, terms, ct, timedStage, afterPosition, unreadable,
+                         matchMode, HiddenBookIds(), scope, skipPositions))
+            {
+                Mark("send");
+                await onBatch(batch.Hits, terms.TakeNewTerms(), batch.SnippetTexts, batch.UnreadableLineIds);
+                // The seeded hits' title + TOC path: read and sent AFTER their hits frame, off this thread.
+                if (onSeedReferences != null && batch.SnippetTexts.Count > 0)
+                    (seedReferences ??= new List<Task>()).Add(SendSeedReferencesAsync(batch, onSeedReferences, ct));
+                hits += batch.Hits.Count;
+                batches++;
+                if (bookMarks != null) bookFlagsChain = SendBookFlagsAsync(bookFlagsChain, bookMarks, batch.Hits, onBookFlags!, ct);
+                Mark("fetch");
+            }
+            // Every flags frame is out before the caller's Done frame.
+            await bookFlagsChain;
+        }
+        finally
+        {
+            // A search that stops early (cancel, error) lets its flags frames finish or drop
+            // before its caller sends Done/Error: no frame after Done.
+            if (!bookFlagsChain.IsCompleted) try { await bookFlagsChain; } catch { /* dropped with the search */ }
+            // Every references frame is out (or dropped with a cancelled search) before the caller
+            // sends Done or Error; their failures are observed here (a lost client ends the stream).
+            if (seedReferences != null) try { await Task.WhenAll(seedReferences); } catch { /* dropped with the search */ }
         }
         Mark("end");
         SearchTimingLog.Log("FTS search timing: " + clock.ElapsedMilliseconds + " ms, " + hits + " hits in " + batches
             + " batches; ms per stage: " + string.Join(", ", stageMs.Select(kv => kv.Key + " " + kv.Value)));
+    }
+
+    /// <summary>One batch's book flags, read on a pool thread once the previous batch's are sent,
+    /// then sent as one follow-up frame. A failed read is logged and still sends the batch's new
+    /// books, flagged unknown (the page then keeps nothing of the search); a cancel drops it.</summary>
+    private Task SendBookFlagsAsync(Task previous, SeforimDbFtsHitBookMarker marks, List<FtsHit> hits,
+                                    Func<List<int>, Task> onBookFlags, CancellationToken ct) =>
+        Task.Run(async () =>
+        {
+            await previous;
+            ct.ThrowIfCancellationRequested();
+            List<int>? flags;
+            flags = marks.TakeNewBookFlags(hits);
+            if (marks.ReadError is { } error) _log(FtsIndexLogLevel.Error, "FTS book flags failed", error);
+            if (flags != null) await onBookFlags(flags);
+        }, ct);
+
+    /// <summary>One search's book marker (<see cref="SeforimDbFtsHitBookMarker"/>); null without a DB.</summary>
+    private SeforimDbFtsHitBookMarker? NewBookMarker() =>
+        _dbPath == null ? null : new SeforimDbFtsHitBookMarker(new SeforimDbQueries(_dbPath));
+
+    /// <summary>
+    /// The seeded hits' TOC paths and books, read on a pool thread after their hits frame went
+    /// out (<see cref="FtsResultRows.AttachReferences"/>: two batched indexed reads over those ~100
+    /// rows only) and sent as one follow-up frame: per seeded line its <see cref="FtsSnippetText.TocPath"/>
+    /// and, on the first row of each book, <see cref="FtsSnippetText.Book"/> (no text). A failed
+    /// read still sends the rows, with TocPath null: the page then asks ftsResultRows for them.
+    /// </summary>
+    private Task SendSeedReferencesAsync(SeforimDbFtsHitBatch batch, Func<List<FtsSnippetText>, Task> onSeedReferences, CancellationToken ct)
+    {
+        var rows = batch.SnippetTexts.ConvertAll(t => new FtsSnippetText { LineId = t.LineId });
+        var bookOfLine = new Dictionary<long, long>(rows.Count);
+        foreach (var hit in batch.Hits) bookOfLine.TryAdd(hit.LineId, hit.BookId);
+        return Task.Run(async () =>
+        {
+            try
+            {
+                if (_dbPath != null) FtsResultRows.AttachReferences(new SeforimDbQueries(_dbPath), rows, bookOfLine);
+            }
+            catch (Exception ex)
+            {
+                _log(FtsIndexLogLevel.Error, "FTS seed references failed", ex);
+                foreach (var row in rows) { row.TocPath = null; row.Book = null; }
+            }
+            if (!ct.IsCancellationRequested) await onSeedReferences(rows);
+        });
+    }
+
+    /// <summary>The caller's emit, one frame at a time (frames may come from more than one thread).</summary>
+    private static Func<FtsStreamChunk, Task> SerializedEmit(Func<FtsStreamChunk, Task> emit)
+    {
+        var gate = new SemaphoreSlim(1, 1);
+        return async chunk =>
+        {
+            await gate.WaitAsync().ConfigureAwait(false);
+            try { await emit(chunk).ConfigureAwait(false); }
+            finally { gate.Release(); }
+        };
     }
 
     /// <summary>logs\fts-search.log beside the app: the service's own log goes to the console only.</summary>

@@ -440,6 +440,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         public string Title { get; set; } = "";
         /// <summary>Books in the folder's whole subtree.</summary>
         public int BookCount { get; set; }
+        /// <summary>The folder has subfolders of its own (a folder picker shows no expander without).</summary>
+        public bool HasSubfolders { get; set; }
     }
 
     /// <summary>One catalog folder, thin: its subfolders and the ids of the books filed in it

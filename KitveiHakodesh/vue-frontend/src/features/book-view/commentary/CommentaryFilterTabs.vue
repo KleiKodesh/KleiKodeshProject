@@ -142,6 +142,11 @@ function onTocSelect(entry: TocEntry) {
   max-width: 100%;
   --mini-catalog-min-width: var(--commentary-filter-width);
 }
+/* In the side panel the list sits on the panel's own fill, like the other tabs. */
+.book-tab :deep(.mini-catalog) {
+  background: transparent;
+}
+/* The list sets the tab's width, not this line: it adds no width of its own and wraps. */
 .linked-row {
   display: flex;
   align-items: center;
@@ -149,13 +154,11 @@ function onTocSelect(entry: TocEntry) {
   padding: 6px 8px;
   border-bottom: 1px solid var(--border-color);
   font-size: 12px;
+  contain: inline-size;
 }
 .linked-title {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .back-btn {
   flex-shrink: 0;

@@ -133,6 +133,42 @@ export interface FtsSnippetText {
   text: string
   before: string
   after: string
+  /** The row's TOC path ('' for none); absent when not read (ftsResultRows reads it). */
+  tocPath?: string | null
+  /** The row's book (a note's: its source book), on the first row of each book only. */
+  book?: BookSummary | null  /** Only the header was asked: `text` is not the line's. */
+  headerOnly?: boolean
+}
+
+/**
+ * The full-text results list's rows for one window, in one call: per hit its snippet text
+ * (with neighbour context when `short`; none when `headerOnly`), its TOC path and - on the first row of each book - its
+ * book's summary (Core FtsResultRows). Every asked line comes back, with '' text when it has none.
+ */
+export async function ftsResultRows(rows: { lineId: number; bookId: number; short: boolean; headerOnly: boolean }[]): Promise<FtsSnippetText[]> {
+  return serviceCall('ftsResultRows', { rows })
+}
+
+/** A search result preview's window (Core SearchResultPreviewWindow): the book, the first asked
+ *  lineIndex, the hit's lineIndex (-1 when unknown or on an edge load), the lines and their
+ *  word-link anchors and inline notes. */
+export interface PreviewWindow {
+  bookId: number
+  fromIndex: number
+  lineIndex: number
+  /** The window could not be read: `lines` holds at most the hit's own line (one fixed line). */
+  singleLine: boolean
+  lines: { id: number; lineIndex: number; content: string }[]
+  anchors: WordLinkAnchor[]
+  notes: LineNote[]
+}
+
+/** Opens a preview around a hit's line (`lineId` with `before` / `after` lines), or loads an
+ *  edge (`bookId`, `fromIndex`, `count`) - one call each. */
+export async function getPreviewWindow(
+  request: { lineId: number; before: number; after: number } | { bookId: number; fromIndex: number; count: number },
+): Promise<PreviewWindow> {
+  return seforimOp<PreviewWindow>('getPreviewWindow', request)
 }
 
 /**
@@ -636,7 +672,7 @@ export interface BookSummary {
 }
 
 /** A subfolder in a folder's list: its title and the books in its whole subtree. */
-export interface CategoryFolder { id: number; title: string; bookCount: number }
+export interface CategoryFolder { id: number; title: string; bookCount: number; hasSubfolders: boolean }
 /** One catalog folder, thin: subfolders and the ids of the books filed in it (details per rendered row via getBookSummaries). */
 export interface CategoryContents { folders: CategoryFolder[]; bookIds: number[] }
 /** One step of a category's chain. */
@@ -646,12 +682,6 @@ export interface CategoryChainStep { id: number; title: string }
 export async function orderBooks(bookIds: number[], order: 'catalogOrder' | 'bookName' | 'authorName' | 'chronological'): Promise<number[]> {
   if (bookIds.length < 2) return bookIds
   return (await seforimOp<{ bookIds: number[] }>('orderBooks', { bookIds, order })).bookIds
-}
-
-/** Which of the given books the main library holds and does not mark as base books (book.isBaseBook). */
-export async function getNonBaseBookIds(bookIds: number[]): Promise<number[]> {
-  if (bookIds.length === 0) return []
-  return (await seforimOp<{ bookIds: number[] }>('getNonBaseBookIds', { bookIds })).bookIds
 }
 
 /** A folder's contents; categoryId null = the top level. */

@@ -11,7 +11,7 @@
  * no lookup. Only plain typed words take part: a word the index matched through an expansion is
  * never "exact", and cannot be placed in the order, so it does not count against it.
  */
-import { SNIPPET_MARK_STRIDE, type FullTextSearchResult } from './fullTextSearchTypes'
+import { BOOK_FLAG_NON_BASE, SNIPPET_MARK_STRIDE, type FullTextSearchResult } from './fullTextSearchTypes'
 import { parseQueryWord, splitQuery } from './queryWordSyntax'
 
 /** Each penalty is worth this many words of distance: a hit's score is its word distance plus
@@ -40,7 +40,6 @@ export function typedWordsOf(sentQuery: string): string[] {
 export function relevanceKeyFactory(
   typedWords: readonly string[],
   termOf: (termId: number) => string | undefined,
-  isNonBaseBook: (bookId: number) => boolean,
 ): (hit: FullTextSearchResult) => number {
   const indexOfWord = new Map<string, number>()
   typedWords.forEach((w, i) => { if (!indexOfWord.has(w)) indexOfWord.set(w, i) })
@@ -79,7 +78,7 @@ export function relevanceKeyFactory(
       outOfOrder = next === -1 ? 0 : 1
     }
 
-    const notBase = isNonBaseBook(hit.bookId) ? 1 : 0
+    const notBase = (hit.bookFlags ?? 0) & BOOK_FLAG_NON_BASE ? 1 : 0
     return (hit.wordDistance ?? 0)
       + outOfOrder * PENALTY_OUT_OF_ORDER
       + inexact * PENALTY_INEXACT

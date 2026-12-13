@@ -8,6 +8,7 @@ import {
   IconDelete16Regular,
   IconArrowMove20Regular,
 } from '@iconify-prerendered/vue-fluent'
+import { useResizeObserver } from '@vueuse/core'
 import { useFolderReorder } from './useFolderReorder'
 import BookGlyph from '@/components/BookGlyph.vue'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
@@ -28,6 +29,8 @@ const props = defineProps<{
   path: CategoryNode[]
   /** UserSpace only: which folders carry a remove action (its roots). */
   canRemove?: (node: CategoryNode) => boolean
+  /** Folder picker: folders only, and a click on one also picks it (pickFolder). */
+  foldersOnly?: boolean
 }>()
 const emit = defineEmits<{
   selectBook: [BookRow, boolean?]
@@ -41,13 +44,17 @@ const emit = defineEmits<{
   removeFolder: [CategoryNode]
   /** UserSpace only: a root dragged onto another root's place. */
   moveFolder: [CategoryNode, CategoryNode]
+  /** foldersOnly: the clicked folder's chain from the root (root first). */
+  pickFolder: [CategoryNode[]]
 }>()
 const reorder = useFolderReorder(() => props.canRemove, (from, to) => emit('moveFolder', from, to))
 
-type TreeRow =
-  | { uid: string; kind: 'folder'; node: CategoryNode; level: number; expanded: boolean }
-  | { uid: string; kind: 'book'; book: BookRow; level: number }
-  | { uid: string; kind: 'file'; file: LocalFileItem; level: number }
+// parent = the index of the row's folder row (-1 at the top), for the sticky path headers.
+type TreeRow = { uid: string; level: number; parent: number } & (
+  | { kind: 'folder'; node: CategoryNode; expanded: boolean }
+  | { kind: 'book'; book: BookRow }
+  | { kind: 'file'; file: LocalFileItem }
+)
 
 const scrollEl = ref<HTMLElement | null>(null)
 // Category ids that are open. A fresh Set on every change so the rows recompute.
@@ -69,26 +76,87 @@ function toggle(node: CategoryNode) {
 // however many thousand books it holds.
 const rows = computed((): TreeRow[] => {
   const out: TreeRow[] = []
-  const walk = (node: CategoryNode, level: number) => {
+  const walk = (node: CategoryNode, level: number, parent: number) => {
     for (const child of node.children) {
       const isOpen = expanded.value.has(child.id)
-      out.push({ uid: `f-${child.id}`, kind: 'folder', node: child, level, expanded: isOpen })
-      if (isOpen) walk(child, level + 1)
+      const at = out.length
+      out.push({ uid: `f-${child.id}`, kind: 'folder', node: child, level, parent, expanded: isOpen })
+      if (isOpen) walk(child, level + 1, at)
     }
-    for (const book of node.books) out.push({ uid: `b-${book.id}`, kind: 'book', book, level })
-    for (const file of node.files ?? []) out.push({ uid: `p-${file.path}`, kind: 'file', file, level })
+    if (props.foldersOnly) return
+    for (const book of node.books) out.push({ uid: `b-${book.id}`, kind: 'book', book, level, parent })
+    for (const file of node.files ?? []) out.push({ uid: `p-${file.path}`, kind: 'file', file, level, parent })
   }
-  walk(props.root, 0)
+  walk(props.root, 0, -1)
   return out
 })
 
 function activateIndex(index: number, openInNewTab = false) {
   const row = rows.value[index]
   if (!row) return
-  if (row.kind === 'folder') toggle(row.node)
-  else if (row.kind === 'file') emit('selectFile', row.file, openInNewTab)
+  if (row.kind === 'folder') {
+    if (canUnfold(row.node)) toggle(row.node)
+    if (props.foldersOnly) pickFolder(row.node)
+  } else if (row.kind === 'file') emit('selectFile', row.file, openInNewTab)
   else emit('selectBook', row.book, openInNewTab)
 }
+
+// The folder picker unfolds only folders with subfolders (Core's hasSubfolders; unknown = yes).
+function canUnfold(node: CategoryNode) {
+  return !props.foldersOnly || node.hasSubfolders !== false || node.children.length > 0
+}
+
+// The folder this tree picked itself: its path change must not unfold it again (a click may fold it).
+let selfPickedId: number | undefined
+function pickFolder(node: CategoryNode) {
+  const find = (from: CategoryNode, chain: CategoryNode[]): CategoryNode[] | undefined => {
+    for (const child of from.children) {
+      const next = [...chain, child]
+      if (child === node) return next
+      if (expanded.value.has(child.id)) {
+        const hit = find(child, next)
+        if (hit) return hit
+      }
+    }
+  }
+  const chain = find(props.root, [props.root])
+  if (!chain) return
+  selfPickedId = node.id
+  emit('pickFolder', chain)
+}
+
+// Sticky path: the open folders above the top visible row stay pinned at the top, so the
+// whole path shows while scrolling. Rows are one fixed height, so the top row is arithmetic.
+const scrollTop = ref(0)
+const rowHeight = ref(0)
+function onScroll() {
+  const el = scrollEl.value
+  if (!el) return
+  scrollTop.value = el.scrollTop
+  if (!rowHeight.value) rowHeight.value = el.querySelector<HTMLElement>('[data-nav-item]')?.offsetHeight ?? 0
+}
+// A zoom or font change resizes the rows: measure again at the next scroll.
+useResizeObserver(scrollEl, () => (rowHeight.value = 0))
+function ancestors(index: number): number[] {
+  const out: number[] = []
+  for (let i = rows.value[index]?.parent ?? -1; i >= 0; i = rows.value[i]!.parent) out.unshift(i)
+  return out
+}
+const stuck = computed((): number[] => {
+  const h = rowHeight.value
+  if (!h || !scrollTop.value) return []
+  // The pinned rows cover the top of the list, so the row under them decides the path.
+  let chain: number[] = []
+  for (let pass = 0; pass < 3; pass++) {
+    const top = Math.min(rows.value.length - 1, Math.floor((scrollTop.value + chain.length * h) / h))
+    const row = rows.value[top]
+    const next = row?.kind === 'folder' && row.expanded ? [...ancestors(top), top] : ancestors(top)
+    const settled = next.length === chain.length
+    chain = next
+    if (settled) break
+  }
+  return chain
+})
 
 function getTitle(row: TreeRow) {
   if (row.kind === 'file') return fileTitle(row.file)
@@ -124,6 +192,10 @@ watch(
   (path) => {
     const chain = path.slice(1)
     if (!chain.length) return
+    if (chain[chain.length - 1]!.id === selfPickedId) {
+      selfPickedId = undefined
+      return
+    }
     const next = new Set(expanded.value)
     for (const node of chain) {
       next.add(node.id)
@@ -154,6 +226,13 @@ defineExpose({
   },
 })
 
+// A pinned folder: scroll back to it and highlight it (the picker also picks it), never fold it.
+function onStuckClick(index: number) {
+  focusedIndex.value = index
+  const row = rows.value[index]
+  if (props.foldersOnly && row?.kind === 'folder') pickFolder(row.node)
+  if (scrollEl.value) scrollEl.value.scrollTop = Math.max(0, index - ancestors(index).length) * rowHeight.value
+}
 function selectRow(index: number, event?: MouseEvent) {
   focusedIndex.value = index
   activateIndex(index, wantsNewTab(event))
@@ -162,7 +241,23 @@ function selectRow(index: number, event?: MouseEvent) {
 
 <template>
   <p v-if="!rows.length" class="empty">{{ $t('bookCatalog.noItems') }}</p>
-  <div v-else ref="scrollEl" class="scroller">
+  <div v-else ref="scrollEl" class="scroller" @scroll.passive="onScroll">
+    <div v-if="stuck.length" class="sticky-path" :style="{ marginBottom: `-${stuck.length * rowHeight}px` }">
+      <div
+        v-for="index in stuck"
+        :key="rows[index]!.uid"
+        class="fs-item is-stuck"
+        :class="{ 'is-focused': focusedIndex === index }"
+        :style="{ '--level': rows[index]!.level }"
+        :title="getTooltip(rows[index]!)"
+        @mousedown.prevent
+        @click="onStuckClick(index)"
+      >
+        <span class="chevron"><IconChevronDown16Regular /></span>
+        <span class="icon folder-icon"><IconFolderOpen20Filled /></span>
+        <span class="title">{{ getTitle(rows[index]!) }}</span>
+      </div>
+    </div>
     <div class="tree-items">
       <div
         v-for="(row, index) in rows"
@@ -181,7 +276,7 @@ function selectRow(index: number, event?: MouseEvent) {
         <!-- Folders carry a chevron; books an empty slot of the same width, so the
              icons of a folder and the books inside it line up one level apart. -->
         <span class="chevron">
-          <template v-if="row.kind === 'folder'">
+          <template v-if="row.kind === 'folder' && canUnfold(row.node)">
             <IconChevronDown16Regular v-if="row.expanded" />
             <IconChevronLeft16Regular v-else class="dir-icon" />
           </template>
@@ -237,6 +332,16 @@ function selectRow(index: number, event?: MouseEvent) {
 }
 .tree-items {
   min-height: 100%;
+}
+.sticky-path {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--tree-sticky-bg, var(--bg-primary));
+  box-shadow: 0 1px 0 var(--border-color);
+}
+.fs-item.is-stuck {
+  content-visibility: visible;
 }
 /* The list view's row, indented by depth. */
 .fs-item {

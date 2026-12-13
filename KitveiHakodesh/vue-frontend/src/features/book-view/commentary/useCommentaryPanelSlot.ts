@@ -230,16 +230,6 @@ export function useCommentaryPanelSlot(
     filterOpen.value = false
   }
 
-  /** The header's book button: the dropdown on its book tab, or closed when it is already showing it. */
-  function openBookPicker() {
-    if (filterOpen.value && filterTab.value === 'book') {
-      filterOpen.value = false
-      return
-    }
-    filterTab.value = 'book'
-    if (!filterOpen.value) toggleFilter()
-  }
-
   // The dropdown's tab: the commentary tree, or the book's TOC (CommentaryFilterTabs).
   const filterTab = ref<CommentaryFilterTab>('tree')
 
@@ -283,7 +273,6 @@ export function useCommentaryPanelSlot(
     filterOpen,
     toggleFilter,
     closeFilter,
-    openBookPicker,
     filterTab,
     fraction,
     detachment,

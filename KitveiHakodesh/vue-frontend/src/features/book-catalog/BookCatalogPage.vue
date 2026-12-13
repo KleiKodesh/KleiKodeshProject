@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import SearchPageLayout from '@/components/SearchPageLayout.vue'
 import { ref, computed, onMounted, onBeforeUnmount, watch, provide } from 'vue'
+import { useEventListener } from '@vueuse/core'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useTabStore } from '@/stores/tabStore'
 import { useAnimatedPlaceholder } from '@/composables/useAnimatedPlaceholder'
 import { useBookCatalog } from './useBookCatalog'
@@ -85,9 +87,10 @@ const selectedRootKeys = computed({
 
 // Persisted in settingsStore alongside every other display preference — it is
 // app-wide, not per-tab, so it needs no load-on-mount step.
-// The embedded book picker always shows the list: it fits a narrow panel.
+// The embedded book picker always shows the list: it fits a narrow panel. The folder picker
+// is a folders-only tree, each folder loaded when it unfolds.
 const { booksView: storedView } = storeToRefs(useSettingsStore())
-const view = props.embedded ? ref<BooksView>('list') : storedView
+const view = props.folderPicker ? ref<BooksView>('tree') : props.embedded ? ref<BooksView>('list') : storedView
 // Cards view: the address bar lines up with the card grid's edges (.matches-grid).
 // The grid sizes itself in CSS (.catalog-cards); measuring it here cost a second
 // layout on every resize frame.
@@ -219,9 +222,8 @@ onMounted(() => {
   // arrive at looking for something. openSearch (not a bare focus call) because
   // the input only exists while showSearch is true: the default is the crumbs, so
   // the field has to be swapped in before there is anything to focus.
-  // The folder picker has no search: it shows its path, and the hidden field only takes the keys.
-  if (props.folderPicker) focusSearchInput()
-  else openSearch()
+  // The folder picker has no bar: its tree takes the keys from the window (below).
+  if (!props.folderPicker) openSearch()
 })
 
 // Add an extra book library (a .db like seforim.db) right here, as Settings > Library does; its
@@ -272,20 +274,30 @@ function onSearchEnter() {
   const only = searchSource.itemAt(0)
   if (isSearching.value && searchSource.count.value === 1 && only && only.kind !== 'file') onSelectBook(only.book)
 }
+// The folder picker has no field to forward keys from: the window's arrows and Enter drive its tree.
+if (props.folderPicker) {
+  useEventListener(useHostWindow(), 'keydown', (event: KeyboardEvent) => {
+    // Keys typed into another field of the window stay theirs.
+    const target = event.target as HTMLElement | null
+    if (event.defaultPrevented || event.isComposing) return
+    if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
+    if (activeViewRef.value?.onSearchInputKeydown?.(event)) event.preventDefault()
+  })
+}
 defineExpose({ path })
 </script>
 
 <template>
   <!-- Never translated, always RTL in every UI language (user decision). -->
   <SearchPageLayout class="books-page" dir="rtl">
-    <template #bar>
+    <!-- The folder picker's tree shows the path itself (sticky headers): no bar. -->
+    <template v-if="!folderPicker" #bar>
       <BookCatalogTitleBar
         :class="{ 'matches-grid': isCardsView, 'is-opening': openingFolder }"
         :view="view"
         :path="path"
         :show-search="showSearch"
         :hide-view-menu="embedded"
-        :no-search="folderPicker"
         @set-view="setView"
         @navigate="onNavigate"
         @navigate-to-sibling="onNavigateToSibling($event.atIndex, $event.node)"
@@ -300,7 +312,6 @@ defineExpose({ path })
             class="search-input"
             :placeholder="placeholder"
             spellcheck="true"
-            :readonly="folderPicker"
             autocomplete="off"
             @keydown="onSearchKeydown"
             @blur="onSearchBlur"
@@ -308,7 +319,7 @@ defineExpose({ path })
           <!-- A running search shows in the field, like the address bar's - not in the content. -->
           <InputSpinner :active="isSearching && tocSearching" />
         </template>
-        <template v-if="!openBook && !folderPicker" #actions>
+        <template v-if="!openBook" #actions>
           <button
             class="bar-btn pill-btn add-library-btn"
             :title="$t('bookCatalog.titleBar.addLibrary')"
@@ -376,6 +387,8 @@ defineExpose({ path })
           @select-book="onSelectBook"
           @enter-folder="onEnterFolder"
           @expand-folder="loadFolder"
+          :folders-only="folderPicker || undefined"
+          @pick-folder="(chain: CategoryNode[]) => (path = chain)"
         />
         <!-- select-book/select-toc emit (item, openInNewTab) — the boolean is
              forwarded straight through to the pane-navigation helper. -->

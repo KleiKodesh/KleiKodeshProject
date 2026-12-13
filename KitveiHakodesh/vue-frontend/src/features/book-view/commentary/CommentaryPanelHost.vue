@@ -108,12 +108,6 @@ function onToggleFilter() {
   props.panel.toggleFilter()
 }
 
-/** The header's book button: the dropdown on its book tab (closed again when already there). */
-function onPickBook() {
-  if (justClosed.value) return
-  props.panel.openBookPicker()
-}
-
 /** Clicking a book in this panel's tree scrolls THIS panel to it. */
 function scrollToBook(targetBookId: number) {
   view.value?.scrollToGroup(targetBookId)
@@ -174,8 +168,6 @@ defineExpose({ view })
       :sync-mode="panel.syncMode.value"
       @set-sync-mode="panel.setSyncMode"
       :filter-visible="panel.filterOpen.value"
-      :linked-book-title="panel.linked.value?.title ?? null"
-      @pick-book="onPickBook"
       :get-highlights-for-line="getHighlightsForLine"
       :apply-highlight="applyHighlight"
       :clear-highlight="clearHighlight"

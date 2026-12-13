@@ -22,6 +22,12 @@ The page draws every window: the main one, extra app windows, widget and comment
   start hide these problems). `logs/pdf-open.log` (`PdfOpenLog`, `hostDiagLog`) shows what a stuck open is waiting
   on and, after startup, `page window: visibilityState ..., frame after N ms`.
 
+# Dropdowns follow their button (user, 2026-12-13)
+
+A dropdown or popup opened by a button stays attached to that button: when the window resizes or
+the layout moves, it moves with it (live position, e.g. VueUse `useElementBounding` +
+`useWindowSize` on the host window), never a position measured once at open.
+
 # Checking the frontend
 
 - Type check: `npm run type-check` in `vue-frontend` (or `npm run build`, which is `vue-tsc --build && vite build`).

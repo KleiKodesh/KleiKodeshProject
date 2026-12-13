@@ -1,8 +1,8 @@
 /**
  * Line selection state for the book view.
  *
- * Owns single-line selection and shift-click multi-select (range selection).
- * The anchor is set on each plain click; subsequent shift-clicks extend the
+ * Owns single-line selection and Ctrl-click multi-select (range selection).
+ * The anchor is set on each plain click; subsequent Ctrl-clicks extend the
  * range from the anchor to the clicked line. A new plain click resets the anchor
  * and clears any existing range.
  *
@@ -22,7 +22,7 @@ export function useBookViewLineSelection(
   selectedLineId: import('vue').Ref<number | null>,
   /**
    * Fetches the IDS of the lines in [start, end) — no text. Lines load on demand, so a
-   * range may have nothing yet; a section or a shift-click range needs ids only.
+   * range may have nothing yet; a section or a Ctrl-click range needs ids only.
    */
   ensureLineIds: (start: number, end: number) => Promise<void>,
 ) {
@@ -72,7 +72,7 @@ export function useBookViewLineSelection(
 
   /**
    * The selection as one [fromIndex, toIndex) range, when it is one: a TOC section, or a
-   * shift-click range. Known AT ONCE from the TOC - it does not wait for the section's
+   * Ctrl-click range. Known AT ONCE from the TOC - it does not wait for the section's
    * line ids, so the commentary loads the whole section in one go (by range) instead of
    * first the single line and then the section.
    */
@@ -95,13 +95,13 @@ export function useBookViewLineSelection(
   )
 
   /** Returns false when the click changed nothing (plain re-click on the selected line). */
-  function onLineSelected(lineId: number, isShiftClick: boolean): boolean {
+  function onLineSelected(lineId: number, isCtrlClick: boolean): boolean {
     // Plain click on the already-selected line is a no-op — but still set the
     // anchor, because selection can arrive here without a prior click (scroll
-    // sync, session restore, commentary navigation) and a later shift-click
+    // sync, session restore, commentary navigation) and a later Ctrl-click
     // must range from this line.
     if (
-      !isShiftClick &&
+      !isCtrlClick &&
       manualSelectionLineIds.value == null &&
       selectedLineId.value === lineId &&
       commentaryLineId.value === lineId
@@ -110,7 +110,7 @@ export function useBookViewLineSelection(
       return false
     }
 
-    if (isShiftClick && manualSelectionAnchorLineId.value != null) {
+    if (isCtrlClick && manualSelectionAnchorLineId.value != null) {
       const anchorId = manualSelectionAnchorLineId.value
       const anchorIndex = lines().indexOfId(anchorId)
       const clickedIndex = lines().indexOfId(lineId)

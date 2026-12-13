@@ -33,13 +33,23 @@ defineExpose({ path })
   min-width: var(--mini-catalog-min-width, 180px);
   max-width: 100%;
 }
+/* The rows set the width: the search bar (its field has a wide default size) adds none of its own. */
+.mini-catalog :deep(.top-search-bar) {
+  contain: inline-size;
+}
 /* Every row counts toward the width, not only the ones drawn so far. */
 .mini-catalog :deep(.fs-item) {
   content-visibility: visible;
   min-height: 26px;
-  padding: 2px 6px;
+  padding-block: 2px;
+  /* The tree's depth indent (--level), on the compact scale. */
+  padding-inline: calc(6px + var(--level, 0) * 14px) 6px;
   gap: 6px;
   border-radius: 4px;
+}
+.mini-catalog :deep(.tree-items .fs-item),
+.mini-catalog :deep(.sticky-path .fs-item) {
+  height: 26px;
 }
 .mini-catalog :deep(.list-items),
 .mini-catalog :deep(.row) {
