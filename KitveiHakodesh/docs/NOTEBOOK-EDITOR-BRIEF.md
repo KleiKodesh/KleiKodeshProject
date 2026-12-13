@@ -62,6 +62,10 @@ VS Code-grade performance.
   uploads screenshots/traces as artifacts. Every new feature adds its own live test there, and is "done" only
   when that test passes in CI.
 
+- Never get stuck on one feature or check. If something can't be done or tested in CI (e.g. spelling needs a
+  Hebrew dictionary the runner may lack - spelling is low priority), note it in one line in the report and
+  move on to what CAN be done. Come back to it later only if it becomes possible.
+
 ## What exists (master)
 
 - Editing in the continuous and Pages views (local relayout), caret kept across redraws, "cannot edit here"
