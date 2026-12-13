@@ -288,8 +288,9 @@ function toggleItem(item: CommentaryVisibilityItem) {
   display: flex;
   flex-direction: column;
   height: 100%;
-  /* Fixed: a windowed list has only some rows in the DOM, so fit-content would change on scroll. */
-  width: var(--commentary-filter-width, 180px);
+  /* Grows to its rows, like the TOC tab (rows in the window only). */
+  width: max-content;
+  min-width: var(--commentary-filter-width, 180px);
   max-width: 100%;
   background: var(--tree-bg, var(--bg-secondary));
   direction: rtl;

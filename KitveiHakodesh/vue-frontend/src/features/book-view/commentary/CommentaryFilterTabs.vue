@@ -134,12 +134,17 @@ function onTocSelect(entry: TocEntry) {
   font-size: 12px;
   color: var(--text-secondary);
 }
-/* The catalog in list view: as wide as the filter tree. */
+/* The catalog in list view: grows to its rows, like the other tabs. */
 .book-tab {
   display: flex;
   flex-direction: column;
-  width: var(--commentary-filter-width);
+  width: max-content;
+  min-width: var(--commentary-filter-width);
   max-width: 100%;
+}
+/* Every row counts toward the width, not only the ones drawn so far. */
+.book-tab :deep(.fs-item) {
+  content-visibility: visible;
 }
 .linked-row {
   display: flex;
