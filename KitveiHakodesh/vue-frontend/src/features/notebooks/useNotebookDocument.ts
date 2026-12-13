@@ -298,7 +298,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * paragraph texts are already right (typing another view drew and sent), so they stay known.
    */
   async function redrawRange(first: number, oldLast: number, newLast: number, targets: Iterable<NotebookView>, textsKnown = false): Promise<void> {
-    if (import.meta.env.DEV) console.debug('[edit-trail] redraw', JSON.stringify({ first, oldLast, newLast, textsKnown }))
+    if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') console.debug('[edit-trail] redraw', JSON.stringify({ first, oldLast, newLast, textsKnown }))
     if (!textsKnown) {
       if (newLast !== oldLast) paragraphTexts.clear()        // the blocks after moved: their numbers changed
       else for (let index = first; index <= oldLast; index++) paragraphTexts.delete(index)
@@ -321,7 +321,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   /** `view` draws an Enter or a join itself: its blocks [first, first + removed) become `html`; `texts` the new paragraphs' texts. */
   function drawLocally(view: NotebookView, first: number, removed: number, html: { kind: string; html: string }[], texts: [number, string][]): void {
-    if (import.meta.env.DEV) console.debug('[edit-trail] drawn locally', JSON.stringify({ first, removed, texts }))
+    if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') console.debug('[edit-trail] drawn locally', JSON.stringify({ first, removed, texts }))
     paragraphTexts.clear()
     for (const [index, text] of texts) paragraphTexts.set(index, text)
     view.blocks.value.splice(first, removed, ...html.map((one) => block(one.kind, one.html)))
@@ -422,9 +422,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       last = views.has(view) ? made.last : -1
     }
     // the copy gone (service restart) or Word saved the file: opened again / the user asked, then the edit is made on it
-    if (import.meta.env.DEV) console.debug('[edit-trail] apply', JSON.stringify({ action, drawn: drawnAs?.text ?? null, cached: 'block' in action ? paragraphTexts.get(action.block) ?? null : null }))
+    if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') console.debug('[edit-trail] apply', JSON.stringify({ action, drawn: drawnAs?.text ?? null, cached: 'block' in action ? paragraphTexts.get(action.block) ?? null : null }))
     const { value: result, reopened } = await onOpenCopy((id) => fastDocViewEdit(id, action)).catch(async (error) => {
-      if (import.meta.env.DEV && 'block' in action) {
+      if ((import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') && 'block' in action) {
         const fileText = await onOpenCopy((id) => fastDocViewParagraphText(id, action.block)).then((r) => r.value, () => null)
         console.debug('[edit-trail] refused', JSON.stringify({ action, fileText, message: String(error) }))
       }
