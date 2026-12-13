@@ -355,7 +355,7 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
       >
         <IconFolderSearch20Regular />
       </button>
-      <!-- A running search shows as a ring in place of the search icon; hovering it offers cancel. -->
+      <!-- A running search shows as a ring with a small cancel X inside, in place of the search icon. -->
       <button
         class="bar-btn search-btn"
         :class="{ searching: isSearching }"
@@ -386,6 +386,20 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
 }
 .search-btn .search-ring {
   margin: 0;
+  width: 18px;
+  height: 18px;
+}
+/* The X inside the ring fades in with it (same 250 ms delay), so a fast search never flashes. */
+.search-btn .search-cancel {
+  width: 10px;
+  height: 10px;
+  opacity: 0;
+  animation: search-cancel-show 0s linear 250ms forwards;
+}
+@keyframes search-cancel-show {
+  to {
+    opacity: 1;
+  }
 }
 .search-btn.searching .search-idle {
   animation: search-idle-hide 0s linear 250ms forwards;
@@ -394,14 +408,6 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
   to {
     visibility: hidden;
   }
-}
-.search-btn .search-cancel,
-.search-btn.searching:not(:disabled):hover .search-ring,
-.search-btn.searching:not(:disabled):hover .search-idle {
-  display: none;
-}
-.search-btn.searching:not(:disabled):hover .search-cancel {
-  display: block;
 }
 .query-field {
   position: relative;
