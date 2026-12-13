@@ -1,6 +1,6 @@
 using System.Net;
 using System.Runtime.InteropServices;
-using KitveiHakodesh.Core.LocalFiles;
+using global::KitveiHakodesh.Core.LocalFiles;
 using KitveiHakodeshService.Hosting;
 using KitveiHakodeshService.Ipc;
 using MessagePack;
@@ -138,21 +138,162 @@ internal static class NoAdminChecks
             finally { LocalFileIndex.WalkCommitEveryFiles = saved; }
         }
 
-        // gate: a short listing waits for the long walk and gets in at its checkpoint
+        // gate, fair both ways: a waiting listing gets in at the long walk's checkpoint; one arriving meanwhile waits for the
+        // NEXT checkpoint (the long walk goes on first), so neither side starves
         using (var hold = LocalDriveWalkGate.EnterLong('Q', CancellationToken.None))
         {
-            bool shortGotIn = false;
-            var t = new Thread(() => { using (LocalDriveWalkGate.EnterShort('Q', CancellationToken.None)) shortGotIn = true; Thread.Sleep(200); });
-            t.Start();
+            var order = new List<string>();
+            var aIn = new ManualResetEventSlim();
+            var t1 = new Thread(() => { using (LocalDriveWalkGate.EnterShort('Q', CancellationToken.None)) { lock (order) order.Add("A"); aIn.Set(); Thread.Sleep(400); } });
+            t1.Start();
             Thread.Sleep(300);
-            Check(!shortGotIn, "short listing waits while the long walk holds the drive");
-            hold.YieldIfWanted(CancellationToken.None);
-            Check(shortGotIn, "short listing got in at the long walk's checkpoint");
-            t.Join();
+            lock (order) Check(order.Count == 0, "listing A waits while the long walk holds the drive");
+            var t2 = new Thread(() =>
+            {
+                aIn.Wait();
+                using (LocalDriveWalkGate.EnterShort('Q', CancellationToken.None)) lock (order) order.Add("B");
+            });
+            t2.Start();
+            hold.YieldIfWanted(CancellationToken.None);   // A goes in; B arrives while A holds
+            lock (order) order.Add("long");
+            Thread.Sleep(300);
+            lock (order) Check(string.Join(",", order) == "A,long", $"B (came after the checkpoint) waits for the long walk: {string.Join(",", order)}");
+            hold.YieldIfWanted(CancellationToken.None);   // next checkpoint: B goes in
+            t1.Join(); t2.Join();
+            lock (order) Check(string.Join(",", order) == "A,long,B", $"B got in at the next checkpoint: {string.Join(",", order)}");
         }
+
+        RunUserSpaceMovedInAndFailed(Path.GetFullPath(scratch));
+        RunFingerprintCheck(Path.GetFullPath(scratch));
 
         Console.WriteLine(_failures == 0 ? "resumable walk selftest: all ok" : $"resumable walk selftest: {_failures} FAILED");
         return _failures;
+    }
+
+    /// <summary>
+    /// --walk-measure --drive C --index DIR --wide DIR: numbers for the resumable walk (run as a standard user):
+    /// a full pass over the drive into an empty index, a second full pass over the filled index (every folder's
+    /// delete query now hits documents: the difference is their commit cost), peak memory, and a folder with
+    /// 5000 subfolders (one file each) under DIR wide. Prints numbers; fails only on wrong counts.
+    /// </summary>
+    public static int RunWalkMeasure(char drive, string indexDir, string wideDir)
+    {
+        _failures = 0;
+        var proc = System.Diagnostics.Process.GetCurrentProcess();
+        Console.WriteLine($"[walk-measure] user {Environment.UserName}, drive {drive}:, index {indexDir}");
+        if (Directory.Exists(indexDir)) Directory.Delete(indexDir, true);
+        using (var index = new LocalFileIndex(indexDir))
+        {
+            int folders = 0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            long first = index.WalkDriveResumable(drive, true, s => { if (s.Contains("background", StringComparison.Ordinal)) Console.WriteLine("  " + s); }, _ => folders++, CancellationToken.None);
+            double firstSec = sw.Elapsed.TotalSeconds;
+            proc.Refresh();
+            Console.WriteLine($"  pass 1 (empty index): {first:N0} files, {folders:N0} folders walked, {firstSec:F1} s, index count {index.Count():N0}, peak working set {proc.PeakWorkingSet64 / 1048576} MB, peak private {proc.PeakPagedMemorySize64 / 1048576} MB");
+            sw.Restart();
+            long second = index.WalkDriveResumable(drive, true, null, null, CancellationToken.None);
+            double secondSec = sw.Elapsed.TotalSeconds;
+            proc.Refresh();
+            Console.WriteLine($"  pass 2 (filled index, deletes hit): {second:N0} files, {secondSec:F1} s (delete/commit cost {secondSec - firstSec:+0.0;-0.0} s), index count {index.Count():N0}, peak working set {proc.PeakWorkingSet64 / 1048576} MB");
+            Check(index.Count() == first || Math.Abs(index.Count() - first) < first / 100 + 50, "second pass keeps the same document count (no duplicates)");
+            sw.Restart();
+            long third = index.WalkDriveResumable(drive, false, null, null, CancellationToken.None);
+            Console.WriteLine($"  resume call after a completed pass: {third:N0} files in {sw.Elapsed.TotalSeconds:F1} s");
+        }
+
+        string wide = Path.Combine(Path.GetFullPath(wideDir), "wide");
+        if (Directory.Exists(wide)) Directory.Delete(wide, true);
+        for (int i = 0; i < 5000; i++)
+        {
+            string d = Path.Combine(wide, "folder" + i.ToString("D5"));
+            Directory.CreateDirectory(d);
+            File.WriteAllText(Path.Combine(d, "widefile.pdf"), "x");
+        }
+        string wideIndex = indexDir + "-wide";
+        if (Directory.Exists(wideIndex)) Directory.Delete(wideIndex, true);
+        using (var index = new LocalFileIndex(wideIndex))
+        {
+            char wd = char.ToUpperInvariant(wide[0]);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            long n = index.WalkDriveResumable(wd, true, null, null, CancellationToken.None, wide.ToLowerInvariant().TrimEnd('\\'));
+            double a = sw.Elapsed.TotalSeconds;
+            sw.Restart();
+            long n2 = index.WalkDriveResumable(wd, true, null, null, CancellationToken.None, wide.ToLowerInvariant().TrimEnd('\\'));
+            Console.WriteLine($"  5000 subfolders: pass 1 {n:N0} files {a:F2} s, pass 2 {n2:N0} files {sw.Elapsed.TotalSeconds:F2} s, index count {index.Count():N0}");
+            Check(n == 5000 && n2 == 5000 && index.Count() == 5000, "wide folder: every file once");
+        }
+        proc.Refresh();
+        Console.WriteLine($"  final peak working set {proc.PeakWorkingSet64 / 1048576} MB");
+        Console.WriteLine(_failures == 0 ? "[walk-measure] PASS" : $"[walk-measure] FAIL ({_failures})");
+        return _failures;
+    }
+
+    /// <summary>User-space folder index pass by file times (no USN journal here unless elevated): a file moved in with old times
+    /// is indexed; a file that fails to index is not read again until it changes.</summary>
+    private static void RunUserSpaceMovedInAndFailed(string scratch)
+    {
+        string folder = Path.Combine(scratch, "userspace");
+        string outside = Path.Combine(scratch, "outside");
+        string indexDir = Path.Combine(scratch, "userspace-index");
+        foreach (string d in new[] { folder, outside, indexDir }) { if (Directory.Exists(d)) Directory.Delete(d, true); Directory.CreateDirectory(d); }
+        File.WriteAllText(Path.Combine(folder, "first.txt"), "alpha beta");
+
+        SeforimSearch.Engine.NativeAbi.UseMessagePack();
+        using var engine = SeforimSearch.Engine.UserSpaceIndex.Create(Path.Combine(indexDir, "engine"));
+        var meta = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexMeta { Folder = folder };
+        var entry = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexEntry(folder, indexDir, engine, meta);
+        bool Holds(string name) => engine.Index.Documents().Any(doc => doc.Path.EndsWith(name, StringComparison.OrdinalIgnoreCase));
+        int Pass()
+        {
+            global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPass.Run(entry, Array.Empty<string>(), () => { }, _ => true, CancellationToken.None);
+            lock (entry.State) return entry.State.FilesToCheck;
+        }
+
+        Pass();
+        Check(Holds("first.txt"), "user space: first pass indexed the folder");
+        Check(meta.Marker is not null, "user space: change marker stored");
+
+        // moved in with old times (a move keeps them): the scan by file times must still find it
+        string moved = Path.Combine(outside, "movedin.txt");
+        File.WriteAllText(moved, "gamma delta");
+        var old = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetCreationTimeUtc(moved, old);
+        File.SetLastWriteTimeUtc(moved, old);
+        File.Move(moved, Path.Combine(folder, "movedin.txt"));
+        // a file that cannot be indexed (not a docx inside), old times too
+        string bad = Path.Combine(folder, "broken.docx");
+        File.WriteAllText(bad, "not a zip");
+        File.SetCreationTimeUtc(bad, old);
+        File.SetLastWriteTimeUtc(bad, old);
+        Pass();
+        Check(Holds("movedin.txt"), "user space: file moved in with old times is indexed");
+        bool failedRecorded = meta.FailedFiles.ContainsKey(bad);
+        Check(failedRecorded || Holds("broken.docx"), "user space: the broken file was handled (failed and recorded, or indexed)");
+        if (failedRecorded)
+        {
+            int again = Pass();
+            Check(again == 0, $"user space: failed file not read again while unchanged ({again} to check)");
+            File.WriteAllText(bad, "still not a zip, longer");
+            File.SetLastWriteTimeUtc(bad, old.AddDays(1));
+            int changed = Pass();
+            Check(changed == 1, $"user space: failed file read again once it changed ({changed} to check)");
+        }
+        else Console.WriteLine("  note the broken docx indexed without failing: FailedFiles retry not exercised");
+    }
+
+    /// <summary>DbFileFingerprint: FSCTL_READ_FILE_USN_DATA on a file handle (documented as needing no administrator rights).</summary>
+    private static void RunFingerprintCheck(string scratch)
+    {
+        string file = Path.Combine(scratch, "fingerprint.db");
+        File.WriteAllText(file, "one");
+        string[] first = global::KitveiHakodesh.Core.Common.DbFileFingerprint.Compute(file).Split('|');
+        bool ntfs = new DriveInfo(Path.GetPathRoot(file)!).DriveFormat.Equals("NTFS", StringComparison.OrdinalIgnoreCase);
+        bool admin = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
+            .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        Console.WriteLine($"  info fingerprint run elevated={admin} ntfs={ntfs}: usn={first[4]} fileId={first[5]}");
+        if (ntfs) Check(first[4] != "0" && first[5] != "0", "fingerprint: per-file USN and file id read on NTFS");
+        File.AppendAllText(file, "two");
+        Check(global::KitveiHakodesh.Core.Common.DbFileFingerprint.Compute(file) != string.Join("|", first), "fingerprint: a write changes it");
     }
 
     public static int RunCrawler(char drive)

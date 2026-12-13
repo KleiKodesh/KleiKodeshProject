@@ -27,6 +27,9 @@ jobs:
           $hits = git grep -n -i -E 'runas|Verb *=' -- 'KitveiHakodesh/CSharpBackend/KitveiHakodeshLib/*.cs' 'KitveiHakodesh/CSharpBackend/KitveiHakodeshDesktopApp/*.cs' 'KitveiHakodesh/vue-frontend/src/*.ts'
           Write-Host "runas / Verb in the app: $(if ($hits) { $hits -join "`n" } else { 'none' })"
           if ($hits) { throw 'the app still elevates somewhere' }
+          # The JIT service publish the lib build runs requires the (secret, git-ignored) mirror file to exist; the test
+          # never downloads from HebrewBooks, so an empty one does.
+          Set-Content KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/HebrewBooks/hb-mirror.json '{}'
           nuget restore KitveiHakodesh/CSharpBackend/KitveiHakodeshLib/packages.config -PackagesDirectory KitveiHakodesh/CSharpBackend/packages -NonInteractive
           msbuild KitveiHakodesh/CSharpBackend/KitveiHakodeshLib/KitveiHakodeshLib.csproj /restore /p:Configuration=Debug /nologo /v:minimal
           if ($LASTEXITCODE) { throw 'KitveiHakodeshLib build failed' }
@@ -73,7 +76,7 @@ jobs:
 
   service:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
@@ -121,3 +124,40 @@ jobs:
           Copy-Item "$tests/*" $sib -Recurse -Force
           Run (Join-Path $sib 'KitveiHakodeshService.Tests.exe') false 'sibling folder'
           if ($fail) { throw "$fail installed-copy run(s) failed" }
+      - name: Resumable walk selftest (NTFS + FAT32) and full-drive walk numbers, as a standard user
+        shell: pwsh
+        run: |
+          $user = 'kkwalk'; $pass = 'Kk!' + [guid]::NewGuid().ToString('N').Substring(0, 16)
+          net user $user $pass /add /y | Out-Null
+          $inf = "$env:RUNNER_TEMP\rights.inf"
+          secedit /export /cfg $inf /areas USER_RIGHTS | Out-Null
+          $sid = (New-Object System.Security.Principal.NTAccount($user)).Translate([System.Security.Principal.SecurityIdentifier]).Value
+          $lines = Get-Content $inf
+          if ($lines -match '^SeBatchLogonRight') { $lines = $lines -replace '^(SeBatchLogonRight\s*=.*)$', "`$1,*$sid" } else { $lines = $lines -replace '^\[Privilege Rights\]$', "[Privilege Rights]`r`nSeBatchLogonRight = *$sid" }
+          Set-Content $inf $lines -Encoding Unicode
+          secedit /configure /db "$env:RUNNER_TEMP\rights.sdb" /cfg $inf /areas USER_RIGHTS | Out-Null
+          $bin = 'C:\Users\Public\kktests'
+          Copy-Item "$env:RUNNER_TEMP/tests" $bin -Recurse -Force
+          New-Item -ItemType Directory -Force 'C:\Users\Public\walktest', "$($env:TESTDRIVE):\walktest", 'D:\kkwalk' | Out-Null
+          icacls 'D:\kkwalk' /grant "${user}:(OI)(CI)F" | Out-Null
+          $fail = 0
+          function AsUser([string]$arguments, [string]$what, [int]$minutes) {
+            Write-Host "`n### $what (as $user, not admin)"
+            $out = "C:\Users\Public\kkwalk-$([guid]::NewGuid().ToString('N')).txt"
+            $cmd = "/c `"$bin\KitveiHakodeshService.Tests.exe`" $arguments > `"$out`" 2>&1 & echo exit=%errorlevel% >> `"$out`""
+            $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $cmd
+            $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes ($minutes + 5))
+            Register-ScheduledTask -TaskName kkwalk -Action $action -Settings $settings -User $user -Password $pass -RunLevel Limited -Force | Out-Null
+            Start-ScheduledTask -TaskName kkwalk; Start-Sleep 1
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            while ((Get-ScheduledTask -TaskName kkwalk).State -eq 'Running' -and $sw.Elapsed.TotalMinutes -lt $minutes) { Start-Sleep 2 }
+            if ((Get-ScheduledTask -TaskName kkwalk).State -eq 'Running') { Stop-ScheduledTask -TaskName kkwalk; Write-Host "TIMED OUT after $minutes min"; $script:fail++ }
+            Unregister-ScheduledTask -TaskName kkwalk -Confirm:$false
+            $text = Get-Content $out -ErrorAction SilentlyContinue
+            $text | ForEach-Object { Write-Host $_ }
+            if (-not ($text -match '^exit=0')) { $script:fail++ }
+          }
+          AsUser '--resumable-walk-selftest --root C:\Users\Public\walktest' 'resumable walk on NTFS' 10
+          AsUser "--resumable-walk-selftest --root $($env:TESTDRIVE):\walktest" 'resumable walk on FAT32' 10
+          AsUser '--walk-measure --drive C --index D:\kkwalk\index --wide C:\Users\Public\walktest' 'full drive C: walk numbers' 40
+          if ($fail) { throw "$fail standard-user walk run(s) failed" }
