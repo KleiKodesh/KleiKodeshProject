@@ -5,7 +5,7 @@
 // saved page index, search marks, read-aloud, Ctrl+A and the thumbnails' source. What a document type adds (its service
 // calls, pictures, notes, own layout of tabs and the like, its stylesheet scope) comes in through the props.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { useDebounceFn } from '@vueuse/core'
+import { useDebounceFn, useEventListener } from '@vueuse/core'
 import { WindowedScroller, type WindowedScrollerApi, type WindowedScrollerMoveSource } from 'vue-windowed-scroller'
 import { isPaperColor, readableTextOn } from '@/utils/paperColor'
 import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, type PagedDocumentSource, type PagedViewSnapshot, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode, type PagedViewport } from '@fast-doc-view-paged'
@@ -66,6 +66,13 @@ const props = defineProps<{
   readAloudWord?: ReadAloudWordMark | null
   /** Opening failed (the error is logged first). */
   onOpenError?: (caught: unknown) => void
+  /**
+   * Editing (a notebook): the pages are the one contenteditable host, as the continuous view's scroller is; the rows holding
+   * the selection stay mounted, and Ctrl+A is the editor's.
+   */
+  editable?: boolean
+  /** A page was drawn (its text is in): the document type's own work on it (editing locks, the caret put back). */
+  pageFilled?: (page: HTMLElement) => void
 }>()
 /** Where the page number goes (settingsStore pagesNumberPlace): bound on the scroller's viewport, paperSurface.css places it. */
 const settings = useSettingsStore()
@@ -105,6 +112,8 @@ const customPaperStyle = computed(() => {
  */
 const SNAPSHOT_LIMIT = 12
 const snapshots = new Map<string, PagedViewSnapshot>()
+/** The document changed while its pages were not shown (an edit in the continuous view): its kept pages are laid out anew. */
+export function forgetPagedSnapshot(documentKey: string): void { snapshots.delete(documentKey) }
 function rememberSnapshot(key: string, snapshot: PagedViewSnapshot) {
   snapshots.delete(key)
   snapshots.set(key, snapshot)
@@ -134,6 +143,7 @@ const host = computed(() => scroller.value?.scrollerElement ?? null)
 const { selectAll, isSelectAll } = useSelectAllInContainer(host)
 watch(isSelectAll, (on) => emit('selectAll', on))
 function onSelectAllKey(event: KeyboardEvent) {
+  if (props.editable) return                                    // the editor's own select all
   if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.code !== 'KeyA') return
   if ((event.target as HTMLElement | null)?.closest('input, textarea')) return
   event.preventDefault()
@@ -270,6 +280,26 @@ function onOpened() {
   reportPage()
 }
 
+// ── Editing: the rows holding the selection's ends stay mounted (windowing never takes the caret away) ──
+const pinnedRows = shallowRef<number[]>([])
+function rowOfNode(node: Node | null): number | null {
+  const element = node && (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)
+  const row = element?.closest<HTMLElement>('.paged-row[data-row]')
+  return row && host.value?.contains(row) ? Number(row.dataset.row) : null
+}
+function pinSelectionRows() {
+  if (!props.editable) return
+  const selection = hostWindow.getSelection()
+  const rows = [rowOfNode(selection?.anchorNode ?? null), rowOfNode(selection?.focusNode ?? null)].filter((row): row is number => row !== null)
+  // kept while the selection is elsewhere for a moment (a page drawn again takes it out, the editor puts it back)
+  if (rows.length === 0) return
+  const unique = [...new Set(rows)].sort((a, b) => a - b)
+  if (unique.join() !== pinnedRows.value.join()) pinnedRows.value = unique
+}
+useEventListener(hostWindow.document, 'selectionchange', pinSelectionRows)
+// the rows moved (the layout went on, an edit before the caret): the selection's rows found again once they are drawn
+watch(rowsVersion, () => { void nextTick(pinSelectionRows) })
+
 // the window changed size: wrapped rows may fit another number of pages, a fit zooms again
 useHostResizeObserver(scope, () => view.value?.viewportResized())
 
@@ -292,7 +322,7 @@ onMounted(async () => {
       onZoomChange: zoom => emit('zoomChange', zoom * ZOOM_CONFIG.DEFAULT),
       snapshot: startSnapshot,
       viewport,
-      onPageFilled: (page) => { markCurrentMatch(page); paintReadAloudWord() },
+      onPageFilled: (page) => { props.pageFilled?.(page); markCurrentMatch(page); paintReadAloudWord() },
       onLayoutProgress: percent => {
         layoutPercent.value = percent
         reportPage()
@@ -496,6 +526,14 @@ defineExpose({
   thumbnailSource: () => thumbnailSource,
   // until the view has opened at the reading position (the layout still on its way there) that position is its initial block, not 0
   topBlock: () => (opening.value != null && view.value ? view.value.topBlock() : props.initialBlock),
+  /**
+   * An edit replaced blocks [first, oldLast] by [first, newLast]: the pages from the edited one on are laid out again, the
+   * pages showing changed blocks drawn again - all but `keep`, the page typed into, while its start and size stay.
+   */
+  blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null) => {
+    layoutSaved = false                                           // laid out again: saved again once complete
+    return view.value?.blocksChanged(first, oldLast, newLast, keep) ?? Promise.resolve()
+  },
   /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */
   hostElement: () => host.value,
   state: () => view.value?.state(),
@@ -553,6 +591,9 @@ function pageAt(rect: DOMRect): HTMLElement | null {
         :initial-index="opening.row"
         :initial-offset-px="opening.offset"
         :ensure-rows="ensureRows"
+        :pinned-indexes="editable ? pinnedRows : undefined"
+        :contenteditable="editable ? 'true' : undefined"
+        :spellcheck="editable ? 'true' : undefined"
         @keydown="onSelectAllKey"
         @move="onMove"
         @moveend="onMoveEnd"

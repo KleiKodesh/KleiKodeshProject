@@ -27,6 +27,7 @@ onBeforeUnmount(() => { if (element.value) props.view.detachRow(element.value) }
   <div
     ref="element"
     class="paged-row"
+    :data-row="row"
     :style="horizontal ? { width: `${size}px`, height: `${crossSize}px` } : { width: `${crossSize}px`, height: `${size}px` }"
   />
 </template>

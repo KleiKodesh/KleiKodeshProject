@@ -55,6 +55,10 @@ const props = defineProps<{
   scopeId: string
   /** A call that failed because the document was closed or changed on disk: the page reopens it (a new document id remounts this view). */
   reopenIfSourceChanged?: (caught: unknown, documentId: string) => Promise<boolean>
+  /** Editing (a notebook): the pages are edited in place (PagedViewHost editable). */
+  editable?: boolean
+  /** A page was drawn (its text is in): editing marks its text and puts the caret back. */
+  pageFilled?: (page: HTMLElement) => void
 }>()
 
 const emit = defineEmits<{
@@ -79,7 +83,8 @@ const MAX_PER_CALL = 100
 const settingsStore = useSettingsStore()
 /** The clean-text and divine-name settings change line lengths: each combination keeps its own saved page breaks. */
 const textKey = (key: string) => `${key}|${settingsStore.cleanTextFlags}|${settingsStore.censorCacheKey}`
-const layoutStore: PagedLayoutStore | undefined = props.api.pagedLayout && props.api.savePagedLayout
+// editing: the pages change with the text, so no page index is saved or loaded
+const layoutStore: PagedLayoutStore | undefined = !props.editable && props.api.pagedLayout && props.api.savePagedLayout
   ? { load: key => props.api.pagedLayout!(documentId, textKey(key)), save: (key, data) => props.api.savePagedLayout!(documentId, textKey(key), data) }
   : undefined
 
@@ -127,7 +132,7 @@ function reopenOnFailure<T>(call: () => Promise<T>): Promise<T> {
   return call().catch((caught: unknown) => { void props.reopenIfSourceChanged?.(caught, documentId); throw caught })
 }
 
-function createSource(): PagedDocumentSource & { refresh(): Promise<void> } {
+function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renumber(first: number, oldLast: number, newLast: number): void } {
   const source = {
     markForDisplay: (_block: number, html: string) => props.highlight?.query.trim() ? highlightFastDocViewSearchMatches(html, props.highlight.query, props.highlight.words) : html,
     stylesheet: '',                                            // the page's own scoped stylesheet applies (scopeId)
@@ -162,6 +167,25 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void> } {
     // story -1: the document's own footnote separator (FastDocViewOpenDocuments.FootnoteSeparatorStory); '' when it has none
     renderFootnoteSeparator: props.api.headerFooter ? async () => (await props.api.headerFooter!(documentId, -1)) || null : undefined,
     findBookmark: (name: string) => props.api.bookmark(documentId, name),
+    /**
+     * An edit replaced blocks [first, oldLast] by [first, newLast]: the index data after them moves with the numbering at
+     * once (the next refresh brings the service's own), so the pages laid out now start sections where they start.
+     */
+    renumber(first: number, oldLast: number, newLast: number) {
+      const delta = newLast - oldLast
+      if (delta === 0) return
+      const move = (block: number) => block > oldLast ? block + delta : Math.min(block, Math.max(first, newLast))
+      source.sections = source.sections.map(section => section.firstBlockIndex > first ? { ...section, firstBlockIndex: move(section.firstBlockIndex) } : section)
+      source.anchors = source.anchors.map(anchor => anchor.blockIndex > first ? { ...anchor, blockIndex: move(anchor.blockIndex) } : anchor)
+      const old = source.weights
+      if (old.length > first) {
+        const weights = new Int32Array(Math.max(0, old.length + delta))
+        weights.set(old.subarray(0, first))
+        weights.fill(old[first] ?? 0, first, Math.min(weights.length, newLast + 1))
+        if (oldLast + 1 < old.length) weights.set(old.subarray(oldLast + 1), newLast + 1)
+        source.weights = weights
+      }
+    },
     /** Index data that grows with the index: weights, sections, saved page breaks. */
     async refresh() {
       const [weights, sections, anchors] = await reopenOnFailure(() => Promise.all([
@@ -245,6 +269,11 @@ defineExpose({
   topBlock: () => host.value?.topBlock() ?? props.initialBlock,
   hostElement: () => host.value?.hostElement() ?? null,
   state: () => host.value?.state(),
+  /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. */
+  blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null) => {
+    source?.renumber(first, oldLast, newLast)
+    return host.value?.blocksChanged(first, oldLast, newLast, keep) ?? Promise.resolve()
+  },
 })
 </script>
 
@@ -269,6 +298,8 @@ defineExpose({
     :highlight="highlight"
     :current-match="currentMatch"
     :read-aloud-word="readAloudWord"
+    :editable="editable"
+    :page-filled="pageFilled"
     :on-open-error="(caught: unknown) => void reopenIfSourceChanged?.(caught, documentId)"
     @top-block="emit('topBlock', $event)"
     @position="emit('position', $event)"

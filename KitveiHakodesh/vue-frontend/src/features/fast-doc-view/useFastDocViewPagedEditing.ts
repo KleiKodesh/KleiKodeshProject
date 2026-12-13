@@ -1,0 +1,113 @@
+/**
+ * Editing in the Pages view: what the one editor (useFastDocViewEditor) needs from the pages, and what the pages need
+ * after an edit. The pages are the editing host as the continuous view's scroller is; each block drawn on a page is its
+ * own text root, everything else on a page (headers, footers, notes, numbers) is locked.
+ *
+ * A block cut by a page edge is drawn whole on both pages, each clipped to its part (the paginator's CSS columns), and a
+ * page draws a few blocks after its own, hidden, for keep-with-next. So a block may be in the DOM more than once: the
+ * editor works in the copy the caret is in, and a caret that moves into a hidden part (an arrow key past the page's last
+ * line) is moved to the same place in the copy a page shows.
+ *
+ * After an edit only the pages from the edited one on are laid out again (PagedView.blocksChanged); the page typed into
+ * stays as the browser drew it while its start and size stay, and a page drawn again gets the caret back.
+ */
+import { onScopeDispose, type Ref } from 'vue'
+import { useEventListener } from '@vueuse/core'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { forgetPagedSnapshot } from '@/components/pagedView/PagedViewHost.vue'
+import { domOffset, domPosition } from '@/features/notebooks/notebookDomText'
+import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, lockDrawnPartsIfEditable } from './fastDocViewEditableParts'
+
+const PAGE_BLOCK = '.paged-block[data-block]'
+
+export function useFastDocViewPagedEditing(options: {
+  /** The Pages view's scrolling element (null while the continuous view shows, or before the pages opened). */
+  host: Ref<HTMLElement | null>
+  /** The editor: its caret put back after a page is drawn again; a block with typing not sent keeps its copy. */
+  editor: () => { keepCaret(): void; isBlockHeld(index: number): boolean } | null
+  /** The Pages view, told of every block change. */
+  pages: () => { blocksChanged(first: number, oldLast: number, newLast: number, keep: HTMLElement | null): Promise<void> } | null
+  /** The document's key in the Pages view (its kept pages are dropped after an edit made while they were not shown). */
+  documentKey: () => string | null | undefined
+  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean) => void) => () => unknown
+}) {
+  const hostWindow = useHostWindow()
+
+  const copiesOf = (index: number) => [...options.host.value?.querySelectorAll<HTMLElement>(`.paged-block[data-block="${index}"]`) ?? []]
+  const elementOf = (node: Node | null | undefined) => node ? (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement) : null
+
+  /** The part of the page's text area a rectangle is in, or false (the hidden columns beside it, or another page). */
+  function isShown(rect: DOMRect | undefined, root: Element): boolean {
+    const body = root.closest('.paged-page-body')
+    if (!rect || !body) return false
+    if (rect.width === 0 && rect.height === 0 && rect.x === 0 && rect.y === 0) return true    // nothing to measure: left alone
+    const box = body.getBoundingClientRect()
+    return rect.left >= box.left - 1 && rect.right <= box.right + 1 && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1
+  }
+  const rectOf = (range: Range) => range.getClientRects()[0] ?? range.getBoundingClientRect()
+
+  /** Block `index`'s copy the editor works in: the one the selection is in, else one a page shows, else any. */
+  function blockElement(index: number): HTMLElement | null {
+    const copies = copiesOf(index)
+    if (copies.length <= 1) return copies[0] ?? null
+    const anchor = elementOf(hostWindow.getSelection()?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
+    if (anchor && copies.includes(anchor)) return anchor
+    return copies.find((copy) => isShown(copy.getClientRects()[0], copy)) ?? copies[0]!
+  }
+
+  /** A caret in a hidden part of a block's copy goes to the same place in a copy a page shows. */
+  let moving = false
+  function showCaret(): void {
+    const root = options.host.value
+    const selection = hostWindow.getSelection()
+    if (moving || !root || !selection?.rangeCount || !selection.isCollapsed || !root.contains(selection.anchorNode)) return
+    const block = elementOf(selection.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
+    if (!block) return
+    const index = Number(block.dataset.block)
+    // typing not sent yet is drawn in this copy only: the caret stays with it (the page is laid out again once it is sent)
+    if (options.editor()?.isBlockHeld(index)) return
+    if (isShown(rectOf(selection.getRangeAt(0)), block)) return
+    const offset = domOffset(block, selection.anchorNode!, selection.anchorOffset)
+    for (const copy of copiesOf(index)) {
+      if (copy === block) continue
+      const position = domPosition(copy, offset)
+      if (!position) continue
+      const range = hostWindow.document.createRange()
+      range.setStart(position.node, position.offset)
+      if (!isShown(rectOf(range), copy)) continue
+      moving = true
+      try { selection.collapse(position.node, position.offset) } finally { moving = false }
+      return
+    }
+  }
+  useEventListener(hostWindow.document, 'selectionchange', showCaret)
+
+  /** A page drawn: its blocks are text roots, the rest locked; the caret put back if its page was the one drawn again. */
+  function pageFilled(page: HTMLElement): void {
+    for (const child of page.children) if (!child.classList.contains('paged-page-body')) child.setAttribute('contenteditable', 'false')
+    for (const block of page.querySelectorAll<HTMLElement>(PAGE_BLOCK)) {
+      block.setAttribute(FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, '')
+      lockDrawnPartsIfEditable(block, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)
+    }
+    options.editor()?.keepCaret()
+  }
+
+  // every block change laid out again from the edited page on; the page typed into stays (the browser drew the typing)
+  const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere) => {
+    const pages = options.pages()
+    if (!pages) {
+      const key = options.documentKey()
+      if (key) forgetPagedSnapshot(key)
+      return
+    }
+    const selection = hostWindow.getSelection()
+    const caretBlock = elementOf(selection?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
+    const keep = typedHere && caretBlock && Number(caretBlock.dataset.block) === first ? caretBlock.closest<HTMLElement>('.paged-page') : null
+    pages.blocksChanged(first, oldLast, newLast, keep)
+      .then(() => { options.editor()?.keepCaret(); showCaret() })
+      .catch((error: unknown) => console.error('[FastDocView] laying out the pages after an edit failed', { first, oldLast, newLast, error }))
+  })
+  onScopeDispose(stop)
+
+  return { blockElement, pageFilled }
+}

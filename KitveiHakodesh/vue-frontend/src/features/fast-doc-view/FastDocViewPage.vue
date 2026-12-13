@@ -71,6 +71,7 @@ import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighl
 import type { FastDocViewEditingSession } from './fastDocViewEditing'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
+import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
 
 const props = defineProps<{
   /** Editing mode (a notebook): the session's file, its blocks drawn editable (fastDocViewEditing). Absent: a reader tab. */
@@ -94,6 +95,11 @@ const filePath = props.editing?.filePath ?? paneNavigation.activeTab.localFilePa
 const windowedScroller = ref<InstanceType<typeof WindowedScroller> | null>(null)
 const scrollerElement = ref<HTMLElement | null>(null)
 const renderedRange = computed(() => windowedScroller.value?.renderedRange ?? { start: 0, end: 0 })
+/** The document as pages (the paged view, FastDocViewPagedView) instead of one continuous column; per tab. */
+const pagesView = ref(true)
+const pagedView = ref<InstanceType<typeof FastDocViewPagedView> | null>(null)
+/** The Pages view's scrolling element (null until its pages opened). */
+const pagedHostElement = computed(() => pagedView.value?.hostElement() ?? null)
 
 /** Editing mode's editor (made below, once the scroller's pieces exist). */
 let editor: ReturnType<typeof useFastDocViewEditor> | null = null
@@ -117,14 +123,26 @@ const { pinnedRowIndexes, selectedRowIndexRange } = useVirtualizedTextSelection(
   () => `${fastDocument.contentVersion.value}:${fastDocument.blockCount.value}`,
 )
 // Editing on the scroller: its viewport is the one editing host; the selection's rows stay pinned (above).
+// The Pages view is edited the same way: the same editor, on the pages (useFastDocViewPagedEditing).
+const pagedEditing = props.editing ? useFastDocViewPagedEditing({
+  host: pagedHostElement,
+  editor: () => editor,
+  pages: () => pagesView.value ? pagedView.value : null,
+  documentKey: () => fastDocument.summary.value?.documentId,
+  onBlocksChanged: fastDocument.onBlocksChanged,
+}) : null
 if (props.editing) {
   editor = useFastDocViewEditor({
     session: props.editing,
     fastDocument,
-    host: scrollerElement,
-    revealIndex: (index) => windowedScroller.value?.revealIndex(index),
+    host: computed(() => pagesView.value ? pagedHostElement.value : scrollerElement.value),
+    blockElement: (index) => pagesView.value ? pagedEditing!.blockElement(index) : undefined,
+    revealIndex: (index) => {
+      if (pagesView.value) void pagedView.value?.jumpToBlock(index)
+      else windowedScroller.value?.revealIndex(index)
+    },
     scrollToIndex: (index, align) => {
-      Promise.resolve(windowedScroller.value?.scrollToIndex(index, { align }))
+      Promise.resolve(pagesView.value ? pagedView.value?.jumpToBlock(index) : windowedScroller.value?.scrollToIndex(index, { align }))
         .catch((error: unknown) => console.error('[FastDocView] scrolling to a row failed', { index, align, error }))
     },
   })
@@ -187,10 +205,6 @@ const initialPagedAnchor = ref<{ block: number; offset: number; delta: number } 
 const initialOffsetPx = ref(0)
 const zoom = ref<number>(ZOOM_CONFIG.DEFAULT)
 const stateReady = ref(false)
-/** The document as pages (the paged view, FastDocViewPagedView) instead of one continuous column; per tab. */
-// editing (a notebook) opens continuous: typing works only there (the Pages view only shows)
-const pagesView = ref(!isEditable)
-const pagedView = ref<InstanceType<typeof FastDocViewPagedView> | null>(null)
 /** The Pages view's page at the top and its page count (the toolbar's page box). */
 const pagedPage = ref(1)
 const pagedPageCount = ref(1)
@@ -598,7 +612,7 @@ onMounted(async () => {
   if (saved?.fastDocViewNotesPlace) notesPlace.value = saved.fastDocViewNotesPlace
   if (saved?.fastDocViewNotesFractions) notesFractions.value = { ...saved.fastDocViewNotesFractions }
   // Pages is the default view; the tab keeps the reader's own choice (a folder search's hit opens continuous: it sets false)
-  if (saved?.fastDocViewPagesView != null && !isEditable) pagesView.value = saved.fastDocViewPagesView
+  if (saved?.fastDocViewPagesView != null) pagesView.value = saved.fastDocViewPagesView
   // another file starts at the top (else it opened scrolled, and the search's first Enter re-anchored past its first match)
   initialIndex.value = fileState?.fastDocViewBlockIndex ?? 0
   initialOffsetPx.value = fileState?.fastDocViewBlockOffset ?? 0
@@ -1475,7 +1489,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       </ReaderSideBar>
       <div class="fast-doc-view-main">
         <!-- editing mode: the formatting bar, shown / hidden by the toolbar's toggle -->
-        <FastDocViewFormatBar v-if="formatting && formatBarVisible && !pagesView" :formatting="formatting" />
+        <FastDocViewFormatBar v-if="formatting && formatBarVisible" :formatting="formatting" />
         <!-- the book view's floating search bar (same component, same behaviour) -->
         <ReadingSearchBar
           :visible="searchVisible"
@@ -1566,6 +1580,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :read-aloud-word="readAloudWord"
           :scope-id="contentRootId"
           :reopen-if-source-changed="fastDocument.reopenIfSourceChanged"
+          :editable="isEditable"
+          :page-filled="pagedEditing?.pageFilled"
           :dir="isRightToLeft ? 'rtl' : 'ltr'"
           @click="onContentClick"
           @select-all="isPagedSelectAll = $event"

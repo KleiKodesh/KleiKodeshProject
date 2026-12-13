@@ -46,6 +46,15 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : S
 const PASTED_LINE_BREAK = new RegExp('\\r\\n?|[\\v\\f' + String.fromCharCode(0x2028, 0x2029) + ']', 'g')
 /** Control characters a .docx cannot hold in text (the tab and line breaks are handled before). */
 const PASTED_CONTROL = new RegExp('[' + String.fromCharCode(0) + '-' + String.fromCharCode(8) + String.fromCharCode(14) + '-' + String.fromCharCode(31) + String.fromCharCode(127) + ']', 'g')
+/**
+ * A block's row in either view: the continuous view's scroller row ([data-index], its text root inside it) or a block
+ * drawn on a page of the Pages view (.paged-block[data-block], its own text root; a block cut by a page edge is drawn on
+ * both pages).
+ */
+const BLOCK_ROW = '[data-index], .paged-block[data-block]'
+const rowBlock = (row: HTMLElement) => Number(row.dataset.index ?? row.dataset.block)
+const rowTextRoot = (row: HTMLElement) => row.matches(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ? row : row.querySelector<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
+
 const NAVIGATION_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
 /** An input the editor replays once the caret is where it belongs (keys typed while a new row was still mounting). */
@@ -62,8 +71,10 @@ export function useFastDocViewEditor(options: {
   session: FastDocViewEditingSession
   fastDocument: Pick<ReturnType<typeof useFastDocViewDocument>,
     'blockAt' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'refetchBlocks' | 'onSpliced' | 'readBlocks' | 'origin' | 'summary'>
-  /** The scroller's viewport: the editing host. */
+  /** The view's scrolling element: the editing host (the continuous view's scroller, or the Pages view's). */
   host: Ref<HTMLElement | null>
+  /** Block `index`'s text root to work in, when the view draws a block more than once (the Pages view); undefined: the one drawn. */
+  blockElement?: (index: number) => HTMLElement | null | undefined
   /** Brings a row into view (the caret's after an edit). */
   revealIndex: (index: number) => void
   /** Lands on a row anywhere in the document (Ctrl+Home / End). */
@@ -93,6 +104,8 @@ export function useFastDocViewEditor(options: {
   const count = () => fastDocument.blockCount.value
 
   function blockElement(index: number): HTMLElement | null {
+    const chosen = options.blockElement?.(index)
+    if (chosen !== undefined) return chosen
     return host.value?.querySelector<HTMLElement>(`[data-index="${index}"] [${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ?? null
   }
 
@@ -102,16 +115,16 @@ export function useFastDocViewEditor(options: {
     if (!root || !root.contains(node)) return null
     let element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
     // a position between rows: the row at `offset`
-    if (element && !element.closest('[data-index]') && node.nodeType === Node.ELEMENT_NODE) {
+    if (element && !element.closest(BLOCK_ROW) && node.nodeType === Node.ELEMENT_NODE) {
       const child = node.childNodes[Math.min(offset, node.childNodes.length - 1)]
       element = child?.nodeType === Node.ELEMENT_NODE ? child as Element : null
       offset = 0
       node = element ?? node
     }
-    const row = element?.closest<HTMLElement>('[data-index]')
-    const text = row?.querySelector<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
+    const row = element?.closest<HTMLElement>(BLOCK_ROW)
+    const text = row && rowTextRoot(row)
     if (!row || !text) return null
-    const block = Number(row.dataset.index)
+    const block = rowBlock(row)
     if (!text.contains(node)) return { block, offset: node.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING ? 0 : domText(text).length }
     return { block, offset: domOffset(text, node, offset) }
   }
@@ -612,15 +625,18 @@ export function useFastDocViewEditor(options: {
     if (places && places[0].block === places[1].block && session.knownText(places[0].block) === undefined && kindAt(places[0].block) === 'paragraph')
       void session.paragraphText(places[0].block).catch((error) => console.error('[FastDocView] reading a paragraph failed', error))
   })
-  watch(() => caretPlace.value && fastDocument.blockAt(caretPlace.value.block), () => {
-    const place = caretPlace.value
+  watch(() => caretPlace.value && fastDocument.blockAt(caretPlace.value.block), () => keepCaret(caretPlace.value), { flush: 'post' })
+  /** The caret put back at `place` when its drawing went away (its row or page drawn again) while the host has the focus. */
+  function keepCaret(place: Place | null): void {
     const root = host.value
     if (!place || !root || hostWindow.document.activeElement !== root) return
     const selection = hostWindow.getSelection()
-    if (selection?.anchorNode && root.contains(selection.anchorNode) && selection.anchorNode.isConnected) return
+    const anchor = selection?.anchorNode
+    const anchorElement = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)
+    if (anchor && root.contains(anchor) && anchor.isConnected && anchorElement?.closest(BLOCK_ROW)) return
     const element = blockElement(place.block)
     if (element) placeCaret(element, Math.min(place.offset, domText(element).length))
-  }, { flush: 'post' })
+  }
 
   // The document drawn anew shorter (an "all" change): the caret's places stay inside it.
   watch(count, (blocks) => {
@@ -695,9 +711,9 @@ export function useFastDocViewEditor(options: {
   /** The texts shown in the mounted rows, to put the caret after what an undo changed. */
   function shownTexts(): Map<number, string> {
     const before = new Map<number, string>()
-    for (const row of host.value?.querySelectorAll<HTMLElement>('[data-index]') ?? []) {
-      const element = row.querySelector<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
-      if (element) before.set(Number(row.dataset.index), domText(element))
+    for (const row of host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []) {
+      const element = rowTextRoot(row)
+      if (element) before.set(rowBlock(row), domText(element))
     }
     return before
   }
@@ -1290,6 +1306,8 @@ export function useFastDocViewEditor(options: {
     selectionLooks,
     applyRunFormat,
     applyParagraphStyle,
+    /** The caret put back where it was when its drawing went away (the Pages view drew its page again). */
+    keepCaret: () => keepCaret(caretPlace.value ?? lastCaret),
     /** The block and text offset of a DOM position in the editing host (a right-clicked word), or null outside every block's text. */
     placeAt: (node: Node, offset: number) => placeOf(node, offset),
     /**
