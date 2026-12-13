@@ -728,7 +728,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       await acquire(aheadStart, aheadEnd, focus)
     })().catch((error: unknown) => {
       // best effort: a copy replaced under it (a save reopened it) is no failure - the scroller asks the new copy itself
-      if (isFastDocViewSourceChangedError(error))
+      if (isFastDocViewSourceChangedError(error) || error instanceof FastDocViewStaleFetchError)
         console.warn('[useFastDocViewDocument: read-ahead] the copy was replaced meanwhile', error)
       else logged('useFastDocViewDocument: read-ahead')(error)
     })
