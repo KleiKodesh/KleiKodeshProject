@@ -92,6 +92,8 @@ export async function runUserSpaceChecks({ page, check, waitFor, consoleErrors, 
     return
   }
   await installPickerSeam(page)
+  const listed = []
+  page.on('console', (m) => { const t = m.text(); if (t.includes('-> listLocalFolder')) listed.push(t) })
   let volume = null
   /** What the service itself says now about the folder's drive (evidence for a page that did not follow). */
   const serviceSays = async () => {
@@ -182,9 +184,12 @@ export async function runUserSpaceChecks({ page, check, waitFor, consoleErrors, 
 
   ps(`Get-Partition -DriveLetter R | Set-Partition -NewDriveLetter S`, 'letter change')
   await expectState('online', 'drive letter R -> S', async () => {
-    const tip = await waitFor('file tooltip on S:', async () => { const t = await fileTip(); return t && /^S:\\/i.test(t) ? t : false }, 20_000)
-      .catch(async () => { throw new Error(`the file's path did not follow: tooltip ${JSON.stringify(await fileTip())}`) })
-    return `, path now ${tip.split('\n')[0]}`
+    // the folder the page lists is the path it asks the service for (page console: "-> listLocalFolder {value: ...}")
+    const asked = await waitFor('listLocalFolder on S:', async () => listed.find((l) => /listLocalFolder .*S:\\kkrigdocs/i.test(l)) ?? false, 20_000)
+      .catch(() => { throw new Error(`the page never listed S:\\${FOLDER}; folders it listed: ${listed.slice(-5).join(' | ') || 'none'}`) })
+    const resolved = await serviceSays()
+    if (!/S:\\\\kkrigdocs/i.test(resolved)) throw new Error(`the service resolves the drive to ${resolved}`)
+    return `, page listed "${oneLine(asked, 80)}", service resolves ${resolved}`
   })
 
   vhd(`Dismount-Vhd '${vhdPath}'`, 'detach')
