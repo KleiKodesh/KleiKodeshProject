@@ -38,6 +38,7 @@ internal static class NoAdminChecks
     private const int THREAD_MODE_BACKGROUND_BEGIN = 0x00010000;
     private const int THREAD_MODE_BACKGROUND_END = 0x00020000;
     private const int ERROR_PROCESS_MODE_ALREADY_BACKGROUND = 402;
+    private const int ERROR_THREAD_MODE_ALREADY_BACKGROUND = 400;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetThreadPriority(IntPtr hThread, int nPriority);
@@ -58,9 +59,100 @@ internal static class NoAdminChecks
             return false;
         }
         int error = Marshal.GetLastWin32Error();
-        if (error != ERROR_PROCESS_MODE_ALREADY_BACKGROUND)
+        // 400 ERROR_THREAD_MODE_ALREADY_BACKGROUND is what a thread in the mode gets (402 is the process-mode code)
+        if (error != ERROR_THREAD_MODE_ALREADY_BACKGROUND && error != ERROR_PROCESS_MODE_ALREADY_BACKGROUND)
             throw new InvalidOperationException($"background probe: unexpected error {error}");
         return true;
+    }
+
+    // ── Resumable folder walk + drive walk gate ───────────────────────────────
+
+    /// <summary>
+    /// --resumable-walk-selftest --root DIR: builds a small tree under DIR (an empty scratch folder), walks it into a fresh
+    /// index beside it, then checks: a full pass indexes every file; a deleted file and a deleted folder leave the index and a
+    /// new file enters it on the next pass; a pass cancelled after a checkpoint resumes there (walks only the rest) and ends
+    /// with the same documents; the walk runs in background mode and leaves it; the drive gate lets a folder listing in at a
+    /// long walk's checkpoint.
+    /// </summary>
+    public static int RunResumableWalk(string scratch)
+    {
+        _failures = 0;
+        string root = Path.Combine(Path.GetFullPath(scratch), "tree");
+        string indexDir = Path.Combine(Path.GetFullPath(scratch), "index");
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+        if (Directory.Exists(indexDir)) Directory.Delete(indexDir, true);
+        int total = 0;
+        for (int d = 0; d < 6; d++)
+            for (int s = 0; s < 3; s++)
+            {
+                string dir = Path.Combine(root, "dir" + d, "sub" + s);
+                Directory.CreateDirectory(dir);
+                for (int f = 0; f < 5; f++) { File.WriteAllText(Path.Combine(dir, $"walkfile{d}{s}{f}.pdf"), "x"); total++; }
+            }
+        File.WriteAllText(Path.Combine(root, "rootfile.pdf"), "x"); total++;
+        File.WriteAllText(Path.Combine(root, "ignored.xyz"), "x");
+        char drive = char.ToUpperInvariant(root[0]);
+        string lowerRoot = root.ToLowerInvariant().TrimEnd('\\');
+
+        using (var index = new LocalFileIndex(indexDir))
+        {
+            bool backgroundSeen = false;
+            long written = index.WalkDriveResumable(drive, true, null, _ => backgroundSeen |= InBackgroundMode(), CancellationToken.None, lowerRoot);
+            Check(written == total, $"full pass wrote every file ({written} of {total})");
+            Check(index.Count() == total, $"index holds every file ({index.Count()})");
+            Check(backgroundSeen, "walk ran in background mode");
+            Check(!InBackgroundMode(), "background mode left after the walk");
+            var state = LocalFileIndex.LoadWalkState(indexDir, drive);
+            Check(state.ResumeAfter is null && state.LastCompletedUtcTicks > 0, "completed pass recorded on disk");
+            Check(index.WalkNeedOf(drive, false) == LocalFileIndex.DriveWalkNeed.None, "no new pass due right after one completed");
+
+            File.Delete(Path.Combine(root, "dir0", "sub0", "walkfile000.pdf"));
+            Directory.Delete(Path.Combine(root, "dir1"), true);
+            File.WriteAllText(Path.Combine(root, "dir2", "newfile.pdf"), "x");
+            int expected = total - 1 - 15 + 1;
+            index.WalkDriveResumable(drive, true, null, null, CancellationToken.None, lowerRoot);
+            Check(index.Count() == expected, $"after delete/add the index holds {expected} ({index.Count()})");
+            Check(index.Search("walkfile000").Count == 0, "deleted file left the index");
+            Check(index.Search("walkfile100").Count == 0, "files of a deleted folder left the index");
+            Check(index.Search("newfile").Count == 1, "new file entered the index");
+
+            // resume: checkpoint every 5 files, cancel once 30 are written
+            int saved = LocalFileIndex.WalkCommitEveryFiles;
+            LocalFileIndex.WalkCommitEveryFiles = 5;
+            try
+            {
+                using var cts = new CancellationTokenSource();
+                try
+                {
+                    index.WalkDriveResumable(drive, true, null, n => { if (n >= 30) cts.Cancel(); }, cts.Token, lowerRoot);
+                    Check(false, "cancelled walk threw");
+                }
+                catch (OperationCanceledException) { }
+                state = LocalFileIndex.LoadWalkState(indexDir, drive);
+                Check(!string.IsNullOrEmpty(state.ResumeAfter), $"checkpoint saved: {state.ResumeAfter}");
+                Check(index.WalkNeedOf(drive, false) == LocalFileIndex.DriveWalkNeed.Resume, "next time resumes");
+                long rest = index.WalkDriveResumable(drive, false, null, null, CancellationToken.None, lowerRoot);
+                Check(rest > 0 && rest < expected, $"resume walked only the rest ({rest} of {expected})");
+                Check(index.Count() == expected, $"after resume the index holds {expected} ({index.Count()})");
+            }
+            finally { LocalFileIndex.WalkCommitEveryFiles = saved; }
+        }
+
+        // gate: a short listing waits for the long walk and gets in at its checkpoint
+        using (var hold = LocalDriveWalkGate.EnterLong('Q', CancellationToken.None))
+        {
+            bool shortGotIn = false;
+            var t = new Thread(() => { using (LocalDriveWalkGate.EnterShort('Q', CancellationToken.None)) shortGotIn = true; Thread.Sleep(200); });
+            t.Start();
+            Thread.Sleep(300);
+            Check(!shortGotIn, "short listing waits while the long walk holds the drive");
+            hold.YieldIfWanted(CancellationToken.None);
+            Check(shortGotIn, "short listing got in at the long walk's checkpoint");
+            t.Join();
+        }
+
+        Console.WriteLine(_failures == 0 ? "resumable walk selftest: all ok" : $"resumable walk selftest: {_failures} FAILED");
+        return _failures;
     }
 
     public static int RunCrawler(char drive)

@@ -25,6 +25,14 @@ public sealed class UserSpaceFolderIndexMeta
         set => _pdfsWaitingForText = new HashSet<string>(value ?? [], StringComparer.OrdinalIgnoreCase);
     }
     private HashSet<string> _pdfsWaitingForText = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Files (Windows form) whose indexing failed, with their stamp (size:write time) then: a file the index does not hold
+    /// counts as new to a change scan by file times, and these must not be retried on every pass - only once they change.</summary>
+    public Dictionary<string, string> FailedFiles
+    {
+        get => _failedFiles;
+        set => _failedFiles = new Dictionary<string, string>(value ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
+    }
+    private Dictionary<string, string> _failedFiles = new(StringComparer.OrdinalIgnoreCase);
 
     public static UserSpaceFolderIndexMeta? TryRead(string indexDirectory)
     {

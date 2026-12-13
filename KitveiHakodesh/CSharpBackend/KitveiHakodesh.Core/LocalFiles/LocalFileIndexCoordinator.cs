@@ -46,7 +46,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
     /// the pass is delta-based (existing entries are re-stamped, not re-analyzed), so a
     /// no-change rescan is much cheaper than the first build.
     /// </summary>
-    private static readonly TimeSpan RescanInterval = TimeSpan.FromHours(24);
+    private static readonly TimeSpan RescanInterval = LocalFileIndex.FullRescanInterval;
 
     // ── Excluded folders ──────────────────────────────────────────────────────
     // Storage AND filtering both live in Core's LocalFileIndexExcludedFolders. These are thin pass-throughs

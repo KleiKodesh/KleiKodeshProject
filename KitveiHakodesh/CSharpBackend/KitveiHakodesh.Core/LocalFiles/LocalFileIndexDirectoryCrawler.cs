@@ -39,15 +39,46 @@ namespace KitveiHakodesh.Core.LocalFiles
             Action<int>       progress = null,
             CancellationToken ct       = default)
         {
-            char drive = char.ToUpper(driveLetter);
-            List<string> paths = null;
+            if (TryEnumerateMftPaths(driveLetter, status, progress, ct, out var paths))
+                return paths;
 
+            // The walk reads every folder of the drive: lowest CPU, I/O and memory priority
+            // (Windows background mode), so it never slows the user's programs. Same thread from
+            // begin to end: the mode is per thread, and this loop is synchronous.
+            using (EnterBackgroundMode(char.ToUpper(driveLetter), status))
+            {
+                var fallback = new List<string>();
+                foreach (var path in EnumeratePaths(driveLetter, progress, ct))
+                    fallback.Add(path);
+                return fallback;
+            }
+        }
+
+        /// <summary>
+        /// The fast MFT crawl alone: true with every indexable path (lower-cased) when it worked;
+        /// false when it is blocked (not elevated, volume refused, not NTFS) or found nothing, so
+        /// the caller walks the folders instead.
+        /// </summary>
+        public static bool TryEnumerateMftPaths(
+            char              driveLetter,
+            Action<string>    status,
+            Action<int>       progress,
+            CancellationToken ct,
+            out List<string>  paths)
+        {
+            char drive = char.ToUpper(driveLetter);
+            paths = null;
             try
             {
                 var collected = new List<string>();
                 foreach (var path in LocalFileIndexMftCrawler.EnumeratePaths(driveLetter, progress, ct))
                     collected.Add(path);
-                paths = collected;
+                if (collected.Count > 0)
+                {
+                    paths = collected;
+                    return true;
+                }
+                status?.Invoke($"{drive}: MFT crawl returned no paths — falling back to directory walk");
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
@@ -55,42 +86,52 @@ namespace KitveiHakodesh.Core.LocalFiles
                 status?.Invoke(
                     $"{drive}: MFT crawl blocked ({ex.Message}) — falling back to directory walk");
             }
+            return false;
+        }
 
-            if (paths != null && paths.Count > 0)
-                return paths;
-
-            if (paths != null)
-                status?.Invoke(
-                    $"{drive}: MFT crawl returned no paths — falling back to directory walk");
-
-            // The walk reads every folder of the drive, and without USN journal access it runs
-            // in full at every start: lowest CPU, I/O and memory priority (Windows background
-            // mode), so it never slows the user's programs. Same thread from begin to end: the
-            // mode is per thread, and this loop is synchronous.
+        /// <summary>
+        /// Puts the CALLING thread in Windows background mode (lowest CPU, I/O and memory
+        /// priority) until disposed. Dispose on the same thread (no await inside). A refused
+        /// begin is reported through <paramref name="status"/> and the walk runs as it is.
+        /// </summary>
+        public static IDisposable EnterBackgroundMode(char drive, Action<string> status)
+        {
             bool background = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
             if (!background)
             {
                 int error = Marshal.GetLastWin32Error();
-                status?.Invoke(error == ERROR_PROCESS_MODE_ALREADY_BACKGROUND
+                status?.Invoke(error is ERROR_THREAD_MODE_ALREADY_BACKGROUND or ERROR_PROCESS_MODE_ALREADY_BACKGROUND
                     ? $"{drive}: thread already in background mode — walking in it"
                     : $"{drive}: background priority refused (error {error}) — walking at normal priority");
             }
-            try
+            return new BackgroundModeScope(background, Environment.CurrentManagedThreadId);
+        }
+
+        private sealed class BackgroundModeScope : IDisposable
+        {
+            private bool _active;
+            private readonly int _threadId;
+
+            public BackgroundModeScope(bool active, int threadId) { _active = active; _threadId = threadId; }
+
+            public void Dispose()
             {
-                var fallback = new List<string>();
-                foreach (var path in EnumeratePaths(driveLetter, progress, ct))
-                    fallback.Add(path);
-                return fallback;
-            }
-            finally
-            {
+                if (!_active) return;
+                _active = false;
+                if (Environment.CurrentManagedThreadId != _threadId)
+                {
+                    HandledErrorLog.Report("LocalFileIndexDirectoryCrawler.EnterBackgroundMode",
+                        new InvalidOperationException("background mode left on another thread than the one that entered it"));
+                    return;
+                }
                 // A pool thread must not stay in background mode: a refused END is reported.
-                if (background && !SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END))
-                    HandledErrorLog.Report("LocalFileIndexDirectoryCrawler.EnumeratePathsWithFallback",
+                if (!SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END))
+                    HandledErrorLog.Report("LocalFileIndexDirectoryCrawler.EnterBackgroundMode",
                         new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "leaving thread background mode failed"));
             }
         }
 
+        private const int ERROR_THREAD_MODE_ALREADY_BACKGROUND = 400;
         private const int ERROR_PROCESS_MODE_ALREADY_BACKGROUND = 402;
         private const int THREAD_MODE_BACKGROUND_BEGIN = 0x00010000;
         private const int THREAD_MODE_BACKGROUND_END = 0x00020000;

@@ -144,6 +144,9 @@ namespace KitveiHakodesh.Core.LocalFiles
 
             public void DeleteWildcard(string pattern) => DeleteDocuments(EnginePathWildcardQuery(pattern));
 
+            /// <summary>Deletes the documents an engine query (JSON) matches.</summary>
+            public void DeleteQuery(string queryJson) => DeleteDocuments(queryJson);
+
             private void DeleteDocuments(string queryJson) { lock (_lock) { Flush(); _writer.Delete(queryJson); } }
 
             public void Commit() { lock (_lock) { Flush(); _writer.Commit(EnginePayload); } }

@@ -154,6 +154,8 @@ namespace KitveiHakodesh.Core.LocalFiles
                 // Without the cursors Build crawls every drive in full (see EngineIndexFormatVersion).
                 foreach (var cursor in System.IO.Directory.GetFiles(indexPath, "usn_cursor_*.bin"))
                     File.Delete(cursor);
+                foreach (var walkState in System.IO.Directory.GetFiles(indexPath, "walk_state_*.txt"))
+                    File.Delete(walkState);
                 DeleteLuceneFiles(indexPath);
                 docs = DocumentsIndex.Create(engineDir, EngineSchemaSpec);
             }
@@ -179,8 +181,8 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         /// <summary>True when a crawled index can be reopened cheaply: the engine index plus at
         /// least one drive's USN cursor (saved once that drive is crawled; the reopen then replays
-        /// only the changes). A copy without journal access (console / portable) has no cursors
-        /// and re-crawls on every open, so it reads as not built. Cheap file checks only.</summary>
+        /// only the changes). A copy without journal access has no cursors and reads as not built, so
+        /// the starter opens it at once and its Build walks (resumes) whatever pass is due. Cheap file checks only.</summary>
         public static bool IsBuilt(string indexPath) =>
             File.Exists(System.IO.Path.Combine(indexPath, EngineSubfolder, EngineSchemaFile))
             && System.IO.Directory.Exists(indexPath)
@@ -288,6 +290,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             // A drive's USN cursor is saved only once its changes are committed (as ApplyDelta
             // does): a cursor saved before the commit would skip those changes after a crash.
             var pendingCursors = new List<(char Letter, LocalFileIndexUsnJournal.Cursor Cursor)>();
+            var mftRebuiltDrives = new List<char>();
             ReportProgress(0);
             foreach (var drive in drives)
             {
@@ -331,21 +334,48 @@ namespace KitveiHakodesh.Core.LocalFiles
                 {
                     fullCrawlReason?.Invoke($"{letter}: no saved journal cursor (first build, or an earlier run had no journal access)");
                 }
-                // Full rebuild for this drive: MFT crawl with automatic fallback to
-                // a recursive directory walk when the MFT is blocked or yields nothing.
-                var paths = LocalFileIndexDirectoryCrawler.EnumeratePathsWithFallback(
-                    letter,
-                    msg => progress?.Invoke(msg),
-                    count =>
+                // Full rebuild for this drive: the MFT crawl when it can be read (elevated); else
+                // the resumable folder walk, and only when it is due (LocalFileIndex.ResumableWalk.cs).
+                if (!LocalFileIndexDirectoryCrawler.TryEnumerateMftPaths(
+                        letter,
+                        msg => progress?.Invoke(msg),
+                        count =>
+                        {
+                            progress?.Invoke($"Crawling {letter}:… {count:N0} entries");
+                            ReportProgress(count);
+                        },
+                        ct,
+                        out var paths))
+                {
+                    DriveWalkNeed need = WalkNeedOf(letter, previousEntryCount == 0);
+                    if (need == DriveWalkNeed.None)
                     {
-                        progress?.Invoke($"Crawling {letter}:… {count:N0} entries");
-                        ReportProgress(count);
-                    },
-                    ct);
+                        progress?.Invoke($"✓ {letter}: folder walk done less than {FullRescanInterval.TotalHours:0} h ago — kept (the folder watcher follows changes)");
+                    }
+                    else
+                    {
+                        long nextReport = 1000;
+                        long walked = WalkDriveResumable(letter, need == DriveWalkNeed.NewPass, progress, count =>
+                        {
+                            if (count < nextReport) return;
+                            nextReport = count + 1000;
+                            progress?.Invoke($"Walking {letter}:… {count:N0} entries");
+                            ReportProgress(count);
+                        }, ct);
+                        entriesInFinishedDrives += walked;
+                        // a cursor only after a walk: one taken after a skipped walk would hide what changed while closed
+                        try { pendingCursors.Add((letter, LocalFileIndexUsnJournal.GetCurrentCursor(letter))); }
+                        catch { /* no USN access (non-admin / non-NTFS): the folder watcher and the daily walk keep the drive current */ }
+                    }
+                    drivesDone++;
+                    ReportProgress(0);
+                    continue;
+                }
 
                 ct.ThrowIfCancellationRequested();
                 progress?.Invoke($"Writing {paths.Count:N0} paths for {letter}:…");
                 RebuildDrive(letter, paths);
+                mftRebuiltDrives.Add(letter);
 
                 try
                 {
@@ -353,8 +383,8 @@ namespace KitveiHakodesh.Core.LocalFiles
                 }
                 catch
                 {
-                    // No USN access (non-admin / non-NTFS) — without a cursor the next
-                    // startup simply does another full build via the fallback path.
+                    // No USN access — the drive is unwatched; its completed pass is recorded
+                    // after the commit, so the daily walk counts from now.
                 }
                 progress?.Invoke($"✓ {letter}: full rebuild done ({paths.Count:N0} paths)");
                 entriesInFinishedDrives += paths.Count;
@@ -369,6 +399,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                 try { LocalFileIndexUsnJournal.SaveCursor(_indexPath, letter, cursor); }
                 catch (Exception ex) { HandledErrorLog.Report("LocalFileIndex.SaveCursor", ex); }
             }
+            foreach (var letter in mftRebuiltDrives) MarkWalkCompleted(letter);
             _view.RefreshBlocking();
             progress?.Invoke($"Index ready — {Count():N0} total paths");
 
@@ -1044,16 +1075,25 @@ namespace KitveiHakodesh.Core.LocalFiles
             Interlocked.Increment(ref _backgroundWrites);
             try
             {
-                lock (_rebuildLock)
-                {
-                    var paths = LocalFileIndexDirectoryCrawler.EnumeratePathsWithFallback(driveLetter, ct: ct);
-                    ct.ThrowIfCancellationRequested();
-                    RebuildDrive(driveLetter, paths);
-                    _writer.Commit();
-                    _view.RefreshBlocking();
-                }
+                lock (_rebuildLock) RescanDriveLocked(driveLetter, newPass: true, ct);
             }
             finally { Interlocked.Decrement(ref _backgroundWrites); }
+        }
+
+        /// <summary>One drive in full, under <c>_rebuildLock</c>: from the MFT when it can be read (elevated, as before), else the
+        /// resumable folder walk (a new pass, or the one in progress unless <paramref name="newPass"/>).</summary>
+        private void RescanDriveLocked(char driveLetter, bool newPass, CancellationToken ct)
+        {
+            if (LocalFileIndexDirectoryCrawler.TryEnumerateMftPaths(driveLetter, null, null, ct, out var paths))
+            {
+                ct.ThrowIfCancellationRequested();
+                RebuildDrive(driveLetter, paths);
+                _writer.Commit();
+                _view.RefreshBlocking();
+                MarkWalkCompleted(driveLetter);
+                return;
+            }
+            WalkDriveResumable(driveLetter, newPass, null, null, ct);
         }
 
         /// <summary>
@@ -1130,8 +1170,8 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// Sleeps in short slices so cancellation is responsive, and rebuilds whenever a
         /// full interval has elapsed since the last rescan.
         ///
-        /// Deliberately does NOT rescan immediately on start: Build has just run, so the
-        /// index is fresh. The first rescan lands one interval later.
+        /// Each drive's due time comes from its walk state on disk (last completed pass +
+        /// interval), so it holds across program runs; a pass cut short resumes.
         /// </summary>
         private void RescanLoop(
             TimeSpan interval,
@@ -1139,7 +1179,12 @@ namespace KitveiHakodesh.Core.LocalFiles
             Action<string> onRescan,
             Action<string, Exception> onError)
         {
-            lock (_rescanLock) _lastRescanUtc = DateTime.UtcNow;
+            // The walk's progress and the last completed pass are kept per drive on disk
+            // (LocalFileIndex.ResumableWalk.cs), so the interval counts across program runs: a
+            // pass is due when the drive's last completed one is older than the interval, and a
+            // pass cut short resumes. Build has just walked whatever was due at startup.
+            // _lastRescanUtc holds the last FAILED attempt: a failing walk waits an hour.
+            lock (_rescanLock) _lastRescanUtc = DateTime.MinValue;
 
             // Poll in slices rather than one long sleep: a machine that suspends and
             // resumes must not skip a rescan, and cancellation must not wait a full day.
@@ -1155,28 +1200,34 @@ namespace KitveiHakodesh.Core.LocalFiles
 
                 if (ct.IsCancellationRequested || _liveUpdatesStopped) return;
 
-                DateTime last;
-                lock (_rescanLock) last = _lastRescanUtc;
-                if (DateTime.UtcNow - last < interval) continue;
+                DateTime lastFailure;
+                lock (_rescanLock) lastFailure = _lastRescanUtc;
+                if (DateTime.UtcNow - lastFailure < WalkRetryAfterFailure) continue;
 
-                try
+                List<char> unwatched;
+                lock (_liveThreads) unwatched = _unwatchedDrives.ToList();
+                foreach (char letter in unwatched)
                 {
-                    onRescan?.Invoke("Rescanning file index (no live file-system watcher)");
+                    if (ct.IsCancellationRequested || _liveUpdatesStopped) return;
+                    DriveWalkNeed need = WalkNeedOf(letter, indexEmpty: false);
+                    if (need == DriveWalkNeed.None) continue;
+                    try
+                    {
+                        onRescan?.Invoke(need == DriveWalkNeed.Resume
+                            ? $"Resuming the folder walk of {letter}: (no live USN watcher)"
+                            : $"Rescanning {letter}: (no live USN watcher; last full pass over {interval.TotalHours:0} h ago)");
 
-                    Interlocked.Increment(ref _backgroundWrites);
-                    try { lock (_rebuildLock) Build(null, ct); }
-                    finally { Interlocked.Decrement(ref _backgroundWrites); }
-                }
-                catch (OperationCanceledException) { return; }
-                catch (Exception ex)
-                {
-                    onError?.Invoke("Periodic index rescan failed", ex);
-                }
-                finally
-                {
-                    // Stamp even on failure so a persistently failing rescan retries on
-                    // the next interval instead of spinning every minute.
-                    lock (_rescanLock) _lastRescanUtc = DateTime.UtcNow;
+                        Interlocked.Increment(ref _backgroundWrites);
+                        try { lock (_rebuildLock) RescanDriveLocked(letter, need == DriveWalkNeed.NewPass, ct); }
+                        finally { Interlocked.Decrement(ref _backgroundWrites); }
+                    }
+                    catch (OperationCanceledException) { return; }
+                    catch (Exception ex)
+                    {
+                        lock (_rescanLock) _lastRescanUtc = DateTime.UtcNow;
+                        onError?.Invoke($"Periodic index rescan of {letter}: failed", ex);
+                        break;
+                    }
                 }
             }
         }

@@ -1,5 +1,6 @@
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.FastDocView;
+using KitveiHakodesh.Core.LocalFiles;
 using SeforimSearch.Engine;
 
 namespace KitveiHakodesh.Core.UserSpace;
@@ -47,6 +48,9 @@ internal static class UserSpaceFolderIndexPass
         List<string> deleted;
         UserSpaceFolderChangeMarker nextMarker;
         var folders = new[] { entry.Folder };
+        // the folder is listed (no USN journal, or the first pass) on the drive the file index may be walking: one walk per drive
+        char drive = entry.Folder.Length >= 2 && entry.Folder[1] == ':' && char.IsAsciiLetter(entry.Folder[0]) ? entry.Folder[0] : '\0';
+        using LocalDriveWalkGate.Hold? walkGate = drive != '\0' ? LocalDriveWalkGate.EnterShort(drive, token) : null;
         if (meta.Marker is null)
         {
             nextMarker = UserSpaceFolderChangeScan.Capture(folders);   // BEFORE the listing: a file written meanwhile is found next time
@@ -58,15 +62,21 @@ internal static class UserSpaceFolderIndexPass
         {
             UserSpaceFolderChanges changes = UserSpaceFolderChangeScan.Scan(folders, skippedFolders, meta.Marker,
                 stamps.Keys.Select(UserSpaceFolderIndexPaths.WindowsForm).ToList(), token, IsIndexedFile,
-                (path, info) => stamps.TryGetValue(UserSpaceFolderIndexPaths.EngineForm(path), out string? stored) && stored != StampOf(info));
+                // listed by file times: a file the index does not hold is new to it even with old times (moved or renamed in
+                // keeps its times); a PDF waiting for its text has no document yet and is already queued
+                (path, info) => stamps.TryGetValue(UserSpaceFolderIndexPaths.EngineForm(path), out string? stored)
+                    ? stored != StampOf(info)
+                    : !IsWaitingPdf(entry, path) && !(meta.FailedFiles.TryGetValue(path, out string? failedStamp) && failedStamp == StampOf(info)));
             candidates = changes.Changed;
             deleted = changes.Deleted;
             nextMarker = changes.Marker;
         }
+        walkGate?.Dispose();   // listed: the reading of the files below is not a walk
         lock (entry.State) { entry.State.FilesToCheck = candidates.Count + deleted.Count; entry.State.FilesChecked = 0; }
         report();
 
         var waitingPdfs = new HashSet<string>(meta.PdfsWaitingForText, StringComparer.OrdinalIgnoreCase);
+        var failedFiles = new Dictionary<string, string>(meta.FailedFiles, StringComparer.OrdinalIgnoreCase);
         bool wroteAnything = false;
         // counted as files go in and out, not listed: Documents() returns every document (per commit that grows quadratic)
         int documents = stamps.Count;
@@ -94,6 +104,7 @@ internal static class UserSpaceFolderIndexPass
                 {
                     DeleteSidecarDirectory(entry, path);
                     waitingPdfs.Remove(path);
+                    failedFiles.Remove(path);
                 }
                 sinceCommit += deleted.Count;
                 wroteAnything = true;
@@ -107,6 +118,7 @@ internal static class UserSpaceFolderIndexPass
                 try
                 {
                     isNew = !stamps.ContainsKey(UserSpaceFolderIndexPaths.EngineForm(path));
+                    failedFiles.Remove(path);
                     if (IndexFile(entry, path, stamps, waitingPdfs, Writer, token))
                     {
                         // a PDF is counted when its text is put: a changed one's old document was deleted here
@@ -124,6 +136,8 @@ internal static class UserSpaceFolderIndexPass
                     // FastDocView file's old document went with its failed put (IndexFile takes the partial one out)
                     if (!isNew && !IsPdf(path)) { documents--; wroteAnything = true; }
                     lock (entry.State) entry.State.FilesFailed++;
+                    try { failedFiles[path] = StampOf(new FileInfo(path)); }
+                    catch (Exception stampError) when (stampError is IOException or UnauthorizedAccessException) { }
                     HandledErrorLog.Report($"Folder index {entry.Folder}: could not index {path}", exception);
                 }
                 if (IsPdf(path) && waitingPdfs.Contains(path))
@@ -147,6 +161,8 @@ internal static class UserSpaceFolderIndexPass
             // the merge to one segment and the FM sidecar (leading-* and fuzzy words) come ONCE per change, after the pass and
             // its PDFs, from the PDF thread (the caller's HoldForPass): never in the middle of a pass and again after it
             meta.Marker = nextMarker;
+            foreach (string gone in failedFiles.Keys.Where(p => !File.Exists(p)).ToList()) failedFiles.Remove(gone);
+            meta.FailedFiles = failedFiles;
             meta.LastPassUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             lock (entry.State)
             {
@@ -195,6 +211,11 @@ internal static class UserSpaceFolderIndexPass
         UserSpaceFolderIndexFastDocViewText.IndexFile(writer(), path, enginePath, stamp,
             UserSpaceFolderIndexPaths.FastDocViewSidecarDirectory(entry.Directory, path), token);
         return true;
+    }
+
+    private static bool IsWaitingPdf(UserSpaceFolderIndexEntry entry, string path)
+    {
+        lock (entry.State) return entry.Meta.PdfsWaitingForText.Contains(path);
     }
 
     internal static void BuildFmSidecar(UserSpaceFolderIndexEntry entry)
