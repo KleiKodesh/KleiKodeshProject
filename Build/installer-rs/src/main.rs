@@ -72,11 +72,7 @@ fn main() {
 /// No window: updates exactly what is installed (or installs everything on a fresh machine).
 fn run_silent(layout: &Layout, payload: Option<&Payload>, installed: &HashSet<Product>, uninstall: bool, close_apps: bool, english: bool) -> i32 {
     // A fresh silent install brings everything but the opt-in standalone calendar.
-    let products = if installed.is_empty() {
-        products::ALL.into_iter().filter(|p| *p != Product::CalendarApp).collect()
-    } else {
-        installed.clone()
-    };
+    let products = if installed.is_empty() { products::ALL.into_iter().filter(|p| *p != Product::CalendarApp).collect() } else { installed.clone() };
     let request = Request {
         action: if uninstall { Action::Uninstall } else { Action::Apply },
         products,
