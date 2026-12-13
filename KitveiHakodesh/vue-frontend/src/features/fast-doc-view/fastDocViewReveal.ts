@@ -14,17 +14,35 @@ export interface VerticalSpan { top: number; bottom: number }
 export function revealScroll(view: VerticalSpan, blockBox: VerticalSpan, matchRect: () => VerticalSpan | null): number | null {
   const height = view.bottom - view.top
   let box = blockBox
-  if (blockBox.bottom - blockBox.top > height) box = matchRect() ?? { top: blockBox.top, bottom: blockBox.top }
+  if (blockBox.bottom - blockBox.top > height) {
+    const match = matchRect()
+    // no rect for the match: the block, taller than the viewport, goes to its top (newScrollTop = boxStartY)
+    if (!match) return blockBox.top >= view.top && blockBox.top <= view.bottom ? null : blockBox.top - view.top
+    box = match
+  }
   if (box.top >= view.top && box.bottom <= view.bottom) return null
   if (box.bottom - box.top > height) return box.top - view.top
   return (box.top + box.bottom) / 2 - (view.top + view.bottom) / 2
 }
 
-/** Scrolls by `delta`: at once when it is at most one line (ScrollType.Immediate), else smooth. Returns the behavior. */
-export function applyRevealScroll(viewport: HTMLElement, delta: number, lineHeight: number): ScrollBehavior {
-  const behavior: ScrollBehavior = Math.abs(delta) <= lineHeight ? 'instant' : 'smooth'
-  viewport.scrollBy({ top: delta, behavior })
-  return behavior
+/**
+ * The scroll a viewport can really make: viewLines.ts onRevealRangeRequest validates the desired scrollTop first
+ * (viewLayout.validateScrollPosition -> scrollable.ts ScrollState.withScrollPosition: scrollTop + height > scrollHeight
+ * -> scrollHeight - height; scrollTop < 0 -> 0), and only then compares the delta with the line height.
+ */
+export function validRevealDelta(delta: number, scrollTop: number, scrollHeight: number, clientHeight: number): number {
+  let target = scrollTop + delta
+  if (target + clientHeight > scrollHeight) target = scrollHeight - clientHeight
+  if (target < 0) target = 0
+  return target - scrollTop
+}
+
+/** Scrolls by `delta` (validated): at once when it is at most one line (ScrollType.Immediate), else smooth. */
+export function applyRevealScroll(viewport: HTMLElement, delta: number, lineHeight: number): { behavior: ScrollBehavior; delta: number } {
+  const valid = validRevealDelta(delta, viewport.scrollTop, viewport.scrollHeight, viewport.clientHeight)
+  const behavior: ScrollBehavior = Math.abs(valid) <= lineHeight ? 'instant' : 'smooth'
+  if (valid !== 0) viewport.scrollBy({ top: valid, behavior })
+  return { behavior, delta: valid }
 }
 
 /**

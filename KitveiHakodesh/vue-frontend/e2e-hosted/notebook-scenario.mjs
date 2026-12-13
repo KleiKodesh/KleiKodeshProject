@@ -584,6 +584,54 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     return `the file's copy landed on offset ${'טאב\tבגד '.length} (after a tab); the key replaced the match`
   })
 
+  await check('notebook: find in a paragraph taller than the viewport: no scroll when the match shows, centred when not', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    const words = (n) => Array.from({ length: n }, (_, i) => `מילה${i % 10}`).join(' ')
+    await page.evaluate((text) => window.__fastDocViewTest.pastePlain(text), `${words(2500)} כתום ${words(300)}`)
+    await settle()
+    const geometry = () => page.evaluate(() => {
+      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+      const row = [...document.querySelectorAll('[data-index]')].find((r) => r.textContent.includes('כתום'))
+      const view = host.getBoundingClientRect()
+      const box = row?.getBoundingClientRect()
+      const highlight = CSS.highlights.get('fast-doc-view-inactive-selection')
+      const range = highlight && [...highlight][0]
+      const sel = range?.toString() === 'כתום' ? range.getBoundingClientRect() : null
+      return { scrollTop: host.scrollTop, viewTop: view.top, viewHeight: view.height, rowTop: box?.top ?? null, rowHeight: box?.height ?? 0,
+               match: sel && { top: sel.top - view.top, bottom: sel.bottom - view.top } }
+    })
+    await waitFor('the tall paragraph drawn', async () => { const g = await geometry(); return g.rowHeight > g.viewHeight * 1.5 }, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await geometry())}`) })
+    // the paragraph's top at the viewport's top: the match (near its end) is below the viewport
+    await page.evaluate(() => {
+      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+      const row = [...document.querySelectorAll('[data-index]')].find((r) => r.textContent.includes('כתום'))
+      host.scrollTop += row.getBoundingClientRect().top - host.getBoundingClientRect().top
+    })
+    await sleep(300)
+    const findOnce = async () => {
+      await page.keyboard.press('Control+f')
+      const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+      await input.waitFor({ timeout: 5_000 })
+      await input.fill('כתום')
+      await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'כתום' && !st.isSearching && st.matchCount === 1 }, 15_000)
+      await input.press('Enter')
+      await waitFor('the match selected', async () => !!(await geometry()).match, 15_000)
+      await sleep(800)                                     // a smooth scroll ends
+      return geometry()
+    }
+    const first = await findOnce()
+    const mid = (first.match.top + first.match.bottom) / 2
+    if (Math.abs(mid - first.viewHeight / 2) > 40) throw new Error(`not centred: ${JSON.stringify(first)}`)
+    await page.keyboard.press('Escape')
+    // the match now shows (the paragraph still taller than the viewport): a second find does not scroll
+    const second = await findOnce()
+    if (Math.abs(second.scrollTop - first.scrollTop) > 1) throw new Error(`scrolled though the match showed: ${first.scrollTop} -> ${second.scrollTop}`)
+    await page.keyboard.press('Escape')
+    return `paragraph ${Math.round(first.rowHeight)} px in a ${Math.round(first.viewHeight)} px viewport; hidden match centred (middle at ${Math.round(mid)} px); shown match not scrolled`
+  })
+
   await check('notebook: an Enter drawn while a save is out counts its row once', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')

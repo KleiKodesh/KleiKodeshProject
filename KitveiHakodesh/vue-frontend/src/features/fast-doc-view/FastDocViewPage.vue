@@ -1282,7 +1282,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
       const root = viewport?.querySelector<HTMLElement>('[data-fast-doc-view-text-root]')
       if (!viewport || !root) return null
       const lineHeight = lineHeightOf(root)
-      return { behavior: applyRevealScroll(viewport, delta, lineHeight), lineHeight }
+      return { ...applyRevealScroll(viewport, delta, lineHeight), lineHeight }
     },
     /** Editing: a plain-text paste at the caret, as the context menu's Paste. */
     pastePlain: (text: string) => editor?.pasteText(text),

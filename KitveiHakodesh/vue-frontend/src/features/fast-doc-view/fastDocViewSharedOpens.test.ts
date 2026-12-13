@@ -200,6 +200,66 @@ describe('fastDocViewSharedOpens', () => {
     await editor.release()
   })
 
+  describe('a view\'s own drawn edit that comes back as the whole content', () => {
+    async function drawingView() {
+      const { api, opened } = fakeApi()
+      const fullApi = {
+        ...api,
+        open: async (path: string) => { opened.push(path); return summaryOf(`doc-${opened.length}`, { isIndexComplete: true }) },
+        headings: async () => [],
+        weights: async () => new Int32Array(10),
+        blocks: async (_id: string, first: number, count: number) =>
+          Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `b ${first + i}`, notes: [] })),
+      } as unknown as FastDocViewApi
+      const scope = effectScope()
+      const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
+      await view.open('C:/x.docx')
+      const notebook = await acquireSharedOpen(fullApi, 'C:/x.docx', 'editor')
+      await view.ensureBlocks(0, 10)
+      const enter = (block: number) => view.drawLocally(block, block, [{ kind: 'paragraph', html: 'a' }, { kind: 'paragraph', html: 'b' }])
+      const done = async () => { scope.stop(); await notebook.release() }
+      return { view, notebook, enter, done }
+    }
+
+    it('one draw: counted once', async () => {
+      const { view, notebook, enter, done } = await drawingView()
+      enter(4)
+      expect(view.blockCount.value).toBe(11)
+      notebook.noteContentChanged({ kind: 'all', blockCount: 11, origin: view.origin, drawnShift: 1 })
+      expect(view.blockCount.value).toBe(11)
+      expect(view.ownEditsCameBackWhole()).toBe(1)
+      await done()
+    })
+
+    it('two queued draws, the first back whole: the second stays counted', async () => {
+      const { view, notebook, enter, done } = await drawingView()
+      enter(4)
+      enter(6)
+      expect(view.blockCount.value).toBe(12)
+      notebook.noteContentChanged({ kind: 'all', blockCount: 11, origin: view.origin, drawnShift: 1 })
+      expect(view.blockCount.value).toBe(12)          // 11 in the file + the Enter still queued
+      notebook.noteContentChanged({ kind: 'blocks', first: 6, oldLast: 6, newLast: 7, origin: view.origin })
+      expect(view.blockCount.value).toBe(12)
+      await done()
+    })
+
+    it('an origin with no drawnShift (the last draw): the draws are acknowledged', async () => {
+      const { view, notebook, enter, done } = await drawingView()
+      enter(4)
+      notebook.noteContentChanged({ kind: 'all', blockCount: 11, origin: view.origin })
+      expect(view.blockCount.value).toBe(11)
+      await done()
+    })
+
+    it('another holder\'s whole change keeps the view\'s own draws', async () => {
+      const { view, notebook, enter, done } = await drawingView()
+      enter(4)
+      notebook.noteContentChanged({ kind: 'all', blockCount: 10 })
+      expect(view.blockCount.value).toBe(11)
+      await done()
+    })
+  })
+
   it('the cache splice renumbers the blocks after an edit and keeps the changed ones shown', () => {
     const cache = new FastDocViewBlockCache<{ index: number; html: string }>(100)
     cache.store([0, 1, 2, 3, 4].map((index) => ({ index, html: `b${index}` })), [0, 5])
