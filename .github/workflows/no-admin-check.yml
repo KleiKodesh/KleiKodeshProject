@@ -1,5 +1,7 @@
 # "Never ask for admin" checks (installer --silent, file index background walk, updates in the
-# installed console copy). Everything prints into the log (NetFree blocks artifact downloads).
+# installed console copy), plus live UI checks of the real desktop host (job ui-live: user space on a
+# removable drive, the service banner / Settings "open setup"). Everything prints into the log
+# (NetFree blocks artifact downloads).
 #   gh workflow run no-admin-check.yml
 name: No-admin check
 on:
@@ -8,10 +10,15 @@ on:
       release:
         description: Release whose setup payload is reused (the setup exe itself is built from this commit)
         default: v11.1.0
+      only_ui:
+        description: Run only the live UI job (ui-live)
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   installer:
+    if: ${{ !inputs.only_ui }}
     runs-on: windows-latest
     timeout-minutes: 75
     steps:
@@ -75,6 +82,7 @@ jobs:
         run: ./Build/installer-rs/tests/silent-install-e2e.ps1 -NewSetup "$env:RUNNER_TEMP/KleiKodeshSetup-new.exe" -OldSetup "$env:RUNNER_TEMP/KleiKodeshSetup-old.exe" -LauncherDll "$env:GITHUB_WORKSPACE\KitveiHakodesh\CSharpBackend\KitveiHakodeshLib\bin\Debug\KitveiHakodeshLib.dll"
 
   service:
+    if: ${{ !inputs.only_ui }}
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -174,6 +182,7 @@ jobs:
           if ($fail) { throw "$fail standard-user walk run(s) failed" }
 
   removable-drives:
+    if: ${{ !inputs.only_ui }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -266,3 +275,48 @@ jobs:
           Expect ($versions -ge 6) "volume stream sent a frame per change ($versions frames)"
           Get-ChildItem C:\kk\service\logs -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Tail 40 | ForEach-Object { Write-Host "  $_" } }
           if ($fail) { throw "$fail service check(s) failed" }
+
+  # The real desktop host (Release) driven with Playwright over CDP (KitveiHakodesh/vue-frontend/e2e-hosted,
+  # run-hosted-rig.mjs --userspace --service-banner; checks in userspace-scenario.mjs). PASS / FAIL lines and the
+  # page console go into the log.
+  ui-live:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: microsoft/setup-msbuild@v3
+      - name: NuGet restore + service build
+        shell: pwsh
+        run: |
+          # the service build requires the (secret, git-ignored) mirror file; the test never downloads from HebrewBooks
+          Set-Content KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/HebrewBooks/hb-mirror.json '{}'
+          foreach ($config in git ls-files '*packages.config') {
+            nuget restore $config -PackagesDirectory (Join-Path (Split-Path $config) '..\packages') -NonInteractive
+            if ($LASTEXITCODE) { throw "nuget restore $config failed" }
+          }
+          dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService -c Release -v q -nologo
+          if ($LASTEXITCODE) { throw 'service build failed' }
+      - name: npm ci
+        working-directory: KitveiHakodesh/vue-frontend
+        run: npm ci --no-audit --no-fund
+      - name: Frontend build
+        working-directory: KitveiHakodesh/vue-frontend
+        run: npx vite build
+      - name: Live UI checks (user space removable drive, service banner, Settings row)
+        working-directory: KitveiHakodesh/vue-frontend
+        shell: pwsh
+        run: |
+          # "installed" product without a running Windows service: the Settings row offers to open setup
+          $inst = Join-Path $env:LOCALAPPDATA 'KleiKodesh\KitveiHakodeshService'
+          New-Item -ItemType Directory -Force $inst | Out-Null
+          Set-Content (Join-Path $inst 'KitveiHakodeshService.exe') 'not a real exe'
+          node e2e-hosted/run-hosted-rig.mjs --userspace --service-banner --host-config Release 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\ui-live-log.txt"
+          $code = $LASTEXITCODE
+          Write-Host "`n=== PASS / FAIL / NOT-CHECKED ==="
+          Select-String -Path "$env:RUNNER_TEMP\ui-live-log.txt" -Pattern '^(\[rig [^\]]*\] )?(PASS|FAIL|NOT-CHECKED|ERROR) ' | ForEach-Object { $_.Line }
+          exit $code
