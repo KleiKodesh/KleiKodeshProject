@@ -634,11 +634,13 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     }, 60_000)
     await sleep(1_000)
     // a shown block changed in the file behind the page's back: the page still shows the old text
-    // a block inside the viewport (not a mounted page above or below it)
+    // the block at the middle of the window (on screen, not a mounted page above or below it)
     const shownBlock = await page.evaluate(() => {
-      const view = document.querySelector('[contenteditable="true"]:has(.paged-block)')?.getBoundingClientRect()
-      const inside = (b) => { const r = b.getBoundingClientRect(); return view && r.height > 0 && r.top >= view.top && r.bottom <= view.bottom }
-      return Number([...document.querySelectorAll('.paged-block[data-block]')].find((b) => inside(b) && /שורה \d/.test(b.textContent))?.dataset.block ?? NaN)
+      for (let y = innerHeight / 2; y < innerHeight - 20; y += 20) {
+        const block = document.elementFromPoint(innerWidth / 2, y)?.closest('.paged-block[data-block]')
+        if (block && /שורה \d/.test(block.textContent)) return Number(block.dataset.block)
+      }
+      return NaN
     })
     if (!Number.isFinite(shownBlock)) throw new Error('no block with text inside the Pages viewport')
     const changed = await page.evaluate((block) => window.__fastDocViewTest.serviceEdit({ action: 'text', block, offset: 0, length: 0, text: 'קקק ' }), shownBlock)

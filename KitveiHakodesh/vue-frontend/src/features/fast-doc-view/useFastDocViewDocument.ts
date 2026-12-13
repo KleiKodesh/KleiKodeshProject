@@ -1,3 +1,4 @@
+import { editTrail } from './editTrail'
 import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import {
@@ -231,8 +232,12 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     readError.value = null
     readErrorNeedsReopen = false
     const generation = openGeneration
-    summary.value = saved
-    if (saved.blockCount > blockCount.value || saved.isIndexComplete) blockCount.value = saved.blockCount
+    // the save ran in the edit queue: the blocks this view drew since and the file has not acknowledged yet (an Enter
+    // drawn while the save was out) are not in its count - kept, not dropped (a lost row otherwise)
+    const count = saved.blockCount + localDelta
+    editTrail('saved copy followed', () => ({ saved: saved.blockCount, localDelta, shown: blockCount.value }))
+    summary.value = count === saved.blockCount ? saved : { ...saved, blockCount: count, knownBlockCount: Math.max(saved.knownBlockCount, count) }
+    if (count > blockCount.value || saved.isIndexComplete) blockCount.value = count
     const completed = saved.isIndexComplete && !isIndexComplete.value
     isIndexComplete.value = saved.isIndexComplete
     // the saved copy's index is final: blocks drawn provisionally are fetched again, as the index build does
