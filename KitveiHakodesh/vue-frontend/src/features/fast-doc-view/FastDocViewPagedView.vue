@@ -270,9 +270,9 @@ defineExpose({
   hostElement: () => host.value?.hostElement() ?? null,
   state: () => host.value?.state(),
   /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. */
-  blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null) => {
+  blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string) => {
     source?.renumber(first, oldLast, newLast)
-    return host.value?.blocksChanged(first, oldLast, newLast, keep) ?? Promise.resolve()
+    return host.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml) ?? Promise.resolve()
   },
 })
 </script>

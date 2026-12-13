@@ -12,10 +12,10 @@
  * stays as the browser drew it while its start and size stay, and a page drawn again gets the caret back.
  */
 import { onScopeDispose, type Ref } from 'vue'
-import { useEventListener } from '@vueuse/core'
+import { useEventListener, useThrottleFn } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { forgetPagedSnapshot } from '@/components/pagedView/PagedViewHost.vue'
-import { domOffset, domPosition } from '@/features/notebooks/notebookDomText'
+import { domOffset, domPosition, domText } from '@/features/notebooks/notebookDomText'
 import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, lockDrawnPartsIfEditable } from './fastDocViewEditableParts'
 
 const PAGE_BLOCK = '.paged-block[data-block]'
@@ -26,7 +26,7 @@ export function useFastDocViewPagedEditing(options: {
   /** The editor: its caret put back after a page is drawn again; a block with typing not sent keeps its copy. */
   editor: () => { keepCaret(): void; isBlockHeld(index: number): boolean } | null
   /** The Pages view, told of every block change. */
-  pages: () => { blocksChanged(first: number, oldLast: number, newLast: number, keep: HTMLElement | null): Promise<void> } | null
+  pages: () => { blocksChanged(first: number, oldLast: number, newLast: number, keep: HTMLElement | null, drawnHtml?: string): Promise<unknown> } | null
   /** The document's key in the Pages view (its kept pages are dropped after an edit made while they were not shown). */
   documentKey: () => string | null | undefined
   onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean) => void) => () => unknown
@@ -64,12 +64,12 @@ export function useFastDocViewPagedEditing(options: {
     const block = elementOf(selection.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
     if (!block) return
     const index = Number(block.dataset.block)
-    // typing not sent yet is drawn in this copy only: the caret stays with it (the page is laid out again once it is sent)
-    if (options.editor()?.isBlockHeld(index)) return
     if (isShown(rectOf(selection.getRangeAt(0)), block)) return
     const offset = domOffset(block, selection.anchorNode!, selection.anchorOffset)
+    const text = domText(block)
     for (const copy of copiesOf(index)) {
-      if (copy === block) continue
+      // only a copy showing the same text (typing not laid out yet is in this copy only: the caret waits for the layout)
+      if (copy === block || domText(copy) !== text) continue
       const position = domPosition(copy, offset)
       if (!position) continue
       const range = hostWindow.document.createRange()
@@ -91,6 +91,32 @@ export function useFastDocViewPagedEditing(options: {
     }
     options.editor()?.keepCaret()
   }
+
+  /**
+   * Typing laid out as it goes, not when it is sent: the typed paragraph is measured as the page shows it (its drawing,
+   * cleaned of what the page adds) and the pages from it on laid out again - the page typed into stays as the browser drew
+   * it, a paragraph that grew pushes its last lines to the next page, which shows them. At most every 120 ms.
+   */
+  function drawnHtmlOf(block: HTMLElement): string {
+    const copy = block.cloneNode(true) as HTMLElement
+    for (const locked of copy.querySelectorAll('[contenteditable]')) locked.removeAttribute('contenteditable')
+    for (const mark of copy.querySelectorAll('mark.search-match, mark.search-match-continued')) mark.replaceWith(...mark.childNodes)
+    return copy.innerHTML
+  }
+  const layOutTyping = useThrottleFn(() => {
+    const pages = options.pages()
+    const block = elementOf(hostWindow.getSelection()?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
+    if (!pages || !block || !options.host.value?.contains(block)) return
+    const index = Number(block.dataset.block)
+    pages.blocksChanged(index, index, index, block.closest<HTMLElement>('.paged-page'), drawnHtmlOf(block))
+      .then(() => showCaret())
+      .catch((error: unknown) => console.error('[FastDocView] laying out the typing failed', { index, error }))
+  }, 120, true, true)
+  useEventListener(options.host, 'input', (event: Event) => {
+    if ((event as InputEvent).isComposing) return
+    void layOutTyping()
+  })
+  useEventListener(options.host, 'compositionend', () => { void layOutTyping() })
 
   // every block change laid out again from the edited page on; the page typed into stays (the browser drew the typing)
   const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere) => {

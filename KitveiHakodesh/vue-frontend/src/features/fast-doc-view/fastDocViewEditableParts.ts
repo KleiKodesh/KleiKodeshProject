@@ -31,3 +31,14 @@ export function syncDrawnPartLocks(root: Element, selector: string): void {
   if (root.hasAttribute(FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE)) lockDrawnPartsIfEditable(root, selector)
   else for (const element of root.querySelectorAll(selector)) element.removeAttribute('contenteditable')
 }
+
+/**
+ * A block's row in either view: the continuous view's scroller row ([data-index], its text root inside it) or a block
+ * drawn on a page of the Pages view (.paged-block[data-block], its own text root; a block cut by a page edge is drawn on
+ * both pages).
+ */
+export const BLOCK_ROW = '[data-index], .paged-block[data-block]'
+/** The block a row draws. */
+export const rowBlock = (row: HTMLElement) => Number(row.dataset.index ?? row.dataset.block)
+/** A row's text root (the row itself on a page). */
+export const rowTextRoot = (row: HTMLElement) => row.matches(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ? row : row.querySelector<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)

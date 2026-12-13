@@ -123,6 +123,10 @@ const { pinnedRowIndexes, selectedRowIndexRange } = useVirtualizedTextSelection(
   () => `${fastDocument.contentVersion.value}:${fastDocument.blockCount.value}`,
 )
 // Editing on the scroller: its viewport is the one editing host; the selection's rows stay pinned (above).
+/** Editing mode's host: the view shown (the continuous view's scroller, or the Pages view's). */
+const editingHost = computed(() => pagesView.value ? pagedHostElement.value : scrollerElement.value)
+/** The copy of a block to work in: the Pages view's choice (a page-cut block is drawn twice); undefined in the continuous view. */
+const editingBlockElement = (index: number) => pagesView.value ? pagedEditing?.blockElement(index) ?? null : undefined
 // The Pages view is edited the same way: the same editor, on the pages (useFastDocViewPagedEditing).
 const pagedEditing = props.editing ? useFastDocViewPagedEditing({
   host: pagedHostElement,
@@ -135,8 +139,8 @@ if (props.editing) {
   editor = useFastDocViewEditor({
     session: props.editing,
     fastDocument,
-    host: computed(() => pagesView.value ? pagedHostElement.value : scrollerElement.value),
-    blockElement: (index) => pagesView.value ? pagedEditing!.blockElement(index) : undefined,
+    host: editingHost,
+    blockElement: editingBlockElement,
     revealIndex: (index) => {
       if (pagesView.value) void pagedView.value?.jumpToBlock(index)
       else windowedScroller.value?.revealIndex(index)
@@ -152,10 +156,10 @@ const formatBarVisible = computed(() => !!editor && settingsStore.fastDocViewFor
 /** Editing mode's formatting: the bar's state (the selection's looks, the paragraph's style) and the editing keys. */
 const formatting = editor ? useFastDocViewFormatting({
   editor,
-  host: scrollerElement,
+  host: editingHost,
   headings: fastDocument.headings,
   contentVersion: () => fastDocument.contentVersion.value + fastDocument.refetchVersion.value,
-  barShown: () => formatBarVisible.value && !pagesView.value,
+  barShown: () => formatBarVisible.value,
 }) : null
 /** The rows kept mounted: the selection's ends, and in editing mode the caret's row (a collapsed selection pins nothing). */
 const scrollerPins = computed(() => {
@@ -351,9 +355,10 @@ const contextMenu = useFastDocViewContextMenu({
   selectAllInContainer: () => editor ? editor.selectAll() : selectAllInContainer(),
   paneNavigation,
   copySelection: editor ? () => editor!.copySelection() : undefined,
+  editing: editor ? { cut: () => editor!.cutSelection(), paste: (text) => editor!.pasteText(text) } : undefined,
 })
 // editing mode: Hebrew spell checking of the mounted rows; a misspelled word's suggestions head the menu
-const spelling = editor ? useFastDocViewSpelling({ host: scrollerElement, editor, onSpliced: fastDocument.onSpliced }) : null
+const spelling = editor ? useFastDocViewSpelling({ host: editingHost, blockElement: editingBlockElement, editor, onSpliced: fastDocument.onSpliced }) : null
 const contextMenuItems = computed(() => spelling && spelling.menuItems.value.length > 0 ? [...spelling.menuItems.value, ...contextMenu.items] : contextMenu.items)
 async function onScrollerContextMenu(event: MouseEvent): Promise<void> {
   event.preventDefault()
@@ -1490,6 +1495,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       <div class="fast-doc-view-main">
         <!-- editing mode: the formatting bar, shown / hidden by the toolbar's toggle -->
         <FastDocViewFormatBar v-if="formatting && formatBarVisible" :formatting="formatting" />
+        <!-- the text's context menu: both views (the Pages view shows it while editing) -->
+        <ContextMenu ref="contextMenuRef" :items="contextMenuItems" />
         <!-- the book view's floating search bar (same component, same behaviour) -->
         <ReadingSearchBar
           :visible="searchVisible"
@@ -1582,6 +1589,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :reopen-if-source-changed="fastDocument.reopenIfSourceChanged"
           :editable="isEditable"
           :page-filled="pagedEditing?.pageFilled"
+          @contextmenu="isEditable ? onScrollerContextMenu($event) : undefined"
           :dir="isRightToLeft ? 'rtl' : 'ltr'"
           @click="onContentClick"
           @select-all="isPagedSelectAll = $event"
@@ -1595,7 +1603,6 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
               :dir="isRightToLeft ? 'rtl' : 'ltr'"
               @click="onContentClick"
             >
-              <ContextMenu ref="contextMenuRef" :items="contextMenuItems" />
               <!-- editing (a notebook): no selection toolbar over the text being edited -->
               <SelectionToolbar v-if="!isEditable" :container="scrollerElement" :items="contextMenu.items" :menu="contextMenuRef" />
               <WordLinkTooltip

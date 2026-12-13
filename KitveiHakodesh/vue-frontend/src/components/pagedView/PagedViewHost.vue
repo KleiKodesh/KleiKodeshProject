@@ -251,6 +251,7 @@ const thumbnailSource: PagedThumbnailSource = {
   aspect: page => view.value?.pageAspect(page) ?? 1 / Math.SQRT2,
   label: page => view.value?.pageLabel(page) ?? null,
   cache: new Map(),
+  changes: shallowRef({ from: 0, to: -1, version: 0 }),
   drawingAttributes: props.scopeAttributes,
 }
 
@@ -530,9 +531,14 @@ defineExpose({
    * An edit replaced blocks [first, oldLast] by [first, newLast]: the pages from the edited one on are laid out again, the
    * pages showing changed blocks drawn again - all but `keep`, the page typed into, while its start and size stay.
    */
-  blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null) => {
+  blocksChanged: async (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string) => {
     layoutSaved = false                                           // laid out again: saved again once complete
-    return view.value?.blocksChanged(first, oldLast, newLast, keep) ?? Promise.resolve()
+    const changed = await view.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml)
+    if (!changed) return
+    // the thumbnails of the pages drawn anew: out of the cache, drawn again where shown
+    for (const page of [...thumbnailSource.cache.keys()]) if (page >= changed.fromPage && page <= changed.toPage) thumbnailSource.cache.delete(page)
+    const changes = thumbnailSource.changes!
+    changes.value = { from: changed.fromPage, to: changed.toPage, version: changes.value.version + 1 }
   },
   /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */
   hostElement: () => host.value,

@@ -398,5 +398,9 @@
       "duplicate": "Already reported",
       "rejected": "Refused by the server"
     }
+  },
+  "edit": {
+    "cut": "Cut",
+    "paste": "Paste"
   }
 }

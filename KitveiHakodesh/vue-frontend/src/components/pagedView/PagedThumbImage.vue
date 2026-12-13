@@ -1,4 +1,5 @@
 <script lang="ts">
+import type { Ref } from 'vue'
 /** What a thumbnail asks the Pages view for (PagedViewHost's exposed calls). */
 export interface PagedThumbnailSource {
   /** Draws page `page` (1-based) `width` px wide into `container` (the paginator's own drawing, scaled); false when not laid out. */
@@ -9,6 +10,8 @@ export interface PagedThumbnailSource {
   label(page: number): string | null
   /** Drawn thumbnails kept for reuse: a bounded cache shared by the panel's rows (see THUMBNAIL_CACHE_SIZE). */
   cache: Map<number, HTMLElement>
+  /** Pages drawn anew after an edit [from, to] (1-based): their thumbnails are drawn again. */
+  changes?: Ref<{ from: number; to: number; version: number }>
   /** Attributes set on the drawing only (a document stylesheet's scope), never on the panel's own controls. */
   drawingAttributes?: Record<string, string>
 }
@@ -108,6 +111,8 @@ async function drawNow(target: HTMLElement, mine: number) {
 
 onMounted(draw)
 watch(() => [props.page, props.cssWidth, props.source] as const, draw)
+// an edit changed this page: drawn again (its old drawing left the cache with the edit)
+watch(() => props.source.changes?.value, (change) => { if (change && props.page >= change.from && props.page <= change.to) draw() })
 // a page not drawn yet (the layout had not reached it): tried again as the layout goes on
 watch(() => props.laidOutCount, () => { if (drawState === 'notLaidOut') draw() })
 onBeforeUnmount(() => { generation++ })

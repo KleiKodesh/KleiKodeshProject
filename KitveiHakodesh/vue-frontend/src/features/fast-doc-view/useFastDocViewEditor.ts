@@ -25,7 +25,7 @@ import {
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewParagraphStyleId, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { cutDrawnParagraphs, domOffset, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
-import { FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE } from './fastDocViewEditableParts'
+import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { FastDocViewEditSkipped, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { FastDocViewStaleFetchError, type useFastDocViewDocument } from './useFastDocViewDocument'
@@ -46,15 +46,6 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : S
 const PASTED_LINE_BREAK = new RegExp('\\r\\n?|[\\v\\f' + String.fromCharCode(0x2028, 0x2029) + ']', 'g')
 /** Control characters a .docx cannot hold in text (the tab and line breaks are handled before). */
 const PASTED_CONTROL = new RegExp('[' + String.fromCharCode(0) + '-' + String.fromCharCode(8) + String.fromCharCode(14) + '-' + String.fromCharCode(31) + String.fromCharCode(127) + ']', 'g')
-/**
- * A block's row in either view: the continuous view's scroller row ([data-index], its text root inside it) or a block
- * drawn on a page of the Pages view (.paged-block[data-block], its own text root; a block cut by a page edge is drawn on
- * both pages).
- */
-const BLOCK_ROW = '[data-index], .paged-block[data-block]'
-const rowBlock = (row: HTMLElement) => Number(row.dataset.index ?? row.dataset.block)
-const rowTextRoot = (row: HTMLElement) => row.matches(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ? row : row.querySelector<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
-
 const NAVIGATION_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
 /** An input the editor replays once the caret is where it belongs (keys typed while a new row was still mounting). */
@@ -1306,6 +1297,13 @@ export function useFastDocViewEditor(options: {
     selectionLooks,
     applyRunFormat,
     applyParagraphStyle,
+    /** The context menu's cut: the selection to the clipboard and removed, as one edit, in its turn after the keys before it. */
+    cutSelection: () => {
+      const captured = captureSelection()
+      if (captured) inTurn(() => { copyCaptured(captured, true).catch((error) => console.error('[FastDocView] cutting from the menu failed', error)) })
+    },
+    /** The context menu's paste: `text` (read from the clipboard) typed over the selection as a paste, in its turn. */
+    pasteText: (text: string) => inTurn(() => typeReplayed({ type: 'insertFromPaste', data: text })),
     /** The caret put back where it was when its drawing went away (the Pages view drew its page again). */
     keepCaret: () => keepCaret(caretPlace.value ?? lastCaret),
     /** The block and text offset of a DOM position in the editing host (a right-clicked word), or null outside every block's text. */

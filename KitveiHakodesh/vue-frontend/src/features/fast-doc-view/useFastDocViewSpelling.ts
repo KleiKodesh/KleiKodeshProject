@@ -14,7 +14,7 @@ import type { ContextMenuItem } from '@/components/ContextMenu.vue'
 import { t } from '@/i18n'
 import { spellCheckTexts, spellSuggest } from '@/webview-host/notebooksApi'
 import { domOffset, domPosition, domText } from '@/features/notebooks/notebookDomText'
-import { FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE } from './fastDocViewEditableParts'
+import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, rowTextRoot } from './fastDocViewEditableParts'
 
 interface SpellingError { start: number; length: number }
 
@@ -41,8 +41,10 @@ const WORD_CHAR = /[\p{L}\p{M}\p{N}'"\u05F3\u05F4]/u
 const ignoredWords = new Set<string>()
 
 export function useFastDocViewSpelling(options: {
-  /** The editing host (the scroller's viewport); null when not editing. */
+  /** The editing host (the continuous view's scroller, or the Pages view's); null when not editing. */
   host: Ref<HTMLElement | null>
+  /** Block `index`'s text root to replace a word in (the Pages view's copy holding the caret); undefined: the one drawn. */
+  blockElement?: (index: number) => HTMLElement | null | undefined
   editor: {
     placeAt: (node: Node, offset: number) => { block: number; offset: number } | null
     replaceText: (block: number, offset: number, length: number, text: string) => void
@@ -93,10 +95,11 @@ export function useFastDocViewSpelling(options: {
   }
 
   function mountedRoots(): { root: HTMLElement; text: string }[] {
-    const rows = options.host.value?.querySelectorAll<HTMLElement>('[data-index]') ?? []
+    // every drawn copy: a block cut by a page edge is underlined on both pages
+    const rows = options.host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []
     const roots: { root: HTMLElement; text: string }[] = []
     for (const row of rows) {
-      const root = row.querySelector<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
+      const root = rowTextRoot(row)
       if (root) roots.push({ root, text: domText(root) })
     }
     return roots
@@ -209,7 +212,8 @@ export function useFastDocViewSpelling(options: {
   function replaceWord(suggestion: string): void {
     const current = target
     if (!current) return
-    const root = options.host.value?.querySelector<HTMLElement>(`[data-index="${current.block}"] [${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
+    const chosen = options.blockElement?.(current.block)
+    const root = chosen !== undefined ? chosen : options.host.value?.querySelector<HTMLElement>(`[data-index="${current.block}"] [${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
     if (!root) return
     const text = domText(root)
     let start = -1
