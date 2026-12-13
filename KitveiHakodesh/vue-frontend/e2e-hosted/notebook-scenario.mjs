@@ -602,8 +602,11 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     } finally {
       await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
     }
+    // the flag stays until the Enter's own change came back (the editor can look idle while the Enter still waits behind the save)
+    await waitFor('the Enter came back whole', async () => (await fdv()).ownEditsCameBackWhole > wholeBefore, 30_000)
+      .catch((e) => { throw new Error(`${e.message}: the path was not raced`) })
+      .finally(() => page.evaluate(() => { window.__fdvNextDrawnEditWhole = false }))
     await waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
-    await page.evaluate(() => { window.__fdvNextDrawnEditWhole = false })
     await settle()
     const after = (await fdv()).blockCount
     const shownAfter = await pageParagraphs(page)
