@@ -125,7 +125,15 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const draft = page.locator('.notebook-draft')
     await draft.waitFor({ timeout: 30_000 })
     await draft.click()
-    await page.keyboard.type('א')
+    // where each key of the hand-over goes (printed when a key is lost)
+    await page.evaluate(() => {
+      const trail = window.__nbKeyTrail = []
+      const where = (t) => t ? `${t.tagName ?? t.nodeName}.${String(t.className ?? '').slice(0, 40)}` : String(t)
+      window.addEventListener('keydown', (e) => trail.push(`kd ${e.key} -> ${where(e.target)} draft=${!!document.querySelector('.notebook-draft')}`), true)
+      window.addEventListener('keydown', (e) => trail.push(`kd-end ${e.key} prevented=${e.defaultPrevented}`), false)
+      window.addEventListener('beforeinput', (e) => trail.push(`bi ${e.inputType} ${e.data} -> ${where(e.target)}`), true)
+      window.addEventListener('beforeinput', (e) => trail.push(`bi-end ${e.data} prevented=${e.defaultPrevented}`), false)
+    })
     // more keys at once, while the notebook is made and its editor comes up (the hand-over): none may be lost
     await page.keyboard.type(HAND_OVER_KEYS, { delay: 15 })
     await waitFor('the editor on the made file', async () => {
@@ -138,7 +146,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     // the editor settled: no key waiting for its caret or replay, no edit running (the test hook's flag)
     await waitFor('the editor idle', async () => (await fdv())?.editorIdle === true, 15_000)
     const first = (await pageParagraphs(page))[0] ?? ''
-    if (first !== 'א' + HAND_OVER_KEYS) throw new Error(`keys typed while the notebook was made: page shows ${JSON.stringify(first)} (all ${JSON.stringify(await pageParagraphs(page))}, editorIdle ${(await fdv())?.editorIdle})`)
+    if (first !== 'א' + HAND_OVER_KEYS) throw new Error(`keys typed while the notebook was made: trail ${JSON.stringify(await page.evaluate(() => window.__nbKeyTrail))}; page shows ${JSON.stringify(first)} (all ${JSON.stringify(await pageParagraphs(page))}, editorIdle ${(await fdv())?.editorIdle})`)
     const view = await page.evaluate(() => ({ pages: !!document.querySelector('.paged-block[data-block]'), active: document.activeElement?.className ?? null }))
     log(`notebook open settled: ${JSON.stringify(view)}`)
     file = (await call('notebookFile', { folder, categoryPath: [], title: TITLE, create: false })).path
