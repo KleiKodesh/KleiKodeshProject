@@ -84,8 +84,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
   const editingHost = () => page.locator('[contenteditable="true"]:has([data-fast-doc-view-text-root])').first()
   /** The caret at the end of the document (Ctrl+End), in the editing host. */
   async function caretToEnd() {
-    const rows = page.locator('[data-fast-doc-view-text-root]')
-    await rows.last().click()
+    await page.locator('[data-fast-doc-view-text-root]:visible').last().click()
     await page.keyboard.press('Control+End')
     await sleep(100)
   }
@@ -114,6 +113,9 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       const s = await fdv()
       return s && s.blockCount > 0 && await page.locator('[data-fast-doc-view-text-root]').count() > 0
     }, 30_000)
+    // the continuous view first (the Pages view has its own check below)
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await waitFor('the continuous view', () => page.evaluate(() => !document.querySelector('.paged-block[data-block]')), 15_000)
     file = (await call('notebookFile', { folder, categoryPath: [], title: TITLE, create: false })).path
     if (!fs.existsSync(file)) throw new Error(`no notebook file at ${file}`)
     await shot('01-opened')
@@ -310,8 +312,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
     await waitFor('pages drawn', () => page.evaluate(() => document.querySelectorAll('.paged-block[data-block] [data-fast-doc-view-text-root], .paged-block[data-block][data-fast-doc-view-text-root]').length > 0), 30_000)
     await shot('05-pages')
-    const blocks = page.locator('.paged-block[data-block]')
-    await blocks.last().click()
+    await page.locator('.paged-block[data-block]:visible').last().click()
     await page.keyboard.press('Control+End')
     await page.keyboard.type('בעמודים', { delay: 15 })
     await settle()
@@ -347,7 +348,8 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
   })
 
   try { fs.copyFileSync(file, path.join(shots, 'notebook-saved.docx')) } catch { /* best effort */ }
-  const noise = (e) => /__dev-console/.test(e)
+  // the runner has no library: the home page's library calls fail (not the notebook's doing)
+  const noise = (e) => /no seforim database is configured/.test(e)
   await check('notebook: no console errors', async () => {
     const errors = consoleErrors.filter((e) => !noise(e))
     if (errors.length) throw new Error(errors.join(' | '))
