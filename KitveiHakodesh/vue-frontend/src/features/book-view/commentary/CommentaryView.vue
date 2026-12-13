@@ -246,7 +246,8 @@ const _tabStore = useTabStore()
 const _bookViewStore = useBookViewStore()
 const _paneNavigation = usePaneNavigation()
 const _tabId = _paneNavigation.activeTabId
-const _bookId = _paneNavigation.activeTab.bookId!
+// A view with no library book of its own (the PDF viewer, FastDocView) keeps its zoom under 0.
+const _bookId = _paneNavigation.activeTab.bookId ?? 0
 const _commentaryZoom = computed({
   get: () => _bookViewStore.getCommentaryZoom(_tabId, _bookId, props.slotName),
   set: (value: number) => _bookViewStore.setCommentaryZoom(_tabId, _bookId, props.slotName, value),

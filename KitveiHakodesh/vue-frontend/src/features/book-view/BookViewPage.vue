@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { useHostResizeObserver } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { ref, computed, watch, nextTick, inject, onBeforeUnmount, shallowReactive } from 'vue'
-import { watchDebounced } from '@vueuse/core'
-import { useDropdownClose } from '@/composables/useDropdownClose'
+import { ref, computed, watch, nextTick, inject, onBeforeUnmount } from 'vue'
 import { useBookView } from './useBookView'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { bookFontCssVars } from '@/stores/bookFont'
@@ -14,7 +12,6 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import BookViewOtzariaNotesMovePrompt from './BookViewOtzariaNotesMovePrompt.vue'
 import type { BookBookmark } from '@/stores/bookBookmarks'
 import BookViewToolbar from './BookViewToolbar.vue'
-import SplitPane from '@/components/SplitPane.vue'
 import BookViewLinesContent from './lines/BookViewLinesContent.vue'
 import BookViewPagesView from './pages/BookViewPagesView.vue'
 import BookViewScannedPdf from './scanned/BookViewScannedPdf.vue'
@@ -43,13 +40,12 @@ import { IconTextBulletListTree16Regular, IconBookmark16Regular, IconSearch16Reg
 import { useBookViewSearchResults } from './useBookViewSearchResults'
 import type { BookViewSideMode } from './useBookViewSidePanel'
 import BookViewTocTree from './toc/BookViewTocTree.vue'
-import CommentaryFilterTabs from './commentary/CommentaryFilterTabs.vue'
-import CommentaryPanelHost from './commentary/CommentaryPanelHost.vue'
-import DetachedWindow from '@/components/DetachedWindow.vue'
+import CommentaryPanelsLayout from './commentary/CommentaryPanelsLayout.vue'
+import { useCommentaryColumns } from './commentary/useCommentaryColumns'
 import { cancelWordExport, isVstoEnvironment } from '@/webview-host/bridge'
 import { getLinesPaged } from '@/webview-host/seforimApi'
-import { slotForSearchMode, isSideCommentarySlot, SIDE_COMMENTARY_SLOTS, COMMENTARY_SLOTS } from './bookViewTypes'
-import type { CommentarySlot, ScannedPdfSource } from './bookViewTypes'
+import { slotForSearchMode } from './bookViewTypes'
+import type { ScannedPdfSource } from './bookViewTypes'
 import { useI18n } from 'vue-i18n'
 import ReadAloudPanel from '@/components/readAloud/ReadAloudPanel.vue'
 import { useReadAloud } from '@/composables/readAloud/useReadAloud'
@@ -76,17 +72,8 @@ const pagesView = ref(false)
 /** The view in the lines slot: the lines view, or the Pages view, which answers the same navigation calls. */
 const textView = () => (pagesView.value ? pagesViewRef.value : linesContentRef.value)
 const searchBarRef = ref<InstanceType<typeof BookViewSearchBar> | null>(null)
-const bottomHostRef = ref<InstanceType<typeof CommentaryPanelHost> | null>(null)
-const sideHostRef = ref<InstanceType<typeof CommentaryPanelHost> | null>(null)
-const sideLeftHostRef = ref<InstanceType<typeof CommentaryPanelHost> | null>(null)
-// A panel shown in its own window is rendered by a different host (see "Commentary
-// panels in their own window" below); while it exists it is that slot's panel.
-type PanelHost = InstanceType<typeof CommentaryPanelHost>
-const detachedHostRefs = shallowReactive<Record<CommentarySlot, PanelHost | null>>({
-  bottom: null,
-  side: null,
-  'side-left': null,
-})
+/** The commentary panels around the text (the shell the PDF viewer and FastDocView share). */
+const commentaryLayoutRef = ref<InstanceType<typeof CommentaryPanelsLayout> | null>(null)
 // The TOC tree in the side panel's dropdown (persistence reads it while it shows).
 const tocTreeRef = ref<InstanceType<typeof BookViewTocTree> | null>(null)
 const bookViewRoot = ref<HTMLElement | null>(null)
@@ -104,8 +91,6 @@ const PRINT_RESTRICTED_MESSAGE = t('bookView.printRestricted')
 const shellWidth = ref(hostWindow.innerWidth)
 useHostResizeObserver(bookViewRoot, ([entry]) => { shellWidth.value = entry!.contentRect.width })
 const isWideScreen = computed(() => shellWidth.value >= 650)
-/** Share of the split row the book text keeps when both side columns are open. */
-const MIN_LINES_FRACTION = 0.2
 
 const {
   toolbarPosition, toolbarVisible,
@@ -150,9 +135,9 @@ const {
   () => textView(),
   () => searchBarRef.value,
   {
-    bottom: () => (detachedHostRefs.bottom ?? bottomHostRef.value)?.view ?? null,
-    side: () => (detachedHostRefs.side ?? sideHostRef.value)?.view ?? null,
-    'side-left': () => (detachedHostRefs['side-left'] ?? sideLeftHostRef.value)?.view ?? null,
+    bottom: () => commentaryLayoutRef.value?.view('bottom') ?? null,
+    side: () => commentaryLayoutRef.value?.view('side') ?? null,
+    'side-left': () => commentaryLayoutRef.value?.view('side-left') ?? null,
   },
   () => tocTreeRef.value ?? null,
   () => (pagesView.value ? PAGES_ZOOM_MIN : ZOOM_CONFIG.MIN),
@@ -199,36 +184,15 @@ function onSideSearchSelect(index: number) {
   selectContentMatch(index)
 }
 
-// The side panels need a pane wide enough to sit beside the text. Rendering is
-// gated on both flags so a pane that narrows never shows a cramped column, and
-// the watcher below closes them so their toggles and the search bar agree.
-// ── Commentary panels in their own window ───────────────────────────────────
-// A detached panel leaves its place in the book view (the text takes the room) and
-// is rendered inside a DetachedWindow at the end of the template. It is the same
-// panel object, so its commentator, filter, search and place carry over both ways.
-function isDetached(slot: CommentarySlot): boolean {
-  return panels[slot].visible.value && panels[slot].detachment.isDetached.value
-}
-const detachedSlots = computed(() => COMMENTARY_SLOTS.filter(isDetached))
+// Where the commentary panels are: in their place, in a window of their own, or closed.
+const commentaryColumns = useCommentaryColumns(panels, isWideScreen)
+/** The text's area: the bookmark dropdown opens over it when the toolbar button is not on screen. */
+const contentAreaRef = ref<HTMLElement | null>(null)
+const { isDetached, sideOpen: sideCommentaryOpen, sideLeftOpen: sideLeftCommentaryOpen, sideColumnsKey } = commentaryColumns
+const toggleCommentaryPanel = commentaryColumns.toggle
 const detachedWindowTitle = computed(() => t('bookView.commentary.detachedTitle', { book: bookTitle }))
-
-/** The window could not open (a browser's popup blocker): the panel stays in its place. */
-function onDetachBlocked(slot: CommentarySlot) {
-  panels[slot].detachment.attach()
-  showToast(t('bookView.commentary.detachBlocked'), { variant: 'error' })
-}
-
-/** Open in its place inside the book view (not closed, not in its own window). */
-function isOpenInPlace(slot: CommentarySlot): boolean {
-  return panels[slot].visible.value && !panels[slot].detachment.isDetached.value
-}
-const bottomCommentaryOpen = computed(() => isOpenInPlace('bottom'))
-const sideCommentaryOpen = computed(() => isOpenInPlace('side') && isWideScreen.value)
-const sideLeftCommentaryOpen = computed(() => isOpenInPlace('side-left') && isWideScreen.value)
-
-// Re-keys the lines scroller: opening or closing EITHER side column re-wraps the
-// text, so both belong in the key (see the capture watcher below).
-const sideColumnsKey = computed(() => `${sideCommentaryOpen.value}:${sideLeftCommentaryOpen.value}`)
+/** The panel the search bar is aimed at, in its place. */
+const searchCommentarySlot = computed(() => (searchVisible.value ? slotForSearchMode(searchMode.value) ?? null : null))
 
 // Everything a commentary panel needs that is NOT per panel. Bound with v-bind on
 // every host so the shared list is written once. (A panel's line and its commentary
@@ -541,117 +505,6 @@ const activeSearchQuery = computed(() => {
   return slot ? panels[slot].search.query.value : contentSearch.query.value
 })
 
-// ── The bottom panel's filter tree ──────────────────────────────────────────
-// A dropdown, exactly like the side panels' (see CommentaryPanelHost) - it floats
-// over the content and never reflows the layout. The one difference is its height:
-// it fills the whole book-view body rather than stopping at the bottom panel. That
-// is why it is rendered here and not in the host: SplitPane and .side-lines both
-// clip, so a dropdown mounted inside the bottom panel could only be as tall as
-// that panel.
-const bottomFilterButtonEl = computed(
-  () => bottomHostRef.value?.view?.getFilterButtonEl?.() ?? null,
-)
-
-/** Clicking a book in the bottom tree scrolls the bottom panel to it. */
-function scrollBottomTreeSelectionIntoView(targetBookId: number) {
-  bottomHostRef.value?.view?.scrollToGroup(targetBookId)
-}
-
-const bottomFilterRef = ref<HTMLElement | null>(null)
-const { justClosed: bottomFilterJustClosed } = useDropdownClose(
-  bottomFilterRef,
-  () => panels.bottom.closeFilter(),
-  {
-    toggleButton: bottomFilterButtonEl,
-    // The tree holds a search input, and focus moving into a WebView iframe must
-    // not shut it mid-typing (same reasoning as the side dropdowns).
-    closeOnBlur: false,
-  },
-)
-
-function onToggleBottomFilter() {
-  if (bottomFilterJustClosed.value) return
-  panels.bottom.toggleFilter()
-}
-
-// Horizontal placement: aligned to the start edge of its own PANEL, like every
-// other panel's dropdown. A side panel's needs no measuring - its column is the
-// panel, so `inset-inline-start: 0` already means the panel's edge. This one is
-// positioned against .content-area, which spans the whole body, so it has to
-// measure where the bottom panel's own start edge falls (an open side column
-// pushes it inward).
-const contentAreaRef = ref<HTMLElement | null>(null)
-const bottomFilterInlineStart = ref(0)
-
-function measureBottomFilterOffset() {
-  const panel = bottomHostRef.value?.$el as HTMLElement | undefined
-  const container = contentAreaRef.value
-  if (!panel?.getBoundingClientRect || !container) return
-  const panelRect = panel.getBoundingClientRect()
-  const containerRect = container.getBoundingClientRect()
-  // RTL: inline-start is the physical RIGHT edge, so the offset is measured from
-  // the container's right edge to the panel's right edge.
-  // +6px so the dropdown is inset from the panel edge rather than flush to it,
-  // leaving all four corners free to round (see .bottom-filter-dropdown).
-  bottomFilterInlineStart.value = Math.max(0, containerRect.right - panelRect.right) + 6
-}
-
-// Measured when it opens, and again whenever anything moves the button sideways: a
-// side column opening or closing, one of their dividers being dragged, or the pane
-// resizing. The bottom panel's own divider only moves it vertically, which no
-// longer matters now that the dropdown spans the full height.
-watch(
-  [
-    () => panels.bottom.filterOpen.value,
-    sideColumnsKey,
-    () => panels.side.fraction.value,
-    () => panels['side-left'].fraction.value,
-    shellWidth,
-  ],
-  async ([open]) => {
-    if (!open) return
-    await nextTick()
-    measureBottomFilterOffset()
-  },
-  { immediate: true },
-)
-
-// ── Divider drag: the side commentary columns ────────────────────────────────
-// One handler pair for both columns; the dragging slot decides which edge the
-// fraction is measured from (RTL: 'side' hugs the right edge, 'side-left' the left).
-const splitContainer = ref<HTMLElement | null>(null)
-const draggingSideSlot = ref<CommentarySlot | null>(null)
-
-function onSplitDividerPointerDown(e: PointerEvent, slot: CommentarySlot) {
-  draggingSideSlot.value = slot
-  ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
-}
-function onSplitPointerMove(e: PointerEvent) {
-  const slot = draggingSideSlot.value
-  if (!slot || !splitContainer.value) return
-  const rect = splitContainer.value.getBoundingClientRect()
-  const distance = slot === 'side' ? rect.right - e.clientX : e.clientX - rect.left
-  // With both columns open the text keeps at least MIN_LINES_FRACTION of the row,
-  // so dragging one column wide can never squeeze the text out between them.
-  const otherSlot: CommentarySlot = slot === 'side' ? 'side-left' : 'side'
-  const otherOpen = otherSlot === 'side' ? sideCommentaryOpen.value : sideLeftCommentaryOpen.value
-  const otherFraction = panels[otherSlot].fraction.value
-  const max = otherOpen ? 1 - MIN_LINES_FRACTION - otherFraction : 0.9
-  const fraction = Math.min(max, Math.max(0.1, distance / rect.width))
-  panels[slot].fraction.value = fraction
-}
-function onSplitPointerUp() {
-  draggingSideSlot.value = null
-}
-
-// ── Panel toggles ────────────────────────────────────────────────────────────
-
-function toggleCommentaryPanel(slot: CommentarySlot) {
-  // A side panel needs a wide pane to OPEN in; closing one (its own window included) never does.
-  if (isSideCommentarySlot(slot) && !isWideScreen.value && !panels[slot].visible.value) return
-  panels[slot].visible.value = !panels[slot].visible.value
-}
-
 // The publisher's limits for this book come with its metadata (Core's book protection).
 const exportRestricted = computed(() => bookProtection.value?.allowsEditableExport === false)
 // A print limit (level 2: a few lines per job) cannot hold whole pages: such a book is not printed at all.
@@ -745,41 +598,6 @@ watch(sideColumnsKey, () => {
   initialScrollOffset.value = pos.scrollOffset
 })
 
-// A pane too narrow for the side columns closes them rather than leaving one open
-// but unrendered, so their toggle buttons and the search bar's mode menu stay
-// truthful. Watching visible TOO (not just width changes) matters for session
-// restore on an already-narrow shell: isWideScreen never changes there, but restore
-// flips visible true - without the clamp that panel stays logically open while never
-// rendering (phantom search mode, held backfill gate, no way to close it).
-// Debounced, and re-checks the live width: the host's fullscreen toggle passes
-// through WindowState.Normal for a moment, and that transient narrow dip must
-// not destroy panel state. Rendering is gated on isWideScreen directly, so a
-// genuinely narrow pane still hides the columns instantly.
-watchDebounced(
-  // isDetached too: a side panel coming back from its own window to a narrow pane has no place.
-  [() => SIDE_COMMENTARY_SLOTS.map((slot) => panels[slot].visible.value && !isDetached(slot)), isWideScreen],
-  () => {
-    if (isWideScreen.value) return
-    // A panel in its own window does not depend on this view's width.
-    for (const slot of SIDE_COMMENTARY_SLOTS) if (!isDetached(slot)) panels[slot].visible.value = false
-  },
-  { debounce: 300 },
-)
-
-// Both columns opened at their saved fractions can together leave the text too
-// little room. Shrink them proportionally the moment that happens - the drag
-// clamp only covers the column being dragged.
-watch([sideCommentaryOpen, sideLeftCommentaryOpen], ([rightOpen, leftOpen]) => {
-  if (!rightOpen || !leftOpen) return
-  const total = panels.side.fraction.value + panels['side-left'].fraction.value
-  const max = 1 - MIN_LINES_FRACTION
-  if (total <= max) return
-  const scale = max / total
-  for (const slot of ['side', 'side-left'] as const) {
-    panels[slot].fraction.value *= scale
-  }
-})
-
 // The store's signals go to every mounted book view: in a split tab only the pane the reader is in acts.
 watch(() => bookViewStore.openSearchSignal, () => { if (tabStore.takesKeys(tabId)) openContentSearch() })
 watch(() => bookViewStore.toggleCommentaryPanelSignal, (signal) => {
@@ -831,37 +649,28 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
             panels, so any combination can be open and no branch excludes another.
             RTL: first child is physically right, last child physically left.
           -->
-          <div
-            ref="splitContainer"
-            class="side-by-side"
-            @pointermove="onSplitPointerMove"
-            @pointerup="onSplitPointerUp"
+          <CommentaryPanelsLayout
+            ref="commentaryLayoutRef"
+            :panels="panels"
+            :columns="commentaryColumns"
+            :shared-props="commentarySharedProps"
+            :search-slot="searchCommentarySlot"
+            :detached-title="detachedWindowTitle"
+            :column-class="['side-lines', 'reading-frame', `toolbar-at-${toolbarPosition}`]"
+            body-class="reading-frame-body side-lines-body"
+            @navigate-section="onNavigateSection"
+            @toggle-search="openCommentarySearch"
+            @open-book="openBookTarget"
           >
-            <template v-if="sideCommentaryOpen">
-              <div class="side-commentary" :style="{ width: `${panels.side.fraction.value * 100}%` }">
-                <CommentaryPanelHost
-                  ref="sideHostRef"
-                  :panel="panels.side"
-                  v-bind="commentarySharedProps"
-                  :search-active="searchVisible && searchMode === 'commentary-side'"
-                  @close="panels.side.visible.value = false"
-                  @navigate-section="(direction, id) => onNavigateSection('side', direction, id)"
-                  @toggle-filter-panel="panels.side.toggleFilter()"
-                  @toggle-search="openCommentarySearch('side')"
-                  @open-book="openBookTarget"
-                />
-              </div>
-              <div class="sash sash-v" @pointerdown="onSplitDividerPointerDown($event, 'side')" />
-            </template>
-
-            <!-- The toolbar docks to the edge of the text column only (reading-frame, readingToolbar.css):
-                 the side commentary columns run the full height beside it. -->
-            <div class="side-lines reading-frame" :class="`toolbar-at-${toolbarPosition}`">
+            <template #column-top>
+              <!-- The toolbar docks to the edge of the text column only (reading-frame, readingToolbar.css):
+                   the side commentary columns run the full height beside it. -->
               <!-- A scanned edition in the text's place has the PDF's own toolbar (with the book's controls on it). -->
               <BookViewToolbar
                 v-if="toolbarVisible && !scannedPdf"
                 ref="toolbarRefEl"
                 v-bind="toolbarProps"
+                @load-menu-lists="loadVersions(); loadHebrewBooksEditions()"
                 @toggle-bottom-commentary="toggleCommentaryPanel('bottom')"
                 @toggle-side-commentary="toggleCommentaryPanel('side')"
                 @toggle-side-left-commentary="toggleCommentaryPanel('side-left')"
@@ -884,155 +693,111 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                 @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
                 @navigate-to-next-section="navigateToAdjacentTocSection('next')"
                 @select-version="selectVersion"
-                @load-menu-lists="loadVersions(); loadHebrewBooksEditions()"
                 @toggle-read-aloud="toggleReadAloud"
               />
-              <div class="reading-frame-body side-lines-body">
-              <SplitPane v-model="panels.bottom.fraction.value" :bottom-visible="bottomCommentaryOpen">
-                <template #top>
-                  <!-- Created only once the saved position has been read: a windowed
-                       scroller takes its start row as an argument of its creation,
-                       it is never opened at the top and moved afterwards. -->
-                  <!-- The Pages view takes the lines view's place (the commentary panels stay as they are). -->
-                  <BookViewScannedPdf
-                    v-if="idbResolved && scannedPdf && scannedPdfControls"
-                    :source="scannedPdf"
-                    :outline-target="scannedOutlineTarget"
-                    :book="scannedPdfControls"
-                    :toc-entries="tocEntries"
-                    @section="onScannedSection"
-                    @back-to-text="switchBackToText"
-                    @downloaded="keepDownloadedScan"
-                    @toggle-commentary="toggleCommentaryPanel"
-                  />
-                  <BookViewPagesView
-                    v-else-if="idbResolved && pagesView"
-                    ref="pagesViewRef"
-                    :lines="lines"
-                    :active-version-id="activeVersionId"
-                    :book-is-commentary="bookIsCommentary"
-                    :book-has-teamim="bookHasTeamim"
-                    :initial-line-index="initialLineIndex"
-                    :initial-scroll-index="initialScrollTop"
-                    :search-query="contentSearchShown ? contentSearch.highlightQuery.value : ''"
-                    :search-words="contentSearch.highlightWords.value"
-                    :current-match-line-index="contentSearchShown ? contentSearch.currentMatchLineIndex.value : undefined"
-                    :current-match-occurrence="contentSearchShown ? contentSearch.currentMatchOccurrence.value : undefined"
-                    :read-aloud-word="readAloudWord"
-                    :fit="pagesFit"
-                    :paper="pagesSettings.paper"
-                    :scroll-mode="pagesSettings.scroll"
-                    :spread="pagesSettings.spread"
-                    @scrolled="onLinesScrolled"
-                    @page-info="pageInfo = $event"
-                    v-model:note-tool-armed="noteToolArmed"
-                    :ensure-lines="ensureLines"
-                    :read-lines="readLines"
-                    :book-protection="bookProtection"
-                    :search-highlight-line-index="searchHighlightLineIndex"
-                    :search-highlight-terms="searchHighlightTerms"
-                    :get-active-toc-entry="getActiveTocEntry"
-                    :get-toc-path="getTocPath"
-                    :heading-lines="pagesHeadingLines"
-                    :get-alt-toc-paths="getAltTocPaths"
-                    :alt-toc-label-map="altTocLabelMap"
-                    @create-bookmark="createBookmark"
-                    @ctrl-f="openContentSearch"
-                  />
-                  <BookViewLinesContent
-                    v-else-if="idbResolved"
-                    :paper="pagesSettings.paper"
-                    :key="sideColumnsKey"
-                    ref="linesContentRef"
-                    v-model:note-tool-armed="noteToolArmed"
-                    @create-bookmark="createBookmark"
-                    :lines="lines"
-                    :lines-revision="linesRevision"
-                    :ensure-lines="ensureLines"
-                    :line-decorations="lineDecorations"
-                    :read-lines="readLines"
-                    :read-aloud-word="readAloudWord"
-                    :alt-toc-label-map="altTocLabelMap"
-                    :selected-line-id="selectedLineId"
-                    :commentary-visible="anyCommentaryVisible"
-                    :commentary-persist-state="commentaryPersistState"
-                    :toc-persist-state="tocPersistState"
-                    :version-persist-state="versionPersistState"
-                    :active-version-id="activeVersionId"
-                    :initial-line-index="initialLineIndex"
-                    :initial-scroll-index="initialScrollTop"
-                    :initial-scroll-offset="initialScrollOffset"
-                    :flash-line-on-open="flashOpenLine"
-                    :search-highlight-line-index="searchHighlightLineIndex"
-                    :search-highlight-offset="searchHighlightOffset"
-                    :search-highlight-marks="searchHighlightMarks"
-                    :search-highlight-terms="searchHighlightTerms"
-                    :open-note-index="openNoteIndex"
-                    :search-bar-visible="searchVisible"
-                    :search-query="contentSearchShown ? contentSearch.highlightQuery.value : ''"
-                    :search-words="contentSearch.highlightWords.value"
-                    :search-match-lines="contentSearch.matches.value"
-                    :current-match-line-index="contentSearchShown ? contentSearch.currentMatchLineIndex.value : undefined"
-                    :current-match-occurrence="contentSearchShown ? contentSearch.currentMatchOccurrence.value : undefined"
-                    :get-active-toc-entry="getActiveTocEntry"
-                    :get-active-alt-toc-entry="getActiveAltTocEntry"
-                    :get-toc-path="getTocPath"
-                    :get-alt-toc-paths="getAltTocPaths"
-                    :toc-entries="tocEntries"
-                    :toc-loaded="tocLoaded"
-                    :selected-section-line-ids="selectedSectionLineIds"
-                    :multi-select-line-ids="manualSelectionLineIds"
-                    :book-has-teamim="bookHasTeamim"
-                    :book-is-commentary="bookIsCommentary"
-                    :book-protection="bookProtection"
-                    :publisher-banner="publisherBanner"
-                    @scrolled="onLinesScrolled"
-                    @moveend="onLinesMoveEnd"
-                    @line-selected="onLineSelected"
-                    @ctrl-f="openContentSearch"
-                  />
-                </template>
-                <template #bottom>
-                  <CommentaryPanelHost
-                    ref="bottomHostRef"
-                    :panel="panels.bottom"
-                    v-bind="commentarySharedProps"
-                    :search-active="searchVisible && searchMode === 'commentary-bottom'"
-                    @close="panels.bottom.visible.value = false"
-                    @navigate-section="(direction, id) => onNavigateSection('bottom', direction, id)"
-                    @toggle-filter-panel="onToggleBottomFilter()"
-                    @toggle-search="openCommentarySearch('bottom')"
-                    @open-book="openBookTarget"
-                  />
-                </template>
-              </SplitPane>
-              </div>
-            </div>
-
-            <!-- RTL: last child sits physically left, opposite the 'side' column. -->
-            <template v-if="sideLeftCommentaryOpen">
-              <div
-                class="sash sash-v"
-                @pointerdown="onSplitDividerPointerDown($event, 'side-left')"
-              />
-              <div
-                class="side-commentary"
-                :style="{ width: `${panels['side-left'].fraction.value * 100}%` }"
-              >
-                <CommentaryPanelHost
-                  ref="sideLeftHostRef"
-                  :panel="panels['side-left']"
-                  v-bind="commentarySharedProps"
-                  :search-active="searchVisible && searchMode === 'commentary-side-left'"
-                  @close="panels['side-left'].visible.value = false"
-                  @navigate-section="(direction, id) => onNavigateSection('side-left', direction, id)"
-                  @toggle-filter-panel="panels['side-left'].toggleFilter()"
-                  @toggle-search="openCommentarySearch('side-left')"
-                  @open-book="openBookTarget"
-                />
-              </div>
             </template>
-          </div>
+            <!-- Created only once the saved position has been read: a windowed
+                 scroller takes its start row as an argument of its creation,
+                 it is never opened at the top and moved afterwards. -->
+            <!-- The Pages view takes the lines view's place (the commentary panels stay as they are). -->
+            <BookViewScannedPdf
+              v-if="idbResolved && scannedPdf && scannedPdfControls"
+              :source="scannedPdf"
+              :outline-target="scannedOutlineTarget"
+              :book="scannedPdfControls"
+              :toc-entries="tocEntries"
+              @section="onScannedSection"
+              @back-to-text="switchBackToText"
+              @downloaded="keepDownloadedScan"
+              @toggle-commentary="toggleCommentaryPanel"
+            />
+            <BookViewPagesView
+              v-else-if="idbResolved && pagesView"
+              ref="pagesViewRef"
+              :lines="lines"
+              :active-version-id="activeVersionId"
+              :book-is-commentary="bookIsCommentary"
+              :book-has-teamim="bookHasTeamim"
+              :initial-line-index="initialLineIndex"
+              :initial-scroll-index="initialScrollTop"
+              :search-query="contentSearchShown ? contentSearch.highlightQuery.value : ''"
+              :search-words="contentSearch.highlightWords.value"
+              :current-match-line-index="contentSearchShown ? contentSearch.currentMatchLineIndex.value : undefined"
+              :current-match-occurrence="contentSearchShown ? contentSearch.currentMatchOccurrence.value : undefined"
+              :read-aloud-word="readAloudWord"
+              :fit="pagesFit"
+              :paper="pagesSettings.paper"
+              :scroll-mode="pagesSettings.scroll"
+              :spread="pagesSettings.spread"
+              @scrolled="onLinesScrolled"
+              @page-info="pageInfo = $event"
+              v-model:note-tool-armed="noteToolArmed"
+              :ensure-lines="ensureLines"
+              :read-lines="readLines"
+              :book-protection="bookProtection"
+              :search-highlight-line-index="searchHighlightLineIndex"
+              :search-highlight-terms="searchHighlightTerms"
+              :get-active-toc-entry="getActiveTocEntry"
+              :get-toc-path="getTocPath"
+              :heading-lines="pagesHeadingLines"
+              :get-alt-toc-paths="getAltTocPaths"
+              :alt-toc-label-map="altTocLabelMap"
+              @create-bookmark="createBookmark"
+              @ctrl-f="openContentSearch"
+            />
+            <BookViewLinesContent
+              v-else-if="idbResolved"
+              :paper="pagesSettings.paper"
+              :key="sideColumnsKey"
+              ref="linesContentRef"
+              v-model:note-tool-armed="noteToolArmed"
+              @create-bookmark="createBookmark"
+              :lines="lines"
+              :lines-revision="linesRevision"
+              :ensure-lines="ensureLines"
+              :line-decorations="lineDecorations"
+              :read-lines="readLines"
+              :read-aloud-word="readAloudWord"
+              :alt-toc-label-map="altTocLabelMap"
+              :selected-line-id="selectedLineId"
+              :commentary-visible="anyCommentaryVisible"
+              :commentary-persist-state="commentaryPersistState"
+              :toc-persist-state="tocPersistState"
+              :version-persist-state="versionPersistState"
+              :active-version-id="activeVersionId"
+              :initial-line-index="initialLineIndex"
+              :initial-scroll-index="initialScrollTop"
+              :initial-scroll-offset="initialScrollOffset"
+              :flash-line-on-open="flashOpenLine"
+              :search-highlight-line-index="searchHighlightLineIndex"
+              :search-highlight-offset="searchHighlightOffset"
+              :search-highlight-marks="searchHighlightMarks"
+              :search-highlight-terms="searchHighlightTerms"
+              :open-note-index="openNoteIndex"
+              :search-bar-visible="searchVisible"
+              :search-query="contentSearchShown ? contentSearch.highlightQuery.value : ''"
+              :search-words="contentSearch.highlightWords.value"
+              :search-match-lines="contentSearch.matches.value"
+              :current-match-line-index="contentSearchShown ? contentSearch.currentMatchLineIndex.value : undefined"
+              :current-match-occurrence="contentSearchShown ? contentSearch.currentMatchOccurrence.value : undefined"
+              :get-active-toc-entry="getActiveTocEntry"
+              :get-active-alt-toc-entry="getActiveAltTocEntry"
+              :get-toc-path="getTocPath"
+              :get-alt-toc-paths="getAltTocPaths"
+              :toc-entries="tocEntries"
+              :toc-loaded="tocLoaded"
+              :selected-section-line-ids="selectedSectionLineIds"
+              :multi-select-line-ids="manualSelectionLineIds"
+              :book-has-teamim="bookHasTeamim"
+              :book-is-commentary="bookIsCommentary"
+              :book-protection="bookProtection"
+              :publisher-banner="publisherBanner"
+              @scrolled="onLinesScrolled"
+              @moveend="onLinesMoveEnd"
+              @line-selected="onLineSelected"
+              @ctrl-f="openContentSearch"
+            />
+          </CommentaryPanelsLayout>
 
           <!-- Search bar (floats inside content-area) -->
           <BookViewSearchBar
@@ -1116,49 +881,10 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
             </template>
           </ReaderSideBar>
 
-          <!--
-            The bottom panel's filter dropdown. Same behaviour as a side panel's,
-            but anchored here so it can run the full height of the body instead of
-            being clipped to the bottom panel.
-          -->
-          <div
-            v-if="panels.bottom.filterOpen.value && bottomCommentaryOpen"
-            ref="bottomFilterRef"
-            class="bottom-filter-dropdown"
-            :style="{
-              insetInlineStart: `${bottomFilterInlineStart}px`,
-              '--bottom-filter-offset': `${bottomFilterInlineStart}px`,
-            }"
-          >
-            <CommentaryFilterTabs
-              :panel="panels.bottom"
-              :groups="panels.bottom.source.data.filterGroups.value"
-              :scroll-to-book="scrollBottomTreeSelectionIntoView"
-            />
-          </div>
         </div><!-- end .content-area -->
       </div><!-- end .main-area -->
     </div><!-- end .body-row -->
 
-    <!-- Commentary panels the reader moved to their own window. -->
-    <DetachedWindow
-      v-for="slot in detachedSlots"
-      :key="slot"
-      :name="`commentary-1-${slot}`"
-      :title="detachedWindowTitle"
-      @closed="panels[slot].detachment.attach()"
-      @blocked="onDetachBlocked(slot)"
-    >
-      <CommentaryPanelHost
-        :ref="(host) => { detachedHostRefs[slot] = host as PanelHost | null }"
-        :panel="panels[slot]"
-        v-bind="commentarySharedProps"
-        :search-active="false"
-        @close="panels[slot].visible.value = false"
-        @navigate-section="(direction, id) => onNavigateSection(slot, direction, id)"
-        @open-book="openBookTarget"
-      />
-    </DetachedWindow>
   </div>
 </template>
 
@@ -1197,70 +923,5 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
   min-width: 0;
 }
 
-/* ── Side panel resize divider (inline mode) ───────────────────────────────── */
-/* ── The bottom panel's filter dropdown ───────────────────────────────────── */
-/* Floats over .content-area (which is position:relative), so it reflows nothing.
-   Unlike a side panel's dropdown it is anchored to the body, not to its own panel,
-   which is the whole point: it runs the full height of the book view instead of
-   being trapped in the bottom panel's height. inset-inline-start is set inline,
-   measured from the filter button.
-   Width comes from the tree itself (CommentaryTreePanel sets its own width). */
-.bottom-filter-dropdown {
-  position: absolute;
-  /* Inset from the body's edges so all four corners are free to round. */
-  top: 6px;
-  bottom: 6px;
-  z-index: 60;
-  display: flex;
-  /* Whatever is left of the pane past the offset, so an inward-pushed button
-     cannot make the dropdown overflow the far edge. */
-  max-width: calc(100% - var(--bottom-filter-offset, 0px) - 12px);
-  overflow: hidden;
-  background: var(--bg-secondary);
-  /* The app's floating-panel chrome (FullTextSearchOptionsPanel, BookViewNoteBubble):
-     1px border, 8px radius on all four corners, soft shadow. */
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 24%);
-  --tree-bg: var(--bg-secondary);
-}
 
-/* ── Side commentary column + text column ─────────────────────────────────── */
-.side-by-side {
-  display: flex;
-  flex-direction: row;
-  flex: 1;
-  overflow: hidden;
-  min-height: 0;
-}
-
-.side-commentary {
-  flex-shrink: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.side-lines {
-  position: relative;
-  flex: 1;
-  /* Visible: the toolbar's own dropdowns open past the column's edge. The body clips its content. */
-  overflow: visible;
-  min-width: 0;
-}
-
-.side-lines-body {
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
-
-/* VS Code's sash model, as in SplitPane: a hairline at rest, a wide invisible grab
-   band (::before), and a visible line (::after) that thickens and takes the accent
-   colour only while hovered or dragged. The element is 1px and transparent so the
-   ::after can grow without shifting the layout. */
 </style>

@@ -173,6 +173,10 @@ export interface Tab {
   // switch, Back/Forward or a session reload returns to it. Persisted. A fresh navigation to the page
   // (nav button, home tile) clears it (applyTabPatch), and a new tab never has it.
   catalogBrowseCategoryId?: number
+  // The commentary panels around a PDF or a document (useDocumentCommentaryPanels): open, linked
+  // book, commentator, place. Persisted with the tab (session restore, tab switch); cleared when
+  // the tab shows another file or page.
+  documentCommentaryPanels?: import('@/features/book-view/bookViewTypes').CommentaryPanelPersistStates
   // The same for the UserSpace page (route '/user-space'): one step key per folder on the path
   // (useUserSpace.pathKeys).
   userSpaceBrowsePath?: string[]
@@ -344,6 +348,7 @@ const WATCHED_FIELDS = [
   'hebrewBooksSearchQuery',
   'fileSearchQuery',
   'catalogBrowseCategoryId',
+  'documentCommentaryPanels',
   'userSpaceBrowsePath',
   'userSpaceSearchBlank',
   'tocPath',
@@ -1747,6 +1752,10 @@ export const useTabStore = defineStore('tabs', () => {
 
     // Entering a catalogue page by a fresh navigation (nav button, home tile) opens it at the top;
     // Back/Forward and tab switches never come through here, so they keep the saved folder.
+    // Another file or page: the panels belonged to the one before.
+    if ((patch.route !== undefined && patch.route !== tab.route) || (patch.localFilePath !== undefined && patch.localFilePath !== tab.localFilePath)) {
+      delete tab.documentCommentaryPanels
+    }
     if (patch.route !== undefined && patch.route !== tab.route) {
       if (patch.route === '/books' || patch.route === '/notebooks') delete tab.catalogBrowseCategoryId
       if (patch.route === '/user-space') delete tab.userSpaceBrowsePath

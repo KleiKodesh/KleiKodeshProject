@@ -43,6 +43,7 @@
     "pickBook": "Choose the book whose commentaries this panel shows",
     "linkedBook": "Commentaries of: {title}",
     "ownBook": "Showing this book's commentaries. Pick a book to show its commentaries instead.",
+    "noBookLinked": "No book chosen. Pick the book whose commentaries to show.",
     "backToOwnBook": "Back to this book",
     "noTocMatch": "No matching section in this book's table of contents",
     "prevCommentary": "Previous commentary",

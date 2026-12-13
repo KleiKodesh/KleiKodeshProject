@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useIntervalFn, useTimeoutFn } from '@vueuse/core'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
@@ -8,6 +8,7 @@ import TopProgressBar from '@/components/TopProgressBar.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
 import { useLocalFileStore } from '@/stores/localFileStore'
+import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 // After PdfReaderView (and so pdf_viewer.css): the viewer in the app's theme and page filter.
 import './pdfReaderTheme.css'
 import '@/assets/styles/pageNumberPlace.css'
@@ -21,6 +22,28 @@ const paneNavigation = usePaneNavigation()
 const url = computed(() => paneNavigation.activeTab.localFileVirtualUrl ?? null)
 const tabStore = useTabStore()
 const localFileStore = useLocalFileStore()
+
+// ── Commentary panels around the PDF (DocumentCommentaryShell) ───────────────
+const pdfView = shallowRef<InstanceType<typeof PdfReaderView> | null>(null)
+/** The book a HebrewBooks edition is of, else the file's name: the panels' default book. */
+const defaultBookName = computed(() => paneNavigation.activeTab.localFileHbBookTitle ?? paneNavigation.activeTab.localFileName ?? null)
+/** The reader's place: the titles of the outline entry of the page shown and of its parents, root first. */
+function outlinePlace(): readonly string[] | null {
+  const view = pdfView.value
+  const nodes = view?.outlineNodes ?? []
+  const active = view?.activeOutlineNodeId
+  if (active == null || !nodes.length) return null
+  const byId = new Map(nodes.map((node) => [node.id, node]))
+  const path: string[] = []
+  const seen = new Set<number>()
+  let node = byId.get(active as number)
+  while (node && !seen.has(node.id)) {
+    seen.add(node.id)
+    path.unshift(node.text)
+    node = node.parentId == null ? undefined : byId.get(node.parentId)
+  }
+  return path
+}
 /** Why this tab's HebrewBooks download failed (or hung): shown in a popup on this page, Try again / Close. */
 const downloadFailure = computed(() => (url.value ? null : localFileStore.downloadFailures[paneNavigation.activeTab.id] ?? null))
 
@@ -128,10 +151,22 @@ useIntervalFn(() => {
 
 <template>
   <div class="pdf-reader-page">
+  <!-- One per tab and file: a new file starts with its own panels (the tab drops the old ones). -->
+  <DocumentCommentaryShell
+    :key="`${paneNavigation.activeTab.id}|${paneNavigation.activeTab.localFilePath ?? paneNavigation.activeTab.localFileName ?? ''}`"
+    :tab-id="paneNavigation.activeTab.id"
+    :default-book-name="defaultBookName"
+    :host-place="outlinePlace"
+    :title="paneNavigation.activeTab.title ?? ''"
+  >
+  <template #default="{ toggle, open, canUseSidePanel }">
   <!-- Up while a HebrewBooks download runs too (url null): the download is part of the viewer, not a page of its own. -->
   <PdfReaderView
     v-if="url || preparing || downloadFailure"
+    ref="pdfView"
     :key="paneNavigation.activeTab.id"
+    :commentary-panels="{ canUseSidePanel, open }"
+    @toggle-commentary="toggle"
     :url="url"
     :tab-id="paneNavigation.activeTab.id"
     :file-name="paneNavigation.activeTab.localFileName ?? null"
@@ -143,6 +178,8 @@ useIntervalFn(() => {
     @loading="viewerLoading = $event"
     @progress="viewerPercent = $event"
   />
+  </template>
+  </DocumentCommentaryShell>
   <!-- The download's status in the middle of the viewer: HebrewBooks icon, progress, cancel. -->
   <div v-if="preparing && paneNavigation.activeTab.localFileLoadingType === 'downloading'" class="pdf-reader-download">
     <IconHebrewBooks class="pdf-reader-download-icon" />

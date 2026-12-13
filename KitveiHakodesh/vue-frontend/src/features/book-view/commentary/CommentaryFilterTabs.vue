@@ -78,8 +78,12 @@ function onTocSelect(entry: TocEntry) {
     />
     <div v-else-if="tab === 'book'" class="tab-body book-tab">
       <div class="linked-row">
-        <span class="linked-title">{{ linkedTitle ? $t('bookView.commentary.linkedBook', { title: linkedTitle }) : $t('bookView.commentary.ownBook') }}</span>
-        <button v-if="linkedTitle" class="back-btn c-pointer hover-bg" @click="panel.linkBook(null)">
+        <span class="linked-title">{{
+          linkedTitle
+            ? $t('bookView.commentary.linkedBook', { title: linkedTitle })
+            : panel.hasOwnBook ? $t('bookView.commentary.ownBook') : $t('bookView.commentary.noBookLinked')
+        }}</span>
+        <button v-if="linkedTitle && panel.hasOwnBook" class="back-btn c-pointer hover-bg" @click="panel.linkBook(null)">
           {{ $t('bookView.commentary.backToOwnBook') }}
         </button>
       </div>

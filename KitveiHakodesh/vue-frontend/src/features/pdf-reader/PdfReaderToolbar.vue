@@ -30,15 +30,10 @@ import {
   IconSquare20Regular,
   IconSquareShadow20Regular,
   IconTextT20Regular,
-  IconPanelRight20Regular,
-  IconPanelRight20Filled,
-  IconPanelLeft20Regular,
-  IconPanelLeft20Filled,
-  IconLayoutRowTwo20Regular,
-  IconLayoutRowTwoFocusBottom20Filled,
 } from '@iconify-prerendered/vue-fluent'
 import type { BookPdfControls } from './bookPdfControls'
 import type { CommentarySlot } from '@/features/book-view/bookViewTypes'
+import { commentaryPanelButtons, type CommentaryPanelsControls } from '@/features/book-view/commentary/commentaryPanelButtons'
 import { revealFileInFolder } from '@/webview-host/bridge'
 import { usePressRepeat } from '@/composables/usePressRepeat'
 import { useBookViewStore } from '@/stores/bookViewStore'
@@ -105,6 +100,8 @@ const props = defineProps<{
   printing?: boolean
   /** A scanned edition shown in its book's tab: the way back to the text, the book's commentary panels and related books. */
   book?: BookPdfControls | null
+  /** The commentary panels around a PDF of no book (CommentaryPanelsLayout): their buttons. */
+  commentaryPanels?: CommentaryPanelsControls | null
 }>()
 
 const emit = defineEmits<{
@@ -170,22 +167,9 @@ function sourceLineIndex(): number {
   return live ?? tab.pdfSourceLineIndex ?? 0
 }
 
-/** The book's commentary panels (a scanned edition in its book's tab), in the book toolbar's order: right, bottom, left. */
-const commentaryButtons = computed(() => {
-  const book = props.book
-  // Even with no commentaries of the book's own: a panel can show another book's.
-  if (!book) return []
-  const all = [
-    { slot: 'side' as const, side: true, place: 'right', iconOn: IconPanelRight20Filled, iconOff: IconPanelRight20Regular },
-    { slot: 'bottom' as const, side: false, place: 'bottom', iconOn: IconLayoutRowTwoFocusBottom20Filled, iconOff: IconLayoutRowTwo20Regular },
-    { slot: 'side-left' as const, side: true, place: 'left', iconOn: IconPanelLeft20Filled, iconOff: IconPanelLeft20Regular },
-  ]
-  // the book toolbar's names: "open ..." / "close ..." the panel on that side
-  return all.filter((b) => !b.side || book.canUseSidePanel).map((b) => {
-    const open = book.open[b.slot]
-    return { ...b, open, label: t(`bookView.toolbar.${open ? 'close' : 'open'}_${b.place}`) }
-  })
-})
+/** The commentary panels' buttons (a scanned edition in its book's tab, or a PDF of no book). */
+// Even with no commentaries of the book's own: a panel can show another book's.
+const commentaryButtons = computed(() => commentaryPanelButtons(props.book ?? props.commentaryPanels, t))
 
 const pageNumbers = usePageNumberPlace(() => emit('stampPageNumbers'))
 // Dropdowns: the button shows the chosen item's icon, its name in the tooltip.

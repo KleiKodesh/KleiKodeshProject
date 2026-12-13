@@ -78,6 +78,7 @@ import { usePdfSelectionActions } from './usePdfSelectionActions'
 import type { OcrScript } from './pdfOcrTypes'
 import { findOutlineItem, type OutlineItemLike } from './findOutlineItem'
 import type { BookPdfControls } from './bookPdfControls'
+import type { CommentaryPanelsControls } from '@/features/book-view/commentary/commentaryPanelButtons'
 import type { CommentarySlot } from '@/features/book-view/bookViewTypes'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
 import { streamedAddressOf } from '@/webview-host/fileStreamWorker'
@@ -100,6 +101,8 @@ const props = defineProps<{
   tabId?: string | null
   /** A scanned edition shown in its book's own tab (the book view): the toolbar's way back and the book's panels. */
   book?: BookPdfControls | null
+  /** The commentary panels around this PDF when it is no book's scan (PdfReaderPage): the toolbar's buttons for them. */
+  commentaryPanels?: CommentaryPanelsControls | null
 }>()
 
 /** True while the document is being opened (not after it failed): PdfReaderPage shows the one loading bar for it. */
@@ -863,6 +866,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
     <PdfReaderToolbar
       v-if="toolbarVisible"
       :book="book ?? null"
+      :commentary-panels="commentaryPanels ?? null"
       @back-to-text="emit('backToText')"
       @toggle-commentary="emit('toggleCommentary', $event)"
       :file-path="filePath ?? null"

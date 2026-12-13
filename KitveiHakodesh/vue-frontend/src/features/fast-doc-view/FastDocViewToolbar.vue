@@ -57,6 +57,8 @@ import { TOOLBAR_BUTTON_SIZE } from '@/composables/useToolbarOverflow'
 import { useToolbarDrag } from '@/composables/useToolbarDrag'
 import ToolbarDropPreview from '@/components/ToolbarDropPreview.vue'
 import { useGroupedToolbar, type GroupedToolbarItem } from '@/composables/useGroupedToolbar'
+import { commentaryPanelButtons, type CommentaryPanelsControls } from '@/features/book-view/commentary/commentaryPanelButtons'
+import type { CommentarySlot } from '@/features/book-view/bookViewTypes'
 
 const props = defineProps<{
   /** The file on disk, when there is one: "more" then offers to show it in the file manager. */
@@ -97,6 +99,8 @@ const props = defineProps<{
   /** Editing mode (a notebook): the formatting bar's toggle is on the bar. */
   editing?: boolean
   formatBarVisible?: boolean
+  /** The commentary panels around the document (DocumentCommentaryShell): their buttons. */
+  commentaryPanels?: CommentaryPanelsControls | null
 }>()
 
 const emit = defineEmits<{
@@ -129,6 +133,7 @@ const emit = defineEmits<{
   navigateToPreviousSection: []
   navigateToNextSection: []
   toggleFormatBar: []
+  toggleCommentary: [slot: CommentarySlot]
 }>()
 
 // The Pages view's fit and view choices (shared with the book view: components/pagedView/usePagedViewChoices).
@@ -181,19 +186,22 @@ function onToggleToc(event: MouseEvent) {
   emit('toggleToc', event.currentTarget as HTMLElement)
 }
 const { t } = useI18n()
+/** The commentary panels' buttons, as the PDF toolbar's (right, bottom, left). */
+const commentaryButtons = computed(() => commentaryPanelButtons(props.commentaryPanels, t))
 
 // -- Groups, zones and the "more" menu (shared useGroupedToolbar, as the book view and PDF) --
 // RTL, placed as the PDF toolbar's: side panel, layout and text look at the start (right); navigation,
 // search and zoom in the centre; notes pane, read aloud and other ways to open at the end (left).
 type FastDocToolbarKey =
   | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view' | 'page-box' | 'pages-fit' | 'pages-paper'
-  | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app' | 'read-aloud' | 'format-bar'
+  | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app' | 'read-aloud' | 'format-bar' | 'commentaries'
 const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // editing mode: the formatting bar's toggle, first at the start
   { key: 'format-bar', group: 'edit', zone: 'start' },
   // START (as the PDF's): the side panel, then the layout (pages view and its fit / scroll / spread
   // dropdowns in the PDF toolbar's order), then how the text looks.
   { key: 'toc', group: 'panels', zone: 'start' },
+  { key: 'commentaries', group: 'panels', zone: 'start', width: () => commentaryButtons.value.length || 1 },
   { key: 'pages-view', group: 'layout', zone: 'start' },
   { key: 'pages-paper', group: 'layout', zone: 'start', width: 2 }, // paper + page number
   { key: 'ignore-margins', group: 'view', zone: 'start' },
@@ -218,10 +226,10 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
 /** First key = first to collapse into "more": other ways to open first, reading navigation last. */
 const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
   'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'pages-paper', 'pages-fit', 'pages-view', 'notes-sync', 'clean-text',
-  'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'section-jump', 'line-step', 'toc', 'format-bar',
+  'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'commentaries', 'section-jump', 'line-step', 'toc', 'format-bar',
 ]
 /** What the bar carries - navigation, search, zoom, the side panel and the notes pane. */
-const TOP_BAR_KEYS: ReadonlySet<FastDocToolbarKey> = new Set<FastDocToolbarKey>(['format-bar', 'toc','notes', 'notes-sync', 'section-jump', 'line-step', 'page-box', 'pages-fit', 'search', 'zoom', 'clean-text'])
+const TOP_BAR_KEYS: ReadonlySet<FastDocToolbarKey> = new Set<FastDocToolbarKey>(['format-bar', 'toc', 'commentaries', 'notes', 'notes-sync', 'section-jump', 'line-step', 'page-box', 'pages-fit', 'search', 'zoom', 'clean-text'])
 /** Never on the bar: always rows of "more", in this order. */
 const STATIC_MORE_KEYS: readonly FastDocToolbarKey[] = ['pages-view', 'pages-paper', 'ignore-margins', 'read-aloud', 'open-as-pdf', 'open-in-default-app']
 const onThisBar = (key: FastDocToolbarKey) => TOP_BAR_KEYS.has(key)
@@ -234,6 +242,7 @@ function isPresent(key: FastDocToolbarKey): boolean {
   if (key === 'notes' || key === 'notes-sync') return !props.pagesView
   if (key === 'read-aloud') return readAloudSupported
   if (key === 'format-bar') return !!props.editing && !props.pagesView
+  if (key === 'commentaries') return commentaryButtons.value.length > 0
   return key === 'open-as-pdf' ? props.canOpenAsPdf : true
 }
 const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.fast-doc-view')
@@ -307,6 +316,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       case 'toc':
         // The pane's toggle anchor is the "more" button (the TOC button is collapsed).
         items.push({ type: 'checkbox', icon: IconReaderSideBar, label: t('fastDocView.toc'), checked: props.tocVisible, onChange: () => { hide(); if (overflowButtonEl.value) emit('toggleToc', overflowButtonEl.value) } })
+        break
+      case 'commentaries':
+        for (const b of commentaryButtons.value) items.push({ type: 'checkbox', icon: b.open ? b.iconOn : b.iconOff, label: b.label, checked: b.open, onChange: () => { hide(); emit('toggleCommentary', b.slot) } })
         break
       case 'line-step':
         if (props.pagesView) {
@@ -417,6 +429,19 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <!-- The readers' side bar icon (as the PDF view's): filled while open. -->
         <IconReaderSideBar :filled="tocVisible" />
       </button>
+      <!-- The commentary panels (DocumentCommentaryShell), as the PDF toolbar's -->
+      <span v-if="commentaryButtons.length" v-bind="collapseAttrs('commentaries')" class="fdv-commentary-buttons">
+        <button
+          v-for="b in commentaryButtons"
+          :key="b.slot"
+          :class="{ active: b.open }"
+          :aria-pressed="b.open"
+          :title="b.label"
+          @click="emit('toggleCommentary', b.slot)"
+        >
+          <component :is="b.open ? b.iconOn : b.iconOff" />
+        </button>
+      </span>
       <!-- How the document shows: one continuous column, or pages (scrolled vertical / wrapped / page by page). -->
       <button
         v-bind="collapseAttrs('pages-view')"
@@ -674,6 +699,8 @@ button:disabled {
   pointer-events: none;
 }
 .fdv-dropdown-host { display: flex; position: relative; }
+/* runs as its zone does (a row, or a column on a side toolbar) */
+.fdv-commentary-buttons { display: flex; flex-direction: inherit; }
 /* the "more" menu's colour input: present (so it can open its picker) but out of sight */
 .collapsible.fdv-dropdown-host:not(.collapsed) {
   overflow: visible;

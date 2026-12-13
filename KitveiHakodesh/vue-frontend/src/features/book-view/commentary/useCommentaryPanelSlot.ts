@@ -77,7 +77,7 @@ const FALLS_BACK_TO_FIRST_DEFAULT: Record<CommentarySlot, boolean> = {
   'side-left': false,
 }
 
-type CommentaryViewInstance = {
+export type CommentaryViewInstance = {
   topVisibleFlatIndex: number
   activeBookId: number | null
   activePinnedGroup: { bookId: number; sectionLabel: string; subSectionLabel: string } | null
@@ -121,8 +121,8 @@ export function useCommentaryPanelSlot(
 
   const bookViewStore = useBookViewStore()
   // Per panel: each panel zooms independently (Ctrl+scroll inside its scroller).
-  const getCommentaryZoom = () =>
-    shared.bookId != null ? bookViewStore.getCommentaryZoom(tabId, shared.bookId, slot) : 100
+  // A view with no library book of its own keeps its zoom under 0 (as CommentaryView does).
+  const getCommentaryZoom = () => bookViewStore.getCommentaryZoom(tabId, shared.bookId ?? 0, slot)
 
   // What of this panel decides its list; bound below, once its pin and filter exist (reactive,
   // so the list's watchers see the bound functions).
@@ -286,6 +286,8 @@ export function useCommentaryPanelSlot(
     detachment,
     linked,
     linkBook,
+    /** The view has a library book of its own (the book view), which the panel shows unless linked. */
+    hasOwnBook: shared.bookId != null,
     syncMode,
     setSyncMode,
     source,

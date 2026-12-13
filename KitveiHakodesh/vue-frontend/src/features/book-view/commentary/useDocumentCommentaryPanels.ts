@@ -1,0 +1,197 @@
+/**
+ * The commentary panels of a reading view that has no library book of its own - the PDF
+ * viewer and FastDocView. They are the book view's panels (useCommentaryPanelSlot), each
+ * always linked to a library book (useLinkedCommentaryBook): by default the book whose
+ * title the file's name gives (`defaultBookName`, the word "על" disregarded), else the one
+ * the reader picks in the panel's book tab. A panel follows the reader's place (`hostPlace`:
+ * the titles of the PDF's outline entry or the document's headings at the place shown) to
+ * the matching section of its book while its sync mode is on.
+ *
+ * CommentaryPanelsLayout draws them; `persistState` / `restore` carry each panel's state with
+ * the view's own saved state (its tab state and its "last place" memory).
+ */
+import { computed, ref, watch, type Ref } from 'vue'
+import { findBooksByName, getBookById } from '@/webview-host/seforimApi'
+import { logged } from '@/utils/errorLog'
+import { createCommentaryUserAnnotations } from './commentaryUserAnnotations'
+import { useStaticCommentaryFilterGroups, type CommentaryGroup } from './useCommentary'
+import { useCommentaryPanelSlot, type CommentaryPanel, type CommentaryViewInstance } from './useCommentaryPanelSlot'
+import { createCommentarySyncRegistry } from '../useBookViewScrollSync'
+import { useBookViewCommentaryAnnotations } from '../useBookViewCommentaryAnnotations'
+import { serializeCommentaryCheckState, hydrateCommentaryCheckState, hasCommentaryCheckState } from './uncheckedCommentaryBooks'
+import { COMMENTARY_SLOTS, type CommentaryPanelPersistState, type CommentaryPanelPersistStates, type CommentarySlot } from '../bookViewTypes'
+import type { CommentaryHostSharedProps } from './CommentaryPanelsLayout.vue'
+
+type ViewRef = () => CommentaryViewInstance | null
+
+/** The library titles a file's name may stand for, best first: the part after "על", the name without it, the name. */
+export function bookNameCandidates(fileName: string): string[] {
+  const base = fileName.substring(Math.max(fileName.lastIndexOf('\\'), fileName.lastIndexOf('/')) + 1)
+  const name = base.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim()
+  const words = name.split(' ')
+  const at = words.indexOf('על')
+  const candidates = [
+    at >= 0 ? words.slice(at + 1).join(' ') : '',
+    words.filter((word) => word !== 'על').join(' '),
+    name,
+  ]
+  return [...new Set(candidates.filter(Boolean))]
+}
+
+export function useDocumentCommentaryPanels(options: {
+  tabId: string
+  /** The file's name: the default book of every panel is the library book it names. */
+  defaultBookName: () => string | null
+  /** The titles of the reader's place, root first, or null when unknown. */
+  hostPlace: () => readonly string[] | null
+  /** Each panel's view (CommentaryPanelsLayout.view). */
+  viewRefs: Record<CommentarySlot, ViewRef>
+}) {
+  const userAnnotations = createCommentaryUserAnnotations()
+  // No book of its own: no line to pick, no TOC, nothing that follows a scroll of lines.
+  const noLine = ref<number | null>(null)
+  const shared = {
+    bookId: undefined,
+    hostPlace: options.hostPlace,
+    sync: createCommentarySyncRegistry(),
+    liveSyncMode: () => 'off' as const,
+    headingSectionRange: () => null,
+    sectionLineIdsIn: () => null,
+    ensureLineIds: () => Promise.resolve(),
+    tocEntries: () => [],
+    tocSearchTree: () => undefined,
+    selectTocEntryLine: () => {},
+    scannedDafBookTitle: () => null,
+    sectionLineIds: () => null,
+    sectionRange: () => null,
+    userAnnotations,
+    staticFilter: useStaticCommentaryFilterGroups(undefined),
+    selectedLineId: noLine,
+    commentaryLineId: noLine,
+    hasCommentaries: ref(false),
+    lines: () => ({ loadedCount: 0 }),
+    getHighlightsForLine: (lineId: number) => annotations.getHighlightsForLine(lineId),
+    getNotesForLine: (lineId: number) => annotations.getNotesForLine(lineId),
+    getWordLinkAnchorsForLine: (lineId: number) => annotations.getWordLinkAnchorsForLine(lineId),
+    getLineNotesForLine: (lineId: number) => annotations.getLineNotesForLine(lineId),
+  }
+
+  const panels = Object.fromEntries(
+    COMMENTARY_SLOTS.map((slot) => [slot, useCommentaryPanelSlot(slot, options.tabId, options.viewRefs[slot], shared)]),
+  ) as Record<CommentarySlot, CommentaryPanel>
+  for (const slot of COMMENTARY_SLOTS) panels[slot].source.start()
+
+  const annotationGroups = computed<CommentaryGroup[]>(() => {
+    const seen = new Set<CommentaryGroup>()
+    for (const slot of COMMENTARY_SLOTS) for (const group of panels[slot].groupsForDisplay.value) seen.add(group)
+    return [...seen]
+  })
+  const annotations = useBookViewCommentaryAnnotations(
+    () => annotationGroups.value,
+    (lineId) => {
+      for (const slot of COMMENTARY_SLOTS) {
+        const bookId = panels[slot].source.data.bookIdOfLine(lineId)
+        if (bookId != null) return bookId
+      }
+      return undefined
+    },
+    userAnnotations,
+  )
+
+  // ── The default book: the one the file's name names ─────────────────────────
+  const defaultBook = ref<{ bookId: number; title: string } | null>(null)
+  watch(
+    options.defaultBookName,
+    (name) => {
+      defaultBook.value = null
+      if (!name) return
+      const candidates = bookNameCandidates(name)
+      void findBooksByName([candidates.map((title) => ({ title }))])
+        .then(async ([bookId]) => {
+          if (!bookId) return
+          const title = (await getBookById(bookId))?.title ?? candidates[0]!
+          if (options.defaultBookName() === name) defaultBook.value = { bookId, title }
+        })
+        .catch(logged('useDocumentCommentaryPanels: findBooksByName'))
+    },
+    { immediate: true },
+  )
+  // A panel that opens with no book takes the default one (a restored or picked book stays).
+  for (const slot of COMMENTARY_SLOTS) {
+    watch(
+      [panels[slot].visible, defaultBook],
+      ([visible, book]) => {
+        if (visible && book && !panels[slot].linked.value) panels[slot].linkBook(book)
+      },
+      { immediate: true },
+    )
+  }
+
+  /** What every panel host takes (CommentaryPanelsLayout's sharedProps). */
+  const sharedProps = computed<CommentaryHostSharedProps>(() => ({
+    bookId: undefined,
+    getHighlightsForLine: annotations.getHighlightsForLine,
+    applyHighlight: annotations.applyHighlight,
+    clearHighlight: annotations.clearHighlight,
+    getNotesForLine: annotations.getNotesForLine,
+    scheduleWordLinkAnchorsLoad: annotations.scheduleWordLinkAnchorsLoad,
+    getLineNotesForLine: annotations.getLineNotesForLine,
+    scheduleLineNotesLoad: annotations.scheduleLineNotesLoad,
+    prepareExportData: annotations.prepareForLines,
+    prepareExportTargets: annotations.prepareForRenderedHtml,
+    resolveWordLinkTarget: annotations.resolveWordLinkTarget,
+    createNote: annotations.createNote,
+    updateNote: annotations.updateNote,
+    deleteNote: annotations.deleteNote,
+    commentaryTocPaths: annotations.commentaryTocPaths.value,
+  }))
+
+  /** A panel's section buttons: the next / previous section of its book. */
+  function onNavigateSection(slot: CommentarySlot, direction: 'next' | 'prev', commentaryBookId: number) {
+    const book = panels[slot].linked.value
+    if (!book) return
+    panels[slot].pinExplicitly(commentaryBookId)
+    book.step(direction === 'next' ? 1 : -1)
+  }
+
+  // ── Saved state ──────────────────────────────────────────────────────────────
+  /** Every panel's state, as plain objects (it goes to IndexedDB). */
+  function persistState(): CommentaryPanelPersistStates {
+    const result: CommentaryPanelPersistStates = {}
+    for (const slot of COMMENTARY_SLOTS) {
+      const panel = panels[slot]
+      const pinned = panel.pinnedCommentaryGroup.value
+      const book = panel.linked.value
+      result[slot] = {
+        visible: panel.visible.value,
+        scrollIndex: panel.scrollIndex.value,
+        scrollOffset: panel.scrollOffset.value,
+        checkState: serializeCommentaryCheckState(panel.scopeKey),
+        pinnedGroup: pinned ? { ...pinned } : null,
+        fraction: panel.fraction.value,
+        linkedBook: book ? { bookId: book.bookId, title: book.title, tocEntryId: book.savedEntryId() } : null,
+      }
+    }
+    return result
+  }
+
+  /** Brings the panels back as saved (the book first: linking one clears the commentator). */
+  function restore(saved: CommentaryPanelPersistStates | null | undefined) {
+    for (const slot of COMMENTARY_SLOTS) {
+      const state: CommentaryPanelPersistState | undefined = saved?.[slot]
+      if (!state) continue
+      const panel = panels[slot]
+      if (!hasCommentaryCheckState(panel.scopeKey)) hydrateCommentaryCheckState(panel.scopeKey, state.checkState)
+      if (state.fraction != null) panel.fraction.value = state.fraction
+      if (state.linkedBook) panel.linkBook(state.linkedBook)
+      if (state.pinnedGroup) panel.restorePin(state.pinnedGroup)
+      if (state.scrollIndex != null && state.scrollOffset != null) {
+        panel.scrollIndex.value = state.scrollIndex
+        panel.scrollOffset.value = state.scrollOffset
+      }
+      if (state.visible) panel.visible.value = true
+    }
+  }
+
+  return { panels, sharedProps, onNavigateSection, persistState, restore, defaultBook: defaultBook as Readonly<Ref<typeof defaultBook.value>> }
+}

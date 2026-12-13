@@ -70,6 +70,7 @@ import { useReadAloud } from '@/composables/readAloud/useReadAloud'
 import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighlight'
 import type { FastDocViewEditingSession } from './fastDocViewEditing'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
+import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 
 const props = defineProps<{
   /** Editing mode (a notebook): the session's file, its blocks drawn editable (fastDocViewEditing). Absent: a reader tab. */
@@ -700,6 +701,18 @@ const activeOutlineNodeId = computed(() => {
   }
   return found
 })
+/** The commentary panels' view of the reader's place: the heading at the top and its parents, root first. */
+function headingPlace(): readonly string[] | null {
+  const nodes = outline.value
+  const path: string[] = []
+  // a node's id is its position plus one; a parent always comes before its child
+  for (let id = activeOutlineNodeId.value; id != null; id = nodes[id - 1]?.parentId ?? undefined) {
+    const node = nodes[id - 1]
+    if (!node) break
+    path.unshift(node.text)
+  }
+  return path.length ? path : null
+}
 // The title bar's breadcrumb (as the book view and PDF): the headings as path-keyed entries,
 // the current heading's path published as the tab's tocPath.
 const OUTLINE_SEPARATOR = ' · '
@@ -1352,9 +1365,20 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
   <div ref="pageElement" class="fast-doc-view">
     <!-- The toolbar docks to the edge the reader dragged it to (the book view's toolbar position
          setting): one toolbar element, placed by the frame's orientation class. -->
+    <!-- The commentary panels around the document, its file's name their default book (the PDF viewer's shell).
+         Not in a notebook (editing): no buttons there. This page is made per file (filePath is read once). -->
+    <DocumentCommentaryShell
+      :tab-id="tabId"
+      :default-book-name="filePath"
+      :host-place="headingPlace"
+      :title="paneNavigation.activeTab.title ?? ''"
+    >
+    <template #default="{ toggle, open, canUseSidePanel }">
     <div class="fast-doc-view-frame reading-frame" :class="`toolbar-at-${toolbarPosition}`">
     <FastDocViewToolbar
       v-if="toolbarVisible"
+      :commentary-panels="editor ? null : { canUseSidePanel, open }"
+      @toggle-commentary="toggle"
       ref="toolbarRef"
       :file-path="filePath"
       :toc-visible="tocVisible"
@@ -1623,6 +1647,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       </div>
     </div>
     </div>
+    </template>
+    </DocumentCommentaryShell>
   </div>
 </template>
 

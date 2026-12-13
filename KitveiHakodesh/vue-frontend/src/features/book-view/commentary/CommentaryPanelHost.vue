@@ -39,6 +39,8 @@ const props = defineProps<{
   bookId: number | undefined
   /** True when the book view's search bar is open and targeting THIS panel (a panel in place). */
   searchActive: boolean
+  /** The view has no search bar: the panel has its own find bar in its place too (as in its own window). */
+  ownFindBar?: boolean
 
   // ── Shared across every panel (see useBookViewCommentaryAnnotations) ───────
   getHighlightsForLine: (lineId: number) => Highlight[]
@@ -121,15 +123,17 @@ function scrollToBook(targetBookId: number) {
 // In place, the book view's bar searches this panel (searchActive, and Ctrl+F goes up
 // to it). In its own window the panel has its own bar.
 const isDetached = computed(() => props.panel.detachment.isDetached.value)
+/** The panel's own find bar (Ctrl+F in it): in its own window, or in a view with no search bar. */
+const hasOwnFind = computed(() => isDetached.value || !!props.ownFindBar)
 const find = useCommentaryPanelFind(
   props.panel.search,
   (flatIndex, occurrence) => view.value?.scrollToFlatIndex(flatIndex, occurrence),
   useHostWindow(),
 )
-const searchActive = computed(() => (isDetached.value ? find.visible.value : props.searchActive))
+const searchActive = computed(() => (hasOwnFind.value ? find.visible.value : props.searchActive))
 
 function onToggleSearch() {
-  if (isDetached.value) find.toggle()
+  if (hasOwnFind.value) find.toggle()
   else emit('toggle-search')
 }
 
@@ -152,7 +156,7 @@ defineExpose({ view })
 </script>
 
 <template>
-  <div class="panel-host" :class="{ 'find-open': isDetached && find.visible.value }">
+  <div class="panel-host" :class="{ 'find-open': hasOwnFind && find.visible.value }">
     <CommentaryView
       ref="view"
       :key="`${bookId}:${panel.source.generation.value}`"
@@ -210,7 +214,7 @@ defineExpose({ view })
       @toggle-search="onToggleSearch"
       @open-book="(id, lineIndex) => emit('open-book', id, lineIndex)"
     />
-    <div v-if="isDetached" class="find-bar-anchor">
+    <div v-if="hasOwnFind" class="find-bar-anchor">
       <ReadingSearchBar
         :visible="find.visible.value"
         toolbar-position="top"
