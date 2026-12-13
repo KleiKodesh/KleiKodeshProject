@@ -570,6 +570,10 @@ function onContextWordsInput(event: Event) {
   align-items: center;
   padding-inline: 4px;
 }
+/* In the card the icon's outer edge lines up with the book filter button's (its 12px inline margin). */
+.as-card .syntax-info {
+  padding-inline-end: 12px;
+}
 /* The book filter button's look (FullTextSearchCardFilterButton): rounded, hover fill. */
 .info-btn {
   width: 26px;
