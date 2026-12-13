@@ -70,6 +70,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
   const folder = path.join(root, 'notebooks')
   fs.mkdirSync(folder, { recursive: true })
   let file = null
+  let noDictionary = false
 
   // keydown -> next paint, for every key from here on
   await page.evaluate(() => {
@@ -284,7 +285,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       await call('spellCheck', { language: 'he', texts: ['בדיקה ראשונה', 'שורה שנייה', 'מלהשגויהבכוונה'] })
       ms = Date.now() - t0
     } catch (e) {
-      if (/no spell checking dictionary/i.test(e.message)) { log('spelling: this runner has no Windows Hebrew spelling dictionary - not checked'); return 'skipped: no Hebrew dictionary on the runner' }
+      if (/no spell checking dictionary/i.test(e.message)) { noDictionary = true; log('spelling: this runner has no Windows Hebrew spelling dictionary - not checked'); return 'skipped: no Hebrew dictionary on the runner' }
       throw e
     }
     const texts = Array.from({ length: 50 }, (_, i) => `שורה מספר ${i} עם כמה מילים לבדיקת האיות`)
@@ -330,7 +331,14 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const keys = perf.filter((p) => p.key.length === 1).map((p) => p.ms)
     result('pages.keydown-to-paint.char.median.ms', fmt(median(keys))); result('pages.enter-relayout.ms', fmt(relayout))
     const shown = await pageParagraphs(page)
-    if (!shown.includes('שורה בעמודים')) throw new Error(`page: ${JSON.stringify(shown)}`)
+    if (!shown.includes('שורה בעמודים')) {
+      const caret = await page.evaluate(() => {
+        const n = getSelection()?.anchorNode; const el = n && (n.nodeType === 1 ? n : n.parentElement)
+        const b = el?.closest('.paged-block[data-block]')
+        return b ? { block: b.dataset.block, text: b.textContent, offset: getSelection().anchorOffset } : null
+      })
+      throw new Error(`page: ${JSON.stringify(shown)}; caret ${JSON.stringify(caret)}`)
+    }
     await saveAndRead((d) => d.paragraphs.some((p) => p.endsWith('בעמודים')) && d.paragraphs.includes('שורה בעמודים'), 'Pages-view typing')
     await shot('06-pages-typed')
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
@@ -349,7 +357,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
 
   try { fs.copyFileSync(file, path.join(shots, 'notebook-saved.docx')) } catch { /* best effort */ }
   // the runner has no library: the home page's library calls fail (not the notebook's doing)
-  const noise = (e) => /no seforim database is configured/.test(e)
+  const noise = (e) => /no seforim database is configured/.test(e) || (noDictionary && /no spell checking dictionary/i.test(e))
   await check('notebook: no console errors', async () => {
     const errors = consoleErrors.filter((e) => !noise(e))
     if (errors.length) throw new Error(errors.join(' | '))
