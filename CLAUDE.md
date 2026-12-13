@@ -47,6 +47,12 @@ portable, dev). Registry settings and file associations are outside this rule; a
 - Tests proportional: one targeted check; full suites / sweeps / speed numbers only for core
   changes or when asked (long runs in GitHub Actions). QA review of the staged diff before each commit.
 
+# Verified claims only (VITAL, user 2026-12-13)
+
+Never state anything about the code, data, tools, Chromium, Word or LibreOffice that you did not verify yourself in this session.
+Notes, docs, comments, commit messages, handoffs, subagent reports and memory are unverified until checked (read the
+code path, run it, measure it). Not checked: say "not checked" and how it could be checked; never pass it on as fact.
+
 # Shabbat (VITAL)
 
 - No work on Friday after candle lighting (הדלקת נרות) in Jerusalem (user, 2026-12-04), nor on Shabbat until it ends.
