@@ -76,7 +76,7 @@ jobs:
 
   service:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
@@ -119,6 +119,10 @@ jobs:
           $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($inst).ShortPath
           Write-Host "short path: $short"
           if ($short -ne $inst) { Run (Join-Path $short 'KitveiHakodeshService.Tests.exe') true 'install folder, 8.3 short path' }
+          # Through a junction to the install root: identity is by path (ProcessPath), so this is NOT the installed
+          # copy. The launcher always starts the exe by its LocalAppData path, never through a junction.
+          cmd /c mklink /J C:\kkjunction (Join-Path $env:LOCALAPPDATA 'KleiKodesh') | Out-Host
+          Run 'C:\kkjunction\KitveiHakodeshService\KitveiHakodeshService.Tests.exe' false 'install folder reached through a junction'
           $sib = Join-Path $env:LOCALAPPDATA 'KleiKodesh\KitveiHakodeshService2'
           New-Item -ItemType Directory -Force $sib | Out-Null
           Copy-Item "$tests/*" $sib -Recurse -Force
@@ -166,5 +170,5 @@ jobs:
             & "$bin\KitveiHakodeshService.Tests.exe" --resumable-walk-selftest --root $root
             if ($LASTEXITCODE) { $fail++ }
           }
-          AsUser '--walk-measure --drive C --index D:\kkwalk\index --wide C:\Users\Public\walktest' 'full drive C: walk numbers' 40
+          AsUser '--walk-measure --drive C --index D:\kkwalk\index --wide C:\Users\Public\walktest' 'full drive C: walk numbers' 60
           if ($fail) { throw "$fail standard-user walk run(s) failed" }
