@@ -236,7 +236,11 @@ internal static class NoAdminChecks
         string outside = Path.Combine(scratch, "outside");
         string indexDir = Path.Combine(scratch, "userspace-index");
         foreach (string d in new[] { folder, outside, indexDir }) { if (Directory.Exists(d)) Directory.Delete(d, true); Directory.CreateDirectory(d); }
-        File.WriteAllText(Path.Combine(folder, "first.txt"), "alpha beta");
+        // old times: a file written within the scan's 2 s slack of a marker counts as changed again, by design
+        string first = Path.Combine(folder, "first.txt");
+        File.WriteAllText(first, "alpha beta");
+        File.SetCreationTimeUtc(first, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(first, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
 
         SeforimSearch.Engine.NativeAbi.UseMessagePack();
         using var engine = SeforimSearch.Engine.UserSpaceIndex.Create(Path.Combine(indexDir, "engine"));
