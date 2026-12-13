@@ -808,13 +808,13 @@ export function useFastDocViewEditor(options: {
   function drawInactiveSelection(places: [Place, Place] | null): void {
     const registry = (hostWindow as unknown as { CSS?: { highlights?: Map<string, unknown> } }).CSS?.highlights
     const HighlightClass = (hostWindow as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight
-    if (!registry || !HighlightClass) return
+    if (!registry || !HighlightClass) { if (places) console.warn('[FastDocView] no CSS highlights: the find match is not drawn as a selection'); return }
     registry.delete(INACTIVE_SELECTION)
     if (!places) return
     const startElement = blockElement(places[0].block), endElement = blockElement(places[1].block)
     const start = startElement && domPosition(startElement, places[0].offset)
     const end = endElement && domPosition(endElement, places[1].offset)
-    if (!start || !end) return
+    if (!start || !end) { console.warn('[FastDocView] the find match\'s rows are not drawn: no inactive selection', places); return }
     const range = hostWindow.document.createRange()
     range.setStart(start.node, start.offset)
     range.setEnd(end.node, end.offset)
@@ -823,7 +823,10 @@ export function useFastDocViewEditor(options: {
   function landOnMatch(places: [Place, Place]): void {
     userMovedCaret()
     lastCaret = places[1]
-    if (hostWindow.document.activeElement === host.value && selectPlaces(places[0], places[1])) return
+    if (hostWindow.document.activeElement === host.value) {
+      if (selectPlaces(places[0], places[1])) return
+      console.warn('[FastDocView] the find match was not selected: its row is not drawn', places)
+    }
     landedSelection = places
     drawInactiveSelection(places)
   }

@@ -23,7 +23,7 @@ const props = defineProps<{ location: NotebookLocation }>()
 
 const hostWindow = useHostWindow()
 // windowed: the page reads the blocks it shows from the shared copy; the notebook never reads them all
-const notebook = useNotebookDocument({ drawsBlocks: false })
+const notebook = useNotebookDocument()
 const { reportSaveFailed, messageOf } = useNotebookNotices(notebook)
 
 /** The page's session, once the notebook's file is open (null: not opened yet, or no file until the first edit). */

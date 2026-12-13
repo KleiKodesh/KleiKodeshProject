@@ -43,7 +43,7 @@ import FastDocViewDetailsDialog from './FastDocViewDetailsDialog.vue'
 import FastDocViewNoteEditor from './FastDocViewNoteEditor.vue'
 import FastDocViewToc, { type FastDocViewTocState } from './FastDocViewToc.vue'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
-import { SEARCH_BAR_INSET_PX, useWindowedRowLanding } from '@/composables/useWindowedRowLanding'
+import { useWindowedRowLanding } from '@/composables/useWindowedRowLanding'
 import { domPosition } from '@/features/notebooks/notebookDomText'
 import type { WindowedScrollerApi, WindowedScrollerMoveSource } from 'vue-windowed-scroller'
 import { slotForSearchMode, type CommentarySlot, type SearchMode } from '@/components/readingSearchModes'
@@ -592,6 +592,12 @@ async function landInEditor(match: FastDocViewMatch) {
   if (!editingHostElementOf(match.block)) {
     await Promise.resolve(pagesView.value ? pagedView.value?.jumpToBlock(match.block) : windowedScroller.value?.scrollToIndex(match.block))
     await nextTick()
+    // the Pages view: the page is placed before it is filled (PagedView buildPage: element.filled) - its text awaited
+    for (let frame = 0; pagesView.value && !editingHostElementOf(match.block) && frame < 120; frame++)
+      await new Promise((resolve) => hostWindow.requestAnimationFrame(resolve))
+    const shownPage = editingHostElementOf(match.block)?.closest('.paged-page') as (HTMLElement & { filled?: Promise<void> }) | null | undefined
+    await shownPage?.filled
+    if (!editingHostElementOf(match.block)) console.warn('[FastDocView] the find match\'s block is not drawn after the jump', match)
   }
   const places = await findReplace.matchPlaces(match)
   if (mine !== landings) return                 // a newer landing (the user stepped on)
@@ -603,7 +609,12 @@ function editingHostElementOf(block: number): HTMLElement | null {
   if (pagesView.value) return editingBlockElement(block) ?? null
   return scrollerElement.value?.querySelector<HTMLElement>(`[data-index="${block}"]`) ?? null
 }
-/** VS Code's revealRangeInCenterIfOutsideViewport (ScrollType.Smooth) for a match's places. */
+/**
+ * VS Code's revealRangeInCenterIfOutsideViewport (ScrollType.Smooth) for a match's places: viewLines.ts
+ * _computeScrollTopToRevealRange, VerticalRevealType.CenterIfOutsideViewport - no scroll when the range is inside the
+ * viewport, else its middle at the viewport's middle (cursorSurroundingLines 0 by default: no padding). The find widget
+ * overlays the text and is not taken off the viewport (findWidget.ts adds a view zone above line 1 only).
+ */
 function revealInCenterIfOutsideViewport(places: [{ block: number; offset: number }, { block: number; offset: number }]) {
   const viewport = editingHost.value
   const startElement = editingHostElementOf(places[0].block)
@@ -617,9 +628,8 @@ function revealInCenterIfOutsideViewport(places: [{ block: number; offset: numbe
   if (start && end) range.setEnd(end.node, end.offset)
   const rect = range.getBoundingClientRect().height ? range.getBoundingClientRect() : startElement.getBoundingClientRect()
   const view = viewport.getBoundingClientRect()
-  const top = view.top + (searchVisible.value ? SEARCH_BAR_INSET_PX : 0)
-  if (rect.top >= top && rect.bottom <= view.bottom) return
-  const center = (top + view.bottom) / 2
+  if (rect.top >= view.top && rect.bottom <= view.bottom) return
+  const center = (view.top + view.bottom) / 2
   viewport.scrollBy({ top: (rect.top + rect.bottom) / 2 - center, behavior: 'smooth' })
 }
 /** A block's HTML with the search query's matches marked (only while searching, only rendered blocks). */
@@ -864,6 +874,15 @@ findReplace = editor ? useFastDocViewFindReplace({
   shown: () => contentSearchShown.value,
   onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast) => listener(first, oldLast, newLast)),
   blockRow: (block) => editingHostElementOf(block),
+  fileBlock: props.editing ? async (block) => {
+    const session = props.editing!
+    editor?.sendPendingTyping()
+    await session.settled()                                // the file as the edits queued before leave it
+    const documentId = fastDocument.summary.value?.documentId
+    if (!documentId) return null
+    const [[one], text] = await Promise.all([fastDocViewApi.blocks(documentId, block, 1), session.paragraphText(block)])
+    return one ? { html: one.html, text } : null
+  } : undefined,
   land: (match) => landInEditor(match),
 }) : null
 const replaceInputRef = ref<HTMLInputElement | null>(null)
@@ -1207,6 +1226,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         /** Editing: no key waiting for its caret or replay, no edit running (null: not editing). */
         editorIdle: editor?.inputIdle() ?? null,
         editorPendingInputs: editor?.pendingInputs() ?? null,
+        /** Find landings that could not use the drawn row (read from the file instead). */
+        findFallbackLandings: findReplace?.fallbackLandings() ?? null,
       }
     },
     /** Saves the TOC's per-file state (search, expanded headings, scroll) as closing the panel does. */
@@ -1227,6 +1248,14 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     reopen: () => fastDocument.reopen(),
     /** Editing: blocks [first, last] read again from the file, the count unchanged (the place-error fallback's refetch). */
     refetchRange: (first: number, last: number) => fastDocument.refetchRange(first, last),
+    /** Editing: one edit made in the file behind the page's back (the page is not told): a redraw test changes the file. */
+    serviceEdit: async (edit: FastDocViewEditAction) => {
+      const documentId = fastDocument.summary.value?.documentId
+      if (!documentId) return { error: 'no document' }
+      try { await fastDocViewEdit(documentId, edit); return {} } catch (error) { return { error: String(error) } }
+    },
+    /** Editing: every view drawn again from the file (the session's reloadAll), windowed. */
+    reloadAll: () => props.editing?.reloadAll(),
     /** Editing: a plain-text paste at the caret, as the context menu's Paste. */
     pastePlain: (text: string) => editor?.pasteText(text),
     /**

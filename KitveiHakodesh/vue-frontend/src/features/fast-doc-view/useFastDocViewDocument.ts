@@ -339,9 +339,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       blockCount.value = copy.summary.blockCount
       summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
     }
-    cache.markStaleWhere(() => true)
+    cache.markStaleWhere(() => true)      // walks the cache (bounded), not the document
     refetchVersion.value++
-    blocksChanged(0, countBefore - 1, blockCount.value - 1)
+    // the count unchanged: only read again (the Pages view lays out a page when it is shown); else renumbered from 0
+    if (countBefore === blockCount.value) blocksChanged(0, countBefore - 1, countBefore - 1, false, true)
+    else blocksChanged(0, countBefore - 1, blockCount.value - 1)
   }
 
   /** Editing mode: these blocks fetched from the file again now (a drawing found to differ from the file's text). */
