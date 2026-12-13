@@ -188,6 +188,12 @@ async function check(name, fn) {
   const t0 = Date.now()
   try {
     const detail = await fn()
+    // a check that could not run here (no Word, no dictionary on the runner): not a pass, not a failure
+    if (detail && typeof detail === 'object' && 'notChecked' in detail) {
+      results.push({ name, ok: true, notChecked: true, detail: detail.notChecked })
+      log(`NOT-CHECKED ${name} - ${detail.notChecked}`)
+      return
+    }
     results.push({ name, ok: true, detail })
     log(`PASS ${name}${detail ? ' - ' + detail : ''} (${Date.now() - t0} ms)`)
   } catch (e) {
@@ -449,6 +455,6 @@ try {
 } finally {
   teardown()
   console.log('\n=== hosted rig results ===')
-  for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  (' + r.detail + ')' : ''}`)
+  for (const r of results) console.log(`${r.notChecked ? 'NOT-CHECKED' : r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  (' + r.detail + ')' : ''}`)
   process.exit(exitCode)
 }

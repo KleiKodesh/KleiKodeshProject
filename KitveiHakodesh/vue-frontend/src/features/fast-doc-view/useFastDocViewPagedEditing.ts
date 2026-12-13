@@ -44,14 +44,16 @@ export function useFastDocViewPagedEditing(options: {
   const rectOf = (range: Range) => range.getClientRects()[0] ?? range.getBoundingClientRect()
 
   /**
-   * Block changes whose pages are still being laid out again: until then the drawn copies carry the block numbers from
+   * Block changes counted by version; those whose pages are still being laid out again (laid out < changed): until then the drawn copies carry the block numbers from
    * before the change (an Enter's new paragraph is not on a page yet; its number names the old next block's copy).
    */
-  let layingOut = 0
+  let changedVersion = 0
+  /** The newest block change whose layout has settled (PagedView runs them in order, each promise settles, failed or superseded). */
+  let laidOutVersion = 0
 
   /** Block `index`'s copy the editor works in: the one the selection is in, else one a page shows, else any; none while the pages are behind the blocks. */
   function blockElement(index: number): HTMLElement | null {
-    if (layingOut > 0) return null
+    if (laidOutVersion < changedVersion) return null
     const copies = copiesOf(index)
     if (copies.length <= 1) return copies[0] ?? null
     const anchor = elementOf(hostWindow.getSelection()?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
@@ -130,10 +132,11 @@ export function useFastDocViewPagedEditing(options: {
     const selection = hostWindow.getSelection()
     const caretBlock = elementOf(selection?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
     const keep = typedHere && caretBlock && Number(caretBlock.dataset.block) === first ? caretBlock.closest<HTMLElement>('.paged-page') : null
-    layingOut++
+    const version = ++changedVersion
+    const settled = () => { laidOutVersion = Math.max(laidOutVersion, version) }
     pages.blocksChanged(first, oldLast, newLast, keep)
-      .then(() => { layingOut--; options.editor()?.keepCaret(); showCaret() }, (error: unknown) => {
-        layingOut--
+      .then(() => { settled(); options.editor()?.keepCaret(); showCaret() }, (error: unknown) => {
+        settled()
         console.error('[FastDocView] laying out the pages after an edit failed', { first, oldLast, newLast, error })
       })
   })

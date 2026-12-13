@@ -810,6 +810,7 @@ findReplace = editor ? useFastDocViewFindReplace({
   documentId: () => fastDocument.summary.value?.documentId,
   host: editingHost,
   editor,
+  find: props.editing?.find ? (options, from, max) => props.editing!.find!(options, from, max) : undefined,
   shown: () => contentSearchShown.value,
   onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast) => listener(first, oldLast, newLast)),
   land: (match) => landOnRow(match.block, { occurrence: match.occurrence, direction: 'forward' }),
@@ -1149,6 +1150,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         },
         notesFirstVisible: notesPaneRef.value?.windowedScroller()?.readFirstVisible(0)?.index ?? null,
         tocState: tocState.value ?? null,
+        /** Editing: no key waiting for its caret or replay, no edit running (null: not editing). */
+        editorIdle: editor?.inputIdle() ?? null,
       }
     },
     /** Saves the TOC's per-file state (search, expanded headings, scroll) as closing the panel does. */

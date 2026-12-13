@@ -43,7 +43,6 @@ let handingOver = false
 const typedMeanwhile: { type: string; data: string | null }[] = []
 const LOW_SURROGATE = /[\uDC00-\uDFFF]/
 const HIGH_SURROGATE_START = /^[\uD800-\uDBFF]/
-const HAND_OVER_MAX_MS = 3000
 let stopHandOverKeys: (() => void) | null = null
 let draftComposing = false
 
@@ -64,6 +63,7 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     selectionText: (block, offset, endBlock, endOffset) => notebook.selectionText(block, offset, endBlock, endOffset),
     noteText: (block, ordinal) => notebook.noteText(block, ordinal),
     settled: () => notebook.settled(),
+    find: (options, fromBlock, maxBlocks) => notebook.find(options, fromBlock, maxBlocks),
     attachEditor: (editor) => {
       editorHooks = editor
       notebook.attachDrawer(editor)
@@ -183,7 +183,9 @@ function sendDraftEdit(action: Parameters<typeof notebook.edit>[0]) {
 }
 
 // Keys typed while the page comes up (the draft is gone, the editor not focused yet): kept for the editor to replay.
-// Listened only while the hand-over runs (a few seconds at most), and only for keys aimed at the notebook.
+// Listened until the editor takes them (its caret placed), however long the page takes to come up - never cut off by a
+// timer, which dropped the keys typed after it (VS Code never drops a key: input goes to the model whenever it comes) -
+// and only for keys aimed at the notebook.
 function beginHandOver() {
   handingOver = true
   stopHandOverKeys?.()
@@ -198,11 +200,7 @@ function beginHandOver() {
     event.preventDefault()
     typedMeanwhile.push(input)
   }, { capture: true })
-  const timer = setTimeout(endHandOver, HAND_OVER_MAX_MS)
-  stopHandOverKeys = () => {
-    stopListening()
-    clearTimeout(timer)
-  }
+  stopHandOverKeys = stopListening
 }
 function endHandOver() {
   handingOver = false

@@ -59,7 +59,7 @@ jobs:
         shell: pwsh
         run: |
           $log = "${{ github.workspace }}\notebook-artifacts-log.txt"
-          if (Test-Path $log) { Select-String -Path $log -Pattern '^(RESULT|PASS|FAIL) ' | ForEach-Object { $_.Line } }
+          if (Test-Path $log) { Select-String -Path $log -Pattern '^(\[rig [^\]]*\] )?(RESULT|PASS|FAIL|NOT-CHECKED) ' | ForEach-Object { $_.Line } }
 
       - uses: actions/upload-artifact@v4
         if: always()

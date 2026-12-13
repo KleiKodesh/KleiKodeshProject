@@ -1,4 +1,5 @@
-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewNoteText } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewFindOptions, FastDocViewNoteText } from '@/webview-host/notebooksApi'
+import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 
 /**
  * FastDocViewPage in editing mode: the page shows a file whose edits another owner makes (a notebook,
@@ -29,6 +30,8 @@ export interface FastDocViewEditingSession {
   selectionText(block: number, offset: number, endBlock: number, endOffset: number): Promise<string>
   /** The plain text of the note referenced `ordinal`-th in paragraph `block`, after the edits queued before (the note editor). */
   noteText(block: number, ordinal: number): Promise<FastDocViewNoteText>
+  /** A find step on the edited copy, queued after the edits and saves before it (never on a copy a save replaced). */
+  find?(options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep>
   /** Resolves once every edit queued before is made and its change told to the page. */
   settled(): Promise<void>
   /** The copy `documentId` failed a read (gone, changed on disk): the owner brings it back. */
