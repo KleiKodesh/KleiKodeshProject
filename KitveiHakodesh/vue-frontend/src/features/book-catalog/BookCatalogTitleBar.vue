@@ -124,7 +124,11 @@ const VIEW_LABELS = {
 .pill-path {
   cursor: text;
 }
-/* No search (the folder picker): a plain breadcrumb row, not a field - no fill, no text caret. */
+/* No search (the folder picker): a plain breadcrumb row, not a field - no fill, no text caret,
+   a separator line under it. */
+.no-search {
+  border-bottom: 1px solid var(--border-color);
+}
 .no-search :deep(.search-inner) {
   background: transparent;
 }
