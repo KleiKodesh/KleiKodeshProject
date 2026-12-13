@@ -134,6 +134,9 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.type('א')
     // more keys at once, while the notebook is made and its editor comes up (the hand-over): none may be lost
     await page.keyboard.type(HAND_OVER_KEYS, { delay: 15 })
+    // a key and its Backspace in the hand-over too (deletes are typed into the model as well)
+    await page.keyboard.type('ך', { delay: 15 })
+    await page.keyboard.press('Backspace')
     await waitFor('the editor on the made file', async () => {
       const s = await fdv()
       return s && s.blockCount > 0 && await page.locator('[data-fast-doc-view-text-root]').count() > 0
@@ -278,8 +281,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.type('תפוח ועוד תפוח', { delay: 15 })
     await page.keyboard.press('Enter')
     await page.keyboard.type('גם כאן תפוח', { delay: 15 })
-    await settle()
-    const beforeReplace = await pageParagraphs(page)
+    // the find opened at once, the last word still in the typing buffer: the find must see it (3 matches)
     const t0 = Date.now()
     await page.keyboard.press('Control+h')
     const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
@@ -288,6 +290,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const s = await waitFor('3 matches', async () => { const st = (await fdv()).search; return !st.isSearching && st.matchCount === 3 ? st : false }, 15_000)
       .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await fdv()).search)}`) })
     const findMs = Date.now() - t0
+    const beforeReplace = await pageParagraphs(page)
     await page.locator('.replace-input').fill('אגס')
     const t1 = Date.now()
     await page.locator('button.replace-all').click()
