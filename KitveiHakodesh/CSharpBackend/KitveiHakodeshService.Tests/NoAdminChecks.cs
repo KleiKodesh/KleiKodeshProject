@@ -194,9 +194,7 @@ internal static class NoAdminChecks
             // checkpoint. Anything near the machine's RAM means something accumulates per folder.
             Check(proc.PeakPagedMemorySize64 < 2048L * 1048576, $"peak private memory under 2 GB ({proc.PeakPagedMemorySize64 / 1048576} MB)");
             Check(index.Count() == first, "index holds every file written");
-            sw.Restart();
-            long third = index.WalkDriveResumable(drive, false, null, null, CancellationToken.None);
-            Console.WriteLine($"  resume call after a completed pass: {third:N0} files in {sw.Elapsed.TotalSeconds:F1} s");
+            Check(index.WalkNeedOf(drive, false) == LocalFileIndex.DriveWalkNeed.None, "no walk due right after a completed pass (the service asks WalkNeedOf first)");
         }
 
         string wide = Path.Combine(Path.GetFullPath(wideDir), "wide");
