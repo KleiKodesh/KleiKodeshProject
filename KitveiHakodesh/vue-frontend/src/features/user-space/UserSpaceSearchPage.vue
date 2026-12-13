@@ -85,7 +85,6 @@ const searchQuery = ref('')
 // The results' zoom, highlight and keyboard are the library search's (shared with FullTextSearchPage).
 const zoom = ref<number>(ZOOM_CONFIG.DEFAULT)
 const isSearchActive = computed(() => paneNavigation.activeTab?.route === '/user-space-search')
-useZoomHandler({ zoom, target: hostWindow.document, enabled: isSearchActive })
 watch(isSearchActive, (active) => { if (active) void refreshIndexes() })
 const resultsListRef = ref<InstanceType<typeof FolderTextSearchResultsList> | null>(null)
 function onResultsKeydown(event: KeyboardEvent): boolean {
@@ -120,6 +119,8 @@ const showOptionsCard = computed(() => !searched.value && !isOptionsOpen.value &
 const searchBarRef = ref<InstanceType<typeof FullTextSearchBar> | null>(null)
 const filterPanelRef = ref<HTMLElement | null>(null)
 const layoutRef = ref<InstanceType<typeof FullTextSearchLayout> | null>(null)
+// On this page's own element, like the library search: each open search zooms only its own results.
+useZoomHandler({ zoom, target: computed(() => (layoutRef.value?.$el as HTMLElement | undefined) ?? null), enabled: isSearchActive })
 const optionsPanelRef = computed(() => (layoutRef.value?.optionsPanel ?? null) as HTMLElement | null)
 // In the card the filter toggle is the card's own button beside the bar (as on the library search).
 const cardFilterBtnRef = computed(() => layoutRef.value?.cardFilterEl ?? null)

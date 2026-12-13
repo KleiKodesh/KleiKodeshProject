@@ -112,7 +112,6 @@ const showOptionsCard = computed(() => (!indexesLoaded.value || indexReady.value
 
 const zoom = ref<number>(ZOOM_CONFIG.DEFAULT)
 const isSearchActive = computed(() => paneNavigation.activeTab?.route === '/hebrewbooks-search')
-useZoomHandler({ zoom, target: hostWindow.document, enabled: isSearchActive })
 // a book downloaded since is being indexed: its progress shows when the page is back
 watch(isSearchActive, (active) => { if (active) void refreshIndexes() })
 const resultsListRef = ref<InstanceType<typeof FolderTextSearchResultsList> | null>(null)
@@ -135,6 +134,8 @@ watch(sortOrder, (order) => {
 
 const searchBarRef = ref<InstanceType<typeof FullTextSearchBar> | null>(null)
 const layoutRef = ref<InstanceType<typeof FullTextSearchLayout> | null>(null)
+// On this page's own element, like the library search: each open search zooms only its own results.
+useZoomHandler({ zoom, target: computed(() => (layoutRef.value?.$el as HTMLElement | undefined) ?? null), enabled: isSearchActive })
 const optionsPanelRef = computed(() => (layoutRef.value?.optionsPanel ?? null) as HTMLElement | null)
 const filterPanelRef = ref<HTMLElement | null>(null)
 const panelToggles = computed(() => ({
