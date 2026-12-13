@@ -14,7 +14,7 @@
 import { onScopeDispose, type Ref } from 'vue'
 import { useEventListener, useThrottleFn } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { forgetPagedSnapshot } from '@/components/pagedView/PagedViewHost.vue'
+import { forgetPagedSnapshot } from '@/components/pagedView/pagedViewSnapshots'
 import { domOffset, domPosition, domText } from '@/features/notebooks/notebookDomText'
 import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, lockDrawnPartsIfEditable } from './fastDocViewEditableParts'
 

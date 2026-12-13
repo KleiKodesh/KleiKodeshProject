@@ -9,6 +9,7 @@ import { useDebounceFn, useEventListener } from '@vueuse/core'
 import { WindowedScroller, type WindowedScrollerApi, type WindowedScrollerMoveSource } from 'vue-windowed-scroller'
 import { isPaperColor, readableTextOn } from '@/utils/paperColor'
 import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, type PagedDocumentSource, type PagedViewSnapshot, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode, type PagedViewport } from '@fast-doc-view-paged'
+import { pagedSnapshotOf, rememberPagedSnapshot } from './pagedViewSnapshots'
 import TopProgressBar from '@/components/TopProgressBar.vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
@@ -104,21 +105,6 @@ const customPaperStyle = computed(() => {
     ...props.customPaperExtras?.(background, text),
   }
 })
-
-/**
- * The pages measured so far and the reading position, per document: leaving the tab and coming back shows the same
- * pages at the same place at once (the page index is data, not a live view), instead of measuring again from the block
- * the reader was at - which cuts the pages elsewhere.
- */
-const SNAPSHOT_LIMIT = 12
-const snapshots = new Map<string, PagedViewSnapshot>()
-/** The document changed while its pages were not shown (an edit in the continuous view): its kept pages are laid out anew. */
-export function forgetPagedSnapshot(documentKey: string): void { snapshots.delete(documentKey) }
-function rememberSnapshot(key: string, snapshot: PagedViewSnapshot) {
-  snapshots.delete(key)
-  snapshots.set(key, snapshot)
-  if (snapshots.size > SNAPSHOT_LIMIT) snapshots.delete(snapshots.keys().next().value!)
-}
 
 /** A paginator of another version has another key: its saved index is not used. */
 const LAYOUT_KEY = `v${PAGED_LAYOUT_VERSION}`
@@ -307,10 +293,10 @@ useHostResizeObserver(scope, () => view.value?.viewportResized())
 onMounted(async () => {
   try {
     const key = props.documentKey
-    const [source, saved] = await Promise.all([props.openSource(), snapshots.has(key) ? undefined : loadSavedLayout().catch(logged('PagedViewHost: saved layout'))])
+    const [source, saved] = await Promise.all([props.openSource(), pagedSnapshotOf(key) ? undefined : loadSavedLayout().catch(logged('PagedViewHost: saved layout'))])
     if (disposed || !engineHost.value) return
     // a finished layout (from the disk or from this session) is not saved again; a part-finished one is, once it completes
-    const startSnapshot = snapshots.get(key) ?? saved
+    const startSnapshot = pagedSnapshotOf(key) ?? saved
     layoutSaved = startSnapshot !== undefined && startSnapshot.layout.regions.every(region => region.kind === 'run') && startSnapshot.layout.regions.at(-1)?.kind === 'run'
       && (startSnapshot.layout.regions.at(-1) as { run: { next: unknown } }).run.next === null
     const shown = new PagedView(engineHost.value, source, {
@@ -510,8 +496,8 @@ onBeforeUnmount(() => {
   if (shown) {
     // left before the scroller opened at the saved position (the layout was still running): the pages are kept, the position is not the top
     const snapshot = shown.snapshot()
-    if (!positionReady) snapshot.anchor = snapshots.get(props.documentKey)?.anchor ?? null
-    rememberSnapshot(props.documentKey, snapshot)
+    if (!positionReady) snapshot.anchor = pagedSnapshotOf(props.documentKey)?.anchor ?? null
+    rememberPagedSnapshot(props.documentKey, snapshot)
   }
   highlightWindow()?.CSS.highlights!.delete(READ_ALOUD_HIGHLIGHT)
   shown?.dispose()
