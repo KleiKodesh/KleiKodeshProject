@@ -575,7 +575,7 @@ function pageAt(rect: DOMRect): HTMLElement | null {
         :ensure-rows="ensureRows"
         :pinned-indexes="editable ? pinnedRows : undefined"
         :contenteditable="editable ? 'true' : undefined"
-        :spellcheck="editable ? 'true' : undefined"
+        :spellcheck="editable ? 'false' : undefined"
         @keydown="onSelectAllKey"
         @move="onMove"
         @moveend="onMoveEnd"

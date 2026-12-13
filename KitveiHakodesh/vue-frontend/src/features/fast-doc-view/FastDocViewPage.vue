@@ -1759,7 +1759,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
                 :landmark-tiers="fastDocument.landmarkTiers.value"
                 :row-weights="fastDocument.rowWeights.value"
                 :contenteditable="isEditable ? 'true' : undefined"
-                :spellcheck="isEditable ? 'true' : undefined"
+                :spellcheck="isEditable ? 'false' : undefined"
                 tabindex="0"
                 @scroll="onScrollerScroll"
                 @moveend="onScrollerMoveEnd"
