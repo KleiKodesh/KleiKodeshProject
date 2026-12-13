@@ -203,7 +203,7 @@ internal static class NoAdminChecks
         var dispatcher = new Dispatcher(null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!,
             null!, null!, null!, null!, updater, null!, null!, null!, NullLogger<Dispatcher>.Instance);
 
-        Console.WriteLine($"  installed version stamp: {KitveiHakodeshService.KitveiHakodesh.Updater.InstalledVersion() ?? "(none)"}; updates turned off: {global::KitveiHakodesh.Core.Settings.AppSettingsRegistry.GetTurnOffUpdates()}");
+        Console.WriteLine($"  installed version stamp: {KitveiHakodeshService.KitveiHakodesh.Updater.InstalledVersion() ?? "(none)"}; updates turned off: {TurnedOff()}");
         var check = Call(dispatcher, "checkForUpdateNow");
         string checkError = check.Result?.GetValueOrDefault("CheckError") as string ?? "";
         Console.WriteLine($"  checkForUpdateNow: CheckError='{checkError}', network requests={network.Requests}");
@@ -233,6 +233,8 @@ internal static class NoAdminChecks
         Console.WriteLine(_failures == 0 ? "[installed-copy] PASS" : $"[installed-copy] FAIL ({_failures})");
         return _failures;
     }
+
+    private static bool TurnedOff() => global::KitveiHakodesh.Core.Settings.AppSettingsRegistry.GetTurnOffUpdates();
 
     private sealed record Reply(bool Ok, string? Error, Dictionary<string, object?>? Result);
 

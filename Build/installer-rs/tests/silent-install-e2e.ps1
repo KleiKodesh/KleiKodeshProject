@@ -49,19 +49,27 @@ function Start-Watch {
 }
 function Stop-Watch {
     Start-Sleep -Milliseconds 800
-    $names = @(Get-Event -SourceIdentifier pst -ErrorAction SilentlyContinue | ForEach-Object { $_.SourceEventArgs.NewEvent.ProcessName })
+    $events = @(Get-Event -SourceIdentifier pst -ErrorAction SilentlyContinue | ForEach-Object { $_.SourceEventArgs.NewEvent })
+    $names = @($events | ForEach-Object { $_.ProcessName })
+    $pidName = @{}; foreach ($e in $events) { $pidName[[int]$e.ProcessID] = $e.ProcessName }
+    $parents = @($events | ForEach-Object {
+        $pp = [int]$_.ParentProcessID
+        $pn = if ($pidName.ContainsKey($pp)) { $pidName[$pp] } else { (Get-Process -Id $pp -ErrorAction SilentlyContinue).ProcessName }
+        "$($_.ProcessName)<-$pn($pp)" })
     $cmds = @(Get-Event -SourceIdentifier pcl -ErrorAction SilentlyContinue | ForEach-Object { $t = $_.SourceEventArgs.NewEvent.TargetInstance; "$($t.Name): $($t.CommandLine)" })
     Unregister-Event pst; Unregister-Event pcl
     Get-Event -ErrorAction SilentlyContinue | Remove-Event
     $interesting = $names | Where-Object { $_ -notmatch '^(conhost|WmiPrvSE|svchost|taskhostw|backgroundTaskHost|RuntimeBroker|dllhost|sppsvc|SearchProtocolHost|SearchFilterHost|smartscreen|CompatTelRunner|MpCmdRun|git|wermgr|powershell|pwsh)\.exe$' }
     Write-Host "  processes started: $(($interesting | Sort-Object -Unique) -join ', ')"
     $cmds | Where-Object { $_ -match 'KleiKodesh|KitveiHakodesh|sc(\.exe)? |cmd\.exe|consent' } | ForEach-Object { Write-Host "    cmd: $_" }
-    [pscustomobject]@{ Names = $names; Commands = $cmds }
+    $parents | Where-Object { $_ -match '^(KitveiHakodeshService|consent|sc|cmd)\.exe' } | ForEach-Object { Write-Host "    parent: $_" }
+    [pscustomobject]@{ Names = $names; Commands = $cmds; Parents = $parents }
 }
 function Assert-NoElevation($watch, [string]$what) {
     Check (-not ($watch.Names -contains 'consent.exe')) "$($what): no consent.exe (UAC prompt) appeared"
     Check (-not ($watch.Names -contains 'sc.exe')) "$($what): no sc.exe (service removal) started"
-    Check (-not ($watch.Names -contains 'KitveiHakodeshService.exe')) "$($what): KitveiHakodeshService.exe never started (no --install)"
+    # The SCM may start the registered service itself (services.exe parent); setup must never start it.
+    Check (-not ($watch.Parents -match '^KitveiHakodeshService\.exe<-(?!services\b)')) "$($what): setup never started KitveiHakodeshService.exe (no --install)"
     Check (-not ($watch.Commands -match '--install|sc (stop|delete)')) "$($what): no '--install' / 'sc delete' command line"
 }
 
@@ -77,6 +85,13 @@ function Read-Shared([string]$path) {
 # uninstall deletes the folder that holds the log).
 function Invoke-Setup([string]$exe, [string[]]$arguments, [string]$localAppData, [switch]$AsStandardUser) {
     $log = Join-Path $localAppData 'KleiKodesh\setup.log'
+    # An uninstall deletes the folder that holds the log a moment after it exits: read it through a
+    # hard link outside that folder (same file, survives the delete).
+    if ($arguments -contains '--uninstall' -and (Test-Path $log)) {
+        $link = "C:\Users\Public\kk-log-$([guid]::NewGuid().ToString('N')).txt"
+        New-Item -ItemType HardLink -Path $link -Target $log | Out-Null
+        $log = $link
+    }
     $start = (Read-Shared $log); $startLen = if ($start) { $start.Length } else { 0 }
     $seen = $start
     $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -225,7 +240,9 @@ Check ((ServiceRegistered) -and (ImagePath) -eq $imageBefore) 'registration kept
 Check ($r.Log -match 'silent: service registration skipped') "log: 'silent: service registration skipped'"
 Start-Service $ServiceName; (Get-Service $ServiceName).WaitForStatus('Running', '00:00:30')
 Check ((Get-Service $ServiceName).Status -eq 'Running') 'service starts after the update (keeps working)'
-Check (Test-Path '\\.\pipe\KitveiHakodesh') 'service pipe answers'
+$pipeUp = $false; for ($i = 0; $i -lt 60 -and -not $pipeUp; $i++) { $pipeUp = Test-Path '\\.\pipe\KitveiHakodesh'; if (-not $pipeUp) { Start-Sleep -Milliseconds 500 } }
+Check $pipeUp 'service pipe listening'
+Write-Host "  service recovery settings:"; sc.exe qfailure $ServiceName | ForEach-Object { Write-Host "    $_" }
 
 # 4. Standard user silent update while the service is registered (and running).
 Section '4. Standard user silent update while the service is registered'
