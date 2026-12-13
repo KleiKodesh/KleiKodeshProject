@@ -477,9 +477,13 @@ export function useFullTextSearchFilters(
         openTocLineIndex: lineIndex,
         openNoteIndex: noteIndexOf(result.lineId) ?? undefined,  // a footnote hit pops its note open
         searchHighlightLineIndex: lineIndex,
-        // The query opens in the book view's search bar (marked there, dismissed by closing it),
-        // read in the same query language with this search's word distance and order.
-        searchHighlightQuery: executedQuery(),
+        // The book view's search bar opens with the words this hit actually matched (a
+        // spelling variant or expansion, in mark order), not the typed query, which may not
+        // occur in the book at all. Read with this search's word distance and order.
+        // An OR query keeps its own text: its matched words joined would turn into an AND.
+        searchHighlightQuery: matchedTerms.length && !executedQuery().includes('|')
+          ? matchedTerms.join(' ')
+          : executedQuery(),
         searchHighlightMaxWordDistance: maxWordDistance(),
         searchHighlightRequireOrdered: settings.searchRequireOrdered,
         // The snippet's first marked word, in the line's raw text: the view lands there.
