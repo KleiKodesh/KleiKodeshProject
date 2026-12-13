@@ -316,6 +316,7 @@ fn uninstall(layout: &Layout, reporter: &dyn Reporter) -> Result<(), Failure> {
     reporter.progress(0.6);
 
     reporter.step(Text::new("מוחק קבצים", "Deleting files"));
+    delete_shadow_copies(layout);
     delete_install_folder(layout);
     reporter.progress(1.0);
     Ok(())
@@ -475,6 +476,41 @@ fn remove_core_files(layout: &Layout) {
         }
         let path = entry.path();
         let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+    }
+}
+
+/// Word loads the add-in's DLLs through .NET shadow copies in `%LOCALAPPDATA%\assembly\dl3`
+/// (`<x>\<y>\<name hash>\<version>\Name.DLL` + `__AssemblyInfo__.ini`), which outlive the
+/// install folder. A version folder is ours when its `__AssemblyInfo__.ini` (UTF-16) names a
+/// `file:///` URL inside the install folder; other programs' copies are left alone. Word is closed by now.
+fn delete_shadow_copies(layout: &Layout) {
+    if layout.sandboxed {
+        return;
+    }
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else { return };
+    let prefix = format!("file:///{}/", layout.install_dir.display().to_string().replace('\\', "/").trim_end_matches('/')).to_lowercase();
+    let is_ours = |version_dir: &std::path::Path| -> bool {
+        let Ok(bytes) = std::fs::read(version_dir.join("__AssemblyInfo__.ini")) else { return false };
+        let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&units).to_lowercase().contains(&prefix)
+    };
+    let dirs = |p: &std::path::Path| -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()
+    };
+    let root = std::path::Path::new(&local).join(r"assembly\dl3");
+    for a in dirs(&root) {
+        for b in dirs(&a) {
+            for name_dir in dirs(&b) {
+                for version_dir in dirs(&name_dir) {
+                    if is_ours(&version_dir) {
+                        if let Err(e) = std::fs::remove_dir_all(&version_dir) {
+                            crate::log::line(&format!("shadow copy left: {} ({e})", version_dir.display()));
+                        }
+                    }
+                }
+                let _ = std::fs::remove_dir(&name_dir); // only when now empty
+            }
+        }
     }
 }
 

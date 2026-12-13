@@ -273,6 +273,19 @@ Check (-not (Test-Path (Join-Path $UserLocal 'KleiKodesh\KitveiHakodeshService\K
 # 6. Silent uninstall, admin (owner of the registered service's exe).
 Section '6. Silent uninstall as admin'
 $copy = Join-Path $env:RUNNER_TEMP 'setup-uninstall.exe'; Copy-Item $NewSetup $copy
+# Word's .NET shadow copies of the add-in (forum report: left after uninstall). Planted like
+# Word leaves them; a foreign one beside them must survive.
+$dl3 = Join-Path $env:LOCALAPPDATA 'assembly\dl3\E2ETEST.AAA\E2ETEST.BBB'
+$planted = @('5ab53057\0ec804fa_7c88dd01\KleiKodesh.DLL', '3f23a2a9\a559236c_b487dd01\KitveiHakodeshLib.DLL') | ForEach-Object { Join-Path $dl3 $_ }
+$foreign = Join-Path $dl3 '11111111\22222222_33333333\SomeoneElse.DLL'
+$installUrl = 'file:///' + ((Join-Path $env:LOCALAPPDATA 'KleiKodesh') -replace '\\', '/')
+foreach ($f in $planted + $foreign) {
+    New-Item -ItemType Directory -Force (Split-Path $f) | Out-Null
+    Set-Content $f 'x'
+    # Same shape as .NET writes: UTF-16LE "Name, version, , file:///<path>".
+    $origin = if ($f -eq $foreign) { 'file:///C:/Other/SomeoneElse.DLL' } else { "$installUrl/$(Split-Path $f -Leaf)" }
+    [IO.File]::WriteAllText((Join-Path (Split-Path $f) '__AssemblyInfo__.ini'), "X, 1.0.0.0, , $origin", [Text.Encoding]::Unicode)
+}
 Start-Watch
 $r = Invoke-Setup $copy $uninstallArgs $env:LOCALAPPDATA
 $w = Stop-Watch
@@ -280,6 +293,9 @@ Check (-not $r.TimedOut -and $r.Code -eq 0) "exits with 0 within $TimeoutSec s (
 Assert-NoElevation $w 'admin uninstall'
 Check ($r.Log -match 'silent: service registration left in place') "log: 'silent: service registration left in place'"
 Check ((ServiceRegistered) -and (ImagePath) -eq $imageBefore) 'service registration left in place (points at the removed exe)'
+foreach ($f in $planted) { Check (-not (Test-Path (Split-Path $f))) "shadow copy removed: $(Split-Path $f -Leaf)" }
+Check (Test-Path $foreign) 'foreign shadow copy kept'
+Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA 'assembly\dl3\E2ETEST.AAA') -ErrorAction SilentlyContinue
 
 Write-Host ""
 if ($script:failures) { Write-Host "SILENT INSTALL E2E: $($script:failures) FAILURE(S)"; exit 1 }
