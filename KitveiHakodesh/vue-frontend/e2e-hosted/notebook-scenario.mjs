@@ -403,7 +403,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       const caret = await page.evaluate(() => {
         const n = getSelection()?.anchorNode; const el = n && (n.nodeType === 1 ? n : n.parentElement)
         const b = el?.closest('.paged-block[data-block]')
-        return b ? { block: b.dataset.block, text: b.textContent, offset: getSelection().anchorOffset } : null
+        return b ? { block: b.dataset.block, text: b.textContent, offset: getSelection().anchorOffset, html: b.innerHTML.slice(0, 1500) } : null
       })
       throw new Error(`page: ${JSON.stringify(shown)}; caret ${JSON.stringify(caret)}`)
     }
