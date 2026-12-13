@@ -295,13 +295,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // each view fetches the change itself (the copy tells it, windowed); its typing not sent goes first
     for (const view of caughtUp(targets)) view.beforeRedraw()
   }
-
-  /** `view` draws an Enter or a join itself: its blocks [first, first + removed) become `html`; `texts` the new paragraphs' texts. */
-  function drawLocally(view: NotebookView, first: number, removed: number, html: { kind: string; html: string }[], texts: [number, string][]): void {
+  /** `view` drew an Enter or a join itself (in its own blocks): `texts` are the paragraph texts it now knows, by block. */
+  function drawLocally(_view: NotebookView, first: number, removed: number, texts: [number, string][]): void {
     editTrail('drawn locally', () => ({ first, removed, texts }))
     paragraphTexts.clear()
     for (const [index, text] of texts) paragraphTexts.set(index, text)
-    view.blocks.value.splice(first, removed, ...html.map((one) => block(one.kind, one.html)))
   }
 
   /** The paragraph's text as the service counts edit offsets ('' for a notebook not made yet), after the edits queued before it. */
@@ -330,17 +328,16 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     return othersAhead(view) ? undefined : paragraphTexts.get(index)
   }
 
-  /** The last block an edit changes, counted in `view` before it: a join takes the next paragraph and the markup before it. */
-  function lastBlockOf(view: NotebookView, action: FastDocViewEditAction): number {
-    const blocks = view.blocks.value
+  /**
+   * The last block an edit changes, for a view with no shapeOf (it draws no blocks): counted on the copy's block count. A
+   * join takes the next block (the view cannot see a markup block between; a view that can counts it in shapeOf).
+   */
+  function lastBlockOf(_view: NotebookView, action: FastDocViewEditAction): number {
+    const count = copy?.summary.blockCount ?? 0
     switch (action.action) {
       case 'text': case 'split': return action.block
       case 'replace': case 'format': case 'style': case 'replaceMatches': return action.endBlock
-      case 'join': {
-        let next = action.block + 1
-        while (blocks[next]?.kind === 'other') next++
-        return Math.min(next, blocks.length - 1)
-      }
+      case 'join': return Math.max(action.block, Math.min(action.block + 1, count - 1))
       default: return -1
     }
   }
@@ -386,7 +383,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const drawn = !!drawnAs
     let { before, last } = shape
     // a view drawing no blocks counts the copy's blocks when the edit's turn comes (the edits queued before are in it)
-    if (!drawn && copy) before = copy.summary.blockCount
+    if (!drawn && copy) {
+      before = copy.summary.blockCount
+      // a view with no shapeOf counts the edit's last block on the copy too, now (lastBlockOf), not when it was queued
+      if (!view.shapeOf) last = lastBlockOf(view, action)
+    }
     if (!summary.value && (action.action === 'undo' || action.action === 'redo' || action.action === 'flush')) {
       // nothing to take back in a notebook not made yet: no file is made for it
       return { blockCount: view.blocks.value.length, caretBlock: -1, hasEdits: false, canUndo: false, canRedo: false,
@@ -418,7 +419,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
         const told = Number(typed?.data.block ?? -1)
         const detail = typed?.data.detail ?? message
         if (Number.isInteger(told) && told >= 0) throw new FastDocViewPlaceOutsideParagraph(told, told, detail, error)
-        throw new FastDocViewPlaceOutsideParagraph(action.block, Math.max(action.block, lastBlockOf(view, action)), detail, error)
+        throw new FastDocViewPlaceOutsideParagraph(action.block, Math.max(action.block, last), detail, error)
       }
       throw error
     })
@@ -428,16 +429,21 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // told to every other holder of the copy; the view that drew it (`origin`) knows it already
     const drawnShift = action.action === 'split' ? 1 : action.action === 'join' ? -1
       : action.action === 'replace' ? action.lines.length - 1 - (action.endBlock - action.block) : 0
-    copy?.noteContentChanged(!reopened && last >= 0 && 'block' in action
+    // the live test can have the next drawn Enter / join come back as a reopen would (test builds only): the 'all' path
+    const testWhole = import.meta.env.VITE_KH_TEST_HOOKS === '1' && drawn && action.action !== 'text'
+      && (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole === true
+    if (testWhole) (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole = false
+    const whole = reopened || testWhole
+    copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged }
-      : { kind: 'all', blockCount: result.blockCount, notesChanged })
+      : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
     const others = [...views].filter((one) => one !== view)
-    const unexpected = !reopened && last >= 0 && drawn && result.blockCount !== before
-    if (reopened || last < 0) editTrail('reload all', () => ({ action: action.action, reopened, last, before, result: result.blockCount }))
+    const unexpected = !whole && last >= 0 && drawn && result.blockCount !== before
+    if (whole || last < 0) editTrail('reload all', () => ({ action: action.action, reopened, testWhole, last, before, result: result.blockCount }))
     // a drawn edit the file counts otherwise than the view drew it: a bug (the live test fails on this error)
     if (unexpected) console.error('[notebooks] a drawn edit was counted otherwise by the file: the views are drawn whole again',
       { action, before, result: result.blockCount, copy: copy?.summary.blockCount ?? null, ahead: view.ahead })
-    if (reopened || last < 0 || unexpected) {
+    if (whole || last < 0 || unexpected) {
       // A view with drawn edits still queued after this one is drawn whole only once the file has them all (the finally
       // in edit()): drawing it now from the file would drop rows and typing it drew and has not sent yet.
       const ready = [...views].filter((one) => {
@@ -644,8 +650,8 @@ export function useNotebookDocument() {
     isLoading: computed(() => shared.value?.isLoading.value ?? false),
     load, close,
     edit: (action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown) => current().edit(view, action, drawn, madeBy),
-    drawLocally: (first: number, removed: number, html: { kind: string; html: string }[], texts: [number, string][]) =>
-      current().drawLocally(view, first, removed, html, texts),
+    drawLocally: (first: number, removed: number, texts: [number, string][]) =>
+      current().drawLocally(view, first, removed, texts),
     save: () => shared.value?.save() ?? Promise.resolve(),
     paragraphText: (index: number) => current().paragraphText(view, index),
     knownText: (index: number) => shared.value?.knownText(view, index),

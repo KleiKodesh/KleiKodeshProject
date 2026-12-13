@@ -64,7 +64,7 @@ export interface FastDocViewReplayedInput {
 export function useFastDocViewEditor(options: {
   session: FastDocViewEditingSession
   fastDocument: Pick<ReturnType<typeof useFastDocViewDocument>,
-    'blockAt' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'refetchBlocks' | 'refetchRange' | 'onSpliced' | 'readBlocks' | 'origin' | 'summary'>
+    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'refetchBlocks' | 'refetchRange' | 'onSpliced' | 'readBlocks' | 'origin' | 'summary'>
   /** The view's scrolling element: the editing host (the continuous view's scroller, or the Pages view's). */
   host: Ref<HTMLElement | null>
   /** Block `index`'s text root to work in, when the view draws a block more than once (the Pages view); undefined: the one drawn. */
@@ -722,8 +722,11 @@ export function useFastDocViewEditor(options: {
     caretPlace.value = places && places[0].block === places[1].block && places[0].offset === places[1].offset ? places[0] : null
     if (caretPlace.value) lastCaret = caretPlace.value
     // the caret's paragraph text fetched ahead, so the first key typed there is drawn by the page too
-    if (places && places[0].block === places[1].block && session.knownText(places[0].block) === undefined && kindAt(places[0].block) === 'paragraph')
-      void session.paragraphText(places[0].block).catch((error) => console.error('[FastDocView] reading a paragraph failed', error))
+    if (places && places[0].block === places[1].block && session.knownText(places[0].block) === undefined
+        && fastDocument.isBlockFresh(places[0].block) && kindAt(places[0].block) === 'paragraph')
+      // only for a fresh block: a stale drawing's kind (a whole redraw under way) may name a block that is no paragraph
+      // now, which the service refuses. Best effort (the first key reads it anyway): a failure is a warning
+      void session.paragraphText(places[0].block).catch((error) => console.warn('[FastDocView] reading the caret\'s paragraph ahead failed', error))
   })
   watch(() => caretPlace.value && fastDocument.blockAt(caretPlace.value.block), () => keepCaret(caretPlace.value), { flush: 'post' })
   /** The caret put back at `place` when its drawing went away (its row or page drawn again) while the host has the focus. */

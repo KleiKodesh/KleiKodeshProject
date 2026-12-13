@@ -261,6 +261,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   let localDelta = 0
   /** Structural edits this view drew (an Enter, a join) whose change has not come back: the file numbers blocks the old way. */
   let unacknowledgedDraws = 0
+  /** Own drawn edits whose change came back as the whole content (the live test reads it). */
+  let ownEditsCameBackWhole = 0
   /** Told when another holder's change renumbered the blocks (the editor moves its places with them). */
   const spliceListeners = new Set<(first: number, oldLast: number, newLast: number, own: boolean) => void>()
   /** Told when another holder's edit changed the notes (FastDocViewContentChange.notesChanged): the notes are listed again. */
@@ -296,6 +298,18 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const countBefore = blockCount.value
     if (change.kind === 'all') {
       cache.markStaleWhere(() => true)
+      // this view's own drawn edit came back as the whole content: that one draw is acknowledged (as in the 'blocks'
+      // branch below), so it is counted once - followSavedCopy and the summary check below would add it again. Draws
+      // still queued after it stay counted (the notebook marks the view stale and draws it whole once they are in).
+      if (change.origin !== undefined && change.origin === origin) {
+        ownEditsCameBackWhole++
+        editTrail('own edit came back whole', () => ({ localDelta, unacknowledgedDraws, shift: change.drawnShift, count: change.blockCount }))
+        if (unacknowledgedDraws > 0) {
+          unacknowledgedDraws--
+          localDelta -= change.drawnShift ?? 0
+          if (unacknowledgedDraws === 0) localDelta = 0
+        }
+      }
       const count = change.blockCount + localDelta
       // blocks past the new end go; the rest stay shown until fetched again
       if (count < blockCount.value) cache.splice(count, blockCount.value - 1, count - 1, withIndex)
@@ -712,7 +726,12 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     void (async () => {
       if (generation !== openGeneration) return
       await acquire(aheadStart, aheadEnd, focus)
-    })().catch(logged('useFastDocViewDocument: read-ahead'))
+    })().catch((error: unknown) => {
+      // best effort: a copy replaced under it (a save reopened it) is no failure - the scroller asks the new copy itself
+      if (String(error instanceof Error ? error.message : error).includes('FastDocViewSourceChanged'))
+        console.warn('[useFastDocViewDocument: read-ahead] the copy was replaced meanwhile', error)
+      else logged('useFastDocViewDocument: read-ahead')(error)
+    })
   }
 
   /**
@@ -788,6 +807,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   /** Block `index` when cached; reactive per block (the cache's Map is), so a row wakes only when its own block changes. */
   function blockAt(index: number): FastDocViewBlock | undefined {
     return cache.get(index)
+  }
+
+  /** Block `index` cached and not marked to be fetched again (its kind is the file's now, not a stale drawing's). */
+  function isBlockFresh(index: number): boolean {
+    return cache.isFresh(index)
   }
 
   /**
@@ -897,12 +921,15 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     open,
     ensureBlocks,
     blockAt,
+    isBlockFresh,
     readBlocks,
     /** Opens the same file again (as after a change on disk) - diagnostics. */
     reopen,
     /** Editing mode: an Enter or a join the editor drew, into the cache at once. */
     drawLocally,
     redrawFromFile,
+    /** Own drawn edits whose change came back as the whole content (the live test). */
+    ownEditsCameBackWhole: () => ownEditsCameBackWhole,
     refetchBlocks,
     refetchRange,
     /** Editing mode: told when another holder's edit changed the notes (the note list is read again). Returns the unsubscribe. */

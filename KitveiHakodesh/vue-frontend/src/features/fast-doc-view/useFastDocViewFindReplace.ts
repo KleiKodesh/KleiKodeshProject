@@ -308,8 +308,10 @@ export function useFastDocViewFindReplace(options: {
     if (!file) return null
     const block = await file(match.block)
     if (!block) return null
-    const row = hostWindow.document.createElement('div')
-    row.innerHTML = block.html
+    // an inert document (DOMParser): never the live page, so no picture loads and no on* handler runs. A tab is the text's own
+    // '\t' here and the drawn row's .tab-space span ('\t' too, notebookDomText lockedText), so both count the same offsets.
+    const parsed = new hostWindow.DOMParser().parseFromString(`<!DOCTYPE html><body><div>${block.html}</div>`, 'text/html')
+    const row = parsed.body.firstElementChild as HTMLElement
     const root = rowTextRoot(row) ?? row
     if (block.text !== undefined && domText(root) !== block.text) {
       editTrail('find landing: the file HTML counts otherwise than the edit offsets', () => ({ match, html: domText(root), text: block.text }))
