@@ -32,16 +32,31 @@ const emit = defineEmits<{ toggle: [T] }>()
    (the settings page gives the list the card fill and padding). */
 .switch-list {
   margin: 0;
+  /* One shared grid: every label sits in the same column, so every row's
+     control starts and ends at the same place (rows stay symmetric). */
+  display: grid;
+  grid-template-columns: minmax(0, max-content) 1fr;
+  column-gap: 16px;
 }
 .switch-list-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 60px;
+  display: contents;
+}
+.switch-list-row > * {
+  align-self: center;
 }
 .switch-list-label {
+  min-height: 60px;
+  display: flex;
+  align-items: center;
   font-size: 14px;
   color: var(--text-primary);
+}
+/* The yes/no pair fills the rest of the row; a single switch keeps its size at the end. */
+.switch-list-row > .toggle-group {
+  width: 100%;
+}
+.switch-list-row > .fluent-switch,
+.switch-list-row > .segmented {
+  justify-self: end;
 }
 </style>
