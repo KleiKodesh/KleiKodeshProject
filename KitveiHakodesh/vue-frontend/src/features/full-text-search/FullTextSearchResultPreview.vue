@@ -298,7 +298,7 @@ const {
   overscroll-behavior: contain;
   overflow-anchor: none;
   direction: rtl;
-  padding: 2px 0;
+  padding: 2px var(--preview-pad-inline, 0px);
   font-family: var(--text-font);
   font-size: 0.88em; /* same as the clamped snippet it replaces (FullTextSearchSnippet) */
   line-height: var(--line-height, 1.5);
@@ -306,19 +306,15 @@ const {
   text-align: justify;
   user-select: text;
 }
-/* The hit line: full ink and an accent edge at the reading start, so it is found at a
-   glance among the muted context lines however far the window has been scrolled. */
+/* The hit line: full ink and a faint accent tint among the muted context lines (no edge bar). */
 .preview-line.matched {
   color: var(--text-primary);
-  border-inline-start: 3px solid var(--accent-color);
-  padding-inline-start: 6px;
+  background: color-mix(in srgb, var(--accent-color) 1.5%, transparent);
 }
-/* A running line has no row edge for the accent bar: it reads like its neighbours. The hit is
-   found by the scroll position alone (hitTop centres the snippet's text). */
-.preview-line-inline.matched {
-  border-inline-start: none;
-  padding-inline-start: 0;
-  color: inherit;
+/* A line of its own: the tint runs edge to edge, across the box's side padding. */
+div.preview-line.matched {
+  margin-inline: calc(-1 * var(--preview-pad-inline, 0px));
+  padding-inline: var(--preview-pad-inline, 0px);
 }
 .preview-line :deep(mark) {
   background: transparent;
