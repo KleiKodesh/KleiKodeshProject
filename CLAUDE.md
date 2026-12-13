@@ -95,3 +95,8 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 reproduces the issue, then passes), commit + push, then close the issue with a Hebrew comment that
 says what was fixed, links the fix commit, and asks the user to tell us if it is fixed in the next version.
 Session title: the issue's own title (in its language), never "issue #N" or "Fix #N".
+
+# Notebook editor (FastDocView editing)
+
+Before ANY notebook / FastDocView editing work, follow this brief (user dogma, overrides other rules):
+@KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md
