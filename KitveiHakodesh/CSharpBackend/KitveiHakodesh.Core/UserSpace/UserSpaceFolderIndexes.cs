@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using KitveiHakodesh.Core.Common;
+using KitveiHakodesh.Core.LocalFiles;
 using SeforimSearch.Engine;
 
 namespace KitveiHakodesh.Core.UserSpace;
@@ -74,6 +75,107 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             _passThread = new Thread(RunPasses) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "UserSpace folder indexes" };
             _passThread.Start();
         }
+        LocalVolumeWatcher.Changed += OnVolumesChanged;
+        LocalVolumeWatcher.Start();
+    }
+
+    // ── drives kept by identity ────────────────────────────────────────────
+
+    /// <summary>The volume of an index kept by identity, when connected; null for one kept by its path, or a volume not connected.</summary>
+    /// <remarks>By the GUID only: the index holds paths under the GUID's alias, which a volume found by serial + label alone (the same
+    /// stick on another computer) does not have - such a drive counts as not connected for the full-text index.</remarks>
+    private static LocalVolume? VolumeOf(UserSpaceFolderIndexEntry entry, IReadOnlyList<LocalVolume> volumes) =>
+        string.IsNullOrEmpty(entry.Meta.VolumeId) ? null : LocalVolumes.FindExact(volumes, entry.Meta.VolumeId);
+
+    /// <summary>An index kept by its path is always "connected"; one kept by identity while its volume is mounted.</summary>
+    internal static bool IsConnected(UserSpaceFolderIndexEntry entry, IReadOnlyList<LocalVolume> volumes) =>
+        string.IsNullOrEmpty(entry.Meta.VolumeId) || VolumeOf(entry, volumes) is not null;
+
+    internal static bool IsConnected(UserSpaceFolderIndexEntry entry) =>
+        string.IsNullOrEmpty(entry.Meta.VolumeId) || IsConnected(entry, LocalVolumeWatcher.Volumes);
+
+    /// <summary>
+    /// The guard before anything is deleted or counted as failed: asked LIVE of this one volume only - its letter-free root
+    /// ("\\?\Volume{GUID}\", from the index's own volume id) answers GetVolumeInformation and can be read now; the watcher's list
+    /// is not consulted and no other drive is read. An index kept by its path is always reachable.
+    /// </summary>
+    internal static bool IsReachable(UserSpaceFolderIndexEntry entry)
+    {
+        if (string.IsNullOrEmpty(entry.Meta.VolumeId)) return true;
+        // selftests: simulated volumes have scratch-folder roots, found through their list
+        string? aliasRoot = LocalVolumes.IsSimulated ? VolumeOf(entry, LocalVolumeWatcher.Volumes)?.AliasRoot : LocalVolumes.AliasRootOf(entry.Meta.VolumeId);
+        return aliasRoot is not null && LocalVolumes.AnswersNow(aliasRoot);
+    }
+
+    /// <summary>A path from the page (under a drive's current letter) as the indexes hold it: under the volume's alias when an index
+    /// kept by identity holds it (or lies inside it), else as given.</summary>
+    private string Internal(string path, IReadOnlyList<LocalVolume> volumes)
+    {
+        if (string.IsNullOrWhiteSpace(path) || LocalVolumes.ToAlias(volumes, path) is not { } alias) return path;
+        foreach (UserSpaceFolderIndexEntry entry in Entries())
+            if (!string.IsNullOrEmpty(entry.Meta.VolumeId)
+                && (UserSpaceFolderIndexPaths.IsSameOrUnder(alias, entry.Folder) || UserSpaceFolderIndexPaths.IsSameOrUnder(entry.Folder, alias)))
+                return alias;
+        return path;
+    }
+
+    /// <summary><paramref name="folder"/> (either form) in the form <paramref name="target"/> stores its paths in: under the alias for an
+    /// index kept by drive identity, under the letter for one kept by its path - so indexes of both kinds on one drive compare as one.</summary>
+    private static string FormOf(string folder, UserSpaceFolderIndexEntry target, IReadOnlyList<LocalVolume> volumes) =>
+        string.IsNullOrEmpty(target.Meta.VolumeId) ? LocalVolumes.ToMount(volumes, folder) : LocalVolumes.ToAlias(volumes, folder) ?? folder;
+
+    /// <summary>True when <paramref name="folder"/> (either form) is the entry's folder or under it, compared in the entry's form.</summary>
+    private static bool IsInside(string folder, UserSpaceFolderIndexEntry entry, IReadOnlyList<LocalVolume> volumes) =>
+        UserSpaceFolderIndexPaths.IsSameOrUnder(FormOf(folder, entry, volumes), entry.Folder);
+
+    /// <summary>True when the entry's folder is <paramref name="folder"/> (either form) or under it.</summary>
+    private static bool Holds(string folder, UserSpaceFolderIndexEntry entry, IReadOnlyList<LocalVolume> volumes) =>
+        UserSpaceFolderIndexPaths.IsSameOrUnder(entry.Folder, FormOf(folder, entry, volumes));
+
+    /// <summary>Records where an index kept by drive identity is now (shown while its drive is not connected).</summary>
+    private static void RememberMount(UserSpaceFolderIndexEntry entry, IReadOnlyList<LocalVolume> volumes)
+    {
+        if (string.IsNullOrEmpty(entry.Meta.VolumeId) || VolumeOf(entry, volumes) is null) return;
+        string mount = LocalVolumes.ToMount(volumes, entry.Folder);
+        if (mount == entry.Meta.LastMountPath) return;
+        lock (entry.State) entry.Meta.LastMountPath = mount;
+        try { entry.Meta.Write(entry.Directory); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { HandledErrorLog.Report($"Folder index {entry.Folder}: could not save where it is", exception); }
+    }
+
+    /// <summary>A path as the indexes hold it, as the page spells it: under the drive's current letter.</summary>
+    private static string External(string path, IReadOnlyList<LocalVolume> volumes) => LocalVolumes.ToMount(volumes, path);
+
+    private static void ExternalPaths(UserSpaceFolderTextSearchChunk chunk, IReadOnlyList<LocalVolume> volumes)
+    {
+        for (int i = 0; i < chunk.Paths.Length; i++) chunk.Paths[i] = External(chunk.Paths[i], volumes);
+    }
+
+    /// <summary>Volumes came or went: an index whose drive is back catches up (a pass); one whose drive is gone stops its pass.</summary>
+    private void OnVolumesChanged()
+    {
+        Task? opening;
+        lock (_gate) opening = _opening;
+        if (opening is null || !opening.IsCompletedSuccessfully) return;   // the opening queues every pass itself
+        IReadOnlyList<LocalVolume> volumes = LocalVolumeWatcher.Volumes;
+        bool changed = false;
+        foreach (UserSpaceFolderIndexEntry entry in Entries())
+        {
+            if (string.IsNullOrEmpty(entry.Meta.VolumeId) || entry.IsRemoved) continue;
+            bool connected = IsConnected(entry, volumes);
+            bool was;
+            lock (entry.State) { was = entry.State.Connected; entry.State.Connected = connected; }
+            if (connected) RememberMount(entry, volumes);   // also a letter change
+            if (was == connected) continue;
+            changed = true;
+            if (connected)
+            {
+                entry.VolumeStop = new CancellationTokenSource();
+                QueuePass(entry);
+            }
+            else entry.VolumeStop.Cancel();
+        }
+        if (changed) { DropFileReads(); NotifyStatus(); }
     }
 
     /// <summary>
@@ -104,6 +206,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     private void OpenAllAndQueuePasses()
     {
         string root = UserSpaceFolderIndexPaths.IndexesRoot;
+        IReadOnlyList<LocalVolume> openingVolumes = LocalVolumeWatcher.Volumes;
         if (Directory.Exists(root))
         {
             foreach (string directory in Directory.EnumerateDirectories(root))
@@ -127,7 +230,10 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                     NativeAbi.UseMessagePack();   // the engine answers in MessagePack (once per process)
                     UserSpaceIndex engine = OpenOrRebuild(directory, meta);
                     var entry = new UserSpaceFolderIndexEntry(meta.Folder, directory, engine, meta);
-                    lock (entry.State) entry.State.Documents = engine.Index.Documents().Count;
+                    bool connected = IsConnected(entry, openingVolumes);
+                    if (!connected) entry.VolumeStop.Cancel();
+                    else RememberMount(entry, openingVolumes);
+                    lock (entry.State) { entry.State.Documents = engine.Index.Documents().Count; entry.State.Connected = connected; }
                     lock (_gate) _entries.Add(entry);
                 }
                 catch (Exception exception)
@@ -179,11 +285,20 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         if (string.IsNullOrWhiteSpace(folder) || !Path.IsPathRooted(folder) || !Directory.Exists(folder))
             throw new DirectoryNotFoundException($"Not a folder on this computer: {folder}");
         string real = UserSpaceFolderIndexPaths.RealCasing(folder);
+        // a folder on a drive other than the system drive is kept by the drive's identity, under its letter-free alias
+        IReadOnlyList<LocalVolume> volumes = LocalVolumeWatcher.Volumes;
+        LocalVolume? volume = null;
+        if (LocalVolumes.ToAlias(volumes, real) is { } alias)
+        {
+            volume = LocalVolumes.Containing(volumes, real);
+            real = alias;
+        }
         await _membershipGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            UserSpaceFolderIndexEntry? holder = Entries().Where(e => UserSpaceFolderIndexPaths.IsSameOrUnder(real, e.Folder)).MaxBy(e => e.Folder.Length);
-            if (holder is not null) return new UserSpaceFolderIndexAddResult { Folder = real, IndexFolder = holder.Folder };
+            // compared in each index's own form: an index kept by its letter on this drive (added before) holds it too
+            UserSpaceFolderIndexEntry? holder = Entries().Where(e => IsInside(real, e, volumes)).MaxBy(e => e.Folder.Length);
+            if (holder is not null) return new UserSpaceFolderIndexAddResult { Folder = External(real, volumes), IndexFolder = External(holder.Folder, volumes) };
             lock (_gate)
                 if (_unopenable.Any(u => string.Equals(u.Folder, real, StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidOperationException($"The index of {real} could not be opened; remove it first (see the earlier error).");
@@ -192,7 +307,12 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);   // a leftover no meta file claims
             NativeAbi.UseMessagePack();
             UserSpaceIndex engine = UserSpaceIndex.Create(UserSpaceFolderIndexPaths.EngineDirectory(directory));
-            var meta = new UserSpaceFolderIndexMeta { Folder = real };
+            var meta = new UserSpaceFolderIndexMeta
+            {
+                Folder = real,
+                VolumeId = volume?.Id ?? "", VolumeSerial = volume?.Serial ?? 0, VolumeLabel = volume?.Label ?? "",
+                LastMountPath = volume is null ? "" : LocalVolumes.ToMount(volumes, real),
+            };
             try { meta.Write(directory); }
             catch
             {
@@ -204,7 +324,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             lock (_gate) _entries.Add(entry);
             QueuePass(entry);
             NotifyStatus();
-            return new UserSpaceFolderIndexAddResult { Folder = real, IndexFolder = real, Created = true };
+            return new UserSpaceFolderIndexAddResult { Folder = External(real, volumes), IndexFolder = External(real, volumes), Created = true };
         }
         finally { _membershipGate.Release(); }
     }
@@ -214,14 +334,18 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     public async Task<UserSpaceFolderIndexRemoveResult> RemoveFolderAsync(string folder)
     {
         await Opened().ConfigureAwait(false);
-        string real = UserSpaceFolderIndexPaths.RealCasing(folder);
+        // the page names a connected folder under its current letter, a disconnected one by where it was last seen (the status's)
+        IReadOnlyList<LocalVolume> removeVolumes = LocalVolumeWatcher.Volumes;
+        string real = Internal(UserSpaceFolderIndexPaths.RealCasing(folder), removeVolumes);
         await _membershipGate.WaitAsync().ConfigureAwait(false);
         try
         {
             UserSpaceFolderIndexEntry? entry;
             lock (_gate)
             {
-                entry = _entries.FirstOrDefault(e => string.Equals(e.Folder, real, StringComparison.OrdinalIgnoreCase));
+                entry = _entries.FirstOrDefault(e => string.Equals(e.Folder, real, StringComparison.OrdinalIgnoreCase))
+                        ?? _entries.FirstOrDefault(e => !string.IsNullOrEmpty(e.Meta.VolumeId) && !IsConnected(e, removeVolumes)
+                                                        && string.Equals(e.Meta.LastMountPath.TrimEnd('\\'), folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
                 if (entry is null)
                 {
                     int broken = _unopenable.FindIndex(u => string.Equals(u.Folder, real, StringComparison.OrdinalIgnoreCase));
@@ -246,7 +370,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             }
             string error = DeleteDirectoryReporting(entry.Directory);
 
-            foreach (UserSpaceFolderIndexEntry outer in Entries().Where(e => UserSpaceFolderIndexPaths.IsSameOrUnder(entry.Folder, e.Folder)))
+            IReadOnlyList<LocalVolume> outerVolumes = LocalVolumeWatcher.Volumes;
+            foreach (UserSpaceFolderIndexEntry outer in Entries().Where(e => IsInside(entry.Folder, e, outerVolumes)))
             {
                 // its next pass lists the whole folder (the removed folder's files are not in it yet); not set here: a pass of it
                 // running now would overwrite the marker when it ends
@@ -309,6 +434,15 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     /// <summary>One pass on <paramref name="entry"/>; the caller holds its write gate.</summary>
     private void RunPassHoldingGate(UserSpaceFolderIndexEntry entry)
     {
+        // a drive that is not connected is not passed (its files are hidden, not deleted); it catches up when it comes back
+        IReadOnlyList<LocalVolume> passVolumes = LocalVolumeWatcher.CheckNow();
+        // not connected, or being removed right now ("Safely remove"): no pass - it runs after the next connect
+        if (!IsConnected(entry, passVolumes) || (VolumeOf(entry, passVolumes) is { } removing && LocalVolumeWatcher.IsRemovalPending(removing.AliasRoot)))
+        {
+            lock (entry.State) { entry.State.Phase = "ready"; entry.State.Connected = false; }
+            NotifyStatus();
+            return;
+        }
         lock (entry.State)
         {
             entry.State.Phase = "building";
@@ -316,12 +450,20 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             entry.State.Error = "";
         }
         NotifyStatus();
-        using var token = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, _shutdown.Token);
+        using var token = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, _shutdown.Token, entry.VolumeStop.Token);
+        // "Safely remove" while the pass runs: stop THIS pass and let go of the drive (never the entry's connection token: a removal
+        // that is vetoed or cancelled leaves the next pass free to run)
+        CancellationTokenSource passStop = token;
+        using IDisposable? removalNotice = string.IsNullOrEmpty(entry.Meta.VolumeId) || VolumeOf(entry, passVolumes) is not { } passVolume ? null
+            : LocalVolumeWatcher.RegisterRemovalNotice(passVolume.AliasRoot, () => { try { passStop.Cancel(); } catch (ObjectDisposedException) { } });
         try
         {
-            List<string> inner = Entries().Where(e => e != entry && UserSpaceFolderIndexPaths.IsSameOrUnder(e.Folder, entry.Folder)).Select(e => e.Folder).ToList();
+            // indexes inside this one, in this one's form (an index of the other kind on the same drive included)
+            List<string> inner = Entries().Where(e => e != entry && Holds(e.Folder, entry, passVolumes) && !string.Equals(FormOf(e.Folder, entry, passVolumes), entry.Folder, StringComparison.OrdinalIgnoreCase))
+                .Select(e => FormOf(e.Folder, entry, passVolumes)).ToList();
             using UserSpaceFolderIndexPdfText.PassHold hold = _pdfText.HoldForPass(entry);
-            hold.Wrote = UserSpaceFolderIndexPass.Run(entry, inner, NotifyStatus, path => _pdfText.Queue(entry, path), token.Token);
+            hold.Wrote = UserSpaceFolderIndexPass.Run(entry, inner, NotifyStatus, path => _pdfText.Queue(entry, path), token.Token,
+                stillThere: () => IsReachable(entry));
             _pdfText.QueueWaiting(entry);   // before "ready": IsBusy never reads a moment with neither the pass nor its PDFs
             lock (entry.State) entry.State.Phase = "ready";
         }
@@ -331,9 +473,17 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         }
         catch (Exception exception)
         {
-            lock (entry.State) { entry.State.Phase = "failed"; entry.State.Error = exception.ToString(); }
-            HandledErrorLog.Report($"Folder index {entry.Folder}: the pass over the folder failed", exception);
+            // asked once, outside any exception filter: unplugged in the middle is not a failure (what was committed stays and the
+            // next connect goes on)
+            bool reachable = IsReachable(entry);
+            if (!reachable) lock (entry.State) { entry.State.Phase = "ready"; entry.State.Connected = false; }
+            else
+            {
+                lock (entry.State) { entry.State.Phase = "failed"; entry.State.Error = exception.ToString(); }
+                HandledErrorLog.Report($"Folder index {entry.Folder}: the pass over the folder failed", exception);
+            }
         }
+
         // its commit comes after the last count change: reads opened in between hold the old stamps, so they close here
         bool reindexed;
         lock (entry.State) reindexed = entry.State.FilesIndexed > 0;
@@ -352,7 +502,16 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         Func<UserSpaceFolderIndexSearchFrame, Task> emit, CancellationToken token)
     {
         await Opened().ConfigureAwait(false);
-        (List<UserSpaceFolderIndexEntry> involved, List<string> prefixes, List<string> notIndexed) = Involved(folders);
+        // a drive change the notices missed is seen before the search (and the volumes are read once for it)
+        IReadOnlyList<LocalVolume> volumes = LocalVolumeWatcher.CheckNow();
+        (List<UserSpaceFolderIndexEntry> involved, List<string> prefixes, List<string> notIndexed) = Involved(folders, volumes);
+        // hits come out under the drives' current letters
+        Func<UserSpaceFolderIndexSearchFrame, Task> page = emit;
+        emit = frame =>
+        {
+            foreach (UserSpaceFolderTextSearchChunk chunk in frame.Chunks) ExternalPaths(chunk, volumes);
+            return page(frame);
+        };
         if (involved.Count == 0)
         {
             await emit(new UserSpaceFolderIndexSearchFrame { Done = true, NotIndexedFolders = notIndexed }).ConfigureAwait(false);
@@ -434,6 +593,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     {
         await Opened().ConfigureAwait(false);
         if (request.Paths.Length != request.Blocks.Length) throw new ArgumentException("Paths and Blocks differ in length.");
+        IReadOnlyList<LocalVolume> pathVolumes = LocalVolumeWatcher.Volumes;
+        request.Paths = request.Paths.Select(p => Internal(p, pathVolumes)).ToArray();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
         (IDisposable reading, UserSpaceIndexSet set, List<UserSpaceFolderIndexEntry> all) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
         using (reading)
@@ -462,6 +623,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     public async Task<UserSpaceFolderIndexBlocksResult> BlocksAsync(UserSpaceFolderIndexBlocksRequest request, CancellationToken token)
     {
         await Opened().ConfigureAwait(false);
+        request.Path = Internal(request.Path, LocalVolumeWatcher.Volumes);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
         (IDisposable reading, _, List<UserSpaceFolderIndexEntry> all) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
         using (reading)
@@ -572,7 +734,11 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                 UserSpaceFolderIndexSearch.Live chosen = live;
                 // the files are read outside the search's lock: requests of one search (the window, the rows ahead) run side by side
                 UserSpaceFolderTextSearchChunk? chunk = await Task.Run(() => UserSpaceFolderIndexSearch.Snippets(chosen, request.HitIndexes, lineIds), linked.Token).ConfigureAwait(false);
-                if (chunk is not null) return new UserSpaceFolderIndexSnippetsResult { SearchId = chosen.Id, Chunk = chunk };
+                if (chunk is not null)
+                {
+                    ExternalPaths(chunk, LocalVolumeWatcher.Volumes);
+                    return new UserSpaceFolderIndexSnippetsResult { SearchId = chosen.Id, Chunk = chunk };
+                }
                 // closed meanwhile (it fell out of the kept searches): opened again, once
                 if (attempt > 0) throw new InvalidOperationException("The folder search was closed while its snippets were read, twice.");
                 searchId = 0;
@@ -649,20 +815,24 @@ public sealed class UserSpaceFolderIndexes : IDisposable
 
     /// <summary>The indexes holding <paramref name="folders"/> (and indexed folders inside them), the path prefixes to filter by, and
     /// the folders no index covers.</summary>
-    private (List<UserSpaceFolderIndexEntry> Involved, List<string> Prefixes, List<string> NotIndexed) Involved(IReadOnlyList<string> folders)
+    private (List<UserSpaceFolderIndexEntry> Involved, List<string> Prefixes, List<string> NotIndexed) Involved(IReadOnlyList<string> folders,
+        IReadOnlyList<LocalVolume>? known = null)
     {
         var prefixes = new List<string>();
         var involved = new List<UserSpaceFolderIndexEntry>();
         var notIndexed = new List<string>();
-        List<UserSpaceFolderIndexEntry> all = Entries();
+        IReadOnlyList<LocalVolume> volumes = known ?? LocalVolumeWatcher.Volumes;
+        // an index whose drive is not connected is never searched: its files are hidden
+        List<UserSpaceFolderIndexEntry> all = Entries().Where(e => IsConnected(e, volumes)).ToList();
         foreach (string folder in folders.Where(f => !string.IsNullOrWhiteSpace(f) && Path.IsPathRooted(f)))
         {
-            string real = UserSpaceFolderIndexPaths.RealCasing(folder);
-            // the index holding the folder, and indexed folders inside it (their files are in their own indexes)
-            List<UserSpaceFolderIndexEntry> holding = all.Where(e => UserSpaceFolderIndexPaths.IsSameOrUnder(real, e.Folder)
-                                                                 || UserSpaceFolderIndexPaths.IsSameOrUnder(e.Folder, real)).ToList();
-            if (holding.Count == 0) { notIndexed.Add(real); continue; }
-            prefixes.Add(UserSpaceFolderIndexPaths.EngineForm(real));
+            string shown = UserSpaceFolderIndexPaths.RealCasing(folder);
+            // the index holding the folder, and indexed folders inside it (their files are in their own indexes), each compared in
+            // its own form; the filter gets the folder in every form an involved index stores
+            List<UserSpaceFolderIndexEntry> holding = all.Where(e => IsInside(shown, e, volumes) || Holds(shown, e, volumes)).ToList();
+            if (holding.Count == 0) { notIndexed.Add(shown); continue; }
+            foreach (string form in holding.Select(e => UserSpaceFolderIndexPaths.EngineForm(FormOf(shown, e, volumes))).Distinct(StringComparer.Ordinal))
+                if (!prefixes.Contains(form)) prefixes.Add(form);
             foreach (UserSpaceFolderIndexEntry entry in holding) if (!involved.Contains(entry)) involved.Add(entry);
         }
         return (involved, prefixes, notIndexed);
@@ -687,7 +857,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         Task? opening;
         lock (_gate) opening = _opening;
         if (opening is null || !opening.IsCompletedSuccessfully || string.IsNullOrWhiteSpace(path)) return;
-        QueueUpdatesForSearch(Entries().Where(e => UserSpaceFolderIndexPaths.IsSameOrUnder(path, e.Folder)).ToList());
+        string held = Internal(path, LocalVolumeWatcher.Volumes);
+        QueueUpdatesForSearch(Entries().Where(e => UserSpaceFolderIndexPaths.IsSameOrUnder(held, e.Folder)).ToList());
     }
 
     /// <summary>Each index whose first build finished takes in its changed files in the background queue (below normal, reported in
@@ -720,6 +891,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         await Opened().ConfigureAwait(false);
         var result = new UserSpaceFolderIndexUnsearchableFiles();
         if (string.IsNullOrWhiteSpace(folder)) return result;
+        IReadOnlyList<LocalVolume> volumes = LocalVolumeWatcher.Volumes;
+        folder = Internal(folder, volumes);
         foreach (UserSpaceFolderIndexEntry entry in Entries())
         {
             if (entry.IsRemoved || !(UserSpaceFolderIndexPaths.IsSameOrUnder(folder, entry.Folder) || UserSpaceFolderIndexPaths.IsSameOrUnder(entry.Folder, folder)))
@@ -727,12 +900,12 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             HashSet<string> pending;
             lock (entry.State) pending = new HashSet<string>(entry.Meta.PdfsWaitingForText, StringComparer.OrdinalIgnoreCase);
             foreach (string path in pending)
-                if (UserSpaceFolderIndexPaths.IsSameOrUnder(path, folder)) result.TextPending.Add(path);
+                if (UserSpaceFolderIndexPaths.IsSameOrUnder(path, folder)) result.TextPending.Add(External(path, volumes));
             foreach (UserDocumentInfo document in entry.Engine.Index.Documents())
             {
                 if (document.Lines > 0) continue;
                 string path = UserSpaceFolderIndexPaths.WindowsForm(document.Path);
-                if (!pending.Contains(path) && UserSpaceFolderIndexPaths.IsSameOrUnder(path, folder)) result.NoText.Add(path);
+                if (!pending.Contains(path) && UserSpaceFolderIndexPaths.IsSameOrUnder(path, folder)) result.NoText.Add(External(path, volumes));
             }
         }
         return result;
@@ -741,7 +914,18 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     private UserSpaceFolderIndexStatus Snapshot()
     {
         var status = new UserSpaceFolderIndexStatus();
-        foreach (UserSpaceFolderIndexEntry entry in Entries()) status.Indexes.Add(entry.Snapshot());
+        IReadOnlyList<LocalVolume> volumes = LocalVolumeWatcher.Volumes;
+        foreach (UserSpaceFolderIndexEntry entry in Entries())
+        {
+            UserSpaceFolderIndexState state = entry.Snapshot();
+            // a folder kept by identity: under its drive's current letter; while not connected, where it was last seen (never the
+            // letter-free alias; the page removes it by that path)
+            state.Connected = IsConnected(entry, volumes);
+            state.Folder = state.Connected ? External(state.Folder, volumes)
+                : entry.Meta.LastMountPath.Length > 0 ? entry.Meta.LastMountPath : entry.Meta.VolumeLabel;
+            state.VolumeLabel = entry.Meta.VolumeLabel ?? "";
+            status.Indexes.Add(state);
+        }
         lock (_gate)
             foreach ((string folder, string directory, string error) in _unopenable)
                 status.Indexes.Add(new UserSpaceFolderIndexState { Folder = folder.Length > 0 ? folder : directory, Phase = "failed", Error = error });
@@ -787,6 +971,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;   // the host's stop and the container both dispose it
+        LocalVolumeWatcher.Changed -= OnVolumesChanged;
         _shutdown.Cancel();
         // the opening adds entries and queues passes: let it finish first (its error, if any, reached every caller of Opened)
         if (_opening is { } opening) Task.WhenAny(opening).Wait();

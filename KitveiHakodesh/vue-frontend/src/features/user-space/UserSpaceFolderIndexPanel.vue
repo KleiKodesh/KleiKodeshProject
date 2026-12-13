@@ -103,6 +103,7 @@ function progressPercent(s: FolderIndexState): number {
           <span class="fi-status">
             <template v-if="building(s)">{{ s.filesToCheck < 0 ? $t('userSpace.folderIndex.listing') : `${s.filesChecked} / ${s.filesToCheck}` }}</template>
             <template v-else>{{ $t('userSpace.folderIndex.filesCount', { n: s.filesIndexed }) }}</template>
+            <template v-if="s.connected === false"> · {{ $t('userSpace.folderIndex.notConnected') }}</template>
             <template v-if="s.pdfsWaitingForText"> · {{ $t('userSpace.folderIndex.pdfsWaiting', { n: s.pdfsWaitingForText }) }}</template>
             <span v-if="s.filesFailed + s.pdfsFailed" class="fi-failed"> · {{ $t('userSpace.folderIndex.failed', { n: s.filesFailed + s.pdfsFailed }) }}</span>
           </span>

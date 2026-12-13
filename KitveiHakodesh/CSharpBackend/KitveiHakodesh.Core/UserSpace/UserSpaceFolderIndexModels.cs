@@ -30,6 +30,10 @@ public sealed class UserSpaceFolderIndexState
     public string PdfFailures { get; set; } = "";
     /// <summary>Unix milliseconds of the last complete pass; 0 = the first build has not finished.</summary>
     public long LastPassUtcMs { get; set; }
+    /// <summary>False while the folder's drive (kept by identity) is not connected: its files are hidden, not deleted.</summary>
+    public bool Connected { get; set; } = true;
+    /// <summary>The drive's label, for a folder kept by drive identity ("" otherwise).</summary>
+    public string VolumeLabel { get; set; } = "";
     /// <summary>Full error text of the last failure (open, pass); "" when none.</summary>
     public string Error { get; set; } = "";
     /// <summary>Why leading-* / fuzzy words walk the dictionary instead of the FM sidecar (slower, same hits); "" when it is fine.</summary>

@@ -1,15 +1,17 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace KitveiHakodesh.Core.UserSpace;
+namespace KitveiHakodesh.Core.LocalFiles;
 
 /// <summary>
-/// The NTFS change journal of one volume, read for the folder search: which files were written, created, renamed or deleted since a
-/// cursor taken earlier. Opening a volume needs administrator rights; without them (or without a journal, on a non-NTFS volume, or
+/// The NTFS change journal of one volume, read for the folder search and the per-volume file indexes: which files were written,
+/// created, renamed or deleted since a cursor taken earlier. A volume is named by its letter ("E:") or by its letter-free alias root
+/// ("\\?\Volume{GUID}\"): a drive kept by identity is always opened by the alias, never by a letter that may be stale; its paths then
+/// come back under the alias too. Opening a volume needs administrator rights; without them (or without a journal, on a non-NTFS volume, or
 /// after the journal was recreated or overwritten) every call says "not available" and the caller falls back to file times
-/// (<see cref="UserSpaceFolderChangeScan"/>).
+/// (<see cref="UserSpace.UserSpaceFolderChangeScan"/>).
 /// </summary>
-internal static class UserSpaceFolderUsnJournal
+internal static class LocalVolumeUsnJournal
 {
     /// <summary>A position in a volume's journal: the journal's identity (a recreated journal is another one) and the next record.</summary>
     internal readonly record struct Cursor(ulong JournalId, long NextUsn);
@@ -49,7 +51,14 @@ internal static class UserSpaceFolderUsnJournal
     private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, [Out] char[] path, uint size, uint flags);
 
     /// <summary>The journal's current end (what a search started now has not seen yet), or null when the journal cannot be read.</summary>
-    internal static Cursor? Capture(char drive)
+    internal static Cursor? Capture(char drive) => Capture(drive + ":");
+
+    internal static bool TryRead(char drive, Cursor cursor, out List<Change> changes, out Cursor next) => TryRead(drive + ":", cursor, out changes, out next);
+
+    internal static string? PathOf(char drive, ulong frn) => PathOf(drive + ":", frn);
+
+    /// <summary>The journal's current end of the volume <paramref name="drive"/> ("E:" or an alias root), or null when it cannot be read.</summary>
+    internal static Cursor? Capture(string drive)
     {
         using SafeFileHandle volume = OpenVolume(drive);
         if (volume.IsInvalid) return null;
@@ -59,7 +68,7 @@ internal static class UserSpaceFolderUsnJournal
 
     /// <summary>The changes since <paramref name="cursor"/> and the cursor at their end; false when they cannot be known (no rights,
     /// the journal was recreated, or it wrapped past the cursor).</summary>
-    internal static bool TryRead(char drive, Cursor cursor, out List<Change> changes, out Cursor next)
+    internal static bool TryRead(string drive, Cursor cursor, out List<Change> changes, out Cursor next)
     {
         changes = new List<Change>();
         next = cursor;
@@ -115,29 +124,36 @@ internal static class UserSpaceFolderUsnJournal
     }
 
     /// <summary>The path an entry has now, or null when it is gone (deleted since) or cannot be opened.</summary>
-    internal static string? PathOf(char drive, ulong frn)
+    internal static string? PathOf(string drive, ulong frn)
     {
-        using SafeFileHandle hint = CreateFileW($@"{drive}:\", 0, ShareReadWrite | 4, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
+        bool alias = LocalVolumes.IsAliasPath(drive);
+        string hintPath = alias ? drive.TrimEnd('\\') + "\\" : drive.TrimEnd('\\', ':') + ":\\";
+        using SafeFileHandle hint = CreateFileW(hintPath, 0, ShareReadWrite | 4, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
         if (hint.IsInvalid) return null;
         var id = new FileIdDescriptor { Size = (uint)Marshal.SizeOf<FileIdDescriptor>(), Type = 0, FileId = unchecked((long)frn) };
         // FILE_READ_ATTRIBUTES: enough to ask for the name, and no sharing conflict with a program writing the file
         using SafeFileHandle handle = OpenFileById(hint, ref id, 0x80, ShareReadWrite | 4, IntPtr.Zero, BackupSemantics);
         if (handle.IsInvalid) return null;
         var buffer = new char[1024];
-        uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Length, 0);
+        // a drive kept by identity: the path under its GUID (VOLUME_NAME_GUID), never under a letter
+        uint flags = alias ? 1u : 0u;
+        uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Length, flags);
         if (length == 0) return null;
         if (length > buffer.Length)
         {
             buffer = new char[length + 1];
-            length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Length, 0);
+            length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Length, flags);
             if (length == 0 || length > buffer.Length) return null;
         }
         string path = new string(buffer, 0, (int)length);
+        if (alias) return path;
         return path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
     }
 
-    private static SafeFileHandle OpenVolume(char drive) =>
-        CreateFileW($@"\\.\{char.ToUpperInvariant(drive)}:", GenericRead, ShareReadWrite, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
+    /// <summary>"E:" opens "\\.\E:"; an alias root opens "\\?\Volume{GUID}" (no trailing separator: the volume, not its root folder).</summary>
+    private static SafeFileHandle OpenVolume(string drive) =>
+        CreateFileW(LocalVolumes.IsAliasPath(drive) ? drive.TrimEnd('\\') : $@"\\.\{char.ToUpperInvariant(drive[0])}:",
+            GenericRead, ShareReadWrite, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
 
     private static JournalData? Query(SafeFileHandle volume)
     {

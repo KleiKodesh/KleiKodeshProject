@@ -107,7 +107,7 @@ function selectItem(index: number, event?: MouseEvent) {
         :key="item.uid"
         class="fs-item"
         data-nav-item
-        :class="{ 'is-focused': focusedIndex === index, 'is-drop-target': item.kind === 'folder' && reorder.over.value === item.node }"
+        :class="{ 'is-focused': focusedIndex === index, 'is-drop-target': item.kind === 'folder' && reorder.over.value === item.node, 'is-offline': item.kind === 'folder' && item.node.offline }"
         :title="getTooltip(item)"
         v-bind="item.kind === 'folder' ? reorder.targetAttrs(item.node) : {}"
         @mousedown.prevent
@@ -277,5 +277,9 @@ function selectItem(index: number, event?: MouseEvent) {
   min-width: 0;
   flex-shrink: 0;
   max-width: 100%;
+}
+/* UserSpace: a root whose drive is not connected (shown, greyed, removable; it opens again when the drive is back) */
+.is-offline {
+  opacity: 0.55;
 }
 </style>

@@ -77,7 +77,26 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         private readonly string            _indexPath;
         private readonly DocumentsIndex    _docs;
-        private readonly EngineWriter      _writer;
+        private EngineWriter              _writerOpen;
+        private readonly object            _writerLock = new object();
+        /// <summary>The writer, opened on the first write (a per-volume index opens it only for its catch-up job and closes it
+        /// after with <see cref="ReleaseWriter"/>: the engine's writer holds its memory budget while open).</summary>
+        private EngineWriter _writer
+        {
+            get
+            {
+                lock (_writerLock)
+                    return _writerOpen ??= new EngineWriter(_docs.OpenWriter(WriterHeapBytes, WriterThreads));
+            }
+        }
+
+        /// <summary>Commits and closes the writer; the next write opens it again. Searches go on through the reader.</summary>
+        internal void ReleaseWriter()
+        {
+            EngineWriter closing;
+            lock (_writerLock) { closing = _writerOpen; _writerOpen = null; }
+            closing?.Dispose();
+        }
         private readonly EngineSearchView  _view;
 
         // Indexing memory of the one writer (the engine needs at least 15 MB per thread).
@@ -162,14 +181,14 @@ namespace KitveiHakodesh.Core.LocalFiles
             _docs = docs;
             try
             {
-                _writer = new EngineWriter(_docs.OpenWriter(WriterHeapBytes, WriterThreads));
+                _writerOpen = new EngineWriter(_docs.OpenWriter(WriterHeapBytes, WriterThreads));
                 // Stamped once the emptied index is committed. A build interrupted after this
                 // point is safe: drives without a saved cursor are re-crawled in full next time.
                 if (!formatCurrent) _writer.Commit();
             }
             catch
             {
-                _writer?.Dispose();
+                _writerOpen?.Dispose();
                 _docs.Dispose();
                 throw;
             }
@@ -268,6 +287,10 @@ namespace KitveiHakodesh.Core.LocalFiles
                 if (drives.Count == 0)
                     throw new InvalidOperationException("No indexable drives found.");
             }
+            // A letter this index crawled before (it has a USN cursor or walk state for it) that it does not crawl now - a removable
+            // or hot-pluggable drive (only user-space folders on those are indexed, per volume), or a letter gone - leaves the index
+            // with its cursor and walk state, so a drive that comes back under it is crawled afresh, never caught up from a stale cursor.
+            DropLettersNotCrawled(drives.Select(d => char.ToUpperInvariant(d.Name[0])).ToHashSet());
 
             int previousEntryCount;
             try { previousEntryCount = Count(); } catch { previousEntryCount = 0; }
@@ -528,6 +551,59 @@ namespace KitveiHakodesh.Core.LocalFiles
             // Caller commits after all drives are processed
         }
 
+        /// <summary>Drops the documents, USN cursor and walk state of every letter with a cursor or walk state that is not in
+        /// <paramref name="crawled"/> - when that letter is truly not crawled now: no drive has it any more, or its drive is ready and
+        /// is not one this index crawls (removable, hot-pluggable, not NTFS). A letter whose drive is there but not ready (BitLocker
+        /// still locked, a disk waking up) is kept: it is crawled again, caught up from its cursor, once it answers.</summary>
+        private void DropLettersNotCrawled(HashSet<char> crawled)
+        {
+            var known = new HashSet<char>();
+            foreach (string file in System.IO.Directory.EnumerateFiles(_indexPath, "usn_cursor_*.bin").Concat(System.IO.Directory.EnumerateFiles(_indexPath, "walk_state_*.txt")))
+            {
+                string name = System.IO.Path.GetFileNameWithoutExtension(file);
+                if (name.Length > 0 && char.IsAsciiLetter(name[^1])) known.Add(char.ToUpperInvariant(name[^1]));
+            }
+            bool dropped = false;
+            foreach (char letter in known)
+            {
+                if (crawled.Contains(letter) || IsAssignedButNotReady(letter)) continue;
+                _writer.DeleteQuery(FolderRangeQuery(char.ToLowerInvariant(letter) + ":"));
+                File.Delete(LocalFileIndexUsnJournal.CursorPath(_indexPath, letter));
+                File.Delete(WalkStatePath(_indexPath, letter));
+                dropped = true;
+            }
+            if (dropped) _writer.Commit();
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern uint GetLogicalDrives();
+
+        /// <summary>The letter is assigned (GetLogicalDrives, no disk access) but its drive does not answer now.</summary>
+        internal static bool IsAssignedButNotReady(char letter)
+        {
+            if ((GetLogicalDrives() & (1u << (char.ToUpperInvariant(letter) - 'A'))) == 0) return false;   // gone
+            try { return !new DriveInfo(letter.ToString()).IsReady; }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException) { return true; }
+        }
+
+        /// <summary>Deletes every document that is not under one of <paramref name="lowerFolders"/> (lower case, no trailing
+        /// separator) and commits: a per-volume index whose user-space folders changed. An empty list empties the index.</summary>
+        internal void DeleteOutsideFolders(IReadOnlyList<string> lowerFolders)
+        {
+            if (lowerFolders.Count == 0) _writer.DeleteAll();
+            else
+            {
+                var sb = new System.Text.StringBuilder("{\"type\":\"bool\",\"must\":[{\"type\":\"all\"}],\"must_not\":[");
+                for (int i = 0; i < lowerFolders.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    sb.Append(FolderRangeQuery(lowerFolders[i]));
+                }
+                _writer.DeleteQuery(sb.Append("]}").ToString());
+            }
+            _writer.Commit();
+            _view.RefreshBlocking();
+        }
+
         /// <summary>Adds or updates a single path (used by USN journal upsert).</summary>
         public void AddOrUpdate(string fullPath)
         {
@@ -644,6 +720,14 @@ namespace KitveiHakodesh.Core.LocalFiles
             internal static string SortKeyText(string lowerPath)
                 => System.Text.Encoding.UTF8.GetString(System.Text.Encoding.UTF8.GetBytes(lowerPath.ToUpperInvariant()));
 
+            /// <summary>The part of a lower-cased path its words are taken from: without a letter-free volume root.</summary>
+            internal static string TermPath(string lowerPath)
+            {
+                if (!LocalVolumes.IsAliasPath(lowerPath)) return lowerPath;
+                int close = lowerPath.IndexOf('}');
+                return close < 0 ? lowerPath : lowerPath.Substring(close + 1);
+            }
+
             public static DocumentParts Of(string fullPath, string addinName)
             {
                 var p = new DocumentParts { AddinName = addinName };
@@ -652,12 +736,14 @@ namespace KitveiHakodesh.Core.LocalFiles
                 p.Date = long.TryParse(p.DateMs, out long ms) ? ms : 0;
                 p.NameTokens = LocalFileNameWords.NameTokens(p.LowerPath);
                 p.NameWords = new HashSet<string>(p.NameTokens, StringComparer.Ordinal);
-                int lastSep = p.LowerPath.LastIndexOf('\\');
+                // a per-volume index stores letter-free paths (\\?\volume{guid}\...): its root is not words of the file's path
+                string termPath = TermPath(p.LowerPath);
+                int lastSep = termPath.LastIndexOf('\\');
                 if (lastSep > 0)
-                    p.FolderWords = new HashSet<string>(LocalFileNameWords.FolderTokens(p.LowerPath.Substring(0, lastSep)), StringComparer.Ordinal);
+                    p.FolderWords = new HashSet<string>(LocalFileNameWords.FolderTokens(termPath.Substring(0, lastSep)), StringComparer.Ordinal);
                 p.AliasTerms = ToratEmet.ToratEmetNames.SearchTerms(fullPath);
                 p.NameAliasTerms = ToratEmet.ToratEmetNames.OwnNameSearchTerms(fullPath);
-                p.Trigrams = PathTrigrams(p.LowerPath);
+                p.Trigrams = PathTrigrams(termPath);
                 var quotedKeys = SeforimDbCatalogTextNormalizer.GetQuotedAbbreviationKeys(
                     LocalFileNameWords.SeparatorsToSpaces(LocalFileNameWords.FileStem(fullPath)));
                 if (quotedKeys != null) p.QuotedKeys = quotedKeys.ToList();
@@ -1034,7 +1120,7 @@ namespace KitveiHakodesh.Core.LocalFiles
         }
 
         /// <summary>Applies one batch of folder-watcher changes and commits once.</summary>
-        private void ApplyFolderChanges(List<LocalFileIndexFolderWatcher.Change> changes, CancellationToken ct)
+        internal void ApplyFolderChanges(List<LocalFileIndexFolderWatcher.Change> changes, CancellationToken ct)
         {
             Interlocked.Increment(ref _backgroundWrites);
             try
@@ -1414,8 +1500,13 @@ namespace KitveiHakodesh.Core.LocalFiles
 
             try
             {
-                _view?.Dispose();
-                _writer?.Dispose();   // commits what is pending, as Lucene's writer did on close
+                try { _view?.Dispose(); }
+                finally
+                {
+                    EngineWriter closing;
+                    lock (_writerLock) { closing = _writerOpen; _writerOpen = null; }
+                    closing?.Dispose();   // commits what is pending, as Lucene's writer did on close
+                }
             }
             finally { _docs?.Dispose(); }
         }

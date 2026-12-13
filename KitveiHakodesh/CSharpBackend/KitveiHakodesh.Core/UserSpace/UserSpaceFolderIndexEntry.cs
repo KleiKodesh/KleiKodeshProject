@@ -24,6 +24,9 @@ internal sealed class UserSpaceFolderIndexEntry
     public SemaphoreSlim WriteGate { get; } = new(1, 1);
     /// <summary>Cancels this index's running or queued pass (removing the folder, service shutdown).</summary>
     public CancellationTokenSource Cancellation { get; } = new();
+    /// <summary>Cancelled when the folder's drive goes ("Safely remove" asked, or unplugged): the running pass and PDF reading stop;
+    /// what was committed stays and the next connect goes on. A new one is made when the drive is back.</summary>
+    public CancellationTokenSource VolumeStop = new();
     /// <summary>Set once the folder is being removed: no pass or put starts on it any more.</summary>
     public volatile bool IsRemoved;
     /// <summary>1 = the next pass lists the whole folder (an indexed folder inside it was removed: its files move in). Set by

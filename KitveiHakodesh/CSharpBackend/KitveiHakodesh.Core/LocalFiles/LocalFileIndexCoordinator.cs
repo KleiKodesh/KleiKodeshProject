@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using KitveiHakodesh.Core.Common;
@@ -494,6 +495,13 @@ public sealed class LocalFileIndexCoordinator : IDisposable
                 lock (_useLock) _activeSearches--;
             }
 
+            // the user-space folders on removable (and other non-shared) drives: their own per-volume indexes, while connected
+            if (Volumes.AnyOpen)
+            {
+                var onVolumes = Volumes.Search(query, firstWindowOnly ? max : 0, out int volumeTotal);
+                if (onVolumes.Count > 0) entries = MergeRanked(query, entries, onVolumes);
+                total += volumeTotal;
+            }
             SortEntries(entries, sort);
             if (keepForWindows && entries.Count == total) lock (_lastMatchesGate)
             {
@@ -540,6 +548,24 @@ public sealed class LocalFileIndexCoordinator : IDisposable
 
         if (result.Total <= 0) result.Total = result.Results.Count;
         return result;
+    }
+
+    /// <summary>Two lists each in the index's ranking order, merged into one in that order (keys, then the path).</summary>
+    private static List<PathEntry> MergeRanked(string query, List<PathEntry> a, List<PathEntry> b)
+    {
+        var tokens = SeforimDbCatalog.SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
+        bool proximity = tokens.Sum(t => t.RankingWords.Length) >= 2;
+        int Compare(PathEntry x, PathEntry y)
+        {
+            int c = SeforimDbCatalog.SeforimDbCatalogRankingKeys.Compare(x.Keys, y.Keys, proximity);
+            return c != 0 ? c : string.Compare(x.Path, y.Path, StringComparison.OrdinalIgnoreCase);
+        }
+        b.Sort(Compare);
+        var merged = new List<PathEntry>(a.Count + b.Count);
+        int i = 0, j = 0;
+        while (i < a.Count || j < b.Count)
+            merged.Add(j >= b.Count || (i < a.Count && Compare(a[i], b[j]) <= 0) ? a[i++] : b[j++]);
+        return merged;
     }
 
     /// <summary>The page's sort orders (relevance keeps the index's order). Stable: ties keep relevance order.</summary>
@@ -760,8 +786,12 @@ public sealed class LocalFileIndexCoordinator : IDisposable
         });
     }
 
+    /// <summary>The per-volume indexes of user-space folders on drives this index does not crawl (removable drives...).</summary>
+    public LocalVolumeFileIndexes Volumes { get; } = new();
+
     public void Dispose()
     {
+        Volumes.Dispose();
         try { _buildCts?.Cancel(); } catch (ObjectDisposedException) { }
         // Let a running build reach its next cancellation check before the writer is closed
         // under it. Bounded: one drive's write does not check the token, and shutdown must not hang.

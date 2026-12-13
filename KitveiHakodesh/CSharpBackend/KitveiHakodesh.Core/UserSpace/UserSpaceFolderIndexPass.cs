@@ -35,7 +35,10 @@ internal static class UserSpaceFolderIndexPass
     /// its text is extracted beside the pass, not after it; false when it cannot (shutting down).</param>
     /// <returns>Whether the pass changed the index (its merge then follows, once, after the pass and its PDFs: the caller's
     /// <see cref="UserSpaceFolderIndexPdfText.HoldForPass"/>).</returns>
-    internal static bool Run(UserSpaceFolderIndexEntry entry, IReadOnlyList<string> skippedFolders, Action report, Func<string, bool> queuePdf, CancellationToken token)
+    /// <param name="stillThere">False once the folder's drive (kept by identity) is gone: a listing cut short by an unplug must not
+    /// read as files deleted.</param>
+    internal static bool Run(UserSpaceFolderIndexEntry entry, IReadOnlyList<string> skippedFolders, Action report, Func<string, bool> queuePdf, CancellationToken token,
+        Func<bool>? stillThere = null)
     {
         using BackgroundPriority background = BackgroundPriority.Enter();
         UserSpaceFolderIndexMeta meta = entry.Meta;
@@ -49,8 +52,11 @@ internal static class UserSpaceFolderIndexPass
         UserSpaceFolderChangeMarker nextMarker;
         var folders = new[] { entry.Folder };
         // the folder is listed (no USN journal, or the first pass) on the drive the file index may be walking: one walk per drive
+        // (the gate is keyed by the drive's volume GUID: a folder kept by identity uses its own, one kept by its path its letter's)
         char drive = entry.Folder.Length >= 2 && entry.Folder[1] == ':' && char.IsAsciiLetter(entry.Folder[0]) ? entry.Folder[0] : '\0';
-        using LocalDriveWalkGate.Hold? walkGate = drive != '\0' ? LocalDriveWalkGate.EnterShort(drive, token) : null;
+        string? gateKey = !string.IsNullOrEmpty(meta.VolumeId) ? meta.VolumeId
+            : drive != '\0' ? LocalDriveWalkGate.KeyOf(drive) : null;
+        using LocalDriveWalkGate.Hold? walkGate = gateKey is not null ? LocalDriveWalkGate.EnterShort(gateKey, token) : null;
         if (meta.Marker is null)
         {
             nextMarker = UserSpaceFolderChangeScan.Capture(folders);   // BEFORE the listing: a file written meanwhile is found next time
@@ -72,6 +78,8 @@ internal static class UserSpaceFolderIndexPass
             nextMarker = changes.Marker;
         }
         walkGate?.Dispose();   // listed: the reading of the files below is not a walk
+        // unplugged while listing: the files not listed are not deleted; the next connect lists again
+        if (stillThere is not null && !stillThere()) throw new OperationCanceledException("the folder's drive was disconnected");
         lock (entry.State) { entry.State.FilesToCheck = candidates.Count + deleted.Count; entry.State.FilesChecked = 0; }
         report();
 
@@ -132,6 +140,10 @@ internal static class UserSpaceFolderIndexPass
                 catch (OperationCanceledException) { throw; }
                 catch (Exception exception)
                 {
+                    // the drive is going (unplugged, "Safely remove"): an I/O error then is no failure of the file and no deletion
+                    // (asked here, once per failed file, never inside an exception filter)
+                    bool gone = stillThere is not null && !stillThere();
+                    if (gone) throw new OperationCanceledException("the folder's drive was disconnected", exception);
                     // one unreadable file never stops the pass; it is tried again on the next pass that sees it changed. A changed
                     // FastDocView file's old document went with its failed put (IndexFile takes the partial one out)
                     if (!isNew && !IsPdf(path)) { documents--; wroteAnything = true; }
@@ -147,6 +159,9 @@ internal static class UserSpaceFolderIndexPass
                     queuePdf(path);
                 }
                 lock (entry.State) entry.State.FilesChecked++;
+                // a dying drive is noticed per batch, before what was read from it is committed as the folder's state
+                if (sinceCommit > 0 && (sinceCommit % 50 == 0) && stillThere is not null && !stillThere())
+                    throw new OperationCanceledException("the folder's drive was disconnected");
                 CommitIfDue(force: false);
                 report();
             }

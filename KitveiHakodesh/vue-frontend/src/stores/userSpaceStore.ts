@@ -10,12 +10,19 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { dbGet, dbSet } from '@/utils/persistence'
 import { folderDisplayName } from '@/utils/filePath'
-import { checkUserSpaceFolder, claimDefaultUserSpaceFolders, userSpaceRootTitles, type UserSpaceFolderReason } from '@/webview-host/bridge'
-import { logged } from '@/utils/errorLog'
+import {
+  addUserSpaceVolumeFolders, checkUserSpaceFolder, claimDefaultUserSpaceFolders, removeUserSpaceVolumeFolder, resolveUserSpaceVolumeFolders, userSpaceRootTitles,
+  userSpaceVolumesStream, type UserSpaceFolderReason, type UserSpaceVolumeRef,
+} from '@/webview-host/bridge'
+import { logError, logged } from '@/utils/errorLog'
 
 export type UserSpaceRoot =
   | { kind: 'catalog'; categoryId: number; title: string }
-  | { kind: 'computer'; path: string; title: string }
+  /**
+   * A folder on the computer. `volume`: kept by its drive's identity (any drive but the system drive) - `path` is where it was last
+   * seen and follows the drive's letter; while the drive is not connected the root is hidden, not removed.
+   */
+  | { kind: 'computer'; path: string; title: string; volume?: UserSpaceVolumeRef }
   /** The whole catalog - every shelf the catalog page browses. */
   | { kind: 'catalogAll'; title: string }
 
@@ -36,6 +43,7 @@ const DEFAULTS_REMOVED_KEY = 'defaultsRemoved'
 /** A root's identity: no two roots point at the same category or the same folder. */
 export function userSpaceRootKey(root: UserSpaceRoot): string {
   if (root.kind === 'catalogAll') return 'catalog:all'
+  if (root.kind === 'computer' && root.volume) return `computer:volume:${root.volume.volumeId}:${root.volume.relativePath.toLowerCase()}`
   return root.kind === 'catalog' ? `catalog:${root.categoryId}` : `computer:${root.path.toLowerCase()}`
 }
 
@@ -48,6 +56,103 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
   /** Hebrew names Core gives the default roots, by lower-cased folder path (see rootTitle). */
   const coreTitles = ref<Record<string, string>>({})
   let loading: Promise<void> | null = null
+  /** Keys of roots kept by drive identity whose drive is not connected now: shown greyed (not removed) until it comes back. */
+  const offline = ref<ReadonlySet<string>>(new Set())
+  /** The drives were asked once: before that a root kept by identity is not shown at all (no flash of a wrong state). */
+  const volumesKnown = ref(false)
+  /** Old roots kept by path that sit on a drive other than the system drive: their drive identity, found at load (never stored -
+   * no migration), so the service indexes them per drive like the new ones and a removal removes that index too. */
+  const legacyVolumes = new Map<string, UserSpaceVolumeRef>()
+  let volumesWatched = false
+  let streamRetryMs = 1000
+
+  /** The drive identity a computer root's per-drive index is kept by (its own, or the one found at load for an old root). */
+  function volumeOf(root: UserSpaceRoot): UserSpaceVolumeRef | null {
+    if (root.kind !== 'computer') return null
+    return root.volume ?? legacyVolumes.get(userSpaceRootKey(root)) ?? null
+  }
+
+  /** False for a root whose drive is not connected (or not asked yet): its folder is not opened. */
+  function isConnected(root: UserSpaceRoot): boolean {
+    if (!(root.kind === 'computer' && root.volume)) return true
+    return volumesKnown.value && !offline.value.has(userSpaceRootKey(root))
+  }
+
+  /** True once the drives were asked and this root's drive is not connected: shown greyed with a "not connected" mark. */
+  function isOffline(root: UserSpaceRoot): boolean {
+    return root.kind === 'computer' && !!root.volume && volumesKnown.value && offline.value.has(userSpaceRootKey(root))
+  }
+
+  /** Gives the service these folders kept by drive identity (it only ADDS: a list the page could not read never removes
+   * anything there). Never throws. */
+  function addVolumeFolders(volumes: UserSpaceVolumeRef[]) {
+    if (loadFailed || !volumes.length) return
+    addUserSpaceVolumeFolders(volumes).catch(logged('userSpaceStore: addUserSpaceVolumeFolders'))
+  }
+
+  /** Where each root kept by drive identity is now: its path follows the drive's letter; one not connected is marked. Never throws. */
+  async function refreshVolumes(): Promise<void> {
+    const volumeRoots = roots.value.filter((r): r is Extract<UserSpaceRoot, { kind: 'computer' }> => r.kind === 'computer' && !!r.volume)
+    if (!volumeRoots.length) { offline.value = new Set(); volumesKnown.value = true; return }
+    let paths: string[]
+    try { paths = await resolveUserSpaceVolumeFolders(volumeRoots.map((r) => r.volume!)) } catch (e) {
+      // unanswered: the last known offline set stays, and the roots show (never vanish) - the next volume change asks again
+      logError('userSpaceStore: resolveUserSpaceVolumeFolders', e)
+      volumesKnown.value = true
+      return
+    }
+    const gone = new Set<string>()
+    const moved = new Map<string, string>()
+    volumeRoots.forEach((r, i) => {
+      const now = paths[i] ?? ''
+      if (!now) gone.add(userSpaceRootKey(r))
+      else if (now !== r.path) moved.set(userSpaceRootKey(r), now)
+    })
+    offline.value = gone
+    volumesKnown.value = true
+    if (moved.size) {
+      roots.value = roots.value.map((r) => (moved.has(userSpaceRootKey(r)) && r.kind === 'computer' ? { ...r, path: moved.get(userSpaceRootKey(r))! } : r))
+      persist()
+    }
+  }
+
+  /** Old roots kept by path on another drive: their identity, so the service indexes them per drive (not stored). Never throws. */
+  async function findLegacyVolumes(): Promise<void> {
+    const found: UserSpaceVolumeRef[] = []
+    for (const r of roots.value) {
+      if (r.kind !== 'computer' || r.volume || legacyVolumes.has(userSpaceRootKey(r))) continue
+      try {
+        const check = await checkUserSpaceFolder(r.path)
+        if (check.covered && check.volume) { legacyVolumes.set(userSpaceRootKey(r), check.volume); found.push(check.volume) }
+      } catch (e) { logError('userSpaceStore: checkUserSpaceFolder', e) }
+    }
+    addVolumeFolders(found)
+  }
+
+  /** Follows drives coming and going for as long as the app runs (the first frame comes at once); after the service restarts the
+   * stream is opened again, waiting longer each time it fails (up to half a minute). */
+  function watchVolumes() {
+    if (volumesWatched) return
+    volumesWatched = true
+    addVolumeFolders(roots.value.flatMap((r) => (r.kind === 'computer' && r.volume ? [r.volume] : [])))
+    void findLegacyVolumes()
+    void (async () => {
+      try {
+        for await (const frame of userSpaceVolumesStream()) {
+          void frame
+          streamRetryMs = 1000
+          await refreshVolumes()
+        }
+      } catch (e) {
+        logError('userSpaceStore: volumes stream', e)
+      } finally {
+        volumesWatched = false
+        const wait = streamRetryMs
+        streamRetryMs = Math.min(streamRetryMs * 2, 30_000)
+        setTimeout(() => watchVolumes(), wait)
+      }
+    })()
+  }
 
   function ensureLoaded(): Promise<void> {
     if (loaded.value) return Promise.resolve()
@@ -73,6 +178,7 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
         loaded.value = true
         loading = null
         void resolveRootTitles()
+        watchVolumes()
       })
     return loading
   }
@@ -99,7 +205,8 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
   }
 
   function persist() {
-    dbSet(USER_SPACE_DB, ROOTS_KEY, roots.value.map((r) => ({ ...r }))).catch(logged('userSpaceStore: roots.value.map'))
+    dbSet(USER_SPACE_DB, ROOTS_KEY, roots.value.map((r) => (r.kind === 'computer' && r.volume ? { ...r, volume: { ...r.volume } } : { ...r })))
+      .catch(logged('userSpaceStore: roots.value.map'))
   }
 
   function forgetRemoval(path: string) {
@@ -114,6 +221,7 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     if (roots.value.some((r) => userSpaceRootKey(r) === key)) return false
     roots.value = [...roots.value, root]
     persist()
+    if (root.kind === 'computer' && root.volume) addVolumeFolders([root.volume])
     if (root.kind === 'computer') {
       forgetRemoval(root.path.toLowerCase())   // added again on purpose: no longer a removed folder
       void resolveRootTitles()
@@ -129,8 +237,9 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     return add({ kind: 'catalogAll', title })
   }
 
-  function addComputerFolder(path: string): boolean {
-    return add({ kind: 'computer', path, title: folderDisplayName(path) })
+  /** `volume`: the folder's drive identity from checkUserSpaceFolder (null on the system drive: kept by its path). */
+  function addComputerFolder(path: string, volume: UserSpaceVolumeRef | null = null): boolean {
+    return add(volume ? { kind: 'computer', path, title: folderDisplayName(path), volume } : { kind: 'computer', path, title: folderDisplayName(path) })
   }
 
   /**
@@ -169,7 +278,7 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
         rejected.push({ folder, reason: check.reason })
         continue
       }
-      addComputerFolder(folder)   // false = a concurrent claim added it meanwhile
+      addComputerFolder(folder, check.volume)   // false = a concurrent claim added it meanwhile
       if (!defaultsAdded.includes(key)) defaultsAdded = [...defaultsAdded, key]
       changed = true
     }
@@ -185,6 +294,9 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     }
     roots.value = roots.value.filter((r) => userSpaceRootKey(r) !== key)
     persist()
+    const goneVolume = gone ? volumeOf(gone) : null
+    if (goneVolume && !loadFailed) removeUserSpaceVolumeFolder(goneVolume).catch(logged('userSpaceStore: removeUserSpaceVolumeFolder'))
+    if (gone) legacyVolumes.delete(userSpaceRootKey(gone))
   }
 
   /** Moves a root to another root's place (the user dragged it there). */
@@ -204,11 +316,11 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     await ensureLoaded()
     const target = folderPath.replace(/[\\/]+$/, '').toLowerCase()
     return roots.value.some((r) => {
-      if (r.kind !== 'computer') return false
+      if (r.kind !== 'computer' || !isConnected(r)) return false
       const p = r.path.replace(/[\\/]+$/, '').toLowerCase()
       return target === p || target.startsWith(`${p}\\`) || target.startsWith(`${p}/`)
     })
   }
 
-  return { roots, loaded, ensureLoaded, holdsFolder, rootTitle, addCatalogCategory, addWholeCatalog, addComputerFolder, claimDefaultFolders, remove, move }
+  return { roots, loaded, ensureLoaded, holdsFolder, rootTitle, isConnected, isOffline, addCatalogCategory, addWholeCatalog, addComputerFolder, claimDefaultFolders, remove, move }
 })

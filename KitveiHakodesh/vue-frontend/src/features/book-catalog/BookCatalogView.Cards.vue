@@ -138,7 +138,7 @@ defineExpose({
         v-for="(card, i) in cards"
         :key="card.key"
         :card="card"
-        :class="{ 'is-focused': focusedIndex === i, 'is-drop-target': items[i]?.kind === 'folder' && reorder.over.value === folderOf(i) }"
+        :class="{ 'is-focused': focusedIndex === i, 'is-drop-target': items[i]?.kind === 'folder' && reorder.over.value === folderOf(i), 'is-offline': folderOf(i)?.offline }"
         v-bind="folderOf(i) ? reorder.targetAttrs(folderOf(i)!) : {}"
       />
     </div>
@@ -201,5 +201,9 @@ defineExpose({
 }
 .is-focused :deep(.card) {
   background: color-mix(in srgb, var(--text-primary) 12%, var(--bg-primary));
+}
+/* UserSpace: a root whose drive is not connected (shown, greyed, removable; it opens again when the drive is back) */
+.is-offline {
+  opacity: 0.55;
 }
 </style>

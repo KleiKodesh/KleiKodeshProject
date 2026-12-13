@@ -6,7 +6,8 @@ namespace KitveiHakodesh.Core.LocalFiles;
 /// for the drive; the long walk (a whole drive) lets in, at each checkpoint (<see cref="Hold.YieldIfWanted"/>), exactly the
 /// listings that were waiting then, and goes on as soon as they are done - a listing that arrives meanwhile waits for the next
 /// checkpoint. So a folder index never waits a whole drive pass, and a stream of listings never stops the drive walk.
-/// Process-wide; never held across an await.
+/// Process-wide; never held across an await. Keyed by the drive's volume GUID (<see cref="KeyOf(char)"/>), never by its letter alone:
+/// two drives that swap letters never share or block each other's turn; a letter with no known volume is its own key.
 /// </summary>
 public static class LocalDriveWalkGate
 {
@@ -21,18 +22,32 @@ public static class LocalDriveWalkGate
     }
 
     private static readonly object Lock = new();
-    private static readonly Dictionary<char, DriveState> Drives = new();
+    private static readonly Dictionary<string, DriveState> Drives = new();
 
-    private static DriveState StateOf(char drive)
+    /// <summary>The gate key of the drive at <paramref name="letter"/> now: its volume GUID, else the letter.</summary>
+    public static string KeyOf(char letter)
+    {
+        letter = char.ToUpperInvariant(letter);
+        foreach (LocalVolume volume in LocalVolumeWatcher.Volumes)
+            if (volume.Letter == letter && volume.Id.Length > 0) return volume.Id;
+        // not in the last list (a drive just plugged in, a letter just assigned): compare now before falling back to the letter
+        foreach (LocalVolume volume in LocalVolumeWatcher.CheckNow())
+            if (volume.Letter == letter && volume.Id.Length > 0) return volume.Id;
+        return letter.ToString();
+    }
+
+    private static DriveState StateOf(string drive)
     {
         if (!Drives.TryGetValue(drive, out DriveState? state)) Drives[drive] = state = new DriveState();
         return state;
     }
 
     /// <summary>A folder listing on <paramref name="drive"/>: waits until no other walk holds it and its turn has come.</summary>
-    public static Hold EnterShort(char drive, CancellationToken token)
+    public static Hold EnterShort(char drive, CancellationToken token) => EnterShort(KeyOf(drive), token);
+
+    /// <summary>A folder listing on the drive with gate key <paramref name="drive"/> (<see cref="KeyOf(char)"/> or a volume GUID).</summary>
+    public static Hold EnterShort(string drive, CancellationToken token)
     {
-        drive = char.ToUpperInvariant(drive);
         lock (Lock)
         {
             DriveState state = StateOf(drive);
@@ -59,16 +74,18 @@ public static class LocalDriveWalkGate
     }
 
     /// <summary>A whole-drive walk: waits until the listings waiting now are done and no walk holds the drive.</summary>
-    public static Hold EnterLong(char drive, CancellationToken token)
+    public static Hold EnterLong(char drive, CancellationToken token) => EnterLong(KeyOf(drive), token);
+
+    /// <summary>A whole-drive walk on the drive with gate key <paramref name="drive"/>.</summary>
+    public static Hold EnterLong(string drive, CancellationToken token)
     {
-        drive = char.ToUpperInvariant(drive);
         EnterLongCore(drive, releaseFirst: false, token);
         return new Hold(drive);
     }
 
     /// <param name="releaseFirst">A checkpoint: the drive is released and the cutoff set in one step, so no listing that
     /// arrives after the checkpoint gets in ahead of the walk.</param>
-    private static void EnterLongCore(char drive, bool releaseFirst, CancellationToken token)
+    private static void EnterLongCore(string drive, bool releaseFirst, CancellationToken token)
     {
         lock (Lock)
         {
@@ -96,7 +113,7 @@ public static class LocalDriveWalkGate
         }
     }
 
-    private static void Exit(char drive)
+    private static void Exit(string drive)
     {
         lock (Lock)
         {
@@ -107,10 +124,10 @@ public static class LocalDriveWalkGate
 
     public sealed class Hold : IDisposable
     {
-        private readonly char _drive;
+        private readonly string _drive;
         private bool _held = true;
 
-        internal Hold(char drive) => _drive = drive;
+        internal Hold(string drive) => _drive = drive;
 
         /// <summary>The long walk's checkpoint: the listings waiting for this drive now go first, then the walk goes on.</summary>
         public void YieldIfWanted(CancellationToken token)
