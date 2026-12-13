@@ -11,8 +11,7 @@ import { SECTION_LABEL_TO_CONNECTION_TYPE } from './commentaryConnectionTypes'
 function coveredTopPx(element: HTMLElement | null | undefined): number {
   if (!element) return 0
   const view = element.ownerDocument.defaultView ?? window
-  const findInset = parseFloat(view.getComputedStyle(element).getPropertyValue('--commentary-find-inset')) || 0
-  return findInset
+  return parseFloat(view.getComputedStyle(element).getPropertyValue('--commentary-find-inset')) || 0
 }
 const LANDING_GAP_PX = 8
 
@@ -82,7 +81,8 @@ export function useCommentaryScroll<Item extends { type: string }>(
   const currentGroupHeader = computed(() => {
     const api = scroller()
     const headers = headerIndexes()
-    const top = scrollTop.value + LANDING_GAP_PX + 1
+    // A landed header sits below what covers the top (the find bar) plus the gap: count it as reached there.
+    const top = scrollTop.value + coveredTopPx(api?.scrollerElement) + LANDING_GAP_PX + 1
     if (!api) return null
     const { start, end } = api.renderedRange
     let active: any = null
@@ -216,14 +216,10 @@ export function useCommentaryScroll<Item extends { type: string }>(
 
   /** The scroller's first window is on screen (its `opened` event): rows can be measured and navigated. */
   let isOpen = false
-  /** The rows in the DOM are the current list's (false while `restart` swaps a new one in). */
-  let rowsLaidOut = false
-  /** The scrolled content changed size (CommentaryView's resize observer): rows moved. */
   /** The current list's scroller has opened: what is at its top is real from now on. */
   const isScrollerOpen = ref(false)
   function scrollerOpened() {
     isOpen = true
-    rowsLaidOut = true
     isScrollerOpen.value = true
     scrollTop.value = scroller()?.scrollerElement?.scrollTop ?? 0
     const request = requestForNextScroller
@@ -239,12 +235,9 @@ export function useCommentaryScroll<Item extends { type: string }>(
    */
   function listChanging() {
     isOpen = false
-    rowsLaidOut = false
   }
   // The scroller went with its list: nothing is on screen until the next one opens.
-  watch(scroller, (api) => { if (!api) { isOpen = false; rowsLaidOut = false; isScrollerOpen.value = false } }, { flush: 'sync' })
-
-  // The mounted window or the list changed: measure once the DOM shows it.
+  watch(scroller, (api) => { if (!api) { isOpen = false; isScrollerOpen.value = false } }, { flush: 'sync' })
 
   // ── Navigation on a live scroller ───────────────────────────────────────────
 

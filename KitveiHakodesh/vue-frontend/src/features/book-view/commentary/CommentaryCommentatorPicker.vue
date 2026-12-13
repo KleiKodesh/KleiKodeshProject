@@ -132,8 +132,9 @@ const options = computed(() => {
 
 /** Until its name has loaded a commentator is not listed (an empty row helps no one). */
 const named = computed(() => options.value.filter((o) => o.group.bookTitle || o.group.path))
-// The most relevant is at the top: it is highlighted, and the list shows from the top.
-watch(named, () => {
+// A new search puts the most relevant at the top: it is highlighted, and the list shows from the
+// top. Only on typing - names arriving while the list is open (loadNames) keep the reader's place.
+watch(query, () => {
   highlighted.value = named.value.length ? 0 : -1
   nextTick(() => listRef.value?.scrollTo({ top: 0 }))
 })
@@ -170,6 +171,8 @@ function onKeydown(event: KeyboardEvent) {
     highlighted.value = highlighted.value < 0 ? (step > 0 ? 0 : count - 1) : (highlighted.value + step + count) % count
     revealHighlighted()
   } else if (event.key === 'Enter') {
+    // Only a shown list picks: Enter on the closed box does nothing (it re-picked the current one).
+    if (!isOpen.value) return
     event.preventDefault()
     const option = named.value[highlighted.value]
     if (option) pick(option.index)
@@ -250,7 +253,7 @@ const listStyle = computed(() => ({
     </button>
 
     <Teleport :to="hostWindow.document.body">
-      <div v-if="isOpen && named.length" ref="listRef" class="commentator-picker-list" dir="rtl" role="listbox" :style="listStyle">
+      <div v-if="isOpen" ref="listRef" class="commentator-picker-list" dir="rtl" role="listbox" :style="listStyle">
         <div
           v-for="(option, i) in named"
           :key="`${option.group.bookId}::${option.group.sectionLabel ?? ''}::${option.group.subSectionLabel ?? ''}`"
