@@ -1698,7 +1698,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 if (categoryId != null) cmd.Parameters.AddWithValue("@categoryId", categoryId.Value);
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
-                    folders.Add(new CategoryFolderRow { Id = r.GetInt32(0), Title = r.IsDBNull(1) ? "" : r.GetString(1), BookCount = r.GetInt32(2) });
+                    folders.Add(new CategoryFolderRow { Id = r.GetInt32(0), Title = r.IsDBNull(1) ? "" : r.GetString(1), BookCount = r.GetInt32(2), HasSubfolders = r.GetInt64(3) != 0 });
             }
             using (var cmd = conn.CreateCommand())
             {

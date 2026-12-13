@@ -81,6 +81,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   flex-direction: column;
   width: max-content;
   --mini-catalog-min-width: 220px;
+  --tree-sticky-bg: var(--bg-secondary);
   overflow: hidden;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);

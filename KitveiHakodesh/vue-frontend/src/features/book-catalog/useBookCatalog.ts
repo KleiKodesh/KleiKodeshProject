@@ -54,6 +54,7 @@ export function useBookCatalog(booksOnly = false) {
             title: f.title,
             level: node.level + 1,
             bookCount: f.bookCount,
+            hasSubfolders: f.hasSubfolders,
             children: [],
             books: [],
           }) as CategoryNode,

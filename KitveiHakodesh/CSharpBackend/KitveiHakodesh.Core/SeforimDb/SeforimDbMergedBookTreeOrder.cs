@@ -30,7 +30,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             {
                 var children = graph.ChildFolders(parentId);
                 if (children == null) return;
-                foreach (var (id, title, _) in children)
+                foreach (var (id, title, _, _) in children)
                 {
                     categories.Add(new SeforimDbBookTreeOrder.CategoryInput(id, parentId, title));
                     Walk(id);

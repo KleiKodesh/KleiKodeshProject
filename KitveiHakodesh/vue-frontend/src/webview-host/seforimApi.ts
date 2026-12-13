@@ -636,7 +636,7 @@ export interface BookSummary {
 }
 
 /** A subfolder in a folder's list: its title and the books in its whole subtree. */
-export interface CategoryFolder { id: number; title: string; bookCount: number }
+export interface CategoryFolder { id: number; title: string; bookCount: number; hasSubfolders: boolean }
 /** One catalog folder, thin: subfolders and the ids of the books filed in it (details per rendered row via getBookSummaries). */
 export interface CategoryContents { folders: CategoryFolder[]; bookIds: number[] }
 /** One step of a category's chain. */

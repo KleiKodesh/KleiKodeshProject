@@ -33,4 +33,6 @@ export interface CategoryNode extends CategoryRow {
   subtreeBookIds?: number[]
   /** Browsed catalog folders: books in the folder's whole subtree (from Core; the ids are not held). */
   bookCount?: number
+  /** Browsed catalog folders: the folder has subfolders (from Core). */
+  hasSubfolders?: boolean
 }

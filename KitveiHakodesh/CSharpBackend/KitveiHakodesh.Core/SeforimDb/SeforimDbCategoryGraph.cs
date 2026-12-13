@@ -215,15 +215,15 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>The direct subfolders of a folder (null = the top level), in order: the primary
         /// library's first, then the additional libraries' own folders. Null for an unknown folder id.</summary>
-        public List<(int Id, string Title, int BookCount)>? ChildFolders(int? globalId)
+        public List<(int Id, string Title, int BookCount, bool HasSubfolders)>? ChildFolders(int? globalId)
         {
             List<Folder> children;
             if (globalId == null) children = _roots;
             else if (_byGlobalId.TryGetValue(globalId.Value, out var folder)) children = folder.Children;
             else return null;
 
-            var list = new List<(int, string, int)>(children.Count);
-            foreach (var child in children) list.Add((child.GlobalId, child.Title, Subtree(child)));
+            var list = new List<(int, string, int, bool)>(children.Count);
+            foreach (var child in children) list.Add((child.GlobalId, child.Title, Subtree(child), child.Children.Count > 0));
             return list;
         }
 

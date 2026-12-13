@@ -73,9 +73,9 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (categoryId != null && hidden.Contains(categoryId.Value)) return new CategoryContents();
 
             var contents = new CategoryContents();
-            foreach (var (id, title, count) in children)
+            foreach (var (id, title, count, hasSubfolders) in children)
                 if (categoryId != null || !hidden.Contains(id))
-                    contents.Folders.Add(new CategoryFolderRow { Id = id, Title = title, BookCount = count });
+                    contents.Folders.Add(new CategoryFolderRow { Id = id, Title = title, BookCount = count, HasSubfolders = hasSubfolders });
 
             if (categoryId == null)
             {
