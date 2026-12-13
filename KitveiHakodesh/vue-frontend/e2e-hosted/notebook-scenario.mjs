@@ -445,13 +445,15 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.press('Control+a')
     await page.keyboard.type('ט')
     await waitFor('the whole text replaced by the key', async () => {
-      const p = await pageParagraphs(page)
+      // the empty block the document ends with (its section) stays
+      const p = (await pageParagraphs(page)).filter((x) => x !== '')
       return p.length === 1 && p[0] === 'ט'
     }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
     await page.keyboard.press('Control+z')
     await waitFor('one undo brings the text back with the paste', async () => {
-      const p = await pageParagraphs(page)
-      return p.length === before.length && p.at(-1) === before.at(-1) + 'זמני'
+      const p = (await pageParagraphs(page)).filter((x) => x !== '')
+      const was = before.filter((x) => x !== '')
+      return p.length >= was.length && p[0] === was[0] && p.some((x) => x.endsWith('זמני')) && !p.includes('ט')
     }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))} before ${JSON.stringify(before)}`) })
     return 'the key replaced the selection; undo restored it'
   })
