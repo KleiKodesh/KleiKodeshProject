@@ -471,6 +471,7 @@
     "formatHeading2": "Heading 2",
     "formatHeading3": "Heading 3",
     "formatNormal": "Normal text",
+    "clearCharacterFormatting": "Clear character formatting",
     "findInNotebook": "Find in the notebook",
     "insertFootnote": "Insert footnote",
     "replaceInNotebook": "Replace in the notebook",

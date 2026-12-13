@@ -156,6 +156,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'doc.format.heading2', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+Digit2'], label: L + 'formatHeading2' },
   { id: 'doc.format.heading3', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+Digit3'], label: L + 'formatHeading3' },
   { id: 'doc.format.normal', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+Digit0', 'Ctrl+Shift+KeyN'], label: L + 'formatNormal' },
+  // Word's Ctrl+Space: the selection's direct character formatting removed (a caret: what is typed next comes plain)
+  { id: 'doc.clearFormatting', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Space'], label: L + 'clearCharacterFormatting' },
   // Find / replace in the notebook (useFastDocViewFindReplace): over the reader's Ctrl+F, and over the app bar's Ctrl+H while editing.
   { id: 'doc.find', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyF'], label: L + 'findInNotebook' },
   { id: 'doc.replace', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyH'], label: L + 'replaceInNotebook' },

@@ -13,7 +13,7 @@ import type { FastDocViewHeading } from '@/webview-host/fastDocViewApi'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 
 export type FastDocViewFormatEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
-  'captureFormatTarget' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'caretBlock'>
+  'captureFormatTarget' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
 
 /** The last colour / highlight used, for every notebook of the session (as Word's split buttons). */
 const lastColor = ref('C00000')
@@ -21,7 +21,7 @@ const lastHighlight = ref<Exclude<FastDocViewHighlight, 'none'>>('yellow')
 
 export const FORMAT_SHORTCUT_IDS = [
   'doc.format.bold', 'doc.format.italic', 'doc.format.underline',
-  'doc.format.heading1', 'doc.format.heading2', 'doc.format.heading3', 'doc.format.normal',
+  'doc.format.heading1', 'doc.format.heading2', 'doc.format.heading3', 'doc.format.normal', 'doc.clearFormatting',
 ] as const
 export type FormatShortcutId = typeof FORMAT_SHORTCUT_IDS[number]
 
@@ -146,6 +146,15 @@ export function useFastDocViewFormatting(options: {
     if (block != null && target) appliedStyle.value = { block, style }
   }
 
+  /** Word's Ctrl+Space (character formatting) or Home > Font eraser (`all`: the paragraphs reset to Normal too). */
+  function clearFormatting(all: boolean) {
+    const target = editor.captureFormatTarget()
+    editor.clearFormatting(target, all)
+    // the paragraph shown as Normal at once (the outline catches up, as applyStyle)
+    const block = target?.places?.[0].block ?? selectionBlock.value
+    if (all && block != null && target) appliedStyle.value = { block, style: 'Normal' }
+  }
+
   const ACTIONS: Record<FormatShortcutId, () => void> = {
     'doc.format.bold': () => toggle('bold'),
     'doc.format.italic': () => toggle('italic'),
@@ -154,6 +163,7 @@ export function useFastDocViewFormatting(options: {
     'doc.format.heading2': () => applyStyle('Heading2'),
     'doc.format.heading3': () => applyStyle('Heading3'),
     'doc.format.normal': () => applyStyle('Normal'),
+    'doc.clearFormatting': () => clearFormatting(false),
   }
   // On the editing host, before the window's app keys (Ctrl+B toolbar, Ctrl+U user space) and the browser's own
   // contenteditable bold / italic / underline.
@@ -171,7 +181,7 @@ export function useFastDocViewFormatting(options: {
     return keys ? `${label} (${keys})` : label
   }
 
-  return { runLooks, captureTarget: () => editor.captureFormatTarget(), looks, paragraphStyle, lastColor, lastHighlight, toggle, applyColor, applyHighlight, applyFontSize, applyStyle, withKeys }
+  return { runLooks, captureTarget: () => editor.captureFormatTarget(), looks, paragraphStyle, lastColor, lastHighlight, toggle, applyColor, applyHighlight, applyFontSize, applyStyle, clearFormatting, withKeys }
 }
 
 /** 'rgb(r, g, b)' as 'RRGGBB' (upper case), null when not a plain rgb colour. */

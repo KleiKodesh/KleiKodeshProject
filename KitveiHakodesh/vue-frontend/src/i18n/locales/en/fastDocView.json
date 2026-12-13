@@ -152,6 +152,7 @@
       "black": "Black"
     },
     "noSelection": "Select the text to format first.",
+    "clearAll": "Clear all formatting",
     "partlyFormatted": "Some of the text (links, tables or other special content) was left unformatted.",
     "refused": "This formatting can't be applied here: {reason}",
     "refusedReason": {

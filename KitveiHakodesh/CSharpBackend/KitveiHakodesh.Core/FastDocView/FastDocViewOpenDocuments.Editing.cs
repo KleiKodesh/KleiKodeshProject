@@ -46,6 +46,13 @@ public sealed class FastDocViewEditArgs
     public string? Highlight { get; set; }
     /// <summary>"format": the size in half-points (24 = 12 pt); 0 removes it.</summary>
     public int? FontSizeHalfPoints { get; set; }
+    /// <summary>
+    /// "format": Word's "Clear character formatting" (Ctrl+Space) - every direct run property removed first
+    /// (<see cref="DocxRunFormat.Clear"/>). "text": the new text has no direct run formatting (typed after Ctrl+Space at a caret).
+    /// </summary>
+    public bool ClearFormat { get; set; }
+    /// <summary>"format": Word's "Clear All Formatting" - every paragraph the range touches reset to Normal too (<see cref="DocxParagraphFormatRange.ResetParagraphs"/>).</summary>
+    public bool ResetParagraphs { get; set; }
     /// <summary>"style": "Normal" or "Heading1".."Heading3" (the notebook's styles, found in the document by their Word names); null = Normal.</summary>
     public string? StyleId { get; set; }
     /// <summary>"replaceMatches" (find / replace): what is found - <see cref="Query"/> as typed, or a .NET regex when <see cref="IsRegex"/>.</summary>
@@ -238,7 +245,7 @@ public sealed partial class FastDocViewOpenDocuments
                     docx.DiscardJournal();
                     break;
                 case "text":
-                    docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep));
+                    docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat));
                     caret = args.Block;
                     break;
                 case "replace":
@@ -248,7 +255,8 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "format":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphFormatRange(args.Offset, args.EndBlock, args.EndOffset,
-                        new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints))));
+                        new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints, args.ClearFormat),
+                        args.ResetParagraphs)));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "style":

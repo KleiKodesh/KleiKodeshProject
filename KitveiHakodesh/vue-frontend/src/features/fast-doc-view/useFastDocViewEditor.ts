@@ -766,6 +766,24 @@ export function useFastDocViewEditor(options: {
       return
     }
     const typedAt = targetPlaces ?? (pendingInputs === 0 ? selectionPlaces() : null)
+    // typed after "Clear character formatting" at this caret: one service edit makes it plain (the browser would type it
+    // into the formatted run); anything else drops the plain typing
+    const plainAt = plainTypingAt
+    plainTypingAt = null
+    const plain = !!plainAt && (type === 'insertText' || type === 'insertReplacementText') && !!text && !/[\r\n]/.test(text)
+      && !!typedAt?.[0] && !!typedAt[1] && typedAt[0].block === plainAt.block && typedAt[0].offset === plainAt.offset
+      && typedAt[1].block === plainAt.block && typedAt[1].offset === plainAt.offset
+    if (plain) {
+      event.preventDefault()
+      const at = plainAt
+      sendTyping()
+      run(async () => {
+        await checkEditable(at.block)
+        await session.edit({ action: 'text', block: at.block, offset: at.offset, length: 0, text, clearFormat: true })
+        return { block: at.block, offset: at.offset + text.length }
+      })
+      return
+    }
     if (typeInPage(type, text, typedAt?.[0] ?? null, typedAt?.[1] ?? null)) return      // the browser draws it
     event.preventDefault()
     const caretAt = pendingInputs === 0 && !virtual ? selectionPlaces() : null
@@ -1310,6 +1328,28 @@ export function useFastDocViewEditor(options: {
     })
   }
 
+  /**
+   * After "Clear character formatting" at a caret (Word's Ctrl+Space with nothing selected): the text typed next at this
+   * place comes without direct run formatting. Dropped once the caret moves elsewhere or anything else is typed.
+   */
+  let plainTypingAt: Place | null = null
+
+  /**
+   * Word's "Clear character formatting" (Ctrl+Space; `resetParagraphs`: Home > Font "Clear All Formatting", which resets the
+   * paragraphs to Normal too). A selection: one "format" edit, one undo step. A caret: the paragraph reset (all) and what
+   * is typed next at it comes plain.
+   */
+  function clearFormatting(target: CapturedSelection | null, resetParagraphs: boolean): void {
+    applyFormatEdit(target, (start, end) => {
+      const collapsed = start.block === end.block && start.offset === end.offset
+      if (collapsed) {
+        plainTypingAt = start
+        if (!resetParagraphs) return null
+      }
+      return { action: 'format', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, clearFormat: true, resetParagraphs }
+    })
+  }
+
   /** A paragraph style on every paragraph the selection touches (the caret's paragraph alone too). */
   function applyParagraphStyle(target: CapturedSelection | null, styleId: FastDocViewParagraphStyleId | null): void {
     applyFormatEdit(target, (start, end) => ({ action: 'style', block: start.block, endBlock: end.block, styleId }))
@@ -1348,6 +1388,7 @@ export function useFastDocViewEditor(options: {
     firstTextInSelection,
     selectionLooks,
     applyRunFormat,
+    clearFormatting,
     applyParagraphStyle,
     /** The context menu's cut: the selection to the clipboard and removed, as one edit, in its turn after the keys before it. */
     cutSelection: () => {

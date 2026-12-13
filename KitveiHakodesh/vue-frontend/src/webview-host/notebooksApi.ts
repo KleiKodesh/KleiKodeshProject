@@ -57,13 +57,18 @@ export type FastDocViewEditAction =
   /** revert: the unsaved edits are dropped and the document closed (the user took the file's version); open it again */
   | { action: 'start' | 'undo' | 'redo' | 'flush' | 'revert' }
   /** continuesUndoStep: the typing goes on, one undo step takes this edit back with the ones before it */
-  | { action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean }
+  /** clearFormat: the new text has no direct run formatting (typed after "Clear character formatting" at a caret) */
+  | { action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean }
   | { action: 'split'; block: number; offset: number }
   | { action: 'join'; block: number }
   /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
   | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[] }
   /** run formatting over [block offset, endBlock endOffset), one undo step; a field left out is not touched */
-  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number } & FastDocViewRunFormat)
+  /**
+   * clearFormat: Word's "Clear character formatting" (every direct run property removed first); resetParagraphs: "Clear All
+   * Formatting" (the paragraphs the range touches reset to Normal too)
+   */
+  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean } & FastDocViewRunFormat)
   /** paragraph style on paragraphs block..endBlock; styleId null = Normal */
   | { action: 'style'; block: number; endBlock: number; styleId: FastDocViewParagraphStyleId | null }
   /**

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * Editing mode's formatting bar, under the FastDocView toolbar (shown / hidden by the toolbar's toggle), Word-style:
- * paragraph style | font size | bold, italic, underline | text colour, highlight. The state (what the selection looks
+ * paragraph style | font size | bold, italic, underline | text colour, highlight | clear all formatting. The state (what the selection looks
  * like, the last colours) and the actions are useFastDocViewFormatting's, shared with the editing keys. Buttons and
  * menus keep the focus in the text (mousedown.prevent on the bar, as ContextMenu's rows); only the size box takes it,
  * so the selection is taken when it is pressed.
@@ -17,6 +17,7 @@ import {
   IconTextColor20Regular,
   IconHighlight20Regular,
   IconChevronDown12Regular,
+  IconTextClearFormatting20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import FastDocViewSwatchGrid, { type SwatchChoice } from './FastDocViewSwatchGrid.vue'
@@ -211,6 +212,12 @@ function keepFocusInText(event: MouseEvent) {
         </button>
         <button class="split-arrow" :title="$t('fastDocView.formatBar.moreHighlights')" aria-haspopup="listbox" @click="openHighlights"><IconChevronDown12Regular /></button>
       </div>
+    </div>
+    <span class="separator" role="separator" />
+
+    <!-- Word's Home > Font eraser: character formatting cleared and the paragraphs back to Normal -->
+    <div class="format-group">
+      <button class="format-button" :title="$t('fastDocView.formatBar.clearAll')" @click="formatting.clearFormatting(true)"><IconTextClearFormatting20Regular /></button>
     </div>
 
     <ContextMenu ref="menuRef" :items="menuItems" />
