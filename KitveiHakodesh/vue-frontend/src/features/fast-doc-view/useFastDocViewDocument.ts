@@ -726,7 +726,12 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     void (async () => {
       if (generation !== openGeneration) return
       await acquire(aheadStart, aheadEnd, focus)
-    })().catch(logged('useFastDocViewDocument: read-ahead'))
+    })().catch((error: unknown) => {
+      // best effort: a copy replaced under it (a save reopened it) is no failure - the scroller asks the new copy itself
+      if (String(error instanceof Error ? error.message : error).includes('FastDocViewSourceChanged'))
+        console.warn('[useFastDocViewDocument: read-ahead] the copy was replaced meanwhile', error)
+      else logged('useFastDocViewDocument: read-ahead')(error)
+    })
   }
 
   /**
@@ -802,6 +807,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   /** Block `index` when cached; reactive per block (the cache's Map is), so a row wakes only when its own block changes. */
   function blockAt(index: number): FastDocViewBlock | undefined {
     return cache.get(index)
+  }
+
+  /** Block `index` cached and not marked to be fetched again (its kind is the file's now, not a stale drawing's). */
+  function isBlockFresh(index: number): boolean {
+    return cache.isFresh(index)
   }
 
   /**
@@ -911,6 +921,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     open,
     ensureBlocks,
     blockAt,
+    isBlockFresh,
     readBlocks,
     /** Opens the same file again (as after a change on disk) - diagnostics. */
     reopen,

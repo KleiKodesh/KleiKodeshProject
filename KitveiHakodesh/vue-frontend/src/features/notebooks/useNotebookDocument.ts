@@ -429,16 +429,21 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // told to every other holder of the copy; the view that drew it (`origin`) knows it already
     const drawnShift = action.action === 'split' ? 1 : action.action === 'join' ? -1
       : action.action === 'replace' ? action.lines.length - 1 - (action.endBlock - action.block) : 0
-    copy?.noteContentChanged(!reopened && last >= 0 && 'block' in action
+    // the live test can have the next drawn Enter / join come back as a reopen would (test builds only): the 'all' path
+    const testWhole = import.meta.env.VITE_KH_TEST_HOOKS === '1' && drawn && action.action !== 'text'
+      && (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole === true
+    if (testWhole) (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole = false
+    const whole = reopened || testWhole
+    copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged }
       : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
     const others = [...views].filter((one) => one !== view)
-    const unexpected = !reopened && last >= 0 && drawn && result.blockCount !== before
-    if (reopened || last < 0) editTrail('reload all', () => ({ action: action.action, reopened, last, before, result: result.blockCount }))
+    const unexpected = !whole && last >= 0 && drawn && result.blockCount !== before
+    if (whole || last < 0) editTrail('reload all', () => ({ action: action.action, reopened, testWhole, last, before, result: result.blockCount }))
     // a drawn edit the file counts otherwise than the view drew it: a bug (the live test fails on this error)
     if (unexpected) console.error('[notebooks] a drawn edit was counted otherwise by the file: the views are drawn whole again',
       { action, before, result: result.blockCount, copy: copy?.summary.blockCount ?? null, ahead: view.ahead })
-    if (reopened || last < 0 || unexpected) {
+    if (whole || last < 0 || unexpected) {
       // A view with drawn edits still queued after this one is drawn whole only once the file has them all (the finally
       // in edit()): drawing it now from the file would drop rows and typing it drew and has not sent yet.
       const ready = [...views].filter((one) => {
