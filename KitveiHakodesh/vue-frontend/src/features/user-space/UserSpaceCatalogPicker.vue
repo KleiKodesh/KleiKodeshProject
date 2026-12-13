@@ -114,7 +114,8 @@ function retry() {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Fills the card's height and scrolls itself (the dialog body would otherwise grow with it). */
+/* Compact rows, the same as the commentary panel's book picker (CommentaryFilterTabs .book-tab).
+   The list fills the card's height and scrolls itself (the dialog body would otherwise grow with it). */
 .picker-list {
   flex: 1 1 0;
   min-height: 120px;
@@ -122,6 +123,7 @@ function retry() {
   scrollbar-width: thin;
   border: 1px solid var(--border-color);
   border-radius: 4px;
+  padding: 2px 4px;
 }
 .picker-empty {
   padding: 16px;
@@ -137,12 +139,13 @@ function retry() {
 .picker-row {
   display: flex;
   align-items: center;
-  gap: var(--item-gap);
+  gap: 6px;
   width: 100%;
-  height: 34px;
-  padding: 0 10px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border-radius: 4px;
   text-align: start;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--text-primary);
 }
 .picker-row:hover {
@@ -150,7 +153,8 @@ function retry() {
 }
 .picker-folder-icon {
   flex-shrink: 0;
-  color: var(--status-warning);
+  font-size: 16px;
+  color: #E3AC2A; /* the catalog list's folder colour */
 }
 .picker-row-title {
   overflow: hidden;
