@@ -42,3 +42,6 @@ export const BLOCK_ROW = '[data-index], .paged-block[data-block]'
 export const rowBlock = (row: HTMLElement) => Number(row.dataset.index ?? row.dataset.block)
 /** A row's text root (the row itself on a page). */
 export const rowTextRoot = (row: HTMLElement) => row.matches(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ? row : row.querySelector<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
+
+/** A note's reference mark in a block's HTML (the library's <sup class="note-reference" data-note-kind data-note-id>). */
+export const NOTE_REFERENCE = '.note-reference[data-note-kind]'

@@ -160,5 +160,13 @@
       "Style": "אין במחברת סגנון כזה.",
       "Other": "התוכן שם עדיין אינו נתמך."
     }
+  },
+  "noteEditor": {
+    "title": "הערת שוליים {number}",
+    "titleNew": "הערת שוליים",
+    "placeholder": "נוסח ההערה",
+    "save": "שמירה",
+    "cancel": "ביטול",
+    "hint": "Ctrl+Enter שומר"
   }
 }

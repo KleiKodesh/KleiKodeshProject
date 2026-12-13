@@ -160,5 +160,13 @@
       "Style": "the notebook has no such style.",
       "Other": "the content there is not supported yet."
     }
+  },
+  "noteEditor": {
+    "title": "Footnote {number}",
+    "titleNew": "Footnote",
+    "placeholder": "The footnote's text",
+    "save": "Save",
+    "cancel": "Cancel",
+    "hint": "Ctrl+Enter saves"
   }
 }

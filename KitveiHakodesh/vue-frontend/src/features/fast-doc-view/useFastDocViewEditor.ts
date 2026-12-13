@@ -25,7 +25,7 @@ import {
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewParagraphStyleId, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { cutDrawnParagraphs, domOffset, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
-import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
+import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, NOTE_REFERENCE, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { FastDocViewEditSkipped, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { FastDocViewStaleFetchError, type useFastDocViewDocument } from './useFastDocViewDocument'
@@ -754,6 +754,15 @@ export function useFastDocViewEditor(options: {
     if (target && !target.collapsed && targetPlaces?.[0] && targetPlaces[1] && targetPlaces[0].block === targetPlaces[1].block
         && targetPlaces[0].offset === targetPlaces[1].offset && type.startsWith('delete')) {
       event.preventDefault()
+      // a note's reference mark: deleted with its note (Word), one service edit; the notes after it are numbered again
+      const reference = noteReferenceIn(target)
+      if (reference) {
+        const at = targetPlaces[0]
+        run(async () => {
+          await session.edit({ action: 'deleteNote', block: reference.block, ordinal: reference.ordinal })
+          return at
+        })
+      }
       return
     }
     const typedAt = targetPlaces ?? (pendingInputs === 0 ? selectionPlaces() : null)
@@ -788,6 +797,47 @@ export function useFastDocViewEditor(options: {
           if (type.startsWith('delete')) return collapsed ? null : replace(start, end, '')
           return null
       }
+    })
+  }
+
+  /**
+   * The note reference mark a delete's target range covers (the mark has no length in the text: VS Code's injected text,
+   * which the caret steps over): its block and its place among the block's references (body order), or null.
+   */
+  function noteReferenceIn(target: StaticRange): { block: number; ordinal: number } | null {
+    const range = hostWindow.document.createRange()
+    range.setStart(target.startContainer, target.startOffset)
+    range.setEnd(target.endContainer, target.endOffset)
+    const start = target.startContainer.nodeType === Node.ELEMENT_NODE ? target.startContainer as Element : target.startContainer.parentElement
+    const row = start?.closest<HTMLElement>(BLOCK_ROW)
+    if (!row) return null
+    const references = [...row.querySelectorAll<HTMLElement>(NOTE_REFERENCE)]
+    const ordinal = references.findIndex((element) => range.intersectsNode(element))
+    return ordinal < 0 ? null : { block: rowBlock(row), ordinal }
+  }
+
+  /**
+   * Insert footnote (doc.insertFootnote, Ctrl+Alt+F, as Word's): a reference at the caret - a selection's end - and an
+   * empty note; `inserted` gets the new note (its paragraph and place among the paragraph's references) for its editor.
+   */
+  function insertNote(inserted: (block: number, ordinal: number) => void): void {
+    const places = virtual ? null : selectionPlaces()
+    const at = places?.[1] ?? caretPlace.value ?? lastCaret
+    if (!at) return
+    run(async () => {
+      if (kindAt(at.block) !== 'paragraph') throw new RefusedEdit()
+      await checkEditable(at.block)
+      const result = await session.edit({ action: 'insertNote', block: at.block, offset: at.offset })
+      if (result.noteOrdinal !== undefined && result.noteOrdinal >= 0) inserted(at.block, result.noteOrdinal)
+      return at
+    })
+  }
+
+  /** The note referenced `ordinal`-th in paragraph `block` gets `lines` as its text (the note editor's save): one undo step, in its turn. */
+  function setNoteText(block: number, ordinal: number, noteId: number, lines: string[]): void {
+    run(async () => {
+      await session.edit({ action: 'noteText', block, ordinal, lines, noteId })
+      return null
     })
   }
 
@@ -1286,6 +1336,8 @@ export function useFastDocViewEditor(options: {
     /** A block the editor holds (typing drawn and not sent or not applied yet): its drawing is not replaced. */
     isBlockHeld,
     flush,
+    insertNote,
+    setNoteText,
     /** Select all (the context menu's too): the whole document, as a virtual selection. */
     selectAll,
     /** The selection's text to the clipboard when the rows are not all drawn (select all, paragraphs): awaited before "into Word". */

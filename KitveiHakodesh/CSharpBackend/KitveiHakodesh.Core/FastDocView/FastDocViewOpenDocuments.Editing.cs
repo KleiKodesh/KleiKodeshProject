@@ -16,7 +16,9 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// forced to the disk: the page asks a moment after the last edit, as VS Code writes its backups 1 s after a change),
 /// "format" (run formatting over <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/>:
 /// each of <see cref="Bold"/> ... <see cref="FontSizeHalfPoints"/> that is set; one undo step), "style" (paragraph style
-/// <see cref="StyleId"/> on paragraphs <see cref="Block"/>..<see cref="EndBlock"/>; null = Normal).
+/// <see cref="StyleId"/> on paragraphs <see cref="Block"/>..<see cref="EndBlock"/>; null = Normal), "insertNote" (a footnote
+/// at <see cref="Offset"/> of <see cref="Block"/>), "noteText" (note reference <see cref="Ordinal"/> of <see cref="Block"/>
+/// gets the plain text <see cref="Lines"/>), "deleteNote" (that reference and its note deleted).
 /// </summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewEditArgs
@@ -53,6 +55,27 @@ public sealed class FastDocViewEditArgs
     public bool IsRegex { get; set; }
     /// <summary>"replaceMatches": the new text (<see cref="Text"/>; a regex's $1... expanded); -1 every match in <see cref="Block"/>..<see cref="EndBlock"/>, else only match number <see cref="Occurrence"/> of <see cref="Block"/>.</summary>
     public int Occurrence { get; set; } = -1;
+    /// <summary>"noteText" / "deleteNote": which note reference of paragraph <see cref="Block"/> (body order, from 0).</summary>
+    public int Ordinal { get; set; }
+    /// <summary>"noteText": the note the editor was opened on (<see cref="FastDocViewNoteText.NoteId"/>); refused when the reference now points elsewhere. -1: not checked.</summary>
+    public int NoteId { get; set; } = -1;
+}
+
+/// <summary>A note's plain text (one line per note paragraph) and its id, for the page's note editor.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewNoteText
+{
+    public string[] Lines { get; set; } = [];
+    public int NoteId { get; set; }
+}
+
+/// <summary>fastDocViewNoteText: the plain text of the note referenced <see cref="Ordinal"/>-th in paragraph <see cref="Block"/>.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewNoteTextArgs
+{
+    public string DocumentId { get; set; } = "";
+    public int Block { get; set; }
+    public int Ordinal { get; set; }
 }
 
 /// <summary>fastDocViewFind: one bounded find step of find / replace over the paragraphs (as the edit offsets count their text).</summary>
@@ -88,6 +111,10 @@ public sealed class FastDocViewEditResult
     public int SkippedTables { get; set; }
     /// <summary>"replaceMatches": how many matches were replaced (0: nothing changed, no undo step).</summary>
     public int Replaced { get; set; }
+    /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
+    public int NoteVersion { get; set; }
+    /// <summary>"insertNote": the new reference's place among the paragraph's note references (the note editor opens on it); else -1.</summary>
+    public int NoteOrdinal { get; set; } = -1;
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -240,6 +267,18 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 }
+                case "insertNote":
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphInsertNote(args.Offset)));
+                    caret = args.Block;
+                    break;
+                case "noteText":
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetNoteText(args.Ordinal, args.Lines is { Length: > 0 } noteLines ? noteLines : [""], args.NoteId)));
+                    caret = outcome.Changed ? args.Block : -1;
+                    break;
+                case "deleteNote":
+                    Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphDeleteNote(args.Ordinal)));
+                    caret = args.Block;
+                    break;
                 case "split":
                     (int run, int offset) = DocxParagraphEditor.RunAt(docx.BlockXml(args.Block), args.Offset);
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphSplit(run, offset));
@@ -259,6 +298,7 @@ public sealed partial class FastDocViewOpenDocuments
                 BlockCount = docx.BlockCount, CaretBlock = caret, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
+                NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
         if (args.Action == "revert") Close(args.DocumentId);
@@ -277,6 +317,14 @@ public sealed partial class FastDocViewOpenDocuments
                 new DocxFindOptions(args.Query, args.MatchCase, args.WholeWord, args.IsRegex));
             return new FastDocViewSearchResult { HitBlocks = step.HitBlocks, HitCounts = step.HitCounts, NextBlock = step.NextBlock, ReachedEnd = step.ReachedEnd,
                                                  ProvisionalBlocks = [], Words = [], Language = false };
+        });
+
+    /// <summary>The plain text of a note (one line per note paragraph), for the page's note editor.</summary>
+    public FastDocViewNoteText NoteText(FastDocViewNoteTextArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            DocxWindowedDocument docx = Editable(document);
+            return new FastDocViewNoteText { Lines = docx.NoteText(args.Block, args.Ordinal), NoteId = docx.NoteIdAt(args.Block, args.Ordinal) };
         });
 
     /// <summary>The paragraph's text as the edit offsets count it; the page edits a paragraph only when it shows this text.</summary>

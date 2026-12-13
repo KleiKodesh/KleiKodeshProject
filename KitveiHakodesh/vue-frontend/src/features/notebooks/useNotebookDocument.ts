@@ -27,8 +27,8 @@ import { FastDocViewEditSkipped } from '@/features/fast-doc-view/fastDocViewEdit
 import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY,
-  fastDocViewEdit, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
-  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewSaveResult,
+  fastDocViewEdit, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
+  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewNoteText, type FastDocViewSaveResult,
 } from '@/webview-host/notebooksApi'
 
 export interface NotebookBlock {
@@ -422,12 +422,14 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // the copy gone (service restart) or Word saved the file: opened again / the user asked, then the edit is made on it
     const { value: result, reopened } = await onOpenCopy((id) => fastDocViewEdit(id, action))
     hasUnsavedEdits.value = result.hasEdits
+    const notesChanged = result.noteVersion !== undefined && result.noteVersion !== noteVersion
+    if (result.noteVersion !== undefined) noteVersion = result.noteVersion
     // told to every other holder of the copy; the view that drew it (`origin`) knows it already
     const drawnShift = action.action === 'split' ? 1 : action.action === 'join' ? -1
       : action.action === 'replace' ? action.lines.length - 1 - (action.endBlock - action.block) : 0
     copy?.noteContentChanged(!reopened && last >= 0 && 'block' in action
-      ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin }
-      : { kind: 'all', blockCount: result.blockCount })
+      ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, notesChanged }
+      : { kind: 'all', blockCount: result.blockCount, notesChanged })
     const others = [...views].filter((one) => one !== view)
     if (reopened || last < 0 || (drawn && result.blockCount !== before)) await reloadBlocks(result.blockCount)
     else if (!drawn && 'block' in action) await redrawRange(action.block, last, last + result.blockCount - before, views)
@@ -436,6 +438,17 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (result.hasEdits) scheduleSave()
     scheduleJournalToDisk()
     return result
+  }
+
+  /** The copy's note version as the last edit reported it: a change tells the views to list the notes again. */
+  let noteVersion: number | undefined
+
+  /** The plain text of the note referenced `ordinal`-th in paragraph `block`, after the edits queued before (the note editor). */
+  function noteText(block: number, ordinal: number): Promise<FastDocViewNoteText> {
+    return enqueue(async () => {
+      if (!summary.value) return { lines: [''], noteId: -1 }
+      return (await onOpenCopy((id) => fastDocViewNoteText(id, block, ordinal))).value
+    })
   }
 
   function save(): Promise<void> {
@@ -530,7 +543,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   return {
     summary, hasUnsavedEdits, isLoading,
-    attach, detach, edit, drawLocally, save, paragraphText, knownText, reloadAll, recover, selectionText, settled,
+    attach, detach, edit, drawLocally, save, paragraphText, knownText, reloadAll, recover, selectionText, noteText, settled,
     filePath: () => path,
   }
 }
@@ -618,6 +631,7 @@ export function useNotebookDocument(options: { drawsBlocks?: boolean } = {}) {
     recover: (documentId: string) => shared.value?.recover(documentId) ?? Promise.resolve(),
     selectionText: (block: number, offset: number, endBlock: number, endOffset: number) =>
       shared.value?.selectionText(block, offset, endBlock, endOffset) ?? Promise.resolve(''),
+    noteText: (block: number, ordinal: number) => shared.value?.noteText(block, ordinal) ?? Promise.resolve({ lines: [''], noteId: -1 }),
     settled: () => shared.value?.settled() ?? Promise.resolve(),
     /** A view drawing no blocks (FastDocViewPage's editor): how it counts its edits' shapes, and its redraw from the file. */
     attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; beforeRedraw: () => void; redrawn: () => void }) => {

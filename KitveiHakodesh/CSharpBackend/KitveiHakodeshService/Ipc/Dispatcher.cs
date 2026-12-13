@@ -238,6 +238,8 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewParagraphTextArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.ParagraphText(a.DocumentId, a.Block)));
                 }
+                case "fastDocViewNoteText":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.NoteText(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewNoteTextArgs>(req.Args))));
                 case "fastDocViewSelectionText":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSelectionTextArgs>(req.Args);

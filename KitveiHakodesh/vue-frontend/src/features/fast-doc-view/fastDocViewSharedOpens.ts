@@ -41,8 +41,9 @@ interface SharedOpen {
  */
 export type FastDocViewContentChange =
   /** `origin`: the view that drew the edit itself (it knows the change already) */
-  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown }
-  | { kind: 'all'; blockCount: number }
+  /** `notesChanged`: the notes changed too (made, deleted, renumbered, a note's text): the notes are listed again */
+  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown; notesChanged?: boolean }
+  | { kind: 'all'; blockCount: number; notesChanged?: boolean }
 
 /** One holder's hold on a shared copy. */
 export interface SharedOpenHandle {

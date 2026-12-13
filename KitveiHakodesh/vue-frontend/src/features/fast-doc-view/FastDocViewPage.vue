@@ -2,7 +2,7 @@
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, onScopeDispose, ref, watch, watchEffect } from 'vue'
 import { useDebounceFn, useEventListener, useStyleTag } from '@vueuse/core'
 import { useWorkspaceDisplayRef } from '@/composables/useWorkspaceDisplayRef'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
@@ -38,6 +38,7 @@ import FastDocViewToolbar from './FastDocViewToolbar.vue'
 import FastDocViewFormatBar from './FastDocViewFormatBar.vue'
 import { useFastDocViewFormatting } from './useFastDocViewFormatting'
 import FastDocViewDetailsDialog from './FastDocViewDetailsDialog.vue'
+import FastDocViewNoteEditor from './FastDocViewNoteEditor.vue'
 import FastDocViewToc, { type FastDocViewTocState } from './FastDocViewToc.vue'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
 import { useWindowedRowLanding } from '@/composables/useWindowedRowLanding'
@@ -71,6 +72,7 @@ import ReadAloudPanel from '@/components/readAloud/ReadAloudPanel.vue'
 import { useReadAloud } from '@/composables/readAloud/useReadAloud'
 import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighlight'
 import type { FastDocViewEditingSession } from './fastDocViewEditing'
+import { BLOCK_ROW, NOTE_REFERENCE, rowBlock } from './fastDocViewEditableParts'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
@@ -1182,6 +1184,49 @@ const fastNotes = useFastDocViewNotes({
     return range ? [[range.start, range.end]] : []
   },
 })
+// Edits that changed the notes (made, deleted, renumbered, a note's text): the note list and its cache read again
+// (the blocks themselves are fetched again by the content change; the Pages view waits for the list).
+onScopeDispose(fastDocument.onNotesChanged(() => fastNotes.reload()))
+
+// ── Footnotes in editing mode: insert (doc.insertFootnote), and the note editor (a new note, a clicked reference) ──
+/** The note the editor is open on: its paragraph, its place among the paragraph's references, its number and text. */
+const noteEditing = ref<{ block: number; ordinal: number; noteId: number; number: number; lines: string[] } | null>(null)
+let noteEditorRequest = 0
+async function openNoteEditor(block: number, ordinal: number, number: number) {
+  if (!props.editing) return
+  const request = ++noteEditorRequest
+  try {
+    const { lines, noteId } = await props.editing.noteText(block, ordinal)
+    if (request === noteEditorRequest) noteEditing.value = { block, ordinal, noteId, number, lines }
+  } catch (error) {
+    console.error('[FastDocView] reading a note for its editor failed', { block, ordinal, error })
+  }
+}
+function saveNoteEditor(lines: string[]) {
+  const open = noteEditing.value
+  noteEditing.value = null
+  if (open && editor) editor.setNoteText(open.block, open.ordinal, open.noteId, lines)
+  editingHost.value?.focus()
+}
+function closeNoteEditor() {
+  noteEditing.value = null
+  editingHost.value?.focus()
+}
+/** A reference mark clicked while editing: its paragraph and place among the paragraph's references (body order). */
+function editNoteOfReference(element: HTMLElement) {
+  const row = element.closest<HTMLElement>(BLOCK_ROW)
+  if (!row) return
+  const ordinal = [...row.querySelectorAll<HTMLElement>(NOTE_REFERENCE)].indexOf(element)
+  if (ordinal >= 0) void openNoteEditor(rowBlock(row), ordinal, Number(element.dataset.noteNumber ?? 0))
+}
+// doc.insertFootnote (Ctrl+Alt+F, Word's key) in the text: a note at the caret, its editor opened on it
+useEventListener(editingHost, 'keydown', (event: KeyboardEvent) => {
+  if (!editor || !shortcuts.is('doc.insertFootnote', event)) return
+  event.preventDefault()
+  event.stopPropagation()
+  editor.insertNote((block, ordinal) => { void openNoteEditor(block, ordinal, 0) })
+}, { capture: true })
+
 /** A note whose number jumped the text to its reference: sync keeps it (not the block's first note) until the reader moves the text. */
 const followPinnedNote = ref<number | null>(null)
 /** Sync on: the first note at or after the first block in view. */
@@ -1294,7 +1339,8 @@ const {
     // the tooltip shows its HTML once: wait for the note's pictures' sources (a picture without one is an empty box)
     return html == null ? null : { bookTitle: '', tocPath: '', html: await pictures.withLoadedPictureSources(html) }
   },
-  activate: (element) => pagesView.value ? landPagedNote(element as HTMLElement) : openNoteFromReference(element as HTMLElement),
+  activate: (element) => isEditable ? editNoteOfReference(element as HTMLElement)
+    : pagesView.value ? landPagedNote(element as HTMLElement) : openNoteFromReference(element as HTMLElement),
 })
 const REFERENCE_FLASH_MS = 2000
 
@@ -1504,6 +1550,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @navigate-to-previous-section="navigateToAdjacentHeading('previous')"
       @navigate-to-next-section="navigateToAdjacentHeading('next')"
     />
+    <FastDocViewNoteEditor v-if="noteEditing" :number="noteEditing.number" :lines="noteEditing.lines" @save="saveNoteEditor" @close="closeNoteEditor" />
     <FastDocViewDetailsDialog v-if="detailsOpen" :file-path="filePath" :summary="fastDocument.summary.value" :reopen-if-source-changed="fastDocument.reopenIfSourceChanged" @close="detailsOpen = false" />
     <div class="fast-doc-view-body reading-frame-body">
       <ReadAloudPanel v-if="readAloudOpen" :read-aloud="readAloud" @play="startReadAloud" @close="closeReadAloud" />

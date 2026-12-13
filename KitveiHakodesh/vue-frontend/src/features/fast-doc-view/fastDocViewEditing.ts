@@ -1,4 +1,4 @@
-import type { FastDocViewEditAction, FastDocViewEditResult } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewNoteText } from '@/webview-host/notebooksApi'
 
 /**
  * FastDocViewPage in editing mode: the page shows a file whose edits another owner makes (a notebook,
@@ -27,6 +27,8 @@ export interface FastDocViewEditingSession {
   reloadAll(): Promise<void>
   /** The text between two places (copy / cut over a selection whose rows are not all drawn), after the edits queued before. */
   selectionText(block: number, offset: number, endBlock: number, endOffset: number): Promise<string>
+  /** The plain text of the note referenced `ordinal`-th in paragraph `block`, after the edits queued before (the note editor). */
+  noteText(block: number, ordinal: number): Promise<FastDocViewNoteText>
   /** Resolves once every edit queued before is made and its change told to the page. */
   settled(): Promise<void>
   /** The copy `documentId` failed a read (gone, changed on disk): the owner brings it back. */

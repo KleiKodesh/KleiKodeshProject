@@ -27,6 +27,10 @@ export interface FastDocViewEditResult {
   skippedTables: number
   /** 'replaceMatches': how many matches were replaced (0: nothing changed, no undo step) */
   replaced?: number
+  /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
+  noteVersion?: number
+  /** 'insertNote': the new reference's place among the paragraph's note references (the note editor opens on it) */
+  noteOrdinal?: number
 }
 
 /** A save: the saved file opened again, or `changedOutside` (nothing written, the edits kept: ask the user). */
@@ -67,6 +71,12 @@ export type FastDocViewEditAction =
    * expanded), or with `occurrence` >= 0 only that match of paragraph `block`; one undo step
    */
   | ({ action: 'replaceMatches'; block: number; endBlock: number; text: string; occurrence: number } & FastDocViewFindOptions)
+  /** a footnote at `offset` of paragraph `block` (Ctrl+Alt+F): its reference and a new empty note, one undo step */
+  | { action: 'insertNote'; block: number; offset: number }
+  /** the note referenced `ordinal`-th in paragraph `block` (body order, both kinds) gets the plain text `lines`, one note paragraph each */
+  | { action: 'noteText'; block: number; ordinal: number; lines: string[]; noteId: number }
+  /** that reference deleted, and its note with it */
+  | { action: 'deleteNote'; block: number; ordinal: number }
 
 /** What find / replace looks for: `query` as typed, or a .NET regular expression (`isRegex`). */
 export interface FastDocViewFindOptions {
@@ -113,6 +123,17 @@ export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditA
 export async function fastDocViewFind(documentId: string, options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep> {
   return (await serviceCall<FastDocViewSearchStep>('fastDocViewFind', { documentId, ...options, fromBlock, maxBlocks }))
     ?? { hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true }
+}
+
+/** The plain text of the note referenced `ordinal`-th in paragraph `block`, one line per note paragraph (the note editor's text). */
+export interface FastDocViewNoteText {
+  lines: string[]
+  /** The note's id: sent back with its new text (refused when the reference points at another note by then). */
+  noteId: number
+}
+
+export async function fastDocViewNoteText(documentId: string, block: number, ordinal: number): Promise<FastDocViewNoteText> {
+  return (await serviceCall<FastDocViewNoteText>('fastDocViewNoteText', { documentId, block, ordinal })) ?? { lines: [''], noteId: -1 }
 }
 
 /** The paragraph's text as edit offsets count it (its runs' texts; a tab '\t', a line break '\n'). */

@@ -84,10 +84,13 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
   const isRefreshing = ref(false)
   function startRefresh(documentId: string) {
     isRefreshing.value = true
-    refreshing = refreshNoteBlocks(documentId).finally(() => {
+    const started = refreshNoteBlocks(documentId).finally(() => {
+      // a refresh a reload started since is still under way: it ends the refreshing state itself
+      if (refreshing !== started) return
       refreshing = null
       isRefreshing.value = false
     })
+    refreshing = started
   }
 
   function scheduleRefresh(documentId: string) {
@@ -136,6 +139,24 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
     refreshTimer = null
   })
 
+  /** Bumped by `reload`: answers to note fetches begun before an edit of the notes are not stored. */
+  let notesGeneration = 0
+
+  /**
+   * The notes were edited (a note made, deleted, renumbered or its text changed: the editing copy's note version moved):
+   * the note -> block list (index data, an Int32 per note) is read again and the note HTML cache dropped; rows fetch on.
+   */
+  function reload() {
+    const documentId = options.summary.value?.documentId
+    if (!documentId) return
+    notesGeneration++
+    for (const span of [...inFlight]) inFlight.delete(span)
+    reset()
+    loadedFor = documentId
+    contentVersion.value++
+    startRefresh(documentId)
+  }
+
   function reset() {
     if (refreshTimer) clearTimeout(refreshTimer)
     refreshTimer = null
@@ -166,8 +187,11 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
   }
 
   async function fetchRequest(documentId: string, start: number, count: number, focus: readonly [number, number]): Promise<FastDocViewIndexedNote[]> {
+    const generation = notesGeneration
     const fetched = await api.notes(documentId, start, count)
     if (options.summary.value?.documentId !== documentId) throw new Error('FastDocView: document replaced')
+    // the notes were edited meanwhile (reload): this answer describes the notes before the edit - asked again
+    if (generation !== notesGeneration) return fetchRequest(documentId, start, count, focus)
     const blocks = noteBlocks.value
     const notes = fetched.map((note, offset) => ({ ...note, index: start + offset, blockIndex: blocks[start + offset] ?? 0 }))
     for (const note of notes) {
@@ -378,6 +402,7 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
   }
 
   return {
+    reload,
     noteCount,
     contentVersion,
     refetchVersion,
