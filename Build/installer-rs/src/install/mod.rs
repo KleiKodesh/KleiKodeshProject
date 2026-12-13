@@ -491,7 +491,7 @@ fn delete_shadow_copies(layout: &Layout) {
     let prefix = format!("file:///{}/", layout.install_dir.display().to_string().replace('\\', "/").trim_end_matches('/')).to_lowercase();
     let is_ours = |version_dir: &std::path::Path| -> bool {
         let Ok(bytes) = std::fs::read(version_dir.join("__AssemblyInfo__.ini")) else { return false };
-        let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
         String::from_utf16_lossy(&units).to_lowercase().contains(&prefix)
     };
     let dirs = |p: &std::path::Path| -> Vec<std::path::PathBuf> {

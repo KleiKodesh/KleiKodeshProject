@@ -41,6 +41,26 @@ pub fn running(candidates: &[RunningApp]) -> Vec<RunningApp> {
 }
 
 /// Closes them and waits (generously: the user may be saving a document). Returns the ones still open.
+/// Our own programs that do not exit are ended: Kitvei Hakodesh keeps a hidden page-host window
+/// (no visible window gets WM_CLOSE), and while it lives it keeps the service running too.
 pub fn close(apps: &[RunningApp]) -> Vec<RunningApp> {
-    apps.iter().copied().filter(|app| !processes::close_gracefully(app.exe(), Duration::from_secs(90))).collect()
+    apps.iter()
+        .copied()
+        .filter(|app| {
+            if *app == RunningApp::Word {
+                return !processes::close_gracefully(app.exe(), Duration::from_secs(90));
+            }
+            // Its visible windows may ask to save: wait for them, then give it a moment to exit.
+            processes::close_gracefully(app.exe(), Duration::ZERO);
+            if !processes::wait_until_no_visible_window(app.exe(), Duration::from_secs(90)) {
+                return true; // a window is still up: never end it with unsaved work
+            }
+            if processes::wait_until_gone(app.exe(), Duration::from_secs(3)) {
+                return false;
+            }
+            crate::log::line(&format!("{} did not exit; ending it", app.exe()));
+            processes::kill_all_except_build_output(app.exe());
+            !processes::wait_until_gone(app.exe(), Duration::from_secs(5))
+        })
+        .collect()
 }
