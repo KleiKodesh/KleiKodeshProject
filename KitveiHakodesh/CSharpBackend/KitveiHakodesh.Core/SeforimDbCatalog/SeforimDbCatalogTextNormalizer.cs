@@ -258,7 +258,9 @@ public static class SeforimDbCatalogTextNormalizer
             }
 
             int before = flat.Count;
-            EmitNormalizedToken(raws[i], flat);
+            // Only daf-numeral words (1-3 letters + mark, IsNumeralAfterCounter's shape) get
+            // the amud on their own: a stray "ברכות." must not add MUST terms to title search.
+            EmitNormalizedToken(raws[i], flat, anyWordAmud: IsDafNumeralWithMark(raws[i]));
             for (int j = before; j < flat.Count; j++)
                 result.Add(new QueryToken(flat[j]));
             i++;
@@ -403,7 +405,21 @@ public static class SeforimDbCatalogTextNormalizer
 
     /// <summary>The amud + strip + spelling-fold steps for a single non-abbreviation
     /// token, appending the resulting token(s) to <paramref name="tokens"/>.</summary>
-    private static void EmitNormalizedToken(string raw, List<string> tokens)
+    /// <summary>"ג." / "מב:" / "קכג." - 1-3 Hebrew letters (geresh/quote allowed) then "." or ":".</summary>
+    private static bool IsDafNumeralWithMark(string raw)
+    {
+        if (raw.Length < 2 || (raw[^1] != '.' && raw[^1] != ':')) return false;
+        int letters = 0;
+        for (int k = 0; k < raw.Length - 1; k++)
+        {
+            char c = raw[k];
+            if (c >= 'א' && c <= 'ת') letters++;
+            else if (c != '\'' && c != '"' && c != '׳' && c != '״') return false;
+        }
+        return letters is >= 1 and <= 3;
+    }
+
+    private static void EmitNormalizedToken(string raw, List<string> tokens, bool anyWordAmud = false)
     {
         string tok = raw;
 
@@ -412,7 +428,8 @@ public static class SeforimDbCatalogTextNormalizer
         // way), and must see the mark before stripping.
         string? amud = null;
         // "talmud X." is the Meiri's way of writing "daf X." — same amud marks.
-        if (tokens.Count > 0 && (tokens[^1] == "דף" || tokens[^1] == "\u05EA\u05DC\u05DE\u05D5\u05D3") && tok.Length > 1)
+        // Query side (anyWordAmud): any word gets the mark, so "X ג." finds "X דף ג עמוד א".
+        if ((anyWordAmud || tokens.Count > 0 && (tokens[^1] =="דף" || tokens[^1] == "\u05EA\u05DC\u05DE\u05D5\u05D3")) && tok.Length > 1)
         {
             if (tok.EndsWith(".", StringComparison.Ordinal)) amud = "א";
             else if (tok.EndsWith(":", StringComparison.Ordinal)) amud = "ב";
