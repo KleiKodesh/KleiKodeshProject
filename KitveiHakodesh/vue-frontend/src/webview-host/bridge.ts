@@ -193,18 +193,14 @@ export async function pickLocalFile(
       url?: string
       fileName?: string
       filePath?: string
-      error?: string
     }>('pickFile', { initialDir })
-    // An error reply and a cancel both come back as null, and the caller treats null as
-    // "nothing to do" - so a genuine host-side failure looked exactly like the user
-    // pressing Cancel, and the picker not opening had nothing to say for itself. Log it:
-    // cancel stays silent, a failure names itself in the console.
-    if (res.error) {
-      console.error('[bridge] pickFile failed in the host: ' + res.error)
-      return null
-    }
     if (res.cancelled || !res.url) return null
     return { url: res.url, fileName: res.fileName!, filePath: res.filePath! }
+  } catch (err) {
+    // A host failure REJECTS (JsBridge.cs prints it in full as "[host] pickFile failed");
+    // the caller treats null as "nothing to do", so it must not throw. Cancel stays silent.
+    console.error('[bridge] pickFile failed', err)
+    return null
   } finally {
     _pendingPickOpenInNewTab = null
   }
@@ -220,13 +216,13 @@ export async function pickLocalFilePath(options: { pdfOnly?: boolean; dbOnly?: b
     const devOp = options.dbOnly ? 'pickDatabaseFile' : options.pdfOnly ? 'pickLocalPdf' : 'pickLocalFile'
     const res = typeof window.__webviewAction !== 'function'
       ? await serviceCall<{ path?: string; fileName?: string; cancelled?: boolean }>(devOp, options.pdfOnly || options.dbOnly ? {} : { value: '' })
-          .then((r) => ({ filePath: r?.path, fileName: r?.fileName, cancelled: r?.cancelled, error: undefined as string | undefined }))
+          .then((r) => ({ filePath: r?.path, fileName: r?.fileName, cancelled: r?.cancelled }))
       : options.dbOnly
         // The host's database dialog (.db / .sqlite first); pickDbPath only PICKS - the page saves.
-        ? await action<{ path?: string; cancelled?: boolean; error?: string }>('pickDbPath')
-            .then((r) => ({ filePath: r?.path, fileName: undefined as string | undefined, cancelled: r?.cancelled, error: r?.error }))
-        : await action<{ filePath?: string; fileName?: string; cancelled?: boolean; error?: string }>('pickFile', { pickOnly: true, pdfOnly: !!options.pdfOnly })
-    if (res.error) console.error('[bridge] pickFile (pick only) failed in the host: ' + res.error)
+        // A host failure rejects (JsBridge.cs) and lands in the catch below.
+        ? await action<{ path?: string; cancelled?: boolean }>('pickDbPath')
+            .then((r) => ({ filePath: r?.path, fileName: undefined as string | undefined, cancelled: r?.cancelled }))
+        : await action<{ filePath?: string; fileName?: string; cancelled?: boolean }>('pickFile', { pickOnly: true, pdfOnly: !!options.pdfOnly })
     if (!res.filePath || res.cancelled) return null
     const fileName = res.fileName || res.filePath.substring(Math.max(res.filePath.lastIndexOf('\\'), res.filePath.lastIndexOf('/')) + 1)
     return { filePath: res.filePath, fileName }
@@ -1680,9 +1676,15 @@ export async function pickFolder(title?: string): Promise<string | null> {
       return null
     }
   }
-  const result = await action<{ folderPath?: string; cancelled?: boolean; error?: string }>('pickFolder')
-  if (result.cancelled || result.error || !result.folderPath) return null
-  return result.folderPath
+  try {
+    const result = await action<{ folderPath?: string; cancelled?: boolean }>('pickFolder')
+    if (result?.cancelled || !result?.folderPath) return null
+    return result.folderPath
+  } catch (err) {
+    // A host failure REJECTS (JsBridge.cs prints it in full); callers treat null as "nothing picked".
+    console.error('[bridge] pickFolder failed', err)
+    return null
+  }
 }
 
 export interface LocalFolderListing {
@@ -1867,8 +1869,13 @@ export async function setFtsIndexFolder(path: string): Promise<FtsIndexFolderInf
 export async function pickDbPath(options: { throwSaveErrors?: boolean } = {}): Promise<string | null> {
   try {
     if (typeof window.__webviewAction === 'function') {
-      const picked = await action<{ path?: string; cancelled?: boolean; error?: string }>('pickDbPath')
-      if (picked?.cancelled || picked?.error || !picked?.path) return null
+      // A host dialog failure REJECTS (JsBridge.cs prints it in full): log it and return null -
+      // only SAVE errors may throw (throwSaveErrors).
+      const picked = await action<{ path?: string; cancelled?: boolean }>('pickDbPath').catch((err: unknown) => {
+        console.error('[bridge] pickDbPath dialog failed:', err)
+        return null
+      })
+      if (picked?.cancelled || !picked?.path) return null
       await setDbPathRetryingWhileUnavailable(picked.path)
       return picked.path
     }
@@ -1897,9 +1904,10 @@ export async function pickDbPath(options: { throwSaveErrors?: boolean } = {}): P
 export async function pickLibraryArchivePath(): Promise<string | null> {
   try {
     const picked = typeof window.__webviewAction === 'function'
-      ? await action<{ path?: string; cancelled?: boolean; error?: string }>('pickLibraryArchive')
+      // Hosted: a host failure REJECTS (JsBridge.cs) and lands in the catch below.
+      ? await action<{ path?: string; cancelled?: boolean; error?: undefined }>('pickLibraryArchive')
       : await serviceCall<{ path?: string; cancelled?: boolean; error?: string }>('pickSeforimLibraryArchive', {})
-    if (picked?.error) console.error('[bridge] pickLibraryArchive failed in the host: ' + picked.error)
+    if (picked?.error) console.error('[bridge] pickSeforimLibraryArchive failed in the service: ' + picked.error)
     if (!picked || picked.cancelled || !picked.path) return null
     return picked.path
   } catch (err) {
