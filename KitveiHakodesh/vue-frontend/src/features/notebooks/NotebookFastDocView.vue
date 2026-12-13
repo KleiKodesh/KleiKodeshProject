@@ -192,7 +192,10 @@ function beginHandOver() {
   const stopListening = useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
     if (!handingOver || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
     const target = event.target as Node | null
-    if (target !== hostWindow.document.body && !(target && rootElement.value?.contains(target))) return
+    if (target !== hostWindow.document.body && !(target && rootElement.value?.contains(target))) {
+      console.warn('[notebooks] a key typed while the notebook was handed over went elsewhere', { key: event.key, target: (target as Element | null)?.outerHTML?.slice(0, 120) ?? String(target) })
+      return
+    }
     const input = event.key === 'Enter' ? { type: 'insertParagraph', data: null }
       : event.key === 'Backspace' ? { type: 'deleteContentBackward', data: null }
         : event.key.length === 1 || HIGH_SURROGATE_START.test(event.key) ? { type: 'insertText', data: event.key } : null

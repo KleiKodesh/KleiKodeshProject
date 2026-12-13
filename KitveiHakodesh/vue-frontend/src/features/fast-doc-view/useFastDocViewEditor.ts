@@ -481,8 +481,26 @@ export function useFastDocViewEditor(options: {
       if (captured) copyCaptured(captured, true).catch((error) => console.error('[FastDocView] a queued cut failed', error))
       return
     }
-    if (command) hostWindow.document.execCommand(command, false, input.data ?? '')
-    else console.warn('[FastDocView] a queued input of an unknown kind was dropped', input.type)
+    if (!command) { console.warn('[FastDocView] a queued input of an unknown kind was dropped', input.type); return }
+    replayReachedEditor = false
+    hostWindow.document.execCommand(command, false, input.data ?? '')
+    if (replayReachedEditor) return
+    // the browser typed nothing (the host lost the focus, no editable selection): the key goes to the model at the
+    // caret's place itself - a key is never dropped (VS Code types into the model, whatever the DOM does)
+    const at = selectionPlaces() ?? (lastCaret ? [lastCaret, lastCaret] as [Place, Place] : null)
+    if (!at) { console.warn('[FastDocView] a queued key was dropped: no caret place known', input.type); return }
+    const data = input.data ?? ''
+    run(async () => {
+      const [start, end] = at
+      const collapsed = start.block === end.block && start.offset === end.offset
+      switch (command) {
+        case 'insertText': return replace(start, end, data)
+        case 'insertLineBreak': return replace(start, end, '\n')
+        case 'insertParagraph': return replaceLines(start, end, ['', ''])
+        case 'delete': return collapsed ? deleteBackward(start) : replace(start, end, '')
+        default: return collapsed ? deleteForward(start) : replace(start, end, '')
+      }
+    })
   }
   const replay = new FastDocViewInputReplay<FastDocViewReplayedInput>(() => startPending || awaitingCaret > 0 || pendingInputs > 0, () => new Promise((resolve) => hostWindow.requestAnimationFrame(resolve)), typeReplayed)
 
@@ -729,7 +747,10 @@ export function useFastDocViewEditor(options: {
     })
   }
 
+  /** A replayed key's execCommand reached onBeforeInput (else the browser typed nothing and the replay types it itself). */
+  let replayReachedEditor = false
   function onBeforeInput(event: InputEvent) {
+    if (replay.typingNow) replayReachedEditor = true
     if (event.isComposing || event.inputType === 'insertCompositionText') return
     const type = event.inputType
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
@@ -804,7 +825,10 @@ export function useFastDocViewEditor(options: {
       const places = selected ? await rangeOf(selected)
         : targetPlaces?.[0] && targetPlaces[1] ? targetPlaces : selectionPlaces()
       const start = places?.[0], end = places?.[1]
-      if (!start || !end) return null
+      if (!start || !end) {
+        console.warn('[FastDocView] a key was dropped: the caret is not in the text', { type, text })
+        return null
+      }
       const collapsed = start.block === end.block && start.offset === end.offset
       switch (type) {
         case 'insertText':
