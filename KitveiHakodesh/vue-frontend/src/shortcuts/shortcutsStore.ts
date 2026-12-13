@@ -115,6 +115,8 @@ export const useShortcutsStore = defineStore('shortcuts', () => {
     if (!own) return []
     return (index.value.get(combo) ?? [])
       .filter((other) => other !== id && scopesOverlap(own, SHORTCUTS_BY_ID.get(other)!.scope))
+      // both hold it by default: a pair meant to share it (a text-editing key over an app key), never a conflict
+      .filter((other) => !(SHORTCUTS_BY_ID.get(id)?.defaults.includes(combo) && SHORTCUTS_BY_ID.get(other)!.defaults.includes(combo)))
       .map((other) => ({ def: SHORTCUTS_BY_ID.get(other)!, combo }))
   }
 

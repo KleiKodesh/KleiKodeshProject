@@ -302,7 +302,7 @@ function toggleCheckbox(item: ContextMenuCheckboxItem) {
   // Intentionally does NOT close the menu — checkbox is a persistent toggle
 }
 
-defineExpose({ show, showAtPosition, hide })
+defineExpose({ show, showAtPosition, hide, isOpen: () => visible.value })
 </script>
 
 <template>

@@ -147,7 +147,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'doc.cleanText', group: 'documents', scope: 'docView', defaults: ['Ctrl+KeyD'], label: L + 'removeRestoreVowelsAndCantillation' },
 
   // ── Text editing (a notebook, the caret in its text; useFastDocViewFormatting) ── As in Word. Matched on the text
-  // only, so while typing they sit on top of the app's keys on the same combination (Ctrl+B toolbar, Ctrl+U user space).
+  // only, so while typing they sit on top of the app's keys on the same combination (Ctrl+B toolbar, Ctrl+U user space);
+  // those default pairs are meant (reset keeps them), a new binding onto an app key warns in Settings.
   { id: 'doc.format.bold', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyB'], label: L + 'formatBold' },
   { id: 'doc.format.italic', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyI'], label: L + 'formatItalic' },
   { id: 'doc.format.underline', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyU'], label: L + 'formatUnderline' },
@@ -228,7 +229,8 @@ export const SHORTCUTS_BY_ID: ReadonlyMap<string, ShortcutDef> = new Map(ACTIVE_
 
 /** True when a combination in scope `a` and the same one in scope `b` would collide. */
 export function scopesOverlap(a: ShortcutScope, b: ShortcutScope): boolean {
-  // text-editing keys act only with the caret in a notebook's text, where they win over app keys (as Word's)
-  if (a === 'docEditing' || b === 'docEditing') return a === b || a === 'docView' || b === 'docView'
+  // Text-editing keys win over app keys while the caret is in a notebook's text (as Word's), but Settings still warns
+  // when one is put on an app key (saving moves the key, as any conflict); the default pairs are exempt (conflictsFor).
+  if (a === 'docEditing' || b === 'docEditing') return a === b || a === 'docView' || b === 'docView' || a === 'app' || a === 'pane' || b === 'app' || b === 'pane'
   return a === b || a === 'app' || a === 'pane' || b === 'app' || b === 'pane'
 }

@@ -46,7 +46,47 @@ export function useFastDocViewFormatting(options: {
     if (!anchor || !host.value?.contains(anchor)) return
     looks.value = editor.selectionLooks()
     selectionBlock.value = editor.captureFormatTarget()?.places?.[0].block ?? editor.caretBlock.value
+    runLooks.value = readRunLooks(selection!)
   }
+
+  /** Text nodes compared for a mixed size, at most (a long selection is not walked whole). */
+  const SIZE_SAMPLE = 64
+  /**
+   * Size, colour and highlight of the run at the selection's start, from computed styles (style reads only, no layout).
+   * The size is blank when the sampled runs of a range differ.
+   */
+  function readRunLooks(selection: Selection): { sizePt: number | null; color: string | null; highlight: string | null } {
+    const none = { sizePt: null, color: null, highlight: null }
+    if (selection.rangeCount === 0 || !host.value) return none
+    const range = selection.getRangeAt(0)
+    // an element start (select all, triple click): the node at the offset
+    const container = range.startContainer
+    const start = container.nodeType === Node.ELEMENT_NODE ? container.childNodes[range.startOffset] ?? container : container
+    const element = start.nodeType === Node.ELEMENT_NODE ? start as Element : start.parentElement
+    if (!element || !host.value.contains(element)) return none
+    const style = hostWindow.getComputedStyle(element)
+    const px = parseFloat(style.fontSize)
+    let sizePt: number | null = Number.isFinite(px) ? Math.round(px * 0.75 * 2) / 2 : null
+    if (!range.collapsed && sizePt != null) {
+      const walker = hostWindow.document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT)
+      walker.currentNode = start
+      let seen = 0
+      for (let node: Node | null = start.nodeType === Node.TEXT_NODE ? start : walker.nextNode(); node && seen < SIZE_SAMPLE; node = walker.nextNode()) {
+        if (!(node as Text).data.trim() || !range.intersectsNode(node) || !node.parentElement) continue
+        seen++
+        if (hostWindow.getComputedStyle(node.parentElement).fontSize !== style.fontSize) { sizePt = null; break }
+      }
+    }
+    let highlight: string | null = null
+    // the run's own highlight: opaque backgrounds inside the paragraph's text only (not cell shading, not marks)
+    const textRoot = element.closest('.fast-doc-view-block-text')
+    for (let at: Element | null = element; at && at !== textRoot && at !== host.value; at = at.parentElement) {
+      const background = hostWindow.getComputedStyle(at).backgroundColor
+      if (background.startsWith('rgb(')) { highlight = cssToHex(background); break }
+    }
+    return { sizePt, color: cssToHex(style.color), highlight }
+  }
+  const runLooks = shallowRef<{ sizePt: number | null; color: string | null; highlight: string | null }>({ sizePt: null, color: null, highlight: null })
   const refreshLooksSoon = useThrottleFn(refreshLooks, 80, true)
   useEventListener(hostWindow.document, 'selectionchange', refreshLooksSoon)
   watch(options.contentVersion, () => nextTick(refreshLooks))
@@ -125,7 +165,13 @@ export function useFastDocViewFormatting(options: {
     return keys ? `${label} (${keys})` : label
   }
 
-  return { captureTarget: () => editor.captureFormatTarget(), looks, paragraphStyle, lastColor, lastHighlight, toggle, applyColor, applyHighlight, applyFontSize, applyStyle, withKeys }
+  return { runLooks, captureTarget: () => editor.captureFormatTarget(), looks, paragraphStyle, lastColor, lastHighlight, toggle, applyColor, applyHighlight, applyFontSize, applyStyle, withKeys }
+}
+
+/** 'rgb(r, g, b)' as 'RRGGBB' (upper case), null when not a plain rgb colour. */
+function cssToHex(css: string): string | null {
+  const match = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(css)
+  return match ? match.slice(1, 4).map((n) => Number(n).toString(16).padStart(2, '0')).join('').toUpperCase() : null
 }
 
 export type FastDocViewFormatting = ReturnType<typeof useFastDocViewFormatting>

@@ -6,7 +6,9 @@
  * menus keep the focus in the text (mousedown.prevent on the bar, as ContextMenu's rows); only the size box takes it,
  * so the selection is taken when it is pressed.
  */
-import { computed, markRaw, ref } from 'vue'
+import { computed, markRaw, ref, watch } from 'vue'
+import { useEventListener } from '@vueuse/core'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useI18n } from 'vue-i18n'
 import {
   IconTextBold20Regular,
@@ -27,6 +29,7 @@ const props = defineProps<{ formatting: FastDocViewFormatting }>()
 const { t } = useI18n()
 const shortcuts = useShortcutsStore()
 const f = props.formatting
+const hostWindow = useHostWindow()
 
 // ── Paragraph style ──
 const STYLE_KEYS: Record<FastDocViewParagraphStyleId, FormatShortcutId> = {
@@ -56,11 +59,26 @@ const highlightChoices = computed<SwatchChoice[]>(() => [
   { value: 'none', css: null, label: t('fastDocView.formatBar.noHighlight') },
   ...Object.entries(HIGHLIGHT_CSS).map(([value, css]) => ({ value, css, label: t(`fastDocView.formatBar.highlights.${value}`) })),
 ])
+/** The selected text's colour / highlight as palette values (no ring when it is none of them). */
+const currentColor = computed(() => {
+  const hex = f.runLooks.value.color
+  return hex && TEXT_COLORS.some(([value]) => value === hex) ? hex : null
+})
+const currentHighlight = computed(() => {
+  const hex = f.runLooks.value.highlight
+  if (!hex) return 'none'
+  return Object.entries(HIGHLIGHT_CSS).find(([, css]) => css.slice(1).toUpperCase() === hex)?.[0] ?? null
+})
 const lastHighlightCss = computed(() => HIGHLIGHT_CSS[f.lastHighlight.value] ?? '#FFFF00')
 
 // ── Font size ──
 const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48]
 const sizeText = ref('')
+const sizeInput = ref<HTMLInputElement | null>(null)
+// the size at the selection, unless the user is typing one
+watch(() => f.runLooks.value.sizePt, (points) => {
+  if (hostWindow.document.activeElement !== sizeInput.value) sizeText.value = points == null ? '' : String(points)
+}, { immediate: true })
 let sizeTarget: ReturnType<FastDocViewFormatting['captureTarget']> = null
 function onSizeBoxPress() {
   // the selection as it is before the box takes the focus
@@ -76,9 +94,24 @@ function applySizeBox() {
 // ── Menus: one ContextMenu, filled by the control that opened it ──
 const menuRef = ref<InstanceType<typeof ContextMenu> | null>(null)
 const menuItems = ref<ContextMenuItem[]>([])
+/** The control the open menu hangs from; a press on it closes the menu (the menu's outside press hides it first). */
+let openAnchor: HTMLElement | null = null
+let closedByPressOn: HTMLElement | null = null
+const anchorOf = (element: HTMLElement) => (element.closest('.format-control') ?? element) as HTMLElement
+// the menu's outside listener hides it on the click after this press, so here it is still open
+useEventListener(hostWindow, 'pointerdown', (event: PointerEvent) => {
+  const target = event.target as HTMLElement | null
+  closedByPressOn = openAnchor && menuRef.value?.isOpen() && target && openAnchor.contains(target) ? openAnchor : null
+}, { capture: true })
 function openMenu(event: MouseEvent, items: ContextMenuItem[]) {
   // anchored to the whole control (a split button's both halves)
-  const anchor = ((event.currentTarget as HTMLElement).closest('.format-control') ?? event.currentTarget) as HTMLElement
+  const anchor = anchorOf(event.currentTarget as HTMLElement)
+  if (closedByPressOn === anchor) {
+    closedByPressOn = null
+    menuRef.value?.hide()
+    return
+  }
+  openAnchor = anchor
   const rect = anchor.getBoundingClientRect()
   menuItems.value = items
   void menuRef.value?.showAtPosition(rect.left, rect.bottom + 3, rect.right)
@@ -88,11 +121,11 @@ function openStyles(event: MouseEvent) {
   openMenu(event, [component(FastDocViewStyleList, { choices: styleChoices.value, current: f.paragraphStyle.value, onPick: f.applyStyle })])
 }
 function openColors(event: MouseEvent) {
-  openMenu(event, [component(FastDocViewSwatchGrid, { choices: colorChoices.value, current: f.lastColor.value, onPick: f.applyColor })])
+  openMenu(event, [component(FastDocViewSwatchGrid, { choices: colorChoices.value, current: currentColor.value, onPick: f.applyColor })])
 }
 function openHighlights(event: MouseEvent) {
   openMenu(event, [component(FastDocViewSwatchGrid, {
-    choices: highlightChoices.value, current: f.lastHighlight.value, onPick: (value: string) => f.applyHighlight(value as FastDocViewHighlight),
+    choices: highlightChoices.value, current: currentHighlight.value, onPick: (value: string) => f.applyHighlight(value as FastDocViewHighlight),
   })])
 }
 function openSizes(event: MouseEvent) {
@@ -129,13 +162,14 @@ function keepFocusInText(event: MouseEvent) {
     <div class="format-group">
       <div class="format-control size-combo" :title="$t('fastDocView.formatBar.fontSize')">
         <input
+          ref="sizeInput"
           v-model="sizeText"
           class="size-input"
           inputmode="decimal"
           :placeholder="$t('fastDocView.formatBar.sizePlaceholder')"
           :aria-label="$t('fastDocView.formatBar.fontSize')"
           @mousedown="onSizeBoxPress"
-          @blur="sizeTarget = null"
+          @blur="sizeTarget = null; sizeText = formatting.runLooks.value.sizePt == null ? '' : String(formatting.runLooks.value.sizePt)"
           @keydown.enter.prevent="applySizeBox"
           @focus="($event.target as HTMLInputElement).select()"
         />
