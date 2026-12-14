@@ -337,6 +337,8 @@ export function useFastDocViewEditor(options: {
    */
   let typing: { block: number; sentText: string; text: string; kind: TypingKind; continuesUndoStep: boolean; compositionAt?: [number, number]; shownText?: string; checkDrawn?: boolean } | null = null
   let lastTyping: { block: number; kind: TypingKind; caret: number; endsWithSpace: boolean } | null = null
+  /** The caret the last key typed into the page left, in its paragraph's typed text (typing buffered or in flight). */
+  let typedCaret: Place | null = null
   const composing = ref(false)
   /** Blocks with typing sent and not applied in the file yet (by block, how many): their drawing is ahead of the file. */
   const sentTyping = new Map<number, number>()
@@ -429,6 +431,20 @@ export function useFastDocViewEditor(options: {
     return drawnTextMatch(sentInFlight.stateOf(block), session.knownText(block), element ? domText(element) : null)
   }
 
+  /**
+   * The caret the page's own typing left, when that paragraph's drawing no longer shows the typing (buffered, or sent and
+   * not in the service yet): a relayout drew it from the copy meanwhile. Null when the drawing shows it (or none is out).
+   */
+  function lostTypingCaret(): Place | null {
+    if (!typedCaret) return null
+    const block = typedCaret.block
+    const truth = typing?.block === block ? typing.text : sentInFlight.stateOf(block)
+    if (truth === undefined || truth === 'unknown') return null
+    const element = blockElement(block)
+    if (!element || domText(element) === truth) return null
+    return { block, offset: Math.min(typedCaret.offset, truth.length) }
+  }
+
   function typeInPage(type: string, text: string, start: Place | null, end: Place | null): boolean {
     if (pendingInputs > 0 || virtual || !start || !end || start.block !== end.block) return false
     const kind: TypingKind | null =
@@ -461,6 +477,8 @@ export function useFastDocViewEditor(options: {
     if (type === 'insertCompositionText') typed.compositionAt = [start.offset, end.offset]
     else typed.text = typed.text.slice(0, start.offset) + (kind === 'insert' ? text : '') + typed.text.slice(end.offset)
     lastTyping = { block, kind, caret: start.offset, endsWithSpace: kind === 'insert' && /\s$/.test(text) }
+    // where this key leaves the caret in the typed text (the model's caret while the typing is the paragraph's truth)
+    typedCaret = { block, offset: kind === 'insert' ? start.offset + text.length : Math.min(start.offset, end.offset) }
     modelCaret = null      // typed where the page's caret is: that is the caret now
     editTrail('key in page', () => ({ type, text, block, from: start.offset, to: end.offset, sent: typed.sentText, typed: typed.text }))
     return true
@@ -781,6 +799,7 @@ export function useFastDocViewEditor(options: {
     editTrail('spliced', () => ({ first: _first, oldLast, newLast, typingBlock: typing?.block ?? null }))
     if (typing) typing.block = moved(typing.block)
     if (lastTyping) lastTyping.block = moved(lastTyping.block)
+    if (typedCaret) typedCaret = _first <= typedCaret.block && typedCaret.block <= oldLast ? null : movedPlace(typedCaret)
     sentInFlight.spliced(_first, oldLast, newLast, own)
     if (caretPlace.value) caretPlace.value = movedPlace(caretPlace.value)
     if (lastCaret) lastCaret = movedPlace(lastCaret)
@@ -824,6 +843,7 @@ export function useFastDocViewEditor(options: {
   let caretMoves = 0
   function userMovedCaret(): void {
     caretMoves++
+    typedCaret = null
     // keys still queued from before the move keep their model caret (modelCaretFor: by the count they were queued with)
     if (pendingInputs === 0) modelCaret = null
     if (landedSelection) drawInactiveSelection(null)
@@ -1026,14 +1046,19 @@ export function useFastDocViewEditor(options: {
     keysViaModel++
     editTrail('key via the model', () => ({ type, text, at: typedAt?.[0] ?? null, pendingInputs, known: typedAt?.[0] ? session.knownText(typedAt[0].block) ?? null : null, shown: typedAt?.[0] && blockElement(typedAt[0].block) ? domText(blockElement(typedAt[0].block)!) : null }))
     event.preventDefault()
-    const caretAt = pendingInputs === 0 && !virtual ? selectionPlaces() : null
-    if (structureInPage(type, caretAt?.[0] ?? null, caretAt?.[1] ?? null)) return       // the page draws it
+    // the caret's paragraph drawn again without the typing still buffered or in flight (a relayout drew the copy): the
+    // drawing's caret is stale - the typing goes first, and this key at the caret the typing left (VS Code: the model's
+    // cursor, cursor.ts), never at the stale drawing's place
+    const lost = pendingInputs === 0 && !virtual ? lostTypingCaret() : null
+    if (lost) sendTyping()
+    const caretAt = lost ? [lost, lost] as [Place, Place] : pendingInputs === 0 && !virtual ? selectionPlaces() : null
+    if (!lost && structureInPage(type, caretAt?.[0] ?? null, caretAt?.[1] ?? null)) return       // the page draws it
     const selected = virtual
     virtual = null
     // VS Code: a key edits the model at the model's cursor (cursor.ts type -> _executeEditOperation), never at a place read
     // from the drawing later. Known now (nothing queued): the place it was typed at. Queued behind other inputs: the
     // caret the input before it left in the model (the drawing may still show an older caret, or none).
-    const typedPlaces: readonly [Place | null, Place | null] | null = pendingInputs === 0 && !virtual
+    const typedPlaces: readonly [Place | null, Place | null] | null = lost ? caretAt : pendingInputs === 0 && !virtual
       ? (targetPlaces?.[0] && targetPlaces[1] ? targetPlaces : caretAt) : null
     const queuedMoves = caretMoves
     run(async () => {
@@ -1881,7 +1906,7 @@ export function useFastDocViewEditor(options: {
     pendingInputs: () => pendingInputs,
     keysViaModel: () => keysViaModel,
     /** Unit tests: the typing in flight, the drawing check keys use, a failed drawn edit. */
-    forTests: { sentInFlight, drawnTextKnown, drawnEditFailed },
+    forTests: { sentInFlight, drawnTextKnown, drawnEditFailed, lostTypingCaret, setTypedCaret: (place: Place | null) => { typedCaret = place } },
     flush,
     insertNote,
     setNoteText,

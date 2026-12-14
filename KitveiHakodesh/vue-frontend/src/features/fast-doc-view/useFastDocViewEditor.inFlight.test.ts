@@ -86,4 +86,17 @@ describe('typing in flight, wired into the editor', () => {
     expect(t.editor.forTests.drawnTextKnown(0)).toBe('')
     t.stop()
   })
+
+  // CI 49223555857: "שו" typed into the page, a relayout drew block 10 from the copy (''), the next key went to the model
+  // at the drawing's caret (0) - ahead of the typing. The caret the typing left is the key's place.
+  it("a key after a relayout lost the typing goes at the typing's caret, not the stale drawing's", () => {
+    const t = setUp()
+    t.editor.forTests.sentInFlight.send(1, 'שו')
+    t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
+    expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 2 })
+    // the drawing shows the typing: nothing lost
+    document.querySelector('[data-index="1"] p')!.textContent = 'שו'
+    expect(t.editor.forTests.lostTypingCaret()).toBeNull()
+    t.stop()
+  })
 })
