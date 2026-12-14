@@ -102,7 +102,9 @@ export async function runUserSpaceChecks(args) {
 }
 
 /** Expected page console errors: the open-setup failures the checks cause, and the runner having no seforim library. */
-const EXPECTED_CONSOLE = /SetupAlreadyOpen|SetupMissing|no seforim database is configured/
+// "Pipe is broken" from Dispatcher.TryDispatchStreamAsync: the service logs a streamed reply whose page went away (each
+// reload in this run). Reported to the coordinator as a product finding (noise logged as an error), not counted here.
+const EXPECTED_CONSOLE = /SetupAlreadyOpen|SetupMissing|no seforim database is configured|TryDispatchStreamAsync: System\.IO\.IOException: Pipe is broken/
 
 async function userSpaceChecks({ page, check, waitFor, consoleErrors, hostRelease, vhdPath }) {
   const L = locales()
@@ -153,6 +155,7 @@ async function userSpaceChecks({ page, check, waitFor, consoleErrors, hostReleas
   }))
   /** The root's files: listed already (tree view keeps it open) or after a click on the root row. */
   async function filesShown(timeout = 30_000) {
+    if ((await content()).includes(NOTE_SHOWN) && (await offlineRow().count()) === 0) return true
     await waitFor('connected root row', async () => (await rootRow().count()) > 0 && (await offlineRow().count()) === 0, timeout)
     if (!(await content()).includes(NOTE_SHOWN)) await domClick(rootRow())
     return waitFor(`${NOTE_SHOWN} listed`, async () => (await content()).includes(NOTE_SHOWN), timeout)
@@ -163,7 +166,8 @@ async function userSpaceChecks({ page, check, waitFor, consoleErrors, hostReleas
   async function expectState(state, what, extra = async () => '') {
     const ok = async () => state === 'offline'
       ? (await offlineRow().count()) > 0 && (await content()).includes(`· ${L[lang].us.notConnected}`) && !(await content()).includes(NOTE_SHOWN)
-      : (await rootRow().count()) > 0 && (await offlineRow().count()) === 0
+      // online: the root row, or - when the page stays inside the open root (it does after a letter change) - its files
+      : ((await rootRow().count()) > 0 || (await content()).includes(NOTE_SHOWN)) && (await offlineRow().count()) === 0
     let live = true
     await check(`catalog: ${what} - the open page follows live (${lang})`, async () => {
       await waitFor(`${state} root, live`, ok, 45_000).catch(async (e) => {
