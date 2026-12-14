@@ -3,7 +3,7 @@
 //! reverse, as the Slint files did.
 
 use super::art::{self, Slide};
-use super::gfx::{darker, rgb, Canvas, Color, Font, HAlign, TextStyle, Theme, BLACK, R, WHITE};
+use super::gfx::{darker, mix, rgb, Canvas, Color, Font, HAlign, TextStyle, Theme, BLACK, R, WHITE};
 use super::layout::{draw, Align, Ctx, Frame, Node, ScrollState};
 use super::{Act, App, Page, EMAIL, SIZE};
 use crate::i18n::Text;
@@ -762,18 +762,82 @@ impl<'a> P<'a> {
         .hit(Some(Act::Launch(i)))
     }
 
-    fn done(&self) -> Node<'a> {
+    /// The red "!" circle of a failed run.
+    fn failure_mark(&self, size: f32) -> Node<'a> {
+        let t = self.t;
+        Node::sized(size, size).paint(move |c, r| {
+            c.rrect(r, size / 2.0, Some(t.danger), None);
+            let st = TextStyle { font: Font::px(size * 0.54, 700), color: WHITE, align: HAlign::Center, vcenter: true, wrap: false, elide: false };
+            c.text(r, "!", &st);
+        })
+    }
+
+    /// One numbered step of the failure screen: a small tinted circle, then the text.
+    fn failure_step(&self, n: usize, text: &str) -> Node<'a> {
+        let t = self.t;
+        let tint = mix(t.bg, t.accent, if t.dark { 0.3 } else { 0.14 });
+        let number = format!("{n}");
+        let circle = Node::sized(24.0, 24.0).paint(move |c, r| {
+            c.rrect(r, 12.0, Some(tint), None);
+            let st = TextStyle { font: Font::px(12.0, 600), color: t.accent, align: HAlign::Center, vcenter: true, wrap: false, elide: false };
+            c.text(r, &number, &st);
+        });
+        let text = t_(text, 14.0, t.text).align(self.start()).wrap().node().hstretch(1.0);
+        Node::hbox(12.0, NONE, Align::Center, self.row(vec![circle, text]))
+    }
+
+    /// The failure screen: a status band, what to do next, and Try again / Open log / Close.
+    fn done_failed(&self) -> Node<'a> {
         let app = self.app;
         let t = self.t;
-        let mark = if app.failed {
-            Node::sized(52.0, 52.0).paint(move |c, r| {
-                c.rrect(r, 26.0, Some(t.danger), None);
-                let st = TextStyle { font: Font::px(28.0, 700), color: WHITE, align: HAlign::Center, vcenter: true, wrap: false, elide: false };
-                c.text(r, "!", &st);
-            })
-        } else {
-            Node::sized(52.0, 52.0).paint(|c, r| c.shape(r.x, r.y, 52.0, &art::DONE, 0))
-        };
+        let band_bg = mix(t.bg, t.danger, if t.dark { 0.22 } else { 0.08 });
+        let band_text = Node::vbox(
+            6.0,
+            NONE,
+            Align::Stretch,
+            vec![t_(&app.done_title, 28.0, t.text).weight(600).align(self.start()).node(), t_(&app.done_text, 15.0, t.text).align(self.start()).wrap().node()],
+        )
+        .hstretch(1.0);
+        let band = Node::hbox(16.0, [20.0, 18.0, 20.0, 18.0], Align::Start, self.row(vec![self.failure_mark(44.0), band_text]))
+            .paint(move |c, r| c.rrect(r, 8.0, Some(band_bg), None));
+        let steps = vec![
+            self.tr("סגרו את כתבי הקודש, וורד ולוח השנה, ולחצו \"נסה שוב\".", "Close Kitvei Hakodesh, Word and the calendar, then click \"Try again\"."),
+            self.tr("אם זה חוזר: הפעילו את המחשב מחדש והריצו את ההתקנה שוב.", "If it happens again: restart the computer and run setup again."),
+            self.tr("עדיין לא? שלחו לנו את יומן ההתקנה בדוא\"ל.", "Still not working? Email us the setup log."),
+        ];
+        let mut v = vec![
+            band,
+            Node::rect().height(24.0),
+            t_(self.tr("מה אפשר לעשות", "What you can do"), 16.0, t.text).weight(600).align(self.start()).node(),
+            Node::rect().height(12.0),
+        ];
+        let step_nodes: Vec<Node> = steps.into_iter().enumerate().map(|(i, s)| self.failure_step(i + 1, s)).collect();
+        v.push(Node::vbox(12.0, NONE, Align::Stretch, step_nodes));
+        // Anchored from the top, not centred in the window.
+        let body = Node::vbox(0.0, [32.0, 24.0, 32.0, 0.0], Align::Start, v).vstretch(1.0);
+        let retry = self.button(self.tr("נסה שוב", "Try again"), true, app.last_run.is_some(), 90.0, Act::Retry);
+        let log = self.button(
+            self.tr("פתח את יומן ההתקנה", "Open setup log"),
+            false,
+            app.ctx.layout.install_dir.join(crate::layout::LOG_FILE).exists(),
+            90.0,
+            Act::OpenLog,
+        );
+        let close = self.button(self.tr("סגור", "Close"), false, true, 80.0, Act::Quit);
+        let row = self.row(vec![retry, log, Node::rect().hstretch(1.0), close]);
+        let border = t.border;
+        let buttons = Node::hbox(8.0, [16.0, 10.0, 16.0, 10.0], Align::Stretch, row)
+            .height(52.0)
+            .paint(move |c, r| c.rrect(R::new(r.x, r.y, r.w, 1.0), 0.0, Some(border), None));
+        Node::vbox(0.0, NONE, Align::Stretch, vec![body, buttons])
+    }
+
+    fn done(&self) -> Node<'a> {
+        let app = self.app;
+        if app.failed {
+            return self.done_failed();
+        }
+        let mark = Node::sized(52.0, 52.0).paint(|c, r| c.shape(r.x, r.y, 52.0, &art::DONE, 0));
         let mut v = vec![Node::hbox(0.0, NONE, Align::Center, vec![mark]), Node::rect().height(16.0), self.page_title(&app.done_title, &app.done_text, true)];
         if !app.launchables.is_empty() {
             let tiles: Vec<Node> = app.launchables.iter().enumerate().map(|(i, r)| self.launch_tile(i, r)).collect();
