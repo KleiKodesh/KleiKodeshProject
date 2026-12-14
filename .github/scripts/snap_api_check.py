@@ -4,13 +4,14 @@ Usage: python snap_api_check.py <dll> <pdb>   -> prints one JSON object.
 Uses dbghelp.dll (System32) to read the PDB at the image's preferred base,
 pefile for the image bytes and capstone to find RIP-relative GUID references.
 """
-import ctypes, ctypes.wintypes as W, json, re, struct, sys, uuid
+import ctypes, ctypes.wintypes as W, json, os, re, struct, sys, uuid
 import capstone, pefile
 
 DLL, PDB = sys.argv[1], sys.argv[2]
 
 IID_SNAP2 = '1da3501e-cf8d-5263-a3c5-7f0e104a514a'
-SID_SNAP2 = '4128efbd-072b-4d9c-ad0f-37a7e12dd9ab'
+SID_SNAP2 = '4128efbd-072b-4d9c-ad0f-37a7e12dd9ab'  # = ISnapComponent's IID
+IID_PRIV_POSITIONER = '02c44cbf-3831-4038-af3a-ddf1ada2f4b6'
 IID_OLD = 'f5bca281-598d-4411-a252-74a25d86fc95'
 SID_OLD = 'fff59320-db70-4865-8fed-8b502d692f12'
 IID_AVC = '1841c6d7-4f9d-42c0-af41-8747538f10e5'
@@ -179,6 +180,8 @@ def guids_following_calls(a, depth=2):
     calls / jumps to (identical-code folding can leave the compare under another name)."""
     gl = func_guids(a)
     if SID_SNAP2 in gl or depth == 0:
+        if SID_SNAP2 in gl and os.environ.get('SNAP_DUMP') == 'true':
+            print('GUIDS from %x %s: %s' % (a, by_addr.get(a, '')[:200], ' '.join(gl)), file=sys.stderr)
         return gl
     for t in call_targets(a):
         sub = guids_following_calls(t, depth - 1)
@@ -201,7 +204,9 @@ def snap2_iids():
             continue
         i = gl.index(SID_SNAP2)
         found = {'ISnapComponent': SID_SNAP2}
-        if i + 1 < len(gl):
+        # Template order is ISnapComponent, ISnapComponent2, IPriviledgedPositioner (02c44cbf on
+        # every build seen): only trust the GUID in between when that neighbour confirms it.
+        if i + 2 < len(gl) and gl[i + 2].startswith(IID_PRIV_POSITIONER):
             found['ISnapComponent2'] = gl[i + 1]
         for k, g in found.items():
             res[k] = 'CONFLICT' if res.get(k, g) != g else g
