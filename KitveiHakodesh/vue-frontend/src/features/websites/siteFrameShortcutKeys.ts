@@ -11,6 +11,7 @@
  * This copy serves the dev browser, where the dev proxy injects a forwarder into site pages.
  */
 export function isAppShortcutKey(code: string, ctrl: boolean, alt: boolean, shift = false): boolean {
+  if (alt && code === 'F4') return false // Alt+F4 = Windows closes the window
   if (/^F\d{1,2}$/.test(code)) return true
   if (ctrl && alt) return false
   if (alt) return ['ArrowLeft', 'ArrowRight', 'KeyW', 'KeyX'].includes(code) || /^Digit[1-9]$/.test(code) // + Alt+1..9: go to tab

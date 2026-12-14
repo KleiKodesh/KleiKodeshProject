@@ -129,6 +129,7 @@ namespace KitveiHakodeshLib.Bridge
     // (e.g. PDF.js) that may call preventDefault() on the same event.
     var FUNCTION_KEYS = ['F1','F2','F3','F4','F5','F6','F7','F8','F9','F10','F11','F12'];
     window.addEventListener('keydown', function (e) {
+        if (e.altKey && e.code === 'F4') return; // Alt+F4 = Windows closes the window
         var isFunctionKey = FUNCTION_KEYS.indexOf(e.code) !== -1;
         // Alt+1..9: go to tab (the app's, also while typing).
         var isTabDigit = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code);

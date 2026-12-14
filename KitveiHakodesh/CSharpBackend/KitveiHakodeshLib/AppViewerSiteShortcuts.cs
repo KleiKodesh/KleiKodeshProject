@@ -64,6 +64,7 @@ namespace KitveiHakodeshLib
         /// <summary>The app's shortcut keys - see siteFrameShortcutKeys.ts.</summary>
         private static bool IsAppShortcut(string code, bool ctrl, bool alt, bool shift)
         {
+            if (alt && code == "F4") return false; // Alt+F4 = Windows closes the window
             if (code.Length >= 2 && code[0] == 'F' && char.IsDigit(code[1])) return true; // F1-F12
             if (ctrl && alt) return false; // AltGr: typing a character (shekel sign, maqaf...)
             if (alt) return code == "ArrowLeft" || code == "ArrowRight" || code == "KeyW" || code == "KeyX" // Back/Forward, history

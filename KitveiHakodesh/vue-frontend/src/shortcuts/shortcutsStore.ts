@@ -76,14 +76,15 @@ export const useShortcutsStore = defineStore('shortcuts', () => {
   /**
    * The shortcut ids this keydown is (fixed and changeable). A bare F-key binding also takes
    * the key with Shift/Alt held (F1, F8, F9, F11 always did), unless that exact combination is
-   * bound to something else.
+   * bound to something else. Alt+F4 is the exception: Windows closes the window with it.
    */
   function idsFor(e: KeyboardEvent): readonly string[] {
     const combo = comboFromEvent(e)
     if (!combo) return NONE
     const exact = index.value.get(combo)
     if (exact) return exact
-    if (isFunctionKey(e.code) && !(e.ctrlKey || e.metaKey)) return index.value.get(makeCombo(e.code)) ?? NONE
+    // Alt+F4 stays Windows' "close window", never the bare F4 binding.
+    if (isFunctionKey(e.code) && !(e.ctrlKey || e.metaKey) && !(e.altKey && e.code === 'F4')) return index.value.get(makeCombo(e.code)) ?? NONE
     return NONE
   }
 
