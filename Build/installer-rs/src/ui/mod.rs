@@ -99,6 +99,10 @@ pub enum Act {
     Change,
     Repair,
     Remove,
+    /// Failure screen: runs the last request again.
+    Retry,
+    /// Failure screen: opens the setup log.
+    OpenLog,
     /// A scroll bar (by scroll view id): dragging its thumb.
     ScrollBar(usize),
 }
@@ -189,6 +193,8 @@ pub struct App {
     pub has_notes: bool,
     pub whats_new_back: Page,
     pub failed: bool,
+    /// The last run (its action, and whether it started from the Manage screen), for Try again.
+    pub last_run: Option<(Action, bool)>,
     pub back_to_manage: bool,
     pub done_title: String,
     pub done_text: String,
@@ -616,6 +622,16 @@ fn app_act(app: &mut App, a: Act) {
             let _ = DestroyWindow(app.hwnd);
         },
         Act::BackToManage => app.set_page(Page::Manage),
+        Act::Retry => {
+            // The selections are still in the state: the same request is built again.
+            if let Some((action, _)) = app.last_run {
+                start_engine(app, action);
+            }
+        }
+        Act::OpenLog => {
+            let log = app.ctx.layout.install_dir.join(crate::layout::LOG_FILE);
+            shell_open(&log.to_string_lossy(), "");
+        }
         Act::ScrollBar(_) => {}
     }
     app.invalidate();
@@ -656,7 +672,12 @@ fn start_engine(app: &mut App, action: Action) {
         }
     };
     let files_restored = ctx.payload.is_some();
-    let from_manage = app.page == Page::Manage;
+    // Try again keeps where the first run started from.
+    let from_manage = match (app.page, app.last_run) {
+        (Page::Done, Some((_, from_manage))) => from_manage,
+        (page, _) => page == Page::Manage,
+    };
+    app.last_run = Some((action, from_manage));
     app.confirm_uninstall = false;
     app.apps_to_close.clear();
     app.progress = 0.0;
@@ -857,6 +878,7 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
     let failed = scene == "done-failed";
     app.failed = failed;
     app.back_to_manage = false;
+    app.last_run = failed.then_some((Action::Apply, false));
     app.launchables = if failed { vec![] } else { app.products.iter().cloned().chain(std::iter::once(calendar_row(english))).collect() };
     let (title, text) = if failed {
         (Text::new("ההתקנה לא הושלמה", "Setup did not finish"), Text::new("העתקת הקבצים נכשלה.", "Copying the files failed."))
@@ -1078,6 +1100,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                                     | Act::Repair
                                     | Act::Remove
                                     | Act::WhatsNew(_)
+                                    | Act::Retry
+                                    | Act::OpenLog
                             );
                             if wp.0 == VK_SPACE || !checkbox {
                                 act(a);
@@ -1271,6 +1295,7 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             has_notes: crate::release_notes::any(),
             whats_new_back: Page::Welcome,
             failed: false,
+            last_run: None,
             back_to_manage: false,
             done_title: String::new(),
             done_text: String::new(),

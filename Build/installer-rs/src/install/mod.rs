@@ -223,16 +223,24 @@ fn remove_previous_install(layout: &Layout, reporter: &dyn Reporter) -> Result<(
     tutor::unregister(layout);
     calendar::unregister(layout);
     state::forget_everything(layout);
-    if layout.install_dir.exists() {
-        clear_install_folder(layout).map_err(|e| {
-            Failure::new(
-                Text::new(
-                    "לא ניתן היה למחוק את ההתקנה הקודמת. סגרו את כל התוכנות ונסו שוב.",
-                    "The previous install could not be removed. Close all programs and try again.",
-                ),
-                e.to_string(),
-            )
-        })?;
+    // Never stop here: something still holding a file (our own program that did not exit, a
+    // folder in use) is ended or waited out, and what is still locked after that is left for
+    // the fresh files to overwrite (extraction keeps a locked file as it is).
+    for round in 1..=3 {
+        if !layout.install_dir.exists() {
+            break;
+        }
+        let left = clear_install_folder(layout);
+        if left == 0 {
+            break;
+        }
+        crate::log::line(&format!("clean: {left} item(s) still in use after round {round}"));
+        if round < 3 && !layout.sandboxed {
+            for exe in [crate::layout::KITVEI_EXE, crate::layout::CALENDAR_EXE, crate::layout::SERVICE_EXE] {
+                crate::system::processes::kill_all_except_build_output(exe);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
     }
     crate::log::init(layout.install_dir.join(crate::layout::LOG_FILE));
     reporter.progress(0.1);
@@ -244,10 +252,15 @@ fn remove_previous_install(layout: &Layout, reporter: &dyn Reporter) -> Result<(
 /// deleted but can be renamed: such files move into a side folder that is deleted at the
 /// next sign-in, so they never block the fresh install. A folder holding an open file
 /// cannot be renamed, so folders are emptied file by file.
-fn clear_install_folder(layout: &Layout) -> std::io::Result<()> {
+/// Best effort: returns how many items could be neither deleted nor moved aside.
+fn clear_install_folder(layout: &Layout) -> usize {
     let aside = layout.install_dir.join(ASIDE_DIR);
-    let mut moved_any = false;
-    clear_folder(&layout.install_dir, &aside, &mut moved_any)
+    let mut left = 0;
+    clear_folder(&layout.install_dir, &aside, &mut left);
+    if aside.exists() {
+        crate::system::cleanup::delete_folder_at_sign_in(layout, &aside);
+    }
+    left
 }
 
 /// Locked files a clean install moved aside.
@@ -274,27 +287,38 @@ fn sweep_leftovers(layout: &Layout) {
     }
 }
 
-fn clear_folder(dir: &std::path::Path, aside: &std::path::Path, moved_any: &mut bool) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
+/// Deletes what it can under `dir`; a locked file is moved into `aside`. Counts in `left`
+/// what could be neither (a folder still in use stays, emptied as far as possible).
+fn clear_folder(dir: &std::path::Path, aside: &std::path::Path, left: &mut usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        *left += 1;
+        return;
+    };
+    for path in entries.flatten().map(|e| e.path()) {
         if path == aside {
             continue;
         }
         if path.is_dir() {
             if std::fs::remove_dir_all(&path).is_err() {
-                clear_folder(&path, aside, moved_any)?;
-                std::fs::remove_dir(&path)?;
+                clear_folder(&path, aside, left);
+                if let Err(e) = std::fs::remove_dir(&path) {
+                    crate::log::line(&format!("folder in use, kept: {} ({e})", path.display()));
+                    *left += 1;
+                }
             }
         } else if let Err(e) = std::fs::remove_file(&path) {
-            crate::log::line(&format!("in use, moved aside: {} ({e})", path.display()));
-            std::fs::create_dir_all(aside)?;
             let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            std::fs::rename(&path, aside.join(format!("{stamp}-{name}")))?;
-            *moved_any = true;
+            let moved = std::fs::create_dir_all(aside).and_then(|()| std::fs::rename(&path, aside.join(format!("{stamp}-{name}"))));
+            match moved {
+                Ok(()) => crate::log::line(&format!("in use, moved aside: {} ({e})", path.display())),
+                Err(e2) => {
+                    crate::log::line(&format!("in use, kept: {} ({e}; move: {e2})", path.display()));
+                    *left += 1;
+                }
+            }
         }
     }
-    Ok(())
 }
 
 fn uninstall(layout: &Layout, reporter: &dyn Reporter) -> Result<(), Failure> {
