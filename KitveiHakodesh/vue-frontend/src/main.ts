@@ -4,6 +4,8 @@ if (import.meta.env.DEV) forwardConsoleToFile()
 import { createApp } from 'vue'
 import { installUnsavedQuitGuard } from './webview-host/unsavedQuitGuard'
 import { installPdfSaveJournalNotice } from './webview-host/pdfSaveJournalNotice'
+import { installTaskbarJumpList } from './features/home/taskbarJumpList'
+import { isVstoEnvironment } from './webview-host/bridge'
 import { VueWindowedScroller } from 'vue-windowed-scroller'
 import { createPinia } from 'pinia'
 import App from './App.vue'
@@ -140,6 +142,8 @@ if (hasHostBridge) {
   installTabMoveHost()
   installUnsavedQuitGuard()
   installPdfSaveJournalNotice()
+  // The home page history in the taskbar button's menu (the host ignores it outside the desktop app).
+  if (!isVstoEnvironment) installTaskbarJumpList()
   // A same-origin address for opened PDFs, so the page can print them through a frame (public/khs-file-sw.js).
   registerFileStreamWorker()
   // The page host's window is hidden; whether its document counts as visible (frames, transitions) is worth a line in the log.

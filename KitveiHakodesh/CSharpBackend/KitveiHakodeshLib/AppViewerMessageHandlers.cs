@@ -180,6 +180,8 @@ namespace KitveiHakodeshLib
                         case "captionAreas": HandleCaptionAreas(id); break;
                         case "tabDrag": HandleTabDrag(root, id); break;
                         case "stripLayout": HandleStripLayout(root, id); break;
+                        // The home page history, for the taskbar jump list (desktop app only; a no-op elsewhere).
+                        case "taskbarJumpList": HandleTaskbarJumpList(root); break;
                         default: _bridge.Reply(id, new { error = "Unknown action: " + action }); break;
                     }
                 }
@@ -192,6 +194,18 @@ namespace KitveiHakodeshLib
                 // the truncated form made those failures undiagnosable from the field.
                 if (id != null) _bridge.Reply(id, new { error = ex.ToString() });
             }
+        }
+
+        // Fire-and-forget (no reply): { category, items: [{ id, title, description }] }, most used first.
+        private void HandleTaskbarJumpList(JsonElement root)
+        {
+            string Text(JsonElement e, string name) =>
+                e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            var items = new System.Collections.Generic.List<TaskbarJumpList.Item>();
+            if (root.TryGetProperty("items", out var list) && list.ValueKind == JsonValueKind.Array)
+                foreach (var e in list.EnumerateArray())
+                    items.Add(new TaskbarJumpList.Item { Id = Text(e, "id"), Title = Text(e, "title"), Description = Text(e, "description") });
+            TaskbarJumpList.Set(Text(root, "category"), items);
         }
 
         private void HandleGetWordSynonyms(JsonElement root, string id)
@@ -425,6 +439,12 @@ namespace KitveiHakodeshLib
                 var dailyLearning = _pendingDailyLearning;
                 _pendingDailyLearning = null;
                 PushOpenDailyLearning(dailyLearning);
+            }
+            if (_pendingRecentLocation != null)
+            {
+                var recent = _pendingRecentLocation;
+                _pendingRecentLocation = null;
+                PushOpenRecentLocation(recent);
             }
             if (_pendingCalendarWindow)
             {

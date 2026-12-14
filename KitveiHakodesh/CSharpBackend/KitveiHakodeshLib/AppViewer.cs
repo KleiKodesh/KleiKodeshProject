@@ -198,6 +198,8 @@ namespace KitveiHakodeshLib
         private HostLink _pendingOpenBook;
         // A daily-learning link (standalone calendar) waiting for 'appReady'; only the last is kept.
         private DailyLearningLink _pendingDailyLearning;
+        // A taskbar jump list item (a home page history entry) waiting for 'appReady'; only the last is kept.
+        private RecentLocationLink _pendingRecentLocation;
         // A "--calendar" launch (the installer's calendar shortcut) waiting for 'appReady'.
         private bool _pendingCalendarWindow;
         // True once Vue has sent 'appReady' — prevents re-queueing after first mount.
@@ -597,6 +599,25 @@ namespace KitveiHakodeshLib
                 _pendingCalendarWindow = true;
             else
                 _bridge.PushEvent(new { @event = "openCalendarAppWindow" });
+        }
+
+        /// <summary>
+        /// Opens one home page history entry (a taskbar jump list item, see <see cref="TaskbarJumpList"/>);
+        /// the page opens it as a click on its home card does. Queued until 'appReady' like
+        /// <see cref="OpenBookFromHost"/>.
+        /// </summary>
+        public void OpenRecentLocationFromHost(RecentLocationLink link)
+        {
+            if (link == null) return;
+            if (!_appReady)
+                _pendingRecentLocation = link;
+            else
+                PushOpenRecentLocation(link);
+        }
+
+        private void PushOpenRecentLocation(RecentLocationLink link)
+        {
+            _bridge.PushEvent(new { @event = "hostOpenRecentLocation", id = link.LocationId });
         }
 
         private void PushOpenDailyLearning(DailyLearningLink link)

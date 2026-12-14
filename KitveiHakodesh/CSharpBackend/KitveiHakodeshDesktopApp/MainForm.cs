@@ -133,10 +133,13 @@ namespace KitveiHakodeshDesktopApp
 
             HostLink link = HostLink.TryParse(request);
             DailyLearningLink dailyLearning;
+            RecentLocationLink recent;
             if (link != null)
                 _viewer.OpenBookFromHost(link);
             else if ((dailyLearning = DailyLearningLink.TryParse(request)) != null)
                 _viewer.OpenDailyLearningFromHost(dailyLearning);
+            else if ((recent = RecentLocationLink.TryParse(request)) != null)
+                _viewer.OpenRecentLocationFromHost(recent);
             else if (System.IO.File.Exists(request))
                 _viewer.OpenFileFromPath(request);
         }

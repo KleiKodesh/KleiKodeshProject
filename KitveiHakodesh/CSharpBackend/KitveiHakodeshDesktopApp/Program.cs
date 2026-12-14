@@ -169,6 +169,7 @@ namespace KitveiHakodeshDesktopApp
                 AppViewer.StartSharedEnvironment(MainForm.WebCacheFolder);
             }
             KitveiHakodeshLib.LocalFile.WindowsRecentDocuments.Enabled = true;
+            KitveiHakodeshLib.TaskbarJumpList.Enabled = true;
             // Before the form: the receiver must exist the moment the mutex is ours, so
             // launches that race our startup (a multi-file Explorer open) find it.
             _receiver = new OpenRequestReceiver();
@@ -467,7 +468,8 @@ namespace KitveiHakodeshDesktopApp
             if (args.Length < 2) return null;
             string candidate = args[1];
             // Order matters only for clarity: a URL can never be an existing file path.
-            if (HostLink.TryParse(candidate) != null || DailyLearningLink.TryParse(candidate) != null) return candidate;
+            if (HostLink.TryParse(candidate) != null || DailyLearningLink.TryParse(candidate) != null
+                || RecentLocationLink.TryParse(candidate) != null) return candidate;
             return File.Exists(candidate) ? candidate : null;
         }
 

@@ -1,3 +1,4 @@
 {
-  "fileOpenFailed": "Opening the file failed"
+  "fileOpenFailed": "Opening the file failed",
+  "taskbarJumpListCategory": "Recently opened"
 }
