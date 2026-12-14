@@ -102,6 +102,11 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
   /** The caret at the end of the document (Ctrl+End), in the editing host. */
   async function caretToEnd() {
     await page.locator('[data-fast-doc-view-text-root]:visible').last().click()
+    // the click can land beside the text (an empty last row): the editing host takes the focus, as a user's click would
+    await page.evaluate(() => {
+      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+      if (host && !host.contains(document.activeElement)) host.focus()
+    })
     await page.keyboard.press('Control+End')
     await sleep(100)
   }
@@ -718,6 +723,11 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
   await check('notebook: 50k paragraphs pasted and saved', async () => {
     const lines = Array.from({ length: 50_000 }, (_, i) => `שורה ${i}`).join('\n')
     await page.locator('[data-fast-doc-view-text-root]:visible').last().click()
+    // the click can land beside the text (an empty last row): the editing host takes the focus, as a user's click would
+    await page.evaluate(() => {
+      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+      if (host && !host.contains(document.activeElement)) host.focus()
+    })
     await page.keyboard.press('Control+End')
     await page.evaluate((text) => window.__fastDocViewTest.pastePlain(text), lines)
     await waitFor('50k paragraphs', async () => (await fdv()).blockCount >= 50_000, 60_000)
