@@ -2153,10 +2153,10 @@ namespace KitveiHakodesh.Core.SeforimDb
         public static string ParallelLinksToBook(int count) => $@"
             SELECT k.readerLine, k.other, o.lineIndex, k.typeId FROM (
                 SELECT sourceLineId AS readerLine, targetLineId AS other, connectionTypeId AS typeId
-                FROM link WHERE sourceLineId IN ({InPlaceholders("p", count)}) AND targetBookId = @b
+                FROM link WHERE sourceLineId IN ({InPlaceholders("p", count)}) AND +targetBookId = @b
                 UNION ALL
                 SELECT targetLineId, sourceLineId, connectionTypeId
-                FROM link WHERE targetLineId IN ({InPlaceholders("p", count)}) AND sourceBookId = @b
+                FROM link WHERE targetLineId IN ({InPlaceholders("p", count)}) AND +sourceBookId = @b
             ) k JOIN line o ON o.id = k.other";
 
         public const string ParallelConnectionTypeByName = "SELECT id FROM connection_type WHERE name = @name";
@@ -2165,7 +2165,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// (links run base -> commentary; (connectionTypeId, targetLineId) index).</summary>
         public static string ParallelBaseByLinks(int count) => $@"
             SELECT sourceBookId FROM link
-            WHERE connectionTypeId = @type AND targetLineId IN ({InPlaceholders("p", count)}) AND sourceBookId != @bookId
+            WHERE connectionTypeId = @type AND targetLineId IN ({InPlaceholders("p", count)}) AND +sourceBookId != @bookId
             GROUP BY sourceBookId ORDER BY COUNT(*) DESC LIMIT 1";
 
         public const string ParallelDeclaredBases = "SELECT baseBookId FROM book_base_text WHERE bookId = @bookId AND baseBookId != @bookId";
@@ -2175,7 +2175,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         public static string ParallelBaseLinkRefs(int count) => $@"
             SELECT s.heRef, t.heRef FROM link k
             JOIN line s ON s.id = k.sourceLineId JOIN line t ON t.id = k.targetLineId
-            WHERE k.connectionTypeId = @type AND k.targetLineId IN ({InPlaceholders("p", count)}) AND k.sourceBookId = @base
+            WHERE k.connectionTypeId = @type AND k.targetLineId IN ({InPlaceholders("p", count)}) AND +k.sourceBookId = @base
               AND s.heRef IS NOT NULL AND t.heRef IS NOT NULL";
 
         /// <summary>The TOC heading at or before a line (index walk backward from the line).</summary>
