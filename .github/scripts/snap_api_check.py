@@ -125,6 +125,77 @@ def fmt(h):
     return ','.join(str(k) for k in sorted(h)) if h else '-'
 
 
+def func_range(a):
+    import bisect
+    i = bisect.bisect_right(starts, a)
+    end = starts[i] if i < len(starts) else a + 0x1000
+    return a, min(end, a + 0x4000)
+
+
+def func_guids(a):
+    """GUIDs a function compares or references, in code order. Handles the WRL inline compare
+    (cmp dword [reg], imm32 then the other 12 bytes loaded RIP-relative) and plain RIP-relative GUIDs."""
+    out = []
+    start, end = func_range(a)
+    pending = None
+    for ins in cs.disasm(rd(start, end - start), start):
+        if ins.mnemonic == 'cmp' and len(ins.operands) == 2 and ins.operands[0].type == capstone.x86.X86_OP_MEM \
+                and ins.operands[0].mem.disp == 0 and ins.operands[0].size == 4 \
+                and ins.operands[0].mem.base not in (capstone.x86.X86_REG_RIP, capstone.x86.X86_REG_RSP) \
+                and ins.operands[1].type == capstone.x86.X86_OP_IMM:
+            pending = ins.operands[1].imm & 0xffffffff
+            continue
+        for op in ins.operands:
+            if op.type == capstone.x86.X86_OP_MEM and op.mem.base == capstone.x86.X86_REG_RIP:
+                t = ins.address + ins.size + op.mem.disp
+                if not (BASE <= t < BASE + SIZE):
+                    continue
+                hit = pending is not None and struct.unpack('<I', rd(t - 4, 4))[0] == pending
+                pending = None
+                if hit:
+                    g = str(uuid.UUID(bytes_le=bytes(rd(t - 4, 16))))
+                elif by_addr.get(t, '').startswith('_GUID_'):
+                    g = str(uuid.UUID(bytes_le=bytes(rd(t, 16))))
+                else:
+                    continue
+                if g not in out:
+                    out.append(g)
+    return out
+
+
+def snap2_iids():
+    """IIDs in CShellSnapComponent's CanCastTo for the interface list holding ISnapComponent2,
+    labelled by position in the template's interface list. Returns {iface: iid}."""
+    res = {}
+    for a, n in by_addr.items():
+        if not n.startswith('?CanCastTo@?$ImplementsHelper@') or 'UISnapComponent2@' not in n:
+            continue
+        m = re.search(r'@@\$0[0-9A-F]?(U.*?)@Details@WRL@Microsoft@@', n)
+        if not m:
+            continue
+        ifaces = re.findall(r'U(I\w+?)@', m.group(1))
+        if not ifaces or ifaces[0] not in ('ISnapComponent', 'ISnapComponent2'):
+            continue
+        gl = func_guids(a)
+        if len(gl) != len(ifaces):
+            gl = [gl[0] if gl else '?'] + ['?'] * (len(ifaces) - 1)  # only the first compare is sure
+        for i, g in zip(ifaces, gl):
+            if g == '?':
+                continue
+            if res.get(i, g) != g:
+                res[i] = 'CONFLICT'
+            else:
+                res[i] = g
+    return res
+
+
+def init_guids():
+    for a, n in by_addr.items():
+        if n.startswith('?RuntimeClassInitialize@CShellSnapComponent@@'):
+            return func_guids(a)
+    return []
+
+
 ver = ''
 try:
     pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_RESOURCE']])
@@ -156,7 +227,11 @@ def sig(h, ref):
     return 'y' if not bad else 'CHANGED:' + ';'.join(bad)
 
 
+ci = snap2_iids()
 print(json.dumps({
+    'snap2_found_iid': ci.get('ISnapComponent2', '-'),
+    'snap1_found_iid': ci.get('ISnapComponent', '-'),
+    'init_guids': ' '.join(g[:8] for g in init_guids()) or '-',
     'file_version': ver,
     'symbols': len(by_addr),
     'snap2_iid': 'y' if present(IID_SNAP2) else 'n',
