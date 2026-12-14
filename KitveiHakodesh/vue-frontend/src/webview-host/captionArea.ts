@@ -37,6 +37,17 @@ function start(): void {
 /** Until the host reports: four caption buttons of 46px, 32px high (FluentChromeTabs' defaults). */
 const FALLBACK: CaptionArea = { windowKey: '', width: 4 * 46, height: 32, maximized: false, onLeft: false }
 
+/**
+ * True while window <windowKey> is in full screen: the host hides its title bar then and reports an
+ * empty corner (FluentChromeTabsForm.CaptionButtonsBounds). Its real state, unlike comparing the
+ * page size with the screen, which a maximized window under an auto-hidden taskbar also matches.
+ */
+export function isCaptionHidden(windowKey: string): boolean {
+  start()
+  const area = areas.get(windowKey)
+  return !!area && area.height <= 0
+}
+
 /** Window <windowKey>'s caption-button corner (CSS px), live. */
 export function useCaptionArea(windowKey: string): ComputedRef<CaptionArea> {
   start()

@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { ref, onMounted, onBeforeUnmount } from 'vue'
-import { useEventListener } from '@vueuse/core'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { useWindowSize } from '@vueuse/core'
 import { isFullscreenWindow } from '@/utils/isWindowFullscreen'
+import { useAppWindowKey } from '@/composables/appWindow'
 
 const hostWindow = useHostWindow()
+const windowKey = useAppWindowKey()
 
 const currentTime = ref('')
-const isFullscreen = ref(false)
-
-function checkFullscreen() {
-  isFullscreen.value = isFullscreenWindow(hostWindow)
-}
+// Live: the window's size (browser hosts) and the host's full-screen report (desktop app) both re-run it.
+const { width, height } = useWindowSize({ window: hostWindow })
+const isFullscreen = computed(() => (void width.value, void height.value, isFullscreenWindow(hostWindow, windowKey)))
 
 function updateTime() {
   const now = new Date()
@@ -22,10 +22,7 @@ function updateTime() {
 
 let intervalId: ReturnType<typeof setInterval>
 
-useEventListener(hostWindow, 'resize', checkFullscreen)
-
 onMounted(() => {
-  checkFullscreen()
   updateTime()
   intervalId = setInterval(updateTime, 10_000)
 })

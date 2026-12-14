@@ -533,7 +533,7 @@ export const useTabStore = defineStore('tabs', () => {
    * fullscreen) openTab would replace the tab being read.
    */
   function openTabAt(entry: Tab, position: LocationPosition | undefined, windowKey: string, index: number, keepPin = false, split?: SplitPaneSnapshot) {
-    if (!hasNativeChromeTabs || isWindowFullscreen()) return
+    if (!hasNativeChromeTabs || isWindowFullscreen(windowKey)) return
     const { id: _id, pinned, windowKey: _window, ...fields } = entry
     const patch: Omit<Tab, 'id'> = { ...fields, windowKey }
     if (keepPin && pinned) patch.pinned = true
@@ -1460,7 +1460,7 @@ export const useTabStore = defineStore('tabs', () => {
    * restore both land in one tab as a result.
    */
   function openTab(partial: Omit<Tab, 'id'>) {
-    if (!hasNativeChromeTabs || isWindowFullscreen()) {
+    if (!hasNativeChromeTabs || isWindowFullscreen(partial.windowKey ?? focusedWindow.value)) {
       updateActiveTab({ ...partial, navNonce: nextNavNonce() })
       return activeTab.value
     }

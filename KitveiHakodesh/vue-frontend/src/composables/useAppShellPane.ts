@@ -129,7 +129,7 @@ export function useAppShellPane() {
 
   function openTab(partial: Omit<Tab, 'id'>) {
     // A host without a tab strip opens in place: in the second pane that is the pane itself.
-    if (splitPaneTabId && (!hasNativeChromeTabs || isWindowFullscreen())) {
+    if (splitPaneTabId && (!hasNativeChromeTabs || isWindowFullscreen(windowKey))) {
       updateActiveTab({ ...partial, navNonce: tabStore.nextNavNonce() })
       return activeTab.value
     }

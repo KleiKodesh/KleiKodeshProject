@@ -41,11 +41,12 @@ export function useKeepScreenOn() {
   // the periodic check - a closed window sends nothing.
   let activeWindow: HostWindow = activeHostWindow()
   const visibility = ref<DocumentVisibilityState>(activeWindow.document.visibilityState)
-  const isFullscreen = ref(isWindowFullscreen())
+  // Live: the host's full-screen report (desktop app) can land after the resize that ran resync().
+  const isFullscreen = computed(() => isWindowFullscreen(tabStore.focusedWindow))
+  watch(isFullscreen, () => void syncWakeLock())
   function resync() {
     activeWindow = activeHostWindow()
     visibility.value = activeWindow.document.visibilityState
-    isFullscreen.value = isWindowFullscreen()
     void syncWakeLock()
   }
 
