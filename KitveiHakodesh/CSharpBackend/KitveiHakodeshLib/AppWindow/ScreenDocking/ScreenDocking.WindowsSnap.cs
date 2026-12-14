@@ -39,9 +39,31 @@ namespace KitveiHakodeshLib.AppWindow
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         private delegate int SnapWindowWithZOrderFn(IntPtr self, ulong hwnd, ulong insertAfter, WinRtRect rect, int options);
 
+        // The snap component, kept for the process (a COM handle, like any open interface; never results).
+        private static IntPtr _snapComponent;
+
+        // Where the shell itself last snapped each window. A window moved by our code since (a line
+        // drag sets bounds directly) keeps Windows' arranged flag, so frame + flag alone do not
+        // prove the shell knows its zone: only this does.
+        private static readonly System.Collections.Generic.Dictionary<Form, Rectangle> ShellZones = new System.Collections.Generic.Dictionary<Form, Rectangle>();
+
+        // Asked of the shell, in place, but not yet reported arranged by Windows.
+        private static readonly System.Collections.Generic.Dictionary<Form, Rectangle> PendingSnaps = new System.Collections.Generic.Dictionary<Form, Rectangle>();
+
+        /// <summary>A window waiting for Windows to mark it snapped: recorded once Windows has (WM_WINDOWPOSCHANGED).</summary>
+        private static void ConfirmPendingSnap(Form window)
+        {
+            if (!PendingSnaps.TryGetValue(window, out Rectangle zone)) return;
+            if (window.IsDisposed || !window.IsHandleCreated || VisibleBounds(window) != zone) { PendingSnaps.Remove(window); return; }
+            if (!IsArranged(window.Handle)) return;
+            PendingSnaps.Remove(window);
+            ShellZones[window] = zone;
+        }
+
         /// <summary>
         /// Puts the window's visible frame on <paramref name="visible"/> (physical pixels) by Windows
-        /// snap. True only when Windows reports it arranged exactly there; false = place it yourself.
+        /// snap. True when it is exactly there and the shell took the call (Windows marks it arranged
+        /// at once or by its next WM_WINDOWPOSCHANGED); false = place it yourself.
         /// </summary>
         private static bool TrySnapToZone(Form window, Rectangle visible)
         {
@@ -49,34 +71,52 @@ namespace KitveiHakodeshLib.AppWindow
             IntPtr hwnd = window.Handle;
             try
             {
-                // Already there and arranged: nothing to ask the shell for.
-                if (!IsIconic(hwnd) && VisibleBounds(window) == visible && IsArranged(hwnd)) return true;
+                if (IsIconic(hwnd)) ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                // Already put there by the shell and still there: nothing to ask it for.
+                ConfirmPendingSnap(window);
+                if (ShellZones.TryGetValue(window, out Rectangle known) && known == visible
+                    && VisibleBounds(window) == visible && IsArranged(hwnd)) return true;
+                ShellZones.Remove(window);
+                // Asked before, and Windows never marked it snapped: say so (once), and ask again.
+                if (PendingSnaps.TryGetValue(window, out Rectangle waited) && waited == visible)
+                    ReportSnapFailure("ScreenDocking.TrySnapToZone", new InvalidOperationException(
+                        "Windows snap never marked the window arranged: zone " + visible));
+                PendingSnaps.Remove(window);
 
-                IntPtr snap = CreateSnapComponent();
-                if (snap == IntPtr.Zero) return false;
-                try
+                // The shell's own move can land after the call returns (measured: some calls returned
+                // with the frame still in its old place). Placed by us first, the window is in its zone
+                // at once whatever the shell's timing; the shell then only records it as snapped.
+                if (VisibleBounds(window) != visible) SetVisibleBounds(window, visible);
+
+                var rect = new WinRtRect { X = visible.X, Y = visible.Y, Width = visible.Width, Height = visible.Height };
+                // Keep its place in the window order: insert after the window now above it (none = top).
+                IntPtr above = GetWindow(hwnd, GW_HWNDPREV);
+                if (!CallSnap(hwnd, above, rect, out int hr)) return false;
+                if (hr == RPC_E_DISCONNECTED || hr == RPC_S_SERVER_UNAVAILABLE)
                 {
-                    if (IsIconic(hwnd)) ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                    var fn = Marshal.GetDelegateForFunctionPointer<SnapWindowWithZOrderFn>(VtableSlot(snap, SnapWindowWithZOrderSlot));
-                    var rect = new WinRtRect { X = visible.X, Y = visible.Y, Width = visible.Width, Height = visible.Height };
-                    // Keep its place in the window order: insert after the window now above it (none = top).
-                    IntPtr above = GetWindow(hwnd, GW_HWNDPREV);
-                    int hr = fn(snap, (ulong)hwnd.ToInt64(), (ulong)above.ToInt64(), rect, SnapOptions);
-                    if (hr < 0)
-                    {
-                        ReportSnapFailure("ScreenDocking.TrySnapToZone",
-                            new COMException("SnapWindowWithZOrder failed for zone " + visible, hr));
-                        return false;
-                    }
+                    // Explorer restarted: the kept component is dead. Get a new one, once.
+                    DropSnapComponent();
+                    if (!CallSnap(hwnd, above, rect, out hr)) return false;
                 }
-                finally { Marshal.Release(snap); }
+                if (hr < 0)
+                {
+                    ReportSnapFailure("ScreenDocking.TrySnapToZone",
+                        new COMException("SnapWindowWithZOrder failed for zone " + visible, hr));
+                    return false;
+                }
 
                 Rectangle got = VisibleBounds(window);
-                bool arranged = IsArranged(hwnd), iconic = IsIconic(hwnd);
-                if (got == visible && arranged && !iconic) return true;
-                ReportSnapFailure("ScreenDocking.TrySnapToZone", new InvalidOperationException(
-                    "Windows snap did not land: zone " + visible + ", frame " + got + ", arranged " + arranged + ", iconic " + iconic));
-                return false;
+                if (got != visible)
+                {
+                    ReportSnapFailure("ScreenDocking.TrySnapToZone", new InvalidOperationException(
+                        "Windows snap moved the window off its zone: zone " + visible + ", frame " + got));
+                    return false;
+                }
+                if (IsArranged(hwnd)) ShellZones[window] = visible;
+                // Not marked snapped yet (the shell does it after the call at times): confirmed by
+                // the window's next WM_WINDOWPOSCHANGED or its next placement.
+                else PendingSnaps[window] = visible;
+                return true;
             }
             catch (Exception ex)
             {
@@ -85,7 +125,29 @@ namespace KitveiHakodeshLib.AppWindow
             }
         }
 
-        // A fresh ISnapComponent2 (caller releases), or zero. The working IID is found once.
+        private const int RPC_E_DISCONNECTED = unchecked((int)0x80010108), RPC_S_SERVER_UNAVAILABLE = unchecked((int)0x800706BA);
+
+        // False: no snap component to call (CreateSnapComponent reported why).
+        private static bool CallSnap(IntPtr hwnd, IntPtr above, WinRtRect rect, out int hr)
+        {
+            hr = 0;
+            if (_snapComponent == IntPtr.Zero) _snapComponent = CreateSnapComponent();
+            if (_snapComponent == IntPtr.Zero) return false;
+            var fn = Marshal.GetDelegateForFunctionPointer<SnapWindowWithZOrderFn>(VtableSlot(_snapComponent, SnapWindowWithZOrderSlot));
+            hr = fn(_snapComponent, (ulong)hwnd.ToInt64(), (ulong)above.ToInt64(), rect, SnapOptions);
+            return true;
+        }
+
+        private static void DropSnapComponent()
+        {
+            IntPtr old = _snapComponent;
+            _snapComponent = IntPtr.Zero;
+            if (old != IntPtr.Zero)
+                try { Marshal.Release(old); }
+                catch (Exception ex) { ReportSnapFailure("ScreenDocking.DropSnapComponent", ex); }
+        }
+
+        // A new ISnapComponent2 (the caller owns the reference), or zero. The working IID is found once.
         private static IntPtr CreateSnapComponent()
         {
             Guid clsid = ClsidImmersiveShell, iidSp = IidServiceProvider;
@@ -125,6 +187,65 @@ namespace KitveiHakodeshLib.AppWindow
             }
             finally { Marshal.Release(provider); }
         }
+
+
+        /// <summary>
+        /// A window our code takes out of its place: Windows forgets it was snapped (no longer
+        /// arranged), and it stays exactly where it is. A drag by the reader has done this already.
+        /// </summary>
+        private static void ClearWindowsSnap(Form window)
+        {
+            if (window == null) return;
+            ForgetShellSnap(window);
+            if (window == _closingWindow || window.IsDisposed || !window.IsHandleCreated) return;
+            IntPtr hwnd = window.Handle;
+            if (IsIconic(hwnd) || !IsArranged(hwnd)) return;
+            try
+            {
+                // SetWindowPlacement in the normal state, its normal rectangle the one it has now: Windows
+                // forgets the snap and the window does not move (measured: ShowWindow(SW_RESTORE) also
+                // un-snaps, but jumps the window back to its size from before the snap).
+                Rectangle keep = window.Bounds;
+                var wp = new WINDOWPLACEMENT { length = Marshal.SizeOf(typeof(WINDOWPLACEMENT)) };
+                if (!GetWindowPlacement(hwnd, ref wp)) return;
+                // The normal rectangle is in workspace coordinates (relative to the working area),
+                // except for a tool window, whose is in screen coordinates.
+                Screen screen = Screen.FromHandle(hwnd);
+                bool toolWindow = (GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0;
+                int dx = toolWindow ? 0 : screen.WorkingArea.Left - screen.Bounds.Left;
+                int dy = toolWindow ? 0 : screen.WorkingArea.Top - screen.Bounds.Top;
+                wp.showCmd = SW_SHOWNOACTIVATE;
+                wp.flags = 0;
+                wp.rcNormalPosition = new RECT { Left = keep.Left - dx, Top = keep.Top - dy, Right = keep.Right - dx, Bottom = keep.Bottom - dy };
+                SetWindowPlacement(hwnd, ref wp);
+            }
+            catch (Exception ex) { ReportSnapFailure("ScreenDocking.ClearWindowsSnap", ex); }
+        }
+
+        // What we know of the shell's snap of a window, dropped (the window leaves, or closes).
+        private static void ForgetShellSnap(Form window)
+        {
+            ShellZones.Remove(window);
+            PendingSnaps.Remove(window);
+        }
+
+        // A window closing now (no unsnap call for it), and one undocked by the reader's drag (unsnapped when the drag ends if still snapped).
+        private static Form _closingWindow, _unsnapAfterDrag;
+        private static Size _unsnapAfterDragSize;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WINDOWPLACEMENT { public int length, flags, showCmd; public Point ptMinPosition, ptMaxPosition; public RECT rcNormalPosition; }
+
+        private const int GWL_EXSTYLE = -20;
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr hwnd, int index);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowPlacement(IntPtr hwnd, ref WINDOWPLACEMENT placement);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPlacement(IntPtr hwnd, ref WINDOWPLACEMENT placement);
 
         // Each kind of failure is reported once per process (a layout runs often; one report says it all).
         private static readonly System.Collections.Generic.HashSet<string> ReportedSnapFailures = new System.Collections.Generic.HashSet<string>();

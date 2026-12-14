@@ -329,6 +329,7 @@ namespace KitveiHakodeshLib.AppWindow
                 }
             PreDockBounds.Remove(window);
             SetSquareCorners(window, false);
+            ClearWindowsSnap(window);
         }
 
         private static void ReleaseGroup(SnapGroup group)
@@ -348,7 +349,7 @@ namespace KitveiHakodeshLib.AppWindow
         /// Takes a window out of its group (closed, or dragged out): its neighbour takes its
         /// place. True when it was docked.
         /// </summary>
-        private static bool Undock(Form window, bool restoreSize, bool comingBack = false)
+        private static bool Undock(Form window, bool restoreSize, bool comingBack = false, bool byUserDrag = false)
         {
             SnapGroup group = GroupOf(window, out int slotIndex, out _);
             if (group == null) return false;
@@ -357,6 +358,11 @@ namespace KitveiHakodeshLib.AppWindow
             else slot.B = null;
             slot.Split = 0.5;
             SetSquareCorners(window, false);
+            // Windows' snapped state goes with the place (ScreenDocking.WindowsSnap.cs). Not in the
+            // middle of the reader's drag: Windows unsnaps a dragged window itself; whatever is left
+            // is cleared when the drag ends (AfterWindowMessage).
+            if (byUserDrag) { ForgetShellSnap(window); _unsnapAfterDrag = window; }
+            else if (!comingBack) ClearWindowsSnap(window);
             if (!restoreSize) PreDockBounds.Remove(window);
             if (group.Slots[0].IsEmpty && group.Slots[1].IsEmpty) { SnapGroups.Remove(group); UpdateGroupTaskbarEntries(); UpdateGapFillers(); return true; }
             FillEmptiedHalf(group);
@@ -521,13 +527,13 @@ namespace KitveiHakodeshLib.AppWindow
             if (!IsDocked(window)) return;
             Rectangle before;
             bool known = PreDockBounds.TryGetValue(window, out before);
-            Undock(window, restoreSize: true);
+            Undock(window, restoreSize: true, byUserDrag: true);
             PreDockBounds.Remove(window);
             // Out of its group, it is no longer kept beneath its lower neighbour (its shadow): the
             // window being dragged is in front of everything.
             const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10;
             if (window.IsHandleCreated) SetWindowPos(window.Handle, IntPtr.Zero, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
-            if (!known) return;
+            if (!known) { _unsnapAfterDragSize = new Size(proposed.Right - proposed.Left, proposed.Bottom - proposed.Top); return; }
             Point cursor = Cursor.Position;
             int width = proposed.Right - proposed.Left;
             double share = width > 0 ? (cursor.X - proposed.Left) / (double)width : 0.5;
@@ -535,6 +541,7 @@ namespace KitveiHakodeshLib.AppWindow
             proposed.Left = newLeft;
             proposed.Right = newLeft + before.Width;
             proposed.Bottom = proposed.Top + before.Height;
+            _unsnapAfterDragSize = before.Size;
         }
 
         /// <summary>A docked window was restored from maximized: back in its place.</summary>

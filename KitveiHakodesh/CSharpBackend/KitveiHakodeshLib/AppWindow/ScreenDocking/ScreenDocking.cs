@@ -73,7 +73,11 @@ namespace KitveiHakodeshLib.AppWindow
             window.VisibleChanged += (s, e) => { if (window.Visible) UpdateMemberTaskbarButtons(); };
             window.FormClosed += (s, e) =>
             {
-                Forget(window);
+                _closingWindow = window; // no Windows unsnap call for a window going away
+                try { Forget(window); }
+                finally { _closingWindow = null; }
+                ForgetShellSnap(window);
+                if (_unsnapAfterDrag == window) _unsnapAfterDrag = null;
                 Windows.Remove(window);
                 LastRelayoutCell.Remove(window);
             };
@@ -197,12 +201,24 @@ namespace KitveiHakodeshLib.AppWindow
             const int WM_MOVING = 0x0216, WM_EXITSIZEMOVE = 0x0232, WM_WINDOWPOSCHANGED = 0x0047;
             const uint SWP_NOZORDER = 0x4;
             if (m.Msg == WM_MOVING) OnWindowMoving(window);
-            else if (m.Msg == WM_EXITSIZEMOVE) { OnWindowMoveEnded(window); EndLineDrag(); }
+            else if (m.Msg == WM_EXITSIZEMOVE)
+            {
+                OnWindowMoveEnded(window);
+                EndLineDrag();
+                // Dragged out of its place and let go free at the size it was given: Windows must not
+                // still count it snapped. A different size = Windows' own snap took it at the drop: kept.
+                if (_unsnapAfterDrag == window)
+                {
+                    _unsnapAfterDrag = null;
+                    if (!IsDocked(window) && window.Bounds.Size == _unsnapAfterDragSize) ClearWindowsSnap(window);
+                }
+            }
             else if (m.Msg == WM_WINDOWPOSCHANGED && m.LParam != IntPtr.Zero)
             {
                 // Raised or lowered: its group's fillers go back beneath it (ScreenDocking.GapFiller.cs).
                 var pos = (WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(WINDOWPOS));
                 if ((pos.flags & SWP_NOZORDER) == 0) OnMemberWindowOrderChanged(window);
+                ConfirmPendingSnap(window); // the shell marked it snapped after its call returned (ScreenDocking.WindowsSnap.cs)
             }
         }
     }
