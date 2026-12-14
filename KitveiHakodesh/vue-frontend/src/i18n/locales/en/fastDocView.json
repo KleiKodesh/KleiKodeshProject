@@ -159,6 +159,7 @@
       "Field": "the selection is inside a field.",
       "TrackedChange": "the selection has a tracked deletion.",
       "Style": "the notebook has no such style.",
+      "ChangedOutside": "the file changed on disk while it was being edited.",
       "Other": "the content there is not supported yet."
     }
   },

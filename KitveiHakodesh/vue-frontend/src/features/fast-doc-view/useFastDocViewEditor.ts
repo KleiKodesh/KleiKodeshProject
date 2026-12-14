@@ -62,6 +62,12 @@ export interface FastDocViewReplayedInput {
   cut?: CapturedSelection
 }
 
+/** The refusal reasons the page names (DocxEditRefusal); any other is 'Other'. ChangedOutside: a big file changed on disk during edits. */
+const EDIT_REFUSAL_REASONS = ['Field', 'TrackedChange', 'Style', 'ChangedOutside'] as const
+export function editRefusalReason(told: unknown): (typeof EDIT_REFUSAL_REASONS)[number] | 'Other' {
+  return (EDIT_REFUSAL_REASONS as readonly unknown[]).includes(told) ? told as (typeof EDIT_REFUSAL_REASONS)[number] : 'Other'
+}
+
 export function useFastDocViewEditor(options: {
   session: FastDocViewEditingSession
   fastDocument: Pick<ReturnType<typeof useFastDocViewDocument>,
@@ -1622,8 +1628,7 @@ export function useFastDocViewEditor(options: {
   function formatRefusal(error: unknown): string | null {
     const typed = typedServiceError(error)
     if (typed?.code !== FAST_DOC_VIEW_EDIT_REFUSED) return null
-    const told = typed.data.reason
-    const reason = told === 'Field' || told === 'TrackedChange' || told === 'Style' ? told : 'Other'
+    const reason = editRefusalReason(typed.data.reason)
     return t('fastDocView.formatBar.refused', { reason: t(`fastDocView.formatBar.refusedReason.${reason}`) })
   }
 
