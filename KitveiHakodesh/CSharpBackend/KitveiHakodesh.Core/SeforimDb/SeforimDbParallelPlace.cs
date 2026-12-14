@@ -60,7 +60,7 @@ namespace KitveiHakodesh.Core.SeforimDb
     /// </summary>
     public sealed partial class SeforimDbQueries
     {
-        private const string ParallelFormat = "p3";
+        private const string ParallelFormat = "p4";
         private const char PartSeparator = '\u001F';
         /// <summary>How far back the reader's line may borrow a preceding line's links (same citation only).</summary>
         private const int ParallelLookBack = 8;
@@ -265,7 +265,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             int i = Array.IndexOf(p.Parts, part);
             if (i >= 0) return i;
-            // Citations that write no part are in the book's default part.
+            // A book with no default part keeps "" for its citations that write none.
             return string.Equals(p.DefaultPart, part, StringComparison.Ordinal) ? Array.IndexOf(p.Parts, "") : -1;
         }
 
@@ -280,7 +280,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 if (rows.Count == 0) return null;
                 // A part the profile's sample did not see has no known place in the order: stepped over.
                 foreach (var row in rows)
-                    if (ParallelRef.Parse(row.HeRef) is { } r && Array.IndexOf(p.Parts, r.Part) is int ord && ord >= 0)
+                    if (ParallelRef.Parse(row.HeRef) is { } r && Array.IndexOf(p.Parts, r.Part.Length > 0 ? r.Part : p.DefaultPart) is int ord && ord >= 0)
                         return new ParallelProbe(row, r, ord);
                 fromIndex = rows[^1].LineIndex + 1;
             }
@@ -424,22 +424,17 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// check), its base book, and the n2 check against the base over the sampled lines' links.</summary>
         private ParallelProfile Build(ParallelReads reads, int bookId, int depth, long lineCount)
         {
-            var parts = new List<string>();
-            var partCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-            (int, int, int)? previous = null;
-            long ordered = 0, pairs = 0;
             int step = (int)Math.Max(1, lineCount / ProfileSampleLines);
             var sample = reads.ReadRefSample(bookId, step);
+            var refs = new List<ParallelRef>();
             var refLines = new List<int>();
+            var ownCounts = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var (id, heRef) in sample)
             {
                 if (ParallelRef.Parse(heRef) is not { } r) continue;
+                refs.Add(r);
                 refLines.Add(id);
-                if (!partCounts.TryGetValue(r.Part, out int n)) parts.Add(r.Part);
-                partCounts[r.Part] = n + 1;
-                var k = (parts.IndexOf(r.Part), r.Siman, r.Seif);
-                if (previous is { } prev) { pairs++; if (k.CompareTo(prev) >= 0) ordered++; }
-                previous = k;
+                ownCounts[r.Part] = ownCounts.GetValueOrDefault(r.Part) + 1;
             }
             var linkSample = new List<int>();
             for (int i = 0; i < ProfileLinkSampleLines && refLines.Count > 0; i++)
@@ -447,7 +442,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 int id = refLines[(int)((long)i * refLines.Count / ProfileLinkSampleLines)];
                 if (linkSample.Count == 0 || linkSample[^1] != id) linkSample.Add(id);
             }
-            bool hasRefs = parts.Count > 0;
+            bool hasRefs = refs.Count > 0;
 
             int? commentaryType = reads.ReadConnectionTypeId("COMMENTARY");
             int? baseId = null;
@@ -456,9 +451,23 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (baseId == bookId) baseId = null;
 
             ParallelProfile? baseProfile = baseId is int b && depth < 3 ? Profile(reads, b, depth + 1) : null;
-            // The part most of its citations are in; a book that mostly writes none is in its base's.
-            string ownMain = partCounts.OrderByDescending(kv => kv.Value).Select(kv => kv.Key).FirstOrDefault() ?? "";
+            // The part most of its citations are in; a book that mostly writes none is in its base's. Its
+            // citations with no part are in that default part.
+            string ownMain = ownCounts.OrderByDescending(kv => kv.Value).Select(kv => kv.Key).FirstOrDefault() ?? "";
             string defaultPart = ownMain.Length > 0 ? ownMain : baseProfile?.DefaultPart ?? "";
+
+            // The order check runs over the parts as resolved (no part = the default part).
+            var parts = new List<string>();
+            (int, int, int)? previous = null;
+            long ordered = 0, pairs = 0;
+            foreach (var r in refs)
+            {
+                string part = r.Part.Length > 0 ? r.Part : defaultPart;
+                if (!parts.Contains(part)) parts.Add(part);
+                var k = (parts.IndexOf(part), r.Siman, r.Seif);
+                if (previous is { } prev) { pairs++; if (k.CompareTo(prev) >= 0) ordered++; }
+                previous = k;
+            }
 
             bool n2IsBaseSeif = true;
             if (baseId is int baseBook && commentaryType is int type)

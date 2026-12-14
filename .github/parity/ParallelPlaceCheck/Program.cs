@@ -98,6 +98,8 @@ List<(int A, int B)> Truth(int a, int b) =>
 
 var rnd = new Random(7);
 var timesRefs = new List<double>(); var timesFull = new List<double>();
+// Reader line, target book: the statement timings below rerun the resolver's statements on these.
+var stmtSamples = new List<(int Line, int Target)>();
 void Score(string name, int A, int B, List<(int A, int B)> truth)
 {
     // Every line the reader's line is linked to counts as right ("inLinks"): a base seif links to
@@ -110,6 +112,7 @@ void Score(string name, int A, int B, List<(int A, int B)> truth)
         var mix = new SortedDictionary<string, int>(StringComparer.Ordinal);
         foreach (var (ra, tb) in sample)
         {
+            if (links && stmtSamples.Count < 4000) stmtSamples.Add((ra, B));
             var t0 = Stopwatch.GetTimestamp();
             var res = db.ResolveParallelPlace(A, ra, B, null, links);
             (links ? timesFull : timesRefs).Add(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
@@ -159,3 +162,51 @@ foreach (int b in bases.Where(b => label[b] is "OC" or "Tur"))
 string Stats(List<double> t) { t.Sort(); return t.Count == 0 ? "n=0" : $"n={t.Count} median={t[t.Count / 2]:F2}ms p95={t[(int)(t.Count * 0.95)]:F2}ms max={t[^1]:F2}ms"; }
 Console.WriteLine($"TIMING refs-only warm {Stats(timesRefs)}");
 Console.WriteLine($"TIMING full warm {Stats(timesFull)}");
+
+// Each resolver statement on its own (the same SQL strings Core runs): its query plan once, then its
+// time over the sampled reader lines. ASCII only (plans name tables and indexes).
+void Stmt(string name, string sql, Func<(int Line, int Target), (string, object)[]?> args)
+{
+    var times = new List<double>();
+    bool planned = false;
+    foreach (var smp in stmtSamples.Take(600))
+    {
+        var ps = args(smp);
+        if (ps == null) continue;
+        if (!planned)
+        {
+            using var e = c.CreateCommand(); e.CommandText = "EXPLAIN QUERY PLAN " + sql;
+            foreach (var (n, v) in ps) e.Parameters.AddWithValue(n, v);
+            using var r = e.ExecuteReader();
+            while (r.Read()) Console.WriteLine($"PLAN {name}: {r.GetString(3)}");
+            planned = true;
+        }
+        using var q = c.CreateCommand(); q.CommandText = sql;
+        foreach (var (n, v) in ps) q.Parameters.AddWithValue(n, v);
+        var t0 = Stopwatch.GetTimestamp();
+        using (var r = q.ExecuteReader()) while (r.Read()) { }
+        times.Add(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+    }
+    Console.WriteLine($"STMT {name,-22} {Stats(times)}");
+}
+(int Book, int Index)? LineOf(int id) => Rows("select bookId, lineIndex from line where id=$i", ("$i", id)) is { Count: > 0 } r ? (r[0][0], r[0][1]) : null;
+List<int> Window(int id)
+{
+    if (LineOf(id) is not { } l) return new List<int> { id };
+    return Rows("select id from line where bookId=$b and lineIndex between $f and $t order by lineIndex desc", ("$b", l.Book), ("$f", Math.Max(0, l.Index - 6)), ("$t", l.Index)).Select(r => r[0]).ToList();
+}
+(string, object)[] ListArgs(List<int> ids, params (string, object)[] more) => ids.Select((v, i) => ("@p" + i, (object)v)).Concat(more).ToArray();
+
+Stmt("LineById", SeforimDbSqlStrings.ParallelLineById, s => new[] { ("@id", (object)s.Line) });
+Stmt("LineWindow", SeforimDbSqlStrings.ParallelLineWindow, s => LineOf(s.Line) is { } l ? new[] { ("@bookId", (object)l.Book), ("@fromIndex", Math.Max(0, l.Index - 40)), ("@toIndex", l.Index + 6) } : null);
+Stmt("LinksToBook(7)", SeforimDbSqlStrings.ParallelLinksToBook(7), s => { var w = Window(s.Line); while (w.Count < 7) w.Add(w[^1]); return ListArgs(w.Take(7).ToList(), ("@b", s.Target)); });
+Stmt("LinksToBook(1)", SeforimDbSqlStrings.ParallelLinksToBook(1), s => ListArgs(new List<int> { s.Line }, ("@b", s.Target)));
+Stmt("BookLastIndex", SeforimDbSqlStrings.ParallelBookLastIndex, s => new[] { ("@bookId", (object)s.Target) });
+Stmt("RefsFrom", SeforimDbSqlStrings.ParallelRefsFrom, s => new[] { ("@bookId", (object)s.Target), ("@fromIndex", Scalar("select max(lineIndex) from line where bookId=$b", ("$b", s.Target)) is long last ? (int)(last / 2) : 0), ("@limit", 6) });
+Stmt("TocHeadingAtOrBefore", SeforimDbSqlStrings.ParallelTocHeadingAtOrBefore, s => LineOf(s.Line) is { } l ? new[] { ("@bookId", (object)l.Book), ("@lineIndex", l.Index) } : null);
+Stmt("TocHeadingInWindow", SeforimDbSqlStrings.ParallelTocHeadingInWindow, s => LineOf(s.Line) is { } l ? new[] { ("@bookId", (object)l.Book), ("@fromIndex", Math.Max(0, l.Index - 512)), ("@lineIndex", l.Index) } : null);
+Stmt("LineTocEntryId", SeforimDbSqlStrings.ParallelLineTocEntryId, s => new[] { ("@id", (object)s.Line) });
+Stmt("TocRoots", SeforimDbSqlStrings.ParallelTocRoots, s => new[] { ("@bookId", (object)s.Target) });
+Stmt("BaseByLinks(40)", SeforimDbSqlStrings.ParallelBaseByLinks(40), s => LineOf(s.Line) is { } l
+    ? ListArgs(Rows("select id from line where bookId=$b and lineIndex >= $f order by lineIndex limit 40", ("$b", l.Book), ("$f", l.Index)).Select(r => r[0]).Concat(Enumerable.Repeat(s.Line, 40)).Take(40).ToList(), ("@bookId", l.Book), ("@type", commentary))
+    : null);
