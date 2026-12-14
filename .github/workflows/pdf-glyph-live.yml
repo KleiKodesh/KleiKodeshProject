@@ -90,7 +90,7 @@ jobs:
         id: live
         working-directory: KitveiHakodesh/vue-frontend
         run: |
-          $preview = Start-Process npx -ArgumentList 'vite','preview','--port','4319','--strictPort','--host','127.0.0.1' -PassThru -NoNewWindow
+          $preview = Start-Process node -ArgumentList 'node_modules/vite/bin/vite.js','preview','--port','4319','--strictPort','--host','127.0.0.1' -PassThru -NoNewWindow
           $ok = $false
           foreach ($i in 1..60) { try { Invoke-WebRequest http://127.0.0.1:4319/ -UseBasicParsing -TimeoutSec 2 | Out-Null; $ok = $true; break } catch { Start-Sleep 1 } }
           if (-not $ok) { throw 'vite preview did not start' }
