@@ -70,12 +70,17 @@ public sealed class FastDocViewEditArgs
     public int NoteId { get; set; } = -1;
 }
 
-/// <summary>A rich paste's paragraph: its runs and its mark's style ("Heading1".."Heading3", "Normal"; null keeps the destination's).</summary>
+/// <summary>
+/// A rich paste's paragraph: its runs, its mark's style ("Heading1".."Heading6", "Normal"; null keeps the destination's) and its
+/// list (<see cref="ListKind"/> "bullet" / "number", null: not a list item; <see cref="ListLevel"/> 0-8).
+/// </summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewPastedParagraph
 {
     public FastDocViewPastedRun[] Runs { get; set; } = [];
     public string? StyleId { get; set; }
+    public string? ListKind { get; set; }
+    public int ListLevel { get; set; }
 }
 
 /// <summary>A rich paste's run: its text and formatting (as "format"; <see cref="ClearFormat"/>: the direct formatting it joins dropped first).</summary>
@@ -287,7 +292,8 @@ public sealed partial class FastDocViewOpenDocuments
                             Array.ConvertAll(paragraph.Runs, run => new DocxPastedRun(run.Text,
                                 run.ClearFormat || run.Bold is not null || run.Italic is not null || run.Underline is not null || run.Color is not null || run.Highlight is not null || run.FontSizeHalfPoints is not null
                                     ? new DocxRunFormat(run.Bold, run.Italic, run.Underline, run.Color, run.Highlight, run.FontSizeHalfPoints, run.ClearFormat) : null)),
-                            paragraph.StyleId is null ? null : Notebooks.NotebookTemplate.StyleName(paragraph.StyleId), Notebooks.NotebookTemplate.StyleDefinition(paragraph.StyleId, docx.DefaultParagraphStyleId)));
+                            paragraph.StyleId is null ? null : Notebooks.NotebookTemplate.StyleName(paragraph.StyleId), Notebooks.NotebookTemplate.StyleDefinition(paragraph.StyleId, docx.DefaultParagraphStyleId),
+                            paragraph.ListKind, paragraph.ListLevel));
                         lines = Array.ConvertAll(pasted, paragraph => paragraph.Text);
                         docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted));
                     }
@@ -454,6 +460,13 @@ public sealed partial class FastDocViewOpenDocuments
     /// <summary>The plain text of a selection (copy / cut, select-all included): paragraphs joined by '\n', as edit offsets count it.</summary>
     public string SelectionText(FastDocViewSelectionTextArgs args) =>
         Use(args.DocumentId, document => Editable(document).SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset));
+
+    /// <summary>
+    /// The selection as clipboard HTML (copy / cut over paragraphs): Word-like paragraphs, headings and lists with each run's
+    /// formatting inline (<see cref="DocxWindowedDocument.SelectionHtml"/>), read in windows of blocks.
+    /// </summary>
+    public string SelectionHtml(FastDocViewSelectionTextArgs args) =>
+        Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset));
 
     private static DocxWindowedDocument Editable(IWordWindowedDocument document) =>
         document as DocxWindowedDocument ?? throw new DocxEditRefusedException("Only .docx documents are edited.");

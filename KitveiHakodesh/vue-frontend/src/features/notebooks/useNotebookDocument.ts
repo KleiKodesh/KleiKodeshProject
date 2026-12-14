@@ -29,7 +29,7 @@ import { typedServiceError } from '@/webview-host/serviceClient'
 import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
-  fastDocViewEdit, fastDocViewFind, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
+  fastDocViewEdit, fastDocViewFind, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewNoteText, type FastDocViewSaveResult,
 } from '@/webview-host/notebooksApi'
 
@@ -551,6 +551,14 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     })
   }
 
+  /** The same range as clipboard HTML (copy / cut over paragraphs), after the edits queued before. */
+  function selectionHtml(block: number, offset: number, endBlock: number, endOffset: number): Promise<string> {
+    return enqueue(async () => {
+      if (!summary.value) return ''
+      return (await onOpenCopy((id) => fastDocViewSelectionHtml(id, block, offset, endBlock, endOffset))).value
+    })
+  }
+
   /**
    * A find step on the copy as the edits queued before left it, in the same queue as the edits and the save (VS Code
    * searches the one text model, never a model being replaced): a save that reopens the file under a new id never has a
@@ -578,7 +586,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   return {
     summary, hasUnsavedEdits, isLoading,
-    attach, detach, edit, drawLocally, save, paragraphText, knownText, reloadAll, recover, selectionText, noteText, find, settled,
+    attach, detach, edit, drawLocally, save, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, find, settled,
     filePath: () => path,
   }
 }
@@ -665,6 +673,8 @@ export function useNotebookDocument() {
     recover: (documentId: string) => shared.value?.recover(documentId) ?? Promise.resolve(),
     selectionText: (block: number, offset: number, endBlock: number, endOffset: number) =>
       shared.value?.selectionText(block, offset, endBlock, endOffset) ?? Promise.resolve(''),
+    selectionHtml: (block: number, offset: number, endBlock: number, endOffset: number) =>
+      shared.value?.selectionHtml(block, offset, endBlock, endOffset) ?? Promise.resolve(''),
     noteText: (block: number, ordinal: number) => shared.value?.noteText(block, ordinal) ?? Promise.resolve({ lines: [''], noteId: -1 }),
     settled: () => shared.value?.settled() ?? Promise.resolve(),
     find: (options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number) =>

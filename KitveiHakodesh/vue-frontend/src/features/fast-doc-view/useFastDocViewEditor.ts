@@ -1338,8 +1338,7 @@ export function useFastDocViewEditor(options: {
           const range = selected ? await rangeOf(selected) : places
           if (!range) return null
           const [start, end] = range
-          const text = await session.selectionText(start.block, start.offset, end.block, end.offset)
-          await hostWindow.navigator.clipboard.writeText(text)
+          await writeSelectionToClipboard(start, end)
           written = true
           resolve(true)
           return cut ? await replace(start, end, '') : null
@@ -1350,9 +1349,28 @@ export function useFastDocViewEditor(options: {
     })
   }
 
+  /**
+   * [start, end) onto the clipboard from the service: its plain text and, as VS Code's copy writes text/html beside
+   * text/plain (clipboardUtils.ts ClipboardEventUtils.setTextData), its HTML - Word-like paragraphs, headings, lists and run
+   * formatting, built by the service in windows of blocks. Both read after the edits queued before (one queue).
+   */
+  async function writeSelectionToClipboard(start: Place, end: Place): Promise<void> {
+    const [text, html] = await Promise.all([
+      session.selectionText(start.block, start.offset, end.block, end.offset),
+      session.selectionHtml?.(start.block, start.offset, end.block, end.offset) ?? Promise.resolve(''),
+    ])
+    const clipboard = hostWindow.navigator.clipboard
+    if (!html) { await clipboard.writeText(text); return }
+    const wrapped = `<html><body><!--StartFragment-->${html}<!--EndFragment--></body></html>`
+    await clipboard.write([new ClipboardItem({
+      'text/html': new Blob([wrapped], { type: 'text/html' }),
+      'text/plain': new Blob([text], { type: 'text/plain' }),
+    })])
+  }
+
   function onCopyOrCut(event: ClipboardEvent, cut: boolean) {
     const multiParagraph = (() => { const places = selectionPlaces(); return !!places && places[0].block !== places[1].block })()
-    // a copy over drawn rows is the page's (useFastDocViewCopy stitches the rest); a cut over paragraphs is one replace here
+    // a cut over paragraphs is one replace here
     // a cut while a caret is landing: its range taken now, the cut (copy + one replace) done in its turn on that range
     if (cut && !replay.typingNow && (awaitingCaret > 0 || replay.pending)) {
       const captured = captureSelection()
@@ -1368,7 +1386,9 @@ export function useFastDocViewEditor(options: {
       }
       return
     }
-    if (!virtual && !(cut && multiParagraph)) return
+    // a copy over paragraphs is the service's too (text and HTML, as VS Code's copy handles the event itself): one paragraph's
+    // drawn text stays the browser's
+    if (!virtual && !multiParagraph) return
     event.preventDefault()
     event.stopPropagation()
     copySelection(cut).catch((error) => console.error('[FastDocView] copying the selection failed', error))

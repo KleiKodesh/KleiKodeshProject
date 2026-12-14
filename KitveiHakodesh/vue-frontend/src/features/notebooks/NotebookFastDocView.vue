@@ -65,6 +65,7 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     reloadAll: () => notebook.reloadAll(),
     recoverCopy: (documentId) => notebook.recover(documentId),
     selectionText: (block, offset, endBlock, endOffset) => notebook.selectionText(block, offset, endBlock, endOffset),
+    selectionHtml: (block, offset, endBlock, endOffset) => notebook.selectionHtml(block, offset, endBlock, endOffset),
     noteText: (block, ordinal) => notebook.noteText(block, ordinal),
     settled: () => notebook.settled(),
     find: (options, fromBlock, maxBlocks) => notebook.find(options, fromBlock, maxBlocks),

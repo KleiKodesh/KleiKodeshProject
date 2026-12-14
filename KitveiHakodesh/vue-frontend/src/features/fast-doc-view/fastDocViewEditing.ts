@@ -29,6 +29,8 @@ export interface FastDocViewEditingSession {
   reloadAll(): Promise<void>
   /** The text between two places (copy / cut over a selection whose rows are not all drawn), after the edits queued before. */
   selectionText(block: number, offset: number, endBlock: number, endOffset: number): Promise<string>
+  /** The same range as clipboard HTML (paragraphs, headings, lists, run formatting inline), after the edits queued before. */
+  selectionHtml?(block: number, offset: number, endBlock: number, endOffset: number): Promise<string>
   /** The plain text of the note referenced `ordinal`-th in paragraph `block`, after the edits queued before (the note editor). */
   noteText(block: number, ordinal: number): Promise<FastDocViewNoteText>
   /** A find step on the edited copy, queued after the edits and saves before it (never on a copy a save replaced). */

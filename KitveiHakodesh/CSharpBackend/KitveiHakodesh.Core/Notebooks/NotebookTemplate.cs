@@ -14,7 +14,7 @@ internal static class NotebookTemplate
     private const string W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
     /// <summary>
-    /// The definition of a paragraph style the notebook editor uses (Heading1-3), whole, with its namespace declared on it:
+    /// The definition of a paragraph style the notebook editor uses (Heading1-6: 4-6 come with a paste of HTML h4-h6), whole, with its namespace declared on it:
     /// for a notebook made before the template had it (FastDocView adds it to the styles part with the style edit), based on
     /// and followed by <paramref name="basedOnStyleId"/> (the document's default paragraph style; none when null). Null for
     /// other ids (Normal is in every notebook).
@@ -24,11 +24,14 @@ internal static class NotebookTemplate
         "Heading1" => HeadingStyle(1, prefixDeclared: false, basedOnStyleId),
         "Heading2" => HeadingStyle(2, prefixDeclared: false, basedOnStyleId),
         "Heading3" => HeadingStyle(3, prefixDeclared: false, basedOnStyleId),
+        "Heading4" => HeadingStyle(4, prefixDeclared: false, basedOnStyleId),
+        "Heading5" => HeadingStyle(5, prefixDeclared: false, basedOnStyleId),
+        "Heading6" => HeadingStyle(6, prefixDeclared: false, basedOnStyleId),
         _ => null,
     };
 
     /// <summary>
-    /// The Word name of a notebook style the page names by id: "Normal", "heading 1".."heading 3" (Word's built-in names, which
+    /// The Word name of a notebook style the page names by id: "Normal", "heading 1".."heading 6" (Word's built-in names, which
     /// a localized Word keeps while it changes the ids); null / "" = Normal. Other ids are passed on as names.
     /// </summary>
     public static string? StyleName(string? styleId) => styleId switch
@@ -37,13 +40,16 @@ internal static class NotebookTemplate
         "Heading1" => "heading 1",
         "Heading2" => "heading 2",
         "Heading3" => "heading 3",
+        "Heading4" => "heading 4",
+        "Heading5" => "heading 5",
+        "Heading6" => "heading 6",
         _ => styleId,
     };
 
     /// <summary>Word's built-in "heading N" (id HeadingN, outline level N-1) in the notebook's look: bold, larger, kept with the next paragraph.</summary>
     private static string HeadingStyle(int level, bool prefixDeclared, string? basedOnStyleId)
     {
-        int size = level switch { 1 => 36, 2 => 32, _ => 28 };
+        int size = level switch { 1 => 36, 2 => 32, 3 => 28, _ => 26 };
         int before = level == 1 ? 360 : 240;
         string namespaceDeclaration = prefixDeclared ? "" : $" xmlns:w=\"{W}\"";
         return $"<w:style{namespaceDeclaration} w:type=\"paragraph\" w:styleId=\"Heading{level}\"><w:name w:val=\"heading {level}\"/>"

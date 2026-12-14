@@ -45,7 +45,7 @@ Add-Type -AssemblyName System.IO.Compression
 $fs = [IO.File]::Open('${file}', 'Open', 'Read', 'ReadWrite, Delete')
 $z = New-Object IO.Compression.ZipArchive($fs)
 $r = @{}
-foreach ($n in 'word/document.xml', 'word/footnotes.xml', 'word/styles.xml') {
+foreach ($n in 'word/document.xml', 'word/footnotes.xml', 'word/styles.xml', 'word/numbering.xml') {
   $e = $z.GetEntry($n)
   if ($e) { $s = New-Object IO.StreamReader($e.Open(), [Text.Encoding]::UTF8); $r[$n] = $s.ReadToEnd(); $s.Dispose() } else { $r[$n] = '' }
 }
@@ -54,10 +54,10 @@ $z.Dispose(); $fs.Dispose()
   const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8' })
   if (r.status !== 0) throw new Error('reading the docx failed: ' + r.stderr)
   const json = JSON.parse(fs.readFileSync(out, 'utf8').replace(/^﻿/, ''))
-  const documentXml = json['word/document.xml'], footnotesXml = json['word/footnotes.xml'], stylesXml = json['word/styles.xml'] ?? ''
+  const documentXml = json['word/document.xml'], footnotesXml = json['word/footnotes.xml'], stylesXml = json['word/styles.xml'] ?? '', numberingXml = json['word/numbering.xml'] ?? ''
   const body = documentXml.split(/<w:body>/)[1] ?? ''
   const paragraphs = body.split('</w:p>').slice(0, -1).map((p) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join(''))
-  return { paragraphs, documentXml, footnotesXml, stylesXml }
+  return { paragraphs, documentXml, footnotesXml, stylesXml, numberingXml }
 }
 
 /** The run properties (<w:rPr>) of the run (<w:r>) whose text holds `text`, or null. */
@@ -374,6 +374,104 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     if (!toggleOn(runPropertiesOf(d.documentXml, 'אינטרנט מודגש') ?? '', 'b')) throw new Error('the CSS bold was not pasted')
     if (!/<w:br\/>/.test(paragraphOf(d.documentXml, 'שבורה'))) throw new Error(`the <br> is not a line break: ${paragraphOf(d.documentXml, 'שבורה').slice(0, 300)}`)
     return 'CSS bold, a <br> as a line break, a list item as a paragraph'
+  })
+
+  /** A paragraph's list in the saved docx: its w:numId and w:ilvl, null when it is not a list item. */
+  const listOf = (documentXml, text) => {
+    const p = paragraphOf(documentXml, text)
+    const numId = p.match(/<w:numId w:val="(\d+)"/)?.[1]
+    return numId ? { numId, level: Number(p.match(/<w:ilvl w:val="(\d+)"/)?.[1] ?? 0) } : null
+  }
+  /** The w:numFmt of level 0 of list `numId` in numbering.xml (through its abstractNum). */
+  const listFormat = (numberingXml, numId) => {
+    const abstractId = numberingXml.match(new RegExp(`<w:num w:numId="${numId}"[^>]*>\\s*<w:abstractNumId w:val="(\\d+)"`))?.[1]
+    const abstractNum = abstractId && numberingXml.split('</w:abstractNum>').find((x) => x.includes(`w:abstractNumId="${abstractId}"`))
+    return abstractNum?.match(/<w:numFmt w:val="([^"]+)"/)?.[1] ?? null
+  }
+  const styleNameOf = (d, text) => {
+    const style = paragraphOf(d.documentXml, text).match(/<w:pStyle w:val="([^"]+)"/)?.[1]
+    return style && d.stylesXml.split('</w:style>').find((x) => x.includes(`w:styleId="${style}"`))?.match(/<w:name w:val="([^"]+)"/)?.[1]
+  }
+  const LISTS_HTML = '<meta charset="utf-8"><h4>כותרת רביעית</h4><h5>כותרת חמישית</h5><h6>כותרת שישית</h6>'
+    + '<ul><li><b>תבליט ראשון</b></li><li>תבליט שני<ul><li>תבליט פנימי</li></ul></li></ul>'
+    + '<ol><li>מספר ראשון</li><li><span style="color:#C00000">מספר שני</span></li></ol><p>סוף הרשימות</p>'
+  const LISTS_TEXT = 'כותרת רביעית\nכותרת חמישית\nכותרת שישית\nתבליט ראשון\nתבליט שני\nתבליט פנימי\nמספר ראשון\nמספר שני\nסוף הרשימות'
+  /** Checks the saved docx holds the lists and headings LISTS_HTML pasted (the `nth` pasted copy of each text). */
+  const assertListsAndHeadings = (d) => {
+    for (const [text, level] of [['כותרת רביעית', 4], ['כותרת חמישית', 5], ['כותרת שישית', 6]])
+      if (!new RegExp(`^heading ${level}$`, 'i').test(styleNameOf(d, text) ?? '')) throw new Error(`${text}: style ${styleNameOf(d, text)}, expected heading ${level}`)
+    const first = listOf(d.documentXml, 'תבליט ראשון'), second = listOf(d.documentXml, 'תבליט שני'), inner = listOf(d.documentXml, 'תבליט פנימי')
+    const one = listOf(d.documentXml, 'מספר ראשון'), two = listOf(d.documentXml, 'מספר שני')
+    if (!first || !second || !inner || !one || !two) throw new Error(`list items without numPr: ${JSON.stringify({ first, second, inner, one, two })}`)
+    if (first.numId !== second.numId || inner.numId !== first.numId || first.level !== 0 || inner.level !== 1)
+      throw new Error(`bullets ${JSON.stringify({ first, second, inner })}`)
+    if (one.numId !== two.numId || one.numId === first.numId) throw new Error(`numbers ${JSON.stringify({ one, two, first })}`)
+    if (listFormat(d.numberingXml, first.numId) !== 'bullet') throw new Error(`bullet list format ${listFormat(d.numberingXml, first.numId)}`)
+    if (listFormat(d.numberingXml, one.numId) !== 'decimal') throw new Error(`number list format ${listFormat(d.numberingXml, one.numId)}`)
+    if (listOf(d.documentXml, 'סוף הרשימות')) throw new Error('the paragraph after the lists became a list item')
+    return { first, one }
+  }
+
+  await check('notebook: rich paste keeps lists (bullets, numbers, nesting) and headings 4-6', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    await dispatchPaste(LISTS_HTML, LISTS_TEXT)
+    await pasteDone('lists HTML')
+    const shown = await pageParagraphs(page)
+    for (const want of ['כותרת שישית', 'תבליט פנימי', 'מספר שני', 'סוף הרשימות'])
+      if (!shown.some((p) => p.includes(want))) throw new Error(`page lacks ${JSON.stringify(want)}: ${JSON.stringify(shown.slice(-10))}`)
+    const d = await saveAndRead((x) => x.paragraphs.includes('סוף הרשימות'), 'lists paste')
+    const { first, one } = assertListsAndHeadings(d)
+    await shot('03b-lists-paste')
+    return `headings 4-6 as Word's heading 4-6; bullets numId ${first.numId} (nested level 1), numbers numId ${one.numId} (decimal)`
+  })
+
+  await check('notebook: copy over paragraphs puts HTML (headings, lists, run formatting) beside the text', async () => {
+    // the clipboard writes are watched (the runner's clipboard may refuse a read): what the editor hands navigator.clipboard
+    await page.evaluate(() => {
+      const clipboard = navigator.clipboard
+      const write = clipboard.write.bind(clipboard)
+      window.__copiedHtml = null
+      clipboard.write = async (items) => {
+        for (const item of items) if (item.types.includes('text/html')) window.__copiedHtml = await (await item.getType('text/html')).text()
+        return write(items).catch(() => {})
+      }
+    })
+    const copied = async (what) => {
+      await waitFor(`${what}: HTML written`, async () => !!(await page.evaluate(() => window.__copiedHtml)), 15_000)
+      return page.evaluate(() => { const h = window.__copiedHtml; window.__copiedHtml = null; return h })
+    }
+    // drawn rows: from the fourth heading down through the lists
+    await doubleClickWord('רביעית')
+    for (let i = 0; i < 8; i++) await page.keyboard.press('Shift+ArrowDown')
+    await sleep(200)
+    await page.keyboard.press('Control+c')
+    const html = await copied('copy of drawn paragraphs')
+    const want = { h4: /<h4[\s>]/, h6: /<h6[\s>]/, ul: /<ul>\s*<li/, ol: /<ol>\s*<li/, nested: /<ul>\s*<li[^>]*>[^]*?<ul>/, bold: /font-weight:bold/, red: /color:#C00000/, text: /מספר שני/ }
+    const missing = Object.entries(want).filter(([, re]) => !re.test(html)).map(([k]) => k)
+    if (missing.length) throw new Error(`copied HTML lacks ${missing.join(', ')}: ${html.slice(0, 600)}`)
+    // a selection whose rows are not all drawn (select all): the same HTML from the service
+    await page.keyboard.press('Control+a')
+    await sleep(300)
+    await page.keyboard.press('Control+c')
+    const all = await copied('copy of select all')
+    if (!/<h4[\s>]/.test(all) || !/<ol>/.test(all) || !/כותרת מודבקת|לגזירה|אינטרנט מודגש/.test(all)) throw new Error(`select-all HTML: ${all.slice(0, 400)}`)
+    await caretToEnd()
+    // round trip: the copied HTML pasted back keeps its lists and headings
+    await page.keyboard.press('Enter')
+    await settle()
+    const blocks = (await fdv()).blockCount
+    await dispatchPaste(html, LISTS_TEXT)
+    await pasteDone('copied HTML pasted back')
+    if ((await fdv()).blockCount < blocks + 7) throw new Error(`blocks ${blocks} -> ${(await fdv()).blockCount}: the copy did not paste back as paragraphs`)
+    const d = await saveAndRead((x) => x.paragraphs.filter((p) => p === 'תבליט פנימי').length === 2, 'copy pasted back')
+    const pasted = d.documentXml.split('</w:p>').filter((p) => /<w:numId w:val="\d+"/.test(p)).length
+    if (pasted < 10) throw new Error(`${pasted} list paragraphs after the round trip, expected at least 10`)
+    // the copy began inside the fourth heading (at its second word): the pasted copy holds that word alone, still a heading
+    const heading4 = d.documentXml.split('</w:p>').filter((p) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join('').endsWith('רביעית'))
+    if (heading4.length !== 2 || heading4.some((p) => !/<w:pStyle w:val="[^"]+"/.test(p))) throw new Error(`fourth headings: ${heading4.map((p) => p.slice(0, 200)).join(' | ')}`)
+    return `${html.length} chars of HTML for 9 paragraphs (h4-h6, nested ul, ol, bold, colour); select all copied HTML too; pasted back: ${pasted} list paragraphs`
   })
 
   await check('notebook: cut and paste back (Ctrl+X, Ctrl+V), the browser never pastes by itself', async () => {

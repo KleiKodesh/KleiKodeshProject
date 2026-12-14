@@ -93,11 +93,19 @@ export interface FastDocViewPastedRun extends FastDocViewRunFormat {
   clearFormat?: boolean
 }
 
-/** A rich paste's paragraph: its runs, and its mark's style (omitted: it keeps the destination paragraph's). */
+/**
+ * A rich paste's paragraph: its runs, its mark's style (omitted: it keeps the destination paragraph's), and its list
+ * (listKind omitted: not a list item; listLevel 0-8): the service gives it a docx list of that kind.
+ */
 export interface FastDocViewPastedParagraph {
   runs: FastDocViewPastedRun[]
-  styleId?: FastDocViewParagraphStyleId
+  styleId?: FastDocViewPastedStyleId
+  listKind?: 'bullet' | 'number'
+  listLevel?: number
 }
+
+/** The styles a rich paste brings: the notebook's own, and Word's heading 4-6 (an HTML h4-h6; the service adds the style when missing). */
+export type FastDocViewPastedStyleId = FastDocViewParagraphStyleId | 'Heading4' | 'Heading5' | 'Heading6'
 
 /** What find / replace looks for: `query` as typed, or a .NET regular expression (`isRegex`). */
 export interface FastDocViewFindOptions {
@@ -177,6 +185,11 @@ export async function fastDocViewSaveEdits(documentId: string, overwrite = false
  * paragraph the editor does not model (a field, a tracked deletion), gives all its paragraphs whole: offsets are not
  * applied inside it (a selection starting or ending there takes all of that block).
  */
+/** The range [block offset, endBlock endOffset) as clipboard HTML (Word-like paragraphs, headings, lists, run formatting inline). */
+export async function fastDocViewSelectionHtml(documentId: string, block: number, offset: number, endBlock: number, endOffset: number): Promise<string> {
+  return (await serviceCall<string>('fastDocViewSelectionHtml', { documentId, block, offset, endBlock, endOffset })) ?? ''
+}
+
 export async function fastDocViewSelectionText(documentId: string, block: number, offset: number, endBlock: number, endOffset: number): Promise<string> {
   return (await serviceCall<string>('fastDocViewSelectionText', { documentId, block, offset, endBlock, endOffset })) ?? ''
 }
