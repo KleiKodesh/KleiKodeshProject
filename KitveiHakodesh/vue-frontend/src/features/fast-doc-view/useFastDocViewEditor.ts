@@ -31,6 +31,7 @@ import { typedServiceError } from '@/webview-host/serviceClient'
 import { deleteWordLeftFrom, deleteWordRightTo } from './fastDocViewWordOperations'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
+import { nextCharLength, prevCharLength } from './fastDocViewGraphemes'
 import { FastDocViewStaleFetchError, type useFastDocViewDocument } from './useFastDocViewDocument'
 
 interface Place { block: number; offset: number }
@@ -556,7 +557,7 @@ export function useFastDocViewEditor(options: {
    * Puts the caret at `place` once its row is drawn (a new row mounts a frame later; with `text`, once it shows the
    * file's text), bringing it into view. Counted from the call on: keys typed meanwhile wait for it.
    */
-  function placeCaretWhenDrawn(place: Place, text?: string): Promise<void> {
+  function placeCaretWhenDrawn(place: Place, text?: string): Promise<boolean> {
     awaitingCaret++
     lastCaret = place      // keys flushed while it lands are typed here
     return (async () => {
@@ -566,7 +567,7 @@ export function useFastDocViewEditor(options: {
           const element = blockElement(place.block)
           if (element && (text === undefined || domText(element) === text)) {
             placeCaret(element, place.offset)
-            return
+            return true
           }
           if (tries === 0) options.revealIndex(place.block)
           await nextFrame()
@@ -574,6 +575,7 @@ export function useFastDocViewEditor(options: {
         const element = blockElement(place.block)
         console.warn('[FastDocView] the caret was not placed: its row was not drawn within 60 frames', {
           place, expectedText: text, mounted: !!element, shownText: element ? domText(element) : undefined })
+        return false
       } finally {
         awaitingCaret--
       }
@@ -1267,39 +1269,84 @@ export function useFastDocViewEditor(options: {
     }
   }
 
+  /** The paragraph's own direction (w:bidi drawn as its element's direction), not the host's. */
+  function blockIsRtl(block: number): boolean {
+    const element = blockElement(block)
+    return element ? hostWindow.getComputedStyle(element).direction === 'rtl' : hostWindow.getComputedStyle(host.value ?? hostWindow.document.body).direction === 'rtl'
+  }
+
+  /**
+   * A character step from the model's caret, as VS Code's MoveOperations.leftPosition / rightPosition
+   * (cursorMoveOperations.ts): one grapheme (strings.ts prevCharLength / nextCharLength, a letter with its points is one
+   * step), at a paragraph's edge the next / previous paragraph's edge; null when that paragraph's text is not known here.
+   */
+  function characterStep(from: Place, forward: boolean): Place | null {
+    const text = session.knownText(from.block)
+    if (text === undefined) return null
+    if (forward) {
+      if (from.offset < text.length) return { block: from.block, offset: from.offset + nextCharLength(text, from.offset) }
+      // the next paragraph known here: its start (none known - the last, or not read - the drawn rows decide)
+      return session.knownText(from.block + 1) === undefined ? null : { block: from.block + 1, offset: 0 }
+    }
+    if (from.offset > 0) return { block: from.block, offset: from.offset - prevCharLength(text, from.offset) }
+    if (from.block === 0) return from
+    const previous = session.knownText(from.block - 1)
+    return previous === undefined ? null : { block: from.block - 1, offset: previous.length }
+  }
+
+  /**
+   * A navigation key taken in turn (inputs were still pending): it starts from the caret the inputs left in the model
+   * (cursor.ts: moves read the model's cursor state, cursorMoveCommands.ts). A character step is computed in the model; a
+   * row, page, line-edge or word move uses the drawn rows of that paragraph, from the DOM caret placed at the model's
+   * caret first. The result is the model caret again with the count the move was queued with (modelCaretMoves =
+   * movesBefore), so the keys after it take the model path to the same place.
+   */
+  function moveInTurn(move: NonNullable<ReturnType<typeof caretMoveOf>>, movesBefore: number): void {
+    const from = modelCaretFor(movesBefore)
+    const setModel = (place: Place) => { modelCaret = place; modelCaretMoves = movesBefore; virtual = null }
+    if (from && move.alter === 'move' && move.granularity === 'character') {
+      const forward = move.direction === 'forward' ? true : move.direction === 'backward' ? false
+        : (move.direction === 'right') !== blockIsRtl(from.block)
+      let place: Place | null = from
+      for (let i = 0; i < move.times && place; i++) place = characterStep(place, forward)
+      if (place) {
+        editTrail('move in turn, model', () => ({ from, to: place }))
+        setModel(place)
+        caretSoon(place)
+        return
+      }
+    }
+    const domMove = () => {
+      const selection = hostWindow.getSelection()
+      for (let i = 0; i < move.times; i++) selection?.modify(move.alter, move.direction, move.granularity)
+      const places = selectionPlaces()
+      if (!places) { userMovedCaret(); virtual = null; return }
+      if (move.alter === 'move') setModel(places[1])
+      else { userMovedCaret(); virtual = null }   // a selection made: the DOM's, as a user's own selection
+      editTrail('move in turn, drawn rows', () => ({ from, to: places }))
+    }
+    const shown = selectionPlaces()
+    const atModel = !from || (shown && shown[1].block === from.block && shown[1].offset === from.offset && shown[0].block === from.block && shown[0].offset === from.offset)
+    if (atModel) { domMove(); return }
+    // the drawn caret is not the model's: placed there first (its row drawn), then the move; a row that is not drawn
+    // (a hidden window: no frames) leaves the model caret where the inputs left it, told
+    placeCaretWhenDrawn(from!).then((placed) => {
+      if (placed) { domMove(); return }
+      setModel(from!)
+      console.warn('[FastDocView] a queued move was not made: the caret\'s row was not drawn', { from, move })
+    }, (error: unknown) => console.error('[FastDocView] a queued move failed', { from, error }))
+  }
+
   function onKeyDown(event: KeyboardEvent) {
     userActs++
     const movesBefore = caretMoves
     // input still pending: the drawing is behind the model - the move waits its turn and starts from the model's caret
-    const move = NAVIGATION_KEYS.has(event.key) && (pendingInputs > 0 || replay.pending || awaitingCaret > 0) ? caretMoveOf(event) : null
+    const move = NAVIGATION_KEYS.has(event.key) && (startPending || pendingInputs > 0 || replay.pending || awaitingCaret > 0) ? caretMoveOf(event) : null
     if (move) {
       event.preventDefault()
       event.stopPropagation()
       editTrail('move in turn', () => ({ key: event.key, pendingInputs, awaitingCaret, replay: replay.pending }))
-      replay.push({ type: 'action', data: null, action: () => {
-        // a character step inside a paragraph moves the model's caret itself (cursorMoveCommands.ts _moveLeft /
-        // _moveRight: the model position +-1), as the inputs left it; the keys after it are typed there
-        const from = modelCaretFor(movesBefore)
-        const rtl = host.value ? hostWindow.getComputedStyle(host.value).direction === 'rtl' : false
-        const step = move.alter !== 'move' || move.granularity !== 'character' ? 0
-          : move.direction === 'backward' ? -1 : move.direction === 'forward' ? 1
-            : (move.direction === 'left') !== rtl ? -1 : 1
-        const text = from && step ? session.knownText(from.block) : undefined
-        if (from && step && text !== undefined && from.offset + step >= 0 && from.offset + step <= text.length) {
-          const place = { block: from.block, offset: from.offset + step }
-          caretMoves++
-          modelCaret = place
-          modelCaretMoves = caretMoves
-          virtual = null
-          void placeCaretWhenDrawn(place)
-          return
-        }
-        const selection = hostWindow.getSelection()
-        // otherwise the DOM caret at the model's (the inputs' last caret, placed once drawn) - then the user's move from there
-        userMovedCaret()
-        virtual = null
-        for (let i = 0; i < move.times; i++) selection?.modify(move.alter, move.direction, move.granularity)
-      } })
+      replay.push({ type: 'action', data: null, action: () => moveInTurn(move, movesBefore) })
       return
     }
     if (NAVIGATION_KEYS.has(event.key)) userMovedCaret()      // the user moves the caret: the drawing's is the caret
@@ -1339,7 +1386,7 @@ export function useFastDocViewEditor(options: {
       const toEnd = event.key === 'End'
       // in turn after the queued inputs too (the anchor is the caret they leave in the model)
       if (event.shiftKey) {
-        if (pendingInputs > 0 || awaitingCaret > 0 || replay.pending) replay.push({ type: 'action', data: null, action: () => extendToDocumentEdge(toEnd, movesBefore) })
+        if (startPending || pendingInputs > 0 || awaitingCaret > 0 || replay.pending) replay.push({ type: 'action', data: null, action: () => extendToDocumentEdge(toEnd, movesBefore) })
         else extendToDocumentEdge(toEnd, movesBefore)
       }
       else inTurn(() => { caretToDocumentEdge(toEnd).catch((error) => console.error('[FastDocView] moving the caret to the document edge failed', error)) })

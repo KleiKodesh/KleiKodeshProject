@@ -41,6 +41,9 @@ export function validRevealDelta(delta: number, scrollTop: number, scrollHeight:
  * Smooth reveals still running, by viewport: their target scrollTop (scrollable.ts keeps `_smoothScrolling.to`). Cleared
  * when the scroll ends (scrollend) or a later reveal replaces it.
  */
+/** Keys that scroll the viewport (they cut a smooth scroll off). */
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
+
 const smoothTargets = new WeakMap<HTMLElement, number>()
 
 /**
@@ -63,12 +66,13 @@ export function applyRevealScroll(viewport: HTMLElement, delta: number, lineHeig
   const behavior: ScrollBehavior = Math.abs(viewport.scrollTop - target) <= lineHeight ? 'instant' : 'smooth'
   if (behavior === 'smooth') {
     smoothTargets.set(viewport, target)
-    // ended (scrollend), or cut off by the user (a wheel, a drag, a key: the browser stops the animation, and scrollend
-    // is not certain to come then - not checked in WebView2): the target is no longer the future position
+    // ended (scrollend), or cut off by a user scroll (a wheel, a touch, a scroll key: scrollend is not certain to come
+    // then - not checked in WebView2): the target is no longer the future position. Typing and clicks do not scroll.
     const ended = new AbortController()
     const clear = () => { if (smoothTargets.get(viewport) === target) smoothTargets.delete(viewport); ended.abort() }
-    for (const type of ['scrollend', 'wheel', 'pointerdown', 'keydown', 'touchstart'])
+    for (const type of ['scrollend', 'wheel', 'touchstart'])
       viewport.addEventListener(type, clear, { once: true, signal: ended.signal, passive: true })
+    viewport.addEventListener('keydown', (event) => { if (SCROLL_KEYS.has((event as KeyboardEvent).key)) clear() }, { signal: ended.signal, passive: true })
   } else smoothTargets.delete(viewport)
   if (target !== viewport.scrollTop) viewport.scrollTo({ top: target, behavior })
   return { behavior, delta: valid }

@@ -150,9 +150,13 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     await waitFor('the continuous view', () => page.evaluate(() => !document.querySelector('.paged-block[data-block]')), 15_000)
     // the editor settled: no key waiting for its caret or replay, no edit running (the test hook's flag)
-    await waitFor('the editor idle', async () => (await fdv())?.editorIdle === true, 15_000)
-    const first = (await pageParagraphs(page))[0] ?? ''
-    if (first !== 'א' + HAND_OVER_KEYS) throw new Error(`keys typed while the notebook was made: trail ${JSON.stringify(await page.evaluate(() => window.__nbKeyTrail))}; page shows ${JSON.stringify(first)} (all ${JSON.stringify(await pageParagraphs(page))}, editorIdle ${(await fdv())?.editorIdle})`)
+    // and the page drawn from the model (the hand-over's last edit may still be redrawing when the editor goes idle)
+    let first = ''
+    await waitFor('the editor idle with the hand-over keys in order', async () => {
+      first = (await pageParagraphs(page))[0] ?? ''
+      return (await fdv())?.editorIdle === true && first === 'א' + HAND_OVER_KEYS
+    }, 15_000).catch(() => undefined)
+    if (first !== 'א' + HAND_OVER_KEYS || (await fdv())?.editorIdle !== true) throw new Error(`keys typed while the notebook was made: trail ${JSON.stringify(await page.evaluate(() => window.__nbKeyTrail))}; page shows ${JSON.stringify(first)} (all ${JSON.stringify(await pageParagraphs(page))}, editorIdle ${(await fdv())?.editorIdle})`)
     const view = await page.evaluate(() => ({ pages: !!document.querySelector('.paged-block[data-block]'), active: document.activeElement?.className ?? null }))
     log(`notebook open settled: ${JSON.stringify(view)}`)
     file = (await call('notebookFile', { folder, categoryPath: [], title: TITLE, create: false })).path
@@ -683,6 +687,33 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify((await nonEmpty()).slice(-2))}`) })
     await saveAndRead((d) => d.paragraphs.includes('חץאסב'), 'the arrow-in-turn line')
     return 'paste, two queued keys, ArrowRight (RTL: back), a key: "חץאסב" (page and docx)'
+  })
+
+  await check('notebook: a queued arrow steps over a whole pointed letter (strings.ts prevCharLength)', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    const nonEmpty = async () => (await pageParagraphs(page)).filter((x) => x !== '')
+    // shin with its dot and qamats, then bet with dagesh and segol: two letters, three units each
+    const pointed = 'שָׁבֶּ'
+    try {
+      await page.evaluate((text) => {
+        window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve })
+        const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+        const dt = new DataTransfer(); dt.setData('text/plain', text)
+        host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+      }, pointed)
+      // right-to-left: ArrowRight steps back over the whole pointed bet
+      await page.keyboard.press('ArrowRight')
+      await page.keyboard.type('ס')
+    } finally {
+      await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    }
+    const want = 'שָׁסבֶּ'
+    await waitFor('the key between the two pointed letters', async () => (await nonEmpty()).at(-1) === want, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify((await nonEmpty()).slice(-2))}`) })
+    await saveAndRead((d) => d.paragraphs.includes(want), 'the pointed line')
+    return 'paste of two pointed letters, ArrowRight, a key: between them (page and docx)'
   })
 
   await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {

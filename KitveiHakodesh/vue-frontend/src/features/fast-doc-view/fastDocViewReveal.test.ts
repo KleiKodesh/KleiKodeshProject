@@ -80,4 +80,21 @@ describe('a smooth reveal cut off by the user', () => {
     viewport.listenersByType.get('wheel')!.forEach((listener) => listener())
     expect(futureScrollTop(element)).toBe(900)
   })
+
+  it('a typing key and a click keep the target; a scroll key clears it', () => {
+    const viewport = {
+      scrollTop: 0, scrollHeight: 10_000, clientHeight: 600,
+      listenersByType: new Map<string, ((event?: unknown) => void)[]>(),
+      scrollTo() {},
+      addEventListener(type: string, listener: (event?: unknown) => void) { const list = this.listenersByType.get(type) ?? []; list.push(listener); this.listenersByType.set(type, list) },
+    }
+    const element = viewport as unknown as HTMLElement
+    applyRevealScroll(element, 3000, 20)
+    expect(viewport.listenersByType.has('pointerdown')).toBe(false)
+    viewport.scrollTop = 900
+    viewport.listenersByType.get('keydown')!.forEach((listener) => listener({ key: 'א' }))
+    expect(futureScrollTop(element)).toBe(3000)
+    viewport.listenersByType.get('keydown')!.forEach((listener) => listener({ key: 'PageDown' }))
+    expect(futureScrollTop(element)).toBe(900)
+  })
 })
