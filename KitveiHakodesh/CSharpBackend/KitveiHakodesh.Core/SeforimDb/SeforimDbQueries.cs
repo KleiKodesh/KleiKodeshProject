@@ -3913,6 +3913,40 @@ namespace KitveiHakodesh.Core.SeforimDb
                 return r.Read() ? (r.IsDBNull(0) ? null : r.GetInt32(0), r.IsDBNull(1) ? "" : r.GetString(1)) : null;
             }
 
+            internal int? ReadLineTocEntryId(int lineId)
+            {
+                var cmd = Command(SeforimDbSqlStrings.ParallelLineTocEntryId);
+                cmd.Parameters.AddWithValue("@id", lineId);
+                return cmd.ExecuteScalar() is long id ? (int)id : null;
+            }
+
+            internal int? ReadTocHeadingInWindow(int bookId, int fromIndex, int lineIndex)
+            {
+                var cmd = Command(SeforimDbSqlStrings.ParallelTocHeadingInWindow);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                cmd.Parameters.AddWithValue("@fromIndex", fromIndex);
+                cmd.Parameters.AddWithValue("@lineIndex", lineIndex);
+                return cmd.ExecuteScalar() is long id ? (int)id : null;
+            }
+
+            /// <summary>One TOC entry with its line; null when it has no line.</summary>
+            internal ParallelSection? ReadTocSection(int id)
+            {
+                var cmd = Command(SeforimDbSqlStrings.ParallelTocSection);
+                cmd.Parameters.AddWithValue("@id", id);
+                using var r = cmd.ExecuteReader();
+                if (!r.Read() || r.IsDBNull(3) || r.IsDBNull(4)) return null;
+                return new ParallelSection
+                {
+                    EntryId = id,
+                    ParentId = r.IsDBNull(0) ? null : r.GetInt32(0),
+                    Level = r.GetInt32(1),
+                    Text = r.IsDBNull(2) ? "" : r.GetString(2),
+                    LineId = r.GetInt32(3),
+                    LineIndex = r.GetInt32(4),
+                };
+            }
+
             internal List<ParallelTocRow> ReadTocChildren(int parentId)
             {
                 var cmd = Command(SeforimDbSqlStrings.ParallelTocChildren);

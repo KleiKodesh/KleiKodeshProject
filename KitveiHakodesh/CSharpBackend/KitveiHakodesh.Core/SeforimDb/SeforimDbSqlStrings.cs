@@ -2184,6 +2184,18 @@ namespace KitveiHakodesh.Core.SeforimDb
             WHERE l.bookId = @bookId AND l.lineIndex <= @lineIndex
             ORDER BY l.lineIndex DESC LIMIT 1";
 
+        public const string ParallelLineTocEntryId = "SELECT tocEntryId FROM line WHERE id = @id";
+
+        /// <summary>The deepest TOC heading on a line in [@fromIndex, @lineIndex], the last one first.</summary>
+        public const string ParallelTocHeadingInWindow = @"
+            SELECT e.id FROM line l JOIN tocEntry e ON e.lineId = l.id
+            WHERE l.bookId = @bookId AND l.lineIndex BETWEEN @fromIndex AND @lineIndex
+            ORDER BY l.lineIndex DESC, e.level DESC LIMIT 1";
+
+        public const string ParallelTocSection = @"
+            SELECT e.parentId, e.level, tt.text, e.lineId, l.lineIndex FROM tocEntry e
+            JOIN tocText tt ON tt.id = e.textId LEFT JOIN line l ON l.id = e.lineId WHERE e.id = @id";
+
         public const string ParallelTocEntryById = @"
             SELECT e.parentId, tt.text FROM tocEntry e JOIN tocText tt ON tt.id = e.textId WHERE e.id = @id";
 
