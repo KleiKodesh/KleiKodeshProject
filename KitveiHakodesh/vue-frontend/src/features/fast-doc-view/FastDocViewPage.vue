@@ -40,6 +40,8 @@ import { buildFastDocViewOutline, type FastDocViewOutlineNode } from './fastDocV
 import FastDocViewToolbar from './FastDocViewToolbar.vue'
 import FastDocViewFormatBar from './FastDocViewFormatBar.vue'
 import { useFastDocViewFormatting } from './useFastDocViewFormatting'
+import { useFastDocViewClipboard } from './useFastDocViewClipboard'
+import FastDocViewPasteOptions from './FastDocViewPasteOptions.vue'
 import FastDocViewDetailsDialog from './FastDocViewDetailsDialog.vue'
 import FastDocViewNoteEditor from './FastDocViewNoteEditor.vue'
 import FastDocViewToc, { type FastDocViewTocState } from './FastDocViewToc.vue'
@@ -168,6 +170,8 @@ const formatting = editor ? useFastDocViewFormatting({
   contentVersion: () => fastDocument.contentVersion.value + fastDocument.refetchVersion.value,
   barShown: () => formatBarVisible.value,
 }) : null
+// Home > Clipboard: paste (intercepted, rich HTML as docx runs), the paste options, the Format Painter
+const clipboard = editor && formatting ? useFastDocViewClipboard({ editor, formatting, host: editingHost }) : null
 /** The rows kept mounted: the selection's ends, and in editing mode the caret's row (a collapsed selection pins nothing). */
 const scrollerPins = computed(() => {
   const caret = editor?.caretBlock.value
@@ -362,7 +366,7 @@ const contextMenu = useFastDocViewContextMenu({
   selectAllInContainer: () => editor ? editor.selectAll() : selectAllInContainer(),
   paneNavigation,
   copySelection: editor ? () => editor!.copySelection() : undefined,
-  editing: editor ? { cut: () => editor!.cutSelection(), paste: (text) => editor!.pasteText(text) } : undefined,
+  editing: editor ? { cut: () => editor!.cutSelection(), paste: (text) => editor!.pasteText(text), pasteRich: clipboard ? () => clipboard.pasteFromClipboard() : undefined } : undefined,
 })
 // editing mode: Hebrew spell checking of the mounted rows; a misspelled word's suggestions head the menu
 const spelling = editor ? useFastDocViewSpelling({ host: editingHost, blockElement: editingBlockElement, editor, onSpliced: fastDocument.onSpliced }) : null
@@ -1291,6 +1295,15 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
       const lineHeight = lineHeightOf(root)
       return { ...applyRevealScroll(viewport, delta, lineHeight), lineHeight }
     },
+    /** Editing: the clipboard group's state (a paste running, the last paste's option, the options shown, the painter). */
+    clipboardState: () => clipboard ? {
+      pasting: clipboard.pasting.value,
+      lastOption: clipboard.lastPaste.value?.option ?? null,
+      optionsShown: clipboard.optionsShown.value,
+      optionsMenuOpen: clipboard.optionsMenuOpen.value,
+      painter: clipboard.painter.value,
+      copiedFormat: clipboard.copiedFormat.value,
+    } : null,
     /** Editing: a plain-text paste at the caret, as the context menu's Paste. */
     pastePlain: (text: string) => editor?.pasteText(text),
     /**
@@ -1728,7 +1741,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       </ReaderSideBar>
       <div class="fast-doc-view-main">
         <!-- editing mode: the formatting bar, shown / hidden by the toolbar's toggle -->
-        <FastDocViewFormatBar v-if="formatting && formatBarVisible" :formatting="formatting" />
+        <FastDocViewFormatBar v-if="formatting && formatBarVisible" :formatting="formatting" :clipboard="clipboard" />
+        <FastDocViewPasteOptions v-if="clipboard" :clipboard="clipboard" />
         <!-- the text's context menu: both views (the Pages view shows it while editing) -->
         <ContextMenu ref="contextMenuRef" :items="contextMenuItems" />
         <!-- the book view's floating search bar (same component, same behaviour) -->

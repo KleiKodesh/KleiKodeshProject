@@ -246,6 +246,212 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     return 'undo and redo give back the exact paragraph lists'
   })
 
+  // ── Home > Clipboard (useFastDocViewClipboard) ──
+  /** A paste event with this clipboard (text/html + text/plain) on the editing host, as Ctrl+V gives it. */
+  const dispatchPaste = (html, text) => page.evaluate(([h, t]) => {
+    const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+    const data = new DataTransfer()
+    if (h) data.setData('text/html', h)
+    data.setData('text/plain', t)
+    host.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  }, [html, text])
+  const clipboardState = () => page.evaluate(() => window.__fastDocViewTest.clipboardState())
+  const pasteDone = async (what) => {
+    await waitFor(`${what}: the paste done`, async () => { const s = await fdv(); const c = await clipboardState(); return s.editorIdle === true && c.pasting === 0 }, 60_000)
+    await settle()
+  }
+  /** The first drawn occurrence of `word`: its box (window coordinates), or null. */
+  const wordBox = (word, whole) => page.evaluate(([w, all]) => {
+      for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const at = node.data.indexOf(w)
+          if (at < 0) continue
+          const range = document.createRange()
+          if (all) { range.setStart(node, at); range.setEnd(node, at + w.length) } else { range.setStart(node, at + 1); range.setEnd(node, at + 2) }
+          const rect = range.getBoundingClientRect()
+          if (rect.width === 0) continue
+          return { left: rect.left, right: rect.right, y: rect.top + rect.height / 2 }
+        }
+      }
+      return null
+    }, [word, whole])
+  /** Double-clicks the first drawn occurrence of `word` (selects it). */
+  async function doubleClickWord(word) {
+    const box = await wordBox(word, false)
+    if (!box) throw new Error(`"${word}" is not drawn`)
+    await page.mouse.dblclick((box.left + box.right) / 2, box.y)
+    await sleep(300)
+  }
+  /** Selects `word` with one press-drag-release (one pointerup, as a user's selection for the Format Painter). */
+  async function dragSelectWord(word) {
+    const box = await wordBox(word, true)
+    if (!box) throw new Error(`"${word}" is not drawn`)
+    await page.mouse.move(box.right + 4, box.y)
+    await page.mouse.down()
+    await page.mouse.move((box.left + box.right) / 2, box.y, { steps: 3 })
+    await page.mouse.move(box.left - 4, box.y, { steps: 3 })
+    await page.mouse.up()
+    await sleep(400)
+  }
+  const paragraphOf = (documentXml, text) => documentXml.split('</w:p>').find((p) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join('').includes(text)) ?? ''
+  const WORD_HTML = `<html xmlns:o="urn:schemas-microsoft-com:office:office"><head><style>p.MsoNormal{margin:0}</style></head><body lang=HE dir=RTL>
+<!--StartFragment--><h1 dir=RTL>כותרת מודבקת</h1>
+<p class=MsoNormal dir=RTL>רגיל <b>מודגש מודבק</b> <span style='color:#C00000'>אדום מודבק</span><o:p></o:p></p>
+<p class=MsoNormal dir=RTL><i>נטוי מודבק</i><o:p></o:p></p><!--EndFragment--></body></html>`
+  const WORD_TEXT = 'כותרת מודבקת\r\nרגיל מודגש מודבק אדום מודבק\r\nנטוי מודבק'
+
+  await check('notebook: rich paste from Word (Keep Source Formatting), page and docx', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    const before = (await fdv()).blockCount
+    const t0 = Date.now()
+    await dispatchPaste(WORD_HTML, WORD_TEXT)
+    await pasteDone('Word HTML')
+    const ms = Date.now() - t0
+    const shown = await pageParagraphs(page)
+    for (const want of ['כותרת מודבקת', 'רגיל מודגש מודבק אדום מודבק', 'נטוי מודבק'])
+      if (!shown.includes(want)) throw new Error(`page lacks ${JSON.stringify(want)}: ${JSON.stringify(shown.slice(-5))}`)
+    if ((await fdv()).blockCount !== before + 2) throw new Error(`blocks ${before} -> ${(await fdv()).blockCount}, expected +2`)
+    const c = await clipboardState()
+    if (c.lastOption !== 'keepSource' || !c.optionsShown) throw new Error(`paste options ${JSON.stringify(c)}`)
+    const d = await saveAndRead((x) => x.paragraphs.includes('נטוי מודבק'), 'rich paste')
+    const bold = runPropertiesOf(d.documentXml, 'מודגש מודבק'), red = runPropertiesOf(d.documentXml, 'אדום מודבק'), italic = runPropertiesOf(d.documentXml, 'נטוי מודבק')
+    if (!bold || !toggleOn(bold, 'b')) throw new Error(`bold run: ${bold}`)
+    if (!red || !/<w:color w:val="C00000"/.test(red)) throw new Error(`red run: ${red}`)
+    if (!italic || !toggleOn(italic, 'i')) throw new Error(`italic run: ${italic}`)
+    const heading = paragraphOf(d.documentXml, 'כותרת מודבקת')
+    const style = heading.match(/<w:pStyle w:val="([^"]+)"/)?.[1]
+    const styleName = style && d.stylesXml.split('</w:style>').find((x) => x.includes(`w:styleId="${style}"`))?.match(/<w:name w:val="([^"]+)"/)?.[1]
+    if (style !== 'Heading1' && !/^heading 1$/i.test(styleName ?? '')) throw new Error(`the pasted heading is not Heading 1: ${heading.slice(0, 300)}`)
+    await shot('03-rich-paste')
+    result('rich-paste-word-ms', ms)
+    return `${ms} ms; bold, red, italic runs and Heading 1 in the docx; paste options shown`
+  })
+
+  await check('notebook: paste options (Ctrl, then M / Ctrl+., then T) re-paste as one undo step', async () => {
+    const blocks = (await fdv()).blockCount
+    await page.keyboard.down('Control'); await page.keyboard.up('Control')
+    await waitFor('the options open (lone Ctrl)', async () => (await clipboardState()).optionsMenuOpen, 5_000)
+    await page.keyboard.press('m')
+    await waitFor('merged', async () => (await clipboardState()).lastOption === 'merge', 30_000)
+    await pasteDone('merge')
+    let d = await saveAndRead((x) => x.paragraphs.includes('נטוי מודבק') && !/C00000/.test(runPropertiesOf(x.documentXml, 'אדום מודבק') ?? 'C00000'), 'merge formatting')
+    if (!toggleOn(runPropertiesOf(d.documentXml, 'מודגש מודבק') ?? '', 'b')) throw new Error('merge lost the bold emphasis')
+    if (/<w:pStyle w:val="Heading1"/.test(paragraphOf(d.documentXml, 'כותרת מודבקת'))) throw new Error('merge kept the source heading style')
+    if ((await fdv()).blockCount !== blocks) throw new Error(`blocks ${blocks} -> ${(await fdv()).blockCount}: the option did not replace the paste`)
+    await page.keyboard.press('Control+Period')
+    await waitFor('the options open (Ctrl+.)', async () => (await clipboardState()).optionsMenuOpen, 5_000)
+    await page.keyboard.press('t')
+    await waitFor('text only', async () => (await clipboardState()).lastOption === 'textOnly', 30_000)
+    await pasteDone('text only')
+    d = await saveAndRead((x) => x.paragraphs.includes('נטוי מודבק') && !toggleOn(runPropertiesOf(x.documentXml, 'מודגש מודבק') ?? '<w:b/>', 'b'), 'keep text only')
+    if (toggleOn(runPropertiesOf(d.documentXml, 'נטוי מודבק') ?? '', 'i')) throw new Error('text only kept the italic')
+    if ((await fdv()).blockCount !== blocks) throw new Error(`blocks ${blocks} -> ${(await fdv()).blockCount}`)
+    // the whole paste is one undo step
+    await page.keyboard.press('Control+z')
+    await waitFor('the paste undone in one step', async () => !(await pageParagraphs(page)).some((p) => p.includes('מודבק')), 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await pageParagraphs(page)).slice(-5))}`) })
+    if ((await fdv()).blockCount !== blocks - 2) throw new Error(`after undo ${(await fdv()).blockCount} blocks, expected ${blocks - 2}`)
+    return 'keep source -> merge (red gone, bold kept, no heading) -> text only (plain); one Ctrl+Z took the paste back'
+  })
+
+  await check('notebook: rich paste from a web page (divs, <br>, bold by CSS)', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    const html = '<meta charset="utf-8"><div style="font-weight: 700; color: rgb(0, 0, 0);">אינטרנט מודגש</div><div>שורה<br>שבורה</div><ul><li>פריט ברשימה</li></ul>'
+    await dispatchPaste(html, 'אינטרנט מודגש\nשורה\nשבורה\nפריט ברשימה')
+    await pasteDone('web HTML')
+    const shown = await pageParagraphs(page)
+    if (!shown.includes('אינטרנט מודגש') || !shown.some((p) => p.replace(/\s/g, ' ') === 'שורה שבורה' || p === 'שורה\nשבורה') || !shown.includes('פריט ברשימה'))
+      throw new Error(`page: ${JSON.stringify(shown.slice(-5))}`)
+    const d = await saveAndRead((x) => x.paragraphs.includes('פריט ברשימה'), 'web paste')
+    if (!toggleOn(runPropertiesOf(d.documentXml, 'אינטרנט מודגש') ?? '', 'b')) throw new Error('the CSS bold was not pasted')
+    if (!/<w:br\/>/.test(paragraphOf(d.documentXml, 'שבורה'))) throw new Error(`the <br> is not a line break: ${paragraphOf(d.documentXml, 'שבורה').slice(0, 300)}`)
+    return 'CSS bold, a <br> as a line break, a list item as a paragraph'
+  })
+
+  await check('notebook: cut and paste back (Ctrl+X, Ctrl+V), the browser never pastes by itself', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('לגזירה והחזרה', { delay: 15 })
+    await settle()
+    await page.keyboard.press('Shift+Home')
+    await page.keyboard.press('Control+x')
+    await waitFor('cut', async () => !(await pageParagraphs(page)).includes('לגזירה והחזרה'), 15_000)
+    await settle()
+    const html = await page.evaluate(async () => { try { const items = await navigator.clipboard.read(); for (const i of items) if (i.types.includes('text/plain')) return await (await i.getType('text/plain')).text() } catch (e) { return 'read failed: ' + e } return '' })
+    await page.keyboard.press('Control+v')
+    let how = 'OS clipboard + Ctrl+V'
+    try {
+      await waitFor('pasted back', async () => (await pageParagraphs(page)).includes('לגזירה והחזרה'), 10_000)
+    } catch {
+      how = `the OS clipboard paste was not seen (clipboard read: ${JSON.stringify(html)}); a paste event with that text`
+      await dispatchPaste(null, 'לגזירה והחזרה')
+      await waitFor('pasted back', async () => (await pageParagraphs(page)).includes('לגזירה והחזרה'), 10_000)
+    }
+    await pasteDone('paste back')
+    // the browser never inserted HTML of its own: no <b>/<span style> elements foreign to the renderer in the text
+    const foreign = await page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root] meta, [data-fast-doc-view-text-root] [class^="Mso"]')].length)
+    if (foreign > 0) throw new Error(`${foreign} element(s) the browser pasted by itself`)
+    await saveAndRead((x) => x.paragraphs.includes('לגזירה והחזרה'), 'cut and paste back')
+    return how
+  })
+
+  await check('notebook: Format Painter (Ctrl+Shift+C / V, once, sticky, Esc)', async () => {
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('מקורמברשת', { delay: 15 })
+    await settle()
+    await page.keyboard.press('Shift+Home')
+    await page.keyboard.press('Control+b'); await sleep(400)
+    await page.keyboard.press('Control+i'); await sleep(400)
+    await page.keyboard.press('End')
+    for (const word of ['יעדמקשים', 'יעדפעם', 'יעדדביקא', 'יעדדביקב', 'יעדאחרי']) {
+      await page.keyboard.press('Enter')
+      await page.keyboard.type(word, { delay: 15 })
+    }
+    await settle()
+    await waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
+    // keys: copy at the source, paste onto a selection
+    await doubleClickWord('מקורמברשת')
+    await page.keyboard.press('Control+Shift+KeyC')
+    const copied = (await clipboardState()).copiedFormat
+    if (!copied?.run?.bold || !copied.run.italic) throw new Error(`copied ${JSON.stringify(copied)}`)
+    await doubleClickWord('יעדמקשים')
+    await page.keyboard.press('Control+Shift+KeyV')
+    await sleep(800)
+    // once: one click on the brush, one selection painted, then off
+    await doubleClickWord('מקורמברשת')
+    const brush = page.locator('[data-test="ribbon-format-painter"]')
+    await brush.click()
+    await waitFor('the brush on (once)', async () => (await clipboardState()).painter === 'once', 5_000)
+    await dragSelectWord('יעדפעם')
+    await waitFor('the brush off after one use', async () => (await clipboardState()).painter === null, 5_000)
+    // sticky: a double click, two selections painted, Esc ends it
+    await doubleClickWord('מקורמברשת')
+    await brush.dblclick()
+    await waitFor('the brush on (sticky)', async () => (await clipboardState()).painter === 'sticky', 5_000)
+    await dragSelectWord('יעדדביקא')
+    await dragSelectWord('יעדדביקב')
+    if ((await clipboardState()).painter !== 'sticky') throw new Error('the sticky brush went off')
+    await page.keyboard.press('Escape')
+    await waitFor('Esc ends the brush', async () => (await clipboardState()).painter === null, 5_000)
+    await dragSelectWord('יעדאחרי')
+    await sleep(800)
+    await waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
+    const d = await saveAndRead((x) => x.paragraphs.includes('יעדאחרי'), 'format painter')
+    const painted = ['יעדמקשים', 'יעדפעם', 'יעדדביקא', 'יעדדביקב'].filter((w) => { const r = runPropertiesOf(d.documentXml, w) ?? ''; return toggleOn(r, 'b') && toggleOn(r, 'i') })
+    if (painted.length !== 4) throw new Error(`painted ${JSON.stringify(painted)} of 4`)
+    const after = runPropertiesOf(d.documentXml, 'יעדאחרי') ?? ''
+    if (toggleOn(after, 'b')) throw new Error('a selection after Esc was painted')
+    await shot('04-format-painter')
+    return 'keys, once and sticky painted bold + italic; Esc ended the brush (the next selection unpainted)'
+  })
+
   await check('notebook: bold / italic / underline and a heading style (docx)', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')
@@ -948,6 +1154,33 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await saveAndRead((d) => d.paragraphs.length >= 50_000, '50k paragraphs pasted')
     big = true
     return `${(await fdv()).blockCount} blocks`
+  })
+
+  await check('notebook: rich paste 1 MB / 10 MB on 50k paragraphs (one edit each, undone)', async () => {
+    if (!big) throw new Error('no 50k document')
+    const richHtml = (n) => '<html><body>' + Array.from({ length: n }, (_, i) => `<p class=MsoNormal>שורה ${i} עם <b>מילים מודגשות</b> ועוד <i><span style='color:#C00000'>טקסט נטוי צבעוני לבדיקת מהירות ההדבקה</span></i></p>`).join('') + '</body></html>'
+    const out = []
+    for (const [label, n] of [['1MB', 4_000], ['10MB', 40_000]]) {
+      const html = richHtml(n)
+      const before = (await fdv()).blockCount
+      await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(25_000))
+      await sleep(500)
+      await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+      await settle()
+      const t0 = Date.now()
+      await dispatchPaste(html, 'x')
+      await waitFor(`${label}: the paragraphs in`, async () => (await fdv()).blockCount >= before + n - 1, 120_000)
+      const inMs = Date.now() - t0
+      await pasteDone(label)
+      const doneMs = Date.now() - t0
+      result(`rich-paste-${label}-ms`, inMs)
+      result(`rich-paste-${label}-settled-ms`, doneMs)
+      out.push(`${label} (${(html.length / 1e6).toFixed(1)} MB HTML): ${inMs} ms to the block count, ${doneMs} ms settled`)
+      await page.keyboard.press('Control+z')
+      await waitFor(`${label}: undone`, async () => (await fdv()).blockCount === before, 120_000)
+      await waitFor('the undo done', async () => (await fdv()).editorIdle === true, 60_000)
+    }
+    return out.join('; ')
   })
 
   await check('notebook: find lands on an off-screen match: inside the viewport, an inactive selection while the bar has the focus', async () => {

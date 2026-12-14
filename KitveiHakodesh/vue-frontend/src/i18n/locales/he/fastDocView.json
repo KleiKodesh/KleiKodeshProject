@@ -170,5 +170,19 @@
     "save": "שמירה",
     "cancel": "ביטול",
     "hint": "Ctrl+Enter שומר"
+  },
+  "clipboard": {
+    "title": "לוח",
+    "paste": "הדבקה",
+    "pasteMenu": "אפשרויות הדבקה",
+    "cut": "גזירה",
+    "copy": "העתקה",
+    "formatPainter": "מברשת עיצוב",
+    "formatPainterHint": "מברשת עיצוב: לחיצה מעצבת פעם אחת, לחיצה כפולה ממשיכה לעצב (Esc מסיים)",
+    "pasteOptions": "אפשרויות הדבקה",
+    "keepSource": "שמירה על עיצוב המקור (K)",
+    "merge": "מיזוג עיצוב (M)",
+    "textOnly": "שמירת טקסט בלבד (T)",
+    "noFormatCopied": "יש להעתיק עיצוב תחילה (Ctrl+Shift+C או מברשת העיצוב)."
   }
 }

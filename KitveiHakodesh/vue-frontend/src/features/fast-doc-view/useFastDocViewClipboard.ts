@@ -1,0 +1,298 @@
+/**
+ * Editing mode's Home > Clipboard group: paste (the page never pastes by itself), the paste options, and the Format Painter.
+ *
+ * Paste, as VS Code: the editing host's `paste` event is handled and stopped (clipboardUtils.ts createClipboardPasteEvent ->
+ * setHandled: preventDefault + stopImmediatePropagation), its text/plain and text/html read, and the editor makes one edit of
+ * its own (one undo step, local: only the paste's range is sent; the blocks between need not be drawn). HTML from Word, a web
+ * page or our own copy becomes docx paragraphs and runs (fastDocViewPasteHtml.ts).
+ *
+ * Paste options, as VS Code's post-paste widget (dropOrPasteInto/browser/postEditWidget.ts PostEditWidgetManager
+ * applyEditAndShowIfNeeded / show: a button at the pasted range after the paste; picking another option runs
+ * `model.undo()` and applies that edit instead; any caret move disposes it - onDidChangeCursorPosition) and Word's paste
+ * options button (Keep Source Formatting / Merge Formatting / Keep Text Only; a lone Ctrl after a paste opens it, then K / M /
+ * T pick). VS Code's key for it, editor.changePasteType (copyPasteController.ts changePasteTypeCommandId), is Ctrl+. here.
+ *
+ * Format Painter, as LibreOffice's format paintbrush (sw/source/uibase/uiview/formatclipboard.cxx SwFormatClipboard::Copy /
+ * Paste / Erase; sw/source/uibase/docvw/edtwin.cxx: Esc erases it, KeyInput; a click or selection applies it, MouseButtonUp)
+ * and Word's button: one click = applied once (m_bPersistentCopy false: Paste erases it), a double click = kept until Esc or the
+ * button again (m_bPersistentCopy true). Copied from the character at the selection's end (SwFormatClipboard::Copy moves the
+ * cursor one character back from a forward selection's point; a caret: the character after it) - the run looks are read where
+ * the formatting bar reads them (the selection's first text), which is that character for a caret, not checked for a
+ * selection. Paragraph formatting (the style) is applied unless the selection lies inside one paragraph
+ * (edtwin.cxx MouseButtonUp: bNoParagraphFormats = HasSelection && IsSelOnePara && !IsSelFullPara). Ctrl+Shift+C / Ctrl+Shift+V
+ * copy / apply the formatting without the brush, as Word.
+ */
+import { computed, ref, shallowRef, type Ref } from 'vue'
+import { useEventListener } from '@vueuse/core'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
+import { logged } from '@/utils/errorLog'
+import { showToast } from '@/composables/useToast'
+import { t } from '@/i18n'
+import type { FastDocViewHighlight, FastDocViewParagraphStyleId, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import { htmlToPasteParagraphs, nearestHighlight, pastedParagraphs, pasteParagraphLines, type FastDocViewPasteOption } from './fastDocViewPasteHtml'
+import type { FastDocViewFormatting } from './useFastDocViewFormatting'
+import type { useFastDocViewEditor } from './useFastDocViewEditor'
+
+type Editor = Pick<ReturnType<typeof useFastDocViewEditor>, 'pasteContent' | 'undo' | 'captureFormatTarget' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'cutSelection' | 'copySelection'>
+type Place = { block: number; offset: number }
+
+/** Line breaks / control characters in pasted plain text, as the editor's own plain paste (useFastDocViewEditor insertLines). */
+const PASTED_LINE_BREAK = new RegExp('\\r\\n?|[\\v\\f' + String.fromCharCode(0x2028, 0x2029) + ']', 'g')
+// the C0 controls but tab / line feed / CR, and DEL (built from char codes: no control characters in the source)
+const PASTED_CONTROL = new RegExp('[' + String.fromCharCode(0) + '-' + String.fromCharCode(8) + String.fromCharCode(14) + '-' + String.fromCharCode(31) + String.fromCharCode(127) + ']', 'g')
+
+export const CLIPBOARD_SHORTCUT_IDS = ['doc.pasteOptions', 'doc.copyFormat', 'doc.pasteFormat'] as const
+
+/** The formatting the painter carries (LibreOffice's SwFormatClipboard item sets, for what a notebook formats). */
+export interface FastDocViewCopiedFormat {
+  run: FastDocViewRunFormat
+  style: FastDocViewParagraphStyleId
+}
+
+export function useFastDocViewClipboard(options: {
+  editor: Editor
+  formatting: FastDocViewFormatting
+  /** The editing host (the scroller's viewport). */
+  host: Ref<HTMLElement | null>
+}) {
+  const { editor, formatting, host } = options
+  const hostWindow = useHostWindow()
+  const shortcuts = useShortcutsStore()
+
+  // ── Paste ──
+
+  interface ClipboardContent { html: string | null; text: string }
+  /** The last paste, while its options can still change it (VS Code's PostEditWidget: until the caret moves). */
+  interface LastPaste { content: ClipboardContent; option: FastDocViewPasteOption; start: Place; end: Place }
+  const lastPaste = shallowRef<LastPaste | null>(null)
+  /** Where the options button shows (window coordinates of the paste's end), live with scrolling. */
+  const optionsAnchor = ref<{ x: number; y: number } | null>(null)
+  const optionsMenuOpen = ref(false)
+  /** Pastes waiting or running (the live test's settle flag; a second paste waits for the first). */
+  const pasting = ref(0)
+
+  function plainLines(text: string): string[] {
+    return text.replace(PASTED_LINE_BREAK, '\n').replace(PASTED_CONTROL, '').split('\n')
+  }
+
+  /** What a paste of `content` sends as `option`: its lines, and for a rich paste the paragraphs' runs and styles. */
+  function buildPaste(content: ClipboardContent, option: FastDocViewPasteOption): { lines: string[]; paragraphs?: FastDocViewPastedParagraph[] } {
+    if (option === 'textOnly' || !content.html) return { lines: plainLines(content.text) }
+    const parsed = htmlToPasteParagraphs(new hostWindow.DOMParser().parseFromString(content.html, 'text/html'))
+    if (parsed.length === 0) return { lines: plainLines(content.text) }
+    return { lines: pasteParagraphLines(parsed), paragraphs: pastedParagraphs(parsed, option) }
+  }
+
+  /** Pastes `content` as `option` over the selection (or at `at`: an option changed); the options button follows it. */
+  async function paste(content: ClipboardContent, option: FastDocViewPasteOption, at?: Place): Promise<void> {
+    pasting.value++
+    try {
+      const { lines, paragraphs } = buildPaste(content, option)
+      const range = await editor.pasteContent(lines, paragraphs, at)
+      if (!range) { lastPaste.value = null; return }
+      // options only where they differ (HTML on the clipboard), as Word shows them for formatted content
+      lastPaste.value = content.html ? { content, option, start: range[0], end: range[1] } : null
+      placeOptionsSoon()
+    } finally {
+      pasting.value--
+    }
+  }
+
+  /** Another option for the last paste: taken back (one undo step) and made again (VS Code postEditWidget onDidSelectEdit). */
+  function changeOption(option: FastDocViewPasteOption): void {
+    const last = lastPaste.value
+    optionsMenuOpen.value = false
+    if (!last || last.option === option) return
+    lastPaste.value = null
+    editor.undo()
+    void paste(last.content, option, last.start).catch(logged('useFastDocViewClipboard: paste option'))
+  }
+
+  function dismissOptions(): void {
+    lastPaste.value = null
+    optionsAnchor.value = null
+    optionsMenuOpen.value = false
+  }
+
+  /** The caret after the paste (the editor puts it at the paste's end once drawn): the button is placed there. */
+  let placing = 0
+  function placeOptionsSoon(): void {
+    const token = ++placing
+    let frames = 0
+    const tick = () => {
+      if (token !== placing || !lastPaste.value) return
+      if (placeOptions() || ++frames > 60) return
+      hostWindow.requestAnimationFrame(tick)
+    }
+    hostWindow.requestAnimationFrame(tick)
+  }
+  /** The options button at the caret (the paste's end); false while the caret is not in the text yet. */
+  function placeOptions(): boolean {
+    const selection = hostWindow.getSelection()
+    if (!selection || selection.rangeCount === 0 || !host.value?.contains(selection.anchorNode)) return false
+    const rect = selection.getRangeAt(0).getBoundingClientRect()
+    if (rect.width === 0 && rect.height === 0 && rect.left === 0 && rect.top === 0) return false
+    optionsAnchor.value = { x: rect.left, y: rect.bottom }
+    return true
+  }
+  // the button follows the text while it scrolls (dropdowns follow their button), and goes when the caret moves away
+  useEventListener(host, 'scroll', () => { if (lastPaste.value) placeOptions() }, { capture: true, passive: true })
+  useEventListener(hostWindow, 'resize', () => { if (lastPaste.value) placeOptions() })
+
+  useEventListener(host, 'paste', (event: ClipboardEvent) => {
+    const data = event.clipboardData
+    // never the browser's own paste (it would put HTML into the page): VS Code's setHandled
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    if (!data) return
+    const html = data.types.includes('text/html') ? data.getData('text/html') : ''
+    const content: ClipboardContent = { html: html || null, text: data.getData('text/plain') }
+    if (!content.text && !content.html) return
+    dismissOptions()
+    // Word's default for content from another document or the web: Keep Source Formatting
+    void paste(content, content.html ? 'keepSource' : 'textOnly').catch(logged('useFastDocViewClipboard: paste'))
+  }, { capture: true })
+
+  /** The ribbon's / menu's paste: the window's clipboard read (no paste event), HTML included where it has it. */
+  async function pasteFromClipboard(option?: FastDocViewPasteOption): Promise<void> {
+    const clipboard = hostWindow.navigator.clipboard
+    let content: ClipboardContent = { html: null, text: '' }
+    try {
+      const items = await clipboard.read()
+      for (const item of items) {
+        if (item.types.includes('text/html')) content.html = await (await item.getType('text/html')).text()
+        if (item.types.includes('text/plain')) content.text = await (await item.getType('text/plain')).text()
+      }
+    } catch {
+      content = { html: null, text: await clipboard.readText() }
+    }
+    if (!content.text && !content.html) return
+    dismissOptions()
+    await paste(content, option ?? (content.html ? 'keepSource' : 'textOnly'))
+  }
+
+  // ── Format Painter ──
+
+  const copiedFormat = shallowRef<FastDocViewCopiedFormat | null>(null)
+  /** The brush is on: 'once' (one click on the button) or 'sticky' (a double click), null when off. */
+  const painter = ref<'once' | 'sticky' | null>(null)
+
+  /** The formatting at the selection, as the formatting bar shows it (B / I / U, colour, highlight, size, paragraph style). */
+  function readFormat(): FastDocViewCopiedFormat {
+    const looks = editor.selectionLooks()
+    const runLooks = formatting.runLooks.value
+    const run: FastDocViewRunFormat = { bold: looks.bold, italic: looks.italic, underline: looks.underline }
+    // black text is the automatic colour (the page draws auto text black)
+    run.color = runLooks.color && runLooks.color !== '000000' ? runLooks.color : 'auto'
+    run.highlight = runLooks.highlight ? nearestHighlight(runLooks.highlight) as Exclude<FastDocViewHighlight, 'none'> : 'none'
+    if (runLooks.sizePt != null) run.fontSizeHalfPoints = Math.round(runLooks.sizePt * 2)
+    return { run, style: formatting.paragraphStyle.value }
+  }
+
+  function copyFormat(): void {
+    copiedFormat.value = readFormat()
+  }
+
+  /** The copied formatting onto the selection (LibreOffice SwFormatClipboard::Paste); a once-brush ends (Erase). */
+  function pasteFormat(): void {
+    const format = copiedFormat.value
+    if (!format) { showToast(t('fastDocView.clipboard.noFormatCopied')); return }
+    const target = editor.captureFormatTarget()
+    if (!target) return
+    const places = target.places
+    const caret = !!places && places[0].block === places[1].block && places[0].offset === places[1].offset
+    const insideOne = !!places && places[0].block === places[1].block && !caret
+    // edtwin.cxx MouseButtonUp: character formats on a selection; paragraph formats unless it lies inside one paragraph
+    // (a caret, "no selection at all", takes the paragraph formats only)
+    if (!caret) editor.applyRunFormat(target, { ...format.run })
+    if (!insideOne) editor.applyParagraphStyle(target, format.style === 'Normal' ? null : format.style)
+    if (painter.value === 'once') painter.value = null
+  }
+
+  /** The button: a click copies and paints once, a double click paints until Esc; pressed while on, it goes off. */
+  function togglePainter(sticky: boolean): void {
+    if (painter.value && !sticky) { painter.value = null; return }
+    copyFormat()
+    painter.value = sticky ? 'sticky' : 'once'
+  }
+
+  // the brush paints the selection a press in the text made (LibreOffice: MouseButtonUp)
+  useEventListener(host, 'pointerup', (event: PointerEvent) => {
+    if (!painter.value || event.button !== 0) return
+    // the selection is the one this press made once the browser has updated it
+    hostWindow.setTimeout(() => { if (painter.value) pasteFormat() }, 0)
+  })
+
+  const optionKeys: Record<string, FastDocViewPasteOption> = { k: 'keepSource', m: 'merge', t: 'textOnly' }
+  /** Ctrl went down and up alone after a paste: Word opens the paste options. */
+  let lonelyControl = false
+  useEventListener(host, 'keydown', (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && painter.value) {
+      // edtwin.cxx KeyInput: Esc erases the format paintbrush
+      event.preventDefault()
+      event.stopPropagation()
+      painter.value = null
+      return
+    }
+    if (optionsMenuOpen.value && !event.ctrlKey && !event.altKey && optionKeys[event.key.toLowerCase()]) {
+      event.preventDefault()
+      event.stopPropagation()
+      changeOption(optionKeys[event.key.toLowerCase()]!)
+      return
+    }
+    if (optionsMenuOpen.value && event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      optionsMenuOpen.value = false
+      return
+    }
+    lonelyControl = event.key === 'Control' && !event.repeat && !!lastPaste.value
+    const id = shortcuts.which(event, CLIPBOARD_SHORTCUT_IDS)
+    if (id) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (id === 'doc.pasteOptions') { if (lastPaste.value) optionsMenuOpen.value = !optionsMenuOpen.value }
+      else if (id === 'doc.copyFormat') copyFormat()
+      else pasteFormat()
+      return
+    }
+    // VS Code's PostEditWidget goes with the next caret move or edit; modifier keys alone keep it
+    if (lastPaste.value && !['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) dismissOptions()
+  }, { capture: true })
+  useEventListener(host, 'keyup', (event: KeyboardEvent) => {
+    if (event.key === 'Control' && lonelyControl && lastPaste.value) optionsMenuOpen.value = !optionsMenuOpen.value
+    lonelyControl = false
+  }, { capture: true })
+  useEventListener(host, 'pointerdown', () => { if (lastPaste.value) dismissOptions() })
+
+  const optionsShown = computed(() => !!lastPaste.value && !!optionsAnchor.value)
+
+  return {
+    pasteFromClipboard,
+    cut: () => editor.cutSelection(),
+    copy: () => {
+      // the drawn selection is the browser's copy (its HTML with the runs' styles); a selection past the drawn rows the editor's
+      void editor.copySelection().then((written) => { if (written === null) hostWindow.document.execCommand('copy') })
+    },
+    lastPaste,
+    optionsShown,
+    optionsAnchor,
+    optionsMenuOpen,
+    changeOption,
+    dismissOptions,
+    pasting,
+    painter,
+    copiedFormat,
+    togglePainter,
+    copyFormat,
+    pasteFormat,
+    /** "Paste (Ctrl+V)" for a tooltip. */
+    withKeys: (label: string, id: 'doc.paste' | 'doc.cut' | 'doc.copy' | 'doc.copyFormat' | 'doc.pasteFormat' | 'doc.pasteOptions') => {
+      const keys = shortcuts.textFor(id)
+      return keys ? `${label} (${keys})` : label
+    },
+  }
+}
+
+export type FastDocViewClipboard = ReturnType<typeof useFastDocViewClipboard>

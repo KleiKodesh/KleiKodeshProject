@@ -65,7 +65,8 @@ export type FastDocViewEditAction =
   | { action: 'split'; block: number; offset: number }
   | { action: 'join'; block: number }
   /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
-  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[] }
+  /** paragraphs: a rich paste (Keep Source / Merge Formatting) - `lines` with each run's formatting and each pasted mark's style */
+  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[] }
   /** run formatting over [block offset, endBlock endOffset), one undo step; a field left out is not touched */
   /**
    * clearFormat: Word's "Clear character formatting" (every direct run property removed first); resetParagraphs: "Clear All
@@ -85,6 +86,18 @@ export type FastDocViewEditAction =
   | { action: 'noteText'; block: number; ordinal: number; lines: string[]; noteId: number }
   /** that reference deleted, and its note with it */
   | { action: 'deleteNote'; block: number; ordinal: number }
+
+/** A rich paste's run: its text and formatting (clearFormat: the formatting of the text it joins dropped first). */
+export interface FastDocViewPastedRun extends FastDocViewRunFormat {
+  text: string
+  clearFormat?: boolean
+}
+
+/** A rich paste's paragraph: its runs, and its mark's style (omitted: it keeps the destination paragraph's). */
+export interface FastDocViewPastedParagraph {
+  runs: FastDocViewPastedRun[]
+  styleId?: FastDocViewParagraphStyleId
+}
 
 /** What find / replace looks for: `query` as typed, or a .NET regular expression (`isRegex`). */
 export interface FastDocViewFindOptions {
