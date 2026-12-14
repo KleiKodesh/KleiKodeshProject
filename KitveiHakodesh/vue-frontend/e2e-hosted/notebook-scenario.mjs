@@ -418,7 +418,9 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const reasonsAfter = (await fdv()).editorKeysViaModelReasons ?? {}
     const reasons = Object.fromEntries(Object.entries(reasonsAfter).map(([k, v]) => [k, v - (reasonsBefore[k] ?? 0)]).filter(([, v]) => v > 0))
     log(`pages after Enter: keys via the model, by reason: ${JSON.stringify(reasons)}`)
-    // NOT yet local: keys typed while the pages lay the new paragraph out go through the model (measured, reported with reasons)
+    // every key typed while the pages lay the new paragraph out is typed in the page (the replaced page stays drawn until
+    // its replacement is filled, VS Code viewLayer.ts _finishRenderingInvalidLines): none through the model
+    if (viaModel !== 0) throw new Error(`${viaModel} key(s) after Enter went through the model: ${JSON.stringify(reasons)}`)
     const perf = [...perfBeforeLine, ...lineKeys.map((ms) => ({ key: 'x', ms }))]
     const keys = perf.filter((p) => p.key.length === 1).map((p) => p.ms)
     result('pages.keydown-to-paint.char.median.ms', fmt(median(keys))); result('pages.enter-relayout.ms', fmt(relayout))
@@ -852,6 +854,30 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const rowT = saved.paragraphs.findIndex((x, i) => i > rowS && x.includes('ת'))
     if (!(rowS >= 0 && rowT > rowS)) throw new Error(`queued PageDown: the key in row ${rowT}, the paste in row ${rowS} (want below)`)
     return `queued Home, End, Up, Down; PageUp (key row ${newN} above paste row ${pastedUp}), PageDown (key row ${rowT} below paste row ${rowS})`
+  })
+
+  await check('notebook: a caret put in the final section mark (a click there) goes to the last paragraph\'s end; the key lands there', async () => {
+    await page.keyboard.press('Control+End')
+    await settle()
+    const base = await saveAndRead(() => true, 'before the section-mark caret')
+    const lastRow = base.paragraphs.length - 1
+    const put = await page.evaluate(() => {
+      const roots = [...document.querySelectorAll('[data-index] [data-fast-doc-view-text-root]')]
+      const indexOf = (r) => Number(r.closest('[data-index]').getAttribute('data-index'))
+      const last = roots.sort((a, b) => indexOf(a) - indexOf(b)).at(-1)
+      if (!last) return null
+      const range = document.createRange(); range.setStart(last, 0); range.collapse(true)
+      const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range)
+      return { index: indexOf(last), text: last.textContent }
+    })
+    if (!put) throw new Error('no drawn block to put the caret in')
+    if (put.index !== lastRow + 1) throw new Error(`the last drawn block ${put.index} is not the section mark (want ${lastRow + 1})`)
+    await settle()
+    await page.keyboard.type('ש')
+    const saved = await saveAndRead((d) => d.paragraphs.join('').split('ש').length === base.paragraphs.join('').split('ש').length + 1, 'section-mark caret key')
+    if (saved.paragraphs.length !== base.paragraphs.length) throw new Error(`a paragraph was added: ${saved.paragraphs.length} vs ${base.paragraphs.length}`)
+    if (saved.paragraphs[lastRow] !== base.paragraphs[lastRow] + 'ש') throw new Error(`the key is not at the last paragraph's end: ${JSON.stringify(saved.paragraphs.slice(-2))} (caret put in block ${put.index})`)
+    return `caret put in block ${put.index} (${JSON.stringify(put.text)}); the key at the end of row ${lastRow}`
   })
 
   await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {

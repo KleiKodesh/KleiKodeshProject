@@ -822,8 +822,27 @@ export function useFastDocViewEditor(options: {
     selection.collapse(moved.node, moved.offset)
     return true
   }
+  /**
+   * A caret in body-level markup (the final section break: a block of kind 'other', drawn but not text) goes to the end of
+   * the paragraph before, where a key can be typed (Word keeps the caret out of the section mark; VS Code's cursor is always
+   * on a text position). The place it went to, or null (not in such markup, or the paragraph before's text not known here).
+   */
+  function caretOutOfBodyMarkup(at: Place): Place | null {
+    if (kindAt(at.block) !== 'other') return null
+    const previous = previousParagraph(at.block)
+    const text = previous >= 0 ? textKnownHere(previous) : undefined
+    if (text === undefined) return null
+    const place = { block: previous, offset: text.length }
+    const element = blockElement(previous)
+    if (element) placeCaret(element, Math.min(place.offset, domText(element).length))
+    return place
+  }
+
   useEventListener(hostWindow.document, 'selectionchange', () => {
     if (caretBeforeMark()) return       // the selection moved: this runs again for the new place
+    // a click or an arrow into the section mark: the caret goes to the text before it (this runs again for the new place)
+    const caret = hostWindow.getSelection()?.isCollapsed ? selectionPlaces() : null
+    if (caret && caretOutOfBodyMarkup(caret[0])) return
     // the selection moved while no input waits and no caret is landing: the user's (Ctrl+A, a find landing, a note jump,
     // a touch) - the next key goes there, not where the last queued edit left the model's caret
     if (pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) modelCaret = null
@@ -1463,15 +1482,9 @@ export function useFastDocViewEditor(options: {
       if (!places) { userMovedCaret(); virtual = null; return }
       // a move landing in body-level markup (the final section break): the caret goes to the paragraph before's end, where
       // a key can be typed (Word keeps the caret out of the section mark; VS Code's cursor is always on a text position)
-      if (move.alter === 'move' && kindAt(places[1].block) === 'other') {
-        const previous = previousParagraph(places[1].block)
-        const text = previous >= 0 ? textKnownHere(previous) : undefined
-        const element = previous >= 0 ? blockElement(previous) : null
-        if (text !== undefined) {
-          const place = { block: previous, offset: text.length }
-          if (element) placeCaret(element, Math.min(place.offset, domText(element).length))
-          places = [place, place]
-        }
+      if (move.alter === 'move') {
+        const place = caretOutOfBodyMarkup(places[1])
+        if (place) places = [place, place]
       }
       if (move.alter === 'move') setModel(places[1])
       else { userMovedCaret(); virtual = null }   // a selection made: the DOM's, as a user's own selection
