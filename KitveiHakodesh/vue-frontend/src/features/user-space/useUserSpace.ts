@@ -40,7 +40,9 @@ export function useUserSpace() {
   const computerNodes = new Map<string, CategoryNode>()
   const computerPathById = new Map<number, string>()
   const loadedIds = new Set<number>()
-  const loadingIds = new Set<number>()
+  // The read in flight per folder: a second caller waits on the same read; closing the folder drops it, so a late answer
+  // of a dropped read (or of an older read than the current one) never fills the folder.
+  const loadingIds = new Map<number, { read: Promise<void> }>()
   /** Folders that could not be read, by node id. */
   const folderErrors = shallowRef(new Map<number, string>())
   // Bumped whenever a computer folder's contents arrive. The nodes are filled in place, so
@@ -63,11 +65,20 @@ export function useUserSpace() {
   async function ensureLoaded(node: CategoryNode): Promise<void> {
     if (isCatalogNode(node)) return loadCatalogFolder(node)
     const path = computerPathById.get(node.id)
-    if (path === undefined || loadedIds.has(node.id) || loadingIds.has(node.id)) return
-    loadingIds.add(node.id)
+    if (path === undefined || loadedIds.has(node.id)) return
+    const inFlight = loadingIds.get(node.id)
+    if (inFlight) return inFlight.read
+    const mine = { read: Promise.resolve() }
+    loadingIds.set(node.id, mine)
+    mine.read = readComputerFolder(node, path, mine)
+    return mine.read
+  }
+
+  async function readComputerFolder(node: CategoryNode, path: string, mine: { read: Promise<void> }): Promise<void> {
     const listing = await listLocalFolder(path)
-    // Closed (or forgotten) while the read was in flight: its contents are not wanted any more.
-    if (!loadingIds.delete(node.id)) return
+    // Closed (or forgotten, or read again) while this read was in flight: its contents are not wanted any more.
+    if (loadingIds.get(node.id) !== mine) return
+    loadingIds.delete(node.id)
     // A Torat Emet folder or book shows its Hebrew name (Core ToratEmetNames), for display only: the listing arrives in on-disk name order.
     node.children = listing.folders.map((name, i) => computerNode(joinPath(path, name), listing.folderTitles[i] || name, node.level + 1))
     node.files = listing.files.map((name, i) => ({ path: joinPath(path, name), name, title: listing.fileTitles[i] || undefined }))
@@ -252,12 +263,41 @@ export function useUserSpace() {
     }
     const key = rootKeyByNode.get(step)
     const now = key === undefined ? undefined : root.children.find((n) => rootKeyByNode.get(n) === key)
+    // the folders opened below the root, by name (their old paths are of the old letter)
+    // (plus the ones a reopen still running had yet to reach, when the letter changes again before it is done)
+    const names = [...path.value.slice(2).map((n) => (computerPathById.get(n.id) ?? '').split(/[\\/]/).pop() ?? ''), ...reopenPending]
+    const run = ++reopenRun
+    reopenPending = []
     for (const node of path.value.slice(1)) unload(node)
     if (now && !now.offline) {
       path.value = [root, now]
-      void ensureLoaded(now)
+      reopenBelow(now, names, run).catch((err: unknown) => console.error('[userSpace] reopening the open folders under the new drive letter failed', err))
     } else path.value = [root]
   })
+
+  /**
+   * After the root moved to another drive letter: opens again, level by level, the folders that were open below it (by name,
+   * each read afresh from the new letter). Stops at the deepest one that still exists, or as soon as the user goes elsewhere.
+   */
+  // Each reopen has a run number; a newer root change or any navigation by the user ends the older run.
+  let reopenRun = 0
+  let reopenPending: string[] = []   // the names the current run has yet to open
+  async function reopenBelow(start: CategoryNode, names: string[], run: number) {
+    let node = start
+    reopenPending = names
+    await ensureLoaded(node)
+    for (let i = 0; i < names.length; i++) {
+      if (run !== reopenRun || path.value[path.value.length - 1] !== node) return   // the user moved on, or a newer change
+      const name = names[i]!.toLowerCase()
+      const child = node.children.find((c) => (computerPathById.get(c.id) ?? '').split(/[\\/]/).pop()?.toLowerCase() === name)
+      if (!child) { reopenPending = []; return }   // gone on the drive: the deepest folder that exists stays open
+      reopenPending = names.slice(i + 1)
+      path.value = [...path.value, child]
+      node = child
+      await ensureLoaded(node)
+    }
+    if (run === reopenRun) reopenPending = []
+  }
 
   const currentNode = computed(() => path.value[path.value.length - 1]!)
   const currentError = computed(() => folderErrors.value.get(currentNode.value.id) ?? null)
@@ -281,6 +321,8 @@ export function useUserSpace() {
   // The flat views hold open exactly the folders on the path: one left behind is closed
   // (unloaded), and the one arrived at is read afresh.
   function setPath(next: CategoryNode[]) {
+    reopenRun++   // the user's own move ends any reopen still running
+    reopenPending = []
     for (const node of path.value) if (!next.includes(node)) unload(node)
     const target = next[next.length - 1]!
     unload(target)
