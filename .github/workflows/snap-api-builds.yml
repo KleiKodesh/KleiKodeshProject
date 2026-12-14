@@ -11,6 +11,13 @@ on:
       shards:
         description: Parallel jobs
         default: '8'
+      only:
+        description: Comma-separated OS builds to check (empty = the normal selection)
+        default: ''
+      dump:
+        description: Print CShellSnapComponent CanCastTo / RuntimeClassInitialize disassembly
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,6 +32,8 @@ jobs:
         with:
           sparse-checkout: .github/scripts
       - id: plan
+        env:
+          SNAP_ONLY: ${{ inputs.only }}
         run: python3 .github/scripts/snap_api_builds.py plan "${{ inputs.shards }}" plan.json
       - uses: actions/upload-artifact@v4
         with:
@@ -50,7 +59,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: plan
-      - run: python .github/scripts/snap_api_builds.py run plan.json ${{ matrix.shard }} result-${{ matrix.shard }}.json
+      - env:
+          SNAP_DUMP: ${{ inputs.dump }}
+        run: python .github/scripts/snap_api_builds.py run plan.json ${{ matrix.shard }} result-${{ matrix.shard }}.json
       - uses: actions/upload-artifact@v4
         with:
           name: result-${{ matrix.shard }}
