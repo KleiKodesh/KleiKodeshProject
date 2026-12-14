@@ -49,6 +49,28 @@ foreach (var (lab, title) in baseTitles)
 }
 string L(int b) => label.TryGetValue(b, out var s) ? s : "c" + b;
 string? HeRef(int id) => Scalar("select heRef from line where id=$i", ("$i", id)) as string;
+// A line's citation read the way Core reads its book (siman in the title field per the stored profile).
+var simanInTitle = new Dictionary<int, bool>();
+SqliteConnection? profiles = null;
+bool SimanInTitleOf(int bookId)
+{
+    if (simanInTitle.TryGetValue(bookId, out bool v)) return v;
+    string path = Path.Combine(Environment.GetEnvironmentVariable("KHS_APP_ROOT") ?? "", "seforim-db-companion.db");
+    if (profiles == null)
+    {
+        if (!File.Exists(path)) return false;
+        profiles = new SqliteConnection($"Data Source={path};Mode=ReadOnly");
+        profiles.Open();
+    }
+    using var q = profiles.CreateCommand();
+    q.CommandText = "select simanInTitle from parallel_profile where bookId=$b";
+    q.Parameters.AddWithValue("$b", bookId);
+    // No profile yet: not cached (the resolve builds it).
+    if (q.ExecuteScalar() is not long flag) return false;
+    return simanInTitle[bookId] = flag != 0;
+}
+ParallelRef? Cite(int lineId) => Scalar("select bookId from line where id=$i", ("$i", lineId)) is long book
+    ? ParallelRef.Parse(HeRef(lineId), SimanInTitleOf((int)book)) : null;
 
 var commentariesOf = new Dictionary<int, List<int>>();
 foreach (int b in bases)
@@ -81,13 +103,13 @@ if (appRoot != null && File.Exists(companion))
     using var cc = new SqliteConnection($"Data Source={companion};Mode=ReadOnly");
     cc.Open();
     using var q = cc.CreateCommand();
-    q.CommandText = "select bookId, hasRefs, refsOrdered, n2IsBaseSeif, baseBookId, defaultPart, parts from parallel_profile order by bookId";
+    q.CommandText = "select bookId, hasRefs, refsOrdered, n2IsBaseSeif, baseBookId, defaultPart, parts, simanInTitle from parallel_profile order by bookId";
     using var r = q.ExecuteReader();
     while (r.Read())
     {
         string[] parts = r.GetString(6).Split('\u001F');
         string def = r.GetString(5);
-        Console.WriteLine($"PROFILE {L(r.GetInt32(0)),-6} refs={r.GetInt64(1)} ordered={r.GetInt64(2)} n2Seif={r.GetInt64(3)} base={(r.IsDBNull(4) ? "-" : L(r.GetInt32(4)))} parts={parts.Length} emptyPart={Array.IndexOf(parts, "")} defaultIdx={Array.IndexOf(parts, def)} defaultLen={def.Length}");
+        Console.WriteLine($"PROFILE {L(r.GetInt32(0)),-6} simanInTitle={r.GetInt64(7)} refs={r.GetInt64(1)} ordered={r.GetInt64(2)} n2Seif={r.GetInt64(3)} base={(r.IsDBNull(4) ? "-" : L(r.GetInt32(4)))} parts={parts.Length} emptyPart={Array.IndexOf(parts, "")} defaultIdx={Array.IndexOf(parts, def)} defaultLen={def.Length}");
     }
 }
 
@@ -116,7 +138,7 @@ void Score(string name, int A, int B, List<(int A, int B)> truth)
             var t0 = Stopwatch.GetTimestamp();
             var res = db.ResolveParallelPlace(A, ra, B, null, links);
             (links ? timesFull : timesRefs).Add(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
-            var pt = ParallelRef.Parse(HeRef(tb)); var pa = ParallelRef.Parse(HeRef(ra));
+            var pt = Cite(tb); var pa = Cite(ra);
             if (pt == null) continue;
             n++;
             if (pa != null && pa.Value.Seif == pt.Value.Seif) sameN2++;
@@ -126,9 +148,9 @@ void Score(string name, int A, int B, List<(int A, int B)> truth)
             // Right siman / seif = that of ANY line the reader's line links to (as inLinks), not only the first.
             bool linked = linkedTo[ra].Contains(res.TargetLineId.Value);
             if (linked) inLinks++;
-            var pr = ParallelRef.Parse(HeRef(res.TargetLineId.Value));
+            var pr = Cite(res.TargetLineId.Value);
             if (pr == null) { if (linked) { siman++; seif++; } continue; }
-            var rights = linkedTo[ra].Select(id => ParallelRef.Parse(HeRef(id))).Where(x => x != null).Select(x => x!.Value).ToList();
+            var rights = linkedTo[ra].Select(id => Cite(id)).Where(x => x != null).Select(x => x!.Value).ToList();
             if (linked || rights.Any(x => x.Siman == pr.Value.Siman)) siman++;
             if (linked || rights.Any(x => x.Siman == pr.Value.Siman && x.Seif == pr.Value.Seif)) seif++;
         }

@@ -60,7 +60,7 @@ namespace KitveiHakodesh.Core.SeforimDb
     /// </summary>
     public sealed partial class SeforimDbQueries
     {
-        private const string ParallelFormat = "p4";
+        private const string ParallelFormat = "p6";
         private const char PartSeparator = '\u001F';
         /// <summary>How far back the reader's line may borrow a preceding line's links (same citation only).</summary>
         private const int ParallelLookBack = 8;
@@ -73,7 +73,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>The current resolve's write problem (resolves are synchronous: one per thread).</summary>
         [ThreadStatic] private static string? _parallelWriteError;
 
-        private sealed record ParallelProfile(int BookId, bool HasRefs, bool RefsOrdered, bool N2IsBaseSeif, int? BaseBookId, string DefaultPart, string[] Parts);
+        private sealed record ParallelProfile(int BookId, bool HasRefs, bool RefsOrdered, bool N2IsBaseSeif, int? BaseBookId, string DefaultPart, string[] Parts, bool SimanInTitle);
 
         /// <summary>
         /// The line of <paramref name="targetBookId"/> at the reader's place: the reader's line
@@ -120,27 +120,27 @@ namespace KitveiHakodesh.Core.SeforimDb
             int readerBook = line.Value.BookId, readerIndex = line.Value.LineIndex;
             if (readerBook == targetBookId) return new ParallelPlaceResult { TargetLineId = lineId, TargetLineIndex = readerIndex, Method = "link" };
 
+            var readerProfile = Profile(reads, readerBook, 0);
+            var targetProfile = Profile(reads, targetBookId, 0);
+            bool split = readerProfile.SimanInTitle;
             var window = reads.ReadLineWindow(readerBook, Math.Max(0, readerIndex - ParallelLookBack), readerIndex + 6);
             // A heading line has no citation: the next line's stands for it.
             ParallelRef? key = null;
             foreach (var row in window)
-                if (row.LineIndex >= readerIndex && (key = ParallelRef.Parse(row.HeRef)) != null) break;
+                if (row.LineIndex >= readerIndex && (key = ParallelRef.Parse(row.HeRef, split)) != null) break;
 
             // The reader's line, then preceding lines while they cite the same place.
             // A heading (no citation of its own) borrows nothing from the section before it.
             var candidates = new List<int> { lineId };
-            bool ownRef = window.Any(row => row.Id == lineId && ParallelRef.Parse(row.HeRef) != null);
+            bool ownRef = window.Any(row => row.Id == lineId && ParallelRef.Parse(row.HeRef, split) != null);
             for (int i = window.Count - 1; ownRef && i >= 0; i--)
             {
                 var row = window[i];
                 if (row.LineIndex >= readerIndex) continue;
-                var r = ParallelRef.Parse(row.HeRef);
+                var r = ParallelRef.Parse(row.HeRef, split);
                 if (r != null && (key == null || r.Value != key.Value)) break;
                 candidates.Add(row.Id);
             }
-
-            var readerProfile = Profile(reads, readerBook, 0);
-            var targetProfile = Profile(reads, targetBookId, 0);
 
             if (useLinks)
             {
@@ -280,7 +280,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 if (rows.Count == 0) return null;
                 // A part the profile's sample did not see has no known place in the order: stepped over.
                 foreach (var row in rows)
-                    if (ParallelRef.Parse(row.HeRef) is { } r && Array.IndexOf(p.Parts, r.Part.Length > 0 ? r.Part : p.DefaultPart) is int ord && ord >= 0)
+                    if (ParallelRef.Parse(row.HeRef, p.SimanInTitle) is { } r && Array.IndexOf(p.Parts, r.Part.Length > 0 ? r.Part : p.DefaultPart) is int ord && ord >= 0)
                         return new ParallelProbe(row, r, ord);
                 fromIndex = rows[^1].LineIndex + 1;
             }
@@ -386,7 +386,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 // Building may have saved the base book's profile (and the signature) meanwhile.
                 if (string.Equals(_parallelWrittenSignature, signature, StringComparison.Ordinal)) clearAll = false;
                 var row = new ParallelProfileRow(fingerprint, built.HasRefs, built.RefsOrdered, built.N2IsBaseSeif, built.BaseBookId,
-                    built.DefaultPart, string.Join(PartSeparator, built.Parts));
+                    built.DefaultPart, string.Join(PartSeparator, built.Parts), built.SimanInTitle);
                 try
                 {
                     string companionPath = CompanionDatabasePath();
@@ -405,8 +405,29 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
         }
 
+        /// <summary>The book writes its siman inside the first field ("book siman, seif"): that field
+        /// changes from line to line while, without its trailing numeral, it stays the book's one title.
+        /// A book whose first field is always the same title (Otzaria's "book, siman, seif") never is,
+        /// nor a title with a volume number (too few distinct values).</summary>
+        private static bool SimanInTitle(List<(int Id, string HeRef)> sample)
+        {
+            var fields = new HashSet<string>(StringComparer.Ordinal);
+            var stems = new HashSet<string>(StringComparer.Ordinal);
+            int withTail = 0, total = 0;
+            foreach (var (_, heRef) in sample)
+            {
+                if (ParallelRef.FirstField(heRef) is not { } f) continue;
+                total++;
+                fields.Add(f.Field);
+                if (f.Stem is { } stem) { withTail++; stems.Add(stem); }
+            }
+            // Many different numbers (simanim run into the hundreds): a multi-volume title ("book vol N,
+            // siman, seif") has only a few volumes and keeps its plain parse.
+            return fields.Count >= 30 && stems.Count <= 2 && withTail * 2 >= total;
+        }
+
         private static ParallelProfile FromRow(int bookId, ParallelProfileRow r) =>
-            new(bookId, r.HasRefs, r.RefsOrdered, r.N2IsBaseSeif, r.BaseBookId, r.DefaultPart, r.Parts.Split(PartSeparator));
+            new(bookId, r.HasRefs, r.RefsOrdered, r.N2IsBaseSeif, r.BaseBookId, r.DefaultPart, r.Parts.Split(PartSeparator), r.SimanInTitle);
 
         private static (string Fingerprint, long LineCount) Fingerprint(ParallelReads reads, int bookId)
         {
@@ -429,9 +450,10 @@ namespace KitveiHakodesh.Core.SeforimDb
             var refs = new List<ParallelRef>();
             var refLines = new List<int>();
             var ownCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            bool simanInTitle = SimanInTitle(sample);
             foreach (var (id, heRef) in sample)
             {
-                if (ParallelRef.Parse(heRef) is not { } r) continue;
+                if (ParallelRef.Parse(heRef, simanInTitle) is not { } r) continue;
                 refs.Add(r);
                 refLines.Add(id);
                 ownCounts[r.Part] = ownCounts.GetValueOrDefault(r.Part) + 1;
@@ -475,7 +497,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 int same = 0, agree = 0;
                 foreach (var (baseRef, bookRef) in reads.ReadBaseLinkRefs(linkSample, baseBook, type))
                 {
-                    if (ParallelRef.Parse(baseRef) is not { } x || ParallelRef.Parse(bookRef) is not { } y) continue;
+                    if (ParallelRef.Parse(baseRef, baseProfile?.SimanInTitle ?? false) is not { } x || ParallelRef.Parse(bookRef, simanInTitle) is not { } y) continue;
                     if (x.Siman != y.Siman || x.Seif == 0 || y.Seif == 0) continue;
                     same++;
                     if (x.Seif == y.Seif) agree++;
@@ -484,7 +506,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
 
             return new ParallelProfile(bookId, hasRefs, pairs == 0 || ordered >= pairs * 0.99, n2IsBaseSeif, baseId,
-                defaultPart, parts.Count > 0 ? parts.ToArray() : new[] { "" });
+                defaultPart, parts.Count > 0 ? parts.ToArray() : new[] { "" }, simanInTitle);
         }
     }
 }

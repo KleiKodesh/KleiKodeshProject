@@ -8,13 +8,16 @@ namespace KitveiHakodesh.Core.SeforimDb
     /// A line's citation (line.heRef) read as "book, part, siman, seif[, sub]": comma-separated
     /// fields, Hebrew numerals at the end. The part is every text field after the book's title
     /// (empty when the book writes none). Zayit writes some books as "book, part siman, seif"
-    /// (part and siman in one field): a trailing numeral is split off the last text field.
+    /// (part and siman in one field), or "book siman, seif" (in the first field, told per book by its
+    /// profile): a trailing numeral is split off the last text field.
     /// Pure parsing, no data access (Core/CLAUDE.md 5: a thinking file).
     /// </summary>
     internal readonly record struct ParallelRef(string Part, int Siman, int Seif)
     {
         /// <summary>Null when the citation has no number (a heading, a title page).</summary>
-        public static ParallelRef? Parse(string? heRef)
+        /// <param name="splitFirst">The book writes its siman inside the first field ("book siman, seif"):
+        /// a trailing numeral of the title field is split off too (the profile decides it per book).</param>
+        public static ParallelRef? Parse(string? heRef, bool splitFirst = false)
         {
             if (string.IsNullOrEmpty(heRef)) return null;
             var fields = new List<string>();
@@ -29,7 +32,9 @@ namespace KitveiHakodesh.Core.SeforimDb
                 int v = HebrewNumeral(fields[^1]);
                 if (v > 0) { nums.Insert(0, v); fields.RemoveAt(fields.Count - 1); continue; }
                 int space = fields[^1].LastIndexOf(' ');
-                if (space > 0 && fields.Count > 1)
+                // The book's own field only for a book that writes its siman there (the part, when
+                // any, stays inside the title and the default part stands for it).
+                if (space > 0 && (fields.Count > 1 || splitFirst))
                 {
                     int tail = HebrewNumeral(fields[^1][(space + 1)..]);
                     if (tail > 0) { nums.Insert(0, tail); fields[^1] = fields[^1][..space]; }
@@ -39,6 +44,17 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (nums.Count == 0) return null;
             string part = fields.Count > 1 ? string.Join(" ", fields.GetRange(1, fields.Count - 1)) : "";
             return new ParallelRef(part, nums[0], nums.Count > 1 ? nums[1] : 0);
+        }
+
+        /// <summary>The first field cleaned, and that field without its trailing numeral word (null when it
+        /// has none): the profile compares them over a book's lines to tell "book siman, seif".</summary>
+        public static (string Field, string? Stem)? FirstField(string? heRef)
+        {
+            if (string.IsNullOrEmpty(heRef)) return null;
+            string f = Clean(heRef.Split(',')[0]);
+            if (f.Length == 0) return null;
+            int space = f.LastIndexOf(' ');
+            return (f, space > 0 && HebrewNumeral(f[(space + 1)..]) > 0 ? f[..space] : null);
         }
 
         /// <summary>Cantillation and vowels, quote marks and maqaf out; spaces collapsed.</summary>
