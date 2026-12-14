@@ -99,4 +99,14 @@ describe('typing in flight, wired into the editor', () => {
     expect(t.editor.forTests.lostTypingCaret()).toBeNull()
     t.stop()
   })
+
+  // CI 49226255342: typing buffered ("שורה בעמודי") while a relayout drew "שורה "; the next key was typed on that drawing
+  it('a buffered typing the drawing lost: the lost caret is the typing\'s, so the key is not typed on the drawing', () => {
+    const t = setUp()
+    document.querySelector('[data-index="1"] p')!.textContent = 'שורה '
+    t.editor.forTests.sentInFlight.send(1, 'שורה בעמודי')
+    t.editor.forTests.setTypedCaret({ block: 1, offset: 11 })
+    expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 11 })
+    t.stop()
+  })
 })

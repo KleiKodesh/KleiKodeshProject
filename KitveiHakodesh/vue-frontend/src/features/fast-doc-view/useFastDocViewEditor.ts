@@ -436,7 +436,8 @@ export function useFastDocViewEditor(options: {
    * not in the service yet): a relayout drew it from the copy meanwhile. Null when the drawing shows it (or none is out).
    */
   function lostTypingCaret(): Place | null {
-    if (!typedCaret) return null
+    // an IME composing: its text is in the drawing only (sendTyping reads it from there)
+    if (!typedCaret || composing.value || typing?.compositionAt) return null
     const block = typedCaret.block
     const truth = typing?.block === block ? typing.text : sentInFlight.stateOf(block)
     if (truth === undefined || truth === 'unknown') return null
@@ -447,6 +448,9 @@ export function useFastDocViewEditor(options: {
 
   function typeInPage(type: string, text: string, start: Place | null, end: Place | null): boolean {
     if (pendingInputs > 0 || virtual || !start || !end || start.block !== end.block) return false
+    // the drawing lost typing still buffered or in flight (a relayout drew the copy): never typed on - the model path
+    // sends the typing first and types this key at the typing's caret
+    if (lostTypingCaret()) return false
     const kind: TypingKind | null =
       type === 'insertText' || type === 'insertCompositionText' ? 'insert'
         : type === 'deleteContentBackward' || type === 'deleteContentForward' || type === 'deleteWordBackward' || type === 'deleteWordForward' ? 'delete'
