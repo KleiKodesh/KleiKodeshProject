@@ -473,7 +473,7 @@ export function useFastDocViewEditor(options: {
     // model at the caret's last place (VS Code types into the model, whatever the DOM does); none known: dropped, told.
     // A key that waited for an edit goes where that edit left the model's caret (VS Code: the model's cursor, not the
     // drawing's, which may lag a redraw behind); resolved when its own turn comes, after the inputs queued before it.
-    if (modelCaret && input.type !== 'deleteByCut') {
+    if (modelCaretFor(caretMoves) && input.type !== 'deleteByCut') {
       typeReplayedIntoModel(input, null)
       return
     }
@@ -525,8 +525,9 @@ export function useFastDocViewEditor(options: {
   function typeReplayedIntoModel(input: FastDocViewReplayedInput, at: [Place, Place] | null): void {
     const data = input.data ?? ''
     const type = input.type
+    const queuedMoves = caretMoves
     run(async () => {
-      const caret = modelCaret ?? lastCaret
+      const caret = modelCaretFor(queuedMoves) ?? lastCaret
       const [start, end] = at ?? (caret ? [caret, caret] : [null, null])
       if (!start || !end) {
         console.warn('[FastDocView] a queued key was dropped: no caret place is known', type)
@@ -787,13 +788,21 @@ export function useFastDocViewEditor(options: {
   /** Where the last queued input left the model's caret (null: unknown); the next queued key is typed there. */
   let modelCaret: Place | null = null
   /**
+   * The user's caret moves (caretMoves) counted when the input that set modelCaret was queued: a key queued with the same
+   * count follows it (typed before any move since); a key queued after a move goes where the user put the caret.
+   */
+  let modelCaretMoves = 0
+  /** The model caret for an input queued when `moves` caret moves were counted, or null (the user moved the caret since). */
+  const modelCaretFor = (moves: number) => modelCaret && modelCaretMoves === moves ? modelCaret : null
+  /**
    * Counts the user's own caret moves (a click, a touch, a navigation key, a selection made): an edit queued before one
    * leaves the caret where the user put it (VS Code sets the cursor from the mouse explicitly), not where the edit ends.
    */
   let caretMoves = 0
   function userMovedCaret(): void {
     caretMoves++
-    modelCaret = null
+    // keys still queued from before the move keep their model caret (modelCaretFor: by the count they were queued with)
+    if (pendingInputs === 0) modelCaret = null
     if (landedSelection) drawInactiveSelection(null)
     landedSelection = null
   }
@@ -856,12 +865,12 @@ export function useFastDocViewEditor(options: {
       let caret: Place | null
       try {
         caret = await work()
-        // the user put the caret elsewhere since this was queued: it stays there (the keys after go there too)
+        // the model's caret moves with the edit (VS Code: the cursor state after the edit), for the keys queued before
+        // any user move since; the user put the caret elsewhere since this was queued: it stays there (not placed)
+        modelCaret = caret
+        modelCaretMoves = moves
         if (caretMoves !== moves) caret = null
-        else {
-          modelCaret = caret
-          if (caret) lastCaret = caret      // keys flushed after this edit are typed where it left the caret
-        }
+        else if (caret) lastCaret = caret      // keys flushed after this edit are typed where it left the caret
       } finally {
         workEnded()
       }
@@ -999,10 +1008,12 @@ export function useFastDocViewEditor(options: {
     // caret the input before it left in the model (the drawing may still show an older caret, or none).
     const typedPlaces: readonly [Place | null, Place | null] | null = pendingInputs === 0 && !virtual
       ? (targetPlaces?.[0] && targetPlaces[1] ? targetPlaces : caretAt) : null
+    const queuedMoves = caretMoves
     run(async () => {
+      const model = modelCaretFor(queuedMoves)
       const places = selected ? await rangeOf(selected)
         : typedPlaces?.[0] && typedPlaces[1] ? typedPlaces
-          : modelCaret ? [modelCaret, modelCaret] as const : selectionPlaces()
+          : model ? [model, model] as const : selectionPlaces()
       const start = places?.[0], end = places?.[1]
       if (!start || !end) {
         console.warn('[FastDocView] a key was dropped: the caret is not in the text', { type, text })
@@ -1205,6 +1216,9 @@ export function useFastDocViewEditor(options: {
           place = await documentEnd()      // an edit landed meanwhile: once more
         }
       }
+      // the model's caret moves there (VS Code: Ctrl+End sets the cursor in the model): keys typed from here go after it
+      modelCaret = place
+      modelCaretMoves = caretMoves
       options.scrollToIndex(place.block, toEnd ? 'end' : 'start')
       await placeCaretWhenDrawn(place)
     } finally {
