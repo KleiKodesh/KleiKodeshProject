@@ -6,6 +6,8 @@ using SeforimSearch.Engine;
 //        SemanticSearchCheck otzaria-find <version>... (GH_TOKEN for the API reference)
 if (args.Length > 0 && args[0] == "otzaria-find")
     return await OtzariaFindCheck.Run(args.Skip(1).Select(int.Parse), Environment.GetEnvironmentVariable("GH_TOKEN"));
+if (args.Length > 0 && args[0] == "otzaria-feed-install")
+    return await OtzariaFindCheck.Install(int.Parse(args[1]), Path.GetFullPath(args[2]));
 if (args.Length > 0 && args[0] == "otzaria") return await OtzariaCheck.Run(args[1], args[2], args[3], args.Length > 4 ? args[4] : null);
 string work = Path.GetFullPath(args[0]);
 string data = Path.GetFullPath(args[1]);

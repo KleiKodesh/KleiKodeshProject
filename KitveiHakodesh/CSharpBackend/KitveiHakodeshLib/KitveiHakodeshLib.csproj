@@ -225,6 +225,9 @@
     <Compile Include="..\KitveiHakodesh.Core\Updates\UpdateInstallers.cs">
       <Link>Core\Updates\UpdateInstallers.cs</Link>
     </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\Updates\OurReleaseFiles.cs">
+      <Link>Core\Updates\OurReleaseFiles.cs</Link>
+    </Compile>
     <Compile Include="..\KitveiHakodesh.Core\Settings\UserProfile.cs">
       <Link>Core\Settings\UserProfile.cs</Link>
     </Compile>

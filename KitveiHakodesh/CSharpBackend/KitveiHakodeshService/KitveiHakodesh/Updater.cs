@@ -1,9 +1,7 @@
-using System.Net;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using KitveiHakodesh.Core.Settings;
 using KitveiHakodeshService.Ipc;
 using KitveiHakodesh.Core.Common;
+using KitveiHakodesh.Core.Updates;
 
 namespace KitveiHakodeshService.KitveiHakodesh;
 
@@ -98,9 +96,6 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
         }
     }
 
-    private const string LatestReleaseApiUrl =
-        "https://api.github.com/repos/KleiKodesh/KleiKodeshProject/releases/latest";
-
     /// <summary>Where installers are downloaded: beside the service, which the installer
     /// leaves alone on update.</summary>
     public static string DownloadFolder => Path.Combine(global::KitveiHakodesh.Core.Common.AppFileLocator.DataRoot, "updates");
@@ -158,17 +153,22 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
         if (string.IsNullOrEmpty(installed)) return null;
         DeleteInstallersNotNewerThan(installed);
 
-        GithubRelease release = await LatestReleaseAsync(ct);
-        if (string.IsNullOrEmpty(release.TagName) || CompareVersions(release.TagName, installed) <= 0)
+        // Tag from the github.com redirect, files checked against the release's SHA256SUMS;
+        // the GitHub API only as fallback (Core's OurReleaseFiles).
+        OurRelease release = await OurReleaseFiles.ReadAsync(http, null, m => logger.LogInformation("Update check: {Path}", m), ct)
+            ?? throw new HttpRequestException("no published release (404)");
+        if (string.IsNullOrEmpty(release.Tag) || CompareVersions(release.Tag, installed) <= 0)
         {
-            logger.LogInformation("Update check: {Latest} is not newer than installed {Installed}", release.TagName, installed);
+            logger.LogInformation("Update check: {Latest} is not newer than installed {Installed}", release.Tag, installed);
             return null;
         }
 
-        GithubReleaseAsset? asset = ResolveInstallerAsset(release);
+        // One installer since 2026-10-11: AnyCPU, no platform suffix.
+        string assetName = "KleiKodeshSetup-" + release.Tag + ".exe";
+        OurReleaseFile? asset = await OurReleaseFiles.FileWithSizeAsync(http, release, assetName, ct);
         if (asset is null)
         {
-            logger.LogWarning("Update {Version}: no installer asset for this variant", release.TagName);
+            logger.LogWarning("Update {Version}: no installer with a known sha256 in the release", release.Tag);
             return null;
         }
 
@@ -177,14 +177,14 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
         DeleteOtherInstallers(keep: target);
 
         // Already downloaded on an earlier pass (e.g. the user closed the installer last week):
-        // the same file name at the full published size is that release, so reuse it.
-        if (File.Exists(target) && new FileInfo(target).Length == asset.Size)
+        // reused only when its sha256 is the published one.
+        if (OurReleaseFiles.FileMatches(target, asset))
         {
-            logger.LogInformation("Update {Version}: installer already downloaded", release.TagName);
+            logger.LogInformation("Update {Version}: installer already downloaded (sha256 checked)", release.Tag);
             return target;
         }
 
-        logger.LogInformation("Update {Version}: downloading {Asset} ({Size} bytes)", release.TagName, asset.Name, asset.Size);
+        logger.LogInformation("Update {Version}: downloading {Asset} ({Size} bytes)", release.Tag, asset.Name, asset.Size);
         string partial = target + ".part";
         // The client's timeout only covers the headers once the body is streamed; a stalled
         // connection must not hang the pass until the service stops.
@@ -193,18 +193,21 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
         ct = downloadTimeout.Token;
         try
         {
-            using (var response = await http.GetAsync(asset.BrowserDownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct))
+            Volatile.Write(ref downloadingVersion, release.Tag);
+            long lastNotify = 0;
+            await OurReleaseFiles.DownloadCheckedAsync(http, asset, partial, (received, total) =>
             {
-                response.EnsureSuccessStatusCode();
-                await using var source = await response.Content.ReadAsStreamAsync(ct);
-                await using var destination = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None);
-                await CopyWithProgressAsync(source, destination, release.TagName, asset.Size, ct);
-            }
-
-            long length = new FileInfo(partial).Length;
-            if (length != asset.Size)
-                throw new IOException($"download incomplete: {length} of {asset.Size} bytes");
-
+                Interlocked.Exchange(ref downloadTotal, Math.Max(total, 0));
+                Interlocked.Exchange(ref downloadReceived, received);
+                long now = Environment.TickCount64;
+                // At most every 250 ms - a frame per buffer would flood the apps.
+                if (received == 0 || now - lastNotify >= 250)
+                {
+                    lastNotify = now;
+                    NotifyProgress();
+                }
+            }, ct);
+            logger.LogInformation("Update {Version}: downloaded, size and sha256 checked", release.Tag);
             File.Move(partial, target, overwrite: true);
             return target;
         }
@@ -213,59 +216,6 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
             try { if (File.Exists(partial)) File.Delete(partial); } catch { /* next pass retries */ }
         }
     }
-
-    /// <summary>The download's copy loop, publishing bytes received. Pushes at most every
-    /// 250 ms - a frame per buffer would flood the apps.</summary>
-    private async Task CopyWithProgressAsync(Stream source, Stream destination, string version, long total, CancellationToken ct)
-    {
-        Interlocked.Exchange(ref downloadTotal, total);
-        Interlocked.Exchange(ref downloadReceived, 0);
-        Volatile.Write(ref downloadingVersion, version);
-        NotifyProgress();
-
-        byte[] buffer = new byte[81920];
-        long received = 0;
-        long lastNotify = Environment.TickCount64;
-        int read;
-        while ((read = await source.ReadAsync(buffer, ct)) > 0)
-        {
-            await destination.WriteAsync(buffer.AsMemory(0, read), ct);
-            received += read;
-            Interlocked.Exchange(ref downloadReceived, received);
-            long now = Environment.TickCount64;
-            if (now - lastNotify >= 250)
-            {
-                lastNotify = now;
-                NotifyProgress();
-            }
-        }
-    }
-
-    private async Task<GithubRelease> LatestReleaseAsync(CancellationToken ct)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl);
-        // GitHub rejects requests with no User-Agent; the shared client already sends one.
-        request.Headers.Accept.ParseAdd("application/vnd.github+json");
-        using var response = await http.SendAsync(request, ct);
-        if (response.StatusCode == HttpStatusCode.NotFound)
-            throw new HttpRequestException("no published release (404)");
-        response.EnsureSuccessStatusCode();
-        await using var body = await response.Content.ReadAsStreamAsync(ct);
-        return await JsonSerializer.DeserializeAsync(body, UpdaterJsonContext.Default.GithubRelease, ct)
-            ?? throw new InvalidOperationException("the release response was empty");
-    }
-
-    private static GithubReleaseAsset? ResolveInstallerAsset(GithubRelease release)
-    {
-        if (release.Assets is null || string.IsNullOrEmpty(release.TagName)) return null;
-        // One installer since 2026-10-11: AnyCPU, no platform suffix.
-        return FindAsset(release, "KleiKodeshSetup-" + release.TagName + ".exe");
-    }
-
-    private static GithubReleaseAsset? FindAsset(GithubRelease release, string name) =>
-        release.Assets.FirstOrDefault(a =>
-            string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase)
-            && a.Size > 0 && !string.IsNullOrEmpty(a.BrowserDownloadUrl));
 
     /// <summary>Installers of the version already installed (or older) are done with:
     /// about 100 MB each, they would otherwise sit here until the next release.</summary>
@@ -297,21 +247,3 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
     public static int CompareVersions(string? candidate, string? installed) =>
         global::KitveiHakodesh.Core.Updates.UpdateInstallers.CompareVersions(candidate, installed);
 }
-
-/// <summary>A release as the GitHub API reports it (somebody else's JSON).</summary>
-internal sealed class GithubRelease
-{
-    [JsonPropertyName("tag_name")] public string TagName { get; set; } = "";
-    [JsonPropertyName("assets")] public List<GithubReleaseAsset> Assets { get; set; } = [];
-}
-
-internal sealed class GithubReleaseAsset
-{
-    [JsonPropertyName("name")] public string Name { get; set; } = "";
-    [JsonPropertyName("size")] public long Size { get; set; }
-    [JsonPropertyName("browser_download_url")] public string BrowserDownloadUrl { get; set; } = "";
-}
-
-/// <summary>Source-generated: the service publishes native AOT.</summary>
-[JsonSerializable(typeof(GithubRelease))]
-internal sealed partial class UpdaterJsonContext : JsonSerializerContext;

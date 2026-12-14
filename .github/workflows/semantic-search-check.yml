@@ -20,7 +20,7 @@ jobs:
   # Otzaria vectors release lookup: the feed path (no API rate limit) must give the same release as the API.
   find:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,6 +43,9 @@ jobs:
           "versions: $versions"
           if (-not $versions) { throw 'no vectors release found' }
           & $exe.FullName otzaria-find @versions
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The newest version installed through the feed path alone (no API), as the app installs it.
+          & $exe.FullName otzaria-feed-install $versions[0] (Join-Path $env:RUNNER_TEMP 'feed-install')
           exit $LASTEXITCODE
 
   check:

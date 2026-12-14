@@ -60,6 +60,12 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                 };
                 record.Save(resumeRecordPath);
             }
+            else if (record.Sha256 == null && asset.Sha256 != null)
+            {
+                // A sha256 learned since the part was started: kept, so a later run without one still matches it.
+                record.Sha256 = asset.Sha256;
+                record.Save(resumeRecordPath);
+            }
 
             for (int attempt = 1; ; attempt++)
             {

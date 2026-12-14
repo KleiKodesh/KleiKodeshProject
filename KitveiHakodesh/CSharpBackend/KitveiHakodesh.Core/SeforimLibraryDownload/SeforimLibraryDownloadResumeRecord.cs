@@ -23,11 +23,15 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         /// <summary>The file host's strong ETag from the first response; null until seen.</summary>
         public string? ETag { get; set; }
 
+        /// <summary>Same release, name and size; and, when both sides know a sha256, the same sha256.
+        /// One side without a sha256 (the Talmud scans found by the API on one run and by the release
+        /// page on the next) still resumes: the If-Range ETag keeps the bytes to the same file, and
+        /// the sha256 check after the download, when one is known, decides.</summary>
         public bool Describes(string releaseTag, SeforimLibraryReleaseAsset asset) =>
             string.Equals(ReleaseTag, releaseTag, StringComparison.Ordinal)
             && string.Equals(AssetName, asset.Name, StringComparison.Ordinal)
             && Size == asset.Size
-            && string.Equals(Sha256, asset.Sha256, StringComparison.Ordinal);
+            && (Sha256 == null || asset.Sha256 == null || string.Equals(Sha256, asset.Sha256, StringComparison.OrdinalIgnoreCase));
 
         /// <summary>The record at <paramref name="path"/>, or null when missing or unreadable.</summary>
         public static SeforimLibraryDownloadResumeRecord? Load(string path)

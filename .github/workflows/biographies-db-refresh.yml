@@ -156,6 +156,12 @@ jobs:
           if ! gh release view "$APP_RELEASE" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release create "$APP_RELEASE" --repo "$GITHUB_REPOSITORY" --target master --latest=false --title "$TAG" --notes "$notes"
           fi
-          gh release upload "$APP_RELEASE" "$RUNNER_TEMP/Biographies.db.gz" --repo "$GITHUB_REPOSITORY" --clobber
+          # The data release, readable by the apps without the GitHub API, and SHA256SUMS over
+          # both files (uploaded LAST, so an app mid-upload sees a hash mismatch and retries,
+          # never an unchecked file).
+          printf '%s\n' "$TAG" > "$RUNNER_TEMP/Biographies.release.txt"
+          (cd "$RUNNER_TEMP" && sha256sum Biographies.db.gz Biographies.release.txt > SHA256SUMS && cat SHA256SUMS)
+          gh release upload "$APP_RELEASE" "$RUNNER_TEMP/Biographies.db.gz" "$RUNNER_TEMP/Biographies.release.txt" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$APP_RELEASE" "$RUNNER_TEMP/SHA256SUMS" --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$APP_RELEASE" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "$notes" --latest=false
           echo "Published $TAG ($(wc -c < "$RUNNER_TEMP/Biographies.db.gz") bytes) on $APP_RELEASE"

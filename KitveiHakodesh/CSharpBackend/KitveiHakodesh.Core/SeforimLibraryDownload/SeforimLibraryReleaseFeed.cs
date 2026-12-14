@@ -9,6 +9,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.SeforimLibraryDownload
 {
@@ -87,8 +88,33 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                 .ToList();
         }
 
-        /// <summary>The newest release's library, or null when no stable release carries one.</summary>
-        public async Task<SeforimLibraryDatabaseArchive?> FindNewestDatabaseAsync(CancellationToken cancellationToken) =>
+        /// <summary>The newest release's library, or null when no stable release carries one.
+        /// First from plain github.com files (<see cref="FindNewestDatabaseFromPagesAsync"/>, no API
+        /// rate limit); the API listing only when those cannot establish it.</summary>
+        public async Task<SeforimLibraryDatabaseArchive?> FindNewestDatabaseAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                if (await FindNewestDatabaseFromPagesAsync(cancellationToken).ConfigureAwait(false) is { } fromPages) return fromPages;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                HandledErrorLog.Report("library download: release pages failed, asking the GitHub API", ex);
+            }
+            return await FindNewestDatabaseFromApiAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>The newest stable release's library from the Atom feed, the releases/latest redirect
+        /// and the split manifest (every part's size and sha256); null when those cannot say.</summary>
+        public async Task<SeforimLibraryDatabaseArchive?> FindNewestDatabaseFromPagesAsync(CancellationToken cancellationToken)
+        {
+            var pages = new SeforimLibraryReleasePages(_http);
+            string? tag = await pages.NewestLibraryTagAsync(cancellationToken).ConfigureAwait(false);
+            return tag == null ? null : await pages.DatabaseOfTagAsync(tag, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>The GitHub API path (rate-limited).</summary>
+        public async Task<SeforimLibraryDatabaseArchive?> FindNewestDatabaseFromApiAsync(CancellationToken cancellationToken) =>
             await NewestDatabaseOfAsync(await ListAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
 
         /// <summary>The first (newest) of <paramref name="releases"/> that carries a library.</summary>
