@@ -55,9 +55,14 @@ async function installPickerSeam(page) {
     const w = window
     if (w.__rigSeam) return
     const real = w.__webviewAction
-    w.__webviewAction = (name, args) => (name === 'pickFolder' && w.__rigPickFolder
-      ? Promise.resolve({ folderPath: w.__rigPickFolder })
-      : real(name, args))
+    // every other host action goes the real way; its name and reply are kept for the checks (w.__rigActions)
+    w.__rigActions = []
+    w.__webviewAction = (name, args) => {
+      if (name === 'pickFolder' && w.__rigPickFolder) return Promise.resolve({ folderPath: w.__rigPickFolder })
+      const entry = { name, reply: undefined, done: false }
+      w.__rigActions.push(entry)
+      return real(name, args).then((r) => { entry.reply = r; entry.done = true; return r }, (e) => { entry.reply = String(e); entry.done = true; throw e })
+    }
     w.__rigSeam = true
   })
 }
@@ -80,13 +85,28 @@ async function openRoute(page, route, title) {
 /** A DOM click: works for a button drawn outside the viewport or shown on hover only. */
 const domClick = (locator) => locator.first().evaluate((e) => e.click())
 const textOf = (page, selector) => page.evaluate((s) => [...document.querySelectorAll(s)].map((e) => e.textContent).join('\n'), selector)
+/** Host actions the page made since the last reload (name, reply), from the seam. */
+const rigActions = (page) => page.evaluate(() => (window.__rigActions ?? []).map((a) => ({ name: a.name, done: a.done, reply: a.reply })))
 const oneLine = (s, n = 300) => String(s ?? '').replace(/\s+/g, ' ').slice(0, n)
 
 // ── --userspace ─────────────────────────────────────────────────────────────
-export async function runUserSpaceChecks({ page, check, waitFor, consoleErrors, hostRelease }) {
+export async function runUserSpaceChecks(args) {
+  const vhdPath = path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'kk-ui-fat.vhdx')
+  try {
+    await userSpaceChecks({ ...args, vhdPath })
+  } finally {
+    // whatever failed: no VHD left attached, no stand-in setup left running or on disk
+    if (onCi && fs.existsSync(vhdPath)) { try { vhd(`Dismount-Vhd '${vhdPath}'`, 'detach (cleanup)') } catch { /* not attached */ } }
+    cleanupSetupStub()
+  }
+}
+
+/** Expected page console errors: the open-setup failures the checks cause, and the runner having no seforim library. */
+const EXPECTED_CONSOLE = /SetupAlreadyOpen|SetupMissing|no seforim database is configured/
+
+async function userSpaceChecks({ page, check, waitFor, consoleErrors, hostRelease, vhdPath }) {
   const L = locales()
   let lang = 'he'
-  const vhdPath = path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'kk-ui-fat.vhdx')
   if (!onCi) {
     await check('user space removable drive (VHD)', async () => ({ notChecked: 'changes the machine (VHD): GitHub Actions only' }))
     return
@@ -112,8 +132,25 @@ export async function runUserSpaceChecks({ page, check, waitFor, consoleErrors, 
   async function freshUserSpace() {
     await openRoute(page, '/user-space', 'user space')
     await waitFor('user space page', () => page.evaluate(() => !!document.querySelector('.user-space-page')), 30_000)
-    await sleep(1500)
+    await waitFor('user space roots drawn', () => userSpaceDrawn(), 30_000)
   }
+  /** Loaded: the roots are drawn (rows, or the empty text) and no root waits for its drive to be asked. */
+  const userSpaceDrawn = () => page.evaluate(() => {
+    const c = document.querySelector('.user-space-content')
+    return !!c && !c.querySelector('.loading-animation, .is-loading') && (!!c.querySelector('[data-nav-item]') || !!c.querySelector('.empty'))
+  })
+  /** The roots as the page stored them (IndexedDB app-user-space / data / roots). */
+  const storedRoots = () => page.evaluate(() => new Promise((resolve) => {
+    const req = indexedDB.open('app-user-space')
+    req.onerror = () => resolve(null)
+    req.onsuccess = () => {
+      const db = req.result
+      if (!db.objectStoreNames.contains('data')) { db.close(); resolve([]); return }
+      const get = db.transaction('data').objectStore('data').get('roots')
+      get.onsuccess = () => { db.close(); resolve(get.result ?? []) }
+      get.onerror = () => { db.close(); resolve(null) }
+    }
+  }))
   /** The root's files: listed already (tree view keeps it open) or after a click on the root row. */
   async function filesShown(timeout = 30_000) {
     await waitFor('connected root row', async () => (await rootRow().count()) > 0 && (await offlineRow().count()) === 0, timeout)
@@ -146,8 +183,8 @@ export async function runUserSpaceChecks({ page, check, waitFor, consoleErrors, 
     })
     if (state === 'online') await check(`catalog: ${what} - files listed (${lang})`, async () => { await filesShown(); return `${NOTE_SHOWN} shown${await extra()}` })
     else await check(`catalog: ${what} - greyed, files hidden (${lang})`, async () => {
-      await domClick(offlineRow()).catch(() => {})
-      await sleep(1500)
+      // the drawn offline row is the positive signal; the files must be absent in that same drawing
+      await waitFor('offline row drawn', async () => (await offlineRow().count()) > 0, 30_000)
       if ((await content()).includes(NOTE_SHOWN)) throw new Error(`${NOTE_SHOWN} shown while not connected`)
       const opacity = await offlineRow().first().evaluate((e) => getComputedStyle(e).opacity)
       return `row "${oneLine(await offlineRow().first().textContent(), 80)}", opacity ${opacity}`
@@ -167,7 +204,10 @@ export async function runUserSpaceChecks({ page, check, waitFor, consoleErrors, 
     await filesShown()
     return `root listed, ${NOTE_SHOWN} shown (file tooltip ${JSON.stringify(oneLine(await fileTip(), 80))}); volume ${JSON.stringify(volume)}`
   })
-  if (!added) return
+  if (!added) {
+    await check('user space: the remaining catalog / FTS / Settings checks', async () => { throw new Error('NOT-RUN: adding the folder failed, nothing after it can run') })
+    return
+  }
 
   vhd(`Dismount-Vhd '${vhdPath}'`, 'detach')
   await expectState('offline', 'drive detached')
@@ -182,13 +222,14 @@ export async function runUserSpaceChecks({ page, check, waitFor, consoleErrors, 
   vhd(`Mount-Vhd '${vhdPath}' R`, 'attach')
   await expectState('online', 'drive attached again')
 
+  listed.length = 0 // only listings after the letter change count
   ps(`Get-Partition -DriveLetter R | Set-Partition -NewDriveLetter S`, 'letter change')
   await expectState('online', 'drive letter R -> S', async () => {
     // the folder the page lists is the path it asks the service for (page console: "-> listLocalFolder {value: ...}")
-    const asked = await waitFor('listLocalFolder on S:', async () => listed.find((l) => /listLocalFolder .*S:\\kkrigdocs/i.test(l)) ?? false, 20_000)
+    const asked = await waitFor('listLocalFolder on S:', async () => listed.find((l) => /listLocalFolder .*S:\\{1,2}kkrigdocs/i.test(l)) ?? false, 20_000)
       .catch(() => { throw new Error(`the page never listed S:\\${FOLDER}; folders it listed: ${listed.slice(-5).join(' | ') || 'none'}`) })
     const resolved = await serviceSays()
-    if (!/S:\\\\kkrigdocs/i.test(resolved)) throw new Error(`the service resolves the drive to ${resolved}`)
+    if (!/S:\\{1,2}kkrigdocs/i.test(resolved)) throw new Error(`the service resolves the drive to ${resolved}`)
     return `, page listed "${oneLine(asked, 80)}", service resolves ${resolved}`
   })
 
@@ -204,7 +245,7 @@ export async function runUserSpaceChecks({ page, check, waitFor, consoleErrors, 
     await waitFor('confirm dialog', async () => (await page.locator('.dlg-actions .dlg-btn').count()) > 0, 10_000)
     await domClick(page.locator('.dlg-actions .dlg-btn.danger, .dlg-actions .dlg-btn.primary').last())
     await waitFor('row gone', async () => !(await content()).includes(FOLDER), 15_000)
-    await sleep(1500)
+    await waitFor('removal stored', async () => { const r = await storedRoots(); return Array.isArray(r) && !JSON.stringify(r).includes(FOLDER) }, 15_000)
     await reloadInLanguage(page, waitFor, lang)
     await freshUserSpace()
     if ((await content()).includes(FOLDER)) throw new Error('the root came back after reopening the page')
@@ -226,7 +267,7 @@ export async function runUserSpaceChecks({ page, check, waitFor, consoleErrors, 
 
   await check('FTS only: add the VHD folder in "index management" (catalog untouched)', async () => {
     vhd(`Mount-Vhd '${vhdPath}' R`, 'attach')
-    await sleep(3000)
+    await waitFor('R: mounted', async () => fs.existsSync(`R:\\${FOLDER}\\${NOTE_FILE}`), 30_000)
     await openIndexPanel()
     await page.evaluate((f) => { window.__rigPickFolder = f }, `R:\\${FOLDER}`)
     await domClick(page.locator('.folder-index-panel .fi-browse'))
@@ -235,14 +276,15 @@ export async function runUserSpaceChecks({ page, check, waitFor, consoleErrors, 
       const t = await panelText()
       return t.includes(FOLDER) && t.includes(filesText) ? t : false
     }, 120_000).catch(async (e) => { throw new Error(`${e.message}; panel: ${oneLine(await panelText(), 500)}`) })
-    await freshUserSpace()
-    if ((await content()).includes(FOLDER)) throw new Error('the folder showed up in the catalog')
+    await freshUserSpace() // waits for the roots to be drawn
+    if ((await content()).includes(FOLDER) || JSON.stringify(await storedRoots()).includes(FOLDER)) throw new Error('the folder showed up in the catalog')
     return `panel: ${oneLine(status, 200)}`
   })
 
   await check('FTS only: the folder is searchable while connected', async () => {
     await openRoute(page, '/user-space-search', 'user space search')
     await waitFor('search page', () => page.evaluate(() => !!document.querySelector('.us-search-page')), 30_000)
+    // the folder button asks for a folder (pickFolder): the seam answers with the VHD folder
     await page.evaluate((f) => { window.__rigPickFolder = f }, `R:\\${FOLDER}`)
     await page.locator('.us-search-page input.search-input').first().fill(NOTE_WORD)
     await domClick(page.locator([L.he.fts.bar.folderSearch, L.en.fts.bar.folderSearch].map((t) => `.us-search-page button[title="${t}"]`).join(', ')))
@@ -272,6 +314,12 @@ export async function runUserSpaceChecks({ page, check, waitFor, consoleErrors, 
 
   // ── Settings row: "open setup" while a console copy serves ──
   await runSettingsRowCheck({ page, check, waitFor, L, consoleErrors, hostRelease })
+
+  await check('user space run: no unexpected page console errors', async () => {
+    const unexpected = consoleErrors.filter((e) => !EXPECTED_CONSOLE.test(e))
+    if (unexpected.length) throw new Error(`${unexpected.length}: ${unexpected.map((e) => oneLine(e, 300)).join(' | ')}`)
+    return `none (${consoleErrors.length} expected ones: open-setup failures the checks cause, no seforim library on the runner)`
+  })
 }
 
 // ── setup stub + checks shared by both scenarios ────────────────────────────
@@ -290,11 +338,23 @@ function placeSetupStub() {
   fs.mkdirSync(setupDir, { recursive: true })
   fs.copyFileSync(stubBuilt, setupPath)
 }
+/** Ends the stand-in setups only: the processes running the stub's own path, and only on CI (never a real setup on a dev PC). */
 export function killSetupStubs() {
-  spawnSync('taskkill', ['/IM', 'KleiKodeshSetup.exe', '/F'], { stdio: 'ignore' })
+  if (!onCi) return
+  for (const line of setupProcesses()) {
+    const [pid, exe] = line.split('|')
+    if (exe && exe.toLowerCase() === setupPath.toLowerCase()) spawnSync('taskkill', ['/PID', pid, '/F'], { stdio: 'ignore' })
+  }
+}
+/** Stub processes gone, its copy in %LOCALAPPDATA%\KleiKodesh and its build folder deleted. */
+export function cleanupSetupStub() {
+  if (!onCi) return
+  killSetupStubs()
+  try { fs.rmSync(setupPath, { force: true }) } catch { /* still closing */ }
+  if (stubBuilt) { try { fs.rmSync(path.dirname(stubBuilt), { recursive: true, force: true }) } catch { /* best effort */ } stubBuilt = null }
 }
 function setupProcesses() {
-  const out = ps(`@(Get-CimInstance Win32_Process -Filter "Name='KleiKodeshSetup.exe'" | ForEach-Object { "$($_.ProcessId)|$($_.CommandLine)" }) -join "\`n"`, 'list setup processes')
+  const out = ps(`@(Get-CimInstance Win32_Process -Filter "Name='KleiKodeshSetup.exe'" | ForEach-Object { "$($_.ProcessId)|$($_.ExecutablePath)|$($_.CommandLine)" }) -join "\`n"`, 'list setup processes')
   return out ? out.split(/\r?\n/).filter(Boolean) : []
 }
 
@@ -307,15 +367,13 @@ async function openSetupTwice({ page, waitFor, button, errorSelector, L, lang, c
   const procs = await waitFor('setup process', async () => { const p = setupProcesses(); return p.length ? p : false }, 20_000)
   if (procs.length !== 1) throw new Error(`expected one setup process, got ${procs.length}: ${procs.join(' ; ')}`)
   if (!/--manage\s*$/.test(procs[0])) throw new Error(`setup started without --manage: ${procs[0]}`)
-  await sleep(1000)
   await domClick(button())
   const already = L[lang].comp.service.setupAlreadyOpen
   await waitFor(`"${already}" shown`, async () => (await textOf(page, errorSelector)).includes(already), 15_000)
-  await sleep(500)
   if (setupProcesses().length !== 1) throw new Error('a second setup was started')
   const logged = consoleErrors.slice(before).find((e) => e.includes(prefix) && e.includes('SetupAlreadyOpen'))
   if (!logged) throw new Error(`no "${prefix} ... SetupAlreadyOpen" in the page console: ${consoleErrors.slice(before).join(' | ') || 'nothing'}`)
-  return `started "${procs[0].split('|')[1]}"; second click: "${already}"; console: ${logged.slice(0, 160)}`
+  return `started "${procs[0].split('|')[2]}"; second click: "${already}"; console: ${logged.slice(0, 160)}`
 }
 
 async function runSettingsRowCheck({ page, check, waitFor, L, consoleErrors, hostRelease }) {
@@ -337,7 +395,7 @@ async function runSettingsRowCheck({ page, check, waitFor, L, consoleErrors, hos
     openSetupTwice({ page, waitFor, button, errorSelector: '[data-section="section-localfiles"]', L, lang, consoleErrors, prefix: '[settings] open setup failed' }))
   await check('Settings row: setup missing -> clear error + console', async () => {
     killSetupStubs()
-    await sleep(3500) // the row rechecks every 3 s; the next click must not find the old process
+    await waitFor('stub setup ended', async () => setupProcesses().length === 0, 15_000)
     fs.rmSync(setupPath, { force: true })
     const before = consoleErrors.length
     await domClick(button())
@@ -378,7 +436,7 @@ export async function runServiceBannerChecks({ page, check, waitFor, consoleErro
 
   await check(`banner: setup missing -> clear error + console (${lang})`, async () => {
     killSetupStubs()
-    await sleep(1000)
+    await waitFor('stub setup ended', async () => setupProcesses().length === 0, 15_000)
     fs.rmSync(setupPath, { force: true })
     const before = consoleErrors.length
     // the button shows only while setup exists (checked when the reason changes): it is still there from before
@@ -391,19 +449,29 @@ export async function runServiceBannerChecks({ page, check, waitFor, consoleErro
   })
 
   await check(`banner: "${T.retry}" runs and the banner stays (no service) (${lang})`, async () => {
+    const before = (await rigActions(page)).filter((a) => a.name === 'retryService').length
     await domClick(button(T.retry)())
-    await sleep(8000)
-    await waitFor('banner after retry', async () => (await banner().count()) > 0, 60_000)
-    return `banner still shown: ${oneLine(await textOf(page, '.service-banner'), 120)}`
+    // a new attempt: the host was asked again and answered (not ok - there is no service to start)
+    const attempt = await waitFor('retryService answered', async () => {
+      const tries = (await rigActions(page)).filter((a) => a.name === 'retryService')
+      return tries.length > before && tries[tries.length - 1].done ? tries[tries.length - 1] : false
+    }, 120_000)
+    if (attempt.reply?.ok) throw new Error(`retry reported ok with no service: ${JSON.stringify(attempt.reply)}`)
+    await waitFor('banner after retry', async () => (await banner().count()) > 0 && (await button(T.retry)().count()) > 0, 30_000)
+    return `host answered ${JSON.stringify(attempt.reply)}; banner still shown: ${oneLine(await textOf(page, '.service-banner'), 100)}`
   })
 
   await check(`banner: setup missing -> no "${T.openSetup}" after a reload (${lang})`, async () => {
     await reloadInLanguage(page, waitFor, lang)
     await openRoute(page, '/user-space', 'user space').catch(() => {})
     await waitFor('banner', async () => (await banner().count()) > 0, 90_000)
-    await sleep(3000)
+    // positive signal: the page asked the host whether setup exists and got the answer
+    // (the page may have asked before the seam was back after the reload: then the rig asks the host the same question)
+    const status = await waitFor('getServiceStatus answered', async () => (await rigActions(page)).find((a) => a.name === 'getServiceStatus' && a.done) ?? false, 15_000)
+      .catch(async () => ({ reply: await page.evaluate(() => window.__webviewAction('getServiceStatus')) }))
+    if (status.reply?.setupAvailable) throw new Error(`host says setup is available: ${JSON.stringify(status.reply)}`)
     if (await button(T.openSetup)().count()) throw new Error('open setup offered with no setup on disk')
-    return 'only "try again" offered'
+    return `host: ${JSON.stringify(status.reply)}; only "try again" offered`
   })
   killSetupStubs()
 }

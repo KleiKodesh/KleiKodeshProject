@@ -29,7 +29,7 @@ import { runToratEmetChecks, toratEmetEnv } from './torat-emet-scenario.mjs'
 import { runApiChecks } from './api-scenario.mjs'
 import { runIssueChecks } from './issue-checks.mjs'
 import { runNotebookChecks } from './notebook-scenario.mjs'
-import { runUserSpaceChecks, runServiceBannerChecks, killSetupStubs } from './userspace-scenario.mjs'
+import { runUserSpaceChecks, runServiceBannerChecks, cleanupSetupStub } from './userspace-scenario.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const frontendDir = path.resolve(here, '..')
@@ -63,6 +63,8 @@ const serviceBanner = flag('--service-banner')
 // --host-config Release: build the host in Release (what ships; the Settings "open setup" row needs it)
 const hostConfig = option('--host-config', 'Debug')
 const noFileLaunch = notebook || userspace
+// --require-all: a check that could not run here (NOT-CHECKED) fails the run (CI: every check must run)
+const requireAll = flag('--require-all')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
 const apiBigPdf = option('--big-pdf', null)
 
@@ -430,14 +432,21 @@ async function main() {
   if (serviceBanner) {
     // The host again, with nothing on its pipe and no service exe to start: the service is "not installed".
     stopProcess('host')
-    killSetupStubs()
+    cleanupSetupStub()
+    const hidden = []
     for (const p of [path.join(hostDir, 'KitveiHakodeshService.exe'), path.join(hostDir, 'KitveiHakodeshService')])
-      if (fs.existsSync(p)) { fs.renameSync(p, p + '.rig-hidden'); log(`hid ${p} (no service exe to start)`) }
-    const port2 = await freePort()
-    startProcess('host', hostExe, [], { ...hostEnv, KH_TEST_CDP_PORT: String(port2), KHS_PIPE_NAME: `KitveiHakodesh.rig-nosvc-${process.pid}` })
-    await attachAndRun(port2, async (page, consoleErrors) => {
-      for (const lang of ['he', 'en']) await runServiceBannerChecks({ page, check, waitFor, consoleErrors, lang })
-    })
+      if (fs.existsSync(p)) { fs.renameSync(p, p + '.rig-hidden'); hidden.push(p); log(`hid ${p} (no service exe to start)`) }
+    try {
+      const port2 = await freePort()
+      startProcess('host', hostExe, [], { ...hostEnv, KH_TEST_CDP_PORT: String(port2), KHS_PIPE_NAME: `KitveiHakodesh.rig-nosvc-${process.pid}` })
+      await attachAndRun(port2, async (page, consoleErrors) => {
+        for (const lang of ['he', 'en']) await runServiceBannerChecks({ page, check, waitFor, consoleErrors, lang })
+      })
+    } finally {
+      stopProcess('host')
+      cleanupSetupStub()
+      for (const p of hidden) { try { fs.renameSync(p + '.rig-hidden', p) } catch (e) { log(`could not restore ${p}: ${e.message}`) } }
+    }
   }
 }
 
@@ -486,7 +495,7 @@ async function attachAndRun(port, run) {
 let exitCode = 1
 try {
   await main()
-  exitCode = results.length && results.every((r) => r.ok) ? 0 : 1
+  exitCode = results.length && results.every((r) => r.ok && !(requireAll && r.notChecked)) ? 0 : 1
 } catch (e) {
   log(`ERROR ${e.stack ?? e}`)
 } finally {
