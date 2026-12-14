@@ -48,6 +48,25 @@ foreach (var (lab, title) in baseTitles)
     if (id is long b) { bases.Add((int)b); label[(int)b] = lab; }
 }
 string L(int b) => label.TryGetValue(b, out var s) ? s : "c" + b;
+string Mask(string? heRef) => heRef == null ? "null" : string.Join(",", heRef.Split(',').Select(f =>
+{
+    var words = f.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    return string.Concat(words.Select(w => ParallelRef.HebrewNumeral(ParallelRef.Clean(w)) > 0 ? "N" : "t"));
+}));
+// Which fields of the two citations share a word: "readerField-truthField:count", fields from 0.
+string Shared(string? a, string? b)
+{
+    if (a == null || b == null) return "-";
+    var fa = a.Split(',').Select(f => ParallelRef.Clean(f).Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet()).ToList();
+    var fb = b.Split(',').Select(f => ParallelRef.Clean(f).Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet()).ToList();
+    var o = new List<string>();
+    for (int i = 0; i < fa.Count; i++) for (int j = 0; j < fb.Count; j++)
+    {
+        int n = fa[i].Count(w => fb[j].Contains(w));
+        if (n > 0) o.Add($"{i}-{j}:{n}/{fa[i].Count}/{fb[j].Count}");
+    }
+    return o.Count == 0 ? "none" : string.Join(" ", o);
+}
 string? HeRef(int id) => Scalar("select heRef from line where id=$i", ("$i", id)) as string;
 // A line's citation read the way Core reads its book (siman in the title field per the stored profile).
 var simanInTitle = new Dictionary<int, bool>();
@@ -130,7 +149,7 @@ void Score(string name, int A, int B, List<(int A, int B)> truth)
     var sample = truth.GroupBy(p => p.A).Select(g => g.First()).OrderBy(_ => rnd.Next()).Take(200).ToList();
     foreach (bool links in new[] { false, true })
     {
-        int n = 0, siman = 0, seif = 0, line = 0, none = 0, sameN2 = 0, inLinks = 0;
+        int n = 0, siman = 0, seif = 0, line = 0, none = 0, sameN2 = 0, inLinks = 0, masked = 0;
         var mix = new SortedDictionary<string, int>(StringComparer.Ordinal);
         foreach (var (ra, tb) in sample)
         {
@@ -143,6 +162,13 @@ void Score(string name, int A, int B, List<(int A, int B)> truth)
             n++;
             if (pa != null && pa.Value.Seif == pt.Value.Seif) sameN2++;
             mix[res.Method] = mix.GetValueOrDefault(res.Method) + 1;
+            // A citation lookup that fell to the TOC: the two citations' shapes (per field, one letter per
+            // word: t = text, N = numeral) and which fields share words.
+            if (!links && res.Method == "toc" && masked++ < 3)
+            {
+                string? hr = HeRef(ra), ht = HeRef(tb);
+                Console.WriteLine($"MASK {name,-16} reader={Mask(hr)} truth={Mask(ht)} shared={Shared(hr, ht)}");
+            }
             if (res.TargetLineId == null) { none++; continue; }
             if (res.TargetLineId == tb) line++;
             // Right siman / seif = that of ANY line the reader's line links to (as inLinks), not only the first.
