@@ -51,6 +51,8 @@ jobs:
         run: npx vite build
 
       - name: Run the notebook scenario
+        # a healthy run takes 5-7 min; a hang (runs 49294997937 etc. sat 58 min) now fails fast and still uploads the log
+        timeout-minutes: 15
         working-directory: KitveiHakodesh/vue-frontend
         env:
           NOTEBOOK_ARTIFACTS: ${{ github.workspace }}\notebook-artifacts
