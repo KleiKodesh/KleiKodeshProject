@@ -190,6 +190,17 @@ function toggleText(index: number) {
 // rows are rebuilt (a new search, a filter): the switched rows were other hits
 watch(() => props.generation, () => { textRows.value = new Set() })
 
+/** Headers only (the bar's toggle) with per-row flips; the flips start over on a new list or a new global choice. */
+const flippedRows = ref(new Set<number>())
+watch(() => [settingsStore.searchHeadersOnly, props.generation] as const, () => { flippedRows.value = new Set() })
+function isCollapsed(index: number): boolean { return settingsStore.searchHeadersOnly !== flippedRows.value.has(props.results.globalRow(index)) }
+function flipRow(index: number) {
+  const global = props.results.globalRow(index)
+  const next = new Set(flippedRows.value)
+  if (!next.delete(global)) next.add(global)
+  flippedRows.value = next
+}
+
 /** A strip its page could not be drawn for (the file moved, locked, unreadable): the row shows its text instead, so its
  *  snippet is read now (strip rows skip theirs). */
 function onStripBroken(index: number) {
@@ -369,7 +380,9 @@ function markedHtml(row: number): string {
           :tooltip="tooltipOf(results.pathOf(index))"
           subtitle-is-file-path
           :focused="focused"
+          :collapsed="isCollapsed(index)"
           @open="openRow(index, wantsNewTab($event))"
+          @toggle-collapsed="flipRow(index)"
         >
           <span v-if="results.isNote(index)" class="note-label">{{
             $t(results.isEndnote(index) ? 'userSpace.folderSearchEndnote' : 'userSpace.folderSearchFootnote', { label: results.labelOf(index) })

@@ -142,6 +142,16 @@ watch(
   },
 )
 
+// Headers only (the bar's toggle) with per-row flips; the flips start over on a new list or a new global choice.
+const flippedRows = ref(new Set<number>())
+watch(() => [settingsStore.searchHeadersOnly, shownGeneration.value] as const, () => { flippedRows.value = new Set() })
+function isCollapsed(index: number): boolean { return settingsStore.searchHeadersOnly !== flippedRows.value.has(index) }
+function flipRow(index: number) {
+  const next = new Set(flippedRows.value)
+  if (!next.delete(index)) next.add(index)
+  flippedRows.value = next
+}
+
 function renderSnippet(snippet: string): string {
   if (!snippet) return snippet
   return censorDivineNames(snippet, settingsStore.censorOptions)
@@ -495,7 +505,9 @@ defineExpose({
             :tooltip="resultTitle(shownResults[index]!)"
             :subtitle="bookCategoryPath(sourceBookOf(shownResults[index]!.bookId)).join(' › ')"
             :focused="focused"
+            :collapsed="isCollapsed(index)"
             @open="openResult(index, wantsNewTab($event))"
+            @toggle-collapsed="flipRow(index)"
           >
             <template #actions>
               <SemanticGradeButtons

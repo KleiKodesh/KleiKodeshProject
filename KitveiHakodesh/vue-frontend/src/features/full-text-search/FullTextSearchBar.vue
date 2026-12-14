@@ -10,12 +10,15 @@ import {
   IconArrowSort20Regular,
   IconCheckmark20Regular,
   IconFolderSearch20Regular,
+  IconArrowMinimizeVertical20Regular,
+  IconArrowMaximizeVertical20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import TopSearchBar from '@/components/TopSearchBar.vue'
 import InputSpinner from '@/components/InputSpinner.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import RecentSearchesDropdown from '@/components/common/RecentSearchesDropdown.vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { useRecentSearches } from '@/composables/useRecentSearches'
 import { atPartAtCaret, useAtBookSuggestions } from './useAtBookSuggestions'
 import type { FullTextSearchSortOrder } from './fullTextSearchTypes'
@@ -75,6 +78,9 @@ const emit = defineEmits<{
   /** Make this order the index's: the index is rebuilt in it. */
   setDefaultSortOrder: [IndexBookOrder]
 }>()
+
+/** Results show only their headers (every search page shares it); each row can still be flipped on its own. */
+const settingsStore = useSettingsStore()
 
 const filterBtnRef = ref<HTMLElement | null>(null)
 const optionsBtnRef = ref<HTMLElement | null>(null)
@@ -269,6 +275,16 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
         @click.stop="$emit('toggleOptions')"
       >
         <IconOptions20Regular />
+      </button>
+      <button
+        class="bar-btn"
+        type="button"
+        :class="{ 'filter-active': settingsStore.searchHeadersOnly }"
+        :title="settingsStore.searchHeadersOnly ? $t('fullTextSearch.bar.showFull') : $t('fullTextSearch.bar.headersOnly')"
+        @click.stop="settingsStore.searchHeadersOnly = !settingsStore.searchHeadersOnly"
+      >
+        <IconArrowMaximizeVertical20Regular v-if="settingsStore.searchHeadersOnly" />
+        <IconArrowMinimizeVertical20Regular v-else />
       </button>
     </template>
     <div class="query-field">

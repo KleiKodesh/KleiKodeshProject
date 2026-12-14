@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { IconChevronDown16Regular, IconChevronLeft16Regular } from '@iconify-prerendered/vue-fluent'
 /**
  * ONE search result row - the library search's and the folder search's alike: a header line
  * (title › path, optional action buttons at the far end) over a body (a clamped snippet by default).
@@ -22,9 +23,11 @@ const props = withDefaults(defineProps<{
   subtitleIsFilePath?: boolean
   /** The keyboard highlight (useInputListNavigation). */
   focused?: boolean
-}>(), { subtitle: '', path: '', tooltip: '', pathIsFilePath: false, pathAsSubtitle: false, subtitleIsFilePath: false, focused: false })
+  /** Only the header shows (the body is folded away); the chevron at the header's start flips it. */
+  collapsed?: boolean
+}>(), { subtitle: '', path: '', tooltip: '', pathIsFilePath: false, pathAsSubtitle: false, subtitleIsFilePath: false, focused: false, collapsed: false })
 
-const emit = defineEmits<{ open: [event: MouseEvent] }>()
+const emit = defineEmits<{ open: [event: MouseEvent]; toggleCollapsed: [] }>()
 /** The gray line under the title: the path itself when drawn as a subtitle, else the given subtitle. */
 const subtitleText = computed(() => (props.pathAsSubtitle ? props.path : props.subtitle))
 </script>
@@ -32,6 +35,16 @@ const subtitleText = computed(() => (props.pathAsSubtitle ? props.path : props.s
 <template>
   <div class="result-item" data-nav-item :class="{ 'is-focused': focused, 'result-card': subtitleText }">
     <div class="result-header" :class="{ 'has-subtitle': subtitleText }" :title="tooltip" @click="emit('open', $event)" @auxclick.middle="emit('open', $event)">
+      <button
+        class="collapse-btn"
+        type="button"
+        :title="collapsed ? $t('fullTextSearch.list.expandRow') : $t('fullTextSearch.list.collapseRow')"
+        @click.stop="emit('toggleCollapsed')"
+        @auxclick.stop
+      >
+        <IconChevronLeft16Regular v-if="collapsed" />
+        <IconChevronDown16Regular v-else />
+      </button>
       <span class="book-title">{{ title }}</span>
       <template v-if="path && !pathAsSubtitle">
         <span class="sep">›</span>
@@ -40,11 +53,34 @@ const subtitleText = computed(() => (props.pathAsSubtitle ? props.path : props.s
       <slot name="actions" />
     </div>
     <div v-if="subtitleText" class="result-subtitle" :title="tooltip"><span class="subtitle-text" :class="{ 'file-path': pathAsSubtitle ? pathIsFilePath : subtitleIsFilePath }">{{ subtitleText }}</span></div>
-    <slot />
+    <slot v-if="!collapsed" />
   </div>
 </template>
 
 <style scoped>
+.collapse-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: none;
+  padding: 0;
+  border-radius: 4px;
+  color: var(--text-secondary);
+  opacity: 0.55;
+  cursor: pointer;
+}
+.collapse-btn:hover {
+  color: var(--accent-color);
+  opacity: 1;
+}
+.collapse-btn svg {
+  width: 0.9em;
+  height: 0.9em;
+  display: block;
+  color: inherit;
+}
 .result-item {
   padding: 8px var(--page-gutter, 14px);
   /* Mirror the book view's text-column width cap (רוחב מקסימלי עבור עמודת הטקסט).

@@ -13,6 +13,8 @@
     "filterResults": "Filter results",
     "filterBooks": "Filter books",
     "searchOptions": "Search options",
+    "headersOnly": "Show headers only",
+    "showFull": "Show results in full",
     "cancelSearch": "Cancel search",
     "folderSearch": "Choose a folder and search its files",
     "search": "Search",
@@ -66,7 +68,9 @@
   "list": {
     "backToResultLine": "Back to the result line",
     "closePreview": "Close preview",
-    "showMore": "Show more"
+    "showMore": "Show more",
+    "collapseRow": "Collapse result",
+    "expandRow": "Expand result"
   },
   "options": {
     "syntax": "Search syntax",

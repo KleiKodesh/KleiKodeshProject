@@ -13,6 +13,8 @@
     "filterResults": "סינון תוצאות",
     "filterBooks": "סינון ספרים",
     "searchOptions": "אפשרויות חיפוש",
+    "headersOnly": "הצג כותרות בלבד",
+    "showFull": "הצג תוצאות במלואן",
     "cancelSearch": "ביטול חיפוש",
     "folderSearch": "בחירת תיקייה וחיפוש בקבצים שבה",
     "search": "חיפוש",
@@ -66,7 +68,9 @@
   "list": {
     "backToResultLine": "חזרה לשורת התוצאה",
     "closePreview": "סגור תצוגה מקדימה",
-    "showMore": "הצג עוד"
+    "showMore": "הצג עוד",
+    "collapseRow": "כווץ תוצאה",
+    "expandRow": "הרחב תוצאה"
   },
   "options": {
     "syntax": "תחביר חיפוש",
