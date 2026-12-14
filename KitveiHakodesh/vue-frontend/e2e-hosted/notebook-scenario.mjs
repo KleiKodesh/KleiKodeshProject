@@ -1010,8 +1010,13 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
       fs.mkdirSync(path.dirname(path.join(parts, name)), { recursive: true })
       fs.writeFileSync(path.join(parts, name), xml, 'utf8')
     }
+    // entries named with '/' (Windows PowerShell's ZipFile.CreateFromDirectory writes '\\', which is not a package part name)
+    const entries = Object.keys(files).map((name) => `@('${name}', '${path.join(parts, name)}')`).join(', ')
     const zip = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-      `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; if (Test-Path '${markFile}') { Remove-Item '${markFile}' }; [IO.Compression.ZipFile]::CreateFromDirectory('${parts}', '${markFile}')`], { encoding: 'utf8' })
+      `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression; if (Test-Path '${markFile}') { Remove-Item '${markFile}' }
+$fs = [IO.File]::Open('${markFile}', 'CreateNew'); $z = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create)
+foreach ($e in @(${entries})) { $w = $z.CreateEntry($e[0]).Open(); $b = [IO.File]::ReadAllBytes($e[1]); $w.Write($b, 0, $b.Length); $w.Dispose() }
+$z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
     if (zip.status !== 0) throw new Error('writing the custom-mark docx failed: ' + zip.stderr)
     await page.evaluate(([id, title]) => {
       window.__khTestNotebookBooks = { ...window.__khTestNotebookBooks, [id]: { title, categoryPath: [] } }
