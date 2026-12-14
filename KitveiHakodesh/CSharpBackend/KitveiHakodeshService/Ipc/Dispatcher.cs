@@ -2104,8 +2104,18 @@ public sealed class Dispatcher(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Send the failure as a frame so the client console shows the whole exception
-            // instead of a dropped connection. A broken pipe makes that write fail too — ignore.
-            try { await writeFrame(RpcResponse.Err(req!.Op!, ex)); } catch (Exception swallowed) { HandledErrorLog.Report("Dispatcher.TryDispatchStreamAsync", swallowed); }
+            // instead of a dropped connection. When the client has gone (page reload, closed
+            // view: a broken pipe), that write fails too: the stream simply ends - a normal
+            // disconnect, not an error. Any other write failure is still reported.
+            try { await writeFrame(RpcResponse.Err(req!.Op!, ex)); }
+            catch (Exception gone) when (gone is System.IO.IOException or ObjectDisposedException)
+            {
+                // Client disconnected: end the stream quietly - unless the op itself failed for
+                // another reason, which still deserves a trace.
+                if (ex is not System.IO.IOException and not ObjectDisposedException)
+                    HandledErrorLog.Report("Dispatcher.TryDispatchStreamAsync (client gone)", ex);
+            }
+            catch (Exception swallowed) { HandledErrorLog.Report("Dispatcher.TryDispatchStreamAsync", swallowed); }
             return true;
         }
     }
