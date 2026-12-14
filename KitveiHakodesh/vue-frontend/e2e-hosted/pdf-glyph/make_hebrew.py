@@ -22,7 +22,12 @@ boxes = []
 y = 60
 for i, size in enumerate((12, 18, 28, 40)):
     pdf.set_font("heb", size=size)
-    line = " ".join(WORDS[i:] + WORDS[:i])
+    words = WORDS[i:] + WORDS[:i]
+    # The whole line inside its box (drawn at x 40..W-60, box x 30..W-30): a line that runs past the box edge or off the page compares
+    # partial glyphs, which move with the canvas size rounding.
+    while pdf.get_string_width(" ".join(words)) > W - 100:
+        words.pop()
+    line = " ".join(words)
     pdf.text(40, y, line)
     # PDF units, y up: from just above the ascent to below the descent.
     boxes.append({"label": f"hebrew {size}pt", "x0": 30, "x1": W - 30, "y0": H - y - size * 0.45, "y1": H - y + size * 1.15})
