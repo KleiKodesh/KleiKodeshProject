@@ -136,16 +136,33 @@ def func_range(a):
 
 def func_guids(a):
     """GUIDs a function compares or references, in code order. Handles the WRL inline compare
-    (cmp dword [reg], imm32 then the other 12 bytes loaded RIP-relative) and plain RIP-relative GUIDs."""
+    (cmp dword [reg], imm32 then the other 12 bytes loaded RIP-relative, or all four dwords as
+    immediates) and plain RIP-relative GUIDs."""
     out = []
     start, end = func_range(a)
     pending = None
+    parts = {}
     for ins in cs.disasm(rd(start, end - start), start):
         if ins.mnemonic == 'cmp' and len(ins.operands) == 2 and ins.operands[0].type == capstone.x86.X86_OP_MEM \
-                and ins.operands[0].mem.disp == 0 and ins.operands[0].size == 4 \
+                and ins.operands[0].mem.disp in (0, 4, 8, 12) and ins.operands[0].size == 4 \
+                and ins.operands[0].mem.index == capstone.x86.X86_REG_INVALID \
                 and ins.operands[0].mem.base not in (capstone.x86.X86_REG_RIP, capstone.x86.X86_REG_RSP) \
                 and ins.operands[1].type == capstone.x86.X86_OP_IMM:
-            pending = ins.operands[1].imm & 0xffffffff
+            disp = ins.operands[0].mem.disp
+            imm = ins.operands[1].imm & 0xffffffff
+            base = ins.operands[0].mem.base
+            if disp == 0:
+                pending = imm
+                parts = {0: imm, 'base': base}
+            elif disp - 4 in parts and parts.get('base') == base:
+                # All four dwords compared as immediates (no RIP-relative load), e.g. 28000.3784.
+                parts[disp] = imm
+                if disp == 12:
+                    g = str(uuid.UUID(bytes_le=struct.pack('<4I', *(parts[k] for k in (0, 4, 8, 12)))))
+                    if g not in out:
+                        out.append(g)
+                    parts = {}
+                    pending = None
             continue
         for op in ins.operands:
             if op.type == capstone.x86.X86_OP_MEM and op.mem.base == capstone.x86.X86_REG_RIP:
@@ -154,6 +171,7 @@ def func_guids(a):
                     continue
                 hit = pending is not None and struct.unpack('<I', rd(t - 4, 4))[0] == pending
                 pending = None
+                parts = {}
                 if hit:
                     g = str(uuid.UUID(bytes_le=bytes(rd(t - 4, 16))))
                 elif by_addr.get(t, '').startswith('_GUID_'):
