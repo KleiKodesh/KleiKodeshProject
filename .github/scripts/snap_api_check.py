@@ -164,28 +164,23 @@ def func_guids(a):
 
 
 def snap2_iids():
-    """IIDs in CShellSnapComponent's CanCastTo for the interface list holding ISnapComponent2,
-    labelled by position in the template's interface list. Returns {iface: iid}."""
+    """IIDs CShellSnapComponent accepts for ISnapComponent / ISnapComponent2. WRL compares the
+    class's interfaces in template order (ISnapComponent, then ISnapComponent2, ...) in CanCastTo,
+    or inlined in QueryInterface; ISnapComponent's IID is 4128efbd on every build seen, so
+    ISnapComponent2's IID is the GUID compared right after it. Returns {iface: iid}."""
     res = {}
     for a, n in by_addr.items():
-        if not n.startswith('?CanCastTo@?$ImplementsHelper@') or 'UISnapComponent2@' not in n:
-            continue
-        m = re.search(r'@@\$0[0-9A-F]?(U.*?)@Details@WRL@Microsoft@@', n)
-        if not m:
-            continue
-        ifaces = re.findall(r'U(I\w+?)@', m.group(1))
-        if not ifaces or ifaces[0] not in ('ISnapComponent', 'ISnapComponent2'):
+        if not (n.startswith('?CanCastTo@') or n.startswith('?QueryInterface@')) or 'UISnapComponent2@' not in n:
             continue
         gl = func_guids(a)
-        # WRL compares this helper's interfaces in list order and hands the rest to the next
-        # helper, so the GUIDs found label a prefix of the list.
-        for i, g in zip(ifaces, gl):
-            if g == '?':
-                continue
-            if res.get(i, g) != g:
-                res[i] = 'CONFLICT'
-            else:
-                res[i] = g
+        if SID_SNAP2 not in gl:
+            continue
+        i = gl.index(SID_SNAP2)
+        found = {'ISnapComponent': SID_SNAP2}
+        if i + 1 < len(gl):
+            found['ISnapComponent2'] = gl[i + 1]
+        for k, g in found.items():
+            res[k] = 'CONFLICT' if res.get(k, g) != g else g
     return res
 
 
@@ -235,7 +230,8 @@ def dump():
         return
     for a, n in sorted(by_addr.items()):
         if not ((n.startswith('?CanCastTo@') and 'UISnapComponent2@' in n)
-                or n.startswith('?RuntimeClassInitialize@CShellSnapComponent@@')
+                or (n.startswith('?QueryInterface@') and 'UISnapComponent2@' in n)
+                or ('Initialize@CShellSnapComponent@@' in n)
                 or n.startswith('??0CShellSnapComponent@@')):
             continue
         print('FUNC %x %s' % (a, n[:400]), file=sys.stderr)
