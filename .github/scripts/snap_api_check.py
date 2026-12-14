@@ -163,6 +163,30 @@ def func_guids(a):
     return out
 
 
+def call_targets(a):
+    start, end = func_range(a)
+    out = []
+    for ins in cs.disasm(rd(start, end - start), start):
+        if ins.mnemonic in ('call', 'jmp') and ins.op_str.startswith('0x'):
+            t = int(ins.op_str, 16)
+            if BASE <= t < BASE + SIZE and t in by_addr and not (start <= t < end):
+                out.append(t)
+    return out
+
+
+def guids_following_calls(a, depth=2):
+    """func_guids(a); if ISnapComponent's IID is not among them, also look in the functions it
+    calls / jumps to (identical-code folding can leave the compare under another name)."""
+    gl = func_guids(a)
+    if SID_SNAP2 in gl or depth == 0:
+        return gl
+    for t in call_targets(a):
+        sub = guids_following_calls(t, depth - 1)
+        if SID_SNAP2 in sub:
+            return sub
+    return gl
+
+
 def snap2_iids():
     """IIDs CShellSnapComponent accepts for ISnapComponent / ISnapComponent2. WRL compares the
     class's interfaces in template order (ISnapComponent, then ISnapComponent2, ...) in CanCastTo,
@@ -170,9 +194,9 @@ def snap2_iids():
     ISnapComponent2's IID is the GUID compared right after it. Returns {iface: iid}."""
     res = {}
     for a, n in by_addr.items():
-        if not (n.startswith('?CanCastTo@') or n.startswith('?QueryInterface@')) or 'UISnapComponent2@' not in n:
+        if not n.startswith(('?CanCastTo@', '?QueryInterface@', '??$AsIID@')) or 'UISnapComponent2@' not in n:
             continue
-        gl = func_guids(a)
+        gl = guids_following_calls(a)
         if SID_SNAP2 not in gl:
             continue
         i = gl.index(SID_SNAP2)
@@ -185,9 +209,13 @@ def snap2_iids():
 
 
 def init_guids():
-    for a, n in by_addr.items():
-        if n.startswith('?RuntimeClassInitialize@CShellSnapComponent@@'):
-            return func_guids(a)
+    # RuntimeClassInitialize; on builds where it is inlined, the constructor.
+    for pre in ('?RuntimeClassInitialize@CShellSnapComponent@@', '??0CShellSnapComponent@@'):
+        for a, n in by_addr.items():
+            if n.startswith(pre):
+                gl = func_guids(a)
+                if gl:
+                    return gl + ([] if pre.startswith('?R') else ['(ctor)'])
     return []
 
 
@@ -230,7 +258,7 @@ def dump():
         return
     for a, n in sorted(by_addr.items()):
         if not ((n.startswith('?CanCastTo@') and 'UISnapComponent2@' in n)
-                or (n.startswith('?QueryInterface@') and 'UISnapComponent2@' in n)
+                or (n.startswith(('?QueryInterface@', '??$AsIID@')) and 'UISnapComponent2@' in n)
                 or ('Initialize@CShellSnapComponent@@' in n)
                 or n.startswith('??0CShellSnapComponent@@')):
             continue
@@ -258,7 +286,7 @@ print(json.dumps({
     'file_version': ver,
     'symbols': len(by_addr),
     'snap2_iid': 'y' if present(IID_SNAP2) else 'n',
-    'snap2_sid_pair': 'y' if func_refs_guid(['RuntimeClassInitialize@CShellSnapComponent@@'], SID_SNAP2) else 'n',
+    'snap2_sid_pair': 'y' if SID_SNAP2[:8] in [g[:8] for g in init_guids()] else 'n',
     'zorder_slot': fmt(z),
     'zorder_sig': sig(z, REF_ZORDER),
     'guided_slot': fmt(g),
