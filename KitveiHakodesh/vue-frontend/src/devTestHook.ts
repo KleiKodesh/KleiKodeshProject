@@ -60,7 +60,7 @@ export function installDevTestHook() {
       await page.render({ canvas, canvasContext: canvas.getContext('2d')!, viewport }).promise
       return { pages: doc.numPages, png: canvas.toDataURL('image/png') }
     } finally {
-      void doc.destroy()
+      void doc.loadingTask.destroy()
     }
   }
 
