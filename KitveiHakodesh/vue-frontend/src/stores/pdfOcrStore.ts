@@ -8,7 +8,7 @@ export const usePdfOcrStore = defineStore('pdfOcr', () => {
   // Force (OCR the image even where the PDF has a text layer): on by default.
   const skipExistingText = ref(true)
   // View: show only the text layer (the page images hidden, the text in colour), in a font of the
-  // reader's choice ('' = the font the PDF's text layer uses). Applies while the OCR window is open.
+  // reader's choice ('' = the font the PDF's text layer uses). Stays on after the OCR window closes.
   const textOnly = ref(false)
   const textFont = ref('')
 

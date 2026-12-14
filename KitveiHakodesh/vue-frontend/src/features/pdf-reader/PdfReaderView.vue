@@ -997,7 +997,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       <div
         ref="container"
         class="pdf-reader-scroller"
-        :class="{ 'hand-tool': handTool.enabled.value, grabbing: handTool.dragging.value, 'ocr-mode': ocr.isActive.value, 'ocr-drawing': ocr.isDrawing.value, 'ocr-text-only': (ocr.isBarOpen.value || ocr.isActive.value) && pdfOcrStore.textOnly, 'ocr-text-font': (ocr.isBarOpen.value || ocr.isActive.value) && pdfOcrStore.textOnly && !!pdfOcrStore.textFont }"
+        :class="{ 'hand-tool': handTool.enabled.value, grabbing: handTool.dragging.value, 'ocr-mode': ocr.isActive.value, 'ocr-drawing': ocr.isDrawing.value, 'ocr-text-only': pdfOcrStore.textOnly, 'ocr-text-font': pdfOcrStore.textOnly && !!pdfOcrStore.textFont }"
         :style="pdfOcrStore.textFont ? { '--ocr-text-font': pdfOcrStore.textFont } : undefined"
         tabindex="-1"
       >
@@ -1121,7 +1121,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
   cursor: crosshair;
   user-select: none;
 }
-/* "Text layer only" (the OCR window): the page images are hidden and the text layer, normally clear
+/* "Text layer only" (set in the OCR window, stays on after it closes): the page images are hidden and the text layer, normally clear
    over them, is drawn in colour (in the chosen font, if one is set). */
 .pdf-reader-scroller.ocr-text-only :deep(.canvasWrapper canvas) {
   visibility: hidden;
