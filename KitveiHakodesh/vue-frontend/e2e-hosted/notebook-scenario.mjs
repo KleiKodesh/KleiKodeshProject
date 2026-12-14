@@ -404,7 +404,9 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
   })
 
   await check('notebook: Format Painter (Ctrl+Shift+C / V, once, sticky, Esc)', async () => {
+    // the ribbon shown for its brush, hidden again at the end: later checks find their inputs in the page (its font size box is one)
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    try {
     await caretToEnd()
     await page.keyboard.press('Enter')
     await page.keyboard.type('מקורמברשת', { delay: 15 })
@@ -455,6 +457,9 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     if (toggleOn(after, 'b')) throw new Error('a selection after Esc was painted')
     await shot('04-format-painter')
     return 'keys, once and sticky painted bold + italic; Esc ended the brush (the next selection unpainted)'
+    } finally {
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+    }
   })
 
   await check('notebook: bold / italic / underline and a heading style (docx)', async () => {
