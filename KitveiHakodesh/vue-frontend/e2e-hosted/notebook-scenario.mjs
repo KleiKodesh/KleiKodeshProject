@@ -427,6 +427,27 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       })
       throw new Error(`page: ${JSON.stringify(shown)}; caret ${JSON.stringify(caret)}`)
     }
+    // a Pages relayout of the row while a key is still in flight, then the next key: both land in order, the caret after them
+    const caretNow = () => page.evaluate(() => {
+      const sel = getSelection(); const n = sel?.anchorNode; const el = n && (n.nodeType === 1 ? n : n.parentElement)
+      const b = el?.closest('.paged-block[data-block]')
+      if (!b) return null
+      const r = document.createRange(); r.selectNodeContents(b); r.setEnd(sel.anchorNode, sel.anchorOffset)
+      return { block: Number(b.dataset.block), offset: r.toString().length, text: b.textContent }
+    })
+    const lineCaret = await caretNow()
+    if (!lineCaret || lineCaret.text !== 'שורה בעמודים') throw new Error(`the caret is not on the typed line: ${JSON.stringify(lineCaret)}`)
+    await page.keyboard.press('ס')                                    // in flight ...
+    await page.evaluate((b) => window.__fastDocViewTest.refetchRange(b, b), lineCaret.block)   // ... while the row is laid out again
+    await page.keyboard.press('ע')                                    // the next key
+    await waitFor('both keys around the relayout, in order', async () => (await pageParagraphs(page)).includes('שורה בעמודיםסע'), 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await pageParagraphs(page)).slice(-3))}`) })
+    await settle()
+    const caretAfter = await caretNow()
+    if (!caretAfter || caretAfter.block !== lineCaret.block || caretAfter.offset !== 'שורה בעמודיםסע'.length)
+      throw new Error(`the caret after the relayout and the next key: ${JSON.stringify(caretAfter)}, want block ${lineCaret.block} offset ${'שורה בעמודיםסע'.length}`)
+    await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace')
+    await waitFor('the two keys taken back', async () => (await pageParagraphs(page)).includes('שורה בעמודים'), 15_000)
     await saveAndRead((d) => d.paragraphs.some((p) => p.endsWith('בעמודים')) && d.paragraphs.includes('שורה בעמודים'), 'Pages-view typing')
     await shot('06-pages-typed')
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
@@ -1031,13 +1052,14 @@ $z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
     const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
     await input.waitFor({ timeout: 5_000 })
     const counted = {}
-    for (const [query, want] of [['בג', 0], ['ג', 0], ['דה', 0], ['גד', 1], ['בגדה', 1], ['אב', 1]]) {
+    // a positive control first: the page has drawn its highlights before the 0-match queries are trusted
+    for (const [query, want] of [['גד', 1], ['בג', 0], ['ג', 0], ['דה', 0], ['בגדה', 1], ['אב', 1]]) {
       await input.fill(query)
       const st = await waitFor(`find "${query}"`, async () => { const s = (await fdv()).search; return !s.isSearching && s.resultsQuery === query ? s : false }, 15_000)
       // the page's own count of the drawn row (its highlights) agrees with the service's
       const highlightCount = () => page.evaluate(() => (CSS.highlights?.get('fast-doc-view-find')?.size ?? 0) + (CSS.highlights?.get('fast-doc-view-find-current')?.size ?? 0))
       // drawn after the result comes (a frame or two)
-      await waitFor(`the page's highlights for "${query}"`, async () => (await highlightCount()) === want, 3_000).catch(() => undefined)
+      await waitFor(`the page's highlights for "${query}"`, async () => (await highlightCount()) === want, 5_000).catch(() => undefined)
       const highlighted = await highlightCount()
       counted[query] = [st.matchCount, highlighted]
       if (st.matchCount !== want || highlighted !== want) throw new Error(`"${query}": service ${st.matchCount}, page ${highlighted}, want ${want}`)
@@ -1051,8 +1073,17 @@ $z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
     const disabled = await replaceAll.isDisabled()
     if (!disabled) { await replaceAll.click(); await sleep(800) }
     if (!(await pageParagraphs(page)).includes('אבגדהו')) throw new Error(`replace changed part of the mark: ${JSON.stringify(await pageParagraphs(page))}`)
+    // Replace over the WHOLE custom mark: the mark goes, so its note goes with it (as when the reference is deleted)
+    await input.fill('גד')
+    await waitFor('find "גד" settled', async () => { const s = (await fdv()).search; return !s.isSearching && s.resultsQuery === 'גד' && s.matchCount === 1 }, 15_000)
+    await page.locator('.replace-input').fill('ש')
+    await replaceAll.click()
+    await waitFor('the whole mark replaced', async () => (await pageParagraphs(page)).includes('אבשהו'), 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageParagraphs(page))}`) })
+    const refsLeft = await page.evaluate(() => document.querySelectorAll('[data-fast-doc-view-text-root] .note-reference').length)
+    if (refsLeft !== 0) throw new Error(`the note's reference is still drawn after its whole mark was replaced (${refsLeft})`)
     await page.keyboard.press('Escape')
-    return `matches (service, page): ${JSON.stringify(counted)}; Replace All of part of the mark ${disabled ? 'disabled' : 'changed nothing'}`
+    return `matches (service, page): ${JSON.stringify(counted)}; Replace All of part of the mark ${disabled ? 'disabled' : 'changed nothing'}; of the whole mark: "אבשהו", note gone`
   })
 
   await check('notebook: no console errors', async () => {

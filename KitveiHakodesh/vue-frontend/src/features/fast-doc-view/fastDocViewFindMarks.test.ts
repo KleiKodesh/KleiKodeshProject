@@ -22,4 +22,16 @@ describe('find over note marks (the page counts as the service does)', () => {
     expect(find('בג', [[2, 2]])).toEqual([])
     expect(find('אב', [[2, 2]])).toEqual([[0, 2]])
   })
+  it('a regex over a whole custom mark counts, over part of it not', () => {
+    expect(find('ב.+ה', custom)).toEqual([[1, 5]])
+    expect(find('ג.', custom)).toEqual([[2, 4]])
+    expect(find('ד.', custom)).toEqual([])
+    expect(find('.+', custom)).toEqual([[0, 6]])
+  })
+  it('whole word: a custom mark that is a word is found whole, never in part', () => {
+    const spaced = 'אב גד הו'
+    const marks: [number, number][] = [[3, 5]]
+    expect(matchesIn(/גד/giu, spaced, true, marks)).toEqual([[3, 5]])
+    expect(matchesIn(/ג/giu, spaced, true, marks)).toEqual([])
+  })
 })

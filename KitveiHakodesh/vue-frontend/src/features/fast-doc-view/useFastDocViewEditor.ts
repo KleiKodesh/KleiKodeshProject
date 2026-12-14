@@ -442,9 +442,38 @@ export function useFastDocViewEditor(options: {
     const truth = typing?.block === block ? typing.text : sentInFlight.stateOf(block)
     if (truth === undefined || truth === 'unknown') return null
     const element = blockElement(block)
-    if (!element || domText(element) === truth) return null
+    if (!element) return null
+    // O(1) per key: the drawing is read (O(paragraph)) only when the row is not the one typed into, or nodes in it were
+    // replaced since (a redraw, a relayout - never the browser's own typing into a text node)
+    if (element === typedRoot && !redrawnRoots.has(element)) return null
+    if (domText(element) === truth) {
+      typedRoot = element
+      redrawnRoots.delete(element)
+      return null
+    }
     return { block, offset: Math.min(typedCaret.offset, truth.length) }
   }
+  /** The text root the page's typing went into last, and the roots whose nodes were replaced since (a redraw). */
+  let typedRoot: Element | null = null
+  const redrawnRoots = new WeakSet<Element>()
+  const redrawWatch = new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      const node = mutation.target
+      const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
+      const root = element?.closest(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ?? (element?.querySelector?.(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ?? null)
+      if (root) redrawnRoots.add(root)
+      for (const added of mutation.addedNodes) {
+        if (added.nodeType !== Node.ELEMENT_NODE) continue
+        const addedElement = added as Element
+        if (addedElement.matches(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)) redrawnRoots.add(addedElement)
+      }
+    }
+  })
+  watch(host, (element) => {
+    redrawWatch.disconnect()
+    if (element) redrawWatch.observe(element, { subtree: true, childList: true })
+  }, { immediate: true })
+  onScopeDispose(() => redrawWatch.disconnect())
 
   function typeInPage(type: string, text: string, start: Place | null, end: Place | null): boolean {
     if (pendingInputs > 0 || virtual || !start || !end || start.block !== end.block) return false
@@ -483,6 +512,8 @@ export function useFastDocViewEditor(options: {
     lastTyping = { block, kind, caret: start.offset, endsWithSpace: kind === 'insert' && /\s$/.test(text) }
     // where this key leaves the caret in the typed text (the model's caret while the typing is the paragraph's truth)
     typedCaret = { block, offset: kind === 'insert' ? start.offset + text.length : Math.min(start.offset, end.offset) }
+    const typedInto = blockElement(block)
+    if (typedInto !== typedRoot) typedRoot = typedInto
     modelCaret = null      // typed where the page's caret is: that is the caret now
     editTrail('key in page', () => ({ type, text, block, from: start.offset, to: end.offset, sent: typed.sentText, typed: typed.text }))
     return true
@@ -803,7 +834,10 @@ export function useFastDocViewEditor(options: {
     editTrail('spliced', () => ({ first: _first, oldLast, newLast, typingBlock: typing?.block ?? null }))
     if (typing) typing.block = moved(typing.block)
     if (lastTyping) lastTyping.block = moved(lastTyping.block)
-    if (typedCaret) typedCaret = _first <= typedCaret.block && typedCaret.block <= oldLast ? null : movedPlace(typedCaret)
+    // as the model caret below (cursor.ts onModelContentChanged: cursors follow the edits, readSelectionFromMarkers):
+    // this view's own splices move it with the blocks (its own typing is never a splice: it comes back as a same-block
+    // change in useFastDocViewDocument's own-origin branch); another view's over its block: its offset there is not known
+    if (typedCaret) typedCaret = !own && typedCaret.block >= _first && typedCaret.block <= oldLast ? null : movedPlace(typedCaret)
     sentInFlight.spliced(_first, oldLast, newLast, own)
     if (caretPlace.value) caretPlace.value = movedPlace(caretPlace.value)
     if (lastCaret) lastCaret = movedPlace(lastCaret)
@@ -1147,6 +1181,16 @@ export function useFastDocViewEditor(options: {
   // began), and the DOM it changed is drawn from the file again.
   let compositionStart: { places: [Place, Place] | null; selected: VirtualSelection | null; shown?: string } | null = null
   function onCompositionStart() {
+    // the caret's row lost the page's typing (a relayout drew the copy): the IME is not composed into that stale row's
+    // offsets - the typing goes first, and the finished text is one model edit at the typing's caret (below), the row
+    // then drawn from the file (VS Code: the composition ends in a model edit at the model's cursor, cursor.ts
+    // endComposition -> compositionEndWithInterceptors over getSelections())
+    const lost = virtual ? null : lostTypingCaret()
+    if (lost) {
+      sendTyping()
+      compositionStart = { places: [lost, lost], selected: null }
+      return
+    }
     const places = virtual ? null : selectionPlaces()
     if (!virtual && typeInPage('insertCompositionText', '', places?.[0] ?? null, places?.[1] ?? null)) {
       composing.value = true
@@ -1910,7 +1954,7 @@ export function useFastDocViewEditor(options: {
     pendingInputs: () => pendingInputs,
     keysViaModel: () => keysViaModel,
     /** Unit tests: the typing in flight, the drawing check keys use, a failed drawn edit. */
-    forTests: { sentInFlight, drawnTextKnown, drawnEditFailed, lostTypingCaret, setTypedCaret: (place: Place | null) => { typedCaret = place } },
+    forTests: { sentInFlight, drawnTextKnown, drawnEditFailed, lostTypingCaret, setTypedCaret: (place: Place | null) => { typedCaret = place }, typedCaret: () => typedCaret, onCompositionStart, compositionStart: () => compositionStart },
     flush,
     insertNote,
     setNoteText,

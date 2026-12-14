@@ -302,7 +302,8 @@ export function useFastDocViewFindReplace(options: {
   /** The matches of a drawn copy of a block, as the highlights count them: its text, never across a note reference. */
   function matchesInRoot(regex: RegExp, row: HTMLElement, root: HTMLElement): [number, number][] {
     const marks = blockNoteReferences(row).map((mark): [number, number] => {
-      const at = domOffset(root, mark, 0)
+      // a custom mark spans its run's text, from the run's start (data-note-mark-before: text before the reference)
+      const at = domOffset(root, mark, 0) - (Number(mark.dataset.noteMarkBefore) || 0)
       return [at, at + (Number(mark.dataset.noteMarkLength) || 0)]
     })
     return matchesIn(regex, domText(root), wholeWord.value, marks)

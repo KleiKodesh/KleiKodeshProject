@@ -109,4 +109,44 @@ describe('typing in flight, wired into the editor', () => {
     expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 11 })
     t.stop()
   })
+
+  it("the typing's caret moves with this view's own splices; another view's splice over its block drops it", () => {
+    const t = setUp()
+    t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
+    t.splice()(0, 0, 1, true)            // this view's Enter in block 0
+    expect(t.editor.forTests.typedCaret()).toEqual({ block: 2, offset: 2 })
+    t.splice()(2, 2, 2, false)           // another view changed that block
+    expect(t.editor.forTests.typedCaret()).toBeNull()
+    t.stop()
+  })
+
+  it('an IME starting on a row that lost the typing composes into the model at the typing\'s caret', () => {
+    const t = setUp()
+    t.editor.forTests.sentInFlight.send(1, 'שו')
+    t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
+    t.editor.forTests.onCompositionStart()
+    expect(t.editor.forTests.compositionStart()).toEqual({ places: [{ block: 1, offset: 2 }, { block: 1, offset: 2 }], selected: null })
+    t.stop()
+  })
+
+  it('the lost-typing check is O(1) per key on a long paragraph (no drawing read while the row is the one typed into)', async () => {
+    const t = setUp()
+    const root = document.querySelector('[data-index="1"] p')!
+    const long = 'א'.repeat(200_000)
+    root.textContent = long
+    await Promise.resolve()                       // the mutation observer's record of that redraw
+    t.editor.forTests.sentInFlight.send(1, long)
+    t.editor.forTests.setTypedCaret({ block: 1, offset: long.length })
+    expect(t.editor.forTests.lostTypingCaret()).toBeNull()       // the first check reads it once and settles
+    const t0 = performance.now()
+    for (let i = 0; i < 1000; i++) t.editor.forTests.lostTypingCaret()
+    const perKey = (performance.now() - t0) / 1000
+    console.log(`lostTypingCaret on a 200k-character paragraph: ${perKey.toFixed(4)} ms per key`)
+    expect(perKey).toBeLessThan(0.5)   // jsdom; a full read of 200k characters costs far more
+    // a redraw of that row is seen: read again (lost now)
+    root.textContent = 'x'
+    await Promise.resolve()
+    expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: long.length })
+    t.stop()
+  })
 })
