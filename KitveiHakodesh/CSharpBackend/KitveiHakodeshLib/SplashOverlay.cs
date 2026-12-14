@@ -1,45 +1,37 @@
 ﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Windows.Forms;
 
 namespace KitveiHakodeshLib
 {
     internal class SplashOverlay : Control
     {
-        // Dot config — matches Vue LoadingAnimation.vue exactly
-        // 1.2s cycle @ 60fps = 72 ticks per cycle
-        private const int   DotCount   = 3;
-        private const float DotBaseR   = 9f;
-        private const float DotMinScale = 0.6f;
-        private const float DotMaxScale = 1.0f;
-        private const float DotSpacing = 26f;
-        // cycle = 1.2s @ 60fps → 72 ticks; speed = 2π/72
-        private const float CycleSpeed = (float)(Math.PI * 2 / 72.0);
-        // delays: 0s, 0.2s, 0.4s → in ticks: 0, 12, 24 → in radians
-        private static readonly float[] DotDelays = { 0f, (float)(Math.PI * 2 * 12 / 72.0), (float)(Math.PI * 2 * 24 / 72.0) };
-
-        // Accent #7C5CFC
-        private const int AR = 124, AG = 92, AB = 252;
-
         private Image _logo;
         private float _alpha  = 1f;   // always fully opaque — no fade-in
-        private bool  _fading = false;
-        private float _phase  = 0f;   // advances each tick
-        private readonly Timer _timer;
+        private readonly Timer _timer;        // the stage's (inner) only
         private readonly string _versionText;
-        private readonly Font _versionFont;
+        private readonly Font _versionFont;   // the stage's (inner) only: it draws the version line
         // Snapshot mode: _logo is a capture of the page, drawn pixel for pixel with no
-        // dots, no version line and no timer.
+        // animation, no version line and no timer.
         private readonly bool _isSnapshot;
 
+        // Host mode (the logo splash on the UI thread): paints only the background and the
+        // title-bar band; the animated stage is a child window on its own thread (SplashStageWindow),
+        // so a busy UI thread or a busy PC slows it no more than any other app.
+        private readonly bool _isHost;
+        private SplashStageWindow _stage;
+
         public SplashOverlay(Image logo, string versionText = null, bool isSnapshot = false)
+            : this(logo, versionText, isSnapshot, inner: false) { }
+
+        private SplashOverlay(Image logo, string versionText, bool isSnapshot, bool inner)
         {
+            _isHost = !isSnapshot && !inner;
             _logo = logo;
             _isSnapshot = isSnapshot;
             _versionText = isSnapshot ? null : versionText;
-            if (!isSnapshot) _versionFont = new Font("Segoe UI", 12f);
+            if (inner) _versionFont = new Font("Segoe UI", 12f);
             // The page is not interactive yet: say so on hover too.
             if (isSnapshot) Cursor = Cursors.AppStarting;
 
@@ -48,12 +40,47 @@ namespace KitveiHakodeshLib
                 ControlStyles.UserPaint |
                 ControlStyles.OptimizedDoubleBuffer, true);
 
-            _timer = new Timer { Interval = 16 };
-            _timer.Tick += OnTick;
-            if (!isSnapshot) _timer.Start();
+            _isInner = inner;
+            if (inner)
+            {
+                _timer = new Timer { Interval = 16 };   // started on the stage thread (OnHandleCreated)
+                _timer.Tick += OnTick;
+            }
         }
 
-        /// <summary>Snapshot mode: the picture to show, once it is ready (blank until then).</summary>
+        private readonly bool _isInner;
+
+        private bool _timerPeriod;
+        [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
+        [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint ms);
+
+        /// <summary>The animated stage, created on the stage thread inside its child window.</summary>
+        internal static SplashOverlay CreateStage(string versionText) => new SplashOverlay(null, versionText, false, inner: true);
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            if (_isInner && !_timer.Enabled)
+            {
+                // On the stage thread (it creates this handle), so the ticks come there, never to the UI thread.
+                // Even frame pacing: the default 15.6 ms system tick makes a 16 ms timer stutter (16/31 ms).
+                if (!_timerPeriod) _timerPeriod = timeBeginPeriod(1) == 0;
+                if (_book == null) _book = new SplashBookAnimation();
+                _timer.Start();
+            }
+            if (_isHost && _stage == null)
+                _stage = SplashStageWindow.Start(Handle, StageBounds(), BackColor, _versionText);
+        }
+
+        private Rectangle StageBounds() => new Rectangle(0, _topInset, Width, Math.Max(0, Height - _topInset));
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            _stage?.SetBounds(StageBounds());
+            if (_isInner) { _stillShown = false; Invalidate(); }
+        }
+
         private int _topInset;
         private Color _topInsetColor;
 
@@ -85,9 +112,11 @@ namespace KitveiHakodeshLib
         {
             _topInset = Math.Max(0, pixels);
             _topInsetColor = color;
+            _stage?.SetBounds(StageBounds());
             Invalidate();
         }
 
+        /// <summary>Snapshot mode: the picture to show, once it is ready (blank until then).</summary>
         public void SetSnapshot(Image snapshot)
         {
             _logo = snapshot;
@@ -97,7 +126,7 @@ namespace KitveiHakodeshLib
         public void FadeOut()
         {
             // Instant hide — remove from parent immediately instead of fading out.
-            _timer.Stop();
+            _timer?.Stop();
             var p = Parent;
             if (p != null) { p.Controls.Remove(this); p.Invalidate(); }
             Dispose();
@@ -106,44 +135,35 @@ namespace KitveiHakodeshLib
             // _fading = true;
         }
 
+        // Repaints only when something moves: during the still part of the hold a frame would look exactly
+        // like the last one, so after painting that once the tick does nothing (a weak or busy PC gets the
+        // time back). A resize or a new back colour paints again.
+        private bool _stillShown;
+
         private void OnTick(object sender, EventArgs e)
         {
-            _phase += CycleSpeed;
-            if (_phase > (float)(Math.PI * 2)) _phase -= (float)(Math.PI * 2);
-
-            if (_fading)
+            bool still = _book != null && _book.IsStill(_clock.Elapsed.TotalMilliseconds);
+            if (still && _stillShown)
             {
-                // ── Fade-out alpha step (commented out) ───────────────────────────
-                // _alpha -= 0.045f;
-                // if (_alpha <= 0f)
-                // {
-                //     _alpha = 0f;
-                //     _timer.Stop();
-                //     var p = Parent;
-                //     if (p != null) { p.Controls.Remove(this); p.Invalidate(); }
-                //     Dispose();
-                //     return;
-                // }
+                _book.PrepareNext(BookRect());   // idle time: the next saying is made ready (once) before the turn
+                return;
             }
-            else
-            {
-                // ── Fade-in alpha step (commented out) ────────────────────────────
-                // _alpha = Math.Min(1f, _alpha + 0.035f);
-            }
-
-            // Only the dots move: repainting the whole overlay (background fill, scaled
-            // logo, version text) 60 times a second kept the UI thread in GDI+ for most
-            // of the startup window, which is the thread WebView2 init and the first
-            // service replies run on.
-            Invalidate(DotsBounds());
+            _stillShown = still;
+            Invalidate(BookBounds());   // only the book repaints (the animation lives there)
         }
 
-        private Rectangle DotsBounds()
+        // ── Animated book (SplashBookAnimation) ─────────────────────────────────
+        private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+        private SplashBookAnimation _book;
+
+        private RectangleF BookRect()
         {
-            float cx = Width / 2f, dotsY = _topInset + (Height - _topInset) / 2f + 108f;
-            float half = (DotCount - 1) * DotSpacing / 2f + DotBaseR + 2f;
-            return Rectangle.Round(new RectangleF(cx - half, dotsY - DotBaseR - 2f, half * 2f, (DotBaseR + 2f) * 2f));
+            int w = Width, h = Height - _topInset;
+            float sz = Math.Min(w, h) * 0.28f;   // scales with the window
+            return new RectangleF(w / 2f - sz / 2f, _topInset + (h - sz) / 2f, sz, sz);
         }
+
+        private Rectangle BookBounds() => SplashBookAnimation.Bounds(BookRect());
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -174,33 +194,20 @@ namespace KitveiHakodeshLib
             if (_topInset > 0)
                 using (var b = new SolidBrush(Color.FromArgb(a, _topInsetColor)))
                     g.FillRectangle(b, 0, 0, w, _topInset);
+            if (_isHost) return; // the stage window draws the rest
 
-            // ── Logo ─────────────────────────────────────────────────────────────
-            // A dots-only repaint (see OnTick) never touches the logo or the version text.
-            bool dotsOnly = DotsBounds().Contains(e.ClipRectangle);
-
-            if (_logo != null && !dotsOnly)
-            {
-                int sz = Math.Min(148, Math.Min(w, h) / 3);
-                var cm = new ColorMatrix { Matrix33 = _alpha };
-                using (var ia = new ImageAttributes())
-                {
-                    ia.SetColorMatrix(cm);
-                    g.DrawImage(_logo,
-                        new Rectangle(cx - sz / 2, cy - sz / 2 - 24, sz, sz),
-                        0, 0, _logo.Width, _logo.Height,
-                        GraphicsUnit.Pixel, ia);
-                }
-            }
-
-            // ── Bouncing dots ─────────────────────────────────────────────────────
-            DrawDots(g, cx, cy + 108f);
+            // ── Animated book ────────────────────────────────────────────────────
+            // A tick repaint (see OnTick) only covers the book.
+            bool bookOnly = BookBounds().Contains(e.ClipRectangle);
+            if (_book == null) _book = new SplashBookAnimation();
+            double ms = _clock.Elapsed.TotalMilliseconds;
+            _book.Draw(g, BookRect(), ms);
 
             // ── Version stamp ─────────────────────────────────────────────────────
             // Unobtrusive current-version line at the bottom edge — updates install
             // silently, so this is where the user can passively see what they're on.
             // Muted 55%-alpha text, white on dark backgrounds / black on light.
-            if (!string.IsNullOrEmpty(_versionText) && !dotsOnly)
+            if (!string.IsNullOrEmpty(_versionText) && !bookOnly)
             {
                 bool darkBg = bg.GetBrightness() < 0.5f;
                 var baseCol = darkBg ? Color.White : Color.Black;
@@ -213,42 +220,23 @@ namespace KitveiHakodeshLib
             }
         }
 
-        // Matches Vue LoadingAnimation.vue: 1.2s, peak at 40% of cycle, scale 0.6→1
-        private void DrawDots(Graphics g, float cx, float dotsY)
-        {
-            float startX = cx - (DotCount - 1) * DotSpacing / 2f;
-            for (int i = 0; i < DotCount; i++)
-            {
-                // position in cycle 0..2π, offset by dot's delay
-                float p = _phase - DotDelays[i];
-                // map sin to 0..1
-                float raw = (float)(Math.Sin(p) * 0.5 + 0.5);
-                // smoothstep — matches ease-in-out
-                float t = raw * raw * (3f - 2f * raw);
-                // scale: 0.6 at trough, 1.0 at peak — but peak is at 40% of cycle
-                // We drive this purely from t which already peaks correctly via sin
-                float scale   = DotMinScale + (DotMaxScale - DotMinScale) * t;
-                float opacity = 0.4f + 0.6f * t;
-                float r       = DotBaseR * scale;
-                int   dotA    = (int)(opacity * _alpha * 255);
-                float dx      = startX + i * DotSpacing;
-
-                using (var brush = new SolidBrush(Color.FromArgb(dotA, AR, AG, AB)))
-                    g.FillEllipse(brush, dx - r, dotsY - r, r * 2, r * 2);
-            }
-        }
-
         protected override void OnBackColorChanged(EventArgs e)
         {
             base.OnBackColorChanged(e);
+            _stage?.SetBackColor(BackColor);
+            _stillShown = false;
             Invalidate();
         }
 
         protected override void Dispose(bool disposing)
         {
+            if (_timerPeriod) { _timerPeriod = false; timeEndPeriod(1); }
             if (disposing)
             {
-                _timer.Dispose();
+                _timer?.Dispose();
+                _stage?.Close();
+                _book?.Dispose();
+                _stage = null;
                 _logo?.Dispose();
                 _logo = null;
                 _versionFont?.Dispose();
