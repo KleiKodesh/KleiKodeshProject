@@ -15,6 +15,8 @@ export interface FastDocViewSummary {
   /** Blocks the index has found so far (= blockCount). */
   knownBlockCount: number
   isIndexComplete: boolean
+  /** Blocks whose section is final while the index builds (.docx reads a section's page setup at its end). */
+  settledBlockCount?: number
   isRightToLeft: boolean
   /** CSS for the rendered blocks; scoped under the page's content root before use. */
   stylesheet: string
@@ -95,6 +97,8 @@ export interface FastDocViewBlock {
 export interface FastDocViewScanState {
   knownBlockCount: number
   isIndexComplete: boolean
+  /** Blocks whose section is final while the index builds (.docx reads a section's page setup at its end). */
+  settledBlockCount?: number
   /** Note counts grow with the index, like the block count. */
   footnoteCount: number
   endnoteCount: number

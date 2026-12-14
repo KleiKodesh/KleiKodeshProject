@@ -44,7 +44,11 @@ describe('withDivineNamesSpoken', () => {
 })
 
 describe('line-start number markers', () => {
-  const line = (s: string) => withSpelledHeadingNumbers(withDivineNamesSpoken(readAloudTextOfPlain(s, null)), false).spoken
+  // letter names are spoken pointed (readAloudHeadingNumbers LETTER_NAMES); compared without the points
+  const line = (s: string) => withSpelledHeadingNumbers(withDivineNamesSpoken(readAloudTextOfPlain(s, null)), false).spoken.replace(/[\u0591-\u05C7]/g, '')
+  it('reads a line-start number pointed, exactly', () => {
+    expect(withSpelledHeadingNumbers(withDivineNamesSpoken(readAloudTextOfPlain('(כה) ומשה', null)), false).spoken).toBe('כָּף הֵא ומשה')
+  })
   it('reads a bracketed number by its letters', () => {
     expect(line('(כה) ומשה')).toBe('כף הא ומשה')
     expect(line("[ז'] ומשה")).toBe('זין ומשה')

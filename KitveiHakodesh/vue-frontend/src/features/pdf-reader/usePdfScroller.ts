@@ -184,6 +184,8 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     linkService.setViewer(v)
     scriptingManager.setViewer(v)
     viewer.value = v
+    // The PDF speed rig (e2e-hosted/pdf-glyph/pdf-perf.mjs) jumps, zooms and waits on the newest reader's pages.
+    if (import.meta.env.VITE_KH_TEST_HOOKS === '1') (globalThis as { __khPdfViewer?: unknown }).__khPdfViewer = v
     return v
   }
 

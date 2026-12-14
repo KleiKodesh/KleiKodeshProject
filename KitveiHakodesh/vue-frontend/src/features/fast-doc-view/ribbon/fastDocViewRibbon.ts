@@ -1,0 +1,93 @@
+/**
+ * The notebook editor's ribbon (Word's: tabs, each a row of labelled groups). A group is one file in ./groups named
+ * `<Name>Group.vue`; it is found by itself (import.meta.glob below), so groups are added in parallel without a shared list:
+ *
+ *   <script lang="ts">
+ *   export const ribbonGroup: RibbonGroupMeta = { id: 'font', tab: 'home', order: 20, labelKey: 'fastDocView.ribbon.groups.font' }
+ *   </script>
+ *   <script setup lang="ts"> const ctx = useRibbonContext() ... </script>
+ *
+ * Inside: the shared button classes of ribbon.css (ribbon-button, ribbon-split, ribbon-split-main, ribbon-split-arrow,
+ * ribbon-field, active), Fluent (MS Office) icons from @iconify-prerendered/vue-fluent, menus by useRibbonMenu, the window
+ * by useHostWindow. Strings in both locales (he + en); keys in shortcutRegistry.ts, scope docEditing.
+ */
+import { inject, markRaw, provide, ref, type Component, type InjectionKey } from 'vue'
+import { useEventListener } from '@vueuse/core'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import type { ContextMenuItem } from '@/components/ContextMenu.vue'
+import type ContextMenu from '@/components/ContextMenu.vue'
+import type { FastDocViewFormatting } from '../useFastDocViewFormatting'
+import type { FastDocViewClipboard } from '../useFastDocViewClipboard'
+
+/** Word's tabs, in Word's order; a tab shows once a group is on it (Home first). */
+export const RIBBON_TABS = ['home', 'insert', 'layout', 'references', 'review', 'view'] as const
+export type RibbonTabId = (typeof RIBBON_TABS)[number]
+
+export interface RibbonGroupMeta {
+  id: string
+  tab: RibbonTabId
+  /** Place in its tab, low first (Word's Home: clipboard 10, font 20, paragraph 30, styles 40, editing 50). */
+  order: number
+  /** i18n key of the label under the group. */
+  labelKey: string
+}
+
+export interface RibbonGroupEntry extends RibbonGroupMeta { component: Component }
+
+/** What every group may use: the editing state and actions of the open notebook. */
+export interface FastDocViewRibbonContext {
+  formatting: FastDocViewFormatting
+  clipboard: FastDocViewClipboard | null
+}
+
+const CONTEXT: InjectionKey<FastDocViewRibbonContext> = Symbol('fastDocViewRibbon')
+export const provideRibbonContext = (context: FastDocViewRibbonContext) => provide(CONTEXT, context)
+export function useRibbonContext(): FastDocViewRibbonContext {
+  const context = inject(CONTEXT)
+  if (!context) throw new Error('a ribbon group outside FastDocViewRibbon')
+  return context
+}
+
+/** Every group file, by tab and order. */
+export function ribbonGroups(): RibbonGroupEntry[] {
+  const modules = import.meta.glob<{ default: Component; ribbonGroup?: RibbonGroupMeta }>('./groups/*Group.vue', { eager: true })
+  return Object.entries(modules)
+    .map(([path, module]) => {
+      if (!module.ribbonGroup) throw new Error(`${path}: no "ribbonGroup" export`)
+      return { ...module.ribbonGroup, component: markRaw(module.default) }
+    })
+    .sort((a, b) => a.order - b.order)
+}
+
+/**
+ * A group's dropdown: one ContextMenu (<ContextMenu ref="menuRef" :items="menuItems" />), opened under the control that
+ * was pressed; a second press on that control closes it.
+ */
+export function useRibbonMenu() {
+  const hostWindow = useHostWindow()
+  const menuRef = ref<InstanceType<typeof ContextMenu> | null>(null)
+  const menuItems = ref<ContextMenuItem[]>([])
+  let openAnchor: HTMLElement | null = null
+  let closedByPressOn: HTMLElement | null = null
+  // the menu's outside listener hides it on the click after this press, so here it is still open
+  useEventListener(hostWindow, 'pointerdown', (event: PointerEvent) => {
+    const target = event.target as HTMLElement | null
+    closedByPressOn = openAnchor && menuRef.value?.isOpen() && target && openAnchor.contains(target) ? openAnchor : null
+  }, { capture: true })
+  // placed under its control at open; the layout moving (a resize) would leave it behind, so it closes
+  useEventListener(hostWindow, 'resize', () => { if (menuRef.value?.isOpen()) menuRef.value.hide() })
+  function openMenu(event: MouseEvent, items: ContextMenuItem[]) {
+    const pressed = event.currentTarget as HTMLElement
+    const anchor = (pressed.closest('.ribbon-split, .ribbon-field') ?? pressed) as HTMLElement
+    if (closedByPressOn === anchor) {
+      closedByPressOn = null
+      menuRef.value?.hide()
+      return
+    }
+    openAnchor = anchor
+    const rect = anchor.getBoundingClientRect()
+    menuItems.value = items
+    void menuRef.value?.showAtPosition(rect.left, rect.bottom + 3, rect.right)
+  }
+  return { menuRef, menuItems, openMenu, hide: () => menuRef.value?.hide() }
+}

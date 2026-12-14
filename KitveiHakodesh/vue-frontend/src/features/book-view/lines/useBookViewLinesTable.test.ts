@@ -53,10 +53,14 @@ describe('useLines', () => {
     await api.ensureLines(1100, 1150) // already fetched with the first run
     await api.ensureLines(1150, 1300)
     await api.ensureLines(950, 1000) // grows backward, into the missing lines
+    // each ensureLines also reads PREFETCH_AHEAD_LINES (600) ahead in the reader's direction; no line is asked twice
     expect(calls).toEqual([
-      { offset: 1000, limit: 200, version: 0 },
-      { offset: 1200, limit: 200, version: 0 },
-      { offset: 800, limit: 200, version: 0 },
+      { offset: 1000, limit: 200, version: 0 },   // 1000-1050, grown to 200
+      { offset: 1200, limit: 450, version: 0 },   // read ahead 1050-1650: the missing 1200-1650
+      { offset: 1650, limit: 200, version: 0 },   // 1150-1300 loaded; read ahead 1300-1900: 1650-1850
+      { offset: 1850, limit: 200, version: 0 },   //   and 1850-1900, grown to 200
+      { offset: 800, limit: 200, version: 0 },    // 950-1000, grown backward to 200
+      { offset: 350, limit: 450, version: 0 },    // read ahead backward 350-950: the missing 350-800
     ])
     expect(api.lines.value.contentAt(1299)).toBe('v0:1299')
   })
@@ -69,7 +73,11 @@ describe('useLines', () => {
     const second = api.ensureLines(50, 100)
     release()
     await Promise.all([first, second])
-    expect(calls).toHaveLength(1)
+    // one request for both asks (0-100 grown to 200); the read ahead past them (100-700) asks only the missing 200-700
+    expect(calls).toEqual([
+      { offset: 0, limit: 200, version: 0 },
+      { offset: 200, limit: 500, version: 0 },
+    ])
   })
 
   it('keeps only the window + margin and retained ranges; reports evicted ids', async () => {
@@ -109,13 +117,14 @@ describe('useLines', () => {
   it('readLines returns a range without keeping it in the table', async () => {
     const { api } = await open()
     await api.ensureLines(0, 10)
+    await flush()                       // the read ahead (10-610) lands too
     calls.length = 0
     const rows = await api.readLines(0, TOTAL)
     expect(rows).toHaveLength(TOTAL)
     expect(rows[9]).toEqual({ id: 1009, lineIndex: 9, content: 'v0:9' })
     expect(rows[TOTAL - 1]!.content).toBe(`v0:${TOTAL - 1}`)
-    expect(calls[0]!.offset).toBe(200) // loaded lines are not fetched again
-    expect(api.lines.value.loadedCount).toBe(200)
+    expect(calls[0]!.offset).toBe(610) // loaded lines (0-610: the window and its read ahead) are not fetched again
+    expect(api.lines.value.loadedCount).toBe(610)
   })
 
   it('readLines rejects when the version changes under it', async () => {

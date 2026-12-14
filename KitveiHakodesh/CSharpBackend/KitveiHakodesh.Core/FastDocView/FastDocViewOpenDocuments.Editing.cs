@@ -36,6 +36,8 @@ public sealed class FastDocViewEditArgs
     public int EndOffset { get; set; }
     /// <summary>"replace": the new text, one paragraph per line (at least one; '' for a delete).</summary>
     public string[]? Lines { get; set; }
+    /// <summary>"replace" as a rich paste (Keep Source / Merge Formatting): the lines' paragraphs with their runs' formatting and styles (their texts are <see cref="Lines"/>).</summary>
+    public FastDocViewPastedParagraph[]? Paragraphs { get; set; }
     /// <summary>"format": true / false sets it on / off, null leaves it (the page toggles from what the selection shows).</summary>
     public bool? Bold { get; set; }
     public bool? Italic { get; set; }
@@ -66,6 +68,28 @@ public sealed class FastDocViewEditArgs
     public int Ordinal { get; set; }
     /// <summary>"noteText": the note the editor was opened on (<see cref="FastDocViewNoteText.NoteId"/>); refused when the reference now points elsewhere. -1: not checked.</summary>
     public int NoteId { get; set; } = -1;
+}
+
+/// <summary>A rich paste's paragraph: its runs and its mark's style ("Heading1".."Heading3", "Normal"; null keeps the destination's).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPastedParagraph
+{
+    public FastDocViewPastedRun[] Runs { get; set; } = [];
+    public string? StyleId { get; set; }
+}
+
+/// <summary>A rich paste's run: its text and formatting (as "format"; <see cref="ClearFormat"/>: the direct formatting it joins dropped first).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPastedRun
+{
+    public string Text { get; set; } = "";
+    public bool? Bold { get; set; }
+    public bool? Italic { get; set; }
+    public bool? Underline { get; set; }
+    public string? Color { get; set; }
+    public string? Highlight { get; set; }
+    public int? FontSizeHalfPoints { get; set; }
+    public bool ClearFormat { get; set; }
 }
 
 /// <summary>A note's plain text (one line per note paragraph) and its id, for the page's note editor.</summary>
@@ -257,7 +281,17 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "replace":
                     string[] lines = args.Lines is { Length: > 0 } given ? given : [""];
-                    docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.EndBlock, args.EndOffset, lines));
+                    if (args.Paragraphs is { Length: > 0 } pastedParagraphs)
+                    {
+                        var pasted = Array.ConvertAll(pastedParagraphs, paragraph => new DocxPastedParagraph(
+                            Array.ConvertAll(paragraph.Runs, run => new DocxPastedRun(run.Text,
+                                run.ClearFormat || run.Bold is not null || run.Italic is not null || run.Underline is not null || run.Color is not null || run.Highlight is not null || run.FontSizeHalfPoints is not null
+                                    ? new DocxRunFormat(run.Bold, run.Italic, run.Underline, run.Color, run.Highlight, run.FontSizeHalfPoints, run.ClearFormat) : null)),
+                            paragraph.StyleId is null ? null : Notebooks.NotebookTemplate.StyleName(paragraph.StyleId), Notebooks.NotebookTemplate.StyleDefinition(paragraph.StyleId, docx.DefaultParagraphStyleId)));
+                        lines = Array.ConvertAll(pasted, paragraph => paragraph.Text);
+                        docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted));
+                    }
+                    else docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.EndBlock, args.EndOffset, lines));
                     caret = args.Block + lines.Length - 1;
                     break;
                 case "format":

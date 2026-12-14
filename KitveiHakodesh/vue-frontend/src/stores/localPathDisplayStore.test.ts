@@ -1,8 +1,10 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 const calls = vi.hoisted(() => ({ batches: [] as { path: string; isFolder: boolean }[][], fail: false }))
-vi.mock('@/webview-host/bridge', () => ({
+vi.mock('@/webview-host/bridge', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/webview-host/bridge')>()),
   displayLocalPaths: async (items: { path: string; isFolder: boolean }[]) => {
     calls.batches.push(items)
     if (calls.fail) throw new Error('down')

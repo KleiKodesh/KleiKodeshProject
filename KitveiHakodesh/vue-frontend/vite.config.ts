@@ -1,7 +1,7 @@
 import { defineConfig, loadEnv } from 'vite'
 import { appResolve, vueAppPlugins, ZMANIM_ASSETS_DIR, zmanimAssetFiles } from './vite.shared.js'
 import { fileURLToPath, URL } from 'node:url'
-import type { Plugin } from 'vite'
+import type { Connect, Plugin } from 'vite'
 import path from 'node:path'
 import fs from 'node:fs'
 import { fileURLToPath as toPath } from 'node:url'
@@ -988,26 +988,34 @@ function pdfjsResourcesPlugin(): Plugin {
     '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.ttf': 'font/ttf', '.icc': 'application/vnd.iccprofile',
   }
   let outDir = 'dist'
+  // Serves ROUTE from `dir` byte for byte (never with a Content-Encoding). `dev`: the sandbox is made on the fly.
+  const serveRaw = (dir: string, dev: boolean): Connect.NextHandleFunction => (req, res, next) => {
+    const url = (req.url ?? '').split('?')[0]!
+    if (!url.startsWith(ROUTE)) return next()
+    const rel = decodeURIComponent(url.slice(ROUTE.length))
+    if (dev && rel === SANDBOX) {
+      res.setHeader('Content-Type', 'text/javascript')
+      return res.end(sandboxSource())
+    }
+    const file = path.resolve(dir, rel)
+    if (!file.startsWith(dir + path.sep) || !(DIRS.includes(rel.split('/')[0]!) || rel === WORKER || rel === SANDBOX) || !fs.existsSync(file)) {
+      res.statusCode = 404
+      return res.end()
+    }
+    res.setHeader('Content-Type', TYPES[path.extname(file)] ?? 'application/octet-stream')
+    fs.createReadStream(file).on('error', () => { res.statusCode = 500; res.end() }).pipe(res)
+  }
   return {
     name: 'kh-pdfjs-resources',
     configResolved(c) { outDir = path.resolve(c.root, c.build.outDir) },
     configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        const url = (req.url ?? '').split('?')[0]!
-        if (!url.startsWith(ROUTE)) return next()
-        const rel = decodeURIComponent(url.slice(ROUTE.length))
-        if (rel === SANDBOX) {
-          res.setHeader('Content-Type', 'text/javascript')
-          return res.end(sandboxSource())
-        }
-        const file = path.resolve(root, rel)
-        if (!file.startsWith(root + path.sep) || !(DIRS.includes(rel.split('/')[0]!) || rel === WORKER) || !fs.existsSync(file)) {
-          res.statusCode = 404
-          return res.end()
-        }
-        res.setHeader('Content-Type', TYPES[path.extname(file)] ?? 'application/octet-stream')
-        fs.createReadStream(file).pipe(res)
-      })
+      server.middlewares.use(serveRaw(root, true))
+    },
+    // vite preview (the CI live tests): the copies in the build output, also raw. Its static server marks every
+    // *.br file Content-Encoding: br, so the browser unpacked the .bcmap.br / *_nowasm_fallback.js.br files
+    // before PDF.js did (Brotli errors, CJK text not drawn).
+    configurePreviewServer(server) {
+      server.middlewares.use(serveRaw(path.join(outDir, 'pdfjs-dist-res'), false))
     },
     closeBundle() {
       for (const d of DIRS) fs.cpSync(path.join(root, d), path.join(outDir, 'pdfjs-dist-res', d), { recursive: true })

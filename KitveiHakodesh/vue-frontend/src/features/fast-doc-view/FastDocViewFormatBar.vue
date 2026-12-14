@@ -4,7 +4,8 @@
  * paragraph style | font size | bold, italic, underline | text colour, highlight | clear all formatting. The state (what the selection looks
  * like, the last colours) and the actions are useFastDocViewFormatting's, shared with the editing keys. Buttons and
  * menus keep the focus in the text (mousedown.prevent on the bar, as ContextMenu's rows); only the size box takes it,
- * so the selection is taken when it is pressed.
+ * so the selection is taken when it is pressed. `embedded`: drawn inside the ribbon's Home tab (ribbon/FastDocViewRibbon.vue)
+ * after its groups; its controls move out into ribbon groups (ribbon/groups) one group at a time.
  */
 import { computed, markRaw, ref, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
@@ -26,7 +27,7 @@ import type { FastDocViewHighlight, FastDocViewParagraphStyleId } from '@/webvie
 import type { FastDocViewFormatting, FormatShortcutId } from './useFastDocViewFormatting'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 
-const props = defineProps<{ formatting: FastDocViewFormatting }>()
+const props = defineProps<{ formatting: FastDocViewFormatting; embedded?: boolean }>()
 const { t } = useI18n()
 const shortcuts = useShortcutsStore()
 const f = props.formatting
@@ -136,7 +137,7 @@ function openSizes(event: MouseEvent) {
   })))
 }
 
-/** Bar presses never take the focus from the text, except in the size box. */
+/** Presses keep the focus in the text; only the size box takes it. */
 function keepFocusInText(event: MouseEvent) {
   if (!(event.target as HTMLElement).closest('input')) event.preventDefault()
 }
@@ -144,7 +145,7 @@ function keepFocusInText(event: MouseEvent) {
 </script>
 
 <template>
-  <div class="fast-doc-view-format-bar" dir="rtl" role="toolbar" :aria-label="$t('fastDocView.formatBar.title')" @mousedown="keepFocusInText">
+  <div class="fast-doc-view-format-bar" :class="{ embedded }" dir="rtl" :role="embedded ? 'group' : 'toolbar'" :aria-label="$t('fastDocView.formatBar.title')" @mousedown="keepFocusInText">
     <!-- paragraph style: the current one by name -->
     <div class="format-group">
       <button
@@ -239,6 +240,14 @@ function keepFocusInText(event: MouseEvent) {
   overflow-x: auto;
   scrollbar-width: none;
   user-select: none;
+}
+.fast-doc-view-format-bar.embedded {
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border-bottom: none;
+  box-shadow: none;
+  overflow: visible;
 }
 .format-group {
   display: flex;

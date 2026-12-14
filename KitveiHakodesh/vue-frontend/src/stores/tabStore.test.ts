@@ -11,6 +11,7 @@ vi.mock('@/webview-host/bridge', () => ({
   getCaptionAreas: vi.fn(() => Promise.resolve([])),
   getHbLocalFolderFromRegistry: vi.fn(async () => null),
   setHbLocalFolderInRegistry: vi.fn(async () => undefined),
+  getCaptionAreas: vi.fn(async () => []),
 }))
 vi.mock('@/webview-host/seforimApi', () => ({
   getWordLinkTargetsForBook: vi.fn(async () => null),

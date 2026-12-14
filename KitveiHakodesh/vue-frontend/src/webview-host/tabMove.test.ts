@@ -15,6 +15,7 @@ vi.mock('@/webview-host/bridge', () => ({
   getCaptionAreas: vi.fn(() => Promise.resolve([])),
   getHbLocalFolderFromRegistry: vi.fn(async () => null),
   setHbLocalFolderInRegistry: vi.fn(async () => undefined),
+  getCaptionAreas: vi.fn(async () => []),
 }))
 vi.mock('@/webview-host/seforimApi', () => ({ getWordLinkTargetsForBook: vi.fn(async () => null) }))
 const restoreTab = vi.hoisted(() => vi.fn(async () => undefined))
@@ -49,6 +50,7 @@ vi.mock('@/utils/persistence', async (importOriginal) => {
 import { useTabStore } from '@/stores/tabStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { packTab, unpackTab, closeMovedTab, markLocalFileRestoreReady } from './tabMove'
+import { resetTabStatePersistenceCachesForTests } from '@/stores/tabStatePersistence'
 
 function freshPage() {
   setActivePinia(createPinia())
@@ -60,6 +62,8 @@ function freshPage() {
 
 describe('moving a tab between windows', () => {
   beforeEach(() => {
+    // the book places' in-memory mirror (tabStatePersistence bookStateCache) lives across tests: emptied with the db
+    resetTabStatePersistenceCachesForTests()
     db.clear()
     pins.clear()
     restoreTab.mockClear()

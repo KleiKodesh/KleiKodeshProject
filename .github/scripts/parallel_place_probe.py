@@ -157,9 +157,10 @@ else:
 sec('loading family lines + links (one query each)')
 R = collections.defaultdict(dict)   # book -> {lineId: parsed}
 RAW = collections.defaultdict(list) # book -> heRefs in order (for shapes)
+H = collections.defaultdict(dict)   # book -> {lineId: raw heRef}
 if FAM and LINE_HAS_HEREF:
     for i, b, h in c.execute('select id,bookId,heRef from line where bookId in (%s) order by bookId,%s' % (','.join(map(str, FAM)), ORDER)):
-        R[b][i] = parse(h); RAW[b].append(h)
+        R[b][i] = parse(h); RAW[b].append(h); H[b][i] = h
 LINKS = collections.defaultdict(list)  # (srcBook,tgtBook) -> [(srcLine,tgtLine,type)]
 if FAM and HAVE_LINKS:
     F = ','.join(map(str, FAM))
@@ -258,5 +259,82 @@ else:
     for X, Y in [('Gra', 'Taz'), ('Taz', 'Gra'), ('Gra', 'MB'), ('MB', 'MA'), ('MA', 'Taz'), ('KafHaChaim', 'MB'),
                  ('BiurHal', 'MB'), ('LevSerad', 'Taz')]: via('SA_OC', X, Y)
     for X, Y in [('BY', 'Bach'), ('Bach', 'Prisha'), ('DM', 'BY'), ('Drisha', 'Prisha')]: via('Tur', X, Y)
+
+# ---- 5. heRef field meaning ----
+sec('5. heRef field meaning (masked: N<int>=numeral field, T<md5:4>=text field, T..+N<int>=numeral word inside text)')
+import hashlib
+GERESH = re.compile('["\'\u05f3\u05f4]')
+def mfield(x):
+    cx = clean(x)
+    if not cx: return 'E'
+    v = numval(cx)
+    if v is not None: return 'N%d' % v
+    tag = 'T' + hashlib.md5(cx.encode('utf8')).hexdigest()[:4]
+    ws = cx.split(' ')
+    inner = [numval(w) for w in ws[1:]]
+    inner = [v for v in inner if v is not None]
+    return tag + ''.join('+N%d' % v for v in inner)
+def mask(h):
+    if not h: return '-'
+    seps = ''.join(ch for ch in ',:.;|-' if ch in h)
+    f = re.split('[%s]' % re.escape(seps), h) if seps else [h]
+    return '%d[%s] %s' % (len(f), seps or 'none', ' '.join(mfield(x) for x in f))
+def numstyle(b):
+    st = collections.Counter()
+    for h in (x for x in RAW[b] if x):
+        seen_num = False
+        for fi, x in enumerate(h.split(',')):
+            raw = re.sub('[\u0591-\u05c7]', '', x).strip()
+            if not raw: continue
+            cx = clean(raw)
+            if re.search(r'\d', raw): st['digits'] += 1
+            v = numval(cx)
+            if GERESH.search(raw) and v is not None: st['geresh'] += 1
+            if fi > 0 and GERESH.search(raw) and v is None and len(cx) <= 4: st['geresh-not-numeral'] += 1
+            if v and v > 400: st['>400'] += 1
+            if v in (15, 16): st['15/16'] += 1
+            if seen_num and v is None: st['after-numeral-not-numeral'] += 1
+            if v is not None: seen_num = True
+    return ' '.join('%s=%d' % kv for kv in sorted(st.items())) or 'none'
+if not LINE_HAS_HEREF:
+    out('skipped: line.heRef absent')
+else:
+    for lab, _ in TITLES:
+        if lab not in B: continue
+        b = B[lab]; hs = [h for h in RAW[b] if h]
+        out('%s numerals: %s' % (lab, numstyle(b)))
+        for k in range(3):
+            if hs: out('   %s' % mask(hs[k * (len(hs) - 1) // 2]))
+    PAIRS = []
+    COMS = ['Gra', 'MB', 'Taz', 'MA', 'BiurHal', 'LevSerad', 'KafHaChaim', 'BY', 'AHS', 'SAHarav', 'Bach', 'Prisha', 'Drisha', 'DM']
+    for x in COMS + ['Tur']:
+        for base in ('SA_OC', 'Tur'):
+            if x != base: PAIRS.append((x, base))
+    PAIRS += [('SA_YD', 'Tur'), ('SA_EH', 'Tur'), ('SA_CM', 'Tur')]
+    out('-- linked pairs (GT types; src | base), n1/n2 agreement')
+    for x, base in PAIRS:
+        if x not in B or base not in B or not HAVE_LINKS: continue
+        A, Bk = B[x], B[base]
+        L = sorted({(sl, tl) for sl, tl, ct in LINKS.get((A, Bk), ()) if ct in GT} |
+                   {(tl, sl) for sl, tl, ct in LINKS.get((Bk, A), ()) if ct in GT})
+        if not L: continue
+        out('%s <-> %s: %d distinct linked line pairs' % (x, base, len(L)))
+        for k in range(3):
+            a, t = L[k * (len(L) - 1) // 2]
+            out('   %s | %s' % (mask(H[A].get(a)), mask(H[Bk].get(t))))
+        for i in (0, 1):
+            st = collections.Counter(); off = collections.Counter(); n = 0; noff = 0
+            for a, t in L:
+                pa, pt = R[A].get(a), R[Bk].get(t)
+                if not ok(pa) or not ok(pt) or len(pa[2]) <= i: continue
+                n += 1; v = pa[2][i]
+                if v == pt[2][0]: st['==b.n1'] += 1
+                if len(pt[2]) > 1 and v == pt[2][1]: st['==b.n2'] += 1
+                if len(pt[2]) > i: off[v - pt[2][i]] += 1; noff += 1
+            if not n: out('   n%d: no parsed pairs' % (i + 1)); continue
+            top = off.most_common(1)
+            out('   src.n%d: n=%d ==base.n1 %.1f%% ==base.n2 %.1f%% offset_vs_base.n%d (over %d pairs) top=%s (%.1f%%)' % (
+                i + 1, n, 100. * st['==b.n1'] / n, 100. * st['==b.n2'] / n, i + 1, noff,
+                top[0][0] if top else '-', 100. * top[0][1] / noff if top else 0))
 
 out('=== done in %.0f s ===' % (time.time() - T0))

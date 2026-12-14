@@ -159,6 +159,7 @@
       "Field": "the selection is inside a field.",
       "TrackedChange": "the selection has a tracked deletion.",
       "Style": "the notebook has no such style.",
+      "ChangedOutside": "the file changed on disk while it was being edited.",
       "Other": "the content there is not supported yet."
     }
   },
@@ -169,5 +170,30 @@
     "save": "Save",
     "cancel": "Cancel",
     "hint": "Ctrl+Enter saves"
+  },
+  "ribbon": {
+    "title": "Ribbon",
+    "tabs": {
+      "home": "Home",
+      "insert": "Insert",
+      "layout": "Layout",
+      "references": "References",
+      "review": "Review",
+      "view": "View"
+    }
+  },
+  "clipboard": {
+    "title": "Clipboard",
+    "paste": "Paste",
+    "pasteMenu": "Paste options",
+    "cut": "Cut",
+    "copy": "Copy",
+    "formatPainter": "Format Painter",
+    "formatPainterHint": "Format Painter: click to apply once, double-click to keep applying (Esc ends)",
+    "pasteOptions": "Paste options",
+    "keepSource": "Keep Source Formatting (K)",
+    "merge": "Merge Formatting (M)",
+    "textOnly": "Keep Text Only (T)",
+    "noFormatCopied": "Copy formatting first (Ctrl+Shift+C or the Format Painter)."
   }
 }

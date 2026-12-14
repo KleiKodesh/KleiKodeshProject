@@ -30,6 +30,7 @@ import { runApiChecks } from './api-scenario.mjs'
 import { runIssueChecks } from './issue-checks.mjs'
 import { runNotebookChecks } from './notebook-scenario.mjs'
 import { runUserSpaceChecks, runServiceBannerChecks, cleanupSetupStub } from './userspace-scenario.mjs'
+import { runPdfGlyphDesktopChecks } from './pdf-glyph/pdf-glyph-desktop.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const frontendDir = path.resolve(here, '..')
@@ -62,7 +63,10 @@ const userspace = flag('--userspace')
 const serviceBanner = flag('--service-banner')
 // --host-config Release: build the host in Release (what ships; the Settings "open setup" row needs it)
 const hostConfig = option('--host-config', 'Debug')
-const noFileLaunch = notebook || userspace
+// --pdf-glyph <dir>: the PDF reader's PDFium glyph checks on the test PDFs in <dir> (pdf-glyph/pdf-glyph-desktop.mjs)
+const pdfGlyphOpt = option('--pdf-glyph', null)
+const pdfGlyphDir = pdfGlyphOpt && path.resolve(pdfGlyphOpt)
+const noFileLaunch = notebook || userspace || !!pdfGlyphDir
 // --require-all: a check that could not run here (NOT-CHECKED) fails the run (CI: every check must run)
 const requireAll = flag('--require-all')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
@@ -194,10 +198,20 @@ function teardown() {
 }
 
 // ── 3. checks ───────────────────────────────────────────────────────────────
-async function check(name, fn) {
+// one check that never settles (a page call left waiting, e.g. a clipboard permission) fails itself after timeoutMs
+// instead of holding the whole run until the job timeout. A hung check is not cancelled and may still drive the page,
+// so every later check is reported as skipped rather than run beside it.
+let hungCheck = null
+async function check(name, fn, timeoutMs = 180_000) {
   const t0 = Date.now()
+  if (hungCheck) {
+    results.push({ name, ok: false, detail: `skipped: "${hungCheck}" hung` })
+    log(`FAIL ${name} - skipped: "${hungCheck}" hung`)
+    return
+  }
+  let timer
   try {
-    const detail = await fn()
+    const detail = await Promise.race([fn(), new Promise((_, reject) => { timer = setTimeout(() => { hungCheck = name; reject(new Error(`no result within ${timeoutMs / 1000} s (check hung)`)) }, timeoutMs) })])
     // a check that could not run here (no Word, no dictionary on the runner): not a pass, not a failure
     if (detail && typeof detail === 'object' && 'notChecked' in detail) {
       results.push({ name, ok: true, notChecked: true, detail: detail.notChecked })
@@ -209,6 +223,8 @@ async function check(name, fn) {
   } catch (e) {
     results.push({ name, ok: false, detail: e.message })
     log(`FAIL ${name} - ${e.message}`)
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -423,6 +439,7 @@ async function main() {
   startProcess('host', hostExe, noFileLaunch ? [] : [api ? launchPdf : textDoc], hostEnv)
   await attachAndRun(port, async (page, consoleErrors) => {
     if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log })
+    else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })
     else if (userspace) await runUserSpaceChecks({ page, check, waitFor, log, consoleErrors, hostRelease: hostConfig === 'Release' })
     else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
     else await runChecks(page, consoleErrors)
@@ -468,7 +485,7 @@ async function attachAndRun(port, run) {
     page.on('console', (m) => { if (m.type() === 'error') { const at = m.location(); consoleErrors.push(m.text() + (at?.url ? `  @ ${at.url}:${at.lineNumber}` : '')) } })
     page.on('pageerror', (e) => consoleErrors.push(e.stack || String(e)))
     // the notebook run prints the whole page console into the log
-    if (notebook || userspace || serviceBanner) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
+    if (notebook || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
     await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
     // a fresh profile shows the first-run wizard over everything: seed the two settings it checks
     // (settingsStore app.setupDone / app.termsAccepted under the persistence prefix) and reload once
