@@ -27,7 +27,8 @@
         canvas.style.display = "block";
         document.body.append(canvas);
         await page.render({ canvas, viewport }).promise;
-        return { rendererWorker: !!task._rendererWorker, width: canvas.width, height: canvas.height };
+        const rw = task._rendererWorker;
+        return { rendererWorker: !!rw && !rw.destroyed, width: canvas.width, height: canvas.height };
       };
       window.harnessReady = true;
     </script>

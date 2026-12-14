@@ -44,6 +44,8 @@ jobs:
 
       # The fork's test files at the commit the pdfjs-dist pin was built from (kh-dist-<version>-<commit>).
       - name: Fork test files
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $pkg = Get-Content KitveiHakodesh/vue-frontend/package.json -Raw | ConvertFrom-Json
           if ($pkg.dependencies.'pdfjs-dist' -notmatch 'kh-dist-[\d.]+-([0-9a-f]+)/') { throw "pdfjs-dist pin not recognised: $($pkg.dependencies.'pdfjs-dist')" }
@@ -51,7 +53,10 @@ jobs:
           "pdfjs-dist pin: $($pkg.dependencies.'pdfjs-dist') (fork commit $commit)"
           "installed pdfjs-dist: $((Get-Content KitveiHakodesh/vue-frontend/node_modules/pdfjs-dist/package.json -Raw | ConvertFrom-Json).version)"
           git init -q fork; git -C fork remote add origin https://github.com/KleiKodesh/pdf.js
-          git -C fork fetch -q --depth 1 --filter=blob:none origin $commit
+          # A fetch needs the full SHA; the pin names a short one.
+          $sha = gh api repos/KleiKodesh/pdf.js/commits/$commit --jq .sha
+          if (-not $sha) { throw "fork commit $commit not found" }
+          git -C fork fetch -q --depth 1 --filter=blob:none origin $sha
           git -C fork sparse-checkout set test/pdfium_subst
           git -C fork checkout -q FETCH_HEAD
           Move-Item fork/test/pdfium_subst $env:FORK_DIR

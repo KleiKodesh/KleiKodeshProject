@@ -164,8 +164,8 @@ watchConsole(harness, 'harness')
 await harness.goto(`${base}/glyph-test/harness.html`)
 await harness.waitForFunction(() => window.harnessReady === true, null, { timeout: 30_000 })
 const MODES = [
-  { name: 'relative-wasmUrl', options: {} },
-  { name: 'relative-wasmUrl-no-worker-rendering', options: { disableWorkerRendering: true } },
+  { name: 'relative-wasmUrl', options: {}, worker: true },
+  { name: 'relative-wasmUrl-no-worker-rendering', options: { disableWorkerRendering: true }, worker: false },
   { name: 'relative-wasmUrl-useWorkerFetch-false', options: { useWorkerFetch: false } },
   { name: 'absolute-wasmUrl-useWorkerFetch-false', options: { useWorkerFetch: false, wasmUrl: `${base}/pdfjs-dist-res/wasm/` } },
 ]
@@ -180,6 +180,7 @@ for (const mode of MODES) {
       captures.push({ name: `mode-${mode.name}-${pdf}`, png: out, pdf, page: 0, boxes })
       console.log(`RESULT mode ${mode.name} ${pdf}: renderer worker ${r.rendererWorker}, canvas ${r.width}x${r.height}, ` +
         `glyph errors ${glyphErrors.length - before}`)
+      if (mode.worker !== undefined && r.rendererWorker !== mode.worker) fail(`mode ${mode.name} ${pdf}: renderer worker ${r.rendererWorker}, expected ${mode.worker}`)
     } catch (e) {
       fail(`mode ${mode.name} ${pdf}: ${String(e).slice(0, 300)}`)
     }
