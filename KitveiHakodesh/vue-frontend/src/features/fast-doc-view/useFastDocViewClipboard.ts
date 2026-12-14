@@ -71,6 +71,8 @@ export function useFastDocViewClipboard(options: {
   const optionsMenuOpen = ref(false)
   /** Pastes waiting or running (the live test's settle flag; a second paste waits for the first). */
   const pasting = ref(0)
+  /** Counts dismissals (a key, a click): a paste that finishes after one shows no options (its undo would take back that key). */
+  let dismissals = 0
 
   function plainLines(text: string): string[] {
     return text.replace(PASTED_LINE_BREAK, '\n').replace(PASTED_CONTROL, '').split('\n')
@@ -87,12 +89,13 @@ export function useFastDocViewClipboard(options: {
   /** Pastes `content` as `option` over the selection (or at `at`: an option changed); the options button follows it. */
   async function paste(content: ClipboardContent, option: FastDocViewPasteOption, at?: Place): Promise<void> {
     pasting.value++
+    const dismissedBefore = dismissals
     try {
       const { lines, paragraphs } = buildPaste(content, option)
       const range = await editor.pasteContent(lines, paragraphs, at)
       if (!range) { lastPaste.value = null; return }
       // options only where they differ (HTML on the clipboard), as Word shows them for formatted content
-      lastPaste.value = content.html ? { content, option, start: range[0], end: range[1] } : null
+      lastPaste.value = content.html && dismissals === dismissedBefore ? { content, option, start: range[0], end: range[1] } : null
       placeOptionsSoon()
     } finally {
       pasting.value--
@@ -110,6 +113,7 @@ export function useFastDocViewClipboard(options: {
   }
 
   function dismissOptions(): void {
+    dismissals++
     lastPaste.value = null
     optionsAnchor.value = null
     optionsMenuOpen.value = false
@@ -133,6 +137,9 @@ export function useFastDocViewClipboard(options: {
     if (!selection || selection.rangeCount === 0 || !host.value?.contains(selection.anchorNode)) return false
     const rect = selection.getRangeAt(0).getBoundingClientRect()
     if (rect.width === 0 && rect.height === 0 && rect.left === 0 && rect.top === 0) return false
+    // the caret scrolled out of the text's view: the button hides until it is back
+    const view = host.value.getBoundingClientRect()
+    if (rect.bottom < view.top || rect.top > view.bottom || rect.right < view.left || rect.left > view.right) { optionsAnchor.value = null; return true }
     optionsAnchor.value = { x: rect.left, y: rect.bottom }
     return true
   }
@@ -219,15 +226,21 @@ export function useFastDocViewClipboard(options: {
 
   // the brush paints the selection a press in the text made (LibreOffice: MouseButtonUp)
   useEventListener(host, 'pointerup', (event: PointerEvent) => {
-    if (!painter.value || event.button !== 0) return
+    // a press on the scroller itself (its scrollbar) selects nothing
+    if (!painter.value || event.button !== 0 || event.target === host.value) return
     // the selection is the one this press made once the browser has updated it
     hostWindow.setTimeout(() => { if (painter.value) pasteFormat() }, 0)
   })
 
-  const optionKeys: Record<string, FastDocViewPasteOption> = { k: 'keepSource', m: 'merge', t: 'textOnly' }
+  // by the key's place, not its letter: K / M / T on a Hebrew layout too (as the editor's own keys, event.code)
+  const optionKeys: Record<string, FastDocViewPasteOption> = { KeyK: 'keepSource', KeyM: 'merge', KeyT: 'textOnly' }
+  /** Keys in the editing host. Listened on the window in capture: before the editor's own key handler (on the scroller,
+   *  which stops Ctrl+Z / Ctrl+A / Ctrl+S...), so every key after a paste dismisses its options (an undo above all). */
+  const inHost = (event: Event) => !!host.value && host.value.contains(event.target as Node | null)
   /** Ctrl went down and up alone after a paste: Word opens the paste options. */
   let lonelyControl = false
-  useEventListener(host, 'keydown', (event: KeyboardEvent) => {
+  useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
+    if (!inHost(event)) return
     if (event.key === 'Escape' && painter.value) {
       // edtwin.cxx KeyInput: Esc erases the format paintbrush
       event.preventDefault()
@@ -235,10 +248,10 @@ export function useFastDocViewClipboard(options: {
       painter.value = null
       return
     }
-    if (optionsMenuOpen.value && !event.ctrlKey && !event.altKey && optionKeys[event.key.toLowerCase()]) {
+    if (optionsMenuOpen.value && !event.ctrlKey && !event.altKey && optionKeys[event.code]) {
       event.preventDefault()
       event.stopPropagation()
-      changeOption(optionKeys[event.key.toLowerCase()]!)
+      changeOption(optionKeys[event.code]!)
       return
     }
     if (optionsMenuOpen.value && event.key === 'Escape') {
@@ -260,7 +273,8 @@ export function useFastDocViewClipboard(options: {
     // VS Code's PostEditWidget goes with the next caret move or edit; modifier keys alone keep it
     if (lastPaste.value && !['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) dismissOptions()
   }, { capture: true })
-  useEventListener(host, 'keyup', (event: KeyboardEvent) => {
+  useEventListener(hostWindow, 'keyup', (event: KeyboardEvent) => {
+    if (!inHost(event)) return
     if (event.key === 'Control' && lonelyControl && lastPaste.value) optionsMenuOpen.value = !optionsMenuOpen.value
     lonelyControl = false
   }, { capture: true })

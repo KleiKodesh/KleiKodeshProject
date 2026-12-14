@@ -186,7 +186,7 @@ export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
     if (!own) return
     if (tag === 'BR') { add('\n', look); pendingSpace = false; return }
     if (tag === 'TD' || tag === 'TH') {
-      if (current.runs.length > 0 && element.previousElementSibling) { add('\t', look); pendingSpace = false }
+      if (element.previousElementSibling) { add('\t', look); pendingSpace = false } // an empty cell keeps its tab: the columns stay
       for (const child of element.childNodes) walk(child, own, styleId)
       return
     }
