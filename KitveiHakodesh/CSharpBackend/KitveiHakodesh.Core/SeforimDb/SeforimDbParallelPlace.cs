@@ -163,10 +163,11 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (key is { } k && readerProfile.HasRefs && targetProfile.HasRefs && targetProfile.RefsOrdered)
             {
                 string part = k.Part.Length > 0 ? k.Part : readerProfile.DefaultPart;
-                int ord = PartOrdinal(targetProfile, part);
-                if (ord >= 0)
+                var ords = PartOrdinals(targetProfile, part, readerProfile);
+                int last = ords.Count > 0 ? reads.ReadLastIndex(targetBookId) + 1 : 0;
+                foreach (int ord in ords)
                 {
-                    int hi = reads.ReadLastIndex(targetBookId) + 1;
+                    int hi = last;
                     if (k.Seif > 0 && readerProfile.N2IsBaseSeif && targetProfile.N2IsBaseSeif)
                     {
                         var seif = LowerBound(reads, targetProfile, hi, ord, k.Siman, k.Seif);
@@ -261,12 +262,73 @@ namespace KitveiHakodesh.Core.SeforimDb
             return best;
         }
 
-        private static int PartOrdinal(ParallelProfile p, string part)
+        /// <summary>The target's part for the reader's (empty list: none): the same name; else the single
+        /// part whose words begin or end with the other's (a named subsection written in one book and left
+        /// out in the other: "part" / "part subsection" / "subsection"); else, when both books have a single
+        /// named part and the reader cites its own, the target's (the two name the same part differently).</summary>
+        private static List<int> PartOrdinals(ParallelProfile p, string part, ParallelProfile reader)
         {
+            var ords = new List<int>();
             int i = Array.IndexOf(p.Parts, part);
-            if (i >= 0) return i;
             // A book with no default part keeps "" for its citations that write none.
-            return string.Equals(p.DefaultPart, part, StringComparison.Ordinal) ? Array.IndexOf(p.Parts, "") : -1;
+            if (i < 0 && string.Equals(p.DefaultPart, part, StringComparison.Ordinal)) i = Array.IndexOf(p.Parts, "");
+            if (i >= 0) { ords.Add(i); return ords; }
+            // No part of that name: the part that differs only by a named subsection ("part" / "part
+            // subsection" / "subsection"), else one sharing distinctive words with it (a subsection named a
+            // little differently). Several: the one sharing the most words, when only one does.
+            if (part.Length > 0)
+            {
+                var words = part.Split(' ');
+                var common = CommonWords(p.Parts);
+                int Shared(string q) => q.Split(' ').Distinct().Count(w => Array.IndexOf(words, w) >= 0);
+                // A word only this one target part has (a generic word shared by several parts tells nothing).
+                int Distinct(string q) => q.Split(' ').Distinct().Count(w => Array.IndexOf(words, w) >= 0
+                    && w.Length >= 3 && ParallelRef.HebrewNumeral(w) == 0 && !common.Contains(w)
+                    && p.Parts.Count(o => Array.IndexOf(o.Split(' '), w) >= 0) == 1);
+                foreach (var score in new Func<string, int>[]
+                    { q => WordsOverlapAtEdge(q, part) ? Shared(q) : 0, Distinct })
+                {
+                    var scores = p.Parts.Select(q => q.Length == 0 ? 0 : score(q)).ToArray();
+                    // Several candidates, the book's main part among them: the reader named a subsection.
+                    if (scores.Count(v => v > 0) > 1)
+                        for (int k = 0; k < scores.Length; k++)
+                            if (string.Equals(p.Parts[k], p.DefaultPart, StringComparison.Ordinal)) scores[k] = 0;
+                    int best = scores.Length == 0 ? 0 : scores.Max();
+                    if (best == 0) continue;
+                    var top = Enumerable.Range(0, scores.Length).Where(k => scores[k] == best).ToList();
+                    if (top.Count == 1) { ords.Add(top[0]); return ords; }
+                }
+            }
+            // Two single-part books that name their part differently.
+            // Only for related books (one is the other's base, or they share a base).
+            bool related = reader.BaseBookId == p.BookId || p.BaseBookId == reader.BookId
+                || (reader.BaseBookId is int rb && rb == p.BaseBookId);
+            if (related && p.Parts.Count(x => x.Length > 0) == 1 && reader.Parts.Count(x => x.Length > 0) <= 1
+                && string.Equals(part, reader.DefaultPart, StringComparison.Ordinal))
+                ords.Add(Array.FindIndex(p.Parts, x => x.Length > 0));
+            return ords;
+        }
+
+        /// <summary>Words every non-empty part has (the part's own name in "part subsection" names): no
+        /// help in telling the parts apart. Empty for a book with fewer than two named parts.</summary>
+        private static HashSet<string> CommonWords(string[] parts)
+        {
+            var named = parts.Where(x => x.Length > 0).ToList();
+            var common = new HashSet<string>(StringComparer.Ordinal);
+            if (named.Count < 2) return common;
+            common.UnionWith(named[0].Split(' '));
+            foreach (string x in named.Skip(1)) common.IntersectWith(x.Split(' '));
+            return common;
+        }
+
+        /// <summary>One part name is the other's first or last words (whole words).</summary>
+        private static bool WordsOverlapAtEdge(string a, string b)
+        {
+            if (a.Length == b.Length) return false;
+            string shortName = a.Length < b.Length ? a : b, longName = a.Length < b.Length ? b : a;
+            // A lone short word or number (a generic "part 2") is no name.
+            if (shortName.IndexOf(' ') < 0 && (shortName.Length < 4 || ParallelRef.HebrewNumeral(shortName) > 0)) return false;
+            return longName.StartsWith(shortName + " ", StringComparison.Ordinal) || longName.EndsWith(" " + shortName, StringComparison.Ordinal);
         }
 
         private readonly record struct ParallelProbe(ParallelLineRow Line, ParallelRef Ref, int Ord);
