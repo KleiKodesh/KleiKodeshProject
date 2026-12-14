@@ -602,6 +602,71 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     return `B/I/U in page and docx, heading style ${style}`
   })
 
+  await check('notebook: ribbon Home > Font (strike, sub/sup, grow, font, case, colors, underline style, dialog, clear)', async () => {
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    try {
+      const ribbon = (id) => page.locator(`[data-test="ribbon-${id}"]`).first()
+      await ribbon('group-font').waitFor({ timeout: 10_000 })
+      const idle = () => waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
+      const selectLine = async () => { await page.keyboard.press('End'); await page.keyboard.press('Shift+Home'); await sleep(200) }
+      await caretToEnd()
+      await page.keyboard.press('Enter')
+      await page.keyboard.press('Control+Space')
+      await page.keyboard.type('גופן abc def', { delay: 15 })
+      await settle()
+      await idle()
+      await selectLine()
+      const steps = []
+      const step = async (name, act) => { const t0 = Date.now(); await act(); await sleep(500); await idle(); steps.push(`${name} ${Date.now() - t0} ms`) }
+      await step('strike', () => ribbon('strike').click())
+      await step('superscript Ctrl+Shift+=', () => page.keyboard.press('Control+Shift+Equal'))
+      await step('subscript Ctrl+=', () => page.keyboard.press('Control+Equal'))
+      await step('grow Ctrl+Shift+>', () => page.keyboard.press('Control+Shift+Period'))
+      await step('grow button', () => ribbon('grow-font').click())
+      await step('shrink Ctrl+Shift+<', () => page.keyboard.press('Control+Shift+Comma'))
+      await step('highlight', () => ribbon('highlight').click())
+      await step('font color', () => ribbon('font-color').click())
+      await step('font name', async () => { await ribbon('font-name').click(); await ribbon('font-name').fill('Arial'); await page.keyboard.press('Enter') })
+      // the focus back in the text with the line still selected (Word's field Enter)
+      const backInText = await page.evaluate(() => !!document.activeElement?.closest('[contenteditable="true"]'))
+      if (!backInText) throw new Error('the font name field kept the focus after Enter')
+      await step('change case Shift+F3', () => page.keyboard.press('Shift+F3'))
+      await waitFor('upper case in the page', async () => (await pageParagraphs(page)).includes('גופן ABC DEF'), 10_000)
+      await page.keyboard.press('Control+z')
+      await waitFor('one undo takes the case back', async () => (await pageParagraphs(page)).includes('גופן abc def'), 10_000)
+      await idle()
+      await selectLine()
+      await step('change case again', () => page.keyboard.press('Shift+F3'))
+      await step('font dialog Ctrl+D', async () => {
+        await page.keyboard.press('Control+KeyD')
+        const dialog = page.locator('[data-test="font-dialog"]')
+        await dialog.waitFor({ timeout: 5_000 })
+        await page.locator('[data-test="font-dialog-underline"]').selectOption('double')
+        await page.locator('[data-test="font-dialog-ok"]').click()
+        await dialog.waitFor({ state: 'detached', timeout: 5_000 })
+      })
+      const d = await saveAndRead((x) => x.paragraphs.includes('גופן ABC DEF') && /<w:strike\/>/.test(x.documentXml), 'font group')
+      const rPr = runPropertiesOf(d.documentXml, 'ABC DEF') ?? ''
+      const want = [
+        ['strike', /<w:strike\/>/], ['subscript', /<w:vertAlign w:val="subscript"\/>/], ['size 14 (11 > 12 > 14 > 12 ... from the size shown)', /<w:sz w:val="\d+"\/>/],
+        ['highlight', /<w:highlight w:val="yellow"\/>/], ['color', /<w:color w:val="C00000"\/>/], ['font', /<w:rFonts w:ascii="Arial"[^>]*w:cs="Arial"/],
+        ['double underline', /<w:u w:val="double"\/>/],
+      ].filter(([, re]) => !re.test(rPr)).map(([n]) => n)
+      if (want.length) throw new Error(`the run lacks ${want.join(', ')}: <w:rPr>${rPr}</w:rPr>`)
+      const sizes = [...rPr.matchAll(/<w:sz w:val="(\d+)"\/>/g)].map((m) => Number(m[1]))
+      await idle()
+      await selectLine()
+      await step('clear all formatting', () => ribbon('clear-formatting').click())
+      const c = await saveAndRead((x) => !/<w:strike\/>[\s\S]{0,400}ABC DEF/.test(x.documentXml), 'cleared')
+      const cleared = runPropertiesOf(c.documentXml, 'ABC DEF') ?? ''
+      if (/strike|vertAlign|highlight|rFonts|<w:u /.test(cleared)) throw new Error(`clear all formatting left <w:rPr>${cleared}</w:rPr>`)
+      await shot('02b-font-group')
+      return `strike, sub/sup, grow/shrink (sz ${sizes.join(',')}), highlight, color, font, case (one undo), dialog underline, clear - in page and docx; ${steps.join('; ')}`
+    } finally {
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+    }
+  })
+
   await check('notebook: find & replace, Replace All is one undo step', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')

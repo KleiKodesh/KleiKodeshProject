@@ -8,7 +8,7 @@ import { computed, nextTick, ref, shallowRef, watch, type Ref } from 'vue'
 import { useEventListener, useThrottleFn } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
-import type { FastDocViewHighlight, FastDocViewParagraphStyleId, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import type { FastDocViewCaseChange, FastDocViewHighlight, FastDocViewParagraphStyleId, FastDocViewRunFormat, FastDocViewUnderlineStyle } from '@/webview-host/notebooksApi'
 import type { FastDocViewHeading } from '@/webview-host/fastDocViewApi'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 
@@ -22,6 +22,7 @@ const lastHighlight = ref<Exclude<FastDocViewHighlight, 'none'>>('yellow')
 export const FORMAT_SHORTCUT_IDS = [
   'doc.format.bold', 'doc.format.italic', 'doc.format.underline',
   'doc.format.heading1', 'doc.format.heading2', 'doc.format.heading3', 'doc.format.normal', 'doc.clearFormatting',
+  'doc.format.growFont', 'doc.format.shrinkFont', 'doc.format.changeCase', 'doc.format.subscript', 'doc.format.superscript', 'doc.format.fontDialog',
 ] as const
 export type FormatShortcutId = typeof FORMAT_SHORTCUT_IDS[number]
 
@@ -58,8 +59,8 @@ export function useFastDocViewFormatting(options: {
    * Size, colour and highlight of the run at the selection's start, from computed styles (style reads only, no layout).
    * The size is blank when the sampled runs of a range differ.
    */
-  function readRunLooks(selection: Selection): { sizePt: number | null; color: string | null; highlight: string | null } {
-    const none = { sizePt: null, color: null, highlight: null }
+  function readRunLooks(selection: Selection): RunLooks {
+    const none: RunLooks = { sizePt: null, color: null, highlight: null, fontName: null, strike: false, superscript: false, subscript: false }
     if (selection.rangeCount === 0 || !host.value) return none
     const range = selection.getRangeAt(0)
     // the same run B/I/U are read from (the first character inside the selection, the caret's when collapsed)
@@ -80,6 +81,16 @@ export function useFastDocViewFormatting(options: {
         if (hostWindow.getComputedStyle(node.parentElement).fontSize !== style.fontSize) { sizePt = null; break }
       }
     }
+    // strike / sub / superscript: on the run or a span around it inside the paragraph's text
+    let strike = false, superscript = false, subscript = false
+    const paragraphText = element.closest('.fast-doc-view-block-text')
+    for (let at: Element | null = element; at && at !== paragraphText && at !== host.value; at = at.parentElement) {
+      const own = hostWindow.getComputedStyle(at)
+      if (own.textDecorationLine.includes('line-through') || /linear-gradient/.test(own.backgroundImage)) strike = true
+      if (own.verticalAlign === 'super') superscript = true
+      else if (own.verticalAlign === 'sub') subscript = true
+    }
+    const fontName = style.fontFamily.split(',')[0]?.trim().replace(/^["']|["']$/g, '') || null
     let highlight: string | null = null
     // the run's own highlight: opaque backgrounds inside the paragraph's text only (not cell shading, not marks)
     const textRoot = element.closest('.fast-doc-view-block-text')
@@ -89,9 +100,9 @@ export function useFastDocViewFormatting(options: {
       const background = hostWindow.getComputedStyle(at).backgroundColor
       if (background.startsWith('rgb(')) { highlight = cssToHex(background); break }
     }
-    return { sizePt, color: cssToHex(style.color), highlight }
+    return { sizePt, color: cssToHex(style.color), highlight, fontName, strike, superscript, subscript }
   }
-  const runLooks = shallowRef<{ sizePt: number | null; color: string | null; highlight: string | null }>({ sizePt: null, color: null, highlight: null })
+  const runLooks = shallowRef<RunLooks>({ sizePt: null, color: null, highlight: null, fontName: null, strike: false, superscript: false, subscript: false })
   const refreshLooksSoon = useThrottleFn(refreshLooks, 80, true)
   useEventListener(hostWindow.document, 'selectionchange', refreshLooksSoon)
   watch(options.contentVersion, () => nextTick(refreshLooks))
@@ -134,6 +145,45 @@ export function useFastDocViewFormatting(options: {
     if (highlight !== 'none') lastHighlight.value = highlight
     format({ highlight })
   }
+  /** Strikethrough on / off from what the selection shows. */
+  function toggleStrike() {
+    format({ strike: !runLooks.value.strike })
+  }
+  /** Word's Ctrl+Shift+= / Ctrl+=: superscript / subscript, again back to the baseline. */
+  function toggleVertAlign(kind: 'superscript' | 'subscript') {
+    format({ vertAlign: runLooks.value[kind] ? 'baseline' : kind })
+  }
+  function applyUnderlineStyle(style: FastDocViewUnderlineStyle) {
+    format({ underlineStyle: style })
+  }
+  function applyFontName(name: string, target = editor.captureFormatTarget()) {
+    editor.applyRunFormat(target, { fontName: name })
+  }
+  /** Word's Grow / Shrink Font (Ctrl+Shift+> / <): each run a step on Word's size list; runs without their own size from the size shown. */
+  function growFont(steps: number) {
+    format({ growSteps: steps, growBaseHalfPoints: Math.round((runLooks.value.sizePt ?? 11) * 2) })
+  }
+  function changeCase(mode: FastDocViewCaseChange) {
+    format({ changeCase: mode })
+  }
+  /**
+   * Word's Shift+F3: UPPERCASE, then lowercase, then Capitalize Each Word, from what the selection's text is now
+   * (its drawn start, at most a few thousand characters, is read).
+   */
+  function cycleCase() {
+    const text = (hostWindow.getSelection()?.toString() ?? '').slice(0, 4000)
+    const letters = text.replace(/[^\p{L}]/gu, '')
+    const mode: FastDocViewCaseChange = letters && letters === letters.toUpperCase() && letters !== letters.toLowerCase() ? 'lower'
+      : letters && letters === letters.toLowerCase() ? 'title' : 'upper'
+    changeCase(mode)
+  }
+  /** Ctrl+D: the Font dialog (the ribbon's Font group opens it; it counts the requests). */
+  const fontDialogRequests = ref(0)
+  /** One format edit of the Font dialog's choices (one undo step). */
+  function applyFontDialog(value: FastDocViewRunFormat, target: ReturnType<typeof editor.captureFormatTarget>) {
+    if (Object.keys(value).length) editor.applyRunFormat(target, value)
+  }
+
   /** `target`: the selection taken before a field took the focus (the size box). */
   function applyFontSize(points: number, target = editor.captureFormatTarget()) {
     editor.applyRunFormat(target, { fontSizeHalfPoints: Math.round(points * 2) })
@@ -164,6 +214,12 @@ export function useFastDocViewFormatting(options: {
     'doc.format.heading3': () => applyStyle('Heading3'),
     'doc.format.normal': () => applyStyle('Normal'),
     'doc.clearFormatting': () => clearFormatting(false),
+    'doc.format.growFont': () => growFont(1),
+    'doc.format.shrinkFont': () => growFont(-1),
+    'doc.format.changeCase': cycleCase,
+    'doc.format.subscript': () => toggleVertAlign('subscript'),
+    'doc.format.superscript': () => toggleVertAlign('superscript'),
+    'doc.format.fontDialog': () => { fontDialogRequests.value++ },
   }
   // On the editing host, before the window's app keys (Ctrl+B toolbar, Ctrl+U user space) and the browser's own
   // contenteditable bold / italic / underline.
@@ -181,7 +237,22 @@ export function useFastDocViewFormatting(options: {
     return keys ? `${label} (${keys})` : label
   }
 
-  return { runLooks, captureTarget: () => editor.captureFormatTarget(), looks, paragraphStyle, lastColor, lastHighlight, toggle, applyColor, applyHighlight, applyFontSize, applyStyle, clearFormatting, withKeys }
+  return {
+    runLooks, captureTarget: () => editor.captureFormatTarget(), looks, paragraphStyle, lastColor, lastHighlight, toggle, applyColor, applyHighlight,
+    applyFontSize, applyStyle, clearFormatting, withKeys, toggleStrike, toggleVertAlign, applyUnderlineStyle, applyFontName, growFont, changeCase,
+    cycleCase, fontDialogRequests, applyFontDialog,
+  }
+}
+
+/** What the run at the selection's start looks like (size blank when the sampled runs differ). */
+export interface RunLooks {
+  sizePt: number | null
+  color: string | null
+  highlight: string | null
+  fontName: string | null
+  strike: boolean
+  superscript: boolean
+  subscript: boolean
 }
 
 /** 'rgb(r, g, b)' as 'RRGGBB' (upper case), null when not a plain rgb colour. */

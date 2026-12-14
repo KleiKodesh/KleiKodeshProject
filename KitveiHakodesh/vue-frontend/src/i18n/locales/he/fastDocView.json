@@ -206,5 +206,49 @@
     "merge": "מיזוג עיצוב (M)",
     "textOnly": "שמירת טקסט בלבד (T)",
     "noFormatCopied": "יש להעתיק עיצוב תחילה (Ctrl+Shift+C או מברשת העיצוב)."
+  },
+  "font": {
+    "title": "גופן",
+    "name": "גופן",
+    "grow": "הגדלת גופן",
+    "shrink": "הקטנת גופן",
+    "changeCase": "שינוי רישיות",
+    "strike": "קו חוצה",
+    "subscript": "כתב תחתי",
+    "superscript": "כתב עילי",
+    "underlineMenu": "סגנון קו תחתון",
+    "dialog": "גופן",
+    "style": "סגנון גופן",
+    "styles": {
+      "regular": "רגיל",
+      "italic": "נטוי",
+      "bold": "מודגש",
+      "boldItalic": "מודגש נטוי"
+    },
+    "effects": "אפקטים",
+    "preview": "תצוגה מקדימה",
+    "previewText": "טקסט לדוגמה",
+    "unchanged": "(ללא שינוי)",
+    "ok": "אישור",
+    "cancel": "ביטול",
+    "case": {
+      "sentence": "רישיות משפט.",
+      "lower": "אותיות קטנות",
+      "upper": "אותיות גדולות",
+      "title": "אות גדולה בתחילת כל מילה",
+      "toggle": "היפוך רישיות"
+    },
+    "underlineStyles": {
+      "single": "יחיד",
+      "double": "כפול",
+      "thick": "עבה",
+      "dotted": "מנוקד",
+      "dash": "מקווקו",
+      "dotDash": "נקודה קו",
+      "dotDotDash": "נקודה נקודה קו",
+      "wave": "גלי",
+      "words": "מילים בלבד",
+      "none": "ללא"
+    }
   }
 }

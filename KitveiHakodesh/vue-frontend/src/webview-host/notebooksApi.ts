@@ -133,7 +133,22 @@ export interface FastDocViewRunFormat {
   highlight?: FastDocViewHighlight
   /** half-points (24 = 12 pt); 0 removes it */
   fontSizeHalfPoints?: number
+  /** Word's underline styles (ECMA-376 ST_Underline); 'none' turns it off */
+  underlineStyle?: FastDocViewUnderlineStyle
+  strike?: boolean
+  vertAlign?: 'superscript' | 'subscript' | 'baseline'
+  /** a font face for every script; '' removes it */
+  fontName?: string
+  /** Word's Change Case: the text itself changes */
+  changeCase?: FastDocViewCaseChange
+  /** Grow (+) / Shrink (-) Font steps on Word's size list; runs without their own size start from growBaseHalfPoints */
+  growSteps?: number
+  growBaseHalfPoints?: number
 }
+
+/** Word's Home > Font underline menu (ST_Underline values). */
+export type FastDocViewUnderlineStyle = 'single' | 'words' | 'double' | 'thick' | 'dotted' | 'dash' | 'dotDash' | 'dotDotDash' | 'wave' | 'none'
+export type FastDocViewCaseChange = 'sentence' | 'lower' | 'upper' | 'title' | 'toggle'
 
 /** The book's notebook under `folder` (the catalog's folders, the book's title); `create` makes it (folders + empty notebook). */
 export async function notebookFile(folder: string, categoryPath: string[], title: string, create: boolean): Promise<NotebookFile> {

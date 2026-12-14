@@ -1849,10 +1849,10 @@ export function useFastDocViewEditor(options: {
       await nextFrame()
     }
     if (userActs !== actsBefore) return
-    // another control took the focus meanwhile (an input): it keeps it - except the format bar itself (keyboard use)
+    // another control took the focus meanwhile (an input): it keeps it - except the format bar and the ribbon (their fields, keyboard use)
     const active = hostWindow.document.activeElement
     if (active && active !== hostWindow.document.body && !host.value?.contains(active)
-      && !active.closest('.fast-doc-view-format-bar')) return
+      && !active.closest('.fast-doc-view-format-bar, .fdv-ribbon')) return
     host.value?.focus({ preventScroll: true })
     lastCaret = range[1]
     if (target.selected) {

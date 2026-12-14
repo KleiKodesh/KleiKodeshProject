@@ -206,5 +206,49 @@
     "merge": "Merge Formatting (M)",
     "textOnly": "Keep Text Only (T)",
     "noFormatCopied": "Copy formatting first (Ctrl+Shift+C or the Format Painter)."
+  },
+  "font": {
+    "title": "Font",
+    "name": "Font",
+    "grow": "Grow font",
+    "shrink": "Shrink font",
+    "changeCase": "Change case",
+    "strike": "Strikethrough",
+    "subscript": "Subscript",
+    "superscript": "Superscript",
+    "underlineMenu": "Underline style",
+    "dialog": "Font",
+    "style": "Font style",
+    "styles": {
+      "regular": "Regular",
+      "italic": "Italic",
+      "bold": "Bold",
+      "boldItalic": "Bold italic"
+    },
+    "effects": "Effects",
+    "preview": "Preview",
+    "previewText": "Sample text",
+    "unchanged": "(unchanged)",
+    "ok": "OK",
+    "cancel": "Cancel",
+    "case": {
+      "sentence": "Sentence case.",
+      "lower": "lowercase",
+      "upper": "UPPERCASE",
+      "title": "Capitalize Each Word",
+      "toggle": "tOGGLE cASE"
+    },
+    "underlineStyles": {
+      "single": "Single",
+      "double": "Double",
+      "thick": "Thick",
+      "dotted": "Dotted",
+      "dash": "Dashed",
+      "dotDash": "Dot dash",
+      "dotDotDash": "Dot dot dash",
+      "wave": "Wave",
+      "words": "Words only",
+      "none": "None"
+    }
   }
 }

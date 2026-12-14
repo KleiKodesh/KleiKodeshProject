@@ -48,6 +48,18 @@ public sealed class FastDocViewEditArgs
     public string? Highlight { get; set; }
     /// <summary>"format": the size in half-points (24 = 12 pt); 0 removes it.</summary>
     public int? FontSizeHalfPoints { get; set; }
+    /// <summary>"format", Home > Font (see <see cref="DocxRunFormat"/>): an ST_Underline value ("double", "wave", ...; "none" off).</summary>
+    public string? UnderlineStyle { get; set; }
+    public bool? Strike { get; set; }
+    /// <summary>"format": "superscript", "subscript" or "baseline".</summary>
+    public string? VertAlign { get; set; }
+    /// <summary>"format": a font face for every script; "" removes it.</summary>
+    public string? FontName { get; set; }
+    /// <summary>"format": Word's Change Case - "lower", "upper", "sentence", "title", "toggle" (the text itself changes).</summary>
+    public string? ChangeCase { get; set; }
+    /// <summary>"format": Grow (+) / Shrink (-) Font steps; runs without their own size start from <see cref="GrowBaseHalfPoints"/>.</summary>
+    public int? GrowSteps { get; set; }
+    public int GrowBaseHalfPoints { get; set; } = 22;
     /// <summary>
     /// "format": Word's "Clear character formatting" (Ctrl+Space) - every direct run property removed first
     /// (<see cref="DocxRunFormat.Clear"/>). "text": the new text has no direct run formatting (typed after Ctrl+Space at a caret).
@@ -302,7 +314,11 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "format":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphFormatRange(args.Offset, args.EndBlock, args.EndOffset,
-                        new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints, args.ClearFormat),
+                        new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints, args.ClearFormat)
+                        {
+                            UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
+                            ChangeCase = args.ChangeCase, GrowSteps = args.GrowSteps, GrowBaseHalfPoints = args.GrowBaseHalfPoints,
+                        },
                         args.ResetParagraphs)));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
