@@ -1044,9 +1044,11 @@ $z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
       window.__khTestNotebookBooks = { ...window.__khTestNotebookBooks, [id]: { title, categoryPath: [] } }
       window.__khTest.tabStore.openTab({ route: '/notebooks', bookId: id, title })
     }, [BOOK_ID + 1, markTitle])
-    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))     // the continuous view (an earlier check may leave Pages on)
     await waitFor('the custom-mark notebook drawn', async () => (await pageParagraphs(page)).includes('אבגדהו'), 30_000)
       .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
+    // the continuous view (an earlier check may leave Pages on), drawn again
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await waitFor('the continuous view drawn', async () => !(await page.evaluate(() => !!document.querySelector('.paged-block[data-block]'))) && (await pageParagraphs(page)).includes('אבגדהו'), 15_000)
     // the row of this notebook (another notebook's tab may still hold numbered notes in the page)
     const marked = await page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root]')]
       .find((r) => r.textContent.includes('אבגדהו'))?.outerHTML ?? null)
