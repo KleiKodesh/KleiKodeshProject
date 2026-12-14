@@ -173,6 +173,14 @@
     <Compile Include="ChromeTabsMirror.cs" />
     <!-- The app window: borderless frame, caption buttons, page-drawn tab strip region, screen docking. -->
     <Compile Include="AppWindow\**\*.cs" />
+    <!-- Windows' own snap for docked windows: the WinSnap library (submodule KitveiHakodesh/WinSnap),
+         its sources linked like Core's (Lib references no SDK-style project). Its type library is
+         written beside the app on first use (WinSnap's fallback; this assembly has no Win32 resource for it). -->
+    <Compile Include="..\..\WinSnap\src\WinSnap\*.cs" Exclude="..\..\WinSnap\src\WinSnap\AssemblyInfo.cs;..\..\WinSnap\src\WinSnap\Exports.cs">
+      <Link>WinSnap\%(Filename)%(Extension)</Link>
+    </Compile>
+    <EmbeddedResource Include="..\..\WinSnap\tlb\winsnap32.tlb" LogicalName="winsnap32.tlb" />
+    <EmbeddedResource Include="..\..\WinSnap\tlb\winsnap64.tlb" LogicalName="winsnap64.tlb" />
     <Compile Include="HostLink.cs" />
     <Compile Include="DailyLearningLink.cs" />
     <Compile Include="Diagnostics\EnvironmentDiagnostics.cs" />
