@@ -58,7 +58,7 @@ fn main() {
     let installed = install::state::installed(&layout);
 
     if flag("--silent") {
-        let code = run_silent(&layout, payload.as_deref(), &installed, flag("--uninstall"), flag("--close-apps"), english);
+        let code = run_silent(&layout, payload.as_deref(), &installed, flag("--uninstall"), flag("--clean"), flag("--close-apps"), english);
         std::process::exit(code);
     }
 
@@ -70,14 +70,15 @@ fn main() {
 }
 
 /// No window: updates exactly what is installed (or installs everything on a fresh machine).
-fn run_silent(layout: &Layout, payload: Option<&Payload>, installed: &HashSet<Product>, uninstall: bool, close_apps: bool, english: bool) -> i32 {
+fn run_silent(layout: &Layout, payload: Option<&Payload>, installed: &HashSet<Product>, uninstall: bool, clean: bool, close_apps: bool, english: bool) -> i32 {
     // A fresh silent install brings everything but the opt-in standalone calendar.
     let products = if installed.is_empty() { products::ALL.into_iter().filter(|p| *p != Product::CalendarApp).collect() } else { installed.clone() };
     let request = Request {
         action: if uninstall { Action::Uninstall } else { Action::Apply },
         products,
         options: Options::current(layout, english),
-        clean: false,
+        // --clean: the clean install the window offers (CI tests it without the window).
+        clean: clean && !uninstall,
         addin_settings: None,
         delete_kitvei_files: false,
     };
