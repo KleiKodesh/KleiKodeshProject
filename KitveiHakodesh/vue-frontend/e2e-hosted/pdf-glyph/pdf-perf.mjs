@@ -37,16 +37,18 @@ const longTasksSince = (t0) => page.evaluate((t0) => {
 }, t0)
 const now = () => page.evaluate(() => performance.now())
 // Every page view the viewer shows is drawn (and its detail view, when it has one).
-const waitIdle = (timeout = 60_000) => page.waitForFunction(() => {
+// `target`: that page must be among the visible ones first (a jump or zoom updates the visible list later).
+const waitIdle = (target = 0, timeout = 60_000) => page.waitForFunction((target) => {
   const v = window.__khPdfViewer
   if (!v) return false
+  if (target && !v.visiblePageNumbers?.has(target)) return false
   for (const n of v.visiblePageNumbers ?? []) {
     const pv = v.getPageView(n - 1)
     if (!pv || pv.renderingState !== 3) return false
-    if (pv.detailView && pv.detailView.renderingState !== 3 && pv.detailView.renderingState !== 0) return false
+    if (pv.detailView && ![0, 2, 3].includes(pv.detailView.renderingState)) return false
   }
   return !document.querySelector('.page .loadingIcon:not(.notVisible)')
-}, null, { timeout, polling: 'raf' })
+}, target, { timeout, polling: 'raf' })
 
 // --- open ---
 const t0 = await now()
@@ -74,16 +76,19 @@ await cdp.send('Profiler.setSamplingInterval', { interval: 200 })
 await cdp.send('Profiler.start')
 const jumps = []
 const tJ = await now()
-for (let n = 2; n <= PAGES; n++) {
+// Never the next page (pdf.js may have drawn it ahead): every jump goes to a page not drawn yet.
+const order = []
+for (let k = 0; k < PAGES - 1; k++) order.push(2 + ((k * 7) % (PAGES - 1)))
+for (const n of order) {
   const a = await now()
   await page.evaluate((n) => { window.__khPdfViewer.currentPageNumber = n }, n)
-  await waitIdle()
+  await waitIdle(n)
   jumps.push((await now()) - a)
 }
 const { profile } = await cdp.send('Profiler.stop')
 const lt = await longTasksSince(tJ)
 const sorted = [...jumps].sort((x, y) => x - y)
-out(`page jumps 2..${PAGES}: total ${Math.round(jumps.reduce((x, y) => x + y, 0))} ms, median ${Math.round(sorted[sorted.length >> 1])} ms, ` +
+out(`page jumps (${order.length}, to pages 2..${PAGES}): total ${Math.round(jumps.reduce((x, y) => x + y, 0))} ms, median ${Math.round(sorted[sorted.length >> 1])} ms, ` +
   `max ${Math.round(sorted.at(-1))} ms; long tasks ${lt.count} (total ${lt.total} ms, max ${lt.max} ms)`)
 // Self time per function (name + file + line), top 25.
 {
@@ -112,10 +117,11 @@ await page.waitForTimeout(500)
     const box = v.container
     const end = v.getPageView(pages - 1).div.offsetTop
     window.__frames = []
+    let frames = 0
     await new Promise((done) => {
       const step = () => {
         box.scrollTop += 30
-        if (box.scrollTop >= end || box.scrollTop + box.clientHeight >= box.scrollHeight) done()
+        if (box.scrollTop >= end || box.scrollTop + box.clientHeight >= box.scrollHeight || ++frames > 5000) done()
         else requestAnimationFrame(step)
       }
       requestAnimationFrame(step)
@@ -139,7 +145,7 @@ await page.waitForTimeout(7000)
 {
   const a = await now()
   await page.evaluate(() => { window.__khPdfViewer.currentPageNumber = 3 })
-  await waitIdle()
+  await waitIdle(3)
   const l = await longTasksSince(a)
   out(`jump to page 3 after idle cleanup: ${Math.round((await now()) - a)} ms; long tasks ${l.count} (total ${l.total} ms, max ${l.max} ms)`)
 }
@@ -149,7 +155,8 @@ for (const s of [3, 1.5, 4, 1.5]) {
   await page.waitForTimeout(300)
   const a = await now()
   await page.evaluate((s) => { window.__khPdfViewer.currentScale = s }, s)
-  await page.waitForTimeout(50)
+  // The current page redraws at the new scale: wait until its draw has started, then until all are drawn.
+  await page.waitForFunction(() => { const v = window.__khPdfViewer; return v.getPageView(v.currentPageNumber - 1).renderingState !== 3 }, null, { timeout: 5_000, polling: 'raf' }).catch(() => {})
   await waitIdle()
   const l = await longTasksSince(a)
   out(`zoom to ${s}: visible pages drawn in ${Math.round((await now()) - a)} ms; long tasks ${l.count} (total ${l.total} ms, max ${l.max} ms)`)
@@ -168,6 +175,7 @@ for (const s of [3, 1.5, 4, 1.5]) {
     return imgs.length >= 6 ? imgs.length : null
   }, null, { timeout: 60_000, polling: 'raf' }).then((h) => h.jsonValue()).catch(() => 0)
   const l = await longTasksSince(a)
+  if (!n) { console.log(`FAIL ${tag} thumbnails: none drawn`); process.exitCode = 1 }
   out(`thumbnails: ${n} drawn in ${Math.round((await now()) - a)} ms; long tasks ${l.count} (total ${l.total} ms, max ${l.max} ms)`)
 }
 await browser.close()
