@@ -38,12 +38,23 @@ export function validRevealDelta(delta: number, scrollTop: number, scrollHeight:
 }
 
 /**
+ * Keys that scroll a viewport that is not being edited (they cut a smooth scroll off). Space types; in the editor the
+ * arrows and Home / End move the caret (its reveal, if any, is a reveal of its own), so there only the page keys scroll.
+ */
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'])
+const EDITOR_SCROLL_KEYS = new Set(['PageUp', 'PageDown'])
+
+/** A key that scrolls `viewport` itself (not one typed or moving a caret in an editable inside it). */
+export function isScrollKey(event: { key: string; target?: EventTarget | null }): boolean {
+  const target = event.target as HTMLElement | null | undefined
+  const editing = !!target && typeof target.isContentEditable === 'boolean' && target.isContentEditable
+  return (editing ? EDITOR_SCROLL_KEYS : SCROLL_KEYS).has(event.key)
+}
+
+/**
  * Smooth reveals still running, by viewport: their target scrollTop (scrollable.ts keeps `_smoothScrolling.to`). Cleared
  * when the scroll ends (scrollend) or a later reveal replaces it.
  */
-/** Keys that scroll the viewport (they cut a smooth scroll off). */
-const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
-
 const smoothTargets = new WeakMap<HTMLElement, number>()
 
 /**
@@ -72,7 +83,7 @@ export function applyRevealScroll(viewport: HTMLElement, delta: number, lineHeig
     const clear = () => { if (smoothTargets.get(viewport) === target) smoothTargets.delete(viewport); ended.abort() }
     for (const type of ['scrollend', 'wheel', 'touchstart'])
       viewport.addEventListener(type, clear, { once: true, signal: ended.signal, passive: true })
-    viewport.addEventListener('keydown', (event) => { if (SCROLL_KEYS.has((event as KeyboardEvent).key)) clear() }, { signal: ended.signal, passive: true })
+    viewport.addEventListener('keydown', (event) => { if (isScrollKey(event as KeyboardEvent)) clear() }, { signal: ended.signal, passive: true })
   } else smoothTargets.delete(viewport)
   if (target !== viewport.scrollTop) viewport.scrollTo({ top: target, behavior })
   return { behavior, delta: valid }

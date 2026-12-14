@@ -19,4 +19,12 @@ describe('grapheme steps (VS Code strings.ts nextCharLength / prevCharLength)', 
     expect(nextCharLength('אב', 0)).toBe(1)
     expect(prevCharLength('אב', 2)).toBe(1)
   })
+  it('CR LF is one step; ZWJ and regional-indicator pairs are one step', () => {
+    expect(nextCharLength('\r\nא', 0)).toBe(2)
+    expect(prevCharLength('א\r\n', 3)).toBe(2)
+    const family = '\u{1F468}\u200D\u{1F469}'      // man ZWJ woman
+    expect(nextCharLength(family, 0)).toBe(family.length)
+    const flag = '\u{1F1EE}\u{1F1F1}'               // two regional indicators
+    expect(nextCharLength(flag, 0)).toBe(4)
+  })
 })

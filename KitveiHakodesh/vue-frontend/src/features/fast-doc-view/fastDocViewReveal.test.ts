@@ -94,6 +94,12 @@ describe('a smooth reveal cut off by the user', () => {
     viewport.scrollTop = 900
     viewport.listenersByType.get('keydown')!.forEach((listener) => listener({ key: 'א' }))
     expect(futureScrollTop(element)).toBe(3000)
+    // a space types (in the editor and out of it): the target stays
+    viewport.listenersByType.get('keydown')!.forEach((listener) => listener({ key: ' ' }))
+    expect(futureScrollTop(element)).toBe(3000)
+    // an arrow in the editor moves the caret: the target stays
+    viewport.listenersByType.get('keydown')!.forEach((listener) => listener({ key: 'ArrowDown', target: { isContentEditable: true } }))
+    expect(futureScrollTop(element)).toBe(3000)
     viewport.listenersByType.get('keydown')!.forEach((listener) => listener({ key: 'PageDown' }))
     expect(futureScrollTop(element)).toBe(900)
   })

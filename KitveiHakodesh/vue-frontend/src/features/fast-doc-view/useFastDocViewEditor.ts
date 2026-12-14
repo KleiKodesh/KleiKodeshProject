@@ -31,7 +31,7 @@ import { typedServiceError } from '@/webview-host/serviceClient'
 import { deleteWordLeftFrom, deleteWordRightTo } from './fastDocViewWordOperations'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
-import { nextCharLength, prevCharLength } from './fastDocViewGraphemes'
+import { FastDocViewTypingInFlight, characterStep, moveOverDrawnRows } from './fastDocViewTypingInFlight'
 import { FastDocViewStaleFetchError, type useFastDocViewDocument } from './useFastDocViewDocument'
 
 interface Place { block: number; offset: number }
@@ -65,7 +65,7 @@ export interface FastDocViewReplayedInput {
 export function useFastDocViewEditor(options: {
   session: FastDocViewEditingSession
   fastDocument: Pick<ReturnType<typeof useFastDocViewDocument>,
-    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'refetchBlocks' | 'refetchRange' | 'onSpliced' | 'readBlocks' | 'origin' | 'summary'>
+    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'refetchBlocks' | 'refetchRange' | 'onSpliced' | 'onBlocksChanged' | 'readBlocks' | 'origin' | 'summary'>
   /** The view's scrolling element: the editing host (the continuous view's scroller, or the Pages view's). */
   host: Ref<HTMLElement | null>
   /** Block `index`'s text root to work in, when the view draws a block more than once (the Pages view); undefined: the one drawn. */
@@ -356,14 +356,10 @@ export function useFastDocViewEditor(options: {
     if (!isBlockHeld(held.block)) fastDocument.refetchBlocks([held.block])
   }
 
-  /** Sends the typed paragraph's text as one edit (the part that changed). `redraw`: the owner draws the blocks from the file next. */
-  /**
-   * A paragraph's text as the typing sent for it left it, until the service has it (knownText lags until then): a key
-   * typed into a row whose drawing lost that typing (a relayout drew it from the copy meanwhile) is not typed on top of the
-   * stale drawing - it goes to the model, after the sent typing, in order.
-   */
-  const sentInFlight = new Map<number, { text: string }>()
+  /** Typing sent and not in the service yet (FastDocViewTypingInFlight): the paragraph texts it left. */
+  const sentInFlight = new FastDocViewTypingInFlight()
 
+  /** Sends the typed paragraph's text as one edit (the part that changed). `redraw`: the owner draws the blocks from the file next. */
   function sendTyping(redraw = false): void {
     if (!typing || (composing.value && !redraw)) return
     const { block, sentText, continuesUndoStep, compositionAt } = typing
@@ -387,9 +383,8 @@ export function useFastDocViewEditor(options: {
     if (redraw) lastTyping = null
     // held from now until the file holds it: a fetch meanwhile would draw the text without it
     const held = { block }
-    const flight = { text }
-    sentInFlight.set(block, flight)
-    const landed = () => { if (sentInFlight.get(block) === flight) sentInFlight.delete(block) }
+    const flight = sentInFlight.send(block, text)
+    const landed = () => sentInFlight.landed(flight)
     holdSent(block, 1)
     sentHolds.add(held)
     editTrail('typing sent', () => ({ block, offset: start, length: sentText.length - start - end, text: text.slice(start, text.length - end), sentLength: sentText.length, newLength: text.length, redraw, shown: blockElement(block) ? domText(blockElement(block)!) : null }))
@@ -414,16 +409,22 @@ export function useFastDocViewEditor(options: {
     if (error instanceof FastDocViewEditSkipped) return
     console.error('[FastDocView] an edit could not be saved', error)
     typing = null
+    sentInFlight.clear()
     lastTyping = null
     showToast(error instanceof RefusedEdit ? t('notebooks.cannotEditHere') : messageOf(error), { variant: 'error', duration: 6000 })
     void session.reloadAll().catch((caught) => console.error('[FastDocView] drawing the document again failed', caught))
   }
   const sendTypingSoon = useDebounceFn(() => sendTyping(), 100, { maxWait: 500 })
 
+  /** A paragraph's text as this page knows it: the typing in flight for it, else the session's. */
+  function textKnownHere(block: number): string | undefined {
+    return sentInFlight.textOf(block) ?? session.knownText(block)
+  }
+
   function drawnTextKnown(block: number): string | null {
     if (typing?.block === block) return typing.sentText
     if (kindAt(block) !== 'paragraph') return null
-    const known = sentInFlight.get(block)?.text ?? session.knownText(block)
+    const known = textKnownHere(block)
     const element = blockElement(block)
     return known !== undefined && element && domText(element) === known ? known : null
   }
@@ -769,18 +770,21 @@ export function useFastDocViewEditor(options: {
   const queuedCuts = new Set<CapturedSelection>()
 
   // An edit renumbered the blocks (another window's, or an Enter / join drawn here): the editor's places move with them.
+  // An undo and another view's edits reach this page as splices (onSpliced below, same-count text changes included:
+  // useFastDocViewDocument's non-own branch); this view's own edits are queued in order with its typing, so they never
+  // overtake a flight. Only a change of the whole content (the document reopened or replaced: the 'all' change, told
+  // as blocks 0..last) is not a splice: every flight goes, and the text read afresh decides.
+  onScopeDispose(fastDocument.onBlocksChanged((first, oldLast, _newLast, typedHere) => {
+    if (!typedHere && first === 0 && oldLast >= fastDocument.blockCount.value - 1) sentInFlight.redrawn(first, oldLast)
+  }))
+  onScopeDispose(() => sentInFlight.clear())
   options.fastDocument.onSpliced((_first, oldLast, newLast, own) => {
     const moved = (index: number) => index > oldLast ? index + newLast - oldLast : index > newLast ? newLast : index
     const movedPlace = (place: Place) => ({ ...place, block: moved(place.block) })
     editTrail('spliced', () => ({ first: _first, oldLast, newLast, typingBlock: typing?.block ?? null }))
     if (typing) typing.block = moved(typing.block)
     if (lastTyping) lastTyping.block = moved(lastTyping.block)
-    // typing in flight: renumbered past the splice; inside it the paragraph changed shape (knownText decides there)
-    if (sentInFlight.size > 0) {
-      const flights = [...sentInFlight]
-      sentInFlight.clear()
-      for (const [block, flight] of flights) if (block < _first || block > oldLast) sentInFlight.set(moved(block), flight)
-    }
+    sentInFlight.spliced(_first, oldLast, newLast)
     if (caretPlace.value) caretPlace.value = movedPlace(caretPlace.value)
     if (lastCaret) lastCaret = movedPlace(lastCaret)
     // our own splice (an edit this view made, drawn or not): the model caret moves with the blocks; another view's over
@@ -1293,25 +1297,6 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * A character step from the model's caret, as VS Code's MoveOperations.leftPosition / rightPosition
-   * (cursorMoveOperations.ts): one grapheme (strings.ts prevCharLength / nextCharLength, a letter with its points is one
-   * step), at a paragraph's edge the next / previous paragraph's edge; null when that paragraph's text is not known here.
-   */
-  function characterStep(from: Place, forward: boolean): Place | null {
-    const text = session.knownText(from.block)
-    if (text === undefined) return null
-    if (forward) {
-      if (from.offset < text.length) return { block: from.block, offset: from.offset + nextCharLength(text, from.offset) }
-      // the next paragraph known here: its start (none known - the last, or not read - the drawn rows decide)
-      return session.knownText(from.block + 1) === undefined ? null : { block: from.block + 1, offset: 0 }
-    }
-    if (from.offset > 0) return { block: from.block, offset: from.offset - prevCharLength(text, from.offset) }
-    if (from.block === 0) return from
-    const previous = session.knownText(from.block - 1)
-    return previous === undefined ? null : { block: from.block - 1, offset: previous.length }
-  }
-
-  /**
    * A navigation key taken in turn (inputs were still pending): it starts from the caret the inputs left in the model
    * (cursor.ts: moves read the model's cursor state, cursorMoveCommands.ts). A character step is computed in the model; a
    * row, page, line-edge or word move uses the drawn rows of that paragraph, from the DOM caret placed at the model's
@@ -1325,7 +1310,7 @@ export function useFastDocViewEditor(options: {
       const forward = move.direction === 'forward' ? true : move.direction === 'backward' ? false
         : (move.direction === 'right') !== blockIsRtl(from.block)
       let place: Place | null = from
-      for (let i = 0; i < move.times && place; i++) place = characterStep(place, forward)
+      for (let i = 0; i < move.times && place; i++) place = characterStep(place, forward, textKnownHere, fastDocument.blockCount.value)
       if (place) {
         editTrail('move in turn, model', () => ({ from, to: place }))
         setModel(place)
@@ -1343,15 +1328,13 @@ export function useFastDocViewEditor(options: {
       editTrail('move in turn, drawn rows', () => ({ from, to: places }))
     }
     const shown = selectionPlaces()
-    const atModel = !from || (shown && shown[1].block === from.block && shown[1].offset === from.offset && shown[0].block === from.block && shown[0].offset === from.offset)
-    if (atModel) { domMove(); return }
-    // the drawn caret is not the model's: placed there first (its row drawn), then the move; a row that is not drawn
-    // (a hidden window: no frames) leaves the model caret where the inputs left it, told
-    placeCaretWhenDrawn(from!).then((placed) => {
-      if (placed) { domMove(); return }
-      setModel(from!)
-      console.warn('[FastDocView] a queued move was not made: the caret\'s row was not drawn', { from, move })
-    }, (error: unknown) => console.error('[FastDocView] a queued move failed', { from, error }))
+    const atModel = !!shown && !!from && shown[0].block === from.block && shown[0].offset === from.offset
+      && shown[1].block === from.block && shown[1].offset === from.offset
+    moveOverDrawnRows({
+      from, atModel, domMove, setModel, caretSoon,
+      placeAt: (place) => placeCaretWhenDrawn(place),
+      gaveUp: () => console.warn('[FastDocView] a queued move was not made: the caret\'s row was not drawn', { from, move }),
+    }).catch((error: unknown) => console.error('[FastDocView] a queued move failed', { from, error }))
   }
 
   function onKeyDown(event: KeyboardEvent) {
@@ -1741,7 +1724,7 @@ export function useFastDocViewEditor(options: {
     applyFormatEdit(target, (start, end) => ({ action: 'style', block: start.block, endBlock: end.block, styleId }))
   }
 
-  session.attachEditor({ shapeOf, beforeRedraw: () => sendTyping(true), redrawn: () => fastDocument.redrawFromFile(), flush })
+  session.attachEditor({ shapeOf, beforeRedraw: () => sendTyping(true), redrawn: () => { sentInFlight.clear(); fastDocument.redrawFromFile() }, flush })
 
   // The first typing of a notebook just made: the caret goes where it ended, then the keys typed meanwhile.
   /** One input typed as edits at `at` (the model's place), the place after it returned; an input of another kind is told. */
