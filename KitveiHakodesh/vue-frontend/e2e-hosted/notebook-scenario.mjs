@@ -1154,7 +1154,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await saveAndRead((d) => d.paragraphs.length >= 50_000, '50k paragraphs pasted')
     big = true
     return `${(await fdv()).blockCount} blocks`
-  })
+  }, 300_000)   // 60 + 60 s waits plus the save
 
   await check('notebook: rich paste 1 MB / 10 MB on 50k paragraphs (one edit each, undone)', async () => {
     if (!big) throw new Error('no 50k document')
@@ -1181,7 +1181,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       await waitFor('the undo done', async () => (await fdv()).editorIdle === true, 60_000)
     }
     return out.join('; ')
-  })
+  }, 660_000)   // up to 2 x (120 s paste + 120 s undo + 60 s settle)
 
   await check('notebook: find lands on an off-screen match: inside the viewport, an inactive selection while the bar has the focus', async () => {
     if (!big) throw new Error('no 50k document')
