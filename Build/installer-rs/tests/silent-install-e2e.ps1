@@ -95,6 +95,13 @@ function Invoke-Setup([string]$exe, [string[]]$arguments, [string]$localAppData,
         $log = $link
     }
     $start = (Read-Shared $log); $startLen = if ($start) { $start.Length } else { 0 }
+    # A clean install deletes the old log after its first lines and starts a new one: keep the old
+    # file through a hard link and join both at the end.
+    $realLog = $log; $oldLink = $null
+    if ($arguments -contains '--clean' -and (Test-Path $log)) {
+        $oldLink = "C:\Users\Public\kk-log-$([guid]::NewGuid().ToString('N')).txt"
+        New-Item -ItemType HardLink -Path $oldLink -Target $log | Out-Null
+    }
     $seen = $start
     $sw = [Diagnostics.Stopwatch]::StartNew()
     if ($AsStandardUser) {
@@ -121,6 +128,11 @@ function Invoke-Setup([string]$exe, [string[]]$arguments, [string]$localAppData,
     }
     $now = Read-Shared $log; if ($now) { $seen = $now }
     $added = if ($seen -and $seen.Length -ge $startLen) { $seen.Substring($startLen) } else { $seen }
+    if ($oldLink) {
+        $old = Read-Shared $oldLink
+        $added = "$(if ($old -and $old.Length -ge $startLen) { $old.Substring($startLen) })$(Read-Shared $realLog)"
+        Remove-Item $oldLink -ErrorAction SilentlyContinue
+    }
     $secs = [math]::Round($sw.Elapsed.TotalSeconds, 1)
     Write-Host "  exit code $code after $secs s$(if ($timedOut) { ' (TIMED OUT, killed)' })"
     Write-Host "  --- setup.log (this run) ---"
@@ -245,6 +257,79 @@ Check ((Get-Service $ServiceName).Status -eq 'Running') 'service starts after th
 $pipeUp = $false; for ($i = 0; $i -lt 60 -and -not $pipeUp; $i++) { $pipeUp = Test-Path '\\.\pipe\KitveiHakodesh'; if (-not $pipeUp) { Start-Sleep -Milliseconds 500 } }
 Check $pipeUp 'service pipe listening'
 Write-Host "  service recovery settings:"; sc.exe qfailure $ServiceName | ForEach-Object { Write-Host "    $_" }
+
+# 3c/3d. Forum reports: setup could not close the app (its hidden page-host window got no WM_CLOSE,
+# users ended it and the service in Task Manager), and a clean install started from the app's updates
+# folder could not delete that folder (it was setup's working directory).
+Add-Type -Namespace KkTest -Name Win -MemberDefinition @'
+[DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+delegate bool EnumProc(IntPtr h, IntPtr l);
+// Visible top-level windows of the process; close = post WM_CLOSE to each (what the user's X does).
+public static int Visible(uint pid, bool close) {
+    int n = 0;
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p);
+        if (p == pid && IsWindowVisible(h)) { n++; if (close) PostMessageW(h, 0x0010, IntPtr.Zero, IntPtr.Zero); }
+        return true; }, IntPtr.Zero);
+    return n;
+}
+'@
+$InstallDir = Join-Path $env:LOCALAPPDATA 'KleiKodesh'
+function AppExe { Get-ChildItem $InstallDir -Filter *.exe -File | Where-Object { $_.Name -notmatch '^KleiKodesh' } | Select-Object -First 1 }
+function OurProcesses { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($InstallDir, 'OrdinalIgnoreCase') }) }
+function Show-Processes([string]$when) {
+    $p = OurProcesses
+    Write-Host "  our processes $($when): $(if ($p) { ($p | ForEach-Object { "$($_.Name)($($_.ProcessId), $([KkTest.Win]::Visible([uint32]$_.ProcessId, $false)) visible)" }) -join ', ' } else { 'none' })"
+    $p
+}
+# Starts the app, waits for its window, then closes its visible windows like a user does.
+# Returns true when a process is left with no visible window (the hidden page host).
+function Start-AppThenCloseWindows {
+    $exe = AppExe
+    Write-Host "  app: $($exe.Name)"
+    $app = Start-Process $exe.FullName -PassThru
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ($sw.Elapsed.TotalSeconds -lt 90 -and -not (Get-Process -Name $exe.BaseName -ErrorAction SilentlyContinue | Where-Object { [KkTest.Win]::Visible([uint32]$_.Id, $false) -gt 0 })) { Start-Sleep -Milliseconds 500 }
+    Write-Host "  app window after $([math]::Round($sw.Elapsed.TotalSeconds, 1)) s"
+    Start-Sleep -Seconds 10   # let it settle (service connection, page load)
+    Show-Processes 'with the app open' | Out-Null
+    Get-Process -Name $exe.BaseName -ErrorAction SilentlyContinue | ForEach-Object { [KkTest.Win]::Visible([uint32]$_.Id, $true) | Out-Null }
+    Start-Sleep -Seconds 10
+    $left = @(Show-Processes 'after closing its windows' | Where-Object { $_.Name -eq $exe.Name })
+    $hidden = @($left | Where-Object { [KkTest.Win]::Visible([uint32]$_.ProcessId, $false) -eq 0 })
+    Write-Host "  app processes left with no visible window: $($hidden.Count)"
+    $hidden.Count -gt 0
+}
+
+Section '3c. Admin: silent update while the app is closed but its hidden window still runs'
+$hiddenLeft = Start-AppThenCloseWindows
+Check $hiddenLeft 'precondition: the app leaves a hidden process after its windows close (the forum scenario)'
+$r = Invoke-Setup $NewSetup ($installArgs + '--close-apps') $env:LOCALAPPDATA
+Check (-not $r.TimedOut -and $r.Code -eq 0) "exits with 0 ($($r.Seconds) s, code $($r.Code))"
+Check ($r.Log -notmatch 'Could not close|did not exit: ') 'log: no "could not close"'
+Check ($r.Log -match '(?m)^.*done\s*$') 'log: done'
+Check ((Show-Processes 'after setup').Count -eq 0) 'no app or service process left from the install folder'
+
+Section '3d. Admin: clean install started from the updates folder (as the app starts it), app hidden window running'
+$hiddenLeft = Start-AppThenCloseWindows
+Check $hiddenLeft 'precondition: hidden app process running'
+$updates = Join-Path $InstallDir 'KitveiHakodeshService\updates'
+New-Item -ItemType Directory -Force $updates | Out-Null
+$fromUpdates = Join-Path $updates 'KleiKodeshSetup-v99.0.0.exe'
+Copy-Item $NewSetup $fromUpdates -Force
+Push-Location $updates   # Start-Process inherits this working directory, like the app's launch
+try { $r = Invoke-Setup $fromUpdates ($installArgs + '--clean', '--close-apps') $env:LOCALAPPDATA } finally { Pop-Location }
+Check (-not $r.TimedOut -and $r.Code -eq 0) "exits with 0 ($($r.Seconds) s, code $($r.Code))"
+Check ($r.Log -match 'Removing the previous install') 'log: the clean step ran'
+Check ($r.Log -notmatch 'could not be removed') 'log: no "previous install could not be removed"'
+Check ($r.Log -match '(?m)^.*done\s*$') 'log: done'
+Check ((Show-Processes 'after setup').Count -eq 0) 'no app or service process left from the install folder'
+Assert-Installed $env:LOCALAPPDATA 'clean install'
+Check ((ServiceRegistered) -and (ImagePath) -eq $imageBefore) 'service registration kept'
+Start-Service $ServiceName; (Get-Service $ServiceName).WaitForStatus('Running', '00:00:30')
+Check ((Get-Service $ServiceName).Status -eq 'Running') 'service starts after the clean install'
 
 # 4. Standard user silent update while the service is registered (and running).
 Section '4. Standard user silent update while the service is registered'
