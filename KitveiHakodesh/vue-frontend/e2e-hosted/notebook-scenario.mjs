@@ -382,7 +382,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.press('Control+x')
     await waitFor('cut', async () => !(await pageParagraphs(page)).includes('לגזירה והחזרה'), 15_000)
     await settle()
-    const html = await page.evaluate(async () => { try { const items = await navigator.clipboard.read(); for (const i of items) if (i.types.includes('text/plain')) return await (await i.getType('text/plain')).text() } catch (e) { return 'read failed: ' + e } return '' })
+    const html = await page.evaluate(async () => { try { const items = await Promise.race([navigator.clipboard.read(), new Promise((_, no) => setTimeout(() => no(new Error('no answer in 3 s')), 3000))]); for (const i of items) if (i.types.includes('text/plain')) return await (await i.getType('text/plain')).text() } catch (e) { return 'read failed: ' + e } return '' })
     await page.keyboard.press('Control+v')
     let how = 'OS clipboard + Ctrl+V'
     try {

@@ -198,10 +198,14 @@ function teardown() {
 }
 
 // ── 3. checks ───────────────────────────────────────────────────────────────
+// one check that never settles (a page call left waiting, e.g. a clipboard permission) fails itself after this long
+// instead of holding the whole run until the job timeout
+const CHECK_TIMEOUT_MS = 180_000
 async function check(name, fn) {
   const t0 = Date.now()
+  let timer
   try {
-    const detail = await fn()
+    const detail = await Promise.race([fn(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no result within ${CHECK_TIMEOUT_MS / 1000} s (check hung)`)), CHECK_TIMEOUT_MS) })])
     // a check that could not run here (no Word, no dictionary on the runner): not a pass, not a failure
     if (detail && typeof detail === 'object' && 'notChecked' in detail) {
       results.push({ name, ok: true, notChecked: true, detail: detail.notChecked })
@@ -213,6 +217,8 @@ async function check(name, fn) {
   } catch (e) {
     results.push({ name, ok: false, detail: e.message })
     log(`FAIL ${name} - ${e.message}`)
+  } finally {
+    clearTimeout(timer)
   }
 }
 
