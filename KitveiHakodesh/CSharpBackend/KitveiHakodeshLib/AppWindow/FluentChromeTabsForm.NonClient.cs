@@ -178,7 +178,9 @@ namespace KitveiHakodeshLib.AppWindow
                             }
                             else if (CaptionButtonRect(NativeMethods.HTHELP).Contains(p))
                             {
-                                m.Result = new IntPtr(NativeMethods.HTHELP);
+                                // Docked: the "more" toggle stands where maximize was, so Windows 11 must see it as
+                                // the maximize button (Snap Layouts flyout on hover, Win+Z). WM_NC* messages map it back.
+                                m.Result = new IntPtr(_compactCaption ? NativeMethods.HTMAXBUTTON : NativeMethods.HTHELP);
                             }
                         }
                     }
@@ -188,7 +190,7 @@ namespace KitveiHakodeshLib.AppWindow
 
                 case NativeMethods.WM_NCMOUSEMOVE:
                 {
-                    int hit = (int) m.WParam;
+                    int hit = CaptionButtonFromNcHit((int) m.WParam);
                     bool overButton = hit == NativeMethods.HTMINBUTTON || hit == NativeMethods.HTMAXBUTTON || hit == NativeMethods.HTCLOSE || hit == NativeMethods.HTHELP;
 
                     SetHotCaptionButton(overButton ? hit : 0);
@@ -229,8 +231,9 @@ namespace KitveiHakodeshLib.AppWindow
                     break;
 
                 case NativeMethods.WM_NCLBUTTONDOWN:
+                case NativeMethods.WM_NCLBUTTONDBLCLK:   // the second click of a quick double click: a press too, never DefWindowProc's maximize
                 {
-                    int hit = (int) m.WParam;
+                    int hit = CaptionButtonFromNcHit((int) m.WParam);
 
                     if (hit == NativeMethods.HTMINBUTTON || hit == NativeMethods.HTMAXBUTTON || hit == NativeMethods.HTCLOSE || hit == NativeMethods.HTHELP)
                     {
@@ -246,7 +249,7 @@ namespace KitveiHakodeshLib.AppWindow
 
                 case NativeMethods.WM_NCLBUTTONUP:
                 {
-                    int hit = (int) m.WParam;
+                    int hit = CaptionButtonFromNcHit((int) m.WParam);
 
                     if (_pressedCaptionButton != 0)
                     {
@@ -297,6 +300,15 @@ namespace KitveiHakodeshLib.AppWindow
             }
 
             base.WndProc(ref m);
+        }
+
+        /// <summary>
+        /// The caption button a WM_NC* hit code means: when docked, HTMAXBUTTON is the "more" toggle
+        /// (HTHELP internally), reported as maximize only so Windows shows its Snap Layouts flyout.
+        /// </summary>
+        private int CaptionButtonFromNcHit(int hit)
+        {
+            return _compactCaption && hit == NativeMethods.HTMAXBUTTON ? NativeMethods.HTHELP : hit;
         }
 
         private static Point ScreenPointFromLParam(IntPtr lParam)
