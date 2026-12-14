@@ -993,6 +993,58 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     return `paragraph ${Math.round(first.rowHeight)} px in a ${Math.round(first.viewHeight)} px viewport; hidden match centred (middle at ${Math.round(mid)} px); shown match not scrolled`
   })
 
+  await check('notebook: find never takes part of a custom note mark (w:customMarkFollows), page and service agree', async () => {
+    // a notebook file holding "אב", a footnote whose custom mark is "גד", then "הו" (as Word writes a custom mark)
+    const markTitle = 'מחברת סימון'
+    const markFile = path.join(folder, `${markTitle}.docx`)
+    const parts = path.join(scratch, `custom-mark-${Date.now()}`)
+    const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    const files = {
+      '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>',
+      '_rels/.rels': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+      'word/_rels/document.xml.rels': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/></Relationships>',
+      'word/document.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body><w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>אב</w:t></w:r><w:r><w:footnoteReference w:customMarkFollows="1" w:id="1"/><w:t>גד</w:t></w:r><w:r><w:t>הו</w:t></w:r></w:p><w:sectPr/></w:body></w:document>`,
+      'word/footnotes.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes ${W}><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote><w:footnote w:id="1"><w:p><w:r><w:t>הערה בסימן</w:t></w:r></w:p></w:footnote></w:footnotes>`,
+    }
+    for (const [name, xml] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(parts, name)), { recursive: true })
+      fs.writeFileSync(path.join(parts, name), xml, 'utf8')
+    }
+    const zip = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+      `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; if (Test-Path '${markFile}') { Remove-Item '${markFile}' }; [IO.Compression.ZipFile]::CreateFromDirectory('${parts}', '${markFile}')`], { encoding: 'utf8' })
+    if (zip.status !== 0) throw new Error('writing the custom-mark docx failed: ' + zip.stderr)
+    await page.evaluate(([id, title]) => {
+      window.__khTestNotebookBooks = { ...window.__khTestNotebookBooks, [id]: { title, categoryPath: [] } }
+      window.__khTest.tabStore.openTab({ route: '/notebooks', bookId: id, title })
+    }, [BOOK_ID + 1, markTitle])
+    await waitFor('the custom-mark notebook drawn', async () => (await pageParagraphs(page)).includes('אבגדהו'), 30_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
+    const marked = await page.evaluate(() => document.querySelector('[data-fast-doc-view-text-root] .note-reference')?.getAttribute('data-note-mark-length'))
+    if (marked !== '2') throw new Error(`the custom mark's length is not drawn: ${marked}`)
+    await caretToEnd()
+    await page.keyboard.press('Control+h')
+    const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+    await input.waitFor({ timeout: 5_000 })
+    const counted = {}
+    for (const [query, want] of [['בג', 0], ['ג', 0], ['דה', 0], ['גד', 1], ['בגדה', 1], ['אב', 1]]) {
+      await input.fill(query)
+      const st = await waitFor(`find "${query}"`, async () => { const s = (await fdv()).search; return !s.isSearching && s.resultsQuery === query ? s : false }, 15_000)
+      // the page's own count of the drawn row (its highlights) agrees with the service's
+      const highlighted = await page.evaluate(() => CSS.highlights?.get('fast-doc-view-find')?.size ?? 0)
+      counted[query] = [st.matchCount, highlighted]
+      if (st.matchCount !== want || highlighted !== want) throw new Error(`"${query}": service ${st.matchCount}, page ${highlighted}, want ${want}`)
+    }
+    // Replace All over part of the mark changes nothing
+    await input.fill('ג')
+    await waitFor('find "ג" settled', async () => { const s = (await fdv()).search; return !s.isSearching && s.resultsQuery === 'ג' }, 15_000)
+    await page.locator('.replace-input').fill('ש')
+    await page.locator('button.replace-all').click()
+    await sleep(800)
+    if (!(await pageParagraphs(page)).includes('אבגדהו')) throw new Error(`replace changed part of the mark: ${JSON.stringify(await pageParagraphs(page))}`)
+    await page.keyboard.press('Escape')
+    return `matches (service, page): ${JSON.stringify(counted)}; Replace All of part of the mark changed nothing`
+  })
+
   await check('notebook: no console errors', async () => {
     const errors = consoleErrors.filter((e) => !noise(e))
     if (errors.length) throw new Error(errors.join(' | '))

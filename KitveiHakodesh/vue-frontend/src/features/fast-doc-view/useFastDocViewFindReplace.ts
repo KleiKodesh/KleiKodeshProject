@@ -63,11 +63,17 @@ export function findPattern(options: FastDocViewFindOptions): RegExp | null {
 
 /**
  * The matches of `pattern` in `text`, as [start, end) offsets: VS Code's Searcher.next (textModelSearch.ts) - empty
- * matches count (stepped past), a match that is not a whole word is passed over, the line's end stops it. A match with a
- * note mark (`marks`: text offsets) strictly inside is passed over too, as the service's find does (DocxParagraphFind.MarkPlaces:
- * Word counts a reference mark as a character, so a match never runs across one).
+ * matches count (stepped past), a match that is not a whole word is passed over, the line's end stops it. A match that
+ * runs across a note mark (`marks`: [start, end) text spans; a numbered mark has no length, a custom mark is its own text)
+ * is passed over too, as the service's find does (DocxParagraphFind.MarkPlaces / SpansMark: Word counts a reference mark as
+ * one character, so a match never runs across a numbered one nor takes part of a custom one).
  */
-function matchesIn(pattern: RegExp, text: string, wholeWord: boolean, marks: readonly number[] = []): [number, number][] {
+/** [start, end) runs across a mark: a numbered one strictly inside, or part of a custom one (DocxParagraphFind.SpansMark). */
+function spansMark(marks: readonly (readonly [number, number])[], start: number, end: number): boolean {
+  return marks.some(([from, to]) => from === to ? from > start && from < end : start < to && end > from && !(start <= from && end >= to))
+}
+
+export function matchesIn(pattern: RegExp, text: string, wholeWord: boolean, marks: readonly (readonly [number, number])[] = []): [number, number][] {
   const found: [number, number][] = []
   pattern.lastIndex = 0
   let previousStart = -1
@@ -85,7 +91,7 @@ function matchesIn(pattern: RegExp, text: string, wholeWord: boolean, marks: rea
     }
     previousStart = start
     previousLength = length
-    if ((!wholeWord || isWholeWordMatch(text, start, length)) && !marks.some((mark) => mark > start && mark < start + length)) found.push([start, start + length])
+    if ((!wholeWord || isWholeWordMatch(text, start, length)) && !spansMark(marks, start, start + length)) found.push([start, start + length])
   }
   return found
 }
@@ -295,7 +301,10 @@ export function useFastDocViewFindReplace(options: {
 
   /** The matches of a drawn copy of a block, as the highlights count them: its text, never across a note reference. */
   function matchesInRoot(regex: RegExp, row: HTMLElement, root: HTMLElement): [number, number][] {
-    const marks = blockNoteReferences(row).map((mark) => domOffset(root, mark, 0))
+    const marks = blockNoteReferences(row).map((mark): [number, number] => {
+      const at = domOffset(root, mark, 0)
+      return [at, at + (Number(mark.dataset.noteMarkLength) || 0)]
+    })
     return matchesIn(regex, domText(root), wholeWord.value, marks)
   }
 
