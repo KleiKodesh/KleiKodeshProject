@@ -8,9 +8,9 @@
        bin\Release, the service payload), so nothing left from earlier builds or from
        running the app there (caches, indexes, WebView2 profiles, old DLLs) can reach the
        setup or the zip. Other bin\ and obj\ folders are left alone.
-    2. Restores packages, stamps the version, and builds: Vue frontend, typing tutor, calendar,
-       Kitvei Hakodesh service (native AOT), the Word add-in (Release; includes the
-       Kitvei Hakodesh app) and the portable app.
+    2. Restores packages, stamps the version, and builds: Vue frontend, typing tutor, the Word
+       add-in (Release; includes the Kitvei Hakodesh app and publishes the service, native AOT),
+       the portable app, the PDF shell DLL and the calendar.
     3. Builds the setup exe (Rust), with the release notes built in for its
        "What's new" screen, and packs the product files into it.
 
@@ -38,7 +38,6 @@ $ProjectRoot  = Split-Path -Parent $BuildDir
 $InstallerDir = Join-Path $BuildDir "installer-rs"
 $ReleasesDir  = Join-Path $BuildDir "releases"
 $VstoProject  = Join-Path $ProjectRoot "KleiKodeshVsto\KleiKodeshVsto.csproj"
-$LibProject   = Join-Path $ProjectRoot "KitveiHakodesh\CSharpBackend\KitveiHakodeshLib\KitveiHakodeshLib.csproj"
 $PortableProject = Join-Path $ProjectRoot "KitveiHakodesh\CSharpBackend\KitveiHakodeshDesktopApp\KitveiHakodeshDesktopApp.csproj"
 $PortableOutput  = Join-Path $ProjectRoot "KitveiHakodesh\CSharpBackend\KitveiHakodeshDesktopApp\bin\Release"
 $PortableInfo    = Join-Path $ProjectRoot "KitveiHakodesh\CSharpBackend\KitveiHakodeshDesktopApp\Properties\AssemblyInfo.cs"
@@ -113,6 +112,7 @@ function Set-SigningCertificate {
     $cert = New-SelfSignedCertificate -Subject "CN=KleiKodesh" -Type CodeSigningCert `
         -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddYears(5)
     Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (New-Object Security.SecureString) | Out-Null
+    $script:SigningCertPath = $cert.PSPath
     $utf8 = New-Object Text.UTF8Encoding($false)
     $text = [IO.File]::ReadAllText($VstoProject, $utf8)
     $text = $text -replace '<ManifestCertificateThumbprint>[^<]*<', "<ManifestCertificateThumbprint>$($cert.Thumbprint)<"
@@ -150,17 +150,19 @@ try {
     Push-Location $VueDir
     try {
         npm run build; Assert-Success "Vue build"
+        # vite empties dist\ (and the stamp with it); without a fresh stamp the add-in's
+        # BuildVue target (KitveiHakodesh.targets) runs npm run build a second time.
+        New-Item -ItemType File -Force (Join-Path $VueDir "dist\.build-stamp") | Out-Null
     } finally { Pop-Location }
 
     Step "Typing tutor"
     Push-Location $TutorDir
     try { npm run build; Assert-Success "Typing tutor build" } finally { Pop-Location }
 
-    Step "Kitvei Hakodesh service (native AOT)"
-    & $msbuild $LibProject /t:PublishKitveiHakodeshService /p:Configuration=Release /nologo /v:minimal
-    Assert-Success "Service publish"
-
-    Step "Word add-in (Release)"
+    # The add-in build publishes the service (native AOT) through KitveiHakodeshLib's
+    # AddKitveiHakodeshService target; calling that target alone is a no-op (BuildingProject
+    # is false outside a real Build).
+    Step "Word add-in (Release) + Kitvei Hakodesh service (native AOT)"
     & $msbuild $VstoProject /p:Configuration=Release /nologo /v:minimal
     Assert-Success "Add-in build"
     if (-not (Test-Path (Join-Path $CoreOutput "KleiKodesh.vsto"))) { throw "Add-in output has no KleiKodesh.vsto: $CoreOutput" }
@@ -224,6 +226,8 @@ try {
     [IO.Compression.ZipFile]::CreateFromDirectory($PortableOutput, $PortableZip)
 } finally {
     foreach ($file in $Snapshot.Keys) { [IO.File]::WriteAllBytes($file, $Snapshot[$file]) }
+    # The per-build key is only needed during the add-in build; don't pile them up in the store.
+    if ($script:SigningCertPath) { Remove-Item $script:SigningCertPath -DeleteKey -ErrorAction SilentlyContinue }
 }
 
 Write-Host ""
