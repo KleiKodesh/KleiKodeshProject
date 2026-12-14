@@ -54,7 +54,7 @@ watch(toolbar.visible, (visible) => {
 })
 
 // Unused for a while: the bar fades out and closes. The pointer on it, or an open panel, keeps it.
-const IDLE_CLOSE_MS = 4000
+const IDLE_CLOSE_MS = 2000
 const fading = ref(false)
 const hovered = ref(false)
 let idleTimer: number | undefined
@@ -256,7 +256,7 @@ defineExpose({ hide: toolbar.hide })
 /* Idle close: a slow fade, then the bar hides (transitionend). */
 .selection-toolbar.fading {
   opacity: 0;
-  transition: opacity 0.6s;
+  transition: opacity 0.4s;
 }
 .selection-toolbar-button {
   display: flex;
