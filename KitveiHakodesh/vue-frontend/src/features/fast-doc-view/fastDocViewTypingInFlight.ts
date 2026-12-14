@@ -13,6 +13,10 @@ export interface FastDocViewTypingFlight { block: number; readonly text: string;
  * Paragraph texts as the typing sent for them left them, until the service has them (knownText lags until then): a key
  * typed into a row whose drawing lost that typing (a relayout drew it from the copy meanwhile) is not typed on top of
  * the stale drawing - it goes to the model, after the sent typing, in order.
+ *
+ * A flight goes only when its edit settles. Every edit settles: serviceCall throws once its retries end (minutes when
+ * the service is gone), and a reload of the session (drawn from the file: allUnknown) never waits for it. Until then
+ * only that paragraph's keys take the model path - which queues behind that same edit anyway (edits run in order).
  */
 export class FastDocViewTypingInFlight {
   private readonly flights = new Set<FastDocViewTypingFlight>()

@@ -1880,6 +1880,8 @@ export function useFastDocViewEditor(options: {
     /** Inputs queued and not done yet (the live test's proof that a race was raced). */
     pendingInputs: () => pendingInputs,
     keysViaModel: () => keysViaModel,
+    /** Unit tests: the typing in flight, the drawing check keys use, a failed drawn edit. */
+    forTests: { sentInFlight, drawnTextKnown, drawnEditFailed },
     flush,
     insertNote,
     setNoteText,

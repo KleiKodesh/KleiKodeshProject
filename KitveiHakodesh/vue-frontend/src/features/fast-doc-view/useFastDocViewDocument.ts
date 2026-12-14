@@ -946,11 +946,12 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       spliceListeners.add(listener)
       return () => spliceListeners.delete(listener)
     },
-    /** Told whenever blocks change (a view that lays them out itself: the Pages view). Returns the unsubscribe. */
+    /** Told when the whole content changed (the 'all' change: the copy reopened or replaced) - not a splice. Returns the unsubscribe. */
     onWholeChange: (listener: () => void) => {
       wholeChangeListeners.add(listener)
       return () => { wholeChangeListeners.delete(listener) }
     },
+    /** Told whenever blocks change (a view that lays them out itself: the Pages view). Returns the unsubscribe. */
     onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean) => void) => {
       changeListeners.add(listener)
       return () => changeListeners.delete(listener)
