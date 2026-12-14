@@ -40,7 +40,9 @@ export function useUserSpace() {
   const computerNodes = new Map<string, CategoryNode>()
   const computerPathById = new Map<number, string>()
   const loadedIds = new Set<number>()
-  const loadingIds = new Set<number>()
+  // The read in flight per folder: a second caller waits on the same read; closing the folder drops it, so a late answer
+  // of a dropped read (or of an older read than the current one) never fills the folder.
+  const loadingIds = new Map<number, { read: Promise<void> }>()
   /** Folders that could not be read, by node id. */
   const folderErrors = shallowRef(new Map<number, string>())
   // Bumped whenever a computer folder's contents arrive. The nodes are filled in place, so
@@ -63,11 +65,20 @@ export function useUserSpace() {
   async function ensureLoaded(node: CategoryNode): Promise<void> {
     if (isCatalogNode(node)) return loadCatalogFolder(node)
     const path = computerPathById.get(node.id)
-    if (path === undefined || loadedIds.has(node.id) || loadingIds.has(node.id)) return
-    loadingIds.add(node.id)
+    if (path === undefined || loadedIds.has(node.id)) return
+    const inFlight = loadingIds.get(node.id)
+    if (inFlight) return inFlight.read
+    const mine = { read: Promise.resolve() }
+    loadingIds.set(node.id, mine)
+    mine.read = readComputerFolder(node, path, mine)
+    return mine.read
+  }
+
+  async function readComputerFolder(node: CategoryNode, path: string, mine: { read: Promise<void> }): Promise<void> {
     const listing = await listLocalFolder(path)
-    // Closed (or forgotten) while the read was in flight: its contents are not wanted any more.
-    if (!loadingIds.delete(node.id)) return
+    // Closed (or forgotten, or read again) while this read was in flight: its contents are not wanted any more.
+    if (loadingIds.get(node.id) !== mine) return
+    loadingIds.delete(node.id)
     // A Torat Emet folder or book shows its Hebrew name (Core ToratEmetNames), for display only: the listing arrives in on-disk name order.
     node.children = listing.folders.map((name, i) => computerNode(joinPath(path, name), listing.folderTitles[i] || name, node.level + 1))
     node.files = listing.files.map((name, i) => ({ path: joinPath(path, name), name, title: listing.fileTitles[i] || undefined }))

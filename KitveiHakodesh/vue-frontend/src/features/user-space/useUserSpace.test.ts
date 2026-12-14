@@ -11,6 +11,7 @@ const drive = vi.hoisted(() => ({
   deep: true,                                       // docs\sub\deep exists
   held: [] as Array<() => void>,                    // listings held back while hold is on
   hold: false,
+  file: 'note.txt',                                 // the file each folder holds, as of the moment it is listed
 }))
 const VOLUME = vi.hoisted(() => ({ volumeId: '{0a0a0a0a-0000-4000-8000-00000000000a}', volumeSerial: 1, volumeLabel: 'STICK', relativePath: 'docs' }))
 
@@ -36,9 +37,10 @@ vi.mock('@/webview-host/bridge', () => ({
   // docs > sub > deep on every letter, unless the test took "deep" away
   listLocalFolder: async (path: string) => {
     drive.listed.push(path)
+    const file = drive.file
     if (drive.hold) await new Promise<void>((resolve) => drive.held.push(resolve))
     const folders = /\\docs$/i.test(path) ? ['sub'] : /\\sub$/i.test(path) && drive.deep ? ['deep'] : []
-    return { folders, folderTitles: folders.map(() => ''), files: ['note.txt'], fileTitles: [''] }
+    return { folders, folderTitles: folders.map(() => ''), files: [file], fileTitles: [''] }
   },
 }))
 vi.mock('@/webview-host/seforimApi', () => ({ getCategoryContents: async () => ({ folders: [], books: [] }), getCategoryChain: async () => [] }))
@@ -56,7 +58,7 @@ async function volumeChange(path: string) {
 }
 
 describe('an open user-space root follows its drive live', () => {
-  beforeEach(() => { drive.listed = []; drive.deep = true; drive.hold = false; drive.held = [] })
+  beforeEach(() => { drive.listed = []; drive.deep = true; drive.hold = false; drive.held = []; drive.file = 'note.txt' })
 
   it('pulled out: the view leaves the root; back under another letter: the root opens under the new letter', async () => {
     setActivePinia(createPinia())
@@ -141,5 +143,27 @@ describe('an open user-space root follows its drive live', () => {
     await settle()
     expect(openPath(space)).toEqual(['docs', 'sub', 'deep'])
     expect(space.pathOf(space.path.value.at(-1)!)).toBe('X:\\docs\\sub\\deep')
+  })
+
+  it('two reads of one folder: a caller during a read waits on it, and an answer of a read dropped meanwhile never fills the folder', async () => {
+    setActivePinia(createPinia())
+    drive.path = 'Y:\\docs'
+    await useUserSpaceStore().ensureLoaded()
+    const space = useUserSpace()
+    await settle()
+    const root = space.ROOT.value.children[0]!
+    drive.hold = true
+    drive.file = 'old.txt'
+    const first = space.ensureLoaded(root)
+    const joined = space.ensureLoaded(root)        // same read, not a second listing
+    expect(drive.held.length).toBe(1)
+    space.unload(root)                              // closed while the read is in flight
+    drive.file = 'new.txt'
+    const second = space.ensureLoaded(root)
+    expect(drive.held.length).toBe(2)
+    const [oldRead, newRead] = drive.held.splice(0)
+    newRead!(); await second
+    oldRead!(); await first; await joined
+    expect(root.files!.map((f) => f.name)).toEqual(['new.txt'])
   })
 })
