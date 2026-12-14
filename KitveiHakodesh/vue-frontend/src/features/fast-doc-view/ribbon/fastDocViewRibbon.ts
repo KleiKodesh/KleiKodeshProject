@@ -38,6 +38,14 @@ export interface RibbonGroupEntry extends RibbonGroupMeta { component: Component
 export interface FastDocViewRibbonContext {
   formatting: FastDocViewFormatting
   clipboard: FastDocViewClipboard | null
+  /** Home > Editing: the page's find bar (Ctrl+F / Ctrl+H) and the editor's select all. */
+  editing: FastDocViewRibbonEditing | null
+}
+
+export interface FastDocViewRibbonEditing {
+  find(): void
+  replace(): void
+  selectAll(): void
 }
 
 const CONTEXT: InjectionKey<FastDocViewRibbonContext> = Symbol('fastDocViewRibbon')

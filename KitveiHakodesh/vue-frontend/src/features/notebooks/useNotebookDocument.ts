@@ -44,6 +44,8 @@ export interface NotebookLocation {
   folder: string
   categoryPath: string[]
   title: string
+  /** A .docx opened for editing from the user's files (not a notebook): edited in place, never made. */
+  filePath?: string
 }
 
 /** An edit the view drew itself: the paragraph's new text (typing); `origin` names the drawing view to the copy's holders. */
@@ -93,7 +95,7 @@ const block = (kind: string, html: string): NotebookBlock => ({ kind, html, key:
 const empty = (): NotebookBlock[] => [block('paragraph', '')]
 
 const sharedNotebooks = new Map<string, SharedNotebook>()
-const keyOf = (where: NotebookLocation) => [where.folder, ...where.categoryPath, where.title].join('\u0001')
+const keyOf = (where: NotebookLocation) => where.filePath ? `file\u0001${where.filePath}` : [where.folder, ...where.categoryPath, where.title].join('\u0001')
 
 type SharedNotebook = ReturnType<typeof createSharedNotebook>
 
@@ -140,7 +142,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       if (!located) {
         isLoading.value = true
         try {
-          const file = await notebookFile(location.folder, location.categoryPath, location.title, false)
+          const file = location.filePath ? { path: location.filePath, exists: true } : await notebookFile(location.folder, location.categoryPath, location.title, false)
           path = file.path
           located = true
           if (file.exists) { await openFile(file.path); return }
