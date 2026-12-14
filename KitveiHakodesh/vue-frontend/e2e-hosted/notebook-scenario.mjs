@@ -490,7 +490,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     })
     if (!looks || Number(looks.weight) < 600 || looks.style !== 'italic' || !String(looks.deco).includes('underline')) throw new Error(`page looks ${JSON.stringify(looks)}`)
     const d = await saveAndRead((x) => x.paragraphs.includes('כותרת ראשית') && /<w:b\/>|<w:b /.test(x.documentXml), 'formatting')
-    const rPr = runPropertiesOf(d.documentXml, 'מודגש')
+    // the whole text: 'מודגש' alone is also the web paste check's bold run (אינטרנט מודגש), earlier in the file
+    const rPr = runPropertiesOf(d.documentXml, 'מודגש נטוי')
     if (rPr === null) throw new Error('no run holds the formatted text')
     const missing = [['bold', toggleOn(rPr, 'b')], ['italic', toggleOn(rPr, 'i')], ['underline', /<w:u\s+w:val="(?!none")[^"]+"/.test(rPr)]].filter(([, on]) => !on).map(([n]) => n)
     if (missing.length) throw new Error(`the run lacks ${missing.join(', ')}: <w:rPr>${rPr}</w:rPr>`)
