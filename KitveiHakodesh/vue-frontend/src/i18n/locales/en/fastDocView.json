@@ -1,4 +1,9 @@
 {
+  "editFile": {
+    "notice": "Opened for reading. Edits are saved straight into this file.",
+    "enable": "Enable editing",
+    "stop": "Stop editing"
+  },
   "loading": "Opening document...",
   "loadError": "The document could not be opened",
   "noFileOpen": "No file open",
@@ -181,6 +186,12 @@
       "review": "Review",
       "view": "View"
     }
+  },
+  "editingGroup": {
+    "title": "Editing",
+    "find": "Find",
+    "replace": "Replace",
+    "selectAll": "Select all"
   },
   "clipboard": {
     "title": "Clipboard",

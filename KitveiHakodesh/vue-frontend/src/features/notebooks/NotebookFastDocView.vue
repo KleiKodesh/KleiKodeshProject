@@ -90,7 +90,7 @@ function flushEditor(): Promise<void> {
   return pendingFlush
 }
 
-watch(() => [props.location.folder, props.location.title, props.location.categoryPath.join('/')], async () => {
+watch(() => [props.location.folder, props.location.title, props.location.categoryPath.join('/'), props.location.filePath], async () => {
   const flushed = flushEditor()
   editorHooks = null
   session.value = null

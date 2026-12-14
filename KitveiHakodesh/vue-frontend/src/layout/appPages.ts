@@ -11,7 +11,7 @@ export const APP_PAGES: Record<string, Component> = {
   // PDF viewer (features/pdf-reader).
   '/pdf-view': defineAsyncComponent(() => import('@/features/pdf-reader/PdfReaderPage.vue')),
   '/html-view': defineAsyncComponent(() => import('@/features/html-view/HtmlViewPage.vue')),
-  '/fast-doc-view': defineAsyncComponent(() => import('@/features/fast-doc-view/FastDocViewPage.vue')),
+  '/fast-doc-view': defineAsyncComponent(() => import('@/features/fast-doc-view/FastDocViewRoutePage.vue')),
   '/settings': defineAsyncComponent(() => import('@/features/settings/SettingsPage.vue')),
   '/hebrewbooks': defineAsyncComponent(() => import('@/features/hebrewbooks/HebrewBooksPage.vue')),
   '/search': defineAsyncComponent(() => import('@/features/full-text-search/FullTextSearchPage.vue')),

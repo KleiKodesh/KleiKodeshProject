@@ -921,6 +921,12 @@ function openReplace() {
     if (search.query.value.trim()) replaceInputRef.value?.focus()
   })
 }
+/** Home > Editing on the ribbon: the same actions as Ctrl+F, Ctrl+H and Ctrl+A. */
+const ribbonEditing = editor && findReplace ? {
+  find: () => { searchMode.value = 'content'; openSearch() },
+  replace: () => openReplace(),
+  selectAll: () => editor.selectAll(),
+} : null
 function onReplaceKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') { closeSearch(); return }
   if (event.key !== 'Enter' || !findReplace) return
@@ -1741,7 +1747,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       </ReaderSideBar>
       <div class="fast-doc-view-main">
         <!-- editing mode: the formatting bar, shown / hidden by the toolbar's toggle -->
-        <FastDocViewRibbon v-if="formatting && formatBarVisible" :formatting="formatting" :clipboard="clipboard" />
+        <FastDocViewRibbon v-if="formatting && formatBarVisible" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" />
         <FastDocViewPasteOptions v-if="clipboard" :clipboard="clipboard" />
         <!-- the text's context menu: both views (the Pages view shows it while editing) -->
         <ContextMenu ref="contextMenuRef" :items="contextMenuItems" />
