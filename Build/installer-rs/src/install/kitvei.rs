@@ -25,6 +25,11 @@ const LEGACY_PROG_ID: &str = "KitveiHakodesh.Document.1";
 const OPEN_WITH_TYPES: [&str; 1] = [".pdf"];
 /// Every type older versions registered, cleaned up whenever we touch associations.
 const LEGACY_TYPES: [&str; 7] = [".pdf", ".doc", ".docx", ".rtf", ".txt", ".htm", ".html"];
+/// WinSnap (window docking) registers a per-user type library for Windows' private snap
+/// interface on Windows 10 / 11 21H2. Same ids as WinSnap's TypeLib.cs.
+const WINSNAP_INTERFACE: &str = r"Software\Classes\Interface\{f5bca281-598d-4411-a252-74a25d86fc95}";
+const WINSNAP_TYPELIB: &str = r"Software\Classes\TypeLib\{07df6997-9d4b-4a7a-a032-0c9b96abcb18}";
+const WINSNAP_LIBID: &str = "{07df6997-9d4b-4a7a-a032-0c9b96abcb18}";
 
 pub fn is_registered(layout: &Layout) -> bool {
     layout.has_shortcut(&SHORTCUT_NAMES, false)
@@ -94,7 +99,17 @@ pub fn unregister(layout: &Layout) {
     reg.delete_tree(OPEN_WITH);
     reg.delete_tree(NOTIFICATION_APP_ID);
     remove_legacy_prog_id(&reg);
+    remove_winsnap_typelib(&reg);
     system::notify_associations_changed();
+}
+
+/// Like WinSnap's `Snap.Unregister`: the interface key goes only when its TypeLib is ours.
+fn remove_winsnap_typelib(reg: &Hkcu) {
+    let typelib = reg.get_str(&format!(r"{WINSNAP_INTERFACE}\TypeLib"), "");
+    if typelib.is_some_and(|id| id.eq_ignore_ascii_case(WINSNAP_LIBID)) {
+        reg.delete_tree(WINSNAP_INTERFACE);
+    }
+    reg.delete_tree(WINSNAP_TYPELIB);
 }
 
 fn remove_legacy_prog_id(reg: &Hkcu) {
