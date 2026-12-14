@@ -10,9 +10,10 @@ const editingTabs = reactive(new Set<string>())
  * "Enable editing" shows the same file in the notebook editor (NotebookFastDocView with the file's path: edited in place).
  * Dev build only, like notebooks, until the editor is released.
  */
-import { computed } from 'vue'
+import { computed, onBeforeUnmount } from 'vue'
 import { IconEdit20Regular, IconDismiss20Regular } from '@iconify-prerendered/vue-fluent'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
+import { useTabStore } from '@/stores/tabStore'
 import FastDocViewPage from './FastDocViewPage.vue'
 import NotebookFastDocView from '@/features/notebooks/NotebookFastDocView.vue'
 import type { NotebookLocation } from '@/features/notebooks/useNotebookDocument'
@@ -26,6 +27,10 @@ const editing = computed(() => canEdit && editingTabs.has(tabId))
 const location: NotebookLocation | null = filePath
   ? { folder: '', categoryPath: [], title: filePath.replace(/^.*[\\/]/, '').replace(/\.docx$/i, ''), filePath }
   : null
+
+// a closed tab's id leaves the set (the page unmounts when its tab closes)
+const tabStore = useTabStore()
+onBeforeUnmount(() => { if (!tabStore.tabs.some((tab) => tab.id === tabId)) editingTabs.delete(tabId) })
 
 function setEditing(on: boolean) {
   if (on) editingTabs.add(tabId)

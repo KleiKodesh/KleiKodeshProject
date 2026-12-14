@@ -397,6 +397,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     }
     if (!summary.value) {
       if (drawn) throw new Error('An edit was drawn before its notebook was made.')
+      // a user's own file that failed to open is never replaced by a new notebook
+      if (location.filePath) throw new Error(`The file is not open: ${location.filePath}`)
       const file = await notebookFile(location.folder, location.categoryPath, location.title, true)
       path = file.path
       located = true
