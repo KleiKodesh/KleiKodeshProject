@@ -1459,8 +1459,20 @@ export function useFastDocViewEditor(options: {
     const domMove = () => {
       const selection = hostWindow.getSelection()
       for (let i = 0; i < move.times; i++) selection?.modify(move.alter, move.direction, move.granularity)
-      const places = selectionPlaces()
+      let places = selectionPlaces()
       if (!places) { userMovedCaret(); virtual = null; return }
+      // a move landing in body-level markup (the final section break): the caret goes to the paragraph before's end, where
+      // a key can be typed (Word keeps the caret out of the section mark; VS Code's cursor is always on a text position)
+      if (move.alter === 'move' && kindAt(places[1].block) === 'other') {
+        const previous = previousParagraph(places[1].block)
+        const text = previous >= 0 ? textKnownHere(previous) : undefined
+        const element = previous >= 0 ? blockElement(previous) : null
+        if (text !== undefined) {
+          const place = { block: previous, offset: text.length }
+          if (element) placeCaret(element, Math.min(place.offset, domText(element).length))
+          places = [place, place]
+        }
+      }
       if (move.alter === 'move') setModel(places[1])
       else { userMovedCaret(); virtual = null }   // a selection made: the DOM's, as a user's own selection
       editTrail('move in turn, drawn rows', () => ({ from, to: places }))
