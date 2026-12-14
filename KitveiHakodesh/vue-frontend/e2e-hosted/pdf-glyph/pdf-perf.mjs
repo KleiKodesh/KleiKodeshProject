@@ -3,7 +3,11 @@
 // (render time), a smooth scroll (frames, long tasks), a jump back after the idle cleanup, zoom in / out, thumbnails;
 // plus a CPU profile of the page jumps (top self-time functions). Prints `RESULT <tag> ...` lines. Never prints PDF text.
 // Usage: node pdf-perf.mjs TAG BASE_URL PDF_PATH_ON_SERVER [PAGES]
+// PDF_PERF_TRACE=<file.json>: instead, only the page jumps under a Chrome trace (V8 CPU samples of EVERY thread: page,
+// pdf.js worker), written as self time per thread and function to <file.json> (trace-diff.mjs compares builds).
+import fs from 'node:fs'
 import { chromium } from 'playwright'
+const TRACE = process.env.PDF_PERF_TRACE
 
 const [tag, base, pdfPath, pagesArg] = process.argv.slice(2)
 const PAGES = Number(pagesArg ?? 20)
@@ -70,10 +74,15 @@ await waitIdle()
 await page.waitForTimeout(500)
 
 // --- page jumps, with a CPU profile ---
-const cdp = await context.newCDPSession(page)
-await cdp.send('Profiler.enable')
-await cdp.send('Profiler.setSamplingInterval', { interval: 200 })
-await cdp.send('Profiler.start')
+let cdp
+if (TRACE) {
+  await browser.startTracing(page, { categories: ['disabled-by-default-v8.cpu_profiler', 'v8.execute', '__metadata', 'devtools.timeline'] })
+} else {
+  cdp = await context.newCDPSession(page)
+  await cdp.send('Profiler.enable')
+  await cdp.send('Profiler.setSamplingInterval', { interval: 200 })
+  await cdp.send('Profiler.start')
+}
 const jumps = []
 const tJ = await now()
 // Never the next page (pdf.js may have drawn it ahead): every jump goes to a page not drawn yet.
@@ -84,6 +93,50 @@ for (const n of order) {
   await page.evaluate((n) => { window.__khPdfViewer.currentPageNumber = n }, n)
   await waitIdle(n)
   jumps.push((await now()) - a)
+}
+if (TRACE) {
+  const trace = JSON.parse((await browser.stopTracing()).toString('utf8'))
+  const events = trace.traceEvents ?? trace
+  const threadName = new Map()
+  for (const e of events) if (e.ph === 'M' && e.name === 'thread_name') threadName.set(`${e.pid}:${e.tid}`, e.args.name)
+  // The sampled thread is the one of the `Profile` event (chunks may be written by the profiler thread).
+  const profileThread = new Map()
+  for (const e of events) if (e.name === 'Profile') profileThread.set(`${e.pid}:${e.id}`, `${e.pid}:${e.tid}`)
+  // Profile chunks per profile id: nodes arrive over several chunks.
+  const profiles = new Map()
+  for (const e of events) {
+    if (e.name !== 'ProfileChunk') continue
+    const key = `${e.pid}:${e.id}`
+    let pr = profiles.get(key)
+    if (!pr) profiles.set(key, (pr = { thread: profileThread.get(key) ?? `${e.pid}:${e.tid}`, nodes: new Map(), samples: [], deltas: [] }))
+    const cp = e.args?.data?.cpuProfile ?? {}
+    for (const nd of cp.nodes ?? []) pr.nodes.set(nd.id, nd)
+    pr.samples.push(...(cp.samples ?? []))
+    pr.deltas.push(...(e.args?.data?.timeDeltas ?? []))
+  }
+  const result = {}
+  for (const pr of profiles.values()) {
+    const tn = threadName.get(pr.thread)
+    const name = tn ? tn.replace(/\d+/g, '#') : `unnamed ${pr.thread}`
+    const self = (result[name] ??= {})
+    for (let i = 0; i < pr.samples.length; i++) {
+      const cf = pr.nodes.get(pr.samples[i])?.callFrame
+      if (!cf) continue
+      // No build hash or line number: the same function compares across builds.
+      const file = (cf.url ?? '').split('/').pop().split('?')[0].replace(/-[\w-]{8}\.js$/, '.js')
+      const key = `${cf.functionName || '(anon)'} ${file}`
+      self[key] = (self[key] ?? 0) + (pr.deltas[i] ?? 0) / 1000
+    }
+  }
+  fs.writeFileSync(TRACE, JSON.stringify(result))
+  for (const [t, self] of Object.entries(result)) {
+    const total = Object.entries(self).filter(([k]) => !k.startsWith('(idle)')).reduce((a, [, v]) => a + v, 0)
+    if (total > 20) out(`trace thread ${t}: ${Math.round(total)} ms busy`)
+  }
+  const sortedT = [...jumps].sort((x, y) => x - y)
+  out(`traced page jumps: total ${Math.round(jumps.reduce((x, y) => x + y, 0))} ms, median ${Math.round(sortedT[sortedT.length >> 1])} ms`)
+  await browser.close()
+  process.exit(0)
 }
 const { profile } = await cdp.send('Profiler.stop')
 const lt = await longTasksSince(tJ)
