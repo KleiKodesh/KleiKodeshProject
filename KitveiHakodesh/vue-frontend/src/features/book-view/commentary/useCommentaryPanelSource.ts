@@ -25,6 +25,7 @@ import { useCommentary, type CommentaryPanelInputs, type StaticCommentaryFilterG
 import type { CommentarySlot } from '../bookViewTypes'
 import { createCommentarySyncFollower, type CommentarySyncFollower, type CommentarySyncMode, type CommentarySyncRegistry } from '../useBookViewScrollSync'
 import { logged } from '@/utils/errorLog'
+import { prepareParallelPlace } from '@/webview-host/seforimApi'
 import type { TocEntry } from '@/webview-host/queries.types'
 import type { SearchableTree } from '../toc/tocSearchUtils'
 
@@ -206,7 +207,13 @@ export function useCommentaryPanelSource(
       previous?.scope.stop()
       tocPickLineId.value = null
       generation.value++
-      if (book) followHost()
+      if (!book) return
+      // The service builds both books' small profiles while the linked book's TOC loads.
+      const hostBook = live.hostLine?.()?.bookId
+      void prepareParallelPlace(hostBook != null ? [book.bookId, hostBook] : [book.bookId])
+        .then((r) => { if (r.warning) console.error('useCommentaryPanelSource: prepareParallelPlace', r.warning) })
+        .catch(logged('useCommentaryPanelSource: prepareParallelPlace'))
+      followHost()
     }, { flush: 'sync' })
     // A linked panel that follows the book goes to the section matching the reader's place.
     watch([live.hostPlace, () => live.hostLine?.(), syncMode, followsBook], () => followHost())

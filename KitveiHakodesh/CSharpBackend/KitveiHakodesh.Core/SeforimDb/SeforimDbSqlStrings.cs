@@ -2129,8 +2129,11 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>A book's last lineIndex (one probe of the (bookId, lineIndex) index).</summary>
         public const string ParallelBookLastIndex = "SELECT MAX(lineIndex) FROM line WHERE bookId = @bookId";
 
-        /// <summary>Every citation of one book in order (the one-time profile scan of that book).</summary>
-        public const string ParallelBookRefs = "SELECT heRef FROM line WHERE bookId = @bookId AND heRef IS NOT NULL ORDER BY lineIndex";
+        /// <summary>Every @step-th line of one book with its citation, in order: the profile's sample
+        /// (a walk of the (bookId, lineIndex) index; rows read only for the sampled lines).</summary>
+        public const string ParallelBookRefSample = @"
+            SELECT id, heRef FROM line
+            WHERE bookId = @bookId AND lineIndex % @step = 0 AND heRef IS NOT NULL ORDER BY lineIndex";
 
         /// <summary>The first lines with a citation from @fromIndex on (binary-search probe; index range).</summary>
         public const string ParallelRefsFrom = @"
@@ -2158,20 +2161,22 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public const string ParallelConnectionTypeByName = "SELECT id FROM connection_type WHERE name = @name";
 
-        /// <summary>The book whose COMMENTARY links point at @bookId most (links run base -> commentary).</summary>
-        public const string ParallelBaseByLinks = @"
-            SELECT sourceBookId FROM link WHERE targetBookId = @bookId AND connectionTypeId = @type AND sourceBookId != @bookId
+        /// <summary>The book whose COMMENTARY links point at the given (sampled) lines of @bookId most
+        /// (links run base -> commentary; (connectionTypeId, targetLineId) index).</summary>
+        public static string ParallelBaseByLinks(int count) => $@"
+            SELECT sourceBookId FROM link
+            WHERE connectionTypeId = @type AND targetLineId IN ({InPlaceholders("p", count)}) AND sourceBookId != @bookId
             GROUP BY sourceBookId ORDER BY COUNT(*) DESC LIMIT 1";
 
         public const string ParallelDeclaredBases = "SELECT baseBookId FROM book_base_text WHERE bookId = @bookId AND baseBookId != @bookId";
 
-        /// <summary>COMMENTARY links base -> book with both citations, for the per-book n2 check.</summary>
-        public const string ParallelBaseLinkRefs = @"
+        /// <summary>COMMENTARY links base -> the given (sampled) lines with both citations, for the
+        /// per-book n2 check ((connectionTypeId, targetLineId) index).</summary>
+        public static string ParallelBaseLinkRefs(int count) => $@"
             SELECT s.heRef, t.heRef FROM link k
             JOIN line s ON s.id = k.sourceLineId JOIN line t ON t.id = k.targetLineId
-            WHERE k.targetBookId = @bookId AND k.sourceBookId = @base AND k.connectionTypeId = @type
-              AND s.heRef IS NOT NULL AND t.heRef IS NOT NULL
-            LIMIT 3000";
+            WHERE k.connectionTypeId = @type AND k.targetLineId IN ({InPlaceholders("p", count)}) AND k.sourceBookId = @base
+              AND s.heRef IS NOT NULL AND t.heRef IS NOT NULL";
 
         /// <summary>The TOC heading at or before a line (index walk backward from the line).</summary>
         public const string ParallelTocHeadingAtOrBefore = @"

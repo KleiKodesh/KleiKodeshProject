@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Check rig (.github/workflows/parallel-place-probe.yml, or locally with -p:CoreDir=...): runs
+       Core's ResolveParallelPlace (the commentary panel's linked-book follow) against link ground truth
+       for the Shulchan Aruch / Tur families and prints accuracy, method mix and timing, ASCII only. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>ParallelPlaceCheck</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(CoreDir)/KitveiHakodesh.Core.csproj" />
+  </ItemGroup>
+</Project>
