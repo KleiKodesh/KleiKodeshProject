@@ -1,0 +1,101 @@
+# PDF viewer, live: text drawn with PDFium's glyph rasteriser (our pdf.js fork, via pdfjs-dist) in the APP's PDF
+# reader. Builds vue-frontend (test hooks on), serves it with vite preview and drives it in Chromium with GPU
+# flags like WebView2 (KitveiHakodesh/vue-frontend/e2e-hosted/pdf-glyph/pdf-glyph-live.mjs). Test PDFs: the
+# fork's own (test/pdfium_subst at the pdfjs-dist pin: embedded TrueType, standard fonts, rotated, Type3) and an
+# embedded-Hebrew-font PDF. Checks: pdfium_glyph.wasm 200 + application/wasm, no "PDFium glyphs:" errors, the
+# page canvas vs PDFium (pypdfium2) with the fork's compare.py limits, text layer selectable, thumbnails,
+# organizer + compress openers, and pdf.js options the app does not use (relative wasmUrl, useWorkerFetch:false,
+# worker rendering on/off). RESULT lines and the page console in the log.
+name: PDF glyph live test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pdf-glyph:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      TEST_DIR: ${{ github.workspace }}\glyph-test
+      FORK_DIR: ${{ github.workspace }}\fork-subst
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+
+      - name: npm ci
+        working-directory: KitveiHakodesh/vue-frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Frontend build (test hooks on)
+        working-directory: KitveiHakodesh/vue-frontend
+        env:
+          VITE_KH_TEST_HOOKS: '1'
+        run: npx vite build
+
+      # The fork's test files at the commit the pdfjs-dist pin was built from (kh-dist-<version>-<commit>).
+      - name: Fork test files
+        run: |
+          $pkg = Get-Content KitveiHakodesh/vue-frontend/package.json -Raw | ConvertFrom-Json
+          if ($pkg.dependencies.'pdfjs-dist' -notmatch 'kh-dist-[\d.]+-([0-9a-f]+)/') { throw "pdfjs-dist pin not recognised: $($pkg.dependencies.'pdfjs-dist')" }
+          $commit = $Matches[1]
+          "pdfjs-dist pin: $($pkg.dependencies.'pdfjs-dist') (fork commit $commit)"
+          "installed pdfjs-dist: $((Get-Content KitveiHakodesh/vue-frontend/node_modules/pdfjs-dist/package.json -Raw | ConvertFrom-Json).version)"
+          git init -q fork; git -C fork remote add origin https://github.com/KleiKodesh/pdf.js
+          git -C fork fetch -q --depth 1 --filter=blob:none origin $commit
+          git -C fork sparse-checkout set test/pdfium_subst
+          git -C fork checkout -q FETCH_HEAD
+          Move-Item fork/test/pdfium_subst $env:FORK_DIR
+
+      - name: Test PDFs
+        run: |
+          python -m pip install --quiet pypdfium2 pillow numpy fonttools fpdf2
+          New-Item -ItemType Directory -Force $env:TEST_DIR | Out-Null
+          python "$env:FORK_DIR/make_pdf.py" $env:TEST_DIR
+          if ($LASTEXITCODE) { throw 'make_pdf.py failed' }
+          # The embedded TrueType cases font (the fork's CI uses DejaVu Sans; any TrueType with Latin glyphs).
+          python "$env:FORK_DIR/make_cases.py" $env:TEST_DIR C:/Windows/Fonts/arial.ttf
+          if ($LASTEXITCODE) { throw 'make_cases.py failed' }
+          python KitveiHakodesh/vue-frontend/e2e-hosted/pdf-glyph/make_hebrew.py $env:TEST_DIR C:/Windows/Fonts/arial.ttf
+          if ($LASTEXITCODE) { throw 'make_hebrew.py failed' }
+          # Served by vite preview at /glyph-test/: the PDFs, the options harness and the pdfjs-dist build.
+          $serve = 'KitveiHakodesh/vue-frontend/dist/glyph-test'
+          New-Item -ItemType Directory -Force "$serve/pdfjs" | Out-Null
+          Copy-Item "$env:TEST_DIR/*.pdf" $serve
+          Copy-Item KitveiHakodesh/vue-frontend/e2e-hosted/pdf-glyph/harness.html $serve
+          Copy-Item KitveiHakodesh/vue-frontend/node_modules/pdfjs-dist/build/pdf.mjs, KitveiHakodesh/vue-frontend/node_modules/pdfjs-dist/build/pdf.worker.mjs "$serve/pdfjs"
+          $renderer = 'KitveiHakodesh/vue-frontend/node_modules/pdfjs-dist/build/pdf.renderer.mjs'
+          if (Test-Path $renderer) { Copy-Item $renderer "$serve/pdfjs" }
+          Get-ChildItem KitveiHakodesh/vue-frontend/dist/pdfjs-dist-res/wasm | Format-Table Name, Length
+
+      - name: Playwright Chromium
+        working-directory: KitveiHakodesh/vue-frontend
+        run: npx playwright install chromium
+
+      - name: Live checks
+        working-directory: KitveiHakodesh/vue-frontend
+        run: |
+          $preview = Start-Process npx -ArgumentList 'vite','preview','--port','4319','--strictPort','--host','127.0.0.1' -PassThru -NoNewWindow
+          $ok = $false
+          foreach ($i in 1..60) { try { Invoke-WebRequest http://127.0.0.1:4319/ -UseBasicParsing -TimeoutSec 2 | Out-Null; $ok = $true; break } catch { Start-Sleep 1 } }
+          if (-not $ok) { throw 'vite preview did not start' }
+          $wasm = Invoke-WebRequest http://127.0.0.1:4319/pdfjs-dist-res/wasm/pdfium_glyph.wasm -UseBasicParsing
+          "RESULT served pdfium_glyph.wasm: $($wasm.StatusCode) $($wasm.Headers['Content-Type']) $($wasm.RawContentLength) bytes"
+          node e2e-hosted/pdf-glyph/pdf-glyph-live.mjs http://127.0.0.1:4319 $env:TEST_DIR
+          $code = $LASTEXITCODE
+          Stop-Process -Id $preview.Id -Force -ErrorAction SilentlyContinue
+          exit $code
+
+      - name: Compare with PDFium
+        if: ${{ !cancelled() }}
+        run: |
+          python KitveiHakodesh/vue-frontend/e2e-hosted/pdf-glyph/app_compare.py $env:TEST_DIR "$env:TEST_DIR/captures.json" $env:FORK_DIR
+          exit $LASTEXITCODE

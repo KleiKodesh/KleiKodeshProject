@@ -43,7 +43,29 @@ export function installDevTestHook() {
     updateNav.devRefs.hasInstallFailed.value = state === 'failed'
   }
 
+  // The PDF live test (pdf-glyph-live.yml): open a PDF the way the organizer (openPdfSource) and the compress
+  // check (openCompressPdf) do, draw one page into a canvas and hand back its PNG and the page count.
+  async function renderPdfVia(path: 'organizer' | 'compress', url: string, pageIndex: number, scale: number) {
+    const { openPdfSource } = await import('@/features/pdf-organizer/pdfPageAssembly')
+    const { openCompressPdf } = await import('@/features/pdf-reader/compress/usePdfCompress')
+    const doc = path === 'organizer'
+      ? await openPdfSource({ url }, { loadingTask: {} } as never)
+      : await openCompressPdf(new Uint8Array(await (await fetch(url)).arrayBuffer())).promise
+    try {
+      const page = await doc.getPage(pageIndex + 1)
+      const viewport = page.getViewport({ scale })
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.ceil(viewport.width)
+      canvas.height = Math.ceil(viewport.height)
+      await page.render({ canvas, canvasContext: canvas.getContext('2d')!, viewport }).promise
+      return { pages: doc.numPages, png: canvas.toDataURL('image/png') }
+    } finally {
+      void doc.destroy()
+    }
+  }
+
   ;(window as unknown as Record<string, unknown>).__khTest = {
+    renderPdfVia,
     openLocalFile,
     serviceCall,   // a raw service op, for the hosted rig's AOT checks
     serviceStream, // a raw streamed op (the speed rig times full-text search frames)
