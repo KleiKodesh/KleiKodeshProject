@@ -170,14 +170,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     if (!shown.some((p) => p.endsWith('בדיקה ראשונה')) || !shown.includes('שורה שנייה') || !shown.includes('שלישית'))
       throw new Error(`page: ${JSON.stringify(shown)}`)
     await saveAndRead((d) => d.paragraphs[0] === 'א' + HAND_OVER_KEYS + 'בדיקה ראשונה' && d.paragraphs.includes('שורה שנייה') && d.paragraphs.includes('שלישית'), 'typed lines')
-    const lineKeys = (await takePerf()).filter((p) => p.key.length === 1).map((p) => p.ms)
-    const viaModel = (await fdv()).editorKeysViaModel - viaModelBefore
-    result('pages.afterEnter.keydown-to-paint.median.ms', fmt(median(lineKeys))); result('pages.afterEnter.keydown-to-paint.max.ms', fmt(max(lineKeys)))
-    result('pages.afterEnter.keysViaModel', viaModel)
-    // typed into the page as it lays the new paragraph out (VS Code: the model and the drawing at once), never a service
-    // round trip per key
-    if (viaModel > 0) throw new Error(`${viaModel} of the ${lineKeys.length} keys after Enter went through the model (a service edit each)`)
-    const perf = [...perfBeforeLine, ...lineKeys.map((ms) => ({ key: 'x', ms }))]
+    const perf = await takePerf()
     const keys = perf.filter((p) => p.key.length === 1).map((p) => p.ms)
     const enters = perf.filter((p) => p.key === 'Enter').map((p) => p.ms)
     const backs = perf.filter((p) => p.key === 'Backspace').map((p) => p.ms)

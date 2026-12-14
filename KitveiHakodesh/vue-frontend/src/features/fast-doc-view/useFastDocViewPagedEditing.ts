@@ -154,6 +154,10 @@ export function useFastDocViewPagedEditing(options: {
     const selection = hostWindow.getSelection()
     const caretBlock = elementOf(selection?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
     const keep = typedHere && caretBlock && Number(caretBlock.dataset.block) === first ? caretBlock.closest<HTMLElement>('.paged-page') : null
+    // this page's own typing sent, the count kept: the page already shows it and maybe keys typed since (not sent yet) -
+    // laid out from the page's own drawing (VS Code: the view keeps what was typed), never redrawn from the copy, which
+    // would wipe those keys
+    if (keep && newLast === oldLast) { typedRedrawn = false; typedBlock = first; void layOutTyping(); return }
     // drawn from the file (not this page's own typing): a throttled typing layout of that block is stale now
     if (!typedHere && typedBlock >= first && typedBlock <= oldLast) { typedRedrawn = true; typedBlock = -1 }
     else if (typedBlock > oldLast) typedBlock += newLast - oldLast
