@@ -2112,16 +2112,16 @@ namespace KitveiHakodesh.Core.SeforimDb
         public const string CreateParallelTables = @"
             CREATE TABLE IF NOT EXISTS parallel_profile (bookId INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL,
                 hasRefs INTEGER NOT NULL, refsOrdered INTEGER NOT NULL, n2IsBaseSeif INTEGER NOT NULL,
-                baseBookId INTEGER, defaultPart TEXT NOT NULL, parts TEXT NOT NULL) WITHOUT ROWID;
+                baseBookId INTEGER, defaultPart TEXT NOT NULL, parts TEXT NOT NULL, simanInTitle INTEGER NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS parallel_state (signature TEXT NOT NULL);";
         public const string DropParallelTables = "DROP TABLE IF EXISTS parallel_profile; DROP TABLE IF EXISTS parallel_state;";
         public const string StoredParallelSignature = "SELECT signature FROM companion.parallel_state LIMIT 1";
         public const string ReplaceParallelState = "DELETE FROM parallel_state; INSERT INTO parallel_state (signature) VALUES ($signature)";
         public const string UpsertParallelProfile = @"
-            INSERT OR REPLACE INTO parallel_profile (bookId, fingerprint, hasRefs, refsOrdered, n2IsBaseSeif, baseBookId, defaultPart, parts)
-            VALUES ($bookId, $fingerprint, $hasRefs, $refsOrdered, $n2, $base, $defaultPart, $parts)";
+            INSERT OR REPLACE INTO parallel_profile (bookId, fingerprint, hasRefs, refsOrdered, n2IsBaseSeif, baseBookId, defaultPart, parts, simanInTitle)
+            VALUES ($bookId, $fingerprint, $hasRefs, $refsOrdered, $n2, $base, $defaultPart, $parts, $simanInTitle)";
         public const string StoredParallelProfile =
-            "SELECT fingerprint, hasRefs, refsOrdered, n2IsBaseSeif, baseBookId, defaultPart, parts FROM companion.parallel_profile WHERE bookId = @bookId";
+            "SELECT fingerprint, hasRefs, refsOrdered, n2IsBaseSeif, baseBookId, defaultPart, parts, simanInTitle FROM companion.parallel_profile WHERE bookId = @bookId";
 
         /// <summary>A book's line count and id total (index only): moves when its lines change.</summary>
         public const string ParallelBookFingerprint = "SELECT COUNT(*), TOTAL(id), MAX(lineIndex) FROM line WHERE bookId = @bookId";
