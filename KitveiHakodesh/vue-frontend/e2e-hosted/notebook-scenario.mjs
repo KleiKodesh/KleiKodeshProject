@@ -631,7 +631,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       const backInText = await page.evaluate(() => !!document.activeElement?.closest('[contenteditable="true"]'))
       if (!backInText) throw new Error('the font name field kept the focus after Enter')
       await step('change case Shift+F3', () => page.keyboard.press('Shift+F3'))
-      await waitFor('upper case in the page', async () => (await pageParagraphs(page)).includes('גופן ABC DEF'), 10_000)
+      await waitFor('lower -> UPPER case in the page', async () => (await pageParagraphs(page)).includes('גופן ABC DEF'), 10_000)
       await page.keyboard.press('Control+z')
       await waitFor('one undo takes the case back', async () => (await pageParagraphs(page)).includes('גופן abc def'), 10_000)
       await idle()
