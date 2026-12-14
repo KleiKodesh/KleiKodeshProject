@@ -6,6 +6,8 @@ using KitveiHakodesh.Core.SeforimDb;
 using Microsoft.Data.Sqlite;
 
 string dbPath = args[0];
+// Optional 2nd arg: only pairs whose name contains one of these comma-separated parts (e.g. "EH->,->EH").
+string[]? pairFilter = args.Length > 1 && args[1].Length > 0 ? args[1].Split(',') : null;
 var db = new SeforimDbQueries(dbPath);
 using var c = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly");
 c.Open();
@@ -91,6 +93,13 @@ bool SimanInTitleOf(int bookId)
 ParallelRef? Cite(int lineId) => Scalar("select bookId from line where id=$i", ("$i", lineId)) is long book
     ? ParallelRef.Parse(HeRef(lineId), SimanInTitleOf((int)book)) : null;
 
+ParallelRef? CiteAfter(int lineId)
+{
+    foreach (var r in Rows("select l2.id from line l1 join line l2 on l2.bookId = l1.bookId and l2.lineIndex > l1.lineIndex and l2.lineIndex <= l1.lineIndex + 6 where l1.id=$i order by l2.lineIndex", ("$i", lineId)))
+        if (Cite(r[0]) is { } x) return x;
+    return null;
+}
+
 var commentariesOf = new Dictionary<int, List<int>>();
 foreach (int b in bases)
 {
@@ -122,13 +131,13 @@ if (appRoot != null && File.Exists(companion))
     using var cc = new SqliteConnection($"Data Source={companion};Mode=ReadOnly");
     cc.Open();
     using var q = cc.CreateCommand();
-    q.CommandText = "select bookId, hasRefs, refsOrdered, n2IsBaseSeif, baseBookId, defaultPart, parts, simanInTitle from parallel_profile order by bookId";
+    q.CommandText = "select bookId, hasRefs, refsOrdered, n2IsBaseSeif, baseBookId, defaultPart, parts, simanInTitle, numberMap from parallel_profile order by bookId";
     using var r = q.ExecuteReader();
     while (r.Read())
     {
         string[] parts = r.GetString(6).Split('\u001F');
         string def = r.GetString(5);
-        Console.WriteLine($"PROFILE {L(r.GetInt32(0)),-6} simanInTitle={r.GetInt64(7)} refs={r.GetInt64(1)} ordered={r.GetInt64(2)} n2Seif={r.GetInt64(3)} base={(r.IsDBNull(4) ? "-" : L(r.GetInt32(4)))} parts={parts.Length} emptyPart={Array.IndexOf(parts, "")} defaultIdx={Array.IndexOf(parts, def)} defaultLen={def.Length}");
+        Console.WriteLine($"PROFILE {L(r.GetInt32(0)),-6} simanInTitle={r.GetInt64(7)} refs={r.GetInt64(1)} ordered={r.GetInt64(2)} n2Seif={r.GetInt64(3)} base={(r.IsDBNull(4) ? "-" : L(r.GetInt32(4)))} parts={parts.Length} emptyPart={Array.IndexOf(parts, "")} defaultIdx={Array.IndexOf(parts, def)} defaultLen={def.Length} ownNumbered={string.Join("|", r.GetString(8).Split(';', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Split(':')[0] + "x" + x.Split(',').Length))}");
     }
 }
 
@@ -138,25 +147,79 @@ List<(int A, int B)> Truth(int a, int b) =>
     .Select(r => r[0] == a ? (r[1], r[2]) : (r[2], r[1])).ToList();
 
 var rnd = new Random(7);
-var timesRefs = new List<double>(); var timesFull = new List<double>();
+var timesRefs = new List<double>(); var timesFull = new List<double>(); var timesPath = new List<double>();
 // Reader line, target book: the statement timings below rerun the resolver's statements on these.
 var stmtSamples = new List<(int Line, int Target)>();
+// The part's index in the book's stored profile (-1 = not there, -2 = no profile).
+var partsOf = new Dictionary<int, string[]>();
+int PartIdx(int bookId, ParallelRef r)
+{
+    if (!partsOf.TryGetValue(bookId, out var parts))
+    {
+        string path = Path.Combine(Environment.GetEnvironmentVariable("KHS_APP_ROOT") ?? "", "seforim-db-companion.db");
+        if (!File.Exists(path)) return -2;
+        using var pc = new SqliteConnection($"Data Source={path};Mode=ReadOnly");
+        pc.Open();
+        using var q = pc.CreateCommand();
+        q.CommandText = "select parts, defaultPart from parallel_profile where bookId=$b";
+        q.Parameters.AddWithValue("$b", bookId);
+        using var rr = q.ExecuteReader();
+        if (!rr.Read()) return -2;
+        parts = rr.GetString(0).Split('\u001F').Append("\u0000" + rr.GetString(1)).ToArray();
+        partsOf[bookId] = parts;
+    }
+    string part = r.Part.Length > 0 ? r.Part : parts[^1][1..];
+    return Array.IndexOf(parts, part, 0, parts.Length - 1);
+}
+// The title path a PDF outline / document heading host sends for a line (PdfReaderPage outlinePlace,
+// FastDocViewPage headingPlace): the last heading at or before the line - of several on one line the
+// last in TOC order, the deepest - and its parents, root first, the root included, texts as stored.
+List<string>? HostTitlePath(int lineId)
+{
+    using var q = c.CreateCommand();
+    q.CommandText = @"select e.id from line l join tocEntry e on e.lineId = l.id
+        where l.bookId = (select bookId from line where id=$i) and l.lineIndex <= (select lineIndex from line where id=$i)
+        order by l.lineIndex desc, e.level desc, e.id desc limit 1";
+    q.Parameters.AddWithValue("$i", lineId);
+    if (q.ExecuteScalar() is not long id) return null;
+    var path = new List<string>();
+    for (long? e = id; e is long cur && path.Count < 32;)
+    {
+        using var t = c.CreateCommand();
+        t.CommandText = "select tt.text, te.parentId from tocEntry te join tocText tt on tt.id = te.textId where te.id=$e";
+        t.Parameters.AddWithValue("$e", cur);
+        using var r = t.ExecuteReader();
+        if (!r.Read()) break;
+        path.Insert(0, r.GetString(0));
+        e = r.IsDBNull(1) ? null : r.GetInt64(1);
+    }
+    return path;
+}
+string K(int bookId, ParallelRef? r) => r is { } x ? $"{PartIdx(bookId, x)}/{x.Siman}/{x.Seif}" : "null";
 void Score(string name, int A, int B, List<(int A, int B)> truth)
 {
+    int wrongMasked = 0;
     // Every line the reader's line is linked to counts as right ("inLinks"): a base seif links to
     // several comments, so one sampled link is not the only right answer.
     var linkedTo = truth.GroupBy(p => p.A).ToDictionary(g => g.Key, g => g.Select(p => p.B).ToHashSet());
     var sample = truth.GroupBy(p => p.A).Select(g => g.First()).OrderBy(_ => rnd.Next()).Take(200).ToList();
-    foreach (bool links in new[] { false, true })
+    // A filtered-out pair still draws its sample: the other pairs' samples stay those of a full run.
+    if (pairFilter != null && !pairFilter.Any(f => name.Contains(f))) return;
+    foreach (string mode in new[] { "refs", "full", "path" })
     {
+        bool links = mode == "full", byPath = mode == "path";
         int n = 0, siman = 0, seif = 0, line = 0, none = 0, sameN2 = 0, inLinks = 0, masked = 0;
         var mix = new SortedDictionary<string, int>(StringComparer.Ordinal);
         foreach (var (ra, tb) in sample)
         {
             if (links && stmtSamples.Count < 4000) stmtSamples.Add((ra, B));
+            // The host's path is built before the clock starts (only the resolve is timed).
+            var hp = byPath ? HostTitlePath(ra) : null;
             var t0 = Stopwatch.GetTimestamp();
-            var res = db.ResolveParallelPlace(A, ra, B, null, links);
-            (links ? timesFull : timesRefs).Add(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+            var res = byPath
+                ? (hp is { Count: > 0 } ? db.ResolveParallelPlace(A, null, B, hp, false) : new ParallelPlaceResult())
+                : db.ResolveParallelPlace(A, ra, B, null, links);
+            (byPath ? timesPath : links ? timesFull : timesRefs).Add(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
             var pt = Cite(tb); var pa = Cite(ra);
             if (pt == null) continue;
             n++;
@@ -164,7 +227,7 @@ void Score(string name, int A, int B, List<(int A, int B)> truth)
             mix[res.Method] = mix.GetValueOrDefault(res.Method) + 1;
             // A citation lookup that fell to the TOC: the two citations' shapes (per field, one letter per
             // word: t = text, N = numeral) and which fields share words.
-            if (!links && res.Method == "toc" && masked++ < 3)
+            if (mode == "refs" && res.Method == "toc" && masked++ < 3)
             {
                 string? hr = HeRef(ra), ht = HeRef(tb);
                 Console.WriteLine($"MASK {name,-16} reader={Mask(hr)} truth={Mask(ht)} shared={Shared(hr, ht)}");
@@ -174,14 +237,20 @@ void Score(string name, int A, int B, List<(int A, int B)> truth)
             // Right siman / seif = that of ANY line the reader's line links to (as inLinks), not only the first.
             bool linked = linkedTo[ra].Contains(res.TargetLineId.Value);
             if (linked) inLinks++;
-            var pr = Cite(res.TargetLineId.Value);
+            // A heading line (a TOC result) has no citation: the first cited line of its section stands for it.
+            var pr = Cite(res.TargetLineId.Value) ?? CiteAfter(res.TargetLineId.Value);
             if (pr == null) { if (linked) { siman++; seif++; } continue; }
             var rights = linkedTo[ra].Select(id => Cite(id)).Where(x => x != null).Select(x => x!.Value).ToList();
             if (linked || rights.Any(x => x.Siman == pr.Value.Siman)) siman++;
+            else if (wrongMasked++ < 8)
+            {
+                // Wrong siman: field shapes and keys (part index in its book's profile / siman / seif).
+                Console.WriteLine($"WRONG {name,-16} {mode} {res.Method} reader={Mask(HeRef(ra))} found={Mask(HeRef(res.TargetLineId.Value))} truth={Mask(HeRef(tb))} keys reader={K(A, pa)} found={K(B, pr)} truth={K(B, pt)} lines r={ra} f={res.TargetLineId} t={tb}");
+            }
             if (linked || rights.Any(x => x.Siman == pr.Value.Siman && x.Seif == pr.Value.Seif)) seif++;
         }
         if (n == 0) { Console.WriteLine($"PAIR {name} no cited truth"); return; }
-        Console.WriteLine($"PAIR {name,-16} {(links ? "full" : "refs")} n={n,4} siman={100.0 * siman / n,5:F1}% seif={100.0 * seif / n,5:F1}% line={100.0 * line / n,5:F1}% inLinks={100.0 * inLinks / n,5:F1}% none={100.0 * none / n,5:F1}% truthSameN2={100.0 * sameN2 / n,5:F1}% {string.Join(" ", mix.Select(kv => kv.Key + ":" + kv.Value))}");
+        Console.WriteLine($"PAIR {name,-16} {mode} n={n,4} siman={100.0 * siman / n,5:F1}% seif={100.0 * seif / n,5:F1}% line={100.0 * line / n,5:F1}% inLinks={100.0 * inLinks / n,5:F1}% none={100.0 * none / n,5:F1}% truthSameN2={100.0 * sameN2 / n,5:F1}% {string.Join(" ", mix.Select(kv => kv.Key + ":" + kv.Value))}");
     }
 }
 
@@ -210,6 +279,7 @@ foreach (int b in bases.Where(b => label[b] is "OC" or "Tur"))
 string Stats(List<double> t) { t.Sort(); return t.Count == 0 ? "n=0" : $"n={t.Count} median={t[t.Count / 2]:F2}ms p95={t[(int)(t.Count * 0.95)]:F2}ms max={t[^1]:F2}ms"; }
 Console.WriteLine($"TIMING refs-only warm {Stats(timesRefs)}");
 Console.WriteLine($"TIMING full warm {Stats(timesFull)}");
+Console.WriteLine($"TIMING title path warm {Stats(timesPath)}");
 
 // Each resolver statement on its own (the same SQL strings Core runs): its query plan once, then its
 // time over the sampled reader lines. ASCII only (plans name tables and indexes).
