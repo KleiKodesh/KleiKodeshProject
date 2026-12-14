@@ -1277,8 +1277,25 @@ export function useFastDocViewEditor(options: {
       event.stopPropagation()
       editTrail('move in turn', () => ({ key: event.key, pendingInputs, awaitingCaret, replay: replay.pending }))
       replay.push({ type: 'action', data: null, action: () => {
+        // a character step inside a paragraph moves the model's caret itself (cursorMoveCommands.ts _moveLeft /
+        // _moveRight: the model position +-1), as the inputs left it; the keys after it are typed there
+        const from = modelCaretFor(movesBefore)
+        const rtl = host.value ? hostWindow.getComputedStyle(host.value).direction === 'rtl' : false
+        const step = move.alter !== 'move' || move.granularity !== 'character' ? 0
+          : move.direction === 'backward' ? -1 : move.direction === 'forward' ? 1
+            : (move.direction === 'left') !== rtl ? -1 : 1
+        const text = from && step ? session.knownText(from.block) : undefined
+        if (from && step && text !== undefined && from.offset + step >= 0 && from.offset + step <= text.length) {
+          const place = { block: from.block, offset: from.offset + step }
+          caretMoves++
+          modelCaret = place
+          modelCaretMoves = caretMoves
+          virtual = null
+          void placeCaretWhenDrawn(place)
+          return
+        }
         const selection = hostWindow.getSelection()
-        // the DOM caret at the model's (the inputs' last caret, placed once drawn) - then the user's move from there
+        // otherwise the DOM caret at the model's (the inputs' last caret, placed once drawn) - then the user's move from there
         userMovedCaret()
         virtual = null
         for (let i = 0; i < move.times; i++) selection?.modify(move.alter, move.direction, move.granularity)
