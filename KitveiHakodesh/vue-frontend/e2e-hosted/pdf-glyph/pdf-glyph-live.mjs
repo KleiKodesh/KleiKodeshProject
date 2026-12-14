@@ -95,8 +95,12 @@ for (const { pdf, boxes } of PDFS) {
   const png = `app-${pdf}.png`
   // The canvas pixels pdf.js drew, not a screenshot (an overlay on the page would land in a screenshot).
   const dataUrl = await pageView.locator('canvas').first().evaluate((c) => c.toDataURL('image/png'))
+  // The scale pdf.js drew at (PDFPageView's --scale-factor = viewport.scale; device scale factor 1): the canvas size
+  // is rounded, so canvas width / page width is not the drawing scale.
+  const scale = Number(await pageView.evaluate((p) => getComputedStyle(p).getPropertyValue('--scale-factor')))
+  if (!(scale > 0)) fail(`${pdf}: reader page has no --scale-factor`)
   fs.writeFileSync(path.join(testDir, png), Buffer.from(dataUrl.split(',')[1], 'base64'))
-  captures.push({ name: `reader-${pdf}`, png, pdf, page: 0, boxes })
+  if (scale > 0) captures.push({ name: `reader-${pdf}`, png, pdf, page: 0, boxes, scale })
   const layer = await page.evaluate(() => {
     const p = document.querySelector('.page[data-page-number="1"]')
     const c = p.querySelector('canvas')
@@ -120,7 +124,7 @@ for (const { pdf, boxes } of PDFS) {
       css: `${Math.round(c.getBoundingClientRect().width)}x${Math.round(c.getBoundingClientRect().height)}`,
     }
   })
-  console.log(`RESULT reader ${pdf}: drawn in ${drawnMs} ms, canvas ${layer.canvas} (css ${layer.css}), text spans ${layer.spans}, ` +
+  console.log(`RESULT reader ${pdf}: drawn in ${drawnMs} ms, scale ${scale}, canvas ${layer.canvas} (css ${layer.css}), text spans ${layer.spans}, ` +
     `selected chars ${layer.selected}, user-select ${layer.userSelect}`)
   if (!(layer.spans > 0)) fail(`${pdf}: no text layer spans`)
   if (!(layer.selected > 0) || layer.userSelect === 'none') fail(`${pdf}: text layer not selectable`)
@@ -163,7 +167,7 @@ for (const { pdf, boxes } of PDFS) {
         await harness.waitForTimeout(300) // the worker's frame reaches the page canvas
         await harness.locator('canvas').screenshot({ path: path.join(testDir, out) })
       }
-      captures.push({ name: `${via}-${pdf}`, png: out, pdf, page: 0, boxes })
+      captures.push({ name: `${via}-${pdf}`, png: out, pdf, page: 0, boxes, scale: 2 })
       console.log(`RESULT ${via} ${pdf}: opened, ${r.pages} page(s), page 1 drawn`)
     } catch (e) {
       fail(`${via} ${pdf}: ${String(e).slice(0, 300)}`)
@@ -193,7 +197,7 @@ for (const mode of MODES) {
         await harness.waitForTimeout(300) // the worker's frame reaches the page canvas
         await harness.locator('canvas').screenshot({ path: path.join(testDir, out) })
       }
-      captures.push({ name: `mode-${mode.name}-${pdf}`, png: out, pdf, page: 0, boxes })
+      captures.push({ name: `mode-${mode.name}-${pdf}`, png: out, pdf, page: 0, boxes, scale: 2 })
       console.log(`RESULT mode ${mode.name} ${pdf}: renderer worker ${r.rendererWorker}, canvas ${r.width}x${r.height}, ` +
         `glyph errors ${glyphErrors.length - before}`)
       if (mode.worker !== undefined && r.rendererWorker !== mode.worker) fail(`mode ${mode.name} ${pdf}: renderer worker ${r.rendererWorker}, expected ${mode.worker}`)

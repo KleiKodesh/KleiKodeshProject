@@ -18,6 +18,8 @@ jobs:
   pdf-glyph:
     runs-on: windows-latest
     timeout-minutes: 40
+    outputs:
+      uploaded: ${{ steps.upload.outcome }}
     defaults:
       run:
         shell: pwsh
@@ -101,8 +103,35 @@ jobs:
           Stop-Process -Id $preview.Id -Force -ErrorAction SilentlyContinue
           exit $code
 
-      - name: Compare with PDFium
+      # The PDFium reference is made on Linux, like the fork's own CI: PDFium substitutes differently on Windows
+      # (cfx_fontmapper.cpp, `#if !BUILDFLAG(IS_WIN)` around the Symbol font), and the fork ports the non-Windows path.
+      - name: Hand the captures to the compare job
+        id: upload
         if: ${{ !cancelled() && steps.live.conclusion != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: glyph-captures
+          retention-days: 3
+          path: |
+            glyph-test/*.pdf
+            glyph-test/*.png
+            glyph-test/*.json
+            fork-subst/*.py
+
+  compare:
+    needs: pdf-glyph
+    # Also after failed live checks (the captures that were made still get compared), not when nothing was uploaded.
+    if: ${{ !cancelled() && needs.pdf-glyph.outputs.uploaded == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: KitveiHakodesh/vue-frontend/e2e-hosted/pdf-glyph
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/download-artifact@v4
+        with: { name: glyph-captures, path: captures }
+      - name: Compare with PDFium (Linux)
         run: |
-          python KitveiHakodesh/vue-frontend/e2e-hosted/pdf-glyph/app_compare.py $env:TEST_DIR "$env:TEST_DIR/captures.json" $env:FORK_DIR
-          exit $LASTEXITCODE
+          python -m pip install --quiet pypdfium2 pillow numpy
+          python KitveiHakodesh/vue-frontend/e2e-hosted/pdf-glyph/app_compare.py captures/glyph-test captures/glyph-test/captures.json captures/fork-subst

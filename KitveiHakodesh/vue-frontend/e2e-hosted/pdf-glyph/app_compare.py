@@ -2,8 +2,8 @@
 """Compares the PDF glyph live test's captures with PDFium (pypdfium2), with the pdf.js fork's own check
 (test/pdfium_subst/compare.py: ink ratio 0.9-1.1, centroid 1.5 px, ink box 3 px per text box).
 
-Each capture: {"name", "png", "pdf", "page", "boxes"}. The PDFium render is made at the capture's own scale
-(capture width / page width), with the fork's "no system fonts" setup (render_pdfium.py), and cropped or
+Each capture: {"name", "png", "pdf", "page", "boxes", "scale"}. The PDFium render is made at the scale pdf.js
+drew at, with the fork's "no system fonts" setup (render_pdfium.py), and cropped or
 padded with white to the capture's size. Exits non-zero when any capture fails.
 
 Usage: app_compare.py TEST_DIR CAPTURES.json FORK_SUBST_DIR
@@ -30,7 +30,8 @@ for cap in captures:
     page = doc[cap["page"]]
     shot = Image.open(os.path.join(test_dir, cap["png"])).convert("RGB")
     w, h = shot.size
-    scale = w / page.get_width()
+    # The scale pdf.js drew at (the canvas size is rounded, so its width / page width is not exact).
+    scale = cap["scale"]
     ref = page.render(scale=scale, optimize_mode="lcd").to_pil().convert("RGB")
     canvas = Image.new("RGB", (w, h), "white")
     canvas.paste(ref.crop((0, 0, min(w, ref.width), min(h, ref.height))), (0, 0))
