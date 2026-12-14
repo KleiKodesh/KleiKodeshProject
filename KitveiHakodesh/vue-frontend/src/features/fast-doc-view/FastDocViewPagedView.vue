@@ -189,6 +189,10 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
         if (oldLast + 1 < old.length) weights.set(old.subarray(oldLast + 1), newLast + 1)
         source.weights = weights
       }
+      // the counts as of the last refresh move with the edit too, until the next refresh brings the service's own
+      const known = Math.max(0, indexState.known + delta)
+      indexState = { ...indexState, known,
+        settled: indexState.complete ? known : indexState.settled > oldLast ? indexState.settled + delta : Math.min(indexState.settled, known) }
     },
     /** Index data that grows with the index: weights, sections, saved page breaks. */
     async refresh() {
