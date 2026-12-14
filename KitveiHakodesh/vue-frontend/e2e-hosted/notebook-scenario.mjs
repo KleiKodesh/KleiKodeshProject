@@ -436,7 +436,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       return { block: Number(b.dataset.block), offset: r.toString().length, text: b.textContent }
     })
     const lineCaret = await caretNow()
-    if (!lineCaret || lineCaret.text !== 'שורה בעמודים') throw new Error(`the caret is not on the typed line: ${JSON.stringify(lineCaret)}`)
+    // (the row's text may carry a note mark drawn after it, e.g. "1")
+    if (!lineCaret || !lineCaret.text.startsWith('שורה בעמודים') || lineCaret.offset !== 'שורה בעמודים'.length) throw new Error(`the caret is not at the end of the typed line: ${JSON.stringify(lineCaret)}`)
     await page.keyboard.press('ס')                                    // in flight ...
     await page.evaluate((b) => window.__fastDocViewTest.refetchRange(b, b), lineCaret.block)   // ... while the row is laid out again
     await page.keyboard.press('ע')                                    // the next key
@@ -1045,8 +1046,10 @@ $z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
     }, [BOOK_ID + 1, markTitle])
     await waitFor('the custom-mark notebook drawn', async () => (await pageParagraphs(page)).includes('אבגדהו'), 30_000)
       .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
-    const marked = await page.evaluate(() => document.querySelector('[data-fast-doc-view-text-root] .note-reference')?.getAttribute('data-note-mark-length'))
-    if (marked !== '2') throw new Error(`the custom mark's length is not drawn: ${marked}`)
+    // the row of this notebook (another notebook's tab may still hold numbered notes in the page)
+    const marked = await page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root]')]
+      .find((r) => r.textContent.includes('אבגדהו'))?.querySelector('.note-reference')?.outerHTML ?? null)
+    if (!marked?.includes('data-note-mark-length="2"')) throw new Error(`the custom mark's length is not drawn: ${marked}`)
     await caretToEnd()
     await page.keyboard.press('Control+h')
     const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
