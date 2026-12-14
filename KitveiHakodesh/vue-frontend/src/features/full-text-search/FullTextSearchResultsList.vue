@@ -294,7 +294,7 @@ function resultTitle(result: FullTextSearchResult): string {
   // Shares resultReference with the copy path so a citation reads the same whether it
   // is hovered or pasted.
   const library = bookLibraryOf(result)
-  // No current-tab / new-tab hint: FTS results always open a new tab in the desktop app.
+  // No current-tab / new-tab hint: the search bar's tab toggle says where a click opens.
   return library ? `${referenceOf(result)}\n${library}` : referenceOf(result)
 }
 

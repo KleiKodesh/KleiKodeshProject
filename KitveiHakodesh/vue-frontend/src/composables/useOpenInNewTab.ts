@@ -1,5 +1,6 @@
 import { hasNativeChromeTabs } from '@/webview-host/bridge'
 import { t, tHe } from '@/i18n'
+import { useSettingsStore } from '@/stores/settingsStore'
 
 /**
  * Should activating an item open it in a NEW tab instead of the current one?
@@ -29,6 +30,16 @@ export function wantsNewTab(event?: MouseEvent | KeyboardEvent | null): boolean 
  * desktop app. VSTO and dev have no tab strip, so there it stays in place.
  */
 export const OPENS_ALWAYS_IN_NEW_TAB = hasNativeChromeTabs
+
+/**
+ * Full-text search results (library, user space, HebrewBooks): the search bar's toggle picks what a plain click does in the
+ * desktop app - a new tab (default) or the current tab - and Ctrl/middle-click does the other. VSTO and dev have no tab
+ * strip: always the current tab. `withModifier` = the gesture asked for the other one (wantsNewTab).
+ */
+export function searchResultOpensNewTab(withModifier: boolean): boolean {
+  if (!hasNativeChromeTabs) return false
+  return useSettingsStore().searchOpenInNewTab !== withModifier
+}
 
 /**
  * Hover-tooltip hint (Hebrew) teaching how to open an item, one gesture per line

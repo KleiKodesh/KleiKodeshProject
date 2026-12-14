@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '@/i18n'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 import { useAnimatedPlaceholder } from '@/composables/useAnimatedPlaceholder'
 import {
   IconSearch20Regular,
@@ -19,6 +19,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import RecentSearchesDropdown from '@/components/common/RecentSearchesDropdown.vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { hasNativeChromeTabs } from '@/webview-host/bridge'
 import { useRecentSearches } from '@/composables/useRecentSearches'
 import { atPartAtCaret, useAtBookSuggestions } from './useAtBookSuggestions'
 import type { FullTextSearchSortOrder } from './fullTextSearchTypes'
@@ -81,6 +82,9 @@ const emit = defineEmits<{
 
 /** Results show only their headers (every search page shares it); each row can still be flipped on its own. */
 const settingsStore = useSettingsStore()
+
+/** The tab icon's cut-out mask id (unique per bar). */
+const tabMaskId = `tab-plus-cut-${useId()}`
 
 const filterBtnRef = ref<HTMLElement | null>(null)
 const optionsBtnRef = ref<HTMLElement | null>(null)
@@ -285,6 +289,32 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
       >
         <IconArrowMaximizeVertical20Regular v-if="settingsStore.searchHeadersOnly" />
         <IconArrowMinimizeVertical20Regular v-else />
+      </button>
+      <!-- Where a plain click on a result opens (Ctrl/middle-click: the other); only the desktop app has tabs. -->
+      <button
+        v-if="hasNativeChromeTabs"
+        class="bar-btn"
+        type="button"
+        :title="settingsStore.searchOpenInNewTab ? $t('fullTextSearch.bar.opensNewTab') : $t('fullTextSearch.bar.opensCurrentTab')"
+        @click.stop="settingsStore.searchOpenInNewTab = !settingsStore.searchOpenInNewTab"
+      >
+        <!-- Fluent's TabDesktop; in new-tab mode it gets TabAdd's circled plus at its bottom-right, cut out of the tab as TabAdd draws it. -->
+        <svg viewBox="0 0 20 20" width="1em" height="1em" aria-hidden="true">
+          <mask :id="tabMaskId">
+            <rect width="20" height="20" fill="white" />
+            <circle cx="14.5" cy="14.5" r="5.5" fill="black" />
+          </mask>
+          <path
+            fill="currentColor"
+            :mask="settingsStore.searchOpenInNewTab ? `url(#${tabMaskId})` : undefined"
+            d="M2.997 5.5a2.5 2.5 0 0 1 2.5-2.5h9a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1-2.5 2.5h-9a2.5 2.5 0 0 1-2.5-2.5zm13 .5v-.5a1.5 1.5 0 0 0-1.5-1.5h-5.5v1.5a.5.5 0 0 0 .5.5zm-8-2h-2.5a1.5 1.5 0 0 0-1.5 1.5v9a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5V7h-6.5a1.5 1.5 0 0 1-1.5-1.5z"
+          />
+          <path
+            v-if="settingsStore.searchOpenInNewTab"
+            fill="currentColor"
+            d="M19 14.5a4.5 4.5 0 1 1-9 0a4.5 4.5 0 0 1 9 0m-4-2a.5.5 0 0 0-1 0V14h-1.5a.5.5 0 0 0 0 1H14v1.5a.5.5 0 0 0 1 0V15h1.5a.5.5 0 0 0 0-1H15z"
+          />
+        </svg>
       </button>
     </template>
     <div class="query-field">

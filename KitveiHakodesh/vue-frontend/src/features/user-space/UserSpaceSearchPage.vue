@@ -6,7 +6,7 @@ import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import { watchDebounced } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
-import { OPENS_ALWAYS_IN_NEW_TAB } from '@/composables/useOpenInNewTab'
+import { searchResultOpensNewTab } from '@/composables/useOpenInNewTab'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -230,7 +230,7 @@ function fileName(path: string): string {
   return path.substring(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
 }
 
-/** Opens the file in FastDocView at the hit paragraph (a PDF page hit: the PDF reader at the page), in the results' own tab (Back returns to them); from the side panel in a new tab, so the results stay. */
+/** Opens the file in FastDocView at the hit paragraph (a PDF page hit: the PDF reader at the page), in the current tab or a new one (the search bar's toggle, Ctrl / ⌘ flips it). */
 async function openHit(path: string, blockIndex: number, isNote = false, isPdfPage = false, openInNewTab = false) {
   try {
     await openHitTab(path, blockIndex, isNote, isPdfPage, openInNewTab)
@@ -241,17 +241,18 @@ async function openHit(path: string, blockIndex: number, isNote = false, isPdfPa
 }
 
 async function openHitTab(path: string, blockIndex: number, isNote: boolean, isPdfPage: boolean, openInNewTab: boolean) {
-  // User space FTS hits always open their own tab in the desktop app (OPENS_ALWAYS_IN_NEW_TAB).
-  openInNewTab ||= OPENS_ALWAYS_IN_NEW_TAB
+  // The search bar's toggle picks a plain click's tab, Ctrl/middle-click the other (searchResultOpensNewTab) - in the side
+  // panel too, where the current tab is the main area's active tab (openTargetTabId).
+  openInNewTab = searchResultOpensNewTab(openInNewTab)
   const name = fileName(path)
   const dot = name.lastIndexOf('.')
   const title = dot > 0 ? name.substring(0, dot) : name
   if (isPdfPage) {
-    // The same rule as a document: the results' own tab (Back returns to them), a new tab for Ctrl / ⌘ or the side panel.
+    // The same rule as a document: the current tab (Back returns to the results) or a new tab, as the toggle and Ctrl / ⌘ say.
     // The search's query goes in the PDF's search bar, so the hit shows marked (the bar reads the same query language).
     const searched = folderSearch.searchedWith()
     const pdf = { route: '/pdf-view' as const, title, localFileName: name, localFilePath: path, pdfInitialPage: blockIndex, pdfInitialSearch: searched ?? undefined }
-    const pdfTabId = inSidePanel || openInNewTab
+    const pdfTabId = openInNewTab
       ? paneNavigation.openTab(pdf).id
       : (tabStore.updateTab(paneNavigation.openTargetTabId, { ...pdf, localFileVirtualUrl: undefined, isOtzariaAddin: false }), paneNavigation.openTargetTabId)
     await localFileStore.restoreTab(pdfTabId)
@@ -263,8 +264,8 @@ async function openHitTab(path: string, blockIndex: number, isNote: boolean, isP
   const opened = folderSearch.searchedWith()
   const hitState = { fastDocViewBlockIndex: blockIndex, fastDocViewBlockOffset: 0, fastDocViewPagesView: false, ...(opened ? { fastDocViewPendingSearch: { ...opened, inNotes: isNote, keepFocus: inSidePanel } } : {}) }
   // The page reads its start block from the tab's view state when it mounts, so the state is written BEFORE the tab navigates.
-  if (inSidePanel || openInNewTab) {
-    // Ctrl / ⌘ held, or the results stay beside the document: a NEW tab, opened complete (one history frame - a bare tab patched afterwards left a blank first frame).
+  if (openInNewTab) {
+    // A NEW tab, opened complete (one history frame - a bare tab patched afterwards left a blank first frame).
     const targetTabId = paneNavigation.openTab(destination).id
     await tabStore.setTabViewState(targetTabId, hitState)
     return

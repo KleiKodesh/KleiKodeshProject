@@ -66,6 +66,7 @@ const KEYS = {
   SETTINGS_SEARCH_CONTEXT_MARGIN: 'search.contextMargin',
   SETTINGS_SEARCH_SEMANTIC: 'search.semantic',
   SETTINGS_SEARCH_HEADERS_ONLY: 'search.headersOnly',
+  SETTINGS_SEARCH_OPEN_IN_NEW_TAB: 'search.openInNewTab',
   SETTINGS_SEARCH_MAX_WORD_DISTANCE: 'search.maxWordDistance',
   SETTINGS_SEARCH_REQUIRE_ORDERED: 'search.requireOrdered',
   SETTINGS_SEARCH_EXPAND_KETIV: 'search.expandKetiv',
@@ -278,6 +279,8 @@ const DEFAULTS = {
   searchSemantic: false,
   // Search results show only their headers (each row can still be opened on its own).
   searchHeadersOnly: false,
+  // Desktop app: a plain click on a search result opens a new tab (Ctrl/middle-click: the current tab); false flips the two.
+  searchOpenInNewTab: true,
   // Full-text search options
   searchMaxWordDistance: 10,
   searchRequireOrdered: false,
@@ -448,6 +451,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const searchContextMarginWords = ref(DEFAULTS.searchContextMarginWords)
   const searchSemantic = ref(DEFAULTS.searchSemantic)
   const searchHeadersOnly = ref(DEFAULTS.searchHeadersOnly)
+  const searchOpenInNewTab = ref(DEFAULTS.searchOpenInNewTab)
   const searchMaxWordDistance = ref(DEFAULTS.searchMaxWordDistance)
   const searchRequireOrdered = ref(DEFAULTS.searchRequireOrdered)
   const searchExpandKetiv = ref(DEFAULTS.searchExpandKetiv)
@@ -693,6 +697,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_SEARCH_CONTEXT_MARGIN, searchContextMarginWords)
     loadSetting(KEYS.SETTINGS_SEARCH_SEMANTIC, searchSemantic)
     loadSetting(KEYS.SETTINGS_SEARCH_HEADERS_ONLY, searchHeadersOnly)
+    loadSetting(KEYS.SETTINGS_SEARCH_OPEN_IN_NEW_TAB, searchOpenInNewTab)
     loadSetting(KEYS.SETTINGS_SEARCH_MAX_WORD_DISTANCE, searchMaxWordDistance)
     loadSetting(KEYS.SETTINGS_SEARCH_REQUIRE_ORDERED, searchRequireOrdered)
     loadSetting(KEYS.SETTINGS_SEARCH_EXPAND_KETIV, searchExpandKetiv)
@@ -817,6 +822,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(searchContextMarginWords, KEYS.SETTINGS_SEARCH_CONTEXT_MARGIN)
   persistSetting(searchSemantic, KEYS.SETTINGS_SEARCH_SEMANTIC)
   persistSetting(searchHeadersOnly, KEYS.SETTINGS_SEARCH_HEADERS_ONLY)
+  persistSetting(searchOpenInNewTab, KEYS.SETTINGS_SEARCH_OPEN_IN_NEW_TAB)
   persistSetting(searchMaxWordDistance, KEYS.SETTINGS_SEARCH_MAX_WORD_DISTANCE)
   persistSetting(searchRequireOrdered, KEYS.SETTINGS_SEARCH_REQUIRE_ORDERED)
   persistSetting(searchExpandKetiv, KEYS.SETTINGS_SEARCH_EXPAND_KETIV)
@@ -1035,6 +1041,7 @@ export const useSettingsStore = defineStore('settings', () => {
     searchContextMarginWords.value = DEFAULTS.searchContextMarginWords
     searchSemantic.value = DEFAULTS.searchSemantic
     searchHeadersOnly.value = DEFAULTS.searchHeadersOnly
+    searchOpenInNewTab.value = DEFAULTS.searchOpenInNewTab
     searchMaxWordDistance.value = DEFAULTS.searchMaxWordDistance
     searchRequireOrdered.value = DEFAULTS.searchRequireOrdered
     searchExpandKetiv.value = DEFAULTS.searchExpandKetiv
@@ -1103,7 +1110,7 @@ export const useSettingsStore = defineStore('settings', () => {
     showClock,
     dateBarPinned,
     toolbarVisible, toolbarPosition, pdfToolbarPosition,
-    defaultAutoSyncCommentary, setupDone, termsAccepted, midotDisclaimerAccepted, addressBarHintDone, searchContextMarginWords, searchSemantic, searchHeadersOnly,
+    defaultAutoSyncCommentary, setupDone, termsAccepted, midotDisclaimerAccepted, addressBarHintDone, searchContextMarginWords, searchSemantic, searchHeadersOnly, searchOpenInNewTab,
     searchMaxWordDistance, searchRequireOrdered, searchExpandKetiv, searchExpandInflections, searchExpandSynonyms, searchWildcardPrefix, searchWildcardSuffix, searchGrammarPrefix, searchGrammarSuffix, searchFuzzy,
     copyStripNikkud, copyStripTeamim, copyStripModernPunctuation, copyCleanFlags,
     fastDocViewIgnoreMargins,

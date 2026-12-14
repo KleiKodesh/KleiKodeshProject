@@ -7,7 +7,7 @@ import { watchDebounced } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
-import { OPENS_ALWAYS_IN_NEW_TAB } from '@/composables/useOpenInNewTab'
+import { searchResultOpensNewTab } from '@/composables/useOpenInNewTab'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useTabStore } from '@/stores/tabStore'
 import { useLocalFileStore } from '@/stores/localFileStore'
@@ -257,7 +257,7 @@ function bookNumber(path: string): string {
 /** Opens the book's PDF at the hit page, with the search in its search bar; in the results' own tab (Back returns to them). */
 async function openHit(path: string, page: number, _isNote = false, isPdfPage = false, openInNewTab = false) {
   try {
-    openInNewTab ||= OPENS_ALWAYS_IN_NEW_TAB
+    openInNewTab = searchResultOpensNewTab(openInNewTab)
     const name = path.substring(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
     const title = pathDisplay.titleOf(path, false) || bookNumber(path)
     const pdf = {

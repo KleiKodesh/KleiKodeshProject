@@ -15,6 +15,8 @@
     "searchOptions": "Search options",
     "headersOnly": "Show headers only",
     "showFull": "Show results in full",
+    "opensNewTab": "Results open in a new tab\nCtrl+click: current tab\nClick to switch",
+    "opensCurrentTab": "Results open in the current tab\nCtrl+click: new tab\nClick to switch",
     "cancelSearch": "Cancel search",
     "folderSearch": "Choose a folder and search its files",
     "search": "Search",
