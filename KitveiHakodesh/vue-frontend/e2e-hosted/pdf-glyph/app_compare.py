@@ -45,4 +45,4 @@ for cap in captures:
         failed.append(cap["name"])
 print(f"\nRESULT compare: {len(captures) - len(failed)} of {len(captures)} captures match PDFium"
       + (f"; failed: {', '.join(failed)}" if failed else ""))
-sys.exit(1 if failed else 0)
+sys.exit(1 if failed or not captures else 0)
