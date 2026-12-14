@@ -681,7 +681,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     }
     await waitFor('the key one letter back from the end', async () => (await nonEmpty()).at(-1) === 'חץאסב', 15_000)
       .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify((await nonEmpty()).slice(-2))}`) })
-    return 'paste, two queued keys, ArrowRight (RTL: back), a key: "חץאסב"'
+    await saveAndRead((d) => d.paragraphs.includes('חץאסב'), 'the arrow-in-turn line')
+    return 'paste, two queued keys, ArrowRight (RTL: back), a key: "חץאסב" (page and docx)'
   })
 
   await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {
