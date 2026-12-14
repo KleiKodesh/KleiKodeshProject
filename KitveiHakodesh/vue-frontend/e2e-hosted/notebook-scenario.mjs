@@ -418,7 +418,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const reasonsAfter = (await fdv()).editorKeysViaModelReasons ?? {}
     const reasons = Object.fromEntries(Object.entries(reasonsAfter).map(([k, v]) => [k, v - (reasonsBefore[k] ?? 0)]).filter(([, v]) => v > 0))
     log(`pages after Enter: keys via the model, by reason: ${JSON.stringify(reasons)}`)
-    // NOT yet local: keys typed while the pages lay the new paragraph out go through the model (measured, reported)
+    if (viaModel !== 0) throw new Error(`keys typed in the Pages view right after Enter took the model path: ${viaModel} (want every key local); reasons ${JSON.stringify(reasons)}`)
+    // every key local: a key whose row the Pages relayout has off the page for a frame waits for the row and is typed there
     const perf = [...perfBeforeLine, ...lineKeys.map((ms) => ({ key: 'x', ms }))]
     const keys = perf.filter((p) => p.key.length === 1).map((p) => p.ms)
     result('pages.keydown-to-paint.char.median.ms', fmt(median(keys))); result('pages.enter-relayout.ms', fmt(relayout))
@@ -830,23 +831,30 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await waitFor('queued Down', async () => { const r = await rowsNow(); return r.at(-2).includes('וי') && r.at(-1).includes('ל') && r.at(-1).length === 'גטראשוןדה'.length + 1 }, 15_000)
       .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
     await settle()
-    // PageUp queued: the key lands rows above; PageDown queued: back in the last row
-    const before = await rowsNow()
-    await gatedPaste('מ', async () => { await page.keyboard.press('PageUp'); await page.keyboard.type('נ') })
+    // PageUp queued: the key lands in a row above the paste's; PageDown queued: in a row below it
+    const all = async () => pageParagraphs(page)
+    const before = await all()
     const count = (rows, letter) => rows.join('').split(letter).length - 1
-    await waitFor('queued PageUp', async () => { const r = await rowsNow(); return count(r, 'נ') === count(before, 'נ') + 1 && r.at(-1).includes('מ') }, 15_000)
-      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-3))}`) })
+    await gatedPaste('מ', async () => { await page.keyboard.press('PageUp'); await page.keyboard.type('נ') })
+    await waitFor('queued PageUp', async () => { const r = await all(); return count(r, 'נ') === count(before, 'נ') + 1 && count(r, 'מ') === count(before, 'מ') + 1 }, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await all()).slice(-6))}`) })
     await settle()
-    const afterUp = await rowsNow()
-    if (afterUp.at(-1).includes('נ')) throw new Error(`queued PageUp: the key stayed in the last row: ${JSON.stringify(afterUp.slice(-2))}`)
-    await page.keyboard.press('Control+End')
-    await page.keyboard.press('PageUp')
+    const afterUp = await all()
+    const pastedUp = afterUp.length - 1 - [...afterUp].reverse().findIndex((x) => x.includes('מ'))
+    const newN = afterUp.findIndex((x, i) => x.split('נ').length - 1 > (before[i] ?? '').split('נ').length - 1)
+    if (!(newN >= 0 && newN < pastedUp)) throw new Error(`queued PageUp: the key in row ${newN}, the paste in row ${pastedUp} (want above)`)
+    await page.keyboard.press('Control+Home')
     await settle()
-    await gatedPaste('ס', async () => { await page.keyboard.press('PageDown'); await page.keyboard.press('PageDown'); await page.keyboard.type('ת') })
-    await waitFor('queued PageDown', async () => (await rowsNow()).at(-1).includes('ת'), 15_000)
-      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await gatedPaste('ס', async () => { await page.keyboard.press('PageDown'); await page.keyboard.type('ת') })
+    await waitFor('queued PageDown', async () => { const r = await all(); return count(r, 'ס') === count(afterUp, 'ס') + 1 && count(r, 'ת') === count(afterUp, 'ת') + 1 }, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await all()).slice(0, 6))}`) })
+    await settle()
+    const afterDown = await all()
+    const rowS = afterDown.findIndex((x, i) => x.split('ס').length - 1 > (afterUp[i] ?? '').split('ס').length - 1)
+    const rowT = afterDown.findIndex((x, i) => x.split('ת').length - 1 > (afterUp[i] ?? '').split('ת').length - 1)
+    if (!(rowS >= 0 && rowT > rowS)) throw new Error(`queued PageDown: the key in row ${rowT}, the paste in row ${rowS} (want below)`)
     await saveAndRead((d) => d.paragraphs.some((x) => x.startsWith('גטראשוןד')), 'queued navigation')
-    return 'queued Home, End, Up, Down, PageUp, PageDown: each key where the move put the caret'
+    return `queued Home, End, Up, Down; PageUp (key row ${newN} above paste row ${pastedUp}), PageDown (key row ${rowT} below paste row ${rowS})`
   })
 
   await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {

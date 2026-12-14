@@ -1125,6 +1125,17 @@ export function useFastDocViewEditor(options: {
       if (typing) typing.checkDrawn = !targetPlaces || type.startsWith('delete')
       return
     }
+    // the caret's row is being laid out again right now (a Pages relayout has taken it off the page for a frame): the key
+    // waits for the row and is typed there, as a key waits for an Enter's new row (VS Code: the key is the model's at the
+    // model's cursor, the view draws it with the row - cursor.ts / viewModelImpl.ts; here the row comes back a frame later)
+    if (refusedBecause === 'not drawn' && !replay.typingNow && !caretWordDelete && typedAt?.[0] && typedAt[1]
+        && typedAt[0].block === typedAt[1].block && typedAt[0].offset === typedAt[1].offset && textKnownHere(typedAt[0].block) !== undefined) {
+      event.preventDefault()
+      editTrail('key waits for its row', () => ({ type, at: typedAt[0] }))
+      caretSoon(typedAt[0])
+      replay.push({ type, data: text })
+      return
+    }
     keysViaModel++
     if (caretWordDelete) refusedBecause = 'word delete'
     viaModelReasons[refusedBecause] = (viaModelReasons[refusedBecause] ?? 0) + 1
