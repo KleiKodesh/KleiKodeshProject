@@ -75,6 +75,11 @@ def plan(shards, out):
         else:
             chosen.append(lst[-1])
         print('%-8s %3d builds, newest %s' % (wv, len(lst), lst[-1]['os_build']))
+    only = [x.strip() for x in os.environ.get('SNAP_ONLY', '').split(',') if x.strip()]
+    if only:
+        chosen = [r for r in sorted(rows.values(), key=lambda r: build_key(r['os_build'])) if r['os_build'] in only]
+        if not chosen:
+            print('::warning::no build matches', only)
     print('chosen:', len(chosen))
     parts = [chosen[i::shards] for i in range(shards)]
     json.dump(parts, open(out, 'w'))
@@ -113,6 +118,10 @@ def run(plan_file, shard, out):
             try:
                 open(pp, 'wb').write(fetch(pdb_url(dll)))
                 p = subprocess.run([sys.executable, checker, dp, pp], capture_output=True, text=True, timeout=600)
+                if os.environ.get('SNAP_DUMP') == 'true':
+                    print('::group::dump %s' % r['os_build'])
+                    print(p.stderr)
+                    print('::endgroup::')
                 if p.returncode:
                     row['error'] = ((p.stderr or p.stdout).strip().splitlines() or ['exit %d' % p.returncode])[-1][:200]
                 else:

@@ -177,8 +177,8 @@ def snap2_iids():
         if not ifaces or ifaces[0] not in ('ISnapComponent', 'ISnapComponent2'):
             continue
         gl = func_guids(a)
-        if len(gl) != len(ifaces):
-            gl = [gl[0] if gl else '?'] + ['?'] * (len(ifaces) - 1)  # only the first compare is sure
+        # WRL compares this helper's interfaces in list order and hands the rest to the next
+        # helper, so the GUIDs found label a prefix of the list.
         for i, g in zip(ifaces, gl):
             if g == '?':
                 continue
@@ -227,6 +227,33 @@ def sig(h, ref):
     return 'y' if not bad else 'CHANGED:' + ';'.join(bad)
 
 
+
+
+def dump():
+    import os
+    if os.environ.get('SNAP_DUMP') != 'true':
+        return
+    for a, n in sorted(by_addr.items()):
+        if not ((n.startswith('?CanCastTo@') and 'UISnapComponent2@' in n)
+                or n.startswith('?RuntimeClassInitialize@CShellSnapComponent@@')
+                or n.startswith('??0CShellSnapComponent@@')):
+            continue
+        print('FUNC %x %s' % (a, n[:400]), file=sys.stderr)
+        start, end = func_range(a)
+        for ins in cs.disasm(rd(start, end - start), start):
+            line = '  %x %s %s' % (ins.address, ins.mnemonic, ins.op_str)
+            for op in ins.operands:
+                if op.type == capstone.x86.X86_OP_MEM and op.mem.base == capstone.x86.X86_REG_RIP:
+                    t = ins.address + ins.size + op.mem.disp
+                    if BASE <= t < BASE + SIZE:
+                        line += '  ; %s g=%s g-4=%s' % (by_addr.get(t, '')[:120], uuid.UUID(bytes_le=bytes(rd(t, 16))),
+                                                       uuid.UUID(bytes_le=bytes(rd(t - 4, 16))))
+            if ins.mnemonic in ('call', 'jmp') and ins.op_str.startswith('0x'):
+                line += '  ; ' + by_addr.get(int(ins.op_str, 16), '')[:160]
+            print(line, file=sys.stderr)
+
+
+dump()
 ci = snap2_iids()
 print(json.dumps({
     'snap2_found_iid': ci.get('ISnapComponent2', '-'),
