@@ -12,7 +12,7 @@
  *
  * A panel can also be linked to ANOTHER book (useLinkedCommentaryBook): it then shows
  * that book's commentaries, one TOC section of it at a time, and - while it follows the
- * book in a sync mode - the section matching the reader's place (`hostPlace`, by titles).
+ * book in a sync mode - the section at the reader's place (`hostLine`, or for documents `hostPlace` titles), resolved by the service.
  *
  * Everything a panel reads about "its line" comes through here, so nothing else
  * has to know which of these it is on. `generation` changes on every switch:
@@ -60,6 +60,11 @@ export interface LiveCommentarySource {
    * a panel linked to another book follows the matching section of it.
    */
   hostPlace: () => readonly string[] | null
+  /**
+   * The reader's line in a library book (the book view), or null: a linked panel follows the
+   * place the service resolves for it. Hosts with no book line (documents) give `hostPlace`.
+   */
+  hostLine?: () => { bookId: number; lineId: number } | null
 }
 
 /** A panel's own line, held while it does not share the book's. */
@@ -204,14 +209,16 @@ export function useCommentaryPanelSource(
       if (book) followHost()
     }, { flush: 'sync' })
     // A linked panel that follows the book goes to the section matching the reader's place.
-    watch([live.hostPlace, syncMode, followsBook], () => followHost())
+    watch([live.hostPlace, () => live.hostLine?.(), syncMode, followsBook], () => followHost())
   }
 
   function followHost() {
     const book = linked.value
     if (!book || !followsBook.value || syncMode.value === 'off') return
+    const line = live.hostLine?.()
+    if (line) { book.follow({ readerBookId: line.bookId, readerLineId: line.lineId }); return }
     const place = live.hostPlace()
-    if (place?.length) book.follow(place)
+    if (place?.length) book.follow({ titlePath: place })
   }
 
   /**

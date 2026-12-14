@@ -165,6 +165,10 @@ public sealed class LineIdsByRangeArgs { public int BookId { get; set; } public 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class LineIdsByRangeResult { public int[] Ids { get; set; } = Array.Empty<int>(); }
 
+/// <summary>The reader's place (its line, or for a document its title path, root first) and the book to find it in.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ParallelPlaceArgs { public int ReaderBookId { get; set; } public int? ReaderLineId { get; set; } public int TargetBookId { get; set; } public List<string>? TitlePath { get; set; } }
+
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class LineDecorationsArgs { public List<int> AnchorLineIds { get; set; } = new(); public List<int> NoteLineIds { get; set; } = new(); }
 

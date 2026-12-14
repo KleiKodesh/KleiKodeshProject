@@ -3694,4 +3694,249 @@ namespace KitveiHakodesh.Core.SeforimDb
 
     /// <summary>A merged-seif row as read: its own id, its siman's id, its line, its text untrimmed.</summary>
     internal readonly record struct TocSeifRow(int Id, int SimanId, int? LineIndex, string Text);
+
+    // ── Parallel place (thinking in SeforimDbParallelPlace.cs) ──────────────────────────────
+
+    /// <summary>A book's stored parallel-place profile (companion.parallel_profile).</summary>
+    internal sealed record ParallelProfileRow(string Fingerprint, bool HasRefs, bool RefsOrdered, bool N2IsBaseSeif, int? BaseBookId, string DefaultPart, string Parts);
+
+    /// <summary>A line as the parallel-place reads see it.</summary>
+    internal readonly record struct ParallelLineRow(int LineIndex, int Id, string? HeRef);
+
+    /// <summary>A link from one of the asked lines to a line of the asked book.</summary>
+    internal readonly record struct ParallelLinkRow(int ReaderLineId, int OtherLineId, int OtherLineIndex, int TypeId);
+
+    /// <summary>A TOC entry with its title and line.</summary>
+    internal readonly record struct ParallelTocRow(int Id, string Text, int? LineId, int? LineIndex);
+
+    public sealed partial class SeforimDbQueries
+    {
+        /// <summary>One read connection for the point reads of one resolve (dozens of index probes).</summary>
+        internal ParallelReads OpenParallelReads()
+        {
+            var conn = Open();
+            return new ParallelReads(conn, SchemaOf(conn).HasBookBaseText);
+        }
+
+        internal sealed class ParallelReads : IDisposable
+        {
+            private readonly SqliteConnection _conn;
+            internal ParallelReads(SqliteConnection conn, bool hasBookBaseText) { _conn = conn; HasBookBaseText = hasBookBaseText; }
+            public void Dispose() => _conn.Dispose();
+
+            private SqliteCommand Command(string sql)
+            {
+                var cmd = _conn.CreateCommand();
+                cmd.CommandText = sql;
+                return cmd;
+            }
+
+            /// <summary>The library lists base texts in book_base_text (probed, never by app name).</summary>
+            internal bool HasBookBaseText { get; }
+
+            internal string? ReadSignature()
+            {
+                if (!CompanionHasTable(_conn, SeforimDbSqlStrings.ParallelStateTableName)) return null;
+                using var cmd = Command(SeforimDbSqlStrings.StoredParallelSignature);
+                return cmd.ExecuteScalar() as string;
+            }
+
+            internal ParallelProfileRow? ReadProfile(int bookId)
+            {
+                if (!CompanionHasTable(_conn, SeforimDbSqlStrings.ParallelProfileTableName)) return null;
+                using var cmd = Command(SeforimDbSqlStrings.StoredParallelProfile);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                using var r = cmd.ExecuteReader();
+                if (!r.Read()) return null;
+                return new ParallelProfileRow(r.GetString(0), r.GetInt32(1) != 0, r.GetInt32(2) != 0, r.GetInt32(3) != 0,
+                    r.IsDBNull(4) ? null : r.GetInt32(4), r.GetString(5), r.GetString(6));
+            }
+
+            internal (long Count, double IdTotal, long MaxIndex) ReadFingerprint(int bookId)
+            {
+                using var cmd = Command(SeforimDbSqlStrings.ParallelBookFingerprint);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                using var r = cmd.ExecuteReader();
+                r.Read();
+                return (r.GetInt64(0), r.IsDBNull(1) ? 0 : r.GetDouble(1), r.IsDBNull(2) ? -1 : r.GetInt64(2));
+            }
+
+            internal int ReadLastIndex(int bookId)
+            {
+                using var cmd = Command(SeforimDbSqlStrings.ParallelBookLastIndex);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                return cmd.ExecuteScalar() is long last ? (int)last : -1;
+            }
+
+            internal void ForEachRef(int bookId, Action<string> onRef)
+            {
+                using var cmd = Command(SeforimDbSqlStrings.ParallelBookRefs);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) onRef(r.GetString(0));
+            }
+
+            internal List<ParallelLineRow> ReadRefsFrom(int bookId, int fromIndex, int limit)
+            {
+                using var cmd = Command(SeforimDbSqlStrings.ParallelRefsFrom);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                cmd.Parameters.AddWithValue("@fromIndex", fromIndex);
+                cmd.Parameters.AddWithValue("@limit", limit);
+                return ReadLines(cmd);
+            }
+
+            internal List<ParallelLineRow> ReadLineWindow(int bookId, int fromIndex, int toIndex)
+            {
+                using var cmd = Command(SeforimDbSqlStrings.ParallelLineWindow);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                cmd.Parameters.AddWithValue("@fromIndex", fromIndex);
+                cmd.Parameters.AddWithValue("@toIndex", toIndex);
+                return ReadLines(cmd);
+            }
+
+            private static List<ParallelLineRow> ReadLines(SqliteCommand cmd)
+            {
+                var rows = new List<ParallelLineRow>();
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) rows.Add(new ParallelLineRow(r.GetInt32(0), r.GetInt32(1), r.IsDBNull(2) ? null : r.GetString(2)));
+                return rows;
+            }
+
+            internal (int BookId, int LineIndex)? ReadLine(int lineId)
+            {
+                using var cmd = Command(SeforimDbSqlStrings.ParallelLineById);
+                cmd.Parameters.AddWithValue("@id", lineId);
+                using var r = cmd.ExecuteReader();
+                return r.Read() ? (r.GetInt32(0), r.GetInt32(1)) : null;
+            }
+
+            internal List<ParallelLinkRow> ReadLinksToBook(List<int> lineIds, int bookId)
+            {
+                var rows = new List<ParallelLinkRow>();
+                if (lineIds.Count == 0) return rows;
+                using var cmd = Command(SeforimDbSqlStrings.ParallelLinksToBook(lineIds.Count));
+                BindList(cmd, "p", lineIds);
+                cmd.Parameters.AddWithValue("@b", bookId);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) rows.Add(new ParallelLinkRow(r.GetInt32(0), r.GetInt32(1), r.GetInt32(2), r.GetInt32(3)));
+                return rows;
+            }
+
+            internal int? ReadConnectionTypeId(string name)
+            {
+                using var cmd = Command(SeforimDbSqlStrings.ParallelConnectionTypeByName);
+                cmd.Parameters.AddWithValue("@name", name);
+                return cmd.ExecuteScalar() is long id ? (int)id : null;
+            }
+
+            internal int? ReadBaseByLinks(int bookId, int typeId)
+            {
+                using var cmd = Command(SeforimDbSqlStrings.ParallelBaseByLinks);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                cmd.Parameters.AddWithValue("@type", typeId);
+                return cmd.ExecuteScalar() is long id ? (int)id : null;
+            }
+
+            internal List<int> ReadDeclaredBases(int bookId)
+            {
+                var ids = new List<int>();
+                using var cmd = Command(SeforimDbSqlStrings.ParallelDeclaredBases);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) ids.Add(r.GetInt32(0));
+                return ids;
+            }
+
+            internal List<(string BaseRef, string BookRef)> ReadBaseLinkRefs(int bookId, int baseBookId, int typeId)
+            {
+                var rows = new List<(string, string)>();
+                using var cmd = Command(SeforimDbSqlStrings.ParallelBaseLinkRefs);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                cmd.Parameters.AddWithValue("@base", baseBookId);
+                cmd.Parameters.AddWithValue("@type", typeId);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) rows.Add((r.GetString(0), r.GetString(1)));
+                return rows;
+            }
+
+            internal int? ReadTocHeadingAtOrBefore(int bookId, int lineIndex)
+            {
+                using var cmd = Command(SeforimDbSqlStrings.ParallelTocHeadingAtOrBefore);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                cmd.Parameters.AddWithValue("@lineIndex", lineIndex);
+                return cmd.ExecuteScalar() is long id ? (int)id : null;
+            }
+
+            internal (int? ParentId, string Text)? ReadTocEntry(int id)
+            {
+                using var cmd = Command(SeforimDbSqlStrings.ParallelTocEntryById);
+                cmd.Parameters.AddWithValue("@id", id);
+                using var r = cmd.ExecuteReader();
+                return r.Read() ? (r.IsDBNull(0) ? null : r.GetInt32(0), r.IsDBNull(1) ? "" : r.GetString(1)) : null;
+            }
+
+            internal List<ParallelTocRow> ReadTocChildren(int parentId)
+            {
+                using var cmd = Command(SeforimDbSqlStrings.ParallelTocChildren);
+                cmd.Parameters.AddWithValue("@parentId", parentId);
+                return ReadToc(cmd);
+            }
+
+            internal List<ParallelTocRow> ReadTocRoots(int bookId)
+            {
+                using var cmd = Command(SeforimDbSqlStrings.ParallelTocRoots);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                return ReadToc(cmd);
+            }
+
+            private static List<ParallelTocRow> ReadToc(SqliteCommand cmd)
+            {
+                var rows = new List<ParallelTocRow>();
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    rows.Add(new ParallelTocRow(r.GetInt32(0), r.IsDBNull(1) ? "" : r.GetString(1),
+                        r.IsDBNull(2) ? null : r.GetInt32(2), r.IsDBNull(3) ? null : r.GetInt32(3)));
+                return rows;
+            }
+        }
+
+        /// <summary>Writes one book's profile into the companion (creating its tables; dropping them first
+        /// when <paramref name="clearAll"/>: another library or format) and stamps the signature.</summary>
+        internal void WriteParallelProfile(string companionPath, bool clearAll, string signature, int bookId, ParallelProfileRow p)
+        {
+            using var write = SqliteConnectionFactory.OpenCompanionWrite(companionPath);
+            using var tx = write.BeginTransaction();
+            void Run(string sql)
+            {
+                using var c = write.CreateCommand();
+                c.Transaction = tx;
+                c.CommandText = sql;
+                c.ExecuteNonQuery();
+            }
+            if (clearAll) Run(SeforimDbSqlStrings.DropParallelTables);
+            Run(SeforimDbSqlStrings.CreateParallelTables);
+            using (var up = write.CreateCommand())
+            {
+                up.Transaction = tx;
+                up.CommandText = SeforimDbSqlStrings.UpsertParallelProfile;
+                up.Parameters.AddWithValue("$bookId", bookId);
+                up.Parameters.AddWithValue("$fingerprint", p.Fingerprint);
+                up.Parameters.AddWithValue("$hasRefs", p.HasRefs ? 1 : 0);
+                up.Parameters.AddWithValue("$refsOrdered", p.RefsOrdered ? 1 : 0);
+                up.Parameters.AddWithValue("$n2", p.N2IsBaseSeif ? 1 : 0);
+                up.Parameters.AddWithValue("$base", (object?)p.BaseBookId ?? DBNull.Value);
+                up.Parameters.AddWithValue("$defaultPart", p.DefaultPart);
+                up.Parameters.AddWithValue("$parts", p.Parts);
+                up.ExecuteNonQuery();
+            }
+            using (var st = write.CreateCommand())
+            {
+                st.Transaction = tx;
+                st.CommandText = SeforimDbSqlStrings.ReplaceParallelState;
+                st.Parameters.AddWithValue("$signature", signature);
+                st.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
 }

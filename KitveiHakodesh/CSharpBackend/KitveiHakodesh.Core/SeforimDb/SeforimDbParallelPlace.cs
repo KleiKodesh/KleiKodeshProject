@@ -1,0 +1,366 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using MessagePack;
+using Microsoft.Data.Sqlite;
+
+namespace KitveiHakodesh.Core.SeforimDb
+{
+    /// <summary>Where the reader's place is in another book: the line (null when none) and how it was found
+    /// ("link", "linkViaBase", "refSeif", "refSiman", "toc", "none").</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class ParallelPlaceResult
+    {
+        public int? TargetLineId { get; set; }
+        public int? TargetLineIndex { get; set; }
+        public string Method { get; set; } = "none";
+        /// <summary>A problem worth the page console (the profile could not be saved), else null.</summary>
+        public string? Warning { get; set; }
+    }
+
+    /// <summary>
+    /// The commentary panel's linked book follows the reader: finds the line of book B matching the
+    /// reader's line in book A, with indexed point reads only (never a whole TOC or line list):
+    ///  1. a link from the reader's line (or the nearest preceding line of the same citation) to B;
+    ///  2. via a shared base text: reader line -> base line -> B (base = book_base_text when the
+    ///     library has it, else the book whose COMMENTARY links point at the book most);
+    ///  3. the citation (line.heRef "book, part, siman, seif"): a binary search over B's lines by
+    ///     lineIndex - citations run in order inside a book (100% in the Shulchan Aruch family,
+    ///     5527 of 8300 Otzaria books >= 99%) - seif only when both books' 2nd number is the base's
+    ///     seif, else the siman's first line;
+    ///  4. the TOC: the reader's TOC path matched level by level through B's TOC (parentId index);
+    ///     documents with no book line (PDF outline, headings) give their title path for this step.
+    ///
+    /// Per book a SMALL profile is kept in the companion DB (parallel_profile: has citations, are
+    /// they in order, does its 2nd number mean the base's seif - decided from the links, never by
+    /// book name -, base book, default part, part order). Built lazily the first time a book is
+    /// resolved, re-built when the book's lines change (fingerprint, checked once per library file
+    /// change), dropped when another library opens (signature).
+    ///
+    /// THINKING only (Core/CLAUDE.md 5): SQL in SeforimDbSqlStrings.cs, calls in SeforimDbQueries.cs.
+    /// </summary>
+    public sealed partial class SeforimDbQueries
+    {
+        private const string ParallelFormat = "p2";
+        private const char PartSeparator = '\u001F';
+        /// <summary>How far back the reader's line may borrow a preceding line's links (same citation only).</summary>
+        private const int ParallelLookBack = 8;
+
+        private readonly object _parallelLock = new();
+        private (long Length, long Ticks) _parallelStamp;
+        /// <summary>Books whose stored profile was checked against the library file of <see cref="_parallelStamp"/>.</summary>
+        private readonly HashSet<int> _parallelVerified = new();
+        private string? _parallelWrittenSignature;
+        /// <summary>The current resolve's write problem (resolves are synchronous: one per thread).</summary>
+        [ThreadStatic] private static string? _parallelWriteError;
+
+        private sealed record ParallelProfile(int BookId, bool HasRefs, bool RefsOrdered, bool N2IsBaseSeif, int? BaseBookId, string DefaultPart, string[] Parts);
+
+        /// <summary>
+        /// The line of <paramref name="targetBookId"/> at the reader's place: the reader's line
+        /// (<paramref name="readerLineId"/> of <paramref name="readerBookId"/>), or for a reader with no
+        /// book line, its title path (root first).
+        /// </summary>
+        public ParallelPlaceResult ResolveParallelPlace(int readerBookId, int? readerLineId, int targetBookId, IReadOnlyList<string>? titlePath)
+        {
+            var result = ResolveParallelPlace(readerBookId, readerLineId, targetBookId, titlePath, useLinks: true);
+            result.Warning = _parallelWriteError;
+            _parallelWriteError = null;
+            return result;
+        }
+
+        /// <summary><paramref name="useLinks"/> false skips steps 1-2 (the accuracy check measures the
+        /// citation and TOC steps against the links).</summary>
+        internal ParallelPlaceResult ResolveParallelPlace(int readerBookId, int? readerLineId, int targetBookId, IReadOnlyList<string>? titlePath, bool useLinks)
+        {
+            using var reads = OpenParallelReads();
+            if (readerLineId is not int lineId)
+                return titlePath is { Count: > 0 } ? TocWalk(reads, targetBookId, titlePath.ToList(), null) : None();
+
+            var line = reads.ReadLine(lineId);
+            if (line is null) return None();
+            int readerBook = line.Value.BookId, readerIndex = line.Value.LineIndex;
+            if (readerBook == targetBookId) return new ParallelPlaceResult { TargetLineId = lineId, TargetLineIndex = readerIndex, Method = "link" };
+
+            var window = reads.ReadLineWindow(readerBook, Math.Max(0, readerIndex - ParallelLookBack), readerIndex + 6);
+            // A heading line has no citation: the next line's stands for it.
+            ParallelRef? key = null;
+            foreach (var row in window)
+                if (row.LineIndex >= readerIndex && (key = ParallelRef.Parse(row.HeRef)) != null) break;
+
+            // The reader's line, then preceding lines while they cite the same place.
+            // A heading (no citation of its own) borrows nothing from the section before it.
+            var candidates = new List<int> { lineId };
+            bool ownRef = window.Any(row => row.Id == lineId && ParallelRef.Parse(row.HeRef) != null);
+            for (int i = window.Count - 1; ownRef && i >= 0; i--)
+            {
+                var row = window[i];
+                if (row.LineIndex >= readerIndex) continue;
+                var r = ParallelRef.Parse(row.HeRef);
+                if (r != null && (key == null || r.Value != key.Value)) break;
+                candidates.Add(row.Id);
+            }
+
+            var readerProfile = Profile(reads, readerBook, 0);
+            var targetProfile = Profile(reads, targetBookId, 0);
+
+            if (useLinks)
+            {
+                var preferred = new HashSet<int>();
+                foreach (string name in new[] { "COMMENTARY", "RELATED" })
+                    if (reads.ReadConnectionTypeId(name) is int typeId) preferred.Add(typeId);
+                var direct = PickLink(reads.ReadLinksToBook(candidates, targetBookId), candidates, preferred);
+                if (direct is { } d) return new ParallelPlaceResult { TargetLineId = d.OtherLineId, TargetLineIndex = d.OtherLineIndex, Method = "link" };
+
+                foreach (int? baseId in new[] { readerProfile.BaseBookId, targetProfile.BaseBookId }.Distinct())
+                {
+                    if (baseId is not int b || b == readerBook || b == targetBookId) continue;
+                    if (PickLink(reads.ReadLinksToBook(candidates, b), candidates, preferred) is not { } baseLine) continue;
+                    var via = new List<int> { baseLine.OtherLineId };
+                    if (PickLink(reads.ReadLinksToBook(via, targetBookId), via, preferred) is { } t)
+                        return new ParallelPlaceResult { TargetLineId = t.OtherLineId, TargetLineIndex = t.OtherLineIndex, Method = "linkViaBase" };
+                }
+            }
+
+            if (key is { } k && readerProfile.HasRefs && targetProfile.HasRefs && targetProfile.RefsOrdered)
+            {
+                string part = k.Part.Length > 0 ? k.Part : readerProfile.DefaultPart;
+                int ord = PartOrdinal(targetProfile, part);
+                if (ord >= 0)
+                {
+                    int last = reads.ReadLastIndex(targetBookId);
+                    if (k.Seif > 0 && readerProfile.N2IsBaseSeif && targetProfile.N2IsBaseSeif)
+                    {
+                        var seif = LowerBound(reads, targetProfile, last, ord, k.Siman, k.Seif);
+                        if (seif is { } s && s.Ord == ord && s.Ref.Siman == k.Siman && s.Ref.Seif == k.Seif)
+                            return new ParallelPlaceResult { TargetLineId = s.Line.Id, TargetLineIndex = s.Line.LineIndex, Method = "refSeif" };
+                    }
+                    var siman = LowerBound(reads, targetProfile, last, ord, k.Siman, 0);
+                    if (siman is { } m && m.Ord == ord && m.Ref.Siman == k.Siman)
+                        return new ParallelPlaceResult { TargetLineId = m.Line.Id, TargetLineIndex = m.Line.LineIndex, Method = "refSiman" };
+                }
+            }
+
+            var path = ReaderTocPath(reads, readerBook, readerIndex);
+            if (path.Count == 0) return None();
+            int readerLast = reads.ReadLastIndex(readerBook);
+            double? position = readerLast > 0 ? (double)readerIndex / readerLast : null;
+            return TocWalk(reads, targetBookId, path, position);
+        }
+
+        private static ParallelPlaceResult None() => new() { Method = "none" };
+
+        /// <summary>The nearest candidate line with a link (candidates are nearest first), a preferred
+        /// connection type first, then the earliest line of the other book.</summary>
+        private static ParallelLinkRow? PickLink(List<ParallelLinkRow> links, List<int> candidates, HashSet<int> preferred)
+        {
+            ParallelLinkRow? best = null;
+            (int, int, int) bestRank = default;
+            foreach (var link in links)
+            {
+                int c = candidates.IndexOf(link.ReaderLineId);
+                if (c < 0) continue;
+                var rank = (c, preferred.Contains(link.TypeId) ? 0 : 1, link.OtherLineIndex);
+                if (best == null || rank.CompareTo(bestRank) < 0) { best = link; bestRank = rank; }
+            }
+            return best;
+        }
+
+        private static int PartOrdinal(ParallelProfile p, string part)
+        {
+            int i = Array.IndexOf(p.Parts, part);
+            if (i >= 0) return i;
+            // Citations that write no part are in the book's default part.
+            return string.Equals(p.DefaultPart, part, StringComparison.Ordinal) ? Array.IndexOf(p.Parts, "") : -1;
+        }
+
+        private readonly record struct ParallelProbe(ParallelLineRow Line, ParallelRef Ref, int Ord);
+
+        /// <summary>The first line with a parsed citation at or after <paramref name="fromIndex"/>.</summary>
+        private static ParallelProbe? Probe(ParallelReads reads, ParallelProfile p, int fromIndex)
+        {
+            for (int step = 0; step < 4; step++)
+            {
+                var rows = reads.ReadRefsFrom(p.BookId, fromIndex, 16);
+                if (rows.Count == 0) return null;
+                foreach (var row in rows)
+                    if (ParallelRef.Parse(row.HeRef) is { } r)
+                        return new ParallelProbe(row, r, Math.Max(0, Array.IndexOf(p.Parts, r.Part)));
+                fromIndex = rows[^1].LineIndex + 1;
+            }
+            return null;
+        }
+
+        /// <summary>Binary search over lineIndex: the first line whose citation is at or after (ord, siman, seif).</summary>
+        private static ParallelProbe? LowerBound(ParallelReads reads, ParallelProfile p, int last, int ord, int siman, int seif)
+        {
+            var want = (ord, siman, seif);
+            int lo = 0, hi = last + 1;
+            while (lo < hi)
+            {
+                int mid = lo + (hi - lo) / 2;
+                var probe = Probe(reads, p, mid);
+                if (probe is not { } pr || (pr.Ord, pr.Ref.Siman, pr.Ref.Seif).CompareTo(want) >= 0) hi = mid;
+                else lo = Math.Max(mid + 1, pr.Line.LineIndex + 1);
+            }
+            return Probe(reads, p, lo);
+        }
+
+        /// <summary>The titles of the TOC heading at or before the line, root first; a single root
+        /// (the book's own title) is left out.</summary>
+        private static List<string> ReaderTocPath(ParallelReads reads, int bookId, int lineIndex)
+        {
+            var path = new List<string>();
+            int? id = reads.ReadTocHeadingAtOrBefore(bookId, lineIndex);
+            for (int depth = 0; id is int entryId && depth < 32; depth++)
+            {
+                var entry = reads.ReadTocEntry(entryId);
+                if (entry is null) break;
+                path.Insert(0, entry.Value.Text);
+                id = entry.Value.ParentId;
+            }
+            if (path.Count > 1 && reads.ReadTocRoots(bookId).Count == 1) path.RemoveAt(0);
+            return path;
+        }
+
+        /// <summary>Walks the target's TOC level by level (children by parentId), matching each title by
+        /// text or by its number; several matches: the one nearest the reader's relative position.</summary>
+        private static ParallelPlaceResult TocWalk(ParallelReads reads, int targetBookId, List<string> titles, double? position)
+        {
+            var nodes = reads.ReadTocRoots(targetBookId);
+            if (nodes.Count == 1 && !TitleMatches(nodes[0].Text, titles[0])) nodes = reads.ReadTocChildren(nodes[0].Id);
+            int last = position.HasValue ? reads.ReadLastIndex(targetBookId) : 0;
+            ParallelTocRow? best = null;
+            foreach (string title in titles)
+            {
+                var matches = nodes.Where(n => TitleMatches(n.Text, title)).ToList();
+                if (matches.Count == 0) break;
+                var chosen = matches[0];
+                if (matches.Count > 1 && position is double pos && last > 0)
+                    chosen = matches.OrderBy(m => m.LineIndex is int li ? Math.Abs((double)li / last - pos) : double.MaxValue).First();
+                if (chosen.LineId != null) best = chosen;
+                nodes = reads.ReadTocChildren(chosen.Id);
+            }
+            return best is { } b
+                ? new ParallelPlaceResult { TargetLineId = b.LineId, TargetLineIndex = b.LineIndex, Method = "toc" }
+                : None();
+        }
+
+        private static bool TitleMatches(string a, string b)
+        {
+            string ca = ParallelRef.Clean(a), cb = ParallelRef.Clean(b);
+            if (string.Equals(ca, cb, StringComparison.Ordinal)) return true;
+            int na = LastNumber(ca), nb = LastNumber(cb);
+            return na > 0 && na == nb;
+        }
+
+        private static int LastNumber(string s)
+        {
+            int space = s.LastIndexOf(' ');
+            return ParallelRef.HebrewNumeral(space < 0 ? s : s[(space + 1)..]);
+        }
+
+        // ── The per-book profile ─────────────────────────────────────────────────────────
+
+        private ParallelProfile Profile(ParallelReads reads, int bookId, int depth)
+        {
+            lock (_parallelLock)
+            {
+                var stamp = DatabaseFileStamp();
+                if (stamp != _parallelStamp) { _parallelStamp = stamp; _parallelVerified.Clear(); }
+                string signature = ParallelFormat + ";lib:" + Path.GetFullPath(_databasePath!).ToLowerInvariant();
+                bool clearAll = !string.Equals(_parallelWrittenSignature, signature, StringComparison.Ordinal)
+                    && !string.Equals(reads.ReadSignature(), signature, StringComparison.Ordinal);
+                if (!clearAll) _parallelWrittenSignature = signature;
+
+                var stored = clearAll ? null : reads.ReadProfile(bookId);
+                if (stored != null && _parallelVerified.Contains(bookId)) return FromRow(bookId, stored);
+                string fingerprint = Fingerprint(reads, bookId);
+                if (stored != null && stored.Fingerprint == fingerprint)
+                {
+                    _parallelVerified.Add(bookId);
+                    return FromRow(bookId, stored);
+                }
+
+                var built = Build(reads, bookId, depth);
+                // Building may have saved the base book's profile (and the signature) meanwhile.
+                if (string.Equals(_parallelWrittenSignature, signature, StringComparison.Ordinal)) clearAll = false;
+                var row = new ParallelProfileRow(fingerprint, built.HasRefs, built.RefsOrdered, built.N2IsBaseSeif, built.BaseBookId,
+                    built.DefaultPart, string.Join(PartSeparator, built.Parts));
+                try
+                {
+                    string companionPath = CompanionDatabasePath();
+                    Directory.CreateDirectory(Path.GetDirectoryName(companionPath)!);
+                    WriteParallelProfile(companionPath, clearAll, signature, bookId, row);
+                    _parallelWrittenSignature = signature;
+                    _parallelVerified.Add(bookId);
+                }
+                catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException)
+                {
+                    // Read-only app folder: the profile is used for this call and built again next time.
+                    _parallelWriteError = "ResolveParallelPlace: the book profile could not be saved in the companion DB: " + e;
+                }
+                return built;
+            }
+        }
+
+        private static ParallelProfile FromRow(int bookId, ParallelProfileRow r) =>
+            new(bookId, r.HasRefs, r.RefsOrdered, r.N2IsBaseSeif, r.BaseBookId, r.DefaultPart, r.Parts.Split(PartSeparator));
+
+        private static string Fingerprint(ParallelReads reads, int bookId)
+        {
+            var (count, total, max) = reads.ReadFingerprint(bookId);
+            return string.Create(CultureInfo.InvariantCulture, $"{count}:{total:R}:{max}");
+        }
+
+        /// <summary>One scan of the book's citations (part order, order check), its base book, and the
+        /// n2 check against the base over a sample of COMMENTARY links.</summary>
+        private ParallelProfile Build(ParallelReads reads, int bookId, int depth)
+        {
+            var parts = new List<string>();
+            var partCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            (int, int, int)? previous = null;
+            long ordered = 0, pairs = 0;
+            reads.ForEachRef(bookId, heRef =>
+            {
+                if (ParallelRef.Parse(heRef) is not { } r) return;
+                if (!partCounts.TryGetValue(r.Part, out int n)) parts.Add(r.Part);
+                partCounts[r.Part] = n + 1;
+                var k = (parts.IndexOf(r.Part), r.Siman, r.Seif);
+                if (previous is { } prev) { pairs++; if (k.CompareTo(prev) >= 0) ordered++; }
+                previous = k;
+            });
+            bool hasRefs = parts.Count > 0;
+
+            int? commentaryType = reads.ReadConnectionTypeId("COMMENTARY");
+            int? baseId = null;
+            if (reads.HasBookBaseText) baseId = reads.ReadDeclaredBases(bookId).Cast<int?>().FirstOrDefault();
+            if (baseId is null && commentaryType is int ct) baseId = reads.ReadBaseByLinks(bookId, ct);
+            if (baseId == bookId) baseId = null;
+
+            ParallelProfile? baseProfile = baseId is int b && depth < 3 ? Profile(reads, b, depth + 1) : null;
+            // The part most of its citations are in; a book that mostly writes none is in its base's.
+            string ownMain = partCounts.OrderByDescending(kv => kv.Value).Select(kv => kv.Key).FirstOrDefault() ?? "";
+            string defaultPart = ownMain.Length > 0 ? ownMain : baseProfile?.DefaultPart ?? "";
+
+            bool n2IsBaseSeif = true;
+            if (baseId is int baseBook && commentaryType is int type)
+            {
+                int same = 0, agree = 0;
+                foreach (var (baseRef, bookRef) in reads.ReadBaseLinkRefs(bookId, baseBook, type))
+                {
+                    if (ParallelRef.Parse(baseRef) is not { } x || ParallelRef.Parse(bookRef) is not { } y) continue;
+                    if (x.Siman != y.Siman || x.Seif == 0 || y.Seif == 0) continue;
+                    same++;
+                    if (x.Seif == y.Seif) agree++;
+                }
+                n2IsBaseSeif = same >= 20 && agree >= same * 0.9;
+            }
+
+            return new ParallelProfile(bookId, hasRefs, pairs == 0 || ordered >= pairs * 0.99, n2IsBaseSeif, baseId,
+                defaultPart, parts.Count > 0 ? parts.ToArray() : new[] { "" });
+        }
+    }
+}

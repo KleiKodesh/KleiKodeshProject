@@ -315,6 +315,25 @@ function tocEntriesFromColumns(c: TocColumns): TocEntry[] {
   return entries
 }
 
+/** Where the reader's place is in another book, and how it was found (Core ResolveParallelPlace). */
+export interface ParallelPlace {
+  targetLineId: number | null
+  targetLineIndex: number | null
+  method: 'link' | 'linkViaBase' | 'refSeif' | 'refSiman' | 'toc' | 'none'
+  warning: string | null
+}
+
+/** The line of `targetBookId` at the reader's place: its line in a library book, or a document's title path (root first). */
+export async function resolveParallelPlace(
+  place: { readerBookId: number; readerLineId: number } | { titlePath: readonly string[] },
+  targetBookId: number,
+): Promise<ParallelPlace> {
+  const args = 'titlePath' in place
+    ? { readerBookId: 0, readerLineId: null, targetBookId, titlePath: [...place.titlePath] }
+    : { readerBookId: place.readerBookId, readerLineId: place.readerLineId, targetBookId, titlePath: null }
+  return seforimOp<ParallelPlace>('resolveParallelPlace', args)
+}
+
 export async function getAllTocEntries(bookId: number): Promise<TocEntry[]> {
   return tocEntriesFromColumns(await seforimOp<TocColumns>('getAllTocEntries', { bookId }))
 }
