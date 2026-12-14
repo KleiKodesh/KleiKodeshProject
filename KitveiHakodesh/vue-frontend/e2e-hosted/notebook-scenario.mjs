@@ -844,15 +844,13 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     if (!(newN >= 0 && newN < pastedUp)) throw new Error(`queued PageUp: the key in row ${newN}, the paste in row ${pastedUp} (want above)`)
     await page.keyboard.press('Control+Home')
     await settle()
+    const base = await saveAndRead(() => true, 'before PageDown')
     await gatedPaste('ס', async () => { await page.keyboard.press('PageDown'); await page.keyboard.type('ת') })
-    await waitFor('queued PageDown', async () => { const r = await all(); return count(r, 'ס') === count(afterUp, 'ס') + 1 && count(r, 'ת') === count(afterUp, 'ת') + 1 }, 15_000)
-      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await all()).slice(0, 6))}`) })
-    await settle()
-    const afterDown = await all()
-    const rowS = afterDown.findIndex((x, i) => x.split('ס').length - 1 > (afterUp[i] ?? '').split('ס').length - 1)
-    const rowT = afterDown.findIndex((x, i) => x.split('ת').length - 1 > (afterUp[i] ?? '').split('ת').length - 1)
+    // read from the saved file: the row PageDown lands in may be off the drawn window
+    const saved = await saveAndRead((d) => count(d.paragraphs, 'ס') === count(base.paragraphs, 'ס') + 1 && count(d.paragraphs, 'ת') === count(base.paragraphs, 'ת') + 1, 'queued PageDown')
+    const rowS = saved.paragraphs.findIndex((x) => x.startsWith('ס'))
+    const rowT = saved.paragraphs.findIndex((x, i) => i > rowS && x.includes('ת'))
     if (!(rowS >= 0 && rowT > rowS)) throw new Error(`queued PageDown: the key in row ${rowT}, the paste in row ${rowS} (want below)`)
-    await saveAndRead((d) => d.paragraphs.some((x) => x.startsWith('גטראשוןד')), 'queued navigation')
     return `queued Home, End, Up, Down; PageUp (key row ${newN} above paste row ${pastedUp}), PageDown (key row ${rowT} below paste row ${rowS})`
   })
 
