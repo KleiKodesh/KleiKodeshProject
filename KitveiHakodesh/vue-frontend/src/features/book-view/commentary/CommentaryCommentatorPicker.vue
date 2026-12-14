@@ -55,7 +55,7 @@ function levenshtein(a: string, b: string): number {
   }
   return previous[b.length]!
 }
-const words = (text: string) => normalize(text).split(/[\s·\-]+/).filter(Boolean)
+const words = (text: string) => normalize(text).split(/[\s·\-,]+/).filter(Boolean)
 /**
  * A typed word against a word of the path: the closer of the whole word (a complete word, a typo
  * or another spelling - "רשבם" is 2 edits from "רשי") and its start (half-typed text costs nothing).
@@ -74,10 +74,12 @@ function commonPrefix(a: string, b: string): number {
 const CATEGORY_COST = 0.5
 /** A word closest in the subcategory costs this more than one closest in the category. */
 const SUBCATEGORY_EXTRA = 0.25
+/** A word closest in the author's name ("רמבם" -> משנה תורה) costs this more than one in the book's name. */
+const AUTHOR_COST = 0.25
 
 /**
  * How similar what is typed is to a commentator - no cut-off, everyone is ranked: each typed word
- * takes its smallest wordDistance to a word of the name, or to a word of its category /
+ * takes its smallest wordDistance to a word of the name (or of its author, plus AUTHOR_COST), or to a word of its category /
  * subcategory plus CATEGORY_COST; summed. Lower first; then the first typed word closest to the
  * name's first word; then more of the name covered.
  */
@@ -87,10 +89,15 @@ function rank(typed: string[], g: CommentaryGroup): Rank {
   const sub = g.subSectionLabel && g.subSectionLabel !== section ? g.subSectionLabel : ''
   const sectionWords = words(section)
   const subWords = words(sub)
+  const authorWords = words(g.authors ?? '')
   let cost = 0
   let matchedInName = false
   for (const word of typed) {
-    const inName = Math.min(Infinity, ...nameWords.map((w) => wordDistance(word, w)))
+    // The author counts as the name (a little behind it): "רמבם" finds משנה תורה.
+    const inName = Math.min(
+      Math.min(Infinity, ...nameWords.map((w) => wordDistance(word, w))),
+      Math.min(Infinity, ...authorWords.map((w) => wordDistance(word, w))) + AUTHOR_COST,
+    )
     // The category before the subcategory: "מפרשים" is first the מפרשים category, then קשרים · מפרשים.
     const inCategory = Math.min(
       Math.min(Infinity, ...sectionWords.map((w) => wordDistance(word, w))) + CATEGORY_COST,

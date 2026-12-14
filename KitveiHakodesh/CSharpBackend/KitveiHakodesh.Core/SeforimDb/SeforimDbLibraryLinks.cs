@@ -111,6 +111,23 @@ namespace KitveiHakodesh.Core.SeforimDb
             return lifted;
         }
 
+        /// <summary>Each book's authors (', '-joined), books of any library, by global id; a book
+        /// without authors is absent.</summary>
+        private Dictionary<int, string> BookAuthorsAcrossLibraries(List<int> globalBookIds)
+        {
+            var all = new Dictionary<int, string>();
+            foreach (var group in globalBookIds.GroupBy(id => SeforimDbLibraryId.ResolveSmall(id).Slot))
+            {
+                int slot = group.Key;
+                var owner = slot == 0 ? this : ReaderOfLibrary(slot);
+                if (owner == null) continue;
+                var locals = group.Select(id => SeforimDbLibraryId.ResolveSmall(id).LocalId).ToList();
+                foreach (var (local, names) in owner.ReadBookAuthorsOf(locals))
+                    if (names.Length > 0) all[slot == 0 ? local : SeforimDbLibraryId.ToGlobalSmall(slot, local)] = names;
+            }
+            return all;
+        }
+
         /// <summary>Title, folder chain and tree order of books of any library, in the global id space
         /// (an extra library's folder ids lifted too, so they never meet the main library's; its folder
         /// chain is the merged tree's). An extra library's books have no stored tree order: they sort
