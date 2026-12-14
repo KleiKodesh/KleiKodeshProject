@@ -438,9 +438,9 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const lineCaret = await caretNow()
     // (the row's text may carry a note mark drawn after it, e.g. "1")
     if (!lineCaret || !lineCaret.text.startsWith('שורה בעמודים') || lineCaret.offset !== 'שורה בעמודים'.length) throw new Error(`the caret is not at the end of the typed line: ${JSON.stringify(lineCaret)}`)
-    await page.keyboard.press('ס')                                    // in flight ...
+    await page.keyboard.type('ס')                                     // in flight ...
     await page.evaluate((b) => window.__fastDocViewTest.refetchRange(b, b), lineCaret.block)   // ... while the row is laid out again
-    await page.keyboard.press('ע')                                    // the next key
+    await page.keyboard.type('ע')                                     // the next key
     await waitFor('both keys around the relayout, in order', async () => (await pageParagraphs(page)).includes('שורה בעמודיםסע'), 15_000)
       .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await pageParagraphs(page)).slice(-3))}`) })
     await settle()
