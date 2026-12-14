@@ -63,7 +63,12 @@ export function applyRevealScroll(viewport: HTMLElement, delta: number, lineHeig
   const behavior: ScrollBehavior = Math.abs(viewport.scrollTop - target) <= lineHeight ? 'instant' : 'smooth'
   if (behavior === 'smooth') {
     smoothTargets.set(viewport, target)
-    viewport.addEventListener('scrollend', () => { if (smoothTargets.get(viewport) === target) smoothTargets.delete(viewport) }, { once: true })
+    // ended (scrollend), or cut off by the user (a wheel, a drag, a key: the browser stops the animation, and scrollend
+    // is not certain to come then - not checked in WebView2): the target is no longer the future position
+    const ended = new AbortController()
+    const clear = () => { if (smoothTargets.get(viewport) === target) smoothTargets.delete(viewport); ended.abort() }
+    for (const type of ['scrollend', 'wheel', 'pointerdown', 'keydown', 'touchstart'])
+      viewport.addEventListener(type, clear, { once: true, signal: ended.signal, passive: true })
   } else smoothTargets.delete(viewport)
   if (target !== viewport.scrollTop) viewport.scrollTo({ top: target, behavior })
   return { behavior, delta: valid }

@@ -170,7 +170,14 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     if (!shown.some((p) => p.endsWith('בדיקה ראשונה')) || !shown.includes('שורה שנייה') || !shown.includes('שלישית'))
       throw new Error(`page: ${JSON.stringify(shown)}`)
     await saveAndRead((d) => d.paragraphs[0] === 'א' + HAND_OVER_KEYS + 'בדיקה ראשונה' && d.paragraphs.includes('שורה שנייה') && d.paragraphs.includes('שלישית'), 'typed lines')
-    const perf = await takePerf()
+    const lineKeys = (await takePerf()).filter((p) => p.key.length === 1).map((p) => p.ms)
+    const viaModel = (await fdv()).editorKeysViaModel - viaModelBefore
+    result('pages.afterEnter.keydown-to-paint.median.ms', fmt(median(lineKeys))); result('pages.afterEnter.keydown-to-paint.max.ms', fmt(max(lineKeys)))
+    result('pages.afterEnter.keysViaModel', viaModel)
+    // typed into the page as it lays the new paragraph out (VS Code: the model and the drawing at once), never a service
+    // round trip per key
+    if (viaModel > 0) throw new Error(`${viaModel} of the ${lineKeys.length} keys after Enter went through the model (a service edit each)`)
+    const perf = [...perfBeforeLine, ...lineKeys.map((ms) => ({ key: 'x', ms }))]
     const keys = perf.filter((p) => p.key.length === 1).map((p) => p.ms)
     const enters = perf.filter((p) => p.key === 'Enter').map((p) => p.ms)
     const backs = perf.filter((p) => p.key === 'Backspace').map((p) => p.ms)
@@ -394,11 +401,21 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.press('Enter')
     const relayout = await page.evaluate(() => window.__nbRelayout)
     if (!Number.isFinite(relayout)) throw new Error('no new block on the pages within 10 s of Enter')
+    const viaModelBefore = (await fdv()).editorKeysViaModel
+    const perfBeforeLine = await takePerf()
     await page.keyboard.type('שורה בעמודים', { delay: 15 })
     await settle()
     // keys typed while the pages lay the new paragraph out go through the model, one service edit each: waited for, not lost
-    await waitFor('the typed line on the pages', async () => (await pageParagraphs(page)).includes('שורה בעמודים'), 15_000).catch(() => {})
-    const perf = await takePerf()
+    await waitFor('the typed line on the pages', async () => (await pageParagraphs(page)).includes('שורה בעמודים'), 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: the keys after Enter did not all reach the page within 15 s: ${JSON.stringify((await pageParagraphs(page)).slice(-3))}`) })
+    const lineKeys = (await takePerf()).filter((p) => p.key.length === 1).map((p) => p.ms)
+    const viaModel = (await fdv()).editorKeysViaModel - viaModelBefore
+    result('pages.afterEnter.keydown-to-paint.median.ms', fmt(median(lineKeys))); result('pages.afterEnter.keydown-to-paint.max.ms', fmt(max(lineKeys)))
+    result('pages.afterEnter.keysViaModel', viaModel)
+    // typed into the page as it lays the new paragraph out (VS Code: the model and the drawing at once), never a service
+    // round trip per key
+    if (viaModel > 0) throw new Error(`${viaModel} of the ${lineKeys.length} keys after Enter went through the model (a service edit each)`)
+    const perf = [...perfBeforeLine, ...lineKeys.map((ms) => ({ key: 'x', ms }))]
     const keys = perf.filter((p) => p.key.length === 1).map((p) => p.ms)
     result('pages.keydown-to-paint.char.median.ms', fmt(median(keys))); result('pages.enter-relayout.ms', fmt(relayout))
     const shown = await pageParagraphs(page)
@@ -645,6 +662,30 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await waitFor('the keys in order, the last after Ctrl+End', async () => (await nonEmpty()).at(-1) === 'קצהאבס', 15_000)
       .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify((await nonEmpty()).slice(-3))} before ${JSON.stringify(before.slice(-2))}`) })
     return 'paste, two queued keys, Ctrl+End, a key: "קצהאבס"'
+  })
+
+  await check('notebook: an arrow key while keys still wait in the model moves from the model caret', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    const nonEmpty = async () => (await pageParagraphs(page)).filter((x) => x !== '')
+    try {
+      await page.evaluate(() => {
+        window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve })
+        const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+        const dt = new DataTransfer(); dt.setData('text/plain', 'חץ')
+        host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+      })
+      await page.keyboard.type('אב')
+      // right-to-left text: ArrowRight steps one letter back (before the ב)
+      await page.keyboard.press('ArrowRight')
+      await page.keyboard.type('ס')
+    } finally {
+      await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    }
+    await waitFor('the key one letter back from the end', async () => (await nonEmpty()).at(-1) === 'חץאסב', 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify((await nonEmpty()).slice(-2))}`) })
+    return 'paste, two queued keys, ArrowRight (RTL: back), a key: "חץאסב"'
   })
 
   await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {

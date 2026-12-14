@@ -1247,6 +1247,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         /** Editing: no key waiting for its caret or replay, no edit running (null: not editing). */
         editorIdle: editor?.inputIdle() ?? null,
         editorPendingInputs: editor?.pendingInputs() ?? null,
+        editorKeysViaModel: editor?.keysViaModel() ?? null,
         /** Find landings that could not use the drawn row (read from the file instead). */
         findFallbackLandings: findReplace?.fallbackLandings() ?? null,
         ownEditsCameBackWhole: fastDocument.ownEditsCameBackWhole(),

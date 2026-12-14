@@ -165,13 +165,14 @@ export function useFastDocViewEditor(options: {
   }
 
   /** Ctrl+Shift+Home / End: the selection reaches the document's start / end from where it is anchored now. */
-  function extendToDocumentEdge(toEnd: boolean): void {
+  function extendToDocumentEdge(toEnd: boolean, movesBefore = caretMoves): void {
     const selection = hostWindow.getSelection()
     const anchorNode = selection?.anchorNode
     if (!selection || !anchorNode) return
     const anchorOffset = selection.anchorOffset
-    // the selection's anchor stays; a virtual selection's own anchor is the end that does not move
-    const anchor: Edge | null = virtual ? (toEnd ? virtual.start : virtual.end) : placeOf(anchorNode, anchorOffset)
+    // the selection's anchor stays; a virtual selection's own anchor is the end that does not move; the model's caret
+    // when the queued inputs set one (cursor.ts: the cursor state is the model's; run in turn after them, inTurn)
+    const anchor: Edge | null = virtual ? (toEnd ? virtual.start : virtual.end) : modelCaretFor(movesBefore) ?? placeOf(anchorNode, anchorOffset)
     if (!anchor) return
     selectVirtual(toEnd ? anchor : 'documentStart', toEnd ? 'documentEnd' : anchor, (shown, root) =>
       shown.setBaseAndExtent(anchorNode, anchorOffset, root, toEnd ? root.childNodes.length : 0))
@@ -785,6 +786,8 @@ export function useFastDocViewEditor(options: {
   /** Settles when the last queued input's edit work is done - never waits for its caret (animation frames stop in a hidden window). */
   let editsDone: Promise<void> = Promise.resolve()
 
+  /** Keys typed as model edits (one service edit each), not drawn by the page: the live test counts them. */
+  let keysViaModel = 0
   /** Where the last queued input left the model's caret (null: unknown); the next queued key is typed there. */
   let modelCaret: Place | null = null
   /**
@@ -867,8 +870,11 @@ export function useFastDocViewEditor(options: {
         caret = await work()
         // the model's caret moves with the edit (VS Code: the cursor state after the edit), for the keys queued before
         // any user move since; the user put the caret elsewhere since this was queued: it stays there (not placed)
-        modelCaret = caret
-        modelCaretMoves = moves
+        // never over a model caret set from a later move (a Ctrl+End that ran before this edit ended)
+        if (moves >= modelCaretMoves) {
+          modelCaret = caret
+          modelCaretMoves = moves
+        }
         if (caretMoves !== moves) caret = null
         else if (caret) lastCaret = caret      // keys flushed after this edit are typed where it left the caret
       } finally {
@@ -997,6 +1003,7 @@ export function useFastDocViewEditor(options: {
       if (typing) typing.checkDrawn = !targetPlaces || type.startsWith('delete')
       return
     }
+    keysViaModel++
     editTrail('key via the model', () => ({ type, text, at: typedAt?.[0] ?? null, pendingInputs, known: typedAt?.[0] ? session.knownText(typedAt[0].block) ?? null : null, shown: typedAt?.[0] && blockElement(typedAt[0].block) ? domText(blockElement(typedAt[0].block)!) : null }))
     event.preventDefault()
     const caretAt = pendingInputs === 0 && !virtual ? selectionPlaces() : null
@@ -1200,6 +1207,7 @@ export function useFastDocViewEditor(options: {
   /** Ctrl+Home / Ctrl+End: the caret to the document's start or end (landed there: the rows are windowed). */
   async function caretToDocumentEdge(toEnd: boolean): Promise<void> {
     awaitingCaret++      // keys typed from the key on wait for the caret at the edge
+    const moves = caretMoves      // counted before the waits: a click meanwhile is the user's caret, not overridden
     try {
       sendTyping()
       virtual = null
@@ -1216,9 +1224,10 @@ export function useFastDocViewEditor(options: {
           place = await documentEnd()      // an edit landed meanwhile: once more
         }
       }
+      if (caretMoves !== moves) return      // the user put the caret elsewhere while the end was read
       // the model's caret moves there (VS Code: Ctrl+End sets the cursor in the model): keys typed from here go after it
       modelCaret = place
-      modelCaretMoves = caretMoves
+      modelCaretMoves = moves
       options.scrollToIndex(place.block, toEnd ? 'end' : 'start')
       await placeCaretWhenDrawn(place)
     } finally {
@@ -1232,8 +1241,50 @@ export function useFastDocViewEditor(options: {
     else action()
   }
 
+  /**
+   * A navigation key's move as the selection can make it (Selection.modify), or null. VS Code moves the model's cursor
+   * (cursorMoveCommands.ts CursorMoveCommands.moveTo / _moveLeft / moveToBeginningOfLine / moveToEndOfLine, cursor.ts
+   * setStates): here the drawing is the model's once the queued inputs are in, so the move runs in turn after them.
+   */
+  function caretMoveOf(event: KeyboardEvent): { alter: 'move' | 'extend'; direction: 'left' | 'right' | 'backward' | 'forward'; granularity: 'character' | 'word' | 'line' | 'lineboundary'; times: number } | null {
+    const alter = event.shiftKey ? 'extend' : 'move'
+    const control = event.ctrlKey || event.metaKey
+    const pageLines = () => {
+      const root = host.value?.querySelector<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
+      const line = root ? parseFloat(hostWindow.getComputedStyle(root).lineHeight) || 20 : 20
+      return Math.max(1, Math.floor((host.value?.clientHeight ?? 600) / line) - 1)
+    }
+    switch (event.key) {
+      case 'ArrowLeft': return { alter, direction: 'left', granularity: control ? 'word' : 'character', times: 1 }
+      case 'ArrowRight': return { alter, direction: 'right', granularity: control ? 'word' : 'character', times: 1 }
+      case 'ArrowUp': return control ? null : { alter, direction: 'backward', granularity: 'line', times: 1 }
+      case 'ArrowDown': return control ? null : { alter, direction: 'forward', granularity: 'line', times: 1 }
+      case 'Home': return control ? null : { alter, direction: 'backward', granularity: 'lineboundary', times: 1 }
+      case 'End': return control ? null : { alter, direction: 'forward', granularity: 'lineboundary', times: 1 }
+      case 'PageUp': return { alter, direction: 'backward', granularity: 'line', times: pageLines() }
+      case 'PageDown': return { alter, direction: 'forward', granularity: 'line', times: pageLines() }
+      default: return null
+    }
+  }
+
   function onKeyDown(event: KeyboardEvent) {
     userActs++
+    const movesBefore = caretMoves
+    // input still pending: the drawing is behind the model - the move waits its turn and starts from the model's caret
+    const move = NAVIGATION_KEYS.has(event.key) && (pendingInputs > 0 || replay.pending || awaitingCaret > 0) ? caretMoveOf(event) : null
+    if (move) {
+      event.preventDefault()
+      event.stopPropagation()
+      editTrail('move in turn', () => ({ key: event.key, pendingInputs, awaitingCaret, replay: replay.pending }))
+      replay.push({ type: 'action', data: null, action: () => {
+        const selection = hostWindow.getSelection()
+        // the DOM caret at the model's (the inputs' last caret, placed once drawn) - then the user's move from there
+        userMovedCaret()
+        virtual = null
+        for (let i = 0; i < move.times; i++) selection?.modify(move.alter, move.direction, move.granularity)
+      } })
+      return
+    }
     if (NAVIGATION_KEYS.has(event.key)) userMovedCaret()      // the user moves the caret: the drawing's is the caret
     const control = event.ctrlKey || event.metaKey
     if (virtual && NAVIGATION_KEYS.has(event.key) && !(control && event.shiftKey && (event.key === 'Home' || event.key === 'End'))) virtual = null
@@ -1269,7 +1320,11 @@ export function useFastDocViewEditor(options: {
       event.preventDefault()
       event.stopPropagation()
       const toEnd = event.key === 'End'
-      if (event.shiftKey) inTurn(() => extendToDocumentEdge(toEnd))
+      // in turn after the queued inputs too (the anchor is the caret they leave in the model)
+      if (event.shiftKey) {
+        if (pendingInputs > 0 || awaitingCaret > 0 || replay.pending) replay.push({ type: 'action', data: null, action: () => extendToDocumentEdge(toEnd, movesBefore) })
+        else extendToDocumentEdge(toEnd, movesBefore)
+      }
       else inTurn(() => { caretToDocumentEdge(toEnd).catch((error) => console.error('[FastDocView] moving the caret to the document edge failed', error)) })
     } else if (event.key === 'Home' || event.key === 'End' || (control && (event.code === 'ArrowLeft' || event.code === 'ArrowRight'))) {
       // the caret's line start / end and word moves, not the scroller's or the page's jumps
@@ -1758,6 +1813,7 @@ export function useFastDocViewEditor(options: {
     userMovedCaret,
     /** Inputs queued and not done yet (the live test's proof that a race was raced). */
     pendingInputs: () => pendingInputs,
+    keysViaModel: () => keysViaModel,
     flush,
     insertNote,
     setNoteText,

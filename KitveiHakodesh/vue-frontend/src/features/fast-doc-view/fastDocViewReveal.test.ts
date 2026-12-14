@@ -27,13 +27,19 @@ describe('validRevealDelta (scrollable.ts withScrollPosition)', () => {
 
 describe('applyRevealScroll from the future viewport (getFutureScrollPosition)', () => {
   function fakeViewport() {
-    const listeners: (() => void)[] = []
     const viewport = {
       scrollTop: 0, scrollHeight: 10_000, clientHeight: 600,
       scrolls: [] as { top: number; behavior: ScrollBehavior }[],
       scrollTo(options: { top: number; behavior: ScrollBehavior }) { this.scrolls.push(options); if (options.behavior === 'instant') this.scrollTop = options.top },
-      addEventListener(_type: string, listener: () => void) { listeners.push(listener) },
-      end() { listeners.splice(0).forEach((listener) => listener()) },
+      listenersByType: new Map<string, (() => void)[]>(),
+      addEventListener(type: string, listener: () => void, options?: { signal?: AbortSignal }) {
+        const list = this.listenersByType.get(type) ?? []
+        list.push(listener)
+        this.listenersByType.set(type, list)
+        options?.signal?.addEventListener('abort', () => { const at = list.indexOf(listener); if (at >= 0) list.splice(at, 1) })
+      },
+      fire(type: string) { [...(this.listenersByType.get(type) ?? [])].forEach((listener) => listener()) },
+      end() { this.fire('scrollend') },
     }
     return viewport
   }
@@ -56,5 +62,22 @@ describe('applyRevealScroll from the future viewport (getFutureScrollPosition)',
     viewport.scrollTop = 100
     expect(applyRevealScroll(viewport as unknown as HTMLElement, 15, 20)).toEqual({ behavior: 'instant', delta: 15 })
     expect(viewport.scrollTop).toBe(115)
+  })
+})
+
+describe('a smooth reveal cut off by the user', () => {
+  it('a wheel clears the future target (scrollend may not come)', () => {
+    const viewport = {
+      scrollTop: 0, scrollHeight: 10_000, clientHeight: 600,
+      listenersByType: new Map<string, (() => void)[]>(),
+      scrollTo() {},
+      addEventListener(type: string, listener: () => void) { const list = this.listenersByType.get(type) ?? []; list.push(listener); this.listenersByType.set(type, list) },
+    }
+    const element = viewport as unknown as HTMLElement
+    applyRevealScroll(element, 3000, 20)
+    expect(futureScrollTop(element)).toBe(3000)
+    viewport.scrollTop = 900
+    viewport.listenersByType.get('wheel')!.forEach((listener) => listener())
+    expect(futureScrollTop(element)).toBe(900)
   })
 })

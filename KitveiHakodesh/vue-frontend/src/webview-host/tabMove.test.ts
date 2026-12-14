@@ -48,6 +48,7 @@ vi.mock('@/utils/persistence', async (importOriginal) => {
 import { useTabStore } from '@/stores/tabStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { packTab, unpackTab, closeMovedTab, markLocalFileRestoreReady } from './tabMove'
+import { resetTabStatePersistenceCachesForTests } from '@/stores/tabStatePersistence'
 
 function freshPage() {
   setActivePinia(createPinia())
@@ -59,6 +60,8 @@ function freshPage() {
 
 describe('moving a tab between windows', () => {
   beforeEach(() => {
+    // the book places' in-memory mirror (tabStatePersistence bookStateCache) lives across tests: emptied with the db
+    resetTabStatePersistenceCachesForTests()
     db.clear()
     pins.clear()
     restoreTab.mockClear()
@@ -120,17 +123,16 @@ describe('moving a tab between windows', () => {
   })
 
   it('closing the source copy after the hand-over leaves the target records alone', async () => {
-    // another book than the first test's: run after it, book 42's place (300/12) came back here (where it is kept: not traced)
     const source = freshPage()
-    const book = source.openTab({ title: 'b', route: '/book-view', bookId: 43 })
-    db.set(`book:default:${book.id}:43`, { scrollIndex: 3, scrollOffset: 0 })
+    const book = source.openTab({ title: 'b', route: '/book-view', bookId: 42 })
+    db.set(`book:default:${book.id}:42`, { scrollIndex: 3, scrollOffset: 0 })
     const moved = await packTab(book.id)
     const newId = await unpackTab(moved, -1)
     closeMovedTab(book.id)
     await Promise.resolve()
     expect(source.isOpenTab(book.id)).toBe(false)
-    expect(db.has(`book:default:${book.id}:43`)).toBe(false)
-    expect(db.get(`book:default:${newId}:43`)).toEqual({ scrollIndex: 3, scrollOffset: 0 })
+    expect(db.has(`book:default:${book.id}:42`)).toBe(false)
+    expect(db.get(`book:default:${newId}:42`)).toEqual({ scrollIndex: 3, scrollOffset: 0 })
   })
 
   it('a tab that is gone cannot be packed', async () => {

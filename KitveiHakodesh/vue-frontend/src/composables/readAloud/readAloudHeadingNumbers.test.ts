@@ -15,6 +15,10 @@ describe('withSpelledHeadingNumbers', () => {
     expect(spoken('סימן, טו')).toBe('סימן, טית וו')
     expect(spoken("דף ב'")).toBe('דף בית')
   })
+  it('speaks the letter names pointed (LETTER_NAMES), exactly', () => {
+    expect(withSpelledHeadingNumbers(readAloudTextOfPlain('פרק ג', null), true).spoken).toBe('פרק גִּימֶל')
+    expect(withSpelledHeadingNumbers(readAloudTextOfPlain('סימן י"ב', null), true).spoken).toBe('סימן יוֹד בֵּית')
+  })
   it('leaves words and other lines alone', () => {
     expect(spoken('פרק שירה')).toBe('פרק שירה')
     expect(spoken('הלכות שבת פרק ג')).toBe('הלכות שבת פרק ג')

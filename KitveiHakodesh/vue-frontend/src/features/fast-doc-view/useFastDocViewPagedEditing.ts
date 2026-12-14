@@ -157,8 +157,12 @@ export function useFastDocViewPagedEditing(options: {
     // drawn from the file (not this page's own typing): a throttled typing layout of that block is stale now
     if (!typedHere && typedBlock >= first && typedBlock <= oldLast) { typedRedrawn = true; typedBlock = -1 }
     else if (typedBlock > oldLast) typedBlock += newLast - oldLast
-    const version = ++changedVersion
-    const settled = () => { laidOutVersion = Math.max(laidOutVersion, version) }
+    // only a change that renumbers blocks makes the drawn copies' numbers stale until laid out; one that keeps the count
+    // (typing sent, a block read again) leaves them right - the editor keeps typing into the page meanwhile, never a
+    // model edit (a service round trip) per key while the page lays the paragraph out
+    const renumbers = newLast !== oldLast
+    const version = renumbers ? ++changedVersion : changedVersion
+    const settled = () => { if (renumbers) laidOutVersion = Math.max(laidOutVersion, version) }
     pages.blocksChanged(first, oldLast, newLast, keep)
       .then(() => { settled(); options.editor()?.keepCaret(); showCaret() }, (error: unknown) => {
         settled()

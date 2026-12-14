@@ -281,3 +281,9 @@ export function deleteAllStateForTab(tabId: string): void {
     if (key.startsWith(prefix)) bookStateCache.delete(key)
   }
 }
+
+/** Tests only: the in-memory mirrors emptied (a test's book place must not reach the next test). */
+export function resetTabStatePersistenceCachesForTests(): void {
+  bookStateCache.clear()
+  tabStateCache.clear()
+}

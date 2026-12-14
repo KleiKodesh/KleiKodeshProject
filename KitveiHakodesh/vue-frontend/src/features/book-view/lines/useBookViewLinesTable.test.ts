@@ -73,8 +73,11 @@ describe('useLines', () => {
     const second = api.ensureLines(50, 100)
     release()
     await Promise.all([first, second])
-    // one request for the asked lines (the read ahead past them asks its own)
-    expect(calls.filter((call) => call.offset < 100)).toHaveLength(1)
+    // one request for both asks (0-100 grown to 200); the read ahead past them (100-700) asks only the missing 200-700
+    expect(calls).toEqual([
+      { offset: 0, limit: 200, version: 0 },
+      { offset: 200, limit: 500, version: 0 },
+    ])
   })
 
   it('keeps only the window + margin and retained ranges; reports evicted ids', async () => {
