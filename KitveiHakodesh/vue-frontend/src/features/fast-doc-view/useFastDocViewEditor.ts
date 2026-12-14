@@ -1362,9 +1362,11 @@ export function useFastDocViewEditor(options: {
     const clipboard = hostWindow.navigator.clipboard
     if (!html) { await clipboard.writeText(text); return }
     const wrapped = `<html><body><!--StartFragment-->${html}<!--EndFragment--></body></html>`
-    await clipboard.write([new ClipboardItem({
-      'text/html': new Blob([wrapped], { type: 'text/html' }),
-      'text/plain': new Blob([text], { type: 'text/plain' }),
+    // the clipboard item and its blobs of the window the editor is drawn in (every window alike)
+    const realm = hostWindow as unknown as typeof globalThis
+    await clipboard.write([new realm.ClipboardItem({
+      'text/html': new realm.Blob([wrapped], { type: 'text/html' }),
+      'text/plain': new realm.Blob([text], { type: 'text/plain' }),
     })])
   }
 

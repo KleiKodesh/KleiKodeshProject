@@ -226,7 +226,11 @@ export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
     }
     if (block) endParagraph()
     if (block) { current.styleId = blockStyle; current.list = blockList }
-    for (const child of element.childNodes) walk(child, own, blockStyle, blockList, listDepth)
+    for (const child of element.childNodes) {
+      walk(child, own, blockStyle, blockList, listDepth)
+      // text after a nested block (<li>a<ul>...</ul>c</li>) is still this block's: its style and list again
+      if (block && child.nodeType === 1 && BLOCK_TAGS.has((child as Element).tagName.toUpperCase()) && !open) { current.styleId = blockStyle; current.list = blockList }
+    }
     if (block) {
       // an empty <p> (Word's empty paragraph: <p><o:p>&nbsp;</o:p></p>) is a paragraph of its own
       const empty = !open && tag === 'P' && !hasBlockInside(element)

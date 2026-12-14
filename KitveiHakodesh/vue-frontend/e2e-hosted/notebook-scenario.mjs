@@ -373,7 +373,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const d = await saveAndRead((x) => x.paragraphs.includes('פריט ברשימה'), 'web paste')
     if (!toggleOn(runPropertiesOf(d.documentXml, 'אינטרנט מודגש') ?? '', 'b')) throw new Error('the CSS bold was not pasted')
     if (!/<w:br\/>/.test(paragraphOf(d.documentXml, 'שבורה'))) throw new Error(`the <br> is not a line break: ${paragraphOf(d.documentXml, 'שבורה').slice(0, 300)}`)
-    return 'CSS bold, a <br> as a line break, a list item as a paragraph'
+    if (!/<w:numId w:val="\d+"/.test(paragraphOf(d.documentXml, 'פריט ברשימה'))) throw new Error('the pasted <li> is not a list item')
+    return 'CSS bold, a <br> as a line break, a list item as a docx list item'
   })
 
   /** A paragraph's list in the saved docx: its w:numId and w:ilvl, null when it is not a list item. */
