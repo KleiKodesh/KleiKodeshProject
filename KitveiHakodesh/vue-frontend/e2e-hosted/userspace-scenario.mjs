@@ -102,9 +102,7 @@ export async function runUserSpaceChecks(args) {
 }
 
 /** Expected page console errors: the open-setup failures the checks cause, and the runner having no seforim library. */
-// "Pipe is broken" from Dispatcher.TryDispatchStreamAsync: the service logs a streamed reply whose page went away (each
-// reload in this run). Reported to the coordinator as a product finding (noise logged as an error), not counted here.
-const EXPECTED_CONSOLE = /SetupAlreadyOpen|SetupMissing|no seforim database is configured|TryDispatchStreamAsync: System\.IO\.IOException: Pipe is broken/
+const EXPECTED_CONSOLE = /SetupAlreadyOpen|SetupMissing|no seforim database is configured/
 
 async function userSpaceChecks({ page, check, waitFor, consoleErrors, hostRelease, vhdPath }) {
   const L = locales()
