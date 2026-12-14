@@ -129,7 +129,8 @@ def run(plan_file, shard, out):
 
 
 COLS = [('winver', 'Release'), ('os_build', 'OS build'), ('file_version', 'File version'),
-        ('snap2_iid', 'S2 IID'), ('snap2_sid_pair', 'S2 SID pair'), ('zorder_slot', 'ZOrder slot'),
+        ('snap2_found_iid', 'S2 IID in CanCastTo'), ('snap1_found_iid', 'ISnapComponent IID'),
+        ('init_guids', 'GUIDs in RuntimeClassInitialize'), ('snap2_iid', 'S2 IID 1da3501e'), ('snap2_sid_pair', 'S2 SID pair'), ('zorder_slot', 'ZOrder slot'),
         ('zorder_sig', 'ZOrder sig same'), ('guided_slot', 'Guided slot'),
         ('old_iid', 'Old IID'), ('old_sid', 'Old SID'), ('snaploc_slot', 'SnapToLoc slot'),
         ('snaploc_sig', 'SnapToLoc sig same'), ('avc_iid', 'AVC IID'), ('getview_slot', 'GetView slot'),
@@ -141,10 +142,13 @@ def verdict(r):
         return 'ERROR ' + r['error']
     if not r.get('symbols'):
         return 'ERROR no symbols'
-    if r.get('snap2_iid') != 'y':
+    found = r.get('snap2_found_iid', '-')
+    if found == '-':
         return 'S2 MISSING'
-    ok = r.get('snap2_sid_pair') == 'y' and r.get('zorder_slot') == '7' and r.get('zorder_sig') == 'y'
-    return 'S2 OK' if ok else 'S2 DIFFERS'
+    shape = r.get('snap2_sid_pair') == 'y' and r.get('zorder_slot') == '7' and r.get('zorder_sig') == 'y'
+    if not shape:
+        return 'S2 DIFFERS'
+    return 'S2 OK' if found.startswith('1da3501e') else 'S2 OTHER IID'
 
 
 def table(d):
@@ -172,6 +176,8 @@ def table(d):
     if s:
         open(s, 'a', encoding='utf-8').write('\n'.join(out) + '\n')
     for r in rows:
+        if r.get('snap2_found_iid', '-') not in ('-', '1da3501e-cf8d-5263-a3c5-7f0e104a514a'):
+            print('%s %s ISnapComponent2 IID: %s' % (r['winver'], r['os_build'], r['snap2_found_iid']))
         for c in ('zorder_sig', 'snaploc_sig', 'getview_sig'):
             if str(r.get(c, '')).startswith('CHANGED'):
                 print('%s %s %s: %s' % (r['winver'], r['os_build'], c, r[c]))
