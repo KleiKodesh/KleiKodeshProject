@@ -157,7 +157,12 @@ export function useFastDocViewPagedEditing(options: {
     // this page's own typing sent, the count kept: the page already shows it and maybe keys typed since (not sent yet) -
     // laid out from the page's own drawing (VS Code: the view keeps what was typed), never redrawn from the copy, which
     // would wipe those keys
-    if (keep && newLast === oldLast) { typedRedrawn = false; typedBlock = first; void layOutTyping(); return }
+    if (keep && caretBlock && newLast === oldLast) {
+      pages.blocksChanged(first, first, first, keep, drawnHtmlOf(caretBlock))
+        .then(() => { options.editor()?.keepCaret(); showCaret() },
+          (error: unknown) => console.error('[FastDocView] laying out the typing failed', { index: first, error }))
+      return
+    }
     // drawn from the file (not this page's own typing): a throttled typing layout of that block is stale now
     if (!typedHere && typedBlock >= first && typedBlock <= oldLast) { typedRedrawn = true; typedBlock = -1 }
     else if (typedBlock > oldLast) typedBlock += newLast - oldLast

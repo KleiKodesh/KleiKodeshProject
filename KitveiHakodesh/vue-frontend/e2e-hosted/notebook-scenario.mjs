@@ -696,7 +696,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       // the empty block the document ends with (its section) stays
       const p = (await pageParagraphs(page)).filter((x) => x !== '')
       return p.length === 1 && p[0] === 'ט'
-    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
+    }, 15_000).catch(async (e) => { const f = await fdv(); throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}; editorIdle ${f?.editorIdle}, pending ${f?.editorPendingInputs}, focus ${await page.evaluate(() => document.activeElement?.className)}`) })
     await page.keyboard.press('Control+z')
     await waitFor('one undo brings the text back with the paste', async () => {
       const p = (await pageParagraphs(page)).filter((x) => x !== '')
