@@ -252,8 +252,6 @@ export interface CommentaryGroupDetails extends CommentaryGroupHead {
   /** The book's own title ("X על Y"); bookTitle is the header's short form ("X Y"). */
   fullTitle?: string
   path: string
-  /** The book's authors, ', '-joined (only the full details list sends them; null/absent = not sent). */
-  authors?: string | null
   connectionTypes: string[]
   category: string
   sectionLabel: string

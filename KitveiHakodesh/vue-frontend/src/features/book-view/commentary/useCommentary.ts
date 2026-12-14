@@ -35,8 +35,6 @@ export interface CommentaryGroup {
   /** The book's own title, with its "על" (bookTitle drops it): where there is room, e.g. the commentator picker. */
   fullTitle?: string
   path: string
-  /** The book's authors, ', '-joined (the commentator picker matches them); undefined = not read yet, '' = none. */
-  authors?: string
   connectionTypes: string[]
   category?: string
   sectionLabel?: string
@@ -510,18 +508,13 @@ export function useCommentary(
   function ensureGroupDetails(): Promise<void> {
     const list = groups.value
     const args = loadedArgs
-    // Authors come only with this full list (a window's details lack them): '' once read, none.
-    if (!args || list.every((group) => group.detailsLoaded && group.authors !== undefined)) return Promise.resolve()
+    if (!args || list.every((group) => group.detailsLoaded)) return Promise.resolve()
     if (detailsInflight) return detailsInflight
     detailsInflight = getCommentaryGroupDetails(args)
       .then((details) => {
         // Same args as the list, so the same groups in the same order; a newer list is left alone.
         if (groups.value !== list || details.length !== list.length) return
-        details.forEach((detail, i) => {
-          const group = list[i]!
-          if (!group.detailsLoaded) applyDetails(group, detail)
-          group.authors = detail.authors ?? ''
-        })
+        details.forEach((detail, i) => { if (!list[i]!.detailsLoaded) applyDetails(list[i]!, detail) })
       })
       .finally(() => { detailsInflight = null })
     return detailsInflight

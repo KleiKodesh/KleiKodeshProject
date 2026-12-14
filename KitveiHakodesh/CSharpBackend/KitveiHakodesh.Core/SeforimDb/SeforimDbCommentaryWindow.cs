@@ -150,14 +150,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             var context = ReadContextOf(request);
             var groups = PanelGroupsOf(context, request);
             var answer = new CommentaryGroupDetailsList();
-            // The books' authors (one batched read per library): the commentator picker matches them too.
-            var authors = BookAuthorsAcrossLibraries(groups.Select(g => g.BookId).Distinct().ToList());
-            for (int i = 0; i < groups.Count; i++)
-            {
-                var details = DetailsOf(i, groups[i]);
-                details.Authors = authors.GetValueOrDefault(groups[i].BookId);
-                answer.Groups.Add(details);
-            }
+            for (int i = 0; i < groups.Count; i++) answer.Groups.Add(DetailsOf(i, groups[i]));
             return answer;
         }
 
