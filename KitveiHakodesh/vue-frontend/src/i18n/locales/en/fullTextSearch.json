@@ -111,6 +111,7 @@
     "cancel": "Cancel",
     "remove": "Remove ({size})",
     "extraLibrariesNote": "Search by meaning covers the main library only. Books from added libraries are not searched here.",
+    "checking": "Checking for a download...",
     "removeConfirm": "Remove semantic search? This deletes its files ({size}). You can download it again later.",
     "removed": "Removed, {size} freed",
     "phase": {
