@@ -417,6 +417,9 @@ namespace KitveiHakodeshLib.AppWindow
             SetSquareCorners(window, true);
             if (window.WindowState == FormWindowState.Minimized) return;
             if (window.WindowState == FormWindowState.Maximized) return; // its own; restore puts it back
+            // Windows' own snap first (ScreenDocking.WindowsSnap.cs); where it is missing or misses, set it ourselves.
+            // Not while a line is dragged (a shell call per mouse tick): the drag's end lays the group out by snap.
+            if (_draggedGroup == null && TrySnapToZone(window, cell)) return;
             SetVisibleBounds(window, cell);
         }
 

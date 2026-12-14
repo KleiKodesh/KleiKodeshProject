@@ -76,7 +76,7 @@ namespace KitveiHakodeshLib.AppWindow
             SnapGroup group = _draggedGroup;
             if (group == null) return;
             _draggedGroup = null;
-            if (SnapGroups.Contains(group)) UpdateGapFillers(group);
+            if (SnapGroups.Contains(group)) LayoutGroup(group); // once, by Windows snap (ScreenDocking.WindowsSnap.cs)
         }
 
         // The group's lines between two shown windows: each one's id (MainLine or a slot index) and its filler's rectangle.
