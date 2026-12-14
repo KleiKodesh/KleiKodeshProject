@@ -15,6 +15,10 @@ on:
         description: Rounds (each runs every build once)
         type: string
         default: '2'
+      trace:
+        description: 'Also: Chrome traces (all threads) of the page jumps on this PDF (e.g. dense_ocr), 3 rounds, first build vs the others'
+        type: string
+        default: ''
       pages:
         description: Pages in the dense PDF
         type: string
@@ -75,6 +79,7 @@ jobs:
         working-directory: KitveiHakodesh/vue-frontend
         env:
           BUILDS: ${{ inputs.builds }}
+          TRACE_PDF: ${{ inputs.trace }}
         run: |
           $names = @($env:BUILDS -split '\s+' | Where-Object { $_ } | ForEach-Object { ($_ -split '=', 2)[0] })
           $port = 4330
@@ -96,6 +101,23 @@ jobs:
                 node e2e-hosted/pdf-glyph/pdf-perf.mjs "$n/$pdf#$r" "http://127.0.0.1:$($servers[$n].port)" "/perf/$pdf.pdf" ${{ inputs.pages }}
                 if ($LASTEXITCODE) { $code = $LASTEXITCODE; "FAIL rig exited $LASTEXITCODE for $n $pdf round $r" }
               }
+            }
+          }
+          $trace = $env:TRACE_PDF
+          if ($trace) {
+            foreach ($r in 1..3) {
+              foreach ($n in $names) {
+                "=== trace round $r, build $n"
+                $env:PDF_PERF_TRACE = "$env:RUNNER_TEMP\trace-$n-$r.json"
+                node e2e-hosted/pdf-glyph/pdf-perf.mjs "trace-$n#$r" "http://127.0.0.1:$($servers[$n].port)" "/perf/$trace.pdf" ${{ inputs.pages }}
+                if ($LASTEXITCODE) { $code = $LASTEXITCODE; "FAIL trace exited $LASTEXITCODE for $n round $r" }
+              }
+            }
+            Remove-Item Env:PDF_PERF_TRACE
+            $list = { param($n) (1..3 | ForEach-Object { "$env:RUNNER_TEMP\trace-$n-$_.json" }) -join ',' }
+            foreach ($n in @($names | Select-Object -Skip 1)) {
+              "=== trace diff: $($names[0]) -> $n (self time, mean of 3 rounds)"
+              node e2e-hosted/pdf-glyph/trace-diff.mjs (& $list $names[0]) (& $list $n) 30
             }
           }
           foreach ($s in $servers.Values) { Stop-Process -Id $s.proc.Id -Force -ErrorAction SilentlyContinue }
