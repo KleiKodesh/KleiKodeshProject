@@ -1,0 +1,71 @@
+name: Snap API across Windows builds
+
+# Checks, per Windows 10/11 build, that the private snap interfaces we call
+# (ISnapComponent2 via ImmersiveShell, the older ISnapServiceProvider, IApplicationViewCollection)
+# keep the same IDs and vtable slots in twinui.pcshell.dll. Builds/timestamps from Winbindex;
+# DLLs and PDBs only from msdl.microsoft.com.
+
+on:
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: Parallel jobs
+        default: '8'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - id: plan
+        run: python3 .github/scripts/snap_api_builds.py plan "${{ inputs.shards }}" plan.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan
+          path: plan.json
+
+  check:
+    needs: plan
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --quiet pefile capstone
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+      - run: python .github/scripts/snap_api_builds.py run plan.json ${{ matrix.shard }} result-${{ matrix.shard }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ matrix.shard }}
+          path: result-${{ matrix.shard }}.json
+
+  table:
+    needs: check
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: results
+      - run: python3 .github/scripts/snap_api_builds.py table results
