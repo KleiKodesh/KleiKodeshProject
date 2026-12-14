@@ -10,6 +10,7 @@ namespace KitveiHakodeshLib.AppWindow
         internal const int WM_NCACTIVATE = 0x0086;
         internal const int WM_NCMOUSEMOVE = 0x00A0;
         internal const int WM_NCLBUTTONDOWN = 0x00A1;
+        internal const int WM_NCLBUTTONDBLCLK = 0x00A3;
         internal const int WM_NCLBUTTONUP = 0x00A2;
         internal const int WM_NCRBUTTONUP = 0x00A5;
         internal const int WM_NCMOUSELEAVE = 0x02A2;
