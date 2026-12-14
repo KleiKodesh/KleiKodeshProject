@@ -150,7 +150,7 @@ namespace KitveiHakodeshLib
                         case "disposeLocalFileHost": _localFile.HandleDisposeLocalFileHost(root, id); break;
                         case "htmlPageMode": _localFile.HandleHtmlPageMode(root, id); break;
                         case "appReady": PdfOpenLog.Startup("page appReady"); HandleAppReady(id); break;
-                        // The restored view has fetched and painted: the snapshot splash can go.
+                        // The restored view has fetched and painted (a no-op hide when the splash already went).
                         case "contentReady": PdfOpenLog.Startup("page contentReady"); _HideSplash(); OnContentReady(); break;
                         case "persistenceFlushed": _persistenceFlushAck?.TrySetResult(true); break;
                         case "unsavedQuitConfirmed": UnsavedQuitConfirmed(); break;

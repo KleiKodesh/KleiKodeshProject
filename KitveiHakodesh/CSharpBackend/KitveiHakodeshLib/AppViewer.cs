@@ -542,15 +542,9 @@ namespace KitveiHakodeshLib
             else if (_unsavedCheckRunning) return;
             _hostCloseFlushDone = true;
             if (discardWindowData != null && await discardWindowData())
-            {
-                // No snapshot either: the startup snapshot shows the window that comes back.
                 await DiscardWindowDataAsync();
-            }
             else
-            {
-                if (form.WindowState != FormWindowState.Minimized) await SaveSnapshotAsync();
                 await FlushPersistenceAsync();
-            }
             try
             {
                 // Closed by the user again while we waited: nothing left to do.
@@ -643,15 +637,10 @@ namespace KitveiHakodeshLib
         // Stored as a readonly field so it is captured before InitAsync runs.
         private readonly string _webCacheFolder;
 
-        /// <param name="snapshotSplash">
-        /// Show the page as it looked when the window last closed instead of the logo
-        /// splash (see AppViewerSplash). Off for the VSTO pane.
-        /// </param>
         /// <param name="inWord">The Word add-in's side pane (sets <see cref="IsVstoHost"/>).</param>
-        public AppViewer(string webCacheFolder = "webcache", bool snapshotSplash = false, bool inWord = false)
+        public AppViewer(string webCacheFolder = "webcache", bool inWord = false)
         {
             _webCacheFolder = webCacheFolder;
-            _snapshotSplash = snapshotSplash;
             IsVstoHost = inWord;
             RightToLeft = RightToLeft.No;
             AutoScaleMode = AutoScaleMode.None;

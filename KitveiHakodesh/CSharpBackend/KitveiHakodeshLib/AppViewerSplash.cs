@@ -11,8 +11,7 @@ using KitveiHakodeshLib.Bridge;
 namespace KitveiHakodeshLib
 {
     // Splash screen show/hide logic for AppViewer.
-    // Owns: _splash field, _InitSplash, _HideSplash, _SyncSplashBackColor, ApplySplashTheme,
-    // and the snapshot splash (SaveSnapshotAsync / _TryInitSnapshotSplash).
+    // Owns: _splash field, _InitSplash, _HideSplash, _SyncSplashBackColor, ApplySplashTheme.
     public partial class AppViewer
     {
         private SplashOverlay _splash;
@@ -20,27 +19,14 @@ namespace KitveiHakodeshLib
         private static readonly Color _darkBg  = Color.FromArgb(0x1a, 0x1a, 0x1a);
         private static readonly Color _lightBg = SystemColors.Control;
 
-        private readonly bool _snapshotSplash;
-
-        // The page as it looked when the window last closed, shown in place of the logo
-        // splash. In the app root's page-snapshots\ folder (the app never writes outside its
-        // folder), not the exe's KitveiHakodesh\ folder: the dev build mirrors the Vue dist over
-        // that folder and deletes anything extra. The hosted test rig's profile folder still wins.
         /// <summary>
         /// Where docked windows' pictures wait while minimized (the group's taskbar preview):
         /// the app root's window-pictures\ folder - beside the app, never elsewhere.
         /// </summary>
         public static string WindowPicturesFolder => KitveiHakodesh.Core.Common.AppRootFolder.Subfolder("window-pictures");
 
-        private string SnapshotPath => Path.Combine(
-            HostTestMode.ProfileDir ?? KitveiHakodesh.Core.Common.AppRootFolder.Subfolder(
-                KitveiHakodesh.Core.Common.AppRootFolder.PageSnapshots),
-            _webCacheFolder + "-snapshot.png");
-
         private void _InitSplash()
         {
-            if (_snapshotSplash && _TryInitSnapshotSplash()) return;
-
             Image logo = null;
             using (var stream = Assembly.GetExecutingAssembly()
                 .GetManifestResourceStream("KitveiHakodesh.png"))
@@ -88,25 +74,6 @@ namespace KitveiHakodeshLib
             return isDark ? _darkBg : _lightBg;
         }
 
-        private bool _TryInitSnapshotSplash()
-        {
-            Image snapshot;
-            try
-            {
-                if (!File.Exists(SnapshotPath)) return false;
-                // From bytes, not the path: Image.FromFile keeps the file locked, and the
-                // next close overwrites it.
-                snapshot = Image.FromStream(new MemoryStream(File.ReadAllBytes(SnapshotPath)));
-            }
-            catch { return false; }
-
-            _splash = new SplashOverlay(snapshot, isSnapshot: true) { Dock = DockStyle.Fill };
-            Controls.Add(_splash);
-            _SyncSplashBackColor();
-            _splash.BringToFront();
-            return true;
-        }
-
         /// <summary>
         /// A picture of what this page shows now, as it is drawn (the tab being dragged out
         /// of the window). Null when the page is not up or the capture took too long.
@@ -147,34 +114,6 @@ namespace KitveiHakodeshLib
                 return Image.FromStream(stream);
             }
             catch (Exception) { return null; }
-        }
-
-        /// <summary>
-        /// Captures the current page for the next startup's snapshot splash. Written to a
-        /// temp file first so a failed capture never leaves a truncated PNG behind.
-        /// </summary>
-        internal async Task SaveSnapshotAsync()
-        {
-            if (!_snapshotSplash || _webView.CoreWebView2 == null || _webView.Width <= 0) return;
-            string temp = SnapshotPath + ".tmp";
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(SnapshotPath));
-                using (var stream = File.Create(temp))
-                {
-                    // Bounded: this runs inside the held close (CloseAfterPersistenceFlush), and a
-                    // hung renderer must not keep the window open. A late capture is just dropped.
-                    Task capture = _webView.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
-                    if (await Task.WhenAny(capture, Task.Delay(1500)) != capture) throw new TimeoutException();
-                    await capture;
-                }
-                if (File.Exists(SnapshotPath)) File.Delete(SnapshotPath);
-                File.Move(temp, SnapshotPath);
-            }
-            catch (Exception)
-            {
-                try { File.Delete(temp); } catch (Exception swallowed) { HostErrorLog.Report("AppViewerSplash.SaveSnapshotAsync", swallowed); }
-            }
         }
 
         /// <summary>

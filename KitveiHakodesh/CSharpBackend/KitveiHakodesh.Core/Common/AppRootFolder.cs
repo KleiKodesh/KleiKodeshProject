@@ -33,9 +33,6 @@ namespace KitveiHakodesh.Core.Common
 
         /// <summary>The library the app downloads itself (seforim.db and its in-flight files).</summary>
         public const string Books = "books";
-        /// <summary>The startup-page snapshot shown while the window loads. Not "KitveiHakodesh":
-        /// the dev build mirrors the Vue dist over that folder and deletes anything extra.</summary>
-        public const string PageSnapshots = "page-snapshots";
         /// <summary>Books exported to Word (one folder per export, old ones purged).</summary>
         public const string WordExports = "word-exports";
         /// <summary>Log files.</summary>

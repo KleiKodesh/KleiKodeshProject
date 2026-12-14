@@ -12,9 +12,6 @@ namespace KitveiHakodeshLib
         private readonly Timer _timer;        // the stage's (inner) only
         private readonly string _versionText;
         private readonly Font _versionFont;   // the stage's (inner) only: it draws the version line
-        // Snapshot mode: _logo is a capture of the page, drawn pixel for pixel with no
-        // animation, no version line and no timer.
-        private readonly bool _isSnapshot;
 
         // Host mode (the logo splash on the UI thread): paints only the background and the
         // title-bar band; the animated stage is a child window on its own thread (SplashStageWindow),
@@ -22,18 +19,15 @@ namespace KitveiHakodeshLib
         private readonly bool _isHost;
         private SplashStageWindow _stage;
 
-        public SplashOverlay(Image logo, string versionText = null, bool isSnapshot = false)
-            : this(logo, versionText, isSnapshot, inner: false) { }
+        public SplashOverlay(Image logo, string versionText = null)
+            : this(logo, versionText, inner: false) { }
 
-        private SplashOverlay(Image logo, string versionText, bool isSnapshot, bool inner)
+        private SplashOverlay(Image logo, string versionText, bool inner)
         {
-            _isHost = !isSnapshot && !inner;
+            _isHost = !inner;
             _logo = logo;
-            _isSnapshot = isSnapshot;
-            _versionText = isSnapshot ? null : versionText;
+            _versionText = versionText;
             if (inner) _versionFont = new Font("Segoe UI", 12f);
-            // The page is not interactive yet: say so on hover too.
-            if (isSnapshot) Cursor = Cursors.AppStarting;
 
             SetStyle(
                 ControlStyles.AllPaintingInWmPaint |
@@ -55,7 +49,7 @@ namespace KitveiHakodeshLib
         [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint ms);
 
         /// <summary>The animated stage, created on the stage thread inside its child window.</summary>
-        internal static SplashOverlay CreateStage(string versionText) => new SplashOverlay(null, versionText, false, inner: true);
+        internal static SplashOverlay CreateStage(string versionText) => new SplashOverlay(null, versionText, inner: true);
 
         protected override void OnHandleCreated(EventArgs e)
         {
@@ -116,13 +110,6 @@ namespace KitveiHakodeshLib
             Invalidate();
         }
 
-        /// <summary>Snapshot mode: the picture to show, once it is ready (blank until then).</summary>
-        public void SetSnapshot(Image snapshot)
-        {
-            _logo = snapshot;
-            Invalidate();
-        }
-
         public void FadeOut()
         {
             // Instant hide — remove from parent immediately instead of fading out.
@@ -173,18 +160,6 @@ namespace KitveiHakodeshLib
             if (a <= 0) return;
 
             int w = Width, h = Height, cx = w / 2, cy = _topInset + (h - _topInset) / 2;
-
-            if (_isSnapshot)
-            {
-                g.Clear(BackColor);
-                // Explicit pixel rectangles: DrawImageUnscaled / DrawImage(img, x, y) rescale
-                // by the PNG's stored DPI, which blurs it. Anchored top-right — the app is
-                // RTL, so a resized window keeps its right-hand chrome in place.
-                if (_logo != null)
-                    g.DrawImage(_logo, new Rectangle(w - _logo.Width, 0, _logo.Width, _logo.Height),
-                        0, 0, _logo.Width, _logo.Height, GraphicsUnit.Pixel);
-                return;
-            }
 
             // ── Background ───────────────────────────────────────────────────────
             Color bg = BackColor;
