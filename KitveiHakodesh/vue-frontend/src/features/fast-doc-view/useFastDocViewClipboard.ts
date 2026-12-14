@@ -271,7 +271,9 @@ export function useFastDocViewClipboard(options: {
       return
     }
     // VS Code's PostEditWidget goes with the next caret move or edit; modifier keys alone keep it
-    if (lastPaste.value && !['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) dismissOptions()
+    // (Ctrl+S saves: neither caret nor text moves, as VS Code's widget stays on a save)
+    const save = (event.ctrlKey || event.metaKey) && event.code === 'KeyS'
+    if (lastPaste.value && !save && !['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) dismissOptions()
   }, { capture: true })
   useEventListener(hostWindow, 'keyup', (event: KeyboardEvent) => {
     if (!inHost(event)) return

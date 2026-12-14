@@ -365,8 +365,11 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await dispatchPaste(html, 'אינטרנט מודגש\nשורה\nשבורה\nפריט ברשימה')
     await pasteDone('web HTML')
     const shown = await pageParagraphs(page)
-    if (!shown.includes('אינטרנט מודגש') || !shown.some((p) => p.replace(/\s/g, ' ') === 'שורה שבורה' || p === 'שורה\nשבורה') || !shown.includes('פריט ברשימה'))
-      throw new Error(`page: ${JSON.stringify(shown.slice(-5))}`)
+    // the page draws a line break as <br> (no text of its own): the row holds both halves and a <br> between them
+    const brDrawn = await page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root]')]
+      .some((root) => root.textContent.replace(/\u200b/g, '') === 'שורהשבורה' && !!root.querySelector('br')))
+    if (!shown.includes('אינטרנט מודגש') || !brDrawn || !shown.includes('פריט ברשימה'))
+      throw new Error(`page: ${JSON.stringify(shown.slice(-5))}; <br> drawn: ${brDrawn}`)
     const d = await saveAndRead((x) => x.paragraphs.includes('פריט ברשימה'), 'web paste')
     if (!toggleOn(runPropertiesOf(d.documentXml, 'אינטרנט מודגש') ?? '', 'b')) throw new Error('the CSS bold was not pasted')
     if (!/<w:br\/>/.test(paragraphOf(d.documentXml, 'שבורה'))) throw new Error(`the <br> is not a line break: ${paragraphOf(d.documentXml, 'שבורה').slice(0, 300)}`)
