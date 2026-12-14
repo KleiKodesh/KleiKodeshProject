@@ -414,6 +414,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const viaModel = (await fdv()).editorKeysViaModel - viaModelBefore
     result('pages.afterEnter.keydown-to-paint.median.ms', fmt(median(lineKeys))); result('pages.afterEnter.keydown-to-paint.max.ms', fmt(max(lineKeys)))
     result('pages.afterEnter.keysViaModel', viaModel)
+    log(`pages after Enter: keys via the model, by reason: ${JSON.stringify((await fdv()).editorKeysViaModelReasons)}`)
     // NOT yet local: keys typed while the pages lay the new paragraph out go through the model (measured, reported)
     const perf = [...perfBeforeLine, ...lineKeys.map((ms) => ({ key: 'x', ms }))]
     const keys = perf.filter((p) => p.key.length === 1).map((p) => p.ms)
@@ -923,6 +924,12 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const after = await page.evaluate(() => window.__fastDocViewTest.pagesState())
     if (after?.lastError) throw new Error(`pages: ${after.lastError}`)
     result('pages.refetch50k.ms', ms)
+    const watch = (await fdv()).editorRedrawWatchCost
+    if (watch) {
+      result('redrawWatch.batches', watch.batches); result('redrawWatch.records', watch.records); result('redrawWatch.roots', watch.roots)
+      result('redrawWatch.total.ms', fmt(watch.ms)); result('redrawWatch.maxBatch.ms', fmt(watch.maxMs))
+      result('redrawWatch.perRecord.ms', fmt(watch.records ? watch.ms / watch.records : 0))
+    }
     result('pages.refetch50k.dirtyBlocks', after.dirtyBlocks)
     result('pages.refetch50k.editPasses', after.editPasses - before.editPasses)
     if (!(after.dirtyBlocks > count / 2)) throw new Error(`most blocks should wait until shown: dirty ${after.dirtyBlocks} of ${count}`)

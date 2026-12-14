@@ -474,7 +474,15 @@ export function useFastDocViewEditor(options: {
   const ROOT_SELECTOR = `[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`
   /** Roots marked by the last mutation batch (the live test's cost probe). */
   let markedRoots = 0
-  const redrawWatch = new MutationObserver((mutations) => markRedrawn(mutations))
+  /** The redraw observer's cost (the live test prints it): batches, mutation records, roots marked, total and worst ms. */
+  const redrawWatchCost = { batches: 0, records: 0, roots: 0, ms: 0, maxMs: 0 }
+  const redrawWatch = new MutationObserver((mutations) => {
+    const t0 = performance.now()
+    markRedrawn(mutations)
+    const ms = performance.now() - t0
+    redrawWatchCost.batches++; redrawWatchCost.records += mutations.length; redrawWatchCost.roots += markedRoots
+    redrawWatchCost.ms += ms; if (ms > redrawWatchCost.maxMs) redrawWatchCost.maxMs = ms
+  })
   function markRedrawn(mutations: readonly MutationRecord[]) {
     markedRoots = 0
     for (const mutation of mutations) {
@@ -499,24 +507,29 @@ export function useFastDocViewEditor(options: {
   onScopeDispose(() => redrawWatch.disconnect())
 
   function typeInPage(type: string, text: string, start: Place | null, end: Place | null): boolean {
-    if (pendingInputs > 0 || virtual || !start || !end || start.block !== end.block) return false
+    refusedBecause = 'other'
+    const refuse = (why: string) => { refusedBecause = why; return false }
+    if (pendingInputs > 0) return refuse('pending')
+    if (virtual || !start || !end) return refuse('no place')
+    if (start.block !== end.block) return refuse('several blocks')
     // the drawing lost typing still buffered or in flight (a relayout drew the copy): never typed on - the model path
     // sends the typing first and types this key at the typing's caret
-    if (lostTypingCaret()) return false
+    if (lostTypingCaret()) return refuse('lost typing')
     const kind: TypingKind | null =
       type === 'insertText' || type === 'insertCompositionText' ? 'insert'
         : type === 'deleteContentBackward' || type === 'deleteContentForward' || type === 'deleteWordBackward' || type === 'deleteWordForward' ? 'delete'
           : null
-    if (!kind || /[\r\n]/.test(text)) return false
+    if (!kind || /[\r\n]/.test(text)) return refuse('not typing')
     // a caret right after a note's reference mark: the model types before the mark, the browser would type after it -
     // the model's edit (drawn from the file after it), so the page never shows the text on the other side
     const selection = hostWindow.getSelection()
     const anchor = selection?.anchorNode
     const anchorRoot = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)?.closest(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
-    if (kind === 'insert' && anchor && anchorRoot && afterEmptyDrawnPart(anchorRoot, anchor, selection!.anchorOffset)) return false
+    if (kind === 'insert' && anchor && anchorRoot && afterEmptyDrawnPart(anchorRoot, anchor, selection!.anchorOffset)) return refuse('after a mark')
     const block = start.block
     const sentText = drawnTextKnown(block)
-    if (sentText === null) return false
+    if (sentText === null) return refuse(typing?.block === block ? 'typing' : kindAt(block) !== 'paragraph' ? `not a paragraph (${kindAt(block) ?? 'unknown'})`
+      : sentInFlight.stateOf(block) === 'unknown' ? 'flight unknown' : !blockElement(block) ? 'not drawn' : 'drawing differs')
     const shown = typing?.block === block ? typing.text : sentText
     if (kind === 'delete' && (end.offset === start.offset || shown.length - (end.offset - start.offset) <= 0)) return false
     const backward = type === 'deleteContentBackward' || type === 'deleteWordBackward'
@@ -893,6 +906,9 @@ export function useFastDocViewEditor(options: {
 
   /** Keys typed as model edits (one service edit each), not drawn by the page: the live test counts them. */
   let keysViaModel = 0
+  /** Why keys took the model path (typeInPage's last refusal): the live test prints it. */
+  const viaModelReasons: Record<string, number> = {}
+  let refusedBecause = 'other'
   /** Where the last queued input left the model's caret (null: unknown); the next queued key is typed there. */
   let modelCaret: Place | null = null
   /**
@@ -1110,6 +1126,8 @@ export function useFastDocViewEditor(options: {
       return
     }
     keysViaModel++
+    if (caretWordDelete) refusedBecause = 'word delete'
+    viaModelReasons[refusedBecause] = (viaModelReasons[refusedBecause] ?? 0) + 1
     editTrail('key via the model', () => ({ type, text, at: typedAt?.[0] ?? null, pendingInputs, known: typedAt?.[0] ? session.knownText(typedAt[0].block) ?? null : null, shown: typedAt?.[0] && blockElement(typedAt[0].block) ? domText(blockElement(typedAt[0].block)!) : null }))
     event.preventDefault()
     // the caret's paragraph drawn again without the typing still buffered or in flight (a relayout drew the copy): the
@@ -1981,6 +1999,8 @@ export function useFastDocViewEditor(options: {
     /** Inputs queued and not done yet (the live test's proof that a race was raced). */
     pendingInputs: () => pendingInputs,
     keysViaModel: () => keysViaModel,
+    keysViaModelReasons: () => ({ ...viaModelReasons }),
+    redrawWatchCost: () => ({ ...redrawWatchCost }),
     /** Unit tests: the typing in flight, the drawing check keys use, a failed drawn edit. */
     forTests: { sentInFlight, drawnTextKnown, drawnEditFailed, lostTypingCaret, setTypedCaret: (place: Place | null) => { typedCaret = place }, typedCaret: () => typedCaret, onCompositionStart, compositionStart: () => compositionStart, onCompositionEnd, markRedrawn, markedRoots: () => markedRoots, typedRootDirty },
     flush,
