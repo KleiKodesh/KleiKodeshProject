@@ -1,5 +1,5 @@
 /**
- * Word deletes (Ctrl+Backspace / Ctrl+Delete) inside one paragraph's text, ported from VS Code:
+ * Word deletes (Ctrl+Backspace / Ctrl+Delete) and word moves (Ctrl+Left / Ctrl+Right), ported from VS Code:
  * src/vs/editor/common/cursor/cursorWordOperations.ts (WordOperations.deleteWordLeft with WordNavigationType.WordStart,
  * deleteWordRight with WordEnd, _doFindPreviousWordOnLine / _doFindNextWordOnLine, _findStartOfWord / _findEndOfWord,
  * _deleteWordLeftWhitespace / _deleteWordRightWhitespace with whitespaceHeuristics on, VS Code's default), and
@@ -75,40 +75,42 @@ function findStartOfWord(text: string, wordType: WordType, startIndex: number): 
   return 0
 }
 
-/** _doFindPreviousWordOnLine: the word before `offset` (start, end), or null. */
-function previousWord(text: string, offset: number): { start: number; end: number } | null {
+type FoundWord = { start: number; end: number; wordType: WordType; nextCharClass: CharClass }
+
+/** _doFindPreviousWordOnLine: the word before `offset` (IFindWordResult: start, end, its type, the class that ended it), or null. */
+function previousWord(text: string, offset: number): FoundWord | null {
   let wordType = WordType.None
   for (let index = offset - 1; index >= 0; index--) {
     const kind = classAt(text, index)
     if (kind === CharClass.Regular) {
-      if (wordType === WordType.Separator) return { start: index + 1, end: findEndOfWord(text, wordType, index + 1) }
+      if (wordType === WordType.Separator) return { start: index + 1, end: findEndOfWord(text, wordType, index + 1), wordType, nextCharClass: kind }
       wordType = WordType.Regular
     } else if (kind === CharClass.WordSeparator) {
-      if (wordType === WordType.Regular) return { start: index + 1, end: findEndOfWord(text, wordType, index + 1) }
+      if (wordType === WordType.Regular) return { start: index + 1, end: findEndOfWord(text, wordType, index + 1), wordType, nextCharClass: kind }
       wordType = WordType.Separator
     } else if (wordType !== WordType.None) {
-      return { start: index + 1, end: findEndOfWord(text, wordType, index + 1) }
+      return { start: index + 1, end: findEndOfWord(text, wordType, index + 1), wordType, nextCharClass: kind }
     }
   }
-  return wordType !== WordType.None ? { start: 0, end: findEndOfWord(text, wordType, 0) } : null
+  return wordType !== WordType.None ? { start: 0, end: findEndOfWord(text, wordType, 0), wordType, nextCharClass: CharClass.Whitespace } : null
 }
 
-/** _doFindNextWordOnLine: the word from `offset` on (start, end), or null. */
-function nextWord(text: string, offset: number): { start: number; end: number } | null {
+/** _doFindNextWordOnLine: the word from `offset` on (IFindWordResult), or null. */
+function nextWord(text: string, offset: number): FoundWord | null {
   let wordType = WordType.None
   for (let index = offset; index < text.length; index++) {
     const kind = classAt(text, index)
     if (kind === CharClass.Regular) {
-      if (wordType === WordType.Separator) return { start: findStartOfWord(text, wordType, index - 1), end: index }
+      if (wordType === WordType.Separator) return { start: findStartOfWord(text, wordType, index - 1), end: index, wordType, nextCharClass: kind }
       wordType = WordType.Regular
     } else if (kind === CharClass.WordSeparator) {
-      if (wordType === WordType.Regular) return { start: findStartOfWord(text, wordType, index - 1), end: index }
+      if (wordType === WordType.Regular) return { start: findStartOfWord(text, wordType, index - 1), end: index, wordType, nextCharClass: kind }
       wordType = WordType.Separator
     } else if (wordType !== WordType.None) {
-      return { start: findStartOfWord(text, wordType, index - 1), end: index }
+      return { start: findStartOfWord(text, wordType, index - 1), end: index, wordType, nextCharClass: kind }
     }
   }
-  return wordType !== WordType.None ? { start: findStartOfWord(text, wordType, text.length - 1), end: text.length } : null
+  return wordType !== WordType.None ? { start: findStartOfWord(text, wordType, text.length - 1), end: text.length, wordType, nextCharClass: CharClass.Whitespace } : null
 }
 
 /** deleteWordLeft (WordStart, whitespace heuristics): where a Ctrl+Backspace at `offset` deletes from (0 at the start). */
@@ -131,4 +133,52 @@ export function deleteWordRightTo(text: string, offset: number): number {
   if (offset < firstNonWhitespace) return firstNonWhitespace
   const word = nextWord(text, offset)
   return word ? word.end : text.length
+}
+
+/** A place in the document: a paragraph (our line) and an offset in its text. */
+export interface WordPlace { block: number; offset: number }
+
+/**
+ * Ctrl+Left: WordOperations.moveWordLeft with WordNavigationType.WordStartFast (wordOperations.ts CursorWordLeft, the
+ * Ctrl+Left binding; one cursor). At a paragraph's start it goes to the end of the paragraph before, then to the start
+ * of the word before; a lone separator followed by a regular character is skipped. Null when a paragraph's text is not
+ * known (`textOf` undefined).
+ */
+export function wordLeft(from: WordPlace, textOf: (block: number) => string | undefined): WordPlace | null {
+  let block = from.block
+  let text = textOf(block)
+  if (text === undefined) return null
+  let offset = Math.min(from.offset, text.length)
+  if (offset === 0 && block > 0) {
+    block--
+    text = textOf(block)
+    if (text === undefined) return null
+    offset = text.length
+  }
+  let word = previousWord(text, offset)
+  if (word && word.wordType === WordType.Separator && word.end - word.start === 1 && word.nextCharClass === CharClass.Regular)
+    word = previousWord(text, word.start)
+  return { block, offset: word ? word.start : 0 }
+}
+
+/**
+ * Ctrl+Right: WordOperations.moveWordRight with WordNavigationType.WordEnd (wordOperations.ts CursorWordEndRight, the
+ * Ctrl+Right binding). At a paragraph's end it goes to the start of the next paragraph, then to the end of the next
+ * word; a lone separator followed by a regular character is skipped. Null when a paragraph's text is not known.
+ */
+export function wordRight(from: WordPlace, textOf: (block: number) => string | undefined, blockCount: number): WordPlace | null {
+  let block = from.block
+  let text = textOf(block)
+  if (text === undefined) return null
+  let offset = Math.min(from.offset, text.length)
+  if (offset === text.length && block + 1 < blockCount) {
+    block++
+    text = textOf(block)
+    if (text === undefined) return null
+    offset = 0
+  }
+  let word = nextWord(text, offset)
+  if (word && word.wordType === WordType.Separator && word.end - word.start === 1 && word.nextCharClass === CharClass.Regular)
+    word = nextWord(text, word.end)
+  return { block, offset: word ? word.end : text.length }
 }

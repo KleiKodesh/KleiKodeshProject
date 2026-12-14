@@ -28,7 +28,7 @@ import { afterEmptyDrawnPart, cutDrawnParagraphs, positionBeforeEmptyDrawnPart, 
 import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { typedServiceError } from '@/webview-host/serviceClient'
-import { deleteWordLeftFrom, deleteWordRightTo } from './fastDocViewWordOperations'
+import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { FastDocViewTypingInFlight, characterStep, drawnTextMatch, moveOverDrawnRows } from './fastDocViewTypingInFlight'
@@ -1419,6 +1419,16 @@ export function useFastDocViewEditor(options: {
    * caret first. The result is the model caret again with the count the move was queued with (modelCaretMoves =
    * movesBefore), so the keys after it take the model path to the same place.
    */
+  /**
+   * Ctrl+Left / Ctrl+Right from `from`: VS Code's word moves (wordOperations.ts CursorWordLeft = WordStartFast, CursorWordEndRight
+   * = WordEnd; cursorWordOperations.ts moveWordLeft / moveWordRight) on the model's text. The keys are visual: in a
+   * right-to-left paragraph Left goes forward (as the browser moves the caret). Null when a text is not known here.
+   */
+  function wordMoveFrom(from: Place, direction: 'left' | 'right' | 'backward' | 'forward'): Place | null {
+    const forward = direction === 'forward' ? true : direction === 'backward' ? false : (direction === 'right') !== blockIsRtl(from.block)
+    return forward ? wordRight(from, textKnownHere, fastDocument.blockCount.value) : wordLeft(from, textKnownHere)
+  }
+
   function moveInTurn(move: NonNullable<ReturnType<typeof caretMoveOf>>, movesBefore: number): void {
     const from = modelCaretFor(movesBefore)
     const setModel = (place: Place) => { modelCaret = place; modelCaretMoves = movesBefore; virtual = null }
@@ -1429,6 +1439,16 @@ export function useFastDocViewEditor(options: {
       for (let i = 0; i < move.times && place; i++) place = characterStep(place, forward, textKnownHere, fastDocument.blockCount.value)
       if (place) {
         editTrail('move in turn, model', () => ({ from, to: place }))
+        setModel(place)
+        caretSoon(place)
+        return
+      }
+    }
+    // a word move: VS Code's WordOperations over the paragraphs' model text (fastDocViewWordOperations.ts wordLeft / wordRight)
+    if (from && move.alter === 'move' && move.granularity === 'word') {
+      const place = wordMoveFrom(from, move.direction)
+      if (place) {
+        editTrail('move in turn, word', () => ({ from, to: place }))
         setModel(place)
         caretSoon(place)
         return
@@ -1506,10 +1526,30 @@ export function useFastDocViewEditor(options: {
         else extendToDocumentEdge(toEnd, movesBefore)
       }
       else inTurn(() => { caretToDocumentEdge(toEnd).catch((error) => console.error('[FastDocView] moving the caret to the document edge failed', error)) })
+    } else if (control && !event.shiftKey && !event.altKey && !virtual && (event.code === 'ArrowLeft' || event.code === 'ArrowRight')
+               && wordMoveHere(event.code === 'ArrowRight' ? 'right' : 'left')) {
+      event.preventDefault()
+      event.stopPropagation()
     } else if (event.key === 'Home' || event.key === 'End' || (control && (event.code === 'ArrowLeft' || event.code === 'ArrowRight'))) {
       // the caret's line start / end and word moves, not the scroller's or the page's jumps
       event.stopPropagation()
     }
+  }
+
+  /** A word move now (nothing queued) from the drawn caret, placed at once; false when the browser's move is kept. */
+  function wordMoveHere(direction: 'left' | 'right'): boolean {
+    const places = selectionPlaces()
+    if (!places || places[0].block !== places[1].block || places[0].offset !== places[1].offset) return false
+    // the drawn caret's text is the model's here (typing drawn and buffered included)
+    const textOf = (block: number) => typing?.block === block ? typing.text : textKnownHere(block)
+    const from = places[0]
+    const forward = (direction === 'right') !== blockIsRtl(from.block)
+    const place = forward ? wordRight(from, textOf, fastDocument.blockCount.value) : wordLeft(from, textOf)
+    const element = place && blockElement(place.block)
+    if (!place || !element) return false
+    editTrail('word move', () => ({ from, to: place }))
+    placeCaret(element, place.offset)      // at once (VS Code: setCursorStates, then reveal)
+    return true
   }
 
   // Listened on the scroller's own element, before its viewport (capture): Home / End stay the caret's.

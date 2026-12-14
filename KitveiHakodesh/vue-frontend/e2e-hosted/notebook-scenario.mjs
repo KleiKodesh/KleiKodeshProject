@@ -404,6 +404,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const relayout = await page.evaluate(() => window.__nbRelayout)
     if (!Number.isFinite(relayout)) throw new Error('no new block on the pages within 10 s of Enter')
     const viaModelBefore = (await fdv()).editorKeysViaModel
+    const reasonsBefore = (await fdv()).editorKeysViaModelReasons ?? {}
     const perfBeforeLine = await takePerf()
     await page.keyboard.type('שורה בעמודים', { delay: 15 })
     await settle()
@@ -414,7 +415,9 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const viaModel = (await fdv()).editorKeysViaModel - viaModelBefore
     result('pages.afterEnter.keydown-to-paint.median.ms', fmt(median(lineKeys))); result('pages.afterEnter.keydown-to-paint.max.ms', fmt(max(lineKeys)))
     result('pages.afterEnter.keysViaModel', viaModel)
-    log(`pages after Enter: keys via the model, by reason: ${JSON.stringify((await fdv()).editorKeysViaModelReasons)}`)
+    const reasonsAfter = (await fdv()).editorKeysViaModelReasons ?? {}
+    const reasons = Object.fromEntries(Object.entries(reasonsAfter).map(([k, v]) => [k, v - (reasonsBefore[k] ?? 0)]).filter(([, v]) => v > 0))
+    log(`pages after Enter: keys via the model, by reason: ${JSON.stringify(reasons)}`)
     // NOT yet local: keys typed while the pages lay the new paragraph out go through the model (measured, reported)
     const perf = [...perfBeforeLine, ...lineKeys.map((ms) => ({ key: 'x', ms }))]
     const keys = perf.filter((p) => p.key.length === 1).map((p) => p.ms)
@@ -754,6 +757,96 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify((await nonEmpty()).slice(-2))}`) })
     await saveAndRead((d) => d.paragraphs.includes(want), 'the pointed line')
     return 'paste of two pointed letters, ArrowRight, a key: between them (page and docx)'
+  })
+
+  // keys queued behind an edit still out (the edit gate holds it): each runs in turn from the model's caret
+  const gatedPaste = async (text, keys) => {
+    try {
+      await page.evaluate((t) => {
+        window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve })
+        const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+        const dt = new DataTransfer(); dt.setData('text/plain', t)
+        host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+      }, text)
+      await keys()
+    } finally {
+      await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    }
+  }
+  const rowsNow = async () => (await pageParagraphs(page)).filter((x) => x !== '')
+
+  await check('notebook: word moves (Ctrl+Left / Ctrl+Right, VS Code WordOperations), queued and at once', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    // queued: right-to-left, so Ctrl+Right goes back to the start of the last word
+    await gatedPaste('אחת שתיים שלוש', async () => {
+      await page.keyboard.press('Control+ArrowRight')
+      await page.keyboard.type('ק')
+    })
+    await waitFor('the key at the last word\'s start', async () => (await rowsNow()).at(-1) === 'אחת שתיים קשלוש', 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await settle()
+    // at once (nothing queued): End, two words back, a key
+    await page.keyboard.press('End')
+    await page.keyboard.press('Control+ArrowRight')
+    await page.keyboard.press('Control+ArrowRight')
+    await page.keyboard.type('ז')
+    await waitFor('the key two words back', async () => (await rowsNow()).at(-1) === 'אחת זשתיים קשלוש', 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await settle()
+    // Ctrl+Left (forward in right-to-left text) to the end of the next word, a key
+    await page.keyboard.press('Home')
+    await page.keyboard.press('Control+ArrowLeft')
+    await page.keyboard.type('ע')
+    await waitFor('the key at the first word\'s end', async () => (await rowsNow()).at(-1) === 'אחתע זשתיים קשלוש', 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await saveAndRead((d) => d.paragraphs.includes('אחתע זשתיים קשלוש'), 'word moves')
+    return 'queued Ctrl+Right and at-once Ctrl+Right x2, Ctrl+Left: "אחתע זשתיים קשלוש" (page and docx)'
+  })
+
+  await check('notebook: queued Home / End, Up / Down, PageUp / PageDown move from the model caret', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('עליון')
+    await page.keyboard.press('Enter')
+    await settle()
+    // Home / End queued
+    await gatedPaste('ראשון', async () => { await page.keyboard.press('Home'); await page.keyboard.type('ט') })
+    await waitFor('queued Home', async () => (await rowsNow()).at(-1) === 'טראשון', 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await settle()
+    await page.keyboard.press('Home')
+    await gatedPaste('ג', async () => { await page.keyboard.press('End'); await page.keyboard.type('ד') })
+    await waitFor('queued End', async () => (await rowsNow()).at(-1) === 'גטראשוןד', 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await settle()
+    // Up queued: the key goes into the row above; Down queued back: the key into the last row
+    await gatedPaste('ה', async () => { await page.keyboard.press('ArrowUp'); await page.keyboard.type('ו') })
+    await waitFor('queued Up', async () => { const r = await rowsNow(); return r.at(-1) === 'גטראשוןדה' && r.at(-2).includes('ו') && r.at(-2).length === 'עליון'.length + 1 }, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await settle()
+    await gatedPaste('י', async () => { await page.keyboard.press('ArrowDown'); await page.keyboard.type('ל') })
+    await waitFor('queued Down', async () => { const r = await rowsNow(); return r.at(-2).includes('וי') && r.at(-1).includes('ל') && r.at(-1).length === 'גטראשוןדה'.length + 1 }, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await settle()
+    // PageUp queued: the key lands rows above; PageDown queued: back in the last row
+    const before = await rowsNow()
+    await gatedPaste('מ', async () => { await page.keyboard.press('PageUp'); await page.keyboard.type('נ') })
+    const count = (rows, letter) => rows.join('').split(letter).length - 1
+    await waitFor('queued PageUp', async () => { const r = await rowsNow(); return count(r, 'נ') === count(before, 'נ') + 1 && r.at(-1).includes('מ') }, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-3))}`) })
+    await settle()
+    const afterUp = await rowsNow()
+    if (afterUp.at(-1).includes('נ')) throw new Error(`queued PageUp: the key stayed in the last row: ${JSON.stringify(afterUp.slice(-2))}`)
+    await page.keyboard.press('Control+End')
+    await page.keyboard.press('PageUp')
+    await settle()
+    await gatedPaste('ס', async () => { await page.keyboard.press('PageDown'); await page.keyboard.press('PageDown'); await page.keyboard.type('ת') })
+    await waitFor('queued PageDown', async () => (await rowsNow()).at(-1).includes('ת'), 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await saveAndRead((d) => d.paragraphs.some((x) => x.startsWith('גטראשוןד')), 'queued navigation')
+    return 'queued Home, End, Up, Down, PageUp, PageDown: each key where the move put the caret'
   })
 
   await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {
