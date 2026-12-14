@@ -79,6 +79,9 @@ def pick(rows_by_file):
 def plan(out):
     rows = {f: index(f) for f in FILES}
     jobs = pick(rows)
+    only = [x.strip() for x in os.environ.get('SNAP_ONLY', '').split(',') if x.strip()]
+    if only:
+        jobs = [j for j in jobs if j['os_build'] in only]
     json.dump(jobs, open(out, 'w'))
     for j in jobs:
         print(j['winver'], j['os_build'], {f: v['at'] for f, v in j['files'].items()})
@@ -166,7 +169,7 @@ def code_guids(pe, base, syms):
                 if op.type == capstone.x86.X86_OP_MEM and op.mem.base == capstone.x86.X86_REG_RIP:
                     t = ins.address + ins.size + op.mem.disp
                     tn = gname.get(t, '')
-                    if t - base + 16 <= len(img) and ('GUID' in tn or 'IID' in tn or '_uuidof' in tn or not tn):
+                    if 0 <= t - base <= len(img) - 16 and ('GUID' in tn or 'IID' in tn or '_uuidof' in tn or not tn):
                         g = str(uuid.UUID(bytes_le=img[t - base:t - base + 16]))
                         if tn or g.count('0') < 20:
                             refs.add('%s %s' % (g, tn[:80]))

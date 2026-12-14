@@ -6,6 +6,10 @@ name: Snap routes probe
 
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: Comma-separated OS builds to probe (empty = all)
+        default: ''
 
 permissions:
   contents: read
@@ -20,6 +24,8 @@ jobs:
         with:
           sparse-checkout: .github/scripts
       - id: plan
+        env:
+          SNAP_ONLY: ${{ inputs.only }}
         run: python3 .github/scripts/snap_routes_probe.py plan plan.json
       - uses: actions/upload-artifact@v4
         with:
