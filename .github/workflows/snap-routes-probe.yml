@@ -1,0 +1,48 @@
+name: Snap routes probe
+
+# Per Windows build: which snap IIDs the shell proxy/stub DLLs embed, snap/arrange-looking exports
+# and PDB symbols (user32, win32u, twinui, twinui.pcshell, explorer), and the GUIDs used by the
+# snap component's factory code. Builds from Winbindex; binaries and PDBs only from msdl.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - id: plan
+        run: python3 .github/scripts/snap_routes_probe.py plan plan.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: routes-plan
+          path: plan.json
+
+  probe:
+    needs: plan
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJson(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --quiet pefile capstone
+      - uses: actions/download-artifact@v4
+        with:
+          name: routes-plan
+      - run: python .github/scripts/snap_routes_probe.py run plan.json ${{ matrix.job }}
