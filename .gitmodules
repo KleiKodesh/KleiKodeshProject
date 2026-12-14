@@ -19,3 +19,6 @@
 [submodule "KleiKodeshVsto/MsWordPatch"]
 	path = KleiKodeshVsto/MsWordPatch
 	url = https://github.com/KleiKodesh/MsWordPatch.git
+[submodule "KitveiHakodesh/WinSnap"]
+	path = KitveiHakodesh/WinSnap
+	url = https://github.com/KleiKodesh/WinSnap.git
