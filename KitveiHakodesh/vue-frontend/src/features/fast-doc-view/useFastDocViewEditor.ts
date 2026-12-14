@@ -22,7 +22,7 @@ import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import {
   FAST_DOC_VIEW_EDIT_REFUSED,
-  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewParagraphStyleId, type FastDocViewRunFormat,
+  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewParagraphStyleId, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { afterEmptyDrawnPart, cutDrawnParagraphs, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
@@ -279,8 +279,8 @@ export function useFastDocViewEditor(options: {
    * [start, end) becomes `lines`: within one paragraph one "text" edit, else one "replace" from end to end - only the two
    * ends are checked (the blocks between need not be mounted; the service checks them).
    */
-  async function replaceLines(start: Place, end: Place, lines: string[], shown?: string): Promise<Place> {
-    if (start.block === end.block && lines.length === 1) {
+  async function replaceLines(start: Place, end: Place, lines: string[], shown?: string, paragraphs?: FastDocViewPastedParagraph[]): Promise<Place> {
+    if (start.block === end.block && lines.length === 1 && !paragraphs) {
       await checkEditable(start.block, shown)
       if (end.offset > start.offset || lines[0]!.length > 0)
         await editHere({ action: 'text', block: start.block, offset: start.offset, length: end.offset - start.offset, text: lines[0]! })
@@ -294,7 +294,9 @@ export function useFastDocViewEditor(options: {
     }
     if (start.block !== end.block) await checkEditable(end.block)
     await checkEditable(start.block)
-    await editHere({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines })
+    await editHere(paragraphs
+      ? { action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines, paragraphs }
+      : { action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines })
     return lines.length === 1
       ? { block: start.block, offset: start.offset + lines[0]!.length }
       : { block: start.block + lines.length - 1, offset: lines.at(-1)!.length }
@@ -1399,6 +1401,41 @@ export function useFastDocViewEditor(options: {
   }
 
   /** Runs a key's action now, or in its turn after the keys still waiting (an undo never overtakes typing queued before it). */
+  /**
+   * A paste the clipboard handler built (useFastDocViewClipboard; VS Code clipboardUtils.ts createClipboardPasteEvent ->
+   * setHandled, the editor then makes the edit itself): `lines` over the selection (the virtual one too) or at `at`, one
+   * edit / one undo step, in its turn after the keys before it. `paragraphs`: a rich paste's runs and styles. Resolves with
+   * where the pasted text starts and ends (the paste options' place), null when nothing was pasted.
+   */
+  function pasteContent(lines: string[], paragraphs?: FastDocViewPastedParagraph[], at?: Place): Promise<[Place, Place] | null> {
+    return new Promise((resolve) => inTurn(() => {
+      const selected = at ? null : virtual
+      if (!at) virtual = null
+      const places: [Place, Place] | null = at ? [at, at] : selected ? null : selectionPlaces()
+      const queuedMoves = caretMoves
+      run(async () => {
+        let range = selected ? await rangeOf(selected) : places
+        if (!range) {
+          const caret = modelCaretFor(queuedMoves) ?? lastCaret
+          range = caret ? [caret, caret] : null
+        }
+        if (!range) {
+          console.warn('[FastDocView] a paste was dropped: the caret is not in the text')
+          resolve(null)
+          return null
+        }
+        try {
+          const end = await replaceLines(range[0], range[1], lines, undefined, paragraphs)
+          resolve([range[0], end])
+          return end
+        } catch (error) {
+          resolve(null)
+          throw error
+        }
+      })
+    }))
+  }
+
   function inTurn(action: () => void): void {
     if (awaitingCaret > 0 || replay.pending) replay.push({ type: 'action', data: null, action })
     else action()
@@ -2060,6 +2097,12 @@ export function useFastDocViewEditor(options: {
   return {
     /** A block the editor holds (typing drawn and not sent or not applied yet): its drawing is not replaced. */
     isBlockHeld,
+    /** The block the page's typing is in and its typed text (buffered or in flight), or null (none, or an IME composing). */
+    typedText: (): { block: number; text: string } | null => {
+      if (!typedCaret || composing.value || typing?.compositionAt) return null
+      const text = typing?.block === typedCaret.block ? typing.text : sentInFlight.stateOf(typedCaret.block)
+      return typeof text === 'string' && text !== 'unknown' ? { block: typedCaret.block, text } : null
+    },
     /** Typing still buffered (100-500 ms) sent now, queued before anything asked after it (a find sees every key). */
     sendPendingTyping: () => sendTyping(),
     /** No key waiting (a caret landing, keys queued for replay, an edit running): the test hook's settle flag. */
@@ -2093,6 +2136,9 @@ export function useFastDocViewEditor(options: {
       const captured = captureSelection()
       if (captured) inTurn(() => { copyCaptured(captured, true).catch((error) => console.error('[FastDocView] cutting from the menu failed', error)) })
     },
+    pasteContent,
+    /** Undo, as Ctrl+Z (the paste options take a paste back before they make it again another way, VS Code postEditWidget.ts). */
+    undo: () => undoOrRedo(false),
     /** The context menu's paste: `text` (read from the clipboard) typed over the selection as a paste, in its turn. */
     pasteText: (text: string) => inTurn(() => typeReplayed({ type: 'insertFromPaste', data: text })),
     /** The caret put back where it was when its drawing went away (the Pages view drew its page again). */

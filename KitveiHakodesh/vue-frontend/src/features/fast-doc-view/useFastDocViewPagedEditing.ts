@@ -23,7 +23,7 @@ export function useFastDocViewPagedEditing(options: {
   /** The Pages view's scrolling element (null while the continuous view shows, or before the pages opened). */
   host: Ref<HTMLElement | null>
   /** The editor: its caret put back after a page is drawn again; a block with typing not sent keeps its copy. */
-  editor: () => { keepCaret(): void; isBlockHeld(index: number): boolean } | null
+  editor: () => { keepCaret(): void; isBlockHeld(index: number): boolean; typedText(): { block: number; text: string } | null } | null
   /** The Pages view, told of every block change. */
   pages: () => {
     blocksChanged(first: number, oldLast: number, newLast: number, keep: HTMLElement | null, drawnHtml?: string): Promise<unknown>
@@ -102,7 +102,23 @@ export function useFastDocViewPagedEditing(options: {
       block.setAttribute(FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, '')
       lockDrawnPartsIfEditable(block, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)
     }
+    adoptTypedCopy(page)
     options.editor()?.keepCaret()
+  }
+
+  /**
+   * A page drawn to replace one still shown (PagedView keeps a replaced page until its replacement is filled): keys typed
+   * into the old page's copy meanwhile are not in the new one (drawn from the cache). The old copy that shows the typing
+   * goes into the new page in its place - the text the user typed into stays drawn, as VS Code never redraws a line from
+   * anything but the model's current text (viewLayer.ts renderLine reads the view model at render time).
+   */
+  function adoptTypedCopy(page: HTMLElement): void {
+    const typed = options.editor()?.typedText()
+    if (!typed) return
+    const fresh = page.querySelectorAll<HTMLElement>(`.paged-block[data-block="${typed.block}"]`)
+    if (fresh.length !== 1 || domText(fresh[0]!) === typed.text) return
+    const old = copiesOf(typed.block).find((copy) => copy.closest('.paged-page[data-retiring]') && domText(copy) === typed.text)
+    if (old && copiesOf(typed.block).filter((copy) => copy.closest('.paged-page[data-retiring]')).length === 1) fresh[0]!.replaceWith(old)
   }
 
   /**
