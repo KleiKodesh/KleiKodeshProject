@@ -1,12 +1,14 @@
 <!doctype html>
 <html>
-  <head><meta charset="utf-8" /><title>PDF glyph live - pdf.js options</title></head>
+  <head><meta charset="utf-8" /><title>PDF glyph live - pdf.js options</title><link rel="icon" href="data:," /></head>
   <body style="margin:0;background:white">
     <script type="module">
       // pdf-glyph-live.mjs: the app's pdfjs-dist build with other getDocument options than the app's
       // (a RELATIVE wasmUrl, useWorkerFetch:false, worker rendering on/off). Served at /glyph-test/.
       import * as pdfjsLib from "./pdfjs/pdf.mjs";
       pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("./pdfjs/pdf.worker.mjs", location.href).href;
+      // Worker rendering needs the renderer script (RendererWorker.isAvailable); without it pdf.js draws in the page.
+      pdfjsLib.GlobalWorkerOptions.rendererSrc = new URL("./pdfjs/pdf.renderer.mjs", location.href).href;
       window.renderMode = async (url, options, scale) => {
         const task = pdfjsLib.getDocument({
           url,
@@ -28,7 +30,10 @@
         document.body.append(canvas);
         await page.render({ canvas, viewport }).promise;
         const rw = task._rendererWorker;
-        return { rendererWorker: !!rw && !rw.destroyed, width: canvas.width, height: canvas.height };
+        const rendererWorker = !!rw && !rw.destroyed;
+        // The pixels pdf.js drew; a canvas handed to the renderer worker cannot be read back (screenshot then).
+        const png = rendererWorker ? null : canvas.toDataURL("image/png");
+        return { rendererWorker, width: canvas.width, height: canvas.height, png };
       };
       window.harnessReady = true;
     </script>

@@ -38,9 +38,16 @@ function watchConsole(page, tag) {
     // Only the message head: a console line never carries document text here, but keep lines short.
     const text = msg.text()
     console.log(`[${tag} ${msg.type()}] ${text.slice(0, 400)}`)
-    if (text.includes('PDFium glyphs:')) glyphErrors.push(`${tag}: ${text.slice(0, 300)}`)
+    // Every PDFium glyph or wasm load problem fails the run (no silent fallback), in the app and the harness;
+    // in the harness (a plain pdf.js page) every console error does.
+    const problem = msg.type() === 'error' || msg.type() === 'warning'
+    if ((problem && (text.includes('PDFium') || text.includes('WasmLoader'))) || (tag === 'harness' && msg.type() === 'error'))
+      glyphErrors.push(`${tag}: ${text.slice(0, 300)}`)
   })
-  page.on('pageerror', (err) => console.log(`[${tag} exception] ${err.message.slice(0, 400)}`))
+  page.on('pageerror', (err) => {
+    console.log(`[${tag} exception] ${err.message.slice(0, 400)}`)
+    if (tag === 'harness') glyphErrors.push(`${tag} exception: ${err.message.slice(0, 300)}`)
+  })
   page.on('worker', (w) => console.log(`[${tag} worker] ${w.url().slice(0, 120)}`))
 }
 
@@ -65,7 +72,8 @@ for (const { pdf, boxes } of PDFS) {
     const old = window.__glyphTab
     const tab = tabStore.openTab({ route: '/pdf-view', title: pdf })
     tabStore.updateTab(tab.id, { localFileName: pdf, localFileVirtualUrl: url })
-    if (old) tabStore.closeTab(old)
+    // Without native Chrome tabs (a plain browser) openTab reuses the active tab: never close the new one.
+    if (old && old !== tab.id) tabStore.closeTab(old)
     window.__glyphTab = tab.id
   }, { url, pdf })
   await page.waitForFunction(() => document.querySelectorAll('.pdf-reader-scroller').length <= 1, null, { timeout: 10_000 }).catch(() => {})
@@ -84,9 +92,10 @@ for (const { pdf, boxes } of PDFS) {
   }, null, { timeout: 30_000 }).catch(() => {})
   await page.waitForTimeout(1500)
   const drawnMs = Date.now() - started
-  const canvas = pageView.locator('canvas').first()
   const png = `app-${pdf}.png`
-  await canvas.screenshot({ path: path.join(testDir, png) })
+  // The canvas pixels pdf.js drew, not a screenshot (an overlay on the page would land in a screenshot).
+  const dataUrl = await pageView.locator('canvas').first().evaluate((c) => c.toDataURL('image/png'))
+  fs.writeFileSync(path.join(testDir, png), Buffer.from(dataUrl.split(',')[1], 'base64'))
   captures.push({ name: `reader-${pdf}`, png, pdf, page: 0, boxes })
   const layer = await page.evaluate(() => {
     const p = document.querySelector('.page[data-page-number="1"]')
@@ -149,7 +158,11 @@ for (const { pdf, boxes } of PDFS) {
     try {
       const r = await page.evaluate(({ via, url }) => window.__khTest.renderPdfVia(via, url, 0, 2), { via, url })
       const out = `${via}-${pdf}.png`
-      fs.writeFileSync(path.join(testDir, out), Buffer.from(r.png.split(',')[1], 'base64'))
+      if (r.png) fs.writeFileSync(path.join(testDir, out), Buffer.from(r.png.split(',')[1], 'base64'))
+      else {
+        await harness.waitForTimeout(300) // the worker's frame reaches the page canvas
+        await harness.locator('canvas').screenshot({ path: path.join(testDir, out) })
+      }
       captures.push({ name: `${via}-${pdf}`, png: out, pdf, page: 0, boxes })
       console.log(`RESULT ${via} ${pdf}: opened, ${r.pages} page(s), page 1 drawn`)
     } catch (e) {
@@ -174,9 +187,12 @@ for (const mode of MODES) {
     const before = glyphErrors.length
     try {
       const r = await harness.evaluate(({ url, options }) => window.renderMode(url, options, 2), { url: `${base}/glyph-test/${pdf}`, options: mode.options })
-      await harness.waitForTimeout(300)
       const out = `mode-${mode.name}-${pdf}.png`
-      await harness.locator('canvas').screenshot({ path: path.join(testDir, out) })
+      if (r.png) fs.writeFileSync(path.join(testDir, out), Buffer.from(r.png.split(',')[1], 'base64'))
+      else {
+        await harness.waitForTimeout(300) // the worker's frame reaches the page canvas
+        await harness.locator('canvas').screenshot({ path: path.join(testDir, out) })
+      }
       captures.push({ name: `mode-${mode.name}-${pdf}`, png: out, pdf, page: 0, boxes })
       console.log(`RESULT mode ${mode.name} ${pdf}: renderer worker ${r.rendererWorker}, canvas ${r.width}x${r.height}, ` +
         `glyph errors ${glyphErrors.length - before}`)
@@ -190,8 +206,11 @@ for (const mode of MODES) {
 console.log(`RESULT pdfium_glyph.wasm responses: ${wasmResponses.length}`)
 for (const r of wasmResponses) console.log(`RESULT   ${r.status} ${r.type} ${r.url}`)
 if (!wasmResponses.some((r) => r.status === 200 && r.type.includes('application/wasm'))) fail('pdfium_glyph.wasm never fetched with 200 + application/wasm')
-for (const r of wasmResponses) if (r.status !== 200 && r.status !== 304) fail(`pdfium_glyph.wasm answered ${r.status}: ${r.url}`)
-console.log(`RESULT "PDFium glyphs:" console errors: ${glyphErrors.length}`)
+for (const r of wasmResponses) {
+  if (r.status !== 200 && r.status !== 304) fail(`pdfium_glyph.wasm answered ${r.status}: ${r.url}`)
+  else if (r.status === 200 && !r.type.includes('application/wasm')) fail(`pdfium_glyph.wasm answered ${r.type}: ${r.url}`)
+}
+console.log(`RESULT PDFium / wasm console errors (app + harness): ${glyphErrors.length}`)
 for (const e of glyphErrors) fail(e)
 fs.writeFileSync(path.join(testDir, 'captures.json'), JSON.stringify(captures, null, 1))
 await browser.close()
