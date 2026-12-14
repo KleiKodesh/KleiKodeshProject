@@ -171,6 +171,17 @@
     "cancel": "ביטול",
     "hint": "Ctrl+Enter שומר"
   },
+  "ribbon": {
+    "title": "רצועת הכלים",
+    "tabs": {
+      "home": "בית",
+      "insert": "הוספה",
+      "layout": "פריסה",
+      "references": "הפניות",
+      "review": "סקירה",
+      "view": "תצוגה"
+    }
+  },
   "clipboard": {
     "title": "לוח",
     "paste": "הדבקה",

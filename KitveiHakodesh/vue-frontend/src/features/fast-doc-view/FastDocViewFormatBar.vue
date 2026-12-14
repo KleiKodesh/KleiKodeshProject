@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /**
  * Editing mode's formatting bar, under the FastDocView toolbar (shown / hidden by the toolbar's toggle), Word-style:
- * Home > Clipboard (paste with its options, cut, copy, Format Painter - useFastDocViewClipboard) | paragraph style | font size | bold, italic, underline | text colour, highlight | clear all formatting. The state (what the selection looks
+ * paragraph style | font size | bold, italic, underline | text colour, highlight | clear all formatting. The state (what the selection looks
  * like, the last colours) and the actions are useFastDocViewFormatting's, shared with the editing keys. Buttons and
  * menus keep the focus in the text (mousedown.prevent on the bar, as ContextMenu's rows); only the size box takes it,
- * so the selection is taken when it is pressed.
+ * so the selection is taken when it is pressed. `embedded`: drawn inside the ribbon's Home tab (ribbon/FastDocViewRibbon.vue)
+ * after its groups; its controls move out into ribbon groups (ribbon/groups) one group at a time.
  */
-import { computed, markRaw, ref, watch, type Component } from 'vue'
+import { computed, markRaw, ref, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useI18n } from 'vue-i18n'
@@ -18,25 +19,15 @@ import {
   IconHighlight20Regular,
   IconChevronDown12Regular,
   IconTextClearFormatting20Regular,
-  IconClipboardPaste20Regular,
-  IconCut20Regular,
-  IconCopy20Regular,
-  IconPaintBrush20Regular,
-  IconClipboardTextLtr20Regular,
-  IconTextEffects20Regular,
-  IconTextT20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import FastDocViewSwatchGrid, { type SwatchChoice } from './FastDocViewSwatchGrid.vue'
 import FastDocViewStyleList, { type StyleChoice } from './FastDocViewStyleList.vue'
 import type { FastDocViewHighlight, FastDocViewParagraphStyleId } from '@/webview-host/notebooksApi'
 import type { FastDocViewFormatting, FormatShortcutId } from './useFastDocViewFormatting'
-import type { FastDocViewClipboard } from './useFastDocViewClipboard'
-import type { FastDocViewPasteOption } from './fastDocViewPasteHtml'
-import { logged } from '@/utils/errorLog'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 
-const props = defineProps<{ formatting: FastDocViewFormatting; clipboard?: FastDocViewClipboard | null }>()
+const props = defineProps<{ formatting: FastDocViewFormatting; embedded?: boolean }>()
 const { t } = useI18n()
 const shortcuts = useShortcutsStore()
 const f = props.formatting
@@ -146,27 +137,7 @@ function openSizes(event: MouseEvent) {
   })))
 }
 
-// ── Clipboard: paste (its arrow: the three options, as Word's Paste menu), cut, copy, Format Painter ──
-function pasteAs(option?: FastDocViewPasteOption) {
-  menuRef.value?.hide()
-  void props.clipboard?.pasteFromClipboard(option).catch(logged('FastDocViewFormatBar: paste'))
-}
-function openPasteMenu(event: MouseEvent) {
-  const options: [FastDocViewPasteOption, Component][] = [['keepSource', IconClipboardTextLtr20Regular], ['merge', IconTextEffects20Regular], ['textOnly', IconTextT20Regular]]
-  openMenu(event, options.map(([option, icon]): ContextMenuItem => ({ label: t(`fastDocView.clipboard.${option}`), icon: markRaw(icon), action: () => pasteAs(option) })))
-}
-/** One click paints once, a double click keeps painting (the double click's first click already turned it on once). */
-let painterClick: number | undefined
-function onPainterClick() {
-  if (painterClick !== undefined) return
-  painterClick = hostWindow.setTimeout(() => { painterClick = undefined; props.clipboard?.togglePainter(false) }, 250)
-}
-function onPainterDoubleClick() {
-  if (painterClick !== undefined) { hostWindow.clearTimeout(painterClick); painterClick = undefined }
-  props.clipboard?.togglePainter(true)
-}
-
-/** Bar presses never take the focus from the text, except in the size box. */
+/** Presses keep the focus in the text; only the size box takes it. */
 function keepFocusInText(event: MouseEvent) {
   if (!(event.target as HTMLElement).closest('input')) event.preventDefault()
 }
@@ -174,26 +145,7 @@ function keepFocusInText(event: MouseEvent) {
 </script>
 
 <template>
-  <div class="fast-doc-view-format-bar" dir="rtl" role="toolbar" :aria-label="$t('fastDocView.formatBar.title')" @mousedown="keepFocusInText">
-    <!-- Home > Clipboard: paste (split: the options), cut, copy, Format Painter -->
-    <template v-if="clipboard">
-      <div class="format-group" role="group" :aria-label="$t('fastDocView.clipboard.title')">
-        <div class="format-control split-button">
-          <button class="split-main paste-main" data-test="ribbon-paste" :title="clipboard.withKeys($t('fastDocView.clipboard.paste'), 'doc.paste')" @click="pasteAs()">
-            <IconClipboardPaste20Regular />
-          </button>
-          <button class="split-arrow" data-test="ribbon-paste-menu" :title="$t('fastDocView.clipboard.pasteMenu')" aria-haspopup="menu" @click="openPasteMenu"><IconChevronDown12Regular /></button>
-        </div>
-        <button class="format-button" data-test="ribbon-cut" :title="clipboard.withKeys($t('fastDocView.clipboard.cut'), 'doc.cut')" @click="clipboard.cut()"><IconCut20Regular /></button>
-        <button class="format-button" data-test="ribbon-copy" :title="clipboard.withKeys($t('fastDocView.clipboard.copy'), 'doc.copy')" @click="clipboard.copy()"><IconCopy20Regular /></button>
-        <button
-          class="format-button" data-test="ribbon-format-painter" :class="{ active: !!clipboard.painter.value }" :aria-pressed="!!clipboard.painter.value"
-          :title="clipboard.withKeys($t('fastDocView.clipboard.formatPainterHint'), 'doc.copyFormat')"
-          @click="onPainterClick" @dblclick="onPainterDoubleClick"
-        ><IconPaintBrush20Regular /></button>
-      </div>
-      <span class="separator" role="separator" />
-    </template>
+  <div class="fast-doc-view-format-bar" :class="{ embedded }" dir="rtl" :role="embedded ? 'group' : 'toolbar'" :aria-label="$t('fastDocView.formatBar.title')" @mousedown="keepFocusInText">
     <!-- paragraph style: the current one by name -->
     <div class="format-group">
       <button
@@ -288,6 +240,14 @@ function keepFocusInText(event: MouseEvent) {
   overflow-x: auto;
   scrollbar-width: none;
   user-select: none;
+}
+.fast-doc-view-format-bar.embedded {
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border-bottom: none;
+  box-shadow: none;
+  overflow: visible;
 }
 .format-group {
   display: flex;
@@ -427,10 +387,6 @@ button:focus-visible,
   height: 4px;
   border-radius: 1px;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 20%, transparent);
-}
-.split-main.paste-main svg {
-  width: 20px;
-  height: 20px;
 }
 .split-arrow {
   width: 14px;

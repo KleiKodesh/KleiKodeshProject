@@ -38,7 +38,7 @@ import { useFastDocViewDocument } from './useFastDocViewDocument'
 import { useFastDocViewEmbeddedFonts, withoutEmbeddedFonts } from './useFastDocViewEmbeddedFonts'
 import { buildFastDocViewOutline, type FastDocViewOutlineNode } from './fastDocViewOutline'
 import FastDocViewToolbar from './FastDocViewToolbar.vue'
-import FastDocViewFormatBar from './FastDocViewFormatBar.vue'
+import FastDocViewRibbon from './ribbon/FastDocViewRibbon.vue'
 import { useFastDocViewFormatting } from './useFastDocViewFormatting'
 import { useFastDocViewClipboard } from './useFastDocViewClipboard'
 import FastDocViewPasteOptions from './FastDocViewPasteOptions.vue'
@@ -1741,7 +1741,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       </ReaderSideBar>
       <div class="fast-doc-view-main">
         <!-- editing mode: the formatting bar, shown / hidden by the toolbar's toggle -->
-        <FastDocViewFormatBar v-if="formatting && formatBarVisible" :formatting="formatting" :clipboard="clipboard" />
+        <FastDocViewRibbon v-if="formatting && formatBarVisible" :formatting="formatting" :clipboard="clipboard" />
         <FastDocViewPasteOptions v-if="clipboard" :clipboard="clipboard" />
         <!-- the text's context menu: both views (the Pages view shows it while editing) -->
         <ContextMenu ref="contextMenuRef" :items="contextMenuItems" />

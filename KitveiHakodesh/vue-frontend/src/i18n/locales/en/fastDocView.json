@@ -171,6 +171,17 @@
     "cancel": "Cancel",
     "hint": "Ctrl+Enter saves"
   },
+  "ribbon": {
+    "title": "Ribbon",
+    "tabs": {
+      "home": "Home",
+      "insert": "Insert",
+      "layout": "Layout",
+      "references": "References",
+      "review": "Review",
+      "view": "View"
+    }
+  },
   "clipboard": {
     "title": "Clipboard",
     "paste": "Paste",
