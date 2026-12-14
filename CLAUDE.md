@@ -100,6 +100,7 @@ Session title: the issue's own title (in its language), never "issue #N" or "Fix
 
 Before ANY notebook / FastDocView editing work, follow this brief (user dogma, overrides other rules):
 @KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md
+@docs/NOTEBOOK-LOCAL-HANDOFF.md
 
 # Moving work to a cloud session (user, 2026-12-13)
 
