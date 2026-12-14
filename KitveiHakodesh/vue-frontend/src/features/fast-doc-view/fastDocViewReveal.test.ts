@@ -94,13 +94,26 @@ describe('a smooth reveal cut off by the user', () => {
     viewport.scrollTop = 900
     viewport.listenersByType.get('keydown')!.forEach((listener) => listener({ key: 'א' }))
     expect(futureScrollTop(element)).toBe(3000)
-    // a space types (in the editor and out of it): the target stays
-    viewport.listenersByType.get('keydown')!.forEach((listener) => listener({ key: ' ' }))
-    expect(futureScrollTop(element)).toBe(3000)
-    // an arrow in the editor moves the caret: the target stays
-    viewport.listenersByType.get('keydown')!.forEach((listener) => listener({ key: 'ArrowDown', target: { isContentEditable: true } }))
-    expect(futureScrollTop(element)).toBe(3000)
+    // in the editor a space types, an arrow and Home / End move the caret: the target stays
+    for (const key of [' ', 'ArrowDown', 'Home', 'End']) {
+      viewport.listenersByType.get('keydown')!.forEach((listener) => listener({ key, target: { isContentEditable: true } }))
+      expect(futureScrollTop(element)).toBe(3000)
+    }
     viewport.listenersByType.get('keydown')!.forEach((listener) => listener({ key: 'PageDown' }))
     expect(futureScrollTop(element)).toBe(900)
+  })
+
+  it('a space in a viewport that is not edited scrolls: it clears the target', () => {
+    const viewport = {
+      scrollTop: 0, scrollHeight: 10_000, clientHeight: 600,
+      listenersByType: new Map<string, ((event?: unknown) => void)[]>(),
+      scrollTo() {},
+      addEventListener(type: string, listener: (event?: unknown) => void) { const list = this.listenersByType.get(type) ?? []; list.push(listener); this.listenersByType.set(type, list) },
+    }
+    const element = viewport as unknown as HTMLElement
+    applyRevealScroll(element, 3000, 20)
+    viewport.scrollTop = 700
+    viewport.listenersByType.get('keydown')!.forEach((listener) => listener({ key: ' ', target: { isContentEditable: false } }))
+    expect(futureScrollTop(element)).toBe(700)
   })
 })

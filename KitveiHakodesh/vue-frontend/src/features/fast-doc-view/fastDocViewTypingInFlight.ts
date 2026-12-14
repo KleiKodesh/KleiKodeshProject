@@ -2,8 +2,12 @@ import { nextCharLength, prevCharLength } from './fastDocViewGraphemes'
 
 export interface FastDocViewPlace { block: number; offset: number }
 
-/** Typing sent for one paragraph and not in the service yet: the paragraph's text as that typing left it. */
-export interface FastDocViewTypingFlight { block: number; readonly text: string }
+/**
+ * Typing sent for one paragraph and not in the service yet: the paragraph's text as that typing left it - or `unknown`
+ * once another view's splice over its block or a whole-content change made that text no longer the paragraph's (the
+ * flight stays until it lands: until then nothing about that paragraph's drawing is trusted).
+ */
+export interface FastDocViewTypingFlight { block: number; readonly text: string; unknown: boolean }
 
 /**
  * Paragraph texts as the typing sent for them left them, until the service has them (knownText lags until then): a key
@@ -18,7 +22,7 @@ export class FastDocViewTypingInFlight {
   /** Typing sent for `block`: a newer send replaces an older one still out (its text includes the older's). */
   send(block: number, text: string): FastDocViewTypingFlight {
     for (const flight of this.flights) if (flight.block === block) this.flights.delete(flight)
-    const flight: FastDocViewTypingFlight = { block, text }
+    const flight: FastDocViewTypingFlight = { block, text, unknown: false }
     this.flights.add(flight)
     return flight
   }
@@ -26,31 +30,45 @@ export class FastDocViewTypingInFlight {
   /** The service has it (or refused it): gone, by identity - wherever a splice moved it since. */
   landed(flight: FastDocViewTypingFlight): void { this.flights.delete(flight) }
 
-  textOf(block: number): string | undefined {
-    for (const flight of this.flights) if (flight.block === block) return flight.text
+  /** The flight for `block`: its text, 'unknown' (not to be trusted until it lands), or undefined (none). */
+  stateOf(block: number): string | 'unknown' | undefined {
+    for (const flight of this.flights) if (flight.block === block) return flight.unknown ? 'unknown' : flight.text
     return undefined
   }
 
   /**
-   * Blocks [first, oldLast] became [first, newLast]: a flight past them moves with its block. One inside them is
-   * dropped, which is safe: an Enter / join / delete this view drew there told the session the paragraphs' texts as
-   * drawn (drawLocally - the typing included), and any other splice comes from an edit queued after the typing, so the
-   * text read for those blocks afterwards holds the typing; until it is read, knownText is unknown and keys go to the
-   * model (in order) - never onto a stale drawing.
+   * Blocks [first, oldLast] became [first, newLast]: a flight past them moves with its block (as the editor's moved()).
+   * Inside them the two differ on purpose: moved() clamps a place into the new range, a flight's text cannot be clamped.
+   * This view's own splice there drops it - safe: an Enter / join / delete this view drew told the session the
+   * paragraphs' texts as drawn (drawLocally - the typing included), and its own undrawn edits are queued after the
+   * typing. Another view's splice there marks it unknown, kept until it lands: the drawing and the session's text may
+   * both still lack the typing, so keys there go to the model.
    */
-  spliced(first: number, oldLast: number, newLast: number): void {
+  spliced(first: number, oldLast: number, newLast: number, own: boolean): void {
     for (const flight of [...this.flights]) {
       if (flight.block > oldLast) flight.block += newLast - oldLast
-      else if (flight.block >= first) this.flights.delete(flight)
+      else if (flight.block >= first) {
+        if (own) this.flights.delete(flight)
+        else { flight.unknown = true; flight.block = Math.min(flight.block, newLast) }
+      }
     }
   }
 
-  /** Blocks drawn again from the file by something other than this page's typing (an undo, another view): dropped. */
-  redrawn(first: number, last: number): void {
-    for (const flight of [...this.flights]) if (flight.block >= first && flight.block <= last) this.flights.delete(flight)
-  }
+  /** The whole content changed (reopened, replaced) or was drawn from the file again: every flight unknown until it lands. */
+  allUnknown(): void { for (const flight of this.flights) flight.unknown = true }
 
+  /** The view goes: nothing lands for it any more. */
   clear(): void { this.flights.clear() }
+}
+
+/**
+ * The text the page's drawing of a paragraph can be typed on (the editor's drawnTextKnown): the flight's text when typing
+ * is in flight, else the session's; only when the drawing shows exactly that text. A flight marked unknown: never.
+ */
+export function drawnTextMatch(flight: string | 'unknown' | undefined, sessionText: string | undefined, drawn: string | null): string | null {
+  if (flight === 'unknown') return null
+  const known = flight ?? sessionText
+  return known !== undefined && drawn !== null && drawn === known ? known : null
 }
 
 /**

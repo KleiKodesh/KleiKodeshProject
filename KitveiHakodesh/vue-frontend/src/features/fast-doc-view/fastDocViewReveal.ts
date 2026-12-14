@@ -38,10 +38,11 @@ export function validRevealDelta(delta: number, scrollTop: number, scrollHeight:
 }
 
 /**
- * Keys that scroll a viewport that is not being edited (they cut a smooth scroll off). Space types; in the editor the
- * arrows and Home / End move the caret (its reveal, if any, is a reveal of its own), so there only the page keys scroll.
+ * Keys that scroll a viewport that is not being edited (they cut a smooth scroll off), Space included. In the editor
+ * Space types and the arrows and Home / End move the caret (its reveal, if any, is a reveal of its own): only the page
+ * keys scroll there.
  */
-const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'])
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
 const EDITOR_SCROLL_KEYS = new Set(['PageUp', 'PageDown'])
 
 /** A key that scrolls `viewport` itself (not one typed or moving a caret in an editable inside it). */

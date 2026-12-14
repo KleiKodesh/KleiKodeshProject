@@ -31,7 +31,7 @@ import { typedServiceError } from '@/webview-host/serviceClient'
 import { deleteWordLeftFrom, deleteWordRightTo } from './fastDocViewWordOperations'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
-import { FastDocViewTypingInFlight, characterStep, moveOverDrawnRows } from './fastDocViewTypingInFlight'
+import { FastDocViewTypingInFlight, characterStep, drawnTextMatch, moveOverDrawnRows } from './fastDocViewTypingInFlight'
 import { FastDocViewStaleFetchError, type useFastDocViewDocument } from './useFastDocViewDocument'
 
 interface Place { block: number; offset: number }
@@ -65,7 +65,7 @@ export interface FastDocViewReplayedInput {
 export function useFastDocViewEditor(options: {
   session: FastDocViewEditingSession
   fastDocument: Pick<ReturnType<typeof useFastDocViewDocument>,
-    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'refetchBlocks' | 'refetchRange' | 'onSpliced' | 'onBlocksChanged' | 'readBlocks' | 'origin' | 'summary'>
+    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'refetchBlocks' | 'refetchRange' | 'onSpliced' | 'onWholeChange' | 'readBlocks' | 'origin' | 'summary'>
   /** The view's scrolling element: the editing host (the continuous view's scroller, or the Pages view's). */
   host: Ref<HTMLElement | null>
   /** Block `index`'s text root to work in, when the view draws a block more than once (the Pages view); undefined: the one drawn. */
@@ -409,24 +409,24 @@ export function useFastDocViewEditor(options: {
     if (error instanceof FastDocViewEditSkipped) return
     console.error('[FastDocView] an edit could not be saved', error)
     typing = null
-    sentInFlight.clear()
+    sentInFlight.allUnknown()        // drawn from the file again: the flights still out land later (and go then)
     lastTyping = null
     showToast(error instanceof RefusedEdit ? t('notebooks.cannotEditHere') : messageOf(error), { variant: 'error', duration: 6000 })
     void session.reloadAll().catch((caught) => console.error('[FastDocView] drawing the document again failed', caught))
   }
   const sendTypingSoon = useDebounceFn(() => sendTyping(), 100, { maxWait: 500 })
 
-  /** A paragraph's text as this page knows it: the typing in flight for it, else the session's. */
+  /** A paragraph's text as this page knows it: the typing in flight for it, else the session's (a flight unknown: not known). */
   function textKnownHere(block: number): string | undefined {
-    return sentInFlight.textOf(block) ?? session.knownText(block)
+    const flight = sentInFlight.stateOf(block)
+    return flight === 'unknown' ? undefined : flight ?? session.knownText(block)
   }
 
   function drawnTextKnown(block: number): string | null {
     if (typing?.block === block) return typing.sentText
     if (kindAt(block) !== 'paragraph') return null
-    const known = textKnownHere(block)
     const element = blockElement(block)
-    return known !== undefined && element && domText(element) === known ? known : null
+    return drawnTextMatch(sentInFlight.stateOf(block), session.knownText(block), element ? domText(element) : null)
   }
 
   function typeInPage(type: string, text: string, start: Place | null, end: Place | null): boolean {
@@ -771,12 +771,9 @@ export function useFastDocViewEditor(options: {
 
   // An edit renumbered the blocks (another window's, or an Enter / join drawn here): the editor's places move with them.
   // An undo and another view's edits reach this page as splices (onSpliced below, same-count text changes included:
-  // useFastDocViewDocument's non-own branch); this view's own edits are queued in order with its typing, so they never
-  // overtake a flight. Only a change of the whole content (the document reopened or replaced: the 'all' change, told
-  // as blocks 0..last) is not a splice: every flight goes, and the text read afresh decides.
-  onScopeDispose(fastDocument.onBlocksChanged((first, oldLast, _newLast, typedHere) => {
-    if (!typedHere && first === 0 && oldLast >= fastDocument.blockCount.value - 1) sentInFlight.redrawn(first, oldLast)
-  }))
+  // useFastDocViewDocument's non-own branch). A change of the whole content (the 'all' change: reopened, replaced) is
+  // not a splice: told on its own (onWholeChange), every flight unknown until it lands.
+  onScopeDispose(fastDocument.onWholeChange(() => sentInFlight.allUnknown()))
   onScopeDispose(() => sentInFlight.clear())
   options.fastDocument.onSpliced((_first, oldLast, newLast, own) => {
     const moved = (index: number) => index > oldLast ? index + newLast - oldLast : index > newLast ? newLast : index
@@ -784,7 +781,7 @@ export function useFastDocViewEditor(options: {
     editTrail('spliced', () => ({ first: _first, oldLast, newLast, typingBlock: typing?.block ?? null }))
     if (typing) typing.block = moved(typing.block)
     if (lastTyping) lastTyping.block = moved(lastTyping.block)
-    sentInFlight.spliced(_first, oldLast, newLast)
+    sentInFlight.spliced(_first, oldLast, newLast, own)
     if (caretPlace.value) caretPlace.value = movedPlace(caretPlace.value)
     if (lastCaret) lastCaret = movedPlace(lastCaret)
     // our own splice (an edit this view made, drawn or not): the model caret moves with the blocks; another view's over
@@ -1724,7 +1721,12 @@ export function useFastDocViewEditor(options: {
     applyFormatEdit(target, (start, end) => ({ action: 'style', block: start.block, endBlock: end.block, styleId }))
   }
 
-  session.attachEditor({ shapeOf, beforeRedraw: () => sendTyping(true), redrawn: () => { sentInFlight.clear(); fastDocument.redrawFromFile() }, flush })
+  session.attachEditor({ shapeOf, beforeRedraw: () => sendTyping(true), redrawn: () => {
+    // every block drawn from the file again: a flight still out is not in that drawing - unknown until it lands
+    // (never dropped: its key would then be typed on the stale drawing)
+    sentInFlight.allUnknown()
+    fastDocument.redrawFromFile()
+  }, flush })
 
   // The first typing of a notebook just made: the caret goes where it ended, then the keys typed meanwhile.
   /** One input typed as edits at `at` (the model's place), the place after it returned; an input of another kind is told. */
