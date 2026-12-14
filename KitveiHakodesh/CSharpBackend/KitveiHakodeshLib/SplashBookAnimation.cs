@@ -47,7 +47,7 @@ namespace KitveiHakodeshLib
         }
 
         // timeline (ms) and page layout (logo units)
-        private const double HoldMs = 2500, TurnMs = 700;
+        private const double GlintRunMs = 1500, BreathMs = 250, HoldMs = GlintRunMs + BreathMs, TurnMs = 700;   // sheen, a short breath, then the page turns
         private const int Lines = 7;                    // lines per page
         private const float LineStep = 0.1f;            // line spacing (leading), as a share of the page height
         private const float SourceStep = 0.8f;          // the source line's step under the saying, in line steps
@@ -263,20 +263,24 @@ namespace KitveiHakodeshLib
         /// <summary>The book's on-screen box, plus room for the turning page's shadow.</summary>
         public static Rectangle Bounds(RectangleF book) => Rectangle.Inflate(Rectangle.Round(book), 6, 10);
 
-        /// <summary>True while nothing on the book moves at <paramref name="ms"/> (the hold before the sheen):
+        /// <summary>True while nothing on the book moves at <paramref name="ms"/> (the hold after the sheen):
         /// a frame then looks exactly like the one before it, so the stage need not repaint.</summary>
         public bool IsStill(double ms)
         {
             double t = ms - _roundStart;
-            return t >= 0 && t < GlintDelayMs;
+            return t >= GlintRunMs && t < HoldMs;   // after the sheen, until the page turns
         }
 
+        private double _lastMs;   // the time of the last frame drawn
+
         /// <summary>Draws the book at <paramref name="ms"/> milliseconds since the splash started.</summary>
+
         public void Draw(Graphics g, RectangleF r, double ms)
         {
+            _lastMs = ms;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            // rounds of hold -> page turn; the next saying is laid out as the turning sheet passes the spine
+            // rounds of hold -> page turn; the next saying (laid out early in the round) takes over as the turning sheet passes the spine
             double t = ms - _roundStart;
             while (t >= HoldMs + TurnMs)   // the round is over: the landed sheet is now simply the right page
             {
@@ -355,10 +359,12 @@ namespace KitveiHakodeshLib
         }
 
         /// <summary>Lays out the next saying and draws its still book ahead of the turn (~8 ms), so the frame where
-        /// the turning sheet passes the spine has no such work. Called while the book stands still and nothing
-        /// repaints; until the turn there are then two still bitmaps (the current and the next).</summary>
+        /// the turning sheet passes the spine has no such work. Called on every tick; it works
+        /// once per round, early in the sheen, never during the turn. Until the turn there are then two still
+        /// bitmaps (the current and the next).</summary>
         public void PrepareNext(RectangleF r)
         {
+            if (_lastMs - _roundStart >= HoldMs) return;   // never during the turn: the sheen part of the round only
             LayOutNext();
             EnsureStill(r, _next);
         }
@@ -433,11 +439,10 @@ namespace KitveiHakodeshLib
         }
 
         // A faint sheen runs once across the pages, right to left, after the splash opens and after each page turn.
-        private const double GlintRunMs = 1500, GlintDelayMs = HoldMs - GlintRunMs;   // the sheen ends as the page starts to turn
 
         private void DrawGlint(Graphics g, RectangleF r, double ms)
         {
-            double p = (ms - _roundStart - GlintDelayMs) / GlintRunMs;   // each round starts as a turn lands
+            double p = (ms - _roundStart) / GlintRunMs;   // the sheen opens each round: at launch and as each turn lands
             if (p <= 0 || p >= 1) return;
             float e = (float)(p * p * (3 - 2 * p));
             float bw = r.Width * 0.28f;

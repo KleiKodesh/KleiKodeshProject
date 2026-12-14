@@ -142,12 +142,11 @@ namespace KitveiHakodeshLib
 
         private void OnTick(object sender, EventArgs e)
         {
+            // The next saying is made ready once, early in the round (a few ms, within one frame's time),
+            // so the turn itself only draws.
+            _book?.PrepareNext(BookRect());
             bool still = _book != null && _book.IsStill(_clock.Elapsed.TotalMilliseconds);
-            if (still && _stillShown)
-            {
-                _book.PrepareNext(BookRect());   // idle time: the next saying is made ready (once) before the turn
-                return;
-            }
+            if (still && _stillShown) return;
             _stillShown = still;
             Invalidate(BookBounds());   // only the book repaints (the animation lives there)
         }
