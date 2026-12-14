@@ -70,6 +70,26 @@ foreach (int b in bases.Concat(commentariesOf.Values.SelectMany(x => x)).Distinc
 var coldMs = cold.Select(x => x.Item2).OrderBy(x => x).ToList();
 if (coldMs.Count == 0) { Console.WriteLine("COLD no books found"); return; }
 Console.WriteLine($"COLD profile per book (incl. its base when new): n={coldMs.Count} median={coldMs[coldMs.Count / 2]:F1}ms max={coldMs[^1]:F1}ms worst={L(cold.MaxBy(x => x.Item2).Item1)}");
+Console.WriteLine($"COLD slowest: {string.Join(" ", cold.OrderByDescending(x => x.Item2).Take(6).Select(x => $"{L(x.Item1)}={x.Item2:F0}ms"))}");
+
+// The stored profiles (companion DB in KHS_APP_ROOT), ASCII only: parts by count, the default part by
+// its index in the parts (-1 = none of them) and its length.
+string? appRoot = Environment.GetEnvironmentVariable("KHS_APP_ROOT");
+string companion = Path.Combine(appRoot ?? "", "seforim-db-companion.db");
+if (appRoot != null && File.Exists(companion))
+{
+    using var cc = new SqliteConnection($"Data Source={companion};Mode=ReadOnly");
+    cc.Open();
+    using var q = cc.CreateCommand();
+    q.CommandText = "select bookId, hasRefs, refsOrdered, n2IsBaseSeif, baseBookId, defaultPart, parts from parallel_profile order by bookId";
+    using var r = q.ExecuteReader();
+    while (r.Read())
+    {
+        string[] parts = r.GetString(6).Split('\u001F');
+        string def = r.GetString(5);
+        Console.WriteLine($"PROFILE {L(r.GetInt32(0)),-6} refs={r.GetInt64(1)} ordered={r.GetInt64(2)} n2Seif={r.GetInt64(3)} base={(r.IsDBNull(4) ? "-" : L(r.GetInt32(4)))} parts={parts.Length} emptyPart={Array.IndexOf(parts, "")} defaultIdx={Array.IndexOf(parts, def)} defaultLen={def.Length}");
+    }
+}
 
 List<(int A, int B)> Truth(int a, int b) =>
     Rows("select sourceBookId, sourceLineId, targetLineId from link where ((sourceBookId=$a and targetBookId=$b) or (sourceBookId=$b and targetBookId=$a)) and connectionTypeId in ($c,$r) order by id",
@@ -100,10 +120,14 @@ void Score(string name, int A, int B, List<(int A, int B)> truth)
             mix[res.Method] = mix.GetValueOrDefault(res.Method) + 1;
             if (res.TargetLineId == null) { none++; continue; }
             if (res.TargetLineId == tb) line++;
-            if (linkedTo[ra].Contains(res.TargetLineId.Value)) inLinks++;
+            // Right siman / seif = that of ANY line the reader's line links to (as inLinks), not only the first.
+            bool linked = linkedTo[ra].Contains(res.TargetLineId.Value);
+            if (linked) inLinks++;
             var pr = ParallelRef.Parse(HeRef(res.TargetLineId.Value));
-            if (pr == null) continue;
-            if (pr.Value.Siman == pt.Value.Siman) { siman++; if (pr.Value.Seif == pt.Value.Seif) seif++; }
+            if (pr == null) { if (linked) { siman++; seif++; } continue; }
+            var rights = linkedTo[ra].Select(id => ParallelRef.Parse(HeRef(id))).Where(x => x != null).Select(x => x!.Value).ToList();
+            if (linked || rights.Any(x => x.Siman == pr.Value.Siman)) siman++;
+            if (linked || rights.Any(x => x.Siman == pr.Value.Siman && x.Seif == pr.Value.Seif)) seif++;
         }
         if (n == 0) { Console.WriteLine($"PAIR {name} no cited truth"); return; }
         Console.WriteLine($"PAIR {name,-16} {(links ? "full" : "refs")} n={n,4} siman={100.0 * siman / n,5:F1}% seif={100.0 * seif / n,5:F1}% line={100.0 * line / n,5:F1}% inLinks={100.0 * inLinks / n,5:F1}% none={100.0 * none / n,5:F1}% truthSameN2={100.0 * sameN2 / n,5:F1}% {string.Join(" ", mix.Select(kv => kv.Key + ":" + kv.Value))}");

@@ -321,6 +321,18 @@ export interface ParallelPlace {
   targetLineIndex: number | null
   method: 'link' | 'linkViaBase' | 'refSeif' | 'refSiman' | 'toc' | 'none'
   warning: string | null
+  /** The TOC section holding the found line: its entry and line range [lineIndex, endIndex). */
+  section: ParallelSection | null
+}
+
+export interface ParallelSection {
+  entryId: number
+  parentId: number | null
+  level: number
+  text: string
+  lineId: number
+  lineIndex: number
+  endIndex: number
 }
 
 /** The line of `targetBookId` at the reader's place: its line in a library book, or a document's title path (root first). */

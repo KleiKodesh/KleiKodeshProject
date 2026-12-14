@@ -18,6 +18,22 @@ namespace KitveiHakodesh.Core.SeforimDb
         public string Method { get; set; } = "none";
         /// <summary>A problem worth the page console (the profile could not be saved), else null.</summary>
         public string? Warning { get; set; }
+        /// <summary>The TOC section holding the found line (null when none): its entry and the
+        /// section's line range [SectionLineIndex, SectionEndIndex) up to the next entry at its level or above.</summary>
+        public ParallelSection? Section { get; set; }
+    }
+
+    /// <summary>One TOC entry of the target book and where its section ends (exclusive line index).</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class ParallelSection
+    {
+        public int EntryId { get; set; }
+        public int? ParentId { get; set; }
+        public int Level { get; set; }
+        public string Text { get; set; } = "";
+        public int LineId { get; set; }
+        public int LineIndex { get; set; }
+        public int EndIndex { get; set; }
     }
 
     /// <summary>
@@ -88,6 +104,14 @@ namespace KitveiHakodesh.Core.SeforimDb
         internal ParallelPlaceResult ResolveParallelPlace(int readerBookId, int? readerLineId, int targetBookId, IReadOnlyList<string>? titlePath, bool useLinks)
         {
             using var reads = OpenParallelReads();
+            var result = Resolve(reads, readerBookId, readerLineId, targetBookId, titlePath, useLinks);
+            if (result.TargetLineId is int foundId && result.TargetLineIndex is int foundIndex)
+                result.Section = SectionOf(reads, targetBookId, foundId, foundIndex);
+            return result;
+        }
+
+        private ParallelPlaceResult Resolve(ParallelReads reads, int readerBookId, int? readerLineId, int targetBookId, IReadOnlyList<string>? titlePath, bool useLinks)
+        {
             if (readerLineId is not int lineId)
                 return titlePath is { Count: > 0 } ? TocWalk(reads, targetBookId, titlePath.ToList(), null) : None();
 
@@ -162,6 +186,61 @@ namespace KitveiHakodesh.Core.SeforimDb
             int readerLast = reads.ReadLastIndex(readerBook);
             double? position = readerLast > 0 ? (double)readerIndex / readerLast : null;
             return TocWalk(reads, targetBookId, path, position);
+        }
+
+        /// <summary>Lines looked back for the heading at or before a line before the TOC tree is descended.</summary>
+        private const int SectionLookBack = 512;
+
+        /// <summary>The TOC section holding a line of the book (indexed reads only): the line's own
+        /// tocEntryId, else the deepest heading in the few lines before it, else a descent of the TOC
+        /// tree (children by parentId, the last one starting at or before the line).</summary>
+        private static ParallelSection? SectionOf(ParallelReads reads, int bookId, int lineId, int lineIndex)
+        {
+            // The heading nearest before the line wins over the line's own tocEntryId (a shallower
+            // ancestor there must not hide a deeper heading in between); a tie goes to the deeper one.
+            ParallelSection? entry = null;
+            foreach (int? candidate in new[] { reads.ReadTocHeadingInWindow(bookId, Math.Max(0, lineIndex - SectionLookBack), lineIndex), reads.ReadLineTocEntryId(lineId) })
+            {
+                if (candidate is not int id || reads.ReadTocSection(id) is not { } e || e.LineIndex > lineIndex) continue;
+                if (entry is null || e.LineIndex > entry.LineIndex || (e.LineIndex == entry.LineIndex && e.Level > entry.Level)) entry = e;
+            }
+            entry ??= DescendToc(reads, bookId, lineIndex);
+            if (entry is null) return null;
+
+            // The end: the next sibling's start, else the parent's next sibling's, up to the roots.
+            int end = reads.ReadLastIndex(bookId) + 1;
+            var current = entry;
+            for (int depth = 0; current is not null && depth < 32; depth++)
+            {
+                var siblings = current.ParentId is int parent ? reads.ReadTocChildren(parent) : reads.ReadTocRoots(bookId);
+                int? next = null;
+                foreach (var s in siblings)
+                    if (s.LineIndex is int li && li > entry.LineIndex && (next is null || li < next)) next = li;
+                if (next is int n) { end = n; break; }
+                current = current.ParentId is int up ? reads.ReadTocSection(up) : null;
+            }
+            entry.EndIndex = Math.Max(end, entry.LineIndex + 1);
+            return entry;
+        }
+
+        /// <summary>From the roots down: at each level the child starting last at or before the line.</summary>
+        private static ParallelSection? DescendToc(ParallelReads reads, int bookId, int lineIndex)
+        {
+            ParallelSection? best = null;
+            var nodes = reads.ReadTocRoots(bookId);
+            for (int depth = 0; nodes.Count > 0 && depth < 32; depth++)
+            {
+                // An entry with no line of its own stands for its children (a few levels at most).
+                for (int flatten = 0; flatten < 4 && nodes.Any(n => n.LineIndex is null); flatten++)
+                    nodes = nodes.SelectMany(n => n.LineIndex is null ? reads.ReadTocChildren(n.Id) : new List<ParallelTocRow> { n }).ToList();
+                ParallelTocRow? pick = null;
+                foreach (var n in nodes)
+                    if (n.LineIndex is int li && li <= lineIndex && (pick is null || li >= pick.Value.LineIndex!.Value)) pick = n;
+                if (pick is not { } p) break;
+                if (p.LineId != null && reads.ReadTocSection(p.Id) is { } s) best = s;
+                nodes = reads.ReadTocChildren(p.Id);
+            }
+            return best;
         }
 
         private static ParallelPlaceResult None() => new() { Method = "none" };

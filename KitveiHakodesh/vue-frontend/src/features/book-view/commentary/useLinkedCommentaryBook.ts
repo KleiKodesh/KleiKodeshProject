@@ -8,18 +8,20 @@
  * panel's TOC tab, or follows the reader: the host reports its place (a line of a library
  * book, or for a PDF / document the titles of its outline entry or headings) and the service
  * resolves the matching line of B (Core ResolveParallelPlace: links, citations, TOC - indexed
- * reads, never B's whole TOC); the section shown is the one holding that line. `noMatch` says
- * the last place had none.
+ * reads, never B's whole TOC) together with the TOC section holding it (entry + line range); the
+ * panel shows that section. `noMatch` says the last place had none. Following does not use, nor
+ * wait for, B's TOC.
  *
- * B's whole TOC is still loaded once, for the panel's TOC tab and the section ranges only (no
- * lazy TOC API exists on master: the lazy windowed TOC, 9a1310857 / fb5b0a9d8, was reverted in
- * 7a2077645 and lives on branch book-toc-lazy-session-2026-12-11); following never matches titles over it.
+ * B's whole TOC is still loaded once, for the panel's TOC tab, the section buttons (next/previous
+ * at the same level) and the ranges of sections picked there (no lazy TOC API exists on master:
+ * the lazy windowed TOC, 9a1310857 / fb5b0a9d8, was reverted in 7a2077645 and lives on branch
+ * book-toc-lazy-session-2026-12-11).
  *
  * Lives in its own effect scope: dropped (and its TOC with it) when the panel goes back
  * to its own book or links another.
  */
 import { computed, effectScope, markRaw, ref, shallowRef, type ComputedRef, type EffectScope, type Ref, type ShallowRef } from 'vue'
-import { getAllTocEntries, getBookById, getLineIds, resolveParallelPlace } from '@/webview-host/seforimApi'
+import { getAllTocEntries, getBookById, getLineIds, resolveParallelPlace, type ParallelSection } from '@/webview-host/seforimApi'
 import { logged } from '@/utils/errorLog'
 import { SearchableTree, stripTocTitleRoots } from '../toc/tocSearchUtils'
 import { useStaticCommentaryFilterGroups, type StaticCommentaryFilterGroups } from './useCommentary'
@@ -69,14 +71,31 @@ export function createLinkedCommentaryBook(
     const noMatch = ref(false)
     /** For a book with no TOC: its first line (the whole book is one section). */
     const firstLineId = ref<number | null>(null)
-    /** A place asked for before the TOC arrived: followed once it does. */
-    let pendingPlace: HostPlace | null = null
+    /** The section the last follow landed on, as the service gave it (its range needs no TOC). */
+    const followed = shallowRef<ParallelSection | null>(null)
     /** Only the newest follow's answer is applied. */
     let followSeq = 0
+    /** The last follow found a line but no section: no match once the TOC shows the book has sections. */
+    let foundWithoutSection = false
+
+    /** The TOC's own entry for a followed section once the TOC is in, else one built from the answer. */
+    function entryOf(section: ParallelSection): TocEntry {
+      return tocEntries.value.find((e) => e.id === section.entryId) ?? markRaw({
+        id: section.entryId,
+        parentId: section.parentId,
+        level: section.level,
+        hasChildren: false,
+        text: section.text,
+        lineId: section.lineId,
+        lineIndex: section.lineIndex,
+      })
+    }
 
     const range = computed<SectionRange | null>(() => {
-      if (!ready.value) return null
       const current = entry.value
+      const f = followed.value
+      if (current && f && current.id === f.entryId) return { fromIndex: f.lineIndex, toIndex: f.endIndex }
+      if (!ready.value) return null
       if (!current) return firstLineId.value != null && totalLines.value > 0 ? { fromIndex: 0, toIndex: totalLines.value } : null
       if (current.lineIndex == null) return null
       const entries = tocEntries.value
@@ -89,31 +108,23 @@ export function createLinkedCommentaryBook(
     function select(picked: TocEntry) {
       if (picked.lineId == null) return
       noMatch.value = false
+      followed.value = null
       entry.value = picked
     }
 
-    /** The TOC section holding a line: the last heading at or before it (deepest on a tie). */
-    function sectionOf(lineIndex: number): TocEntry | null {
-      let found: TocEntry | null = null
-      for (const e of tocEntries.value) {
-        if (e.lineIndex == null || e.lineId == null) continue
-        if (e.lineIndex > lineIndex) continue
-        if (!found || e.lineIndex > found.lineIndex! || (e.lineIndex === found.lineIndex && e.level > found.level)) found = e
-      }
-      return found
-    }
-
     function follow(place: HostPlace) {
-      if (!ready.value) { pendingPlace = place; return }
       const seq = ++followSeq
       resolveParallelPlace(place, bookId)
         .then((found) => {
           if (seq !== followSeq || !scope.active) return
           if (found.warning) console.error('useLinkedCommentaryBook: resolveParallelPlace', found.warning)
-          const section = found.targetLineIndex == null ? null : sectionOf(found.targetLineIndex)
-          // A book with no TOC is one section: a found line is in it.
-          noMatch.value = found.targetLineIndex == null || (section == null && tocEntries.value.some((e) => e.lineId != null))
-          if (section) entry.value = section
+          const section = found.section
+          // A book with no TOC is one section: a found line is in it (no section comes back).
+          foundWithoutSection = found.targetLineIndex != null && section == null
+          noMatch.value = found.targetLineIndex == null || (foundWithoutSection && ready.value && tocEntries.value.some((e) => e.lineId != null))
+          if (!section) return
+          followed.value = section
+          entry.value = entryOf(section)
         })
         .catch(logged('useLinkedCommentaryBook: resolveParallelPlace'))
     }
@@ -123,6 +134,18 @@ export function createLinkedCommentaryBook(
       const entries = tocEntries.value
       if (!current) return
       const index = entries.indexOf(current)
+      if (index < 0) {
+        // A followed section the TOC list does not hold (its title root is stripped): step by line.
+        const at = current.lineIndex ?? -1
+        let near: TocEntry | undefined
+        for (const e of entries) {
+          if (e.lineId == null || e.lineIndex == null) continue
+          if (direction === 1 && e.lineIndex > at) { near = e; break }
+          if (direction === -1 && e.lineIndex < at) near = e
+        }
+        if (near) select(near)
+        return
+      }
       for (let i = index + direction; i >= 0 && i < entries.length; i += direction) {
         const candidate = entries[i]!
         if (candidate.level === current.level && candidate.lineId != null) { select(candidate); return }
@@ -142,10 +165,14 @@ export function createLinkedCommentaryBook(
       .catch(logged('useLinkedCommentaryBook: load'))
       .finally(() => {
         ready.value = true
-        const restored = openEntryId == null ? undefined : tocEntries.value.find((e) => e.id === openEntryId)
-        if (restored) select(restored)
-        if (pendingPlace) follow(pendingPlace)
-        pendingPlace = null
+        // A section followed before the TOC came in: swap in the TOC's own entry (section buttons).
+        const f = followed.value
+        if (f && entry.value?.id === f.entryId) entry.value = entryOf(f)
+        else if (!entry.value) {
+          const restored = openEntryId == null ? undefined : tocEntries.value.find((e) => e.id === openEntryId)
+          if (restored) select(restored)
+        }
+        if (foundWithoutSection && tocEntries.value.some((e) => e.lineId != null)) noMatch.value = true
         // Nothing followed: the book opens on its first section.
         if (!entry.value) {
           const first = tocEntries.value.find((e) => e.lineId != null)
