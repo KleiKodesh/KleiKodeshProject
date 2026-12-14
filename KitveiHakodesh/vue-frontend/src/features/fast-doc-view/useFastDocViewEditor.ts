@@ -357,6 +357,13 @@ export function useFastDocViewEditor(options: {
   }
 
   /** Sends the typed paragraph's text as one edit (the part that changed). `redraw`: the owner draws the blocks from the file next. */
+  /**
+   * A paragraph's text as the typing sent for it left it, until the service has it (knownText lags until then): a key
+   * typed into a row whose drawing lost that typing (a relayout drew it from the copy meanwhile) is not typed on top of the
+   * stale drawing - it goes to the model, after the sent typing, in order.
+   */
+  const sentInFlight = new Map<number, { text: string }>()
+
   function sendTyping(redraw = false): void {
     if (!typing || (composing.value && !redraw)) return
     const { block, sentText, continuesUndoStep, compositionAt } = typing
@@ -380,6 +387,9 @@ export function useFastDocViewEditor(options: {
     if (redraw) lastTyping = null
     // held from now until the file holds it: a fetch meanwhile would draw the text without it
     const held = { block }
+    const flight = { text }
+    sentInFlight.set(block, flight)
+    const landed = () => { if (sentInFlight.get(block) === flight) sentInFlight.delete(block) }
     holdSent(block, 1)
     sentHolds.add(held)
     editTrail('typing sent', () => ({ block, offset: start, length: sentText.length - start - end, text: text.slice(start, text.length - end), sentLength: sentText.length, newLength: text.length, redraw, shown: blockElement(block) ? domText(blockElement(block)!) : null }))
@@ -392,7 +402,8 @@ export function useFastDocViewEditor(options: {
     } catch (error) {
       sent = Promise.reject(error)
     }
-    sent.then(() => releaseSent(held), (error) => {
+    sent.then(() => { landed(); releaseSent(held) }, (error) => {
+      landed()
       releaseSent(held)
       drawnEditFailed(error)
     }).catch((error) => console.error('[FastDocView] after a typed edit was saved, releasing its row failed', { block, error }))
@@ -412,7 +423,7 @@ export function useFastDocViewEditor(options: {
   function drawnTextKnown(block: number): string | null {
     if (typing?.block === block) return typing.sentText
     if (kindAt(block) !== 'paragraph') return null
-    const known = session.knownText(block)
+    const known = sentInFlight.get(block)?.text ?? session.knownText(block)
     const element = blockElement(block)
     return known !== undefined && element && domText(element) === known ? known : null
   }
@@ -764,6 +775,12 @@ export function useFastDocViewEditor(options: {
     editTrail('spliced', () => ({ first: _first, oldLast, newLast, typingBlock: typing?.block ?? null }))
     if (typing) typing.block = moved(typing.block)
     if (lastTyping) lastTyping.block = moved(lastTyping.block)
+    // typing in flight: renumbered past the splice; inside it the paragraph changed shape (knownText decides there)
+    if (sentInFlight.size > 0) {
+      const flights = [...sentInFlight]
+      sentInFlight.clear()
+      for (const [block, flight] of flights) if (block < _first || block > oldLast) sentInFlight.set(moved(block), flight)
+    }
     if (caretPlace.value) caretPlace.value = movedPlace(caretPlace.value)
     if (lastCaret) lastCaret = movedPlace(lastCaret)
     // our own splice (an edit this view made, drawn or not): the model caret moves with the blocks; another view's over
