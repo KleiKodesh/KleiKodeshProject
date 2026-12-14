@@ -1079,17 +1079,20 @@ $z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
     const disabled = await replaceAll.isDisabled()
     if (!disabled) { await replaceAll.click(); await sleep(800) }
     if (!(await pageParagraphs(page)).includes('אבגדהו')) throw new Error(`replace changed part of the mark: ${JSON.stringify(await pageParagraphs(page))}`)
-    // Replace over the WHOLE custom mark: the mark goes, so its note goes with it (as when the reference is deleted)
+    // Replace over the WHOLE custom mark: find / replace never deletes a note (DocxParagraphEditor.ReplaceText, the plain
+    // overload): the mark's text is replaced, the note stays with its new mark "ש"
     await input.fill('גד')
     await waitFor('find "גד" settled', async () => { const s = (await fdv()).search; return !s.isSearching && s.resultsQuery === 'גד' && s.matchCount === 1 }, 15_000)
     await page.locator('.replace-input').fill('ש')
     await replaceAll.click()
     await waitFor('the whole mark replaced', async () => (await pageParagraphs(page)).includes('אבשהו'), 15_000)
       .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageParagraphs(page))}`) })
-    const refsLeft = await page.evaluate(() => document.querySelectorAll('[data-fast-doc-view-text-root] .note-reference').length)
-    if (refsLeft !== 0) throw new Error(`the note's reference is still drawn after its whole mark was replaced (${refsLeft})`)
+    const newMark = await waitFor('the new mark drawn', () => page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root]')]
+      .find((r) => r.textContent.includes('אבשהו'))?.querySelector('.note-reference')?.getAttribute('data-note-mark-length') === '1'), 10_000)
+      .catch(async () => page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root]')].find((r) => r.textContent.includes('אבשהו'))?.outerHTML))
+    if (newMark !== true) throw new Error(`after replacing the whole mark the note's new mark "ש" (length 1) is not drawn: ${newMark}`)
     await page.keyboard.press('Escape')
-    return `matches (service, page): ${JSON.stringify(counted)}; Replace All of part of the mark ${disabled ? 'disabled' : 'changed nothing'}; of the whole mark: "אבשהו", note gone`
+    return `matches (service, page): ${JSON.stringify(counted)}; Replace All of part of the mark ${disabled ? 'disabled' : 'changed nothing'}; of the whole mark: "אבשהו", the note kept with its new mark`
   })
 
   await check('notebook: no console errors', async () => {
