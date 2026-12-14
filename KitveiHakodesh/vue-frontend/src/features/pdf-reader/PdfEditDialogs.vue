@@ -159,7 +159,7 @@ async function addSignature() {
 
 // ---------------- signature description ----------------
 const descText = ref('')
-watch(m.descriptionDialog, (d) => d && (descText.value = d.editor.description ?? ''))
+watch(m.descriptionDialog, (d) => d && (descText.value = (d.kind === 'signature' ? d.editor.description : d.editor.altTextData?.altText) ?? ''))
 
 // ---------------- comment dialog (PDF.js's CommentDialog) ----------------
 const commentText = ref('')
@@ -439,7 +439,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
       :aria-label="$t('pdfReader.edit.signature.editDescription')"
       @close="m.closeDescriptionDialog()"
     >
-      <template #title><h3 class="dlg-title">{{ $t('pdfReader.edit.signature.editDescription') }}</h3></template>
+      <template #title><h3 class="dlg-title">{{ $t(m.descriptionDialog.value.kind === 'signature' ? 'pdfReader.edit.signature.editDescription' : 'pdfReader.edit.altText') }}</h3></template>
       <input v-model="descText" class="kk-input" dir="auto" autofocus @keydown.enter="m.closeDescriptionDialog(descText)" />
       <template #actions>
         <div class="dlg-actions">

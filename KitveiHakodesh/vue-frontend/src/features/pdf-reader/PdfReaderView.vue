@@ -3,7 +3,7 @@ import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useUiChromeVisibility } from '@/composables/useUiChromeVisibility'
 import { useEventListener } from '@vueuse/core'
 import { useWorkspaceDisplayRef } from '@/composables/useWorkspaceDisplayRef'
-import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount, useTemplateRef } from 'vue'
 import { storeToRefs } from 'pinia'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
 import { useBookViewStore } from '@/stores/bookViewStore'
@@ -170,6 +170,7 @@ const pdfOcrStore = usePdfOcrStore()
 // Editing bar: shown by the toolbar's edit toggle; hiding it leaves the active editor.
 const editing = usePdfEditing(pdf)
 const editBarVisible = ref(false)
+const editBar = useTemplateRef<InstanceType<typeof PdfEditToolbar>>('editBar')
 // Notes: speech bubbles on the pages, saved in the file as sticky notes (usePdfNotes).
 const notes = usePdfNotes(pdf, container)
 /** "Add note" (main toolbar, Alt+N, the more menu): note mode on / off - a click on a page places one. */
@@ -809,7 +810,9 @@ usePdfReaderShortcuts(root, container, pdf, {
   copyIntoWord: () => contextMenu.copyIntoWord(),
   searchSelection: () => contextMenu.searchSelection(),
   toggleEdit: toggleEditBar,
-  closeEditBar: () => (editBarVisible.value && editing.mode.value === AnnotationEditorType.NONE ? (toggleEditBar(), true) : false),
+  // Esc: the bar's own step back first (panel, then section); on the main tools it closes.
+  closeEditBar: () =>
+    editBar.value?.back() || (editBarVisible.value && editing.mode.value === AnnotationEditorType.NONE ? (toggleEditBar(), true) : false),
   editVisible: () => editBarVisible.value,
   editTool: (tool) => {
     if (tool === 'image') editing.addImage()
@@ -970,7 +973,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
         />
     </ReaderSideBar>
     <div ref="bodyEl" class="pdf-reader-body" tabindex="-1">
-      <PdfEditToolbar v-if="editBarVisible" :editing="editing" :regions="regionTools" @close="toggleEditBar" />
+      <PdfEditToolbar v-if="editBarVisible" ref="editBar" :editing="editing" :regions="regionTools" />
       <PdfEditDialogs :managers="pdf.editManagers" :scroller="pdf.viewer.value?.container ?? null" />
       <PdfNotesOverlay :notes="notes" :area="root" />
       <ReadingSearchBar

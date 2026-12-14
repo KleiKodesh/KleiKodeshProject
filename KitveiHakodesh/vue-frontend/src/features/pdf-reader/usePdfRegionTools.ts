@@ -183,13 +183,10 @@ export function usePdfRegionTools(pdf: PdfScroller, editing: PdfEditing, pageEdi
     const region = { x0: x0 / cw, y0: y0 / ch, x1: x1 / cw, y1: y1 / ch }
     const editor = await placePicture(s.index, blob, region)
     if (!editor) return
-    // Done at release: the overlay is set as it is. PDF.js selects a new picture and pops its own
-    // little toolbar up over it - drop that, so the item just sits there.
+    // Done at release: PDF.js selects the new picture, so the bar's delete / comment act on it
+    // (its own popup over it is hidden: pdfReaderTheme.css).
     await pictureReady(editor)
-    uiManager()?.unselect(editor)
-    ;(editor.div as HTMLElement | undefined)?.blur()
   }
-  const uiManager = (): Obj => pdf.editManagers.getUiManager()
   /** A picture editor is ready once its canvas is drawn. */
   async function pictureReady(editor: Obj) {
     for (let i = 0; i < 120 && !editor.div?.querySelector('canvas'); i++) await new Promise((r) => hostWindow.requestAnimationFrame(r))
@@ -248,10 +245,8 @@ export function usePdfRegionTools(pdf: PdfScroller, editing: PdfEditing, pageEdi
   })
   useEventListener(hostWindow, ['pointerup', 'pointercancel'], (e: PointerEvent) => {
     if (stroke) {
-      // One stroke, one overlay: once it is placed the blur mode ends (back to reading).
-      void finishStroke()
-        .catch(logged('PdfRegionTools: blur overlay'))
-        .finally(() => editing.regionTool.value === 'blur' && editing.toggleRegionTool('blur'))
+      // One stroke, one overlay; the blur mode stays on for the next one (the bar's OK ends it).
+      void finishStroke().catch(logged('PdfRegionTools: blur overlay'))
       return
     }
     const d = drag

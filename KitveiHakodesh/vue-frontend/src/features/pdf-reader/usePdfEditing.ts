@@ -149,6 +149,8 @@ export function usePdfEditing(pdf: PdfScroller) {
   return {
     mode, states, params, setMode, stopEditing, erasing, toggleEraser, regionTool, toggleRegionTool, newSignature, managers: pdf.editManagers,
     setFreeTextColor, setFreeTextSize, setInkColor, setInkThickness, setInkOpacity, setHighlightColor, setHighlightThickness, setHighlightShowAll, setBlurRadius, setBlurStrength, addImage,
+    /** Add / edit the selected annotation's comment (PDF.js's comment button on its popup toolbar). */
+    commentSelected: () => void pdf.editManagers.getUiManager()?.firstSelectedEditor?.editComment?.(),
     undo: () => action('undo'), redo: () => action('redo'), deleteSelected: () => action('delete'), selectAll: () => action('selectAll'),
   }
 }

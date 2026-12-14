@@ -113,7 +113,8 @@ export function createPdfEditManagers(eventBus: EventBus) {
   /** The open signature dialog: the empty editor waiting for its signature. */
   const signatureDialog = shallowRef<{ uiManager: Obj; editor: Obj } | null>(null)
   /** The open "edit description" dialog of a placed signature. */
-  const descriptionDialog = shallowRef<{ editor: Obj } | null>(null)
+  /** The text dialog of a selected item: a signature's description, or an image's alt text (PDF.js's alt text, kept with the picture). */
+  const descriptionDialog = shallowRef<{ editor: Obj; kind: 'signature' | 'image' } | null>(null)
 
   const signatureManager = markRaw({
     loadSignatures: () => loadSignatures(),
@@ -133,7 +134,7 @@ export function createPdfEditManagers(eventBus: EventBus) {
       button.append(span)
       button.addEventListener('click', () => {
         editor._uiManager?.removeEditListeners?.()
-        descriptionDialog.value = { editor: markRaw(editor) }
+        descriptionDialog.value = { editor: markRaw(editor), kind: 'signature' }
       }, { passive: true })
       return button
     },
@@ -155,7 +156,13 @@ export function createPdfEditManagers(eventBus: EventBus) {
     const d = descriptionDialog.value
     if (!d) return
     descriptionDialog.value = null
-    if (description !== undefined) d.editor.description = description
+    if (description !== undefined) {
+      if (d.kind === 'signature') d.editor.description = description
+      else {
+        d.editor.createAltText?.()
+        d.editor.altTextData = { altText: description, decorative: false }
+      }
+    }
     d.editor._uiManager?.addEditListeners?.()
   }
 
@@ -344,6 +351,15 @@ export function createPdfEditManagers(eventBus: EventBus) {
     commentsVersion, selectComment, waitForEditorsRendered,
     /** PDF.js's UI manager of the open document (its undo / redo stack), or null. */
     getUiManager: (): Obj => uiManager,
+    /** The selected signature's description / image's alt text dialog (the edit bar's button). */
+    describeSelected() {
+      const editor = uiManager?.firstSelectedEditor
+      if (!editor) return
+      const kind = editor.editorType === 'signature' ? 'signature' : editor.editorType === 'stamp' ? 'image' : null
+      if (!kind) return
+      editor._uiManager?.removeEditListeners?.()
+      descriptionDialog.value = { editor: markRaw(editor), kind }
+    },
     canSaveMore: () => stored.value.length < MAX_SAVED_SIGNATURES,
   }
 }

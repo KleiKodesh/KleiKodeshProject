@@ -114,6 +114,11 @@
   }
 }
 
+/* An annotation's own popup toolbar: its delete / comment / colour live in the edit bar's tool section. */
+.pdf-reader-scroller .pdfViewer .page .editToolbar {
+  display: none !important;
+}
+
 /* ── Notes (usePdfNotes): bubbles on the pages, note-mode cursor ─────────────── */
 
 /* PDF.js's own sticky-note icons and their comment buttons: our bubbles show these notes. */

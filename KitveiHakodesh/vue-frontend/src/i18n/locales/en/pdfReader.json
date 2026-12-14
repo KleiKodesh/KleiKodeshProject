@@ -111,6 +111,7 @@
       "deleteSaved": "Delete saved signature",
       "editDescription": "Edit description"
     },
+    "altText": "Alt text",
     "comment": {
       "tool": "Note",
       "title": "Add a note",

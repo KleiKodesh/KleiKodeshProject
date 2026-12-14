@@ -2,6 +2,9 @@
 import {
   IconTextAdd20Regular,
   IconHighlight20Regular,
+  IconCommentAdd20Regular,
+  IconSettings20Regular,
+  IconCheckmark20Regular,
   IconPen20Regular,
   IconImage20Regular,
   IconSignature20Regular,
@@ -9,23 +12,26 @@ import {
   IconArrowUndo20Regular,
   IconArrowRedo20Regular,
   IconDelete20Regular,
-  IconDismiss20Regular,
   IconCrop20Regular,
   IconDrop20Regular,
   IconEraser20Regular,
+  IconImageAltText20Regular,
+  IconTextDescription20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import { IconReOrderDotsVertical20Regular } from '@iconify-prerendered/vue-fluent'
-import { nextTick, ref, watch, type Component } from 'vue'
-import { useEventListener } from '@vueuse/core'
+import { computed, nextTick, ref, watch, type Component } from 'vue'
 import { useFloatingBar } from './useFloatingBar'
 import type { PdfRegionTools } from './usePdfRegionTools'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { AnnotationEditorType, HIGHLIGHT_COLORS, type PdfEditing } from './usePdfEditing'
 import { PDF_KEYS, withKey } from './usePdfReaderShortcuts'
 
-/** The floating, horizontal editing bar over the pages: the editors, the active editor's settings, undo / redo / delete. Dragged by its grip or background. */
+/**
+ * The floating editing bar over the pages. All the tools; picking one switches the bar to that
+ * tool's section (its icon on / off, settings, eraser, undo / redo / delete / comment) until OK.
+ * A settings panel opens inside the bar, under its buttons. Dragged by its grip or background.
+ */
 const props = defineProps<{ editing: PdfEditing; regions: PdfRegionTools }>()
-const emit = defineEmits<{ close: [] }>()
 const T = AnnotationEditorType
 const e = props.editing
 
@@ -45,62 +51,116 @@ const TOOLS: { mode: number; icon: Component; title: string; key: string }[] = [
   { mode: T.STAMP, icon: IconImage20Regular, title: 'pdfReader.edit.addImage', key: PDF_KEYS.editTool.image },
   { mode: T.SIGNATURE, icon: IconSignature20Regular, title: 'pdfReader.edit.signature.tool', key: PDF_KEYS.editTool.signature },
 ]
-/** Whether a tool's button shows as on. */
-const isOn = (mode: number) => e.mode.value === mode && !e.erasing.value && !e.regionTool.value
-// Picking a tool opens its panel; picking it again closes both (as PDF.js).
-const panelOpen = ref(false)
-function pickTool(mode: number) {
-  // The image tool has no settings: its button picks a picture and places it straight away.
-  if (mode === T.STAMP) {
-    panelOpen.value = false
-    return e.addImage()
-  }
-  // The signature panel (new / saved signatures) lists what is saved.
-  if (mode === T.SIGNATURE) void e.managers.loadSignatures()
-  panelOpen.value = !isOn(mode)
-  e.setMode(mode)
+type Active = number | 'eraser' | 'blur' | 'crop' | null
+/** The tool that is on right now. */
+const liveTool = computed<Active>(() => {
+  if (e.erasing.value) return 'eraser'
+  if (e.regionTool.value) return e.regionTool.value
+  return TOOLS.some((t) => t.mode === e.mode.value) ? e.mode.value : null
+})
+/** The section the bar is switched to (picked in the bar; OK leaves it): the tool stays its section while turned off or while erasing in it. */
+const section = ref<Active>(null)
+/** The section shown: the picked one, else a tool turned on elsewhere (a shortcut). */
+const active = computed<Active>(() => section.value ?? liveTool.value)
+/** Whether the section's own tool is on (its icon's background). */
+const toolOn = computed(() => liveTool.value === active.value)
+function turnOn(a: Active) {
+  if (a === 'eraser') { if (!e.erasing.value) e.toggleEraser() }
+  else if (a === 'blur' || a === 'crop') { if (e.regionTool.value !== a) e.toggleRegionTool(a) }
+  else if (typeof a === 'number' && (e.mode.value !== a || e.erasing.value)) e.setMode(a)
 }
-// The eraser has no settings: it deletes what the pointer passes over.
-function pickEraser() {
-  panelOpen.value = false
+function turnOff(a: Active) {
+  if (e.erasing.value) e.toggleEraser()
+  if ((a === 'blur' || a === 'crop') && e.regionTool.value === a) e.toggleRegionTool(a)
+  else if (typeof a === 'number' && e.mode.value === a) e.setMode(a)
+}
+/** The section's icon: its tool off / on again (the section stays: OK leaves it). */
+function toggleActiveTool() {
+  const a = active.value
+  section.value = a
+  if (toolOn.value) turnOff(a)
+  else turnOn(a)
+}
+/** The eraser inside a section: on / off on its own (never both on: turning one on turns the other off; off does not bring the tool back). */
+function toggleSectionEraser() {
+  section.value = active.value
   e.toggleEraser()
 }
-// Crop and the blur overlay: drag a rectangle on a page (usePdfRegionTools).
+const activeTool = computed(() => TOOLS.find((t) => t.mode === active.value))
+/** Tools with a settings dropdown (opened by its toggle, closed by default). */
+const hasPanel = computed(() => active.value === 'blur' || [T.HIGHLIGHT, T.FREETEXT, T.INK].includes(active.value as number))
+/** The signature section has no settings: its icon opens the saved / new signatures list. */
+const hasList = computed(() => active.value === T.SIGNATURE)
+/** The settings button's underline: the tool's current colour (none for tools without one). */
+const activeColor = computed(() =>
+  active.value === T.HIGHLIGHT ? e.params.highlightColor : active.value === T.FREETEXT ? e.params.freeTextColor : active.value === T.INK ? e.params.inkColor : '',
+)
+const isEditor = computed(() => typeof active.value === 'number')
+const panelOpen = ref(false)
+function pickTool(mode: number) {
+  panelOpen.value = false
+  section.value = mode
+  // The image tool picks a picture and places it straight away.
+  if (mode === T.STAMP) return e.addImage()
+  // The signature tool is its panel (new / saved signatures): it opens with it.
+  if (mode === T.SIGNATURE) {
+    void e.managers.loadSignatures()
+    panelOpen.value = true
+  }
+  turnOn(mode)
+}
+function pickEraser() {
+  panelOpen.value = false
+  section.value = 'eraser'
+  turnOn('eraser')
+}
+// Crop and the blur overlay: drag on a page (usePdfRegionTools).
 function pickRegionTool(kind: 'crop' | 'blur') {
-  // The blur brush opens its radius panel (like a tool's settings); closing the tool closes it.
-  panelOpen.value = kind === 'blur' && e.regionTool.value !== 'blur'
-  e.toggleRegionTool(kind)
+  panelOpen.value = false
+  section.value = kind
+  turnOn(kind)
+}
+/** OK: leave the section, back to all the tools. */
+function exitMode() {
+  panelOpen.value = false
+  const a = active.value
+  section.value = null
+  turnOff(a)
 }
 
-// The panel always opens on screen: below the bar, or above when there is no room below;
-// aligned to its button, shifted back inside the window at the sides.
-// (a function ref: the panel sits in a v-for, where a plain ref would be an array)
-const panel = ref<HTMLElement | null>(null)
-const panelStyle = ref<Record<string, string>>({ visibility: 'hidden' })
-async function placePanel() {
-  await nextTick()
-  const el = panel.value
-  const button = el?.parentElement?.querySelector('button')
-  if (!el || !button || !bar.value) return
-  const b = button.getBoundingClientRect()
-  const r = bar.value.getBoundingClientRect()
-  const w = el.offsetWidth
-  const h = el.offsetHeight
-  const vw = hostWindow.innerWidth
-  const vh = hostWindow.innerHeight
-  const gap = 6
-  const top = r.bottom + gap + h <= vh || r.top - gap - h < 0 ? Math.min(r.bottom + gap, vh - h) : r.top - gap - h
-  const rtl = getComputedStyle(bar.value).direction === 'rtl'
-  const left = Math.min(Math.max(0, rtl ? b.right - w : b.left), vw - w)
-  panelStyle.value = { top: `${Math.max(0, top)}px`, left: `${left}px` }
+/** Esc: one step back - the open panel, then the section (back to all the tools). False on the main tools: the bar closes. A selected item is PDF.js's (Esc unselects it). */
+function back(): boolean {
+  if (e.states.hasSelectedEditor) return false
+  if (panelOpen.value) {
+    panelOpen.value = false
+    return true
+  }
+  if (active.value === null) return false
+  exitMode()
+  return true
 }
-watch([panelOpen, () => e.mode.value, () => e.regionTool.value, pos], () => {
-  panelStyle.value = { visibility: 'hidden' }
-  if (panelOpen.value) void placePanel()
-}, { deep: true })
-useEventListener(hostWindow, 'resize', () => panelOpen.value && placePanel())
-// The app's dropdown closing (click outside, window blur); clicks on the bar itself are the tools' own.
-useDropdownClose(panel, () => (panelOpen.value = false), { ignore: [bar], enabled: panelOpen, fitToViewport: false })
+defineExpose({ back })
+
+// The panel grows under the buttons; with no room below the window's edge it grows above them,
+// the buttons staying where they are.
+const panelAbove = ref(0)
+async function fitPanel() {
+  panelAbove.value = 0
+  if (!panelOpen.value) return
+  await nextTick()
+  const el = bar.value
+  if (!el) return
+  const r = el.getBoundingClientRect()
+  const row = el.querySelector('.bar-row')?.getBoundingClientRect()
+  if (!row || r.bottom <= hostWindow.innerHeight) return
+  const extra = r.height - row.height
+  if (r.top - extra >= 0) panelAbove.value = extra
+}
+watch([panelOpen, active, pos], fitPanel, { deep: true })
+
+// The panel is part of the bar (it grows under the buttons): clicks outside close it.
+useDropdownClose(bar, () => (panelOpen.value = false), { enabled: panelOpen, fitToViewport: false })
+watch(active, () => (panelOpen.value = panelOpen.value && (hasPanel.value || hasList.value)))
 
 const num = (ev: Event) => Number((ev.target as HTMLInputElement).value)
 const str = (ev: Event) => (ev.target as HTMLInputElement).value
@@ -113,25 +173,63 @@ const str = (ev: Event) => (ev.target as HTMLInputElement).value
   <div
     ref="bar"
     class="pdf-edit-toolbar"
+    :class="{ 'panel-above': panelAbove > 0 }"
     dir="rtl"
-    :style="{ left: `${pos.x}px`, top: `${pos.y}px` }"
+    :style="{ left: `${pos.x}px`, top: `${pos.y - panelAbove}px` }"
     v-on="dragHandlers"
   >
+    <div class="bar-row">
     <span class="grip" :title="$t('bookView.toolbar.dragHint')"><IconReOrderDotsVertical20Regular /></span>
-    <!-- As PDF.js's editor buttons: a button picks the editor; its settings open in a panel under it. -->
-    <span v-for="tool in TOOLS" :key="tool.mode" class="tool">
-      <button
-        :class="{ active: isOn(tool.mode) }"
-        :aria-pressed="isOn(tool.mode)"
-        :aria-expanded="isOn(tool.mode) && panelOpen"
-        :title="withKey($t(tool.title), tool.key)"
-        @click="pickTool(tool.mode)"
-      >
-        <IconDismiss20Regular v-if="isOn(tool.mode)" />
-        <component :is="tool.icon" v-else />
+    <!-- All the tools; picking one switches the bar to that tool's section. -->
+    <template v-if="active === null">
+      <button v-for="tool in TOOLS" :key="tool.mode" :title="withKey($t(tool.title), tool.key)" @click="pickTool(tool.mode)">
+        <component :is="tool.icon" />
       </button>
-      <div v-if="isOn(tool.mode) && panelOpen" :ref="(el) => (panel = el as HTMLElement | null)" class="params-panel" :style="panelStyle" @pointerdown.stop>
-        <template v-if="tool.mode === T.FREETEXT">
+      <button :title="$t('pdfReader.edit.blurOverlay')" @click="pickRegionTool('blur')"><IconDrop20Regular /></button>
+      <button :title="$t('pdfReader.edit.crop')" @click="pickRegionTool('crop')"><IconCrop20Regular /></button>
+      <button :title="$t('pdfReader.edit.eraser')" @click="pickEraser"><IconEraser20Regular /></button>
+      <button :disabled="!e.states.hasSomethingToUndo" :title="$t('pdfReader.edit.undo')" @click="e.undo"><IconArrowUndo20Regular /></button>
+      <button :disabled="!e.states.hasSomethingToRedo" :title="$t('pdfReader.edit.redo')" @click="e.redo"><IconArrowRedo20Regular /></button>
+    </template>
+    <!-- One tool's section: OK, its settings dropdown, its actions (PDF.js's popup over an annotation is hidden: pdfReaderTheme.css). -->
+    <template v-else>
+      <button class="active" :title="$t('components.ok')" @click="exitMode"><IconCheckmark20Regular /></button>
+      <!-- the section's tool: its icon (on / off), then its settings gear -->
+      <button v-if="hasPanel && activeTool" :class="{ active: toolOn, on: toolOn }" :aria-pressed="toolOn" :title="$t(activeTool.title)" @click="toggleActiveTool"><component :is="activeTool.icon" /></button>
+      <button v-else-if="active === 'blur'" :class="{ active: toolOn, on: toolOn }" :aria-pressed="toolOn" :title="$t('pdfReader.edit.blurOverlay')" @click="toggleActiveTool"><IconDrop20Regular /></button>
+      <span v-if="hasPanel" class="tool">
+        <button
+          class="dropdown-toggle"
+          :class="{ active: panelOpen }"
+          :aria-expanded="panelOpen"
+          :title="$t('pdfReader.more')"
+          @click="panelOpen = !panelOpen"
+        >
+          <IconSettings20Regular />
+          <span v-if="activeColor" class="color-line" :style="{ background: activeColor }" />
+        </button>
+      </span>
+      <!-- image: its icon adds another picture -->
+      <button v-else-if="active === T.STAMP" :title="$t('pdfReader.edit.addImage')" @click="e.addImage"><IconImage20Regular /></button>
+      <button v-else-if="hasList && activeTool" :class="{ active: panelOpen, on: panelOpen }" :aria-expanded="panelOpen" :title="$t(activeTool.title)" @click="panelOpen = !panelOpen"><component :is="activeTool.icon" /></button>
+      <button v-else-if="active === 'eraser'" :class="{ active: toolOn, on: toolOn }" :aria-pressed="toolOn" :title="$t('pdfReader.edit.eraser')" @click="toggleActiveTool"><IconEraser20Regular /></button>
+      <button v-else-if="active === 'crop'" :class="{ active: toolOn, on: toolOn }" :aria-pressed="toolOn" :title="$t('pdfReader.edit.crop')" @click="toggleActiveTool"><IconCrop20Regular /></button>
+      <template v-if="regions.pending.value">
+      <button class="text-btn" :title="$t('pdfReader.edit.cropThisPage')" @click="regions.applyCrop(false)">{{ $t('pdfReader.edit.cropThisPageShort') }}</button>
+      <button class="text-btn" :title="$t('pdfReader.edit.cropAllPages')" @click="regions.applyCrop(true)">{{ $t('pdfReader.edit.cropAllPagesShort') }}</button>
+      </template>
+      <button v-if="active !== 'eraser' && active !== 'crop' && active !== T.SIGNATURE" :class="{ active: e.erasing.value, on: e.erasing.value }" :aria-pressed="e.erasing.value" :title="$t('pdfReader.edit.eraser')" @click="toggleSectionEraser"><IconEraser20Regular /></button>
+      <button :disabled="!e.states.hasSomethingToUndo" :title="$t('pdfReader.edit.undo')" @click="e.undo"><IconArrowUndo20Regular /></button>
+      <button :disabled="!e.states.hasSomethingToRedo" :title="$t('pdfReader.edit.redo')" @click="e.redo"><IconArrowRedo20Regular /></button>
+      <button :disabled="!e.states.hasSelectedEditor" :title="$t('pdfReader.edit.delete')" @click="e.deleteSelected"><IconDelete20Regular /></button>
+      <!-- what PDF.js's popup over a picture / signature had: its alt text / description -->
+      <button v-if="active === T.STAMP" :disabled="!e.states.hasSelectedEditor" :title="$t('pdfReader.edit.altText')" @click="e.managers.describeSelected"><IconImageAltText20Regular /></button>
+      <button v-if="active === T.SIGNATURE" :disabled="!e.states.hasSelectedEditor" :title="$t('pdfReader.edit.signature.editDescription')" @click="e.managers.describeSelected"><IconTextDescription20Regular /></button>
+      <button v-if="isEditor" :disabled="!e.states.hasSelectedEditor" :title="$t('pdfReader.edit.comment.title')" @click="e.commentSelected"><IconCommentAdd20Regular /></button>
+    </template>
+    </div>
+      <div v-if="panelOpen && (hasPanel || hasList)" class="params-panel" @pointerdown.stop>
+        <template v-if="active === T.FREETEXT">
           <div class="param-row">
             <span class="param-label">{{ $t('pdfReader.edit.color') }}</span>
             <input type="color" class="param-color" :value="e.params.freeTextColor" @input="e.setFreeTextColor(str($event))" />
@@ -141,7 +239,7 @@ const str = (ev: Event) => (ev.target as HTMLInputElement).value
             <input type="range" min="5" max="100" step="1" :value="e.params.freeTextSize" @input="e.setFreeTextSize(num($event))" />
           </div>
         </template>
-        <template v-else-if="tool.mode === T.HIGHLIGHT">
+        <template v-else-if="active === T.HIGHLIGHT">
           <div class="param-row">
             <span class="param-label">{{ $t('pdfReader.edit.highlightColor') }}</span>
             <div class="swatches">
@@ -165,7 +263,7 @@ const str = (ev: Event) => (ev.target as HTMLInputElement).value
             <input type="checkbox" role="switch" :checked="e.params.highlightShowAll" @change="e.setHighlightShowAll(($event.target as HTMLInputElement).checked)" />
           </label>
         </template>
-        <template v-else-if="tool.mode === T.SIGNATURE">
+        <template v-else-if="active === T.SIGNATURE">
           <!-- As PDF.js's signature panel: saved signatures to place, and a new one. -->
           <div v-if="e.managers.saved.value.length" class="param-row">
             <span class="param-label">{{ $t('pdfReader.edit.signature.saved') }}</span>
@@ -179,7 +277,7 @@ const str = (ev: Event) => (ev.target as HTMLInputElement).value
           </div>
           <button class="param-action new-sig" @click="e.newSignature"><IconAdd16Regular />{{ $t('pdfReader.edit.signature.new') }}</button>
         </template>
-        <template v-else-if="tool.mode === T.INK">
+        <template v-else-if="active === T.INK">
           <div class="param-row">
             <span class="param-label">{{ $t('pdfReader.edit.color') }}</span>
             <input type="color" class="param-color" :value="e.params.inkColor" @input="e.setInkColor(str($event))" />
@@ -193,19 +291,7 @@ const str = (ev: Event) => (ev.target as HTMLInputElement).value
             <input type="range" min="0.05" max="1" step="0.05" :value="e.params.inkOpacity" @input="e.setInkOpacity(num($event))" />
           </div>
         </template>
-      </div>
-    </span>
-    <button :class="{ active: e.erasing.value }" :aria-pressed="e.erasing.value" :title="$t('pdfReader.edit.eraser')" @click="pickEraser">
-      <IconDismiss20Regular v-if="e.erasing.value" />
-      <IconEraser20Regular v-else />
-    </button>
-    <span class="tool">
-      <button :class="{ active: e.regionTool.value === 'blur' }" :aria-pressed="e.regionTool.value === 'blur'" :aria-expanded="e.regionTool.value === 'blur' && panelOpen" :title="$t('pdfReader.edit.blurOverlay')" @click="pickRegionTool('blur')">
-        <IconDismiss20Regular v-if="e.regionTool.value === 'blur'" />
-        <IconDrop20Regular v-else />
-      </button>
-      <!-- The brush's radius: the whole painted stroke is one blur item. -->
-      <div v-if="e.regionTool.value === 'blur' && panelOpen" :ref="(el) => (panel = el as HTMLElement | null)" class="params-panel" :style="panelStyle" @pointerdown.stop>
+          <template v-if="active === 'blur'">
         <div class="param-row">
           <span class="param-label">{{ $t('pdfReader.edit.blurRadius') }}</span>
           <input type="range" min="4" max="80" step="1" :value="e.params.blurRadius" @input="e.setBlurRadius(num($event))" />
@@ -214,34 +300,8 @@ const str = (ev: Event) => (ev.target as HTMLInputElement).value
           <span class="param-label">{{ $t('pdfReader.edit.blurStrength') }}</span>
           <input type="range" min="1" max="24" step="1" :value="e.params.blurStrength" @input="e.setBlurStrength(num($event))" />
         </div>
-      </div>
-    </span>
-    <button :class="{ active: e.regionTool.value === 'crop' }" :aria-pressed="e.regionTool.value === 'crop'" :title="$t('pdfReader.edit.crop')" @click="pickRegionTool('crop')">
-      <IconDismiss20Regular v-if="e.regionTool.value === 'crop'" />
-      <IconCrop20Regular v-else />
-    </button>
-    <!-- A dragged crop waits for the answer: this page or every page (the crop button, an X now, drops it). -->
-    <template v-if="regions.pending.value">
-      <button class="text-btn" :title="$t('pdfReader.edit.cropThisPage')" @click="regions.applyCrop(false)">{{ $t('pdfReader.edit.cropThisPageShort') }}</button>
-      <button class="text-btn" :title="$t('pdfReader.edit.cropAllPages')" @click="regions.applyCrop(true)">{{ $t('pdfReader.edit.cropAllPagesShort') }}</button>
-    </template>
-
-    <span class="sep" />
-
-    <button :disabled="!e.states.hasSomethingToUndo" :title="$t('pdfReader.edit.undo')" @click="e.undo">
-      <IconArrowUndo20Regular />
-    </button>
-    <button :disabled="!e.states.hasSomethingToRedo" :title="$t('pdfReader.edit.redo')" @click="e.redo">
-      <IconArrowRedo20Regular />
-    </button>
-    <button :disabled="!e.states.hasSelectedEditor" :title="$t('pdfReader.edit.delete')" @click="e.deleteSelected">
-      <IconDelete20Regular />
-    </button>
-    <span class="sep" />
-    <!-- close the editing bar, as the OCR bar's X -->
-    <button class="close-btn" :title="$t('pdfViewer.closeEsc')" @click="emit('close')">
-      <IconDismiss20Regular />
-    </button>
+          </template>
+        </div>
   </div>
   </Teleport>
 </template>
@@ -256,9 +316,7 @@ const str = (ev: Event) => (ev.target as HTMLInputElement).value
   position: fixed;
   z-index: 9000;
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 1px;
+  flex-direction: column;
   padding: 2px;
   background: var(--bg-toolbar);
   border: 1px solid var(--border-color);
@@ -267,6 +325,15 @@ const str = (ev: Event) => (ev.target as HTMLInputElement).value
   cursor: grab;
   touch-action: none;
   user-select: none;
+}
+.pdf-edit-toolbar.panel-above {
+  flex-direction: column-reverse;
+}
+.bar-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 1px;
 }
 .grip {
   display: flex;
@@ -305,36 +372,24 @@ button:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
-.sep {
-  width: 1px;
-  height: 16px;
-  margin: 0 3px;
-  background: var(--border-color);
-  flex-shrink: 0;
+button.dropdown-toggle {
+  position: relative;
 }
-.field {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin: 0 4px;
-  white-space: nowrap;
-  cursor: default;
-  font-size: 12px;
-  white-space: nowrap;
+.color-line {
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  bottom: 2px;
+  height: 3px;
+  border-radius: 2px;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.35);
 }
-.field span {
-  font-size: 11px;
+button.dropdown-toggle.active {
+  background: var(--control-bg-hover);
 }
-.field input[type='range'] {
-  width: 80px;
-}
-.field input[type='color'] {
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  background: none;
+/* a section's tool icon while its mode is on */
+button.on {
+  background: var(--control-bg-hover);
 }
 .swatch {
   width: 18px;
@@ -349,30 +404,19 @@ button:disabled {
   outline: 2px solid var(--accent-color);
   outline-offset: 1px;
 }
-.hint {
-  font-size: 12px;
-  opacity: 0.75;
-  white-space: nowrap;
-}
 
 /* The settings panel under a tool button: PDF.js's editorParamsToolbar layout in the app's look. */
 .tool {
   position: relative;
   display: flex;
+  align-items: center;
 }
 .params-panel {
-  /* placed by placePanel (fixed, in the window): always fully on screen */
-  position: fixed;
-  z-index: 1;
+  /* part of the bar: it grows under the buttons, in the bar's own box */
   display: flex;
   flex-direction: column;
   gap: 12px;
-  min-width: 200px;
-  padding: 12px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+  padding: 8px 10px 10px;
   cursor: default;
   font-size: 12px;
   color: var(--text-primary);
