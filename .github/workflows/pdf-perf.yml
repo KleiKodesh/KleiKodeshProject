@@ -1,0 +1,100 @@
+# PDF viewer speed: the app's PDF reader built with several pdfjs-dist builds (our pdf.js fork's kh-dist releases),
+# measured in the same run on the same machine (KitveiHakodesh/vue-frontend/e2e-hosted/pdf-glyph/pdf-perf.mjs):
+# open to first page, page jumps (+ CPU profile), smooth scroll (frames, long tasks), jump after the idle cleanup,
+# zoom, thumbnails. A dense generated text PDF (make_dense.py). RESULT lines in the log; rounds interleave builds.
+name: PDF speed
+
+on:
+  workflow_dispatch:
+    inputs:
+      builds:
+        description: 'name=pdfjs-dist tgz URL, space separated ("pin" = the package.json pin)'
+        type: string
+        default: 'old=https://github.com/KleiKodesh/pdf.js/releases/download/kh-dist-7.0.316-e972ef191/pdfjs-dist.tgz glyph=pin'
+      rounds:
+        description: Rounds (each runs every build once)
+        type: string
+        default: '2'
+      pages:
+        description: Pages in the dense PDF
+        type: string
+        default: '24'
+
+permissions:
+  contents: read
+
+jobs:
+  speed:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: npm ci
+        working-directory: KitveiHakodesh/vue-frontend
+        run: npm ci --no-audit --no-fund
+      - name: Dense test PDF
+        run: |
+          python -m pip install --quiet fpdf2
+          New-Item -ItemType Directory -Force perf-pdf | Out-Null
+          python KitveiHakodesh/vue-frontend/e2e-hosted/pdf-glyph/make_dense.py perf-pdf ${{ inputs.pages }} C:/Windows/Fonts/arial.ttf C:/Windows/Fonts/times.ttf C:/Windows/Fonts/cour.ttf C:/Windows/Fonts/georgia.ttf C:/Windows/Fonts/verdana.ttf
+          if ($LASTEXITCODE) { throw 'make_dense.py failed' }
+      - name: Builds
+        working-directory: KitveiHakodesh/vue-frontend
+        env:
+          VITE_KH_TEST_HOOKS: '1'
+          BUILDS: ${{ inputs.builds }}
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          foreach ($b in $env:BUILDS -split '\s+' | Where-Object { $_ }) {
+            $name, $url = $b -split '=', 2
+            if ($url -eq 'pin') { $url = $pkg.dependencies.'pdfjs-dist' }
+            "== $name : $url"
+            Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\$name.tgz"
+            Remove-Item -Recurse -Force node_modules/pdfjs-dist
+            New-Item -ItemType Directory "$env:RUNNER_TEMP\x-$name" | Out-Null
+            tar -xzf "$env:RUNNER_TEMP\$name.tgz" -C "$env:RUNNER_TEMP\x-$name"
+            Move-Item "$env:RUNNER_TEMP\x-$name\package" node_modules/pdfjs-dist
+            "pdfjs-dist $((Get-Content node_modules/pdfjs-dist/package.json -Raw | ConvertFrom-Json).version)"
+            npx vite build --minify false --outDir "dist-$name" --emptyOutDir --logLevel warn
+            if ($LASTEXITCODE) { throw "build $name failed" }
+            New-Item -ItemType Directory -Force "dist-$name/perf" | Out-Null
+            Copy-Item ../../perf-pdf/dense.pdf "dist-$name/perf/"
+          }
+      - name: Playwright Chromium
+        working-directory: KitveiHakodesh/vue-frontend
+        run: npx playwright install chromium
+      - name: Measure
+        working-directory: KitveiHakodesh/vue-frontend
+        env:
+          BUILDS: ${{ inputs.builds }}
+        run: |
+          $names = @($env:BUILDS -split '\s+' | Where-Object { $_ } | ForEach-Object { ($_ -split '=', 2)[0] })
+          $port = 4330
+          $servers = @{}
+          foreach ($n in $names) {
+            $servers[$n] = @{ port = $port; proc = (Start-Process node -ArgumentList 'node_modules/vite/bin/vite.js','preview','--outDir',"dist-$n",'--port',"$port",'--strictPort','--host','127.0.0.1' -PassThru -NoNewWindow) }
+            $port++
+          }
+          foreach ($n in $names) {
+            $ok = $false
+            foreach ($i in 1..60) { try { Invoke-WebRequest "http://127.0.0.1:$($servers[$n].port)/" -UseBasicParsing -TimeoutSec 2 | Out-Null; $ok = $true; break } catch { Start-Sleep 1 } }
+            if (-not $ok) { throw "preview $n did not start" }
+          }
+          $code = 0
+          foreach ($r in 1..${{ inputs.rounds }}) {
+            foreach ($n in $names) {
+              "=== round $r, build $n"
+              node e2e-hosted/pdf-glyph/pdf-perf.mjs "$n#$r" "http://127.0.0.1:$($servers[$n].port)" /perf/dense.pdf ${{ inputs.pages }}
+              if ($LASTEXITCODE) { $code = $LASTEXITCODE; "FAIL rig exited $LASTEXITCODE for $n round $r" }
+            }
+          }
+          foreach ($s in $servers.Values) { Stop-Process -Id $s.proc.Id -Force -ErrorAction SilentlyContinue }
+          exit $code
