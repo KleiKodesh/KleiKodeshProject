@@ -1046,11 +1046,13 @@ $z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
     await input.fill('ג')
     await waitFor('find "ג" settled', async () => { const s = (await fdv()).search; return !s.isSearching && s.resultsQuery === 'ג' }, 15_000)
     await page.locator('.replace-input').fill('ש')
-    await page.locator('button.replace-all').click()
-    await sleep(800)
+    // no match: Replace All is disabled (nothing to replace); were it enabled, a click must change nothing either
+    const replaceAll = page.locator('button.replace-all')
+    const disabled = await replaceAll.isDisabled()
+    if (!disabled) { await replaceAll.click(); await sleep(800) }
     if (!(await pageParagraphs(page)).includes('אבגדהו')) throw new Error(`replace changed part of the mark: ${JSON.stringify(await pageParagraphs(page))}`)
     await page.keyboard.press('Escape')
-    return `matches (service, page): ${JSON.stringify(counted)}; Replace All of part of the mark changed nothing`
+    return `matches (service, page): ${JSON.stringify(counted)}; Replace All of part of the mark ${disabled ? 'disabled' : 'changed nothing'}`
   })
 
   await check('notebook: no console errors', async () => {
