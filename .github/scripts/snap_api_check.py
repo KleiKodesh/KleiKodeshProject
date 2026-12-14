@@ -12,6 +12,7 @@ DLL, PDB = sys.argv[1], sys.argv[2]
 IID_SNAP2 = '1da3501e-cf8d-5263-a3c5-7f0e104a514a'
 SID_SNAP2 = '4128efbd-072b-4d9c-ad0f-37a7e12dd9ab'  # = ISnapComponent's IID
 IID_PRIV_POSITIONER = '02c44cbf-3831-4038-af3a-ddf1ada2f4b6'
+IID_SERVICE_PROVIDER = '6d5140c1-7436-11ce-8034-00aa006009fa'  # separate WRL helper, may sit in between
 IID_OLD = 'f5bca281-598d-4411-a252-74a25d86fc95'
 SID_OLD = 'fff59320-db70-4865-8fed-8b502d692f12'
 IID_AVC = '1841c6d7-4f9d-42c0-af41-8747538f10e5'
@@ -199,7 +200,14 @@ def snap2_iids():
     for a, n in by_addr.items():
         if not n.startswith(('?CanCastTo@', '?QueryInterface@', '??$AsIID@')) or 'UISnapComponent2@' not in n:
             continue
-        gl = guids_following_calls(a)
+        if n.startswith('?CanCastTo@') and '$00UISnapComponent2@' in n:
+            # Helper whose list starts at ISnapComponent2 (24H2+ split): first compare = its IID.
+            gl = func_guids(a)
+            if len(gl) >= 2 and gl[1] == IID_PRIV_POSITIONER:
+                g = gl[0]
+                res['ISnapComponent2'] = 'CONFLICT' if res.get('ISnapComponent2', g) != g else g
+            continue
+        gl = [g for g in guids_following_calls(a) if g != IID_SERVICE_PROVIDER]
         if SID_SNAP2 not in gl:
             continue
         i = gl.index(SID_SNAP2)
