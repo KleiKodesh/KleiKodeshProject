@@ -12,6 +12,7 @@ vi.mock('@/webview-host/bridge', () => ({
   hasNativeChromeTabs: true,
   navigatesDestinationsInPlace: false,
   disposeLocalFileHost: vi.fn(),
+  getCaptionAreas: vi.fn(() => Promise.resolve([])),
   getHbLocalFolderFromRegistry: vi.fn(async () => null),
   setHbLocalFolderInRegistry: vi.fn(async () => undefined),
 }))
