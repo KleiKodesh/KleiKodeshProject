@@ -1,7 +1,7 @@
 # PDF viewer speed: the app's PDF reader built with several pdfjs-dist builds (our pdf.js fork's kh-dist releases),
 # measured in the same run on the same machine (KitveiHakodesh/vue-frontend/e2e-hosted/pdf-glyph/pdf-perf.mjs):
 # open to first page, page jumps (+ CPU profile), smooth scroll (frames, long tasks), jump after the idle cleanup,
-# zoom, thumbnails. A dense generated text PDF (make_dense.py). RESULT lines in the log; rounds interleave builds.
+# zoom, thumbnails. Dense generated text PDFs (make_dense.py): filled text, and invisible text (OCR layer). RESULT lines in the log; rounds interleave builds.
 name: PDF speed
 
 on:
@@ -66,7 +66,7 @@ jobs:
             npx vite build --minify false --outDir "dist-$name" --emptyOutDir --logLevel warn
             if ($LASTEXITCODE) { throw "build $name failed" }
             New-Item -ItemType Directory -Force "dist-$name/perf" | Out-Null
-            Copy-Item ../../perf-pdf/dense.pdf "dist-$name/perf/"
+            Copy-Item ../../perf-pdf/*.pdf "dist-$name/perf/"
           }
       - name: Playwright Chromium
         working-directory: KitveiHakodesh/vue-frontend
@@ -91,9 +91,11 @@ jobs:
           $code = 0
           foreach ($r in 1..${{ inputs.rounds }}) {
             foreach ($n in $names) {
-              "=== round $r, build $n"
-              node e2e-hosted/pdf-glyph/pdf-perf.mjs "$n#$r" "http://127.0.0.1:$($servers[$n].port)" /perf/dense.pdf ${{ inputs.pages }}
-              if ($LASTEXITCODE) { $code = $LASTEXITCODE; "FAIL rig exited $LASTEXITCODE for $n round $r" }
+              foreach ($pdf in 'dense', 'dense_ocr') {
+                "=== round $r, build $n, $pdf.pdf"
+                node e2e-hosted/pdf-glyph/pdf-perf.mjs "$n/$pdf#$r" "http://127.0.0.1:$($servers[$n].port)" "/perf/$pdf.pdf" ${{ inputs.pages }}
+                if ($LASTEXITCODE) { $code = $LASTEXITCODE; "FAIL rig exited $LASTEXITCODE for $n $pdf round $r" }
+              }
             }
           }
           foreach ($s in $servers.Values) { Stop-Process -Id $s.proc.Id -Force -ErrorAction SilentlyContinue }
