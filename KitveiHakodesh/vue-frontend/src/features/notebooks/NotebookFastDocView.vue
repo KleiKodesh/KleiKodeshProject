@@ -105,7 +105,7 @@ watch(() => [props.location.folder, props.location.title, props.location.categor
     await notebook.load(where)
   } catch (error) {
     console.error('[notebooks] open failed', error)
-    showToast(t('notebooks.openFailed', { message: messageOf(error) }), { variant: 'error' })
+    showToast(t(where.filePath ? 'notebooks.openFileFailed' : 'notebooks.openFailed', { message: messageOf(error) }), { variant: 'error' })
     return
   }
   if (where !== props.location) return
@@ -249,7 +249,7 @@ function saveNow(event: KeyboardEvent) {
     <!-- keyed by the file: FastDocViewPage reads its file once -->
     <FastDocViewPage v-if="session" :key="session.filePath" :editing="session" />
     <div
-      v-if="(!session && !notebook.isLoading.value) || handingOver"
+      v-if="(!session && !notebook.isLoading.value && !props.location.filePath) || handingOver"
       ref="draftElement"
       class="notebook-draft word-document"
       :class="{ 'is-empty': draft.length === 1 && !draft[0], 'is-handing-over': handingOver }"
