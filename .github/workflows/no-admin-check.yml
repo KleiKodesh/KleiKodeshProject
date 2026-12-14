@@ -315,8 +315,21 @@ jobs:
           $inst = Join-Path $env:LOCALAPPDATA 'KleiKodesh\KitveiHakodeshService'
           New-Item -ItemType Directory -Force $inst | Out-Null
           Set-Content (Join-Path $inst 'KitveiHakodeshService.exe') 'not a real exe'
-          node e2e-hosted/run-hosted-rig.mjs --userspace --service-banner --host-config Release 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\ui-live-log.txt"
+          node e2e-hosted/run-hosted-rig.mjs --userspace --service-banner --host-config Release --require-all 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\ui-live-log.txt"
           $code = $LASTEXITCODE
           Write-Host "`n=== PASS / FAIL / NOT-CHECKED ==="
-          Select-String -Path "$env:RUNNER_TEMP\ui-live-log.txt" -Pattern '^(\[rig [^\]]*\] )?(PASS|FAIL|NOT-CHECKED|ERROR) ' | ForEach-Object { $_.Line }
+          $lines = @(Select-String -Path "$env:RUNNER_TEMP\ui-live-log.txt" -Pattern '^(\[rig [^\]]*\] )?(PASS|FAIL|NOT-CHECKED|ERROR) ' | ForEach-Object { $_.Line })
+          $lines | ForEach-Object { Write-Host $_ }
+          # every check must run and pass: any FAIL / ERROR / NOT-CHECKED line fails the job, whatever the exit code
+          $bad = @($lines | Where-Object { $_ -match '^(\[rig [^\]]*\] )?(FAIL|NOT-CHECKED|ERROR) ' })
+          if (-not ($lines | Where-Object { $_ -match 'PASS ' })) { throw 'no PASS line: the checks did not run' }
+          if ($bad.Count) { throw "$($bad.Count) FAIL / NOT-CHECKED / ERROR line(s)" }
           exit $code
+      - name: Clean up (stand-in setup, KleiKodesh folder, VHDs)
+        if: always()
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Process -Filter "Name='KleiKodeshSetup.exe'" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Remove-Item (Join-Path $env:LOCALAPPDATA 'KleiKodesh') -Recurse -Force -ErrorAction SilentlyContinue
+          Get-DiskImage -ImagePath "$env:RUNNER_TEMP\kk-ui-fat.vhdx" -ErrorAction SilentlyContinue | Where-Object Attached | Dismount-DiskImage | Out-Null
+          Write-Host 'cleaned'
