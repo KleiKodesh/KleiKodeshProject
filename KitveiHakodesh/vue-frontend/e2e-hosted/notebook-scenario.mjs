@@ -408,16 +408,18 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await caretToEnd()
     await page.keyboard.press('Enter')
     await page.keyboard.type('מקורמברשת', { delay: 15 })
-    await settle()
-    await page.keyboard.press('Shift+Home')
-    await page.keyboard.press('Control+b'); await sleep(400)
-    await page.keyboard.press('Control+i'); await sleep(400)
-    await page.keyboard.press('End')
+    // the targets typed before the source is made bold + italic: typed after it, they would take its look (Enter keeps it)
     for (const word of ['יעדמקשים', 'יעדפעם', 'יעדדביקא', 'יעדדביקב', 'יעדאחרי']) {
       await page.keyboard.press('Enter')
       await page.keyboard.type(word, { delay: 15 })
     }
     await settle()
+    await waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
+    await doubleClickWord('מקורמברשת')
+    await page.keyboard.press('Control+b'); await sleep(400)
+    await page.keyboard.press('Control+i'); await sleep(400)
+    const unpainted = await saveAndRead((x) => x.paragraphs.includes('יעדאחרי'), 'painter targets')
+    if (toggleOn(runPropertiesOf(unpainted.documentXml, 'יעדאחרי') ?? '', 'b')) throw new Error('a target is bold before any painting')
     await waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
     // keys: copy at the source, paste onto a selection
     await doubleClickWord('מקורמברשת')
