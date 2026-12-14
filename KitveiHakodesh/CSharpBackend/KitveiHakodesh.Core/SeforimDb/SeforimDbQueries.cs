@@ -3698,7 +3698,7 @@ namespace KitveiHakodesh.Core.SeforimDb
     // ── Parallel place (thinking in SeforimDbParallelPlace.cs) ──────────────────────────────
 
     /// <summary>A book's stored parallel-place profile (companion.parallel_profile).</summary>
-    internal sealed record ParallelProfileRow(string Fingerprint, bool HasRefs, bool RefsOrdered, bool N2IsBaseSeif, int? BaseBookId, string DefaultPart, string Parts, bool SimanInTitle);
+    internal sealed record ParallelProfileRow(string Fingerprint, bool HasRefs, bool RefsOrdered, bool N2IsBaseSeif, int? BaseBookId, string DefaultPart, string Parts, bool SimanInTitle, string NumberMap);
 
     /// <summary>A line as the parallel-place reads see it.</summary>
     internal readonly record struct ParallelLineRow(int LineIndex, int Id, string? HeRef);
@@ -3781,7 +3781,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 using var r = cmd.ExecuteReader();
                 if (!r.Read()) return null;
                 return new ParallelProfileRow(r.GetString(0), r.GetInt32(1) != 0, r.GetInt32(2) != 0, r.GetInt32(3) != 0,
-                    r.IsDBNull(4) ? null : r.GetInt32(4), r.GetString(5), r.GetString(6), r.GetInt32(7) != 0);
+                    r.IsDBNull(4) ? null : r.GetInt32(4), r.GetString(5), r.GetString(6), r.GetInt32(7) != 0, r.GetString(8));
             }
 
             internal (long Count, double IdTotal, long MaxIndex) ReadFingerprint(int bookId)
@@ -4000,6 +4000,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 up.Parameters.AddWithValue("$defaultPart", p.DefaultPart);
                 up.Parameters.AddWithValue("$simanInTitle", p.SimanInTitle ? 1 : 0);
                 up.Parameters.AddWithValue("$parts", p.Parts);
+                up.Parameters.AddWithValue("$numberMap", p.NumberMap);
                 up.ExecuteNonQuery();
             }
             using (var st = write.CreateCommand())

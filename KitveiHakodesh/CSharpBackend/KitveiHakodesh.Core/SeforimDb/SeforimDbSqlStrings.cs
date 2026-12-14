@@ -2112,16 +2112,17 @@ namespace KitveiHakodesh.Core.SeforimDb
         public const string CreateParallelTables = @"
             CREATE TABLE IF NOT EXISTS parallel_profile (bookId INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL,
                 hasRefs INTEGER NOT NULL, refsOrdered INTEGER NOT NULL, n2IsBaseSeif INTEGER NOT NULL,
-                baseBookId INTEGER, defaultPart TEXT NOT NULL, parts TEXT NOT NULL, simanInTitle INTEGER NOT NULL) WITHOUT ROWID;
+                baseBookId INTEGER, defaultPart TEXT NOT NULL, parts TEXT NOT NULL, simanInTitle INTEGER NOT NULL,
+                numberMap TEXT NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS parallel_state (signature TEXT NOT NULL);";
         public const string DropParallelTables = "DROP TABLE IF EXISTS parallel_profile; DROP TABLE IF EXISTS parallel_state;";
         public const string StoredParallelSignature = "SELECT signature FROM companion.parallel_state LIMIT 1";
         public const string ReplaceParallelState = "DELETE FROM parallel_state; INSERT INTO parallel_state (signature) VALUES ($signature)";
         public const string UpsertParallelProfile = @"
-            INSERT OR REPLACE INTO parallel_profile (bookId, fingerprint, hasRefs, refsOrdered, n2IsBaseSeif, baseBookId, defaultPart, parts, simanInTitle)
-            VALUES ($bookId, $fingerprint, $hasRefs, $refsOrdered, $n2, $base, $defaultPart, $parts, $simanInTitle)";
+            INSERT OR REPLACE INTO parallel_profile (bookId, fingerprint, hasRefs, refsOrdered, n2IsBaseSeif, baseBookId, defaultPart, parts, simanInTitle, numberMap)
+            VALUES ($bookId, $fingerprint, $hasRefs, $refsOrdered, $n2, $base, $defaultPart, $parts, $simanInTitle, $numberMap)";
         public const string StoredParallelProfile =
-            "SELECT fingerprint, hasRefs, refsOrdered, n2IsBaseSeif, baseBookId, defaultPart, parts, simanInTitle FROM companion.parallel_profile WHERE bookId = @bookId";
+            "SELECT fingerprint, hasRefs, refsOrdered, n2IsBaseSeif, baseBookId, defaultPart, parts, simanInTitle, numberMap FROM companion.parallel_profile WHERE bookId = @bookId";
 
         /// <summary>A book's line count and id total (index only): moves when its lines change.</summary>
         public const string ParallelBookFingerprint = "SELECT COUNT(*), TOTAL(id), MAX(lineIndex) FROM line WHERE bookId = @bookId";
@@ -2178,11 +2179,12 @@ namespace KitveiHakodesh.Core.SeforimDb
             WHERE k.connectionTypeId = @type AND k.targetLineId IN ({InPlaceholders("p", count)}) AND +k.sourceBookId = @base
               AND s.heRef IS NOT NULL AND t.heRef IS NOT NULL";
 
-        /// <summary>The TOC heading at or before a line (index walk backward from the line).</summary>
+        /// <summary>The TOC heading at or before a line (index walk backward from the line); of several on
+        /// one line the deepest.</summary>
         public const string ParallelTocHeadingAtOrBefore = @"
             SELECT e.id FROM line l JOIN tocEntry e ON e.lineId = l.id
             WHERE l.bookId = @bookId AND l.lineIndex <= @lineIndex
-            ORDER BY l.lineIndex DESC LIMIT 1";
+            ORDER BY l.lineIndex DESC, e.level DESC, e.id DESC LIMIT 1";
 
         public const string ParallelLineTocEntryId = "SELECT tocEntryId FROM line WHERE id = @id";
 
