@@ -32,7 +32,6 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useToc } from './toc/useBookViewToc'
 import { useLines } from './lines/useBookViewLinesTable'
 import { useStaticCommentaryFilterGroups } from './commentary/useCommentary'
-import { tocChain } from './commentary/tocTitleMatch'
 import { ensureConnectionTypeNamesLoaded } from './commentary/commentaryConnectionTypes'
 import { useBookViewSearch } from './useBookViewSearch'
 import { useCommentaryNavigation } from './commentary/useCommentaryNavigation'
@@ -246,24 +245,20 @@ export function useBookView(
   // the book; with none open it does not follow at all. Read once every panel exists.
   let liveSyncMode = (): CommentarySyncMode => 'off'
 
-  // The reader's place, as the TOC entry of the section scrolled to (or shown by the scanned
-  // PDF) or of the line picked, whichever came last: a panel linked to another book follows
-  // the matching section of it by these titles.
-  const placeTocEntryId = ref<number | undefined>(undefined)
-  watch(activeTocEntryId, (id) => { placeTocEntryId.value = id })
-  watch(commentaryLineId, (id) => {
-    const index = id == null ? null : lines.value.indexOfId(id)
-    const entry = index == null ? null : getActiveTocEntry(index)
-    if (entry) placeTocEntryId.value = entry.id
-  })
-  const hostPlace = computed<readonly string[] | null>(() => {
-    const id = placeTocEntryId.value
+  // The reader's place, as the heading line of the section scrolled to (or shown by the scanned
+  // PDF) or the line picked, whichever came last: a panel linked to another book follows the
+  // matching place of it (the service resolves it: links, citations, TOC).
+  const placeLineId = ref<number | null>(null)
+  watch(activeTocEntryId, (id) => {
     const entry = id == null ? undefined : tocEntries.value.find((e) => e.id === id)
-    return entry ? tocChain(tocEntries.value, entry).map((e) => e.text) : null
+    if (entry?.lineId != null) placeLineId.value = entry.lineId
   })
+  watch(commentaryLineId, (id) => { if (id != null) placeLineId.value = id })
+  const hostLine = computed(() => (bookId != null && placeLineId.value != null ? { bookId, lineId: placeLineId.value } : null))
 
   const sharedCommentaryDeps = {
-    hostPlace: () => hostPlace.value,
+    hostPlace: () => null,
+    hostLine: () => hostLine.value,
     sync: commentarySync,
     liveSyncMode: () => liveSyncMode(),
     headingSectionRange,

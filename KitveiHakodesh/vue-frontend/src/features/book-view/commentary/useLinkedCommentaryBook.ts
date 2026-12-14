@@ -5,22 +5,27 @@
  * The panel then shows the commentary of one TOC section of B at a time. Core loads a
  * section's commentary by its line range (book + [fromIndex, toIndex)), so nothing of
  * B's text is read: only its TOC and its line count. The section is picked in the
- * panel's TOC tab, or follows the reader: the host reports the titles of the place it
- * is at (a TOC path, a PDF outline entry, a document heading) and `follow` finds B's
- * matching section (tocTitleMatch). `noMatch` says the last place had none.
+ * panel's TOC tab, or follows the reader: the host reports its place (a line of a library
+ * book, or for a PDF / document the titles of its outline entry or headings) and the service
+ * resolves the matching line of B (Core ResolveParallelPlace: links, citations, TOC - indexed
+ * reads, never B's whole TOC); the section shown is the one holding that line. `noMatch` says
+ * the last place had none.
+ *
+ * B's whole TOC is still loaded once, for the panel's TOC tab and the section ranges only (no
+ * lazy TOC API exists on master to replace it); following never matches titles over it.
  *
  * Lives in its own effect scope: dropped (and its TOC with it) when the panel goes back
  * to its own book or links another.
  */
 import { computed, effectScope, markRaw, ref, shallowRef, type ComputedRef, type EffectScope, type Ref, type ShallowRef } from 'vue'
-import { getAllTocEntries, getBookById, getLineIds } from '@/webview-host/seforimApi'
+import { getAllTocEntries, getBookById, getLineIds, resolveParallelPlace } from '@/webview-host/seforimApi'
 import { logged } from '@/utils/errorLog'
 import { SearchableTree, stripTocTitleRoots } from '../toc/tocSearchUtils'
-import { buildTocMatchIndex, matchTocPath } from './tocTitleMatch'
 import { useStaticCommentaryFilterGroups, type StaticCommentaryFilterGroups } from './useCommentary'
 import type { TocEntry } from '@/webview-host/queries.types'
 
 type SectionRange = { fromIndex: number; toIndex: number }
+export type HostPlace = { readerBookId: number; readerLineId: number } | { titlePath: readonly string[] }
 
 export interface LinkedCommentaryBook {
   bookId: number
@@ -40,8 +45,8 @@ export interface LinkedCommentaryBook {
   noMatch: Ref<boolean>
   staticFilter: StaticCommentaryFilterGroups
   select: (entry: TocEntry) => void
-  /** Moves to the section matching a place given by its titles (root first). */
-  follow: (path: readonly string[]) => void
+  /** Moves to the section at the reader's place: its line in a library book, or a document's titles (root first). */
+  follow: (place: HostPlace) => void
   /** The next / previous section at the shown one's level (the panel's section buttons). */
   step: (direction: 1 | -1) => void
   scope: EffectScope
@@ -63,9 +68,10 @@ export function createLinkedCommentaryBook(
     const noMatch = ref(false)
     /** For a book with no TOC: its first line (the whole book is one section). */
     const firstLineId = ref<number | null>(null)
-    let matchIndex: ReturnType<typeof buildTocMatchIndex> | null = null
     /** A place asked for before the TOC arrived: followed once it does. */
-    let pendingPath: readonly string[] | null = null
+    let pendingPlace: HostPlace | null = null
+    /** Only the newest follow's answer is applied. */
+    let followSeq = 0
 
     const range = computed<SectionRange | null>(() => {
       if (!ready.value) return null
@@ -85,12 +91,30 @@ export function createLinkedCommentaryBook(
       entry.value = picked
     }
 
-    function follow(path: readonly string[]) {
-      if (!ready.value) { pendingPath = path; return }
-      if (!matchIndex || !path.length) return
-      const found = matchTocPath(matchIndex, path)
-      noMatch.value = found == null
-      if (found) entry.value = found
+    /** The TOC section holding a line: the last heading at or before it (deepest on a tie). */
+    function sectionOf(lineIndex: number): TocEntry | null {
+      let found: TocEntry | null = null
+      for (const e of tocEntries.value) {
+        if (e.lineIndex == null || e.lineId == null) continue
+        if (e.lineIndex > lineIndex) continue
+        if (!found || e.lineIndex > found.lineIndex! || (e.lineIndex === found.lineIndex && e.level > found.level)) found = e
+      }
+      return found
+    }
+
+    function follow(place: HostPlace) {
+      if (!ready.value) { pendingPlace = place; return }
+      const seq = ++followSeq
+      resolveParallelPlace(place, bookId)
+        .then((found) => {
+          if (seq !== followSeq || !scope.active) return
+          if (found.warning) console.error('useLinkedCommentaryBook: resolveParallelPlace', found.warning)
+          const section = found.targetLineIndex == null ? null : sectionOf(found.targetLineIndex)
+          // A book with no TOC is one section: a found line is in it.
+          noMatch.value = found.targetLineIndex == null || (section == null && tocEntries.value.some((e) => e.lineId != null))
+          if (section) entry.value = section
+        })
+        .catch(logged('useLinkedCommentaryBook: resolveParallelPlace'))
     }
 
     function step(direction: 1 | -1) {
@@ -110,7 +134,6 @@ export function createLinkedCommentaryBook(
         totalLines.value = info?.totalLines ?? 0
         tocEntries.value = entries
         tocSearchTree.value = new SearchableTree(entries)
-        matchIndex = buildTocMatchIndex(entries)
         if (!entries.some((e) => e.lineId != null) && totalLines.value > 0) {
           firstLineId.value = (await getLineIds(bookId, 0, 1))[0] || null
         }
@@ -120,8 +143,8 @@ export function createLinkedCommentaryBook(
         ready.value = true
         const restored = openEntryId == null ? undefined : tocEntries.value.find((e) => e.id === openEntryId)
         if (restored) select(restored)
-        if (pendingPath) follow(pendingPath)
-        pendingPath = null
+        if (pendingPlace) follow(pendingPlace)
+        pendingPlace = null
         // Nothing followed: the book opens on its first section.
         if (!entry.value) {
           const first = tocEntries.value.find((e) => e.lineId != null)
