@@ -101,6 +101,7 @@ for (int i = 0; i < args.Length; i++)
         case "--index-order-probe": return KitveiHakodeshService.Tests.IndexBookOrderCheck.Probe(args[++i]);
         case "--library-selftest": return KitveiHakodeshService.Tests.SeforimLibraryDownloadCheck.SelfTest() == 0 ? 0 : 1;
         case "--library-feed-live": return KitveiHakodeshService.Tests.SeforimLibraryDownloadCheck.FeedLive();
+        case "--library-pages-vs-api": return KitveiHakodeshService.Tests.SeforimLibraryDownloadCheck.PagesVsApi();
         case "--library-hash-real": return KitveiHakodeshService.Tests.SeforimLibraryDownloadCheck.HashReal(args[++i], args[++i]) == 0 ? 0 : 1;
         case "--bookprotection-selftest": return KitveiHakodeshService.Tests.BookProtectionCheck.Run() == 0 ? 0 : 1;
         case "--pdfjournal-selftest": return KitveiHakodeshService.Tests.PdfSaveJournalCheck.Run() == 0 ? 0 : 1;

@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.SeforimLibraryDownload
 {
@@ -51,7 +52,45 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             _feed = new SeforimLibraryReleaseFeed(http);
         }
 
+        /// <summary>
+        /// The plan. First from plain github.com files (no API rate limit): the newest stable release
+        /// (<see cref="SeforimLibraryReleasePages.NewestLibraryTagAsync"/>) that carries a library, and
+        /// up to date, or the one direct patch to it - the shortest route, so the same plan the API
+        /// listing gives. Everything else (several patches, no direct patch, a library the pages
+        /// cannot establish) goes to the API listing, as before.
+        /// </summary>
         public async Task<SeforimLibraryUpdatePlan> PlanAsync(int localVersion, int? localSchema, CancellationToken cancellationToken)
+        {
+            try
+            {
+                if (await PlanFromPagesAsync(localVersion, localSchema, cancellationToken).ConfigureAwait(false) is { } fromPages) return fromPages;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                HandledErrorLog.Report("library update: release pages failed, asking the GitHub API", ex);
+            }
+            return await PlanFromApiAsync(localVersion, localSchema, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>The plan from the release pages, or null when they cannot give the API's answer.</summary>
+        public async Task<SeforimLibraryUpdatePlan?> PlanFromPagesAsync(int localVersion, int? localSchema, CancellationToken cancellationToken)
+        {
+            var pages = new SeforimLibraryReleasePages(_http);
+            string? tag = await pages.NewestLibraryTagAsync(cancellationToken).ConfigureAwait(false);
+            if (tag == null) return null;
+            // The API's target is the newest stable release carrying a library: confirm this one does.
+            if (await pages.DatabaseOfTagAsync(tag, cancellationToken).ConfigureAwait(false) == null) return null;
+            int target = SeforimLibraryReleaseFeed.VersionOfTag(tag);
+            if (localVersion >= target)
+                return new SeforimLibraryUpdatePlan(localVersion, target, Array.Empty<SeforimLibraryPatchStep>());
+            var step = await pages.DirectPatchAsync(tag, localVersion, localSchema, cancellationToken).ConfigureAwait(false);
+            if (step == null) return null;
+            var plan = Plan(localVersion, localSchema, target, new[] { step });
+            return plan.Patches.Count == 1 ? plan : null;
+        }
+
+        /// <summary>The GitHub API path (rate-limited): every release's patches, any route.</summary>
+        public async Task<SeforimLibraryUpdatePlan> PlanFromApiAsync(int localVersion, int? localSchema, CancellationToken cancellationToken)
         {
             var releases = await _feed.ListAsync(cancellationToken).ConfigureAwait(false);
 

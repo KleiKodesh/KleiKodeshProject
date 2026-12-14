@@ -12,6 +12,9 @@ namespace KitveiHakodeshService.Tests;
 ///                                   patch route across schemas, import of a small synthetic .zst (single and
 ///                                   split, with and without manifest), a 6 -> 7 patch applied and verified.
 ///   --library-feed-live             the live GitHub releases: what a download picks, and the update routes.
+///   --library-pages-vs-api          the release pages path (Atom feed, releases/latest, manifests, HEAD) against
+///                                   the GitHub API path (GH_TOKEN) for the newest library, every patch into it,
+///                                   and the Talmud scans' release: every field must agree.
 ///   --library-hash-real DB MANIFEST schema-7 table hashes of a real library vs a manifest's fromTableContentHashes.
 /// </summary>
 internal static class SeforimLibraryDownloadCheck
@@ -467,6 +470,77 @@ internal static class SeforimLibraryDownloadCheck
             Console.WriteLine($"update from v{v} schema {s}: target v{plan.TargetVersion}: {what}");
         }
         return 0;
+    }
+
+    public static int PagesVsApi()
+    {
+        _failures = 0;
+        string? token = Environment.GetEnvironmentVariable("GH_TOKEN");
+        if (string.IsNullOrEmpty(token)) { Console.WriteLine("GH_TOKEN not set"); return 1; }
+        using var anon = Http();
+        using var api = Http();
+        api.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+
+        Console.WriteLine("full download");
+        var fromPages = new SeforimLibraryReleaseFeed(anon).FindNewestDatabaseFromPagesAsync(default).GetAwaiter().GetResult();
+        Console.WriteLine($"  pages: {sw.ElapsedMilliseconds} ms");
+        var fromApi = new SeforimLibraryReleaseFeed(api).FindNewestDatabaseFromApiAsync(default).GetAwaiter().GetResult();
+        Check(fromPages != null && fromApi != null, "both paths name a library");
+        if (fromPages != null && fromApi != null)
+        {
+            Console.WriteLine($"  {fromPages.ReleaseTag} schema {fromPages.SchemaVersion} {fromPages.Size} bytes sha {fromPages.Sha256}");
+            Check(fromPages.ReleaseTag == fromApi.ReleaseTag && fromPages.Version == fromApi.Version
+                && fromPages.SchemaVersion == fromApi.SchemaVersion && fromPages.ArchiveName == fromApi.ArchiveName
+                && fromPages.Size == fromApi.Size && fromPages.Sha256 == fromApi.Sha256, "archive: tag, version, schema, name, size, sha256 equal");
+            Check(fromPages.Parts.Count == fromApi.Parts.Count, $"part count equal ({fromPages.Parts.Count})");
+            for (int i = 0; i < Math.Min(fromPages.Parts.Count, fromApi.Parts.Count); i++)
+            {
+                var a = fromPages.Parts[i];
+                var b = fromApi.Parts[i];
+                Check(a.Name == b.Name && a.Size == b.Size && a.Sha256 == b.Sha256 && a.DownloadUrl == b.DownloadUrl,
+                    $"part {a.Name}: size {a.Size}, sha256, url equal");
+            }
+            var apiRelease = new SeforimLibraryReleaseFeed(api).ListAsync(default).GetAwaiter().GetResult().First(r => r.Tag == fromApi.ReleaseTag);
+            foreach (var part in fromPages.Parts)
+                Check(apiRelease.FindAsset(part.Name)?.Sha256 is not { } digest || digest == part.Sha256, $"part {part.Name}: manifest sha256 = API digest");
+
+            Console.WriteLine("update plans");
+            var plannerPages = new SeforimLibraryUpdatePlanner(anon);
+            var plannerApi = new SeforimLibraryUpdatePlanner(api);
+            var froms = apiRelease.Assets.Select(x => System.Text.RegularExpressions.Regex.Match(x.Name, @"^patch-v(\d+)-v\d+\.db\.zst\.manifest\.json$"))
+                .Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value)).ToList();
+            froms.Add(fromApi.Version);
+            froms.Add(fromApi.Version - 3);
+            foreach (int v in froms.Distinct().OrderBy(v => v))
+            {
+                var p = plannerPages.PlanFromPagesAsync(v, fromApi.SchemaVersion, default).GetAwaiter().GetResult();
+                var q = plannerApi.PlanFromApiAsync(v, fromApi.SchemaVersion, default).GetAwaiter().GetResult();
+                string Show(SeforimLibraryUpdatePlan? x) => x == null ? "(pages: ask the API)" : x.IsUpToDate ? "up to date" : x.NeedsFullDownload ? "full" :
+                    string.Join(" ", x.Patches.Select(s => $"{s.ReleaseTag}:{s.Patch.Name}:{s.Patch.Size}:{s.Patch.Sha256?[..12]}"));
+                Console.WriteLine($"  v{v}: pages {Show(p)} | api {Show(q)}");
+                if (p == null) continue;
+                bool same = p.TargetVersion == q.TargetVersion && p.IsUpToDate == q.IsUpToDate && p.Patches.Count == q.Patches.Count
+                    && p.Patches.Zip(q.Patches).All(z => z.First.ReleaseTag == z.Second.ReleaseTag && z.First.Patch.Name == z.Second.Patch.Name
+                        && z.First.Patch.Size == z.Second.Patch.Size && z.First.Patch.DownloadUrl == z.Second.Patch.DownloadUrl
+                        && z.First.Manifest.PatchFiles[0].Sha256 == z.Second.Manifest.PatchFiles[0].Sha256
+                        && (z.Second.Patch.Sha256 == null || z.Second.Patch.Sha256 == z.First.Patch.Sha256));
+                Check(same, $"v{v}: same plan, sizes and sha256 (manifest = API digest)");
+            }
+        }
+
+        Console.WriteLine("Talmud scans");
+        var pages = new SeforimLibraryReleasePages(anon);
+        string? tag = pages.LatestTagAsync("Otzaria/otzaria-library", default).GetAwaiter().GetResult();
+        var latest = new SeforimLibraryReleaseFeed(api).LatestReleaseAsync("https://api.github.com/repos/Otzaria/otzaria-library/releases/latest", default).GetAwaiter().GetResult();
+        Check(tag == latest.Tag, $"latest tag equal ({tag})");
+        var archive = latest.FindAsset("talmud_bavli_latest.tar.zst");
+        long? size = tag == null ? null : pages.SizeOfAsync(SeforimLibraryReleasePages.DownloadUrl("Otzaria/otzaria-library", tag, "talmud_bavli_latest.tar.zst"), default).GetAwaiter().GetResult();
+        Check(archive != null && size == archive.Size, $"archive size by HEAD = API size ({size})");
+
+        Console.WriteLine($"total {sw.ElapsedMilliseconds} ms");
+        Console.WriteLine(_failures == 0 ? "pages vs api: PASS" : $"pages vs api: {_failures} FAILURES");
+        return _failures;
     }
 
     public static int HashReal(string dbPath, string manifestPath)

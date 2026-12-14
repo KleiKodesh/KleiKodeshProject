@@ -45,6 +45,32 @@ static class OtzariaFindCheck
         return failures == 0 ? 0 : 1;
     }
 
+    /// <summary>
+    /// Installs the vectors of <paramref name="version"/> found by the FEED path only (no API) the way the app does,
+    /// into a work folder (CI: job feed-install), then checks the installed set is that version and of this model.
+    /// </summary>
+    public static async Task<int> Install(int version, string work)
+    {
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh/1.0");
+        var release = await OtzariaSemanticPack.FindFromFeedAsync(http, version, default);
+        if (release == null) { Console.WriteLine($"FAIL v{version}: the feed path found nothing"); return 1; }
+        string db = Path.Combine(work, "books", "seforim.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(db)!);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        string last = "";
+        await OtzariaSemanticPack.InstallAsync(http, db, release, () => { }, p =>
+        {
+            if (p.Phase != last) Console.WriteLine($"  {p.Phase} ({sw.Elapsed.TotalMinutes:F1} min)");
+            last = p.Phase;
+        }, default);
+        var (installed, ofModel) = OtzariaSemanticPack.InstalledVectors(db);
+        Console.WriteLine($"installed v{installed}, of this model {ofModel}, model files {OtzariaSemanticPack.ModelInstalled(db)}");
+        bool ok = installed == version && ofModel && OtzariaSemanticPack.ModelInstalled(db);
+        Console.WriteLine(ok ? "feed install passed" : "FAIL feed install");
+        return ok ? 0 : 1;
+    }
+
     static string Describe(OtzariaSemanticPack.Release? r) => r == null ? "none"
         : $"{r.Tag} | {r.Segment.Name} {r.Segment.Size} B sha {r.Segment.Sha256} | manifest sha {r.ManifestSha256 ?? "-"}";
 }

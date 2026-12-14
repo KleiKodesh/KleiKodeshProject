@@ -23,6 +23,7 @@ namespace KitveiHakodesh.Core.TalmudPdf
     /// </summary>
     public sealed class TalmudBavliPdfDownload
     {
+        private const string Repo = "Otzaria/otzaria-library";
         private const string LatestReleaseApiUrl = "https://api.github.com/repos/Otzaria/otzaria-library/releases/latest";
         private const string ArchiveName = "talmud_bavli_latest.tar.zst";
         private const string VersionFileName = ".version";
@@ -31,11 +32,13 @@ namespace KitveiHakodesh.Core.TalmudPdf
         private const int BufferBytes = 1 << 20;
 
         private readonly SeforimLibraryReleaseFeed _feed;
+        private readonly SeforimLibraryReleasePages _pages;
         private readonly SeforimLibraryResumableFileDownload _download;
 
         public TalmudBavliPdfDownload(HttpClient http)
         {
             _feed = new SeforimLibraryReleaseFeed(http);
+            _pages = new SeforimLibraryReleasePages(http);
             _download = new SeforimLibraryResumableFileDownload(http);
         }
 
@@ -51,11 +54,17 @@ namespace KitveiHakodesh.Core.TalmudPdf
             string libraryFolder = Path.GetDirectoryName(folder)!;
             string versionFile = Path.Combine(folder, VersionFileName);
 
-            var release = await _feed.LatestReleaseAsync(LatestReleaseApiUrl, cancellationToken).ConfigureAwait(false);
-            var asset = release.FindAsset(ArchiveName)
-                ?? throw new InvalidDataException($"release {release.Tag} has no {ArchiveName}");
-            if (File.Exists(versionFile) && string.Equals(File.ReadAllText(versionFile).Trim(), release.Tag, StringComparison.Ordinal))
-                return false;
+            // The tag from the releases/latest redirect (no API call): an up-to-date folder costs nothing more.
+            string? latestTag = null;
+            try { latestTag = await _pages.LatestTagAsync(Repo, cancellationToken).ConfigureAwait(false); }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                HandledErrorLog.Report("Talmud scans: releases/latest failed, asking the GitHub API", ex);
+            }
+            if (latestTag != null && IsInstalled(versionFile, latestTag)) return false;
+
+            var (release, asset) = await FindArchiveAsync(latestTag, cancellationToken).ConfigureAwait(false);
+            if (IsInstalled(versionFile, release.Tag)) return false;
 
             string partPath = Path.Combine(libraryFolder, asset.Name + ".part");
             string recordPath = Path.Combine(libraryFolder, asset.Name + ".part.json");
@@ -95,6 +104,35 @@ namespace KitveiHakodesh.Core.TalmudPdf
             SeforimLibraryDownloadFiles.TryDelete(partPath);
             SeforimLibraryDownloadFiles.TryDelete(recordPath);
             return true;
+        }
+
+        private static bool IsInstalled(string versionFile, string tag) =>
+            File.Exists(versionFile) && string.Equals(File.ReadAllText(versionFile).Trim(), tag, StringComparison.Ordinal);
+
+        /// <summary>
+        /// The release and its archive. The API is the only place the archive's sha256 is published, so
+        /// it is asked first (one call, only when a download is due). Refused (rate limit, filter): the
+        /// archive from <paramref name="latestTag"/>'s download URL with its size by HEAD, and no sha256 -
+        /// the download then checks the size only, and that is reported to the console.
+        /// </summary>
+        private async Task<(SeforimLibraryRelease Release, SeforimLibraryReleaseAsset Asset)> FindArchiveAsync(string? latestTag, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var release = await _feed.LatestReleaseAsync(LatestReleaseApiUrl, cancellationToken).ConfigureAwait(false);
+                var fromApi = release.FindAsset(ArchiveName)
+                    ?? throw new InvalidDataException($"release {release.Tag} has no {ArchiveName}");
+                return (release, fromApi);
+            }
+            catch (Exception ex) when (latestTag != null && !cancellationToken.IsCancellationRequested && ex is not InvalidDataException)
+            {
+                string url = SeforimLibraryReleasePages.DownloadUrl(Repo, latestTag, ArchiveName);
+                long size = await _pages.SizeOfAsync(url, cancellationToken).ConfigureAwait(false)
+                    ?? throw new InvalidDataException($"release {latestTag} has no {ArchiveName}");
+                HandledErrorLog.Report($"Talmud scans: GitHub API refused ({ex.Message}); downloading {ArchiveName} of {latestTag} checked by size only ({size} bytes), no sha256", ex);
+                var asset = new SeforimLibraryReleaseAsset(ArchiveName, size, url, null);
+                return (new SeforimLibraryRelease(latestTag, new[] { asset }), asset);
+            }
         }
 
         /// <summary>Writes every PDF of the archive into <paramref name="folder"/> by its file

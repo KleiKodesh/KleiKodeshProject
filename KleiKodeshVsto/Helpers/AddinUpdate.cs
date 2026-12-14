@@ -57,8 +57,6 @@ namespace KleiKodesh.Helpers.AddinUpdate
     /// </summary>
     internal static class AddinUpdateClient
     {
-        private const string LatestReleaseApiUrl = "https://api.github.com/repos/KleiKodesh/KleiKodeshProject/releases/latest";
-
         private static readonly Lazy<HttpClient> Http = new Lazy<HttpClient>(() =>
         {
             // .NET Framework does not offer TLS 1.2 by default everywhere; GitHub requires it.
@@ -122,35 +120,19 @@ namespace KleiKodesh.Helpers.AddinUpdate
             {
                 DeleteInstallers(f => UpdateInstallers.CompareVersions(UpdateInstallers.TagOf(f), installed) <= 0);
 
-                string assetName, url = null;
-                long size = 0;
-                using (var response = await Http.Value.GetAsync(LatestReleaseApiUrl, ct).ConfigureAwait(false))
-                {
-                    if (response.StatusCode == System.Net.HttpStatusCode.NotFound) throw new HttpRequestException("no published release (404)");
-                    response.EnsureSuccessStatusCode();
-                    string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    using (var json = System.Text.Json.JsonDocument.Parse(body))
-                    {
-                        var root = json.RootElement;
-                        string tag = root.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
-                        if (tag.Length == 0 || UpdateInstallers.CompareVersions(tag, installed) <= 0) return;
-                        // One installer since 2026-10-11: AnyCPU, no platform suffix.
-                        assetName = "KleiKodeshSetup-" + tag + ".exe";
-                        if (root.TryGetProperty("assets", out var assets))
-                            foreach (var a in assets.EnumerateArray())
-                                if (string.Equals(a.GetProperty("name").GetString(), assetName, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    size = a.GetProperty("size").GetInt64();
-                                    url = a.GetProperty("browser_download_url").GetString();
-                                }
-                        if (string.IsNullOrEmpty(url) || size <= 0) return;
-                    }
-                }
+                // Tag from the github.com redirect, the installer checked against the release's
+                // SHA256SUMS; the GitHub API (its sha256 digests) only as fallback. Core's OurReleaseFiles.
+                OurRelease release = await OurReleaseFiles.ReadAsync(Http.Value, null, null, ct).ConfigureAwait(false);
+                if (release == null) throw new HttpRequestException("no published release (404)");
+                if (release.Tag.Length == 0 || UpdateInstallers.CompareVersions(release.Tag, installed) <= 0) return;
+                // One installer since 2026-10-11: AnyCPU, no platform suffix.
+                OurReleaseFile asset = await OurReleaseFiles.FileWithSizeAsync(Http.Value, release, "KleiKodeshSetup-" + release.Tag + ".exe", ct).ConfigureAwait(false);
+                if (asset == null) return;
 
-                string target = Path.Combine(DownloadFolder, assetName);
+                string target = Path.Combine(DownloadFolder, asset.Name);
                 DeleteInstallers(f => !string.Equals(f, target, StringComparison.OrdinalIgnoreCase));
-                // Already downloaded (by either updater): the same name at the published size is that release.
-                if (File.Exists(target) && new FileInfo(target).Length == size) return;
+                // Already downloaded (by either updater): reused only when its sha256 is the published one.
+                if (OurReleaseFiles.FileMatches(target, asset)) return;
 
                 string partial = target + ".part";
                 try
@@ -159,16 +141,9 @@ namespace KleiKodesh.Helpers.AddinUpdate
                     {
                         // A stalled connection must not hang the pass.
                         timeout.CancelAfter(TimeSpan.FromMinutes(60));
-                        using (var response = await Http.Value.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false))
-                        {
-                            response.EnsureSuccessStatusCode();
-                            using (var source = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                            using (var destination = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None))
-                                await source.CopyToAsync(destination, 81920, timeout.Token).ConfigureAwait(false);
-                        }
+                        // Size and sha256 checked; throws on any mismatch.
+                        await OurReleaseFiles.DownloadCheckedAsync(Http.Value, asset, partial, null, timeout.Token).ConfigureAwait(false);
                     }
-                    long length = new FileInfo(partial).Length;
-                    if (length != size) throw new IOException($"download incomplete: {length} of {size} bytes");
                     if (File.Exists(target)) File.Delete(target);
                     File.Move(partial, target);
                 }

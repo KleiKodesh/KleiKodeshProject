@@ -228,8 +228,16 @@ jobs:
           WEBSITE_DISPATCH_TOKEN: ${{ secrets.WEBSITE_DISPATCH_TOKEN }}
         run: |
           $tag = 'v${{ steps.version.outputs.version }}'
+          $assets = @("Build/releases/KleiKodeshSetup-$tag.exe", "Build/releases/KitveiHakodeshPortable-$tag.zip")
+          # SHA256SUMS (sha256sum format, LF, no BOM): the apps' and the Word add-in's updaters
+          # check every download against it, without the rate-limited GitHub API.
+          $sums = ($assets | ForEach-Object {
+            "$((Get-FileHash -Algorithm SHA256 $_).Hash.ToLowerInvariant())  $(Split-Path -Leaf $_)"
+          }) -join "`n"
+          [System.IO.File]::WriteAllText("Build/releases/SHA256SUMS", $sums + "`n", [System.Text.UTF8Encoding]::new($false))
+          Get-Content Build/releases/SHA256SUMS
           gh release create $tag --title "KleiKodesh $tag" --notes-file release-notes.md --target '${{ github.sha }}' `
-            "Build/releases/KleiKodeshSetup-$tag.exe" "Build/releases/KitveiHakodeshPortable-$tag.zip"
+            @assets "Build/releases/SHA256SUMS"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
           # gh release create fires no release events with the Actions token, so start
