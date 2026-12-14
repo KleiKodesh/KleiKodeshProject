@@ -77,6 +77,34 @@ jobs:
           Write-Host "release $rel setup $($b.Length) bytes, payload at $offset; new bare exe $($bare.Length) bytes"
       - name: Install VSTO runtime (setup prerequisite)
         run: choco install vstor2010 -y --no-progress
+      - name: Uninstall removes WinSnap's type library (sandboxed install + uninstall)
+        shell: pwsh
+        run: |
+          # The sandbox redirects every HKCU write under this key (Layout::sandbox).
+          $pre = 'HKCU:\Software\KleiKodeshSetupSandbox\Software\Classes'
+          $iface = "$pre\Interface\{f5bca281-598d-4411-a252-74a25d86fc95}"
+          $lib = "$pre\TypeLib\{07df6997-9d4b-4a7a-a032-0c9b96abcb18}"
+          $fail = 0
+          foreach ($case in @(@{ name = 'ours'; typelib = '{07df6997-9d4b-4a7a-a032-0c9b96abcb18}'; keep = $false },
+                              @{ name = 'other library'; typelib = '{11111111-2222-3333-4444-555555555555}'; keep = $true })) {
+            $box = "$env:RUNNER_TEMP\winsnap-box-$([guid]::NewGuid().ToString('N'))"
+            Remove-Item 'HKCU:\Software\KleiKodeshSetupSandbox' -Recurse -Force -ErrorAction SilentlyContinue
+            New-Item "$iface\TypeLib" -Force | Out-Null
+            Set-Item "$iface\TypeLib" -Value $case.typelib
+            New-Item "$lib\1.0\0\win64" -Force | Out-Null
+            Set-Item "$lib\1.0\0\win64" -Value 'C:\fake\winsnap.tlb'
+            foreach ($a in @(@('--silent'), @('--silent', '--uninstall'))) {
+              $p = Start-Process "$env:RUNNER_TEMP/KleiKodeshSetup-new.exe" -ArgumentList (@('--sandbox', $box) + $a) -Wait -PassThru
+              Write-Host "case '$($case.name)': setup $($a -join ' ') exit=$($p.ExitCode)"
+              if ($p.ExitCode) { $fail++; Get-Content "$box\Install\setup.log" -ErrorAction SilentlyContinue | Select-Object -Last 40 | Out-Host }
+            }
+            $hasIface = Test-Path $iface; $hasLib = Test-Path $lib
+            $ok = ($hasIface -eq $case.keep) -and -not $hasLib
+            Write-Host "case '$($case.name)': interface key present=$hasIface (expected $($case.keep)), typelib key present=$hasLib (expected False) -> $(if ($ok) { 'PASS' } else { 'FAIL' })"
+            if (-not $ok) { $fail++ }
+          }
+          Remove-Item 'HKCU:\Software\KleiKodeshSetupSandbox' -Recurse -Force -ErrorAction SilentlyContinue
+          if ($fail) { throw "WinSnap type-library uninstall check: $fail failure(s)" }
       - name: Silent install end to end (standard user + admin)
         shell: pwsh
         run: ./Build/installer-rs/tests/silent-install-e2e.ps1 -NewSetup "$env:RUNNER_TEMP/KleiKodeshSetup-new.exe" -OldSetup "$env:RUNNER_TEMP/KleiKodeshSetup-old.exe" -LauncherDll "$env:GITHUB_WORKSPACE\KitveiHakodesh\CSharpBackend\KitveiHakodeshLib\bin\Debug\KitveiHakodeshLib.dll"
