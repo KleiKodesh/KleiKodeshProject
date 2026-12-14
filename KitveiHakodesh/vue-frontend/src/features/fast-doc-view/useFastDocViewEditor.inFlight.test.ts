@@ -38,7 +38,7 @@ function setUp() {
     session: session as never, fastDocument: fastDocument as never, host: ref(host),
     revealIndex: () => {}, scrollToIndex: () => {},
   }))!
-  return { editor, hooks: () => hooks!, splice: () => splice!, whole: () => whole!, stop: () => { scope.stop(); host.remove() } }
+  return { editor, session, fastDocument, hooks: () => hooks!, splice: () => splice!, whole: () => whole!, stop: () => { scope.stop(); host.remove() } }
 }
 
 describe('typing in flight, wired into the editor', () => {
@@ -147,6 +147,59 @@ describe('typing in flight, wired into the editor', () => {
     root.textContent = 'x'
     await Promise.resolve()
     expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: long.length })
+    t.stop()
+  })
+
+  it('the fast path is dropped when the truth changes without a redraw (an undo / model edit splice, a new truth)', () => {
+    const t = setUp()
+    const root = document.querySelector('[data-index="1"] p')!
+    root.textContent = 'שו'
+    t.editor.forTests.sentInFlight.send(1, 'שו')
+    t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
+    expect(t.editor.forTests.lostTypingCaret()).toBeNull()          // read once: the row shows the typing
+    ;(root.firstChild as Text).data = 'x'                            // the drawing changes in place (no node replaced)
+    expect(t.editor.forTests.lostTypingCaret()).toBeNull()          // fast path (nothing told it)
+    t.splice()(0, 0, 0, true)                                         // an undo / model edit comes back as a splice
+    expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 2 })
+    ;(root.firstChild as Text).data = 'שו'
+    expect(t.editor.forTests.lostTypingCaret()).toBeNull()
+    // a new truth (another flight) with the row untouched: read again, not taken from the fast path
+    t.editor.forTests.sentInFlight.send(1, 'שוב')
+    expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 2 })
+    t.stop()
+  })
+
+  it('an added row wrapper marks every root inside it; the cost per mutation on a large relayout', () => {
+    const t = setUp()
+    const wrapper = document.createElement('div')
+    wrapper.innerHTML = '<p data-fast-doc-view-text-root>a</p><div><p data-fast-doc-view-text-root>b</p></div><p data-fast-doc-view-text-root>c</p>'
+    t.editor.forTests.markRedrawn([{ target: document.body, addedNodes: [wrapper] as unknown as NodeList } as unknown as MutationRecord])
+    expect(t.editor.forTests.markedRoots()).toBe(3)
+    // a relayout of 200 pages x 10 rows: one mutation record per page
+    const pages = Array.from({ length: 200 }, () => {
+      const page = document.createElement('div')
+      page.innerHTML = '<p data-fast-doc-view-text-root>row</p>'.repeat(10)
+      return { target: document.body, addedNodes: [page] as unknown as NodeList } as unknown as MutationRecord
+    })
+    const t0 = performance.now()
+    t.editor.forTests.markRedrawn(pages)
+    const ms = performance.now() - t0
+    console.log(`markRedrawn: 200 page mutations, 2000 rows: ${ms.toFixed(2)} ms (${(ms / 200).toFixed(4)} ms per mutation)`)
+    expect(t.editor.forTests.markedRoots()).toBe(2000)
+    t.stop()
+  })
+
+  it('an IME that started on a row that lost the typing ends in one model edit at the typing\'s caret, the row fetched again', async () => {
+    const t = setUp()
+    t.editor.forTests.sentInFlight.send(1, 'שו')
+    t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
+    t.editor.forTests.onCompositionStart()
+    t.session.edit.mockClear()
+    t.editor.forTests.onCompositionEnd({ data: 'ק' } as CompositionEvent)
+    await vi.waitFor(() => expect(t.session.edit).toHaveBeenCalled())
+    const [action] = t.session.edit.mock.calls[0] as unknown as [Record<string, unknown>]
+    expect(action).toMatchObject({ action: 'text', block: 1, offset: 2, length: 0, text: 'ק' })
+    expect(t.editor.forTests.compositionStart()).toBeNull()
     t.stop()
   })
 })

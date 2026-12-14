@@ -401,7 +401,7 @@ export function useFastDocViewEditor(options: {
       sent = editHere({
         action: 'text', block, offset: start, length: sentText.length - start - end,
         text: text.slice(start, text.length - end), continuesUndoStep: continuesUndoStep && !redraw,
-      }, redraw ? undefined : { text, origin: fastDocument.origin })
+      }, redraw ? undefined : { text, origin: fastDocument.origin }, true)
     } catch (error) {
       sent = Promise.reject(error)
     }
@@ -417,6 +417,7 @@ export function useFastDocViewEditor(options: {
     if (error instanceof FastDocViewEditSkipped) return
     console.error('[FastDocView] an edit could not be saved', error)
     typing = null
+    typedRootDirty()
     sentInFlight.allUnknown()        // drawn from the file again: the flights still out land later (and go then)
     lastTyping = null
     showToast(error instanceof RefusedEdit ? t('notebooks.cannotEditHere') : messageOf(error), { variant: 'error', duration: 6000 })
@@ -451,30 +452,46 @@ export function useFastDocViewEditor(options: {
     if (!element) return null
     // O(1) per key: the drawing is read (O(paragraph)) only when the row is not the one typed into, or nodes in it were
     // replaced since (a redraw, a relayout - never the browser's own typing into a text node)
-    if (element === typedRoot && !redrawnRoots.has(element)) return null
+    if (element === typedRoot && truth === typedTruth && !redrawnRoots.has(element)) return null
     if (domText(element) === truth) {
       typedRoot = element
+      typedTruth = truth
       redrawnRoots.delete(element)
       return null
     }
     return { block, offset: Math.min(typedCaret.offset, truth.length) }
   }
-  /** The text root the page's typing went into last, and the roots whose nodes were replaced since (a redraw). */
+  /**
+   * The text root the page's typing went into last and the typed text it was known to show (`typedTruth`), and the roots
+   * whose nodes were replaced since (a redraw). The fast path holds only while all three agree: the truth changing other
+   * than by the page's own typing (an undo, a model edit, another view: `typedRootDirty`) or the row's nodes replaced
+   * makes the next check read the drawing again.
+   */
   let typedRoot: Element | null = null
+  let typedTruth: string | null = null
+  const typedRootDirty = () => { typedRoot = null; typedTruth = null }
   const redrawnRoots = new WeakSet<Element>()
-  const redrawWatch = new MutationObserver((mutations) => {
+  const ROOT_SELECTOR = `[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`
+  /** Roots marked by the last mutation batch (the live test's cost probe). */
+  let markedRoots = 0
+  const redrawWatch = new MutationObserver((mutations) => markRedrawn(mutations))
+  function markRedrawn(mutations: readonly MutationRecord[]) {
+    markedRoots = 0
     for (const mutation of mutations) {
+      // nodes replaced inside a root: that root (a wrapper above roots changes only by adding / removing rows: below)
       const node = mutation.target
       const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
-      const root = element?.closest(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ?? (element?.querySelector?.(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ?? null)
-      if (root) redrawnRoots.add(root)
+      const root = element?.closest(ROOT_SELECTOR)
+      if (root) { redrawnRoots.add(root); markedRoots++ }
+      // an added row (new, moved or recycled) and every root inside it
       for (const added of mutation.addedNodes) {
         if (added.nodeType !== Node.ELEMENT_NODE) continue
         const addedElement = added as Element
-        if (addedElement.matches(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)) redrawnRoots.add(addedElement)
+        if (addedElement.matches(ROOT_SELECTOR)) { redrawnRoots.add(addedElement); markedRoots++ }
+        for (const inner of addedElement.querySelectorAll(ROOT_SELECTOR)) { redrawnRoots.add(inner); markedRoots++ }
       }
     }
-  })
+  }
   watch(host, (element) => {
     redrawWatch.disconnect()
     if (element) redrawWatch.observe(element, { subtree: true, childList: true })
@@ -518,8 +535,10 @@ export function useFastDocViewEditor(options: {
     lastTyping = { block, kind, caret: start.offset, endsWithSpace: kind === 'insert' && /\s$/.test(text) }
     // where this key leaves the caret in the typed text (the model's caret while the typing is the paragraph's truth)
     typedCaret = { block, offset: kind === 'insert' ? start.offset + text.length : Math.min(start.offset, end.offset) }
+    // the drawing shows this typing once the browser draws the key: the fast path's truth moves with it
     const typedInto = blockElement(block)
-    if (typedInto !== typedRoot) typedRoot = typedInto
+    if (typedInto === typedRoot && typedTruth !== null) typedTruth = typed.compositionAt ? null : typed.text
+    else { typedRoot = typedInto; typedTruth = null }
     modelCaret = null      // typed where the page's caret is: that is the caret now
     editTrail('key in page', () => ({ type, text, block, from: start.offset, to: end.offset, sent: typed.sentText, typed: typed.text }))
     return true
@@ -666,7 +685,9 @@ export function useFastDocViewEditor(options: {
    * Every edit this editor sends names its view (`madeBy`): the splices it causes - and its own Enter / join drawn here -
    * come back marked as its own (onSpliced `own`), told apart from another view's without a flag held across an await.
    */
-  function editHere(action: Parameters<typeof session.edit>[0], drawn?: Parameters<typeof session.edit>[1]): ReturnType<typeof session.edit> {
+  function editHere(action: Parameters<typeof session.edit>[0], drawn?: Parameters<typeof session.edit>[1], ownTyping = false): ReturnType<typeof session.edit> {
+    // any edit but the page's own typing changes the typed row's truth other than the drawing did: read it again
+    if (!ownTyping) typedRootDirty()
     return session.edit(action, drawn, fastDocument.origin)
   }
 
@@ -832,12 +853,13 @@ export function useFastDocViewEditor(options: {
   // An undo and another view's edits reach this page as splices (onSpliced below, same-count text changes included:
   // useFastDocViewDocument's non-own branch). A change of the whole content (the 'all' change: reopened, replaced) is
   // not a splice: told on its own (onWholeChange), every flight unknown until it lands.
-  onScopeDispose(fastDocument.onWholeChange(() => sentInFlight.allUnknown()))
+  onScopeDispose(fastDocument.onWholeChange(() => { sentInFlight.allUnknown(); typedRootDirty() }))
   onScopeDispose(() => sentInFlight.clear())
   options.fastDocument.onSpliced((_first, oldLast, newLast, own) => {
     const moved = (index: number) => index > oldLast ? index + newLast - oldLast : index > newLast ? newLast : index
     const movedPlace = (place: Place) => ({ ...place, block: moved(place.block) })
     editTrail('spliced', () => ({ first: _first, oldLast, newLast, typingBlock: typing?.block ?? null }))
+    typedRootDirty()      // an undo, a model edit or another view's: the typed row's truth is read again
     if (typing) typing.block = moved(typing.block)
     if (lastTyping) lastTyping.block = moved(lastTyping.block)
     // as the model caret below (cursor.ts onModelContentChanged: cursors follow the edits, readSelectionFromMarkers):
@@ -1803,6 +1825,7 @@ export function useFastDocViewEditor(options: {
     // every block drawn from the file again: a flight still out is not in that drawing - unknown until it lands
     // (never dropped: its key would then be typed on the stale drawing)
     sentInFlight.allUnknown()
+    typedRootDirty()
     fastDocument.redrawFromFile()
   }, flush })
 
@@ -1959,7 +1982,7 @@ export function useFastDocViewEditor(options: {
     pendingInputs: () => pendingInputs,
     keysViaModel: () => keysViaModel,
     /** Unit tests: the typing in flight, the drawing check keys use, a failed drawn edit. */
-    forTests: { sentInFlight, drawnTextKnown, drawnEditFailed, lostTypingCaret, setTypedCaret: (place: Place | null) => { typedCaret = place }, typedCaret: () => typedCaret, onCompositionStart, compositionStart: () => compositionStart },
+    forTests: { sentInFlight, drawnTextKnown, drawnEditFailed, lostTypingCaret, setTypedCaret: (place: Place | null) => { typedCaret = place }, typedCaret: () => typedCaret, onCompositionStart, compositionStart: () => compositionStart, onCompositionEnd, markRedrawn, markedRoots: () => markedRoots, typedRootDirty },
     flush,
     insertNote,
     setNoteText,
