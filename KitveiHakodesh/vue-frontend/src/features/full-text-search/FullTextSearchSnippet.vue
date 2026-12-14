@@ -265,6 +265,10 @@ useHostResizeObserver(el, () => {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+/* main.css sets `* { user-select: none }`: the snippet's inner spans must opt back in. */
+.snippet :deep(*) {
+  user-select: text;
+}
 .snippet :deep(.match),
 .snippet :deep(mark) {
   background: transparent;

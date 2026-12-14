@@ -306,6 +306,10 @@ const {
   text-align: justify;
   user-select: text;
 }
+/* main.css sets `* { user-select: none }`: every line and span inside must opt back in. */
+.preview-box :deep(*) {
+  user-select: text;
+}
 /* The hit line: full ink and a faint accent tint among the muted context lines (no edge bar). */
 .preview-line.matched {
   color: var(--text-primary);
@@ -320,7 +324,6 @@ div.preview-line.matched {
   background: transparent;
   color: var(--accent-color);
   font-weight: 600;
-  user-select: text;
 }
 .preview-line :deep(.word-link) {
   color: var(--accent-color);

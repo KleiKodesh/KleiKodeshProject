@@ -177,6 +177,7 @@ const subtitleText = computed(() => (props.pathAsSubtitle ? props.path : props.s
   text-align: start;
   overflow: hidden;
   text-overflow: ellipsis;
+  user-select: text;
 }
 .toc-text.file-path {
   direction: ltr;
