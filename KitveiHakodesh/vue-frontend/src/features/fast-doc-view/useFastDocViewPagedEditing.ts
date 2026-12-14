@@ -157,8 +157,11 @@ export function useFastDocViewPagedEditing(options: {
     // drawn from the file (not this page's own typing): a throttled typing layout of that block is stale now
     if (!typedHere && typedBlock >= first && typedBlock <= oldLast) { typedRedrawn = true; typedBlock = -1 }
     else if (typedBlock > oldLast) typedBlock += newLast - oldLast
-    const version = ++changedVersion
-    const settled = () => { laidOutVersion = Math.max(laidOutVersion, version) }
+    // only a change that renumbers the blocks after it makes the drawn copies' numbers stale until laid out. A change within
+    // the same blocks keeps every copy's number: its copy stays the editor's (VS Code viewLayer.ts VisibleLinesCollection:
+    // onLinesChanged only marks the lines for rendering, the line DOM stays; onLinesInserted / onLinesDeleted shift numbers)
+    const version = newLast !== oldLast ? ++changedVersion : 0
+    const settled = () => { if (version) laidOutVersion = Math.max(laidOutVersion, version) }
     pages.blocksChanged(first, oldLast, newLast, keep)
       .then(() => { settled(); options.editor()?.keepCaret(); showCaret() }, (error: unknown) => {
         settled()
