@@ -26,6 +26,7 @@ jobs:
       FORK_DIR: ${{ github.workspace }}\fork-subst
     steps:
       - uses: actions/checkout@v4
+        with: { submodules: recursive }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: actions/setup-python@v5
@@ -81,6 +82,7 @@ jobs:
         run: npx playwright install chromium
 
       - name: Live checks
+        id: live
         working-directory: KitveiHakodesh/vue-frontend
         run: |
           $preview = Start-Process npx -ArgumentList 'vite','preview','--port','4319','--strictPort','--host','127.0.0.1' -PassThru -NoNewWindow
@@ -95,7 +97,7 @@ jobs:
           exit $code
 
       - name: Compare with PDFium
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.live.conclusion != 'skipped' }}
         run: |
           python KitveiHakodesh/vue-frontend/e2e-hosted/pdf-glyph/app_compare.py $env:TEST_DIR "$env:TEST_DIR/captures.json" $env:FORK_DIR
           exit $LASTEXITCODE
