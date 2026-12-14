@@ -465,6 +465,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
   await check('notebook: bold / italic / underline and a heading style (docx)', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')
+    // Enter keeps the last run's look (Word); an earlier check may leave it bold / italic, so start plain (Ctrl+Space)
+    await page.keyboard.press('Control+Space')
     await page.keyboard.type('מודגש נטוי', { delay: 15 })
     await settle()
     await page.keyboard.press('Shift+Home')
@@ -509,7 +511,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     // the find opened at once, the last word still in the typing buffer: the find must see it (3 matches)
     const t0 = Date.now()
     await page.keyboard.press('Control+h')
-    const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+    const input = page.locator('.fast-doc-view-main .search-bar .search-inner > input').first()
     await input.waitFor({ timeout: 5_000 })
     await input.fill('תפוח')
     const s = await waitFor('3 matches', async () => { const st = (await fdv()).search; return !st.isSearching && st.matchCount === 3 ? st : false }, 15_000)
@@ -772,7 +774,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const nonEmpty = async () => (await pageParagraphs(page)).map((p) => p.replace(/\u00a0/g, ' ')).filter((x) => x.trim())
     // the find first (a search waits for the queued edits, so it is run before the paste is held back)
     await page.keyboard.press('Control+f')
-    const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+    const input = page.locator('.fast-doc-view-main .search-bar .search-inner > input').first()
     await input.waitFor({ timeout: 5_000 })
     await input.fill('ענבלים')
     await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'ענבלים' && !st.isSearching && st.matchCount === 1 }, 15_000)
@@ -817,7 +819,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await waitFor('pages drawn', () => page.evaluate(() => document.querySelectorAll('.paged-block[data-block]').length > 0), 30_000)
     await page.locator('.paged-block[data-block]:visible').last().click()
     await page.keyboard.press('Control+f')
-    const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+    const input = page.locator('.fast-doc-view-main .search-bar .search-inner > input').first()
     await input.waitFor({ timeout: 5_000 })
     await input.fill('שנייה')
     await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'שנייה' && !st.isSearching && st.matchCount === 1 }, 15_000)
@@ -856,7 +858,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     let selected
     try {
       await page.keyboard.press('Control+f')
-      const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+      const input = page.locator('.fast-doc-view-main .search-bar .search-inner > input').first()
       await input.waitFor({ timeout: 5_000 })
       await input.fill('צהוב')
       await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'צהוב' && !st.isSearching && st.matchCount === 1 }, 15_000)
@@ -1200,7 +1202,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const fallbacks = (await fdv()).findFallbackLandings
     await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
     await page.keyboard.press('Control+f')
-    const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+    const input = page.locator('.fast-doc-view-main .search-bar .search-inner > input').first()
     await input.waitFor({ timeout: 5_000 })
     await input.fill('שורה 45000')
     await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'שורה 45000' && !st.isSearching && st.matchCount === 1 }, 30_000)
@@ -1402,7 +1404,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await sleep(300)
     const findOnce = async () => {
       await page.keyboard.press('Control+f')
-      const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+      const input = page.locator('.fast-doc-view-main .search-bar .search-inner > input').first()
       await input.waitFor({ timeout: 5_000 })
       await input.fill('כתום')
       await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'כתום' && !st.isSearching && st.matchCount === 1 }, 15_000)
@@ -1462,7 +1464,7 @@ $z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
     if (!/class="note-reference"[^>]*data-note-mark-length="2"/.test(marked ?? '')) throw new Error(`the custom mark's length is not drawn: ${marked}`)
     await caretToEnd()
     await page.keyboard.press('Control+h')
-    const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+    const input = page.locator('.fast-doc-view-main .search-bar .search-inner > input').first()
     await input.waitFor({ timeout: 5_000 })
     const counted = {}
     // a positive control first: the page has drawn its highlights before the 0-match queries are trusted
