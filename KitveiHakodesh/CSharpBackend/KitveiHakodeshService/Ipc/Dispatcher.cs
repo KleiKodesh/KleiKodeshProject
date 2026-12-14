@@ -1374,6 +1374,12 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.ResolveParallelPlace(a.ReaderBookId, a.ReaderLineId, a.TargetBookId, a.TitlePath)));
                 }
 
+                case "prepareParallelPlace":
+                {
+                    var a = MsgPack.De<ParallelPlacePrepareArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.PrepareParallelPlace(a.BookIds ?? new List<int>())));
+                }
+
                 case "getBookMetadata":
                 {
                     var a = MsgPack.De<BookMetadataArgs>(req.Args);

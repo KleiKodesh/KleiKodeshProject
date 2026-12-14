@@ -1,0 +1,137 @@
+// ParallelPlaceCheck <seforim.db>: Core's ResolveParallelPlace against link ground truth. ASCII output only
+// (book ids, counts, percentages, ms). KHS_APP_ROOT should point at an empty folder: the companion DB
+// (per-book profiles) is built there, so the cold numbers are real.
+using System.Diagnostics;
+using KitveiHakodesh.Core.SeforimDb;
+using Microsoft.Data.Sqlite;
+
+string dbPath = args[0];
+var db = new SeforimDbQueries(dbPath);
+using var c = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly");
+c.Open();
+
+object? Scalar(string sql, params (string, object)[] ps)
+{
+    using var q = c.CreateCommand(); q.CommandText = sql;
+    foreach (var (n, v) in ps) q.Parameters.AddWithValue(n, v);
+    return q.ExecuteScalar();
+}
+List<int[]> Rows(string sql, params (string, object)[] ps)
+{
+    using var q = c.CreateCommand(); q.CommandText = sql;
+    foreach (var (n, v) in ps) q.Parameters.AddWithValue(n, v);
+    var list = new List<int[]>();
+    using var r = q.ExecuteReader();
+    while (r.Read()) { var a = new int[r.FieldCount]; for (int i = 0; i < a.Length; i++) a[i] = r.GetInt32(i); list.Add(a); }
+    return list;
+}
+int TypeId(string name) => Scalar("select id from connection_type where name=$n", ("$n", name)) is long v ? (int)v : -1;
+int commentary = TypeId("COMMENTARY"), related = TypeId("RELATED");
+Console.WriteLine($"TYPES commentary={commentary} related={related}");
+
+// Bases by exact title (Hebrew as escapes): Shulchan Aruch's four parts and the Tur.
+const string SA = "\u05e9\u05d5\u05dc\u05d7\u05df \u05e2\u05e8\u05d5\u05da, ";
+var baseTitles = new (string Label, string Title)[]
+{
+    ("OC", SA + "\u05d0\u05d5\u05e8\u05d7 \u05d7\u05d9\u05d9\u05dd"),
+    ("YD", SA + "\u05d9\u05d5\u05e8\u05d4 \u05d3\u05e2\u05d4"),
+    ("EH", SA + "\u05d0\u05d1\u05df \u05d4\u05e2\u05d6\u05e8"),
+    ("CM", SA + "\u05d7\u05d5\u05e9\u05df \u05de\u05e9\u05e4\u05d8"),
+    ("Tur", "\u05d8\u05d5\u05e8"),
+};
+var label = new Dictionary<int, string>();
+var bases = new List<int>();
+foreach (var (lab, title) in baseTitles)
+{
+    var id = Scalar("select id from book where title=$t order by id limit 1", ("$t", title));
+    Console.WriteLine($"BASE {lab} id={(id is long l ? l : -1)}");
+    if (id is long b) { bases.Add((int)b); label[(int)b] = lab; }
+}
+string L(int b) => label.TryGetValue(b, out var s) ? s : "c" + b;
+string? HeRef(int id) => Scalar("select heRef from line where id=$i", ("$i", id)) as string;
+
+var commentariesOf = new Dictionary<int, List<int>>();
+foreach (int b in bases)
+{
+    commentariesOf[b] = Rows("select targetBookId, count(*) from link where sourceBookId=$b and connectionTypeId=$t and targetBookId!=$b group by targetBookId order by 2 desc limit 6",
+        ("$b", b), ("$t", commentary)).Select(r => r[0]).ToList();
+    Console.WriteLine($"FAMILY {L(b)}: {string.Join(" ", commentariesOf[b].Select(L))}");
+}
+
+// Cold: the first profile build of each book (empty companion), then warm.
+var cold = new List<(int, double)>();
+foreach (int b in bases.Concat(commentariesOf.Values.SelectMany(x => x)).Distinct())
+{
+    var t0 = Stopwatch.GetTimestamp();
+    var res = db.PrepareParallelPlace(new[] { b });
+    cold.Add((b, Stopwatch.GetElapsedTime(t0).TotalMilliseconds));
+    if (res.Warning != null) Console.WriteLine($"WARN prepare {b} len={res.Warning.Length}");
+}
+var coldMs = cold.Select(x => x.Item2).OrderBy(x => x).ToList();
+if (coldMs.Count == 0) { Console.WriteLine("COLD no books found"); return; }
+Console.WriteLine($"COLD profile per book (incl. its base when new): n={coldMs.Count} median={coldMs[coldMs.Count / 2]:F1}ms max={coldMs[^1]:F1}ms worst={L(cold.MaxBy(x => x.Item2).Item1)}");
+
+List<(int A, int B)> Truth(int a, int b) =>
+    Rows("select sourceBookId, sourceLineId, targetLineId from link where ((sourceBookId=$a and targetBookId=$b) or (sourceBookId=$b and targetBookId=$a)) and connectionTypeId in ($c,$r) order by id",
+        ("$a", a), ("$b", b), ("$c", commentary), ("$r", related))
+    .Select(r => r[0] == a ? (r[1], r[2]) : (r[2], r[1])).ToList();
+
+var rnd = new Random(7);
+var timesRefs = new List<double>(); var timesFull = new List<double>();
+void Score(string name, int A, int B, List<(int A, int B)> truth)
+{
+    // Every line the reader's line is linked to counts as right ("inLinks"): a base seif links to
+    // several comments, so one sampled link is not the only right answer.
+    var linkedTo = truth.GroupBy(p => p.A).ToDictionary(g => g.Key, g => g.Select(p => p.B).ToHashSet());
+    var sample = truth.GroupBy(p => p.A).Select(g => g.First()).OrderBy(_ => rnd.Next()).Take(200).ToList();
+    foreach (bool links in new[] { false, true })
+    {
+        int n = 0, siman = 0, seif = 0, line = 0, none = 0, sameN2 = 0, inLinks = 0;
+        var mix = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        foreach (var (ra, tb) in sample)
+        {
+            var t0 = Stopwatch.GetTimestamp();
+            var res = db.ResolveParallelPlace(A, ra, B, null, links);
+            (links ? timesFull : timesRefs).Add(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+            var pt = ParallelRef.Parse(HeRef(tb)); var pa = ParallelRef.Parse(HeRef(ra));
+            if (pt == null) continue;
+            n++;
+            if (pa != null && pa.Value.Seif == pt.Value.Seif) sameN2++;
+            mix[res.Method] = mix.GetValueOrDefault(res.Method) + 1;
+            if (res.TargetLineId == null) { none++; continue; }
+            if (res.TargetLineId == tb) line++;
+            if (linkedTo[ra].Contains(res.TargetLineId.Value)) inLinks++;
+            var pr = ParallelRef.Parse(HeRef(res.TargetLineId.Value));
+            if (pr == null) continue;
+            if (pr.Value.Siman == pt.Value.Siman) { siman++; if (pr.Value.Seif == pt.Value.Seif) seif++; }
+        }
+        if (n == 0) { Console.WriteLine($"PAIR {name} no cited truth"); return; }
+        Console.WriteLine($"PAIR {name,-16} {(links ? "full" : "refs")} n={n,4} siman={100.0 * siman / n,5:F1}% seif={100.0 * seif / n,5:F1}% line={100.0 * line / n,5:F1}% inLinks={100.0 * inLinks / n,5:F1}% none={100.0 * none / n,5:F1}% truthSameN2={100.0 * sameN2 / n,5:F1}% {string.Join(" ", mix.Select(kv => kv.Key + ":" + kv.Value))}");
+    }
+}
+
+foreach (int b in bases)
+    foreach (int x in commentariesOf[b])
+    {
+        var t = Truth(b, x);
+        if (t.Count == 0) continue;
+        Score($"{L(b)}->{L(x)}", b, x, t);
+        Score($"{L(x)}->{L(b)}", x, b, t.Select(p => (p.B, p.A)).ToList());
+    }
+
+// Commentary to commentary of one base (OC and Tur): truth = the two lines one base line links to.
+foreach (int b in bases.Where(b => label[b] is "OC" or "Tur"))
+{
+    var top = commentariesOf[b].Take(4).ToList();
+    var firstOf = top.ToDictionary(x => x, x => Truth(b, x).GroupBy(p => p.A).ToDictionary(g => g.Key, g => g.First().B));
+    foreach (int x in top) foreach (int y in top)
+    {
+        if (x == y) continue;
+        var t = firstOf[x].Where(kv => firstOf[y].ContainsKey(kv.Key)).Select(kv => (kv.Value, firstOf[y][kv.Key])).ToList();
+        if (t.Count > 0) Score($"{L(x)}->{L(y)}", x, y, t);
+    }
+}
+
+string Stats(List<double> t) { t.Sort(); return t.Count == 0 ? "n=0" : $"n={t.Count} median={t[t.Count / 2]:F2}ms p95={t[(int)(t.Count * 0.95)]:F2}ms max={t[^1]:F2}ms"; }
+Console.WriteLine($"TIMING refs-only warm {Stats(timesRefs)}");
+Console.WriteLine($"TIMING full warm {Stats(timesFull)}");

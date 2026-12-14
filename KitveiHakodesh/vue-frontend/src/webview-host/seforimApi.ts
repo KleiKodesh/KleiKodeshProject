@@ -334,6 +334,11 @@ export async function resolveParallelPlace(
   return seforimOp<ParallelPlace>('resolveParallelPlace', args)
 }
 
+/** Builds the books' parallel-place profiles ahead of the first follow (a linked panel calls it when it links a book). */
+export async function prepareParallelPlace(bookIds: number[]): Promise<{ warning: string | null }> {
+  return seforimOp<{ warning: string | null }>('prepareParallelPlace', { bookIds })
+}
+
 export async function getAllTocEntries(bookId: number): Promise<TocEntry[]> {
   return tocEntriesFromColumns(await seforimOp<TocColumns>('getAllTocEntries', { bookId }))
 }

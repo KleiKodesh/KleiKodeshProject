@@ -35,15 +35,16 @@ namespace KitveiHakodesh.Core.SeforimDb
     ///
     /// Per book a SMALL profile is kept in the companion DB (parallel_profile: has citations, are
     /// they in order, does its 2nd number mean the base's seif - decided from the links, never by
-    /// book name -, base book, default part, part order). Built lazily the first time a book is
-    /// resolved, re-built when the book's lines change (fingerprint, checked once per library file
-    /// change), dropped when another library opens (signature).
+    /// book name -, base book, default part, part order), from a sample of ~1500 of its lines and the
+    /// links of ~300 of them (indexed reads, ~20 ms a book). Built when the panel links a book
+    /// (PrepareParallelPlace) or at the first resolve, re-built when the book's lines change
+    /// (fingerprint, checked once per library file change), dropped when another library opens (signature).
     ///
     /// THINKING only (Core/CLAUDE.md 5): SQL in SeforimDbSqlStrings.cs, calls in SeforimDbQueries.cs.
     /// </summary>
     public sealed partial class SeforimDbQueries
     {
-        private const string ParallelFormat = "p2";
+        private const string ParallelFormat = "p3";
         private const char PartSeparator = '\u001F';
         /// <summary>How far back the reader's line may borrow a preceding line's links (same citation only).</summary>
         private const int ParallelLookBack = 8;
@@ -67,6 +68,17 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             var result = ResolveParallelPlace(readerBookId, readerLineId, targetBookId, titlePath, useLinks: true);
             result.Warning = _parallelWriteError;
+            _parallelWriteError = null;
+            return result;
+        }
+
+        /// <summary>Builds (or checks) the profiles of the given books ahead of the first resolve: the
+        /// panel calls it when it links a book, so the first follow does not wait for them.</summary>
+        public ParallelPlaceResult PrepareParallelPlace(IReadOnlyList<int> bookIds)
+        {
+            using (var reads = OpenParallelReads())
+                foreach (int id in bookIds.Distinct()) Profile(reads, id, 0);
+            var result = new ParallelPlaceResult { Warning = _parallelWriteError };
             _parallelWriteError = null;
             return result;
         }
@@ -130,14 +142,16 @@ namespace KitveiHakodesh.Core.SeforimDb
                 int ord = PartOrdinal(targetProfile, part);
                 if (ord >= 0)
                 {
-                    int last = reads.ReadLastIndex(targetBookId);
+                    int hi = reads.ReadLastIndex(targetBookId) + 1;
                     if (k.Seif > 0 && readerProfile.N2IsBaseSeif && targetProfile.N2IsBaseSeif)
                     {
-                        var seif = LowerBound(reads, targetProfile, last, ord, k.Siman, k.Seif);
+                        var seif = LowerBound(reads, targetProfile, hi, ord, k.Siman, k.Seif);
                         if (seif is { } s && s.Ord == ord && s.Ref.Siman == k.Siman && s.Ref.Seif == k.Seif)
                             return new ParallelPlaceResult { TargetLineId = s.Line.Id, TargetLineIndex = s.Line.LineIndex, Method = "refSeif" };
+                        // The siman starts at or before where the seif would be.
+                        if (seif is { } after && after.Ord == ord) hi = after.Line.LineIndex + 1;
                     }
-                    var siman = LowerBound(reads, targetProfile, last, ord, k.Siman, 0);
+                    var siman = LowerBound(reads, targetProfile, hi, ord, k.Siman, 0);
                     if (siman is { } m && m.Ord == ord && m.Ref.Siman == k.Siman)
                         return new ParallelPlaceResult { TargetLineId = m.Line.Id, TargetLineIndex = m.Line.LineIndex, Method = "refSiman" };
                 }
@@ -181,31 +195,36 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>The first line with a parsed citation at or after <paramref name="fromIndex"/>.</summary>
         private static ParallelProbe? Probe(ParallelReads reads, ParallelProfile p, int fromIndex)
         {
-            for (int step = 0; step < 4; step++)
+            for (int step = 0; step < 8; step++)
             {
-                var rows = reads.ReadRefsFrom(p.BookId, fromIndex, 16);
+                var rows = reads.ReadRefsFrom(p.BookId, fromIndex, 6);
                 if (rows.Count == 0) return null;
+                // A part the profile's sample did not see has no known place in the order: stepped over.
                 foreach (var row in rows)
-                    if (ParallelRef.Parse(row.HeRef) is { } r)
-                        return new ParallelProbe(row, r, Math.Max(0, Array.IndexOf(p.Parts, r.Part)));
+                    if (ParallelRef.Parse(row.HeRef) is { } r && Array.IndexOf(p.Parts, r.Part) is int ord && ord >= 0)
+                        return new ParallelProbe(row, r, ord);
                 fromIndex = rows[^1].LineIndex + 1;
             }
             return null;
         }
 
-        /// <summary>Binary search over lineIndex: the first line whose citation is at or after (ord, siman, seif).</summary>
-        private static ParallelProbe? LowerBound(ParallelReads reads, ParallelProfile p, int last, int ord, int siman, int seif)
+        /// <summary>Binary search over lineIndex in [0, <paramref name="end"/>): the first line whose
+        /// citation is at or after (ord, siman, seif). One probe (one indexed statement) per step.</summary>
+        private static ParallelProbe? LowerBound(ParallelReads reads, ParallelProfile p, int end, int ord, int siman, int seif)
         {
             var want = (ord, siman, seif);
-            int lo = 0, hi = last + 1;
+            int lo = 0, hi = end;
+            ParallelProbe? atHi = null;
+            bool atHiKnown = false;
             while (lo < hi)
             {
                 int mid = lo + (hi - lo) / 2;
                 var probe = Probe(reads, p, mid);
-                if (probe is not { } pr || (pr.Ord, pr.Ref.Siman, pr.Ref.Seif).CompareTo(want) >= 0) hi = mid;
+                if (probe is not { } pr || (pr.Ord, pr.Ref.Siman, pr.Ref.Seif).CompareTo(want) >= 0) { hi = mid; atHi = probe; atHiKnown = true; }
                 else lo = Math.Max(mid + 1, pr.Line.LineIndex + 1);
             }
-            return Probe(reads, p, lo);
+            // The probe made at the final bound already holds the answer.
+            return atHiKnown && lo == hi ? atHi : Probe(reads, p, lo);
         }
 
         /// <summary>The titles of the TOC heading at or before the line, root first; a single root
@@ -277,14 +296,14 @@ namespace KitveiHakodesh.Core.SeforimDb
 
                 var stored = clearAll ? null : reads.ReadProfile(bookId);
                 if (stored != null && _parallelVerified.Contains(bookId)) return FromRow(bookId, stored);
-                string fingerprint = Fingerprint(reads, bookId);
+                var (fingerprint, lineCount) = Fingerprint(reads, bookId);
                 if (stored != null && stored.Fingerprint == fingerprint)
                 {
                     _parallelVerified.Add(bookId);
                     return FromRow(bookId, stored);
                 }
 
-                var built = Build(reads, bookId, depth);
+                var built = Build(reads, bookId, depth, lineCount);
                 // Building may have saved the base book's profile (and the signature) meanwhile.
                 if (string.Equals(_parallelWrittenSignature, signature, StringComparison.Ordinal)) clearAll = false;
                 var row = new ParallelProfileRow(fingerprint, built.HasRefs, built.RefsOrdered, built.N2IsBaseSeif, built.BaseBookId,
@@ -296,6 +315,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                     WriteParallelProfile(companionPath, clearAll, signature, bookId, row);
                     _parallelWrittenSignature = signature;
                     _parallelVerified.Add(bookId);
+                    reads.ForgetTables();
                 }
                 catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException)
                 {
@@ -309,35 +329,51 @@ namespace KitveiHakodesh.Core.SeforimDb
         private static ParallelProfile FromRow(int bookId, ParallelProfileRow r) =>
             new(bookId, r.HasRefs, r.RefsOrdered, r.N2IsBaseSeif, r.BaseBookId, r.DefaultPart, r.Parts.Split(PartSeparator));
 
-        private static string Fingerprint(ParallelReads reads, int bookId)
+        private static (string Fingerprint, long LineCount) Fingerprint(ParallelReads reads, int bookId)
         {
             var (count, total, max) = reads.ReadFingerprint(bookId);
-            return string.Create(CultureInfo.InvariantCulture, $"{count}:{total:R}:{max}");
+            return (string.Create(CultureInfo.InvariantCulture, $"{count}:{total:R}:{max}"), count);
         }
 
-        /// <summary>One scan of the book's citations (part order, order check), its base book, and the
-        /// n2 check against the base over a sample of COMMENTARY links.</summary>
-        private ParallelProfile Build(ParallelReads reads, int bookId, int depth)
+        /// <summary>About this many sampled lines make a profile: enough to see every part of any
+        /// size and the order of the citations, read in a few ms even in the largest book.</summary>
+        private const int ProfileSampleLines = 1500;
+        /// <summary>Sampled lines whose links decide the base and the n2 check.</summary>
+        private const int ProfileLinkSampleLines = 300;
+
+        /// <summary>A sample of the book's citations (every n-th line, by the index: part order, order
+        /// check), its base book, and the n2 check against the base over the sampled lines' links.</summary>
+        private ParallelProfile Build(ParallelReads reads, int bookId, int depth, long lineCount)
         {
             var parts = new List<string>();
             var partCounts = new Dictionary<string, int>(StringComparer.Ordinal);
             (int, int, int)? previous = null;
             long ordered = 0, pairs = 0;
-            reads.ForEachRef(bookId, heRef =>
+            int step = (int)Math.Max(1, lineCount / ProfileSampleLines);
+            var sample = reads.ReadRefSample(bookId, step);
+            var refLines = new List<int>();
+            foreach (var (id, heRef) in sample)
             {
-                if (ParallelRef.Parse(heRef) is not { } r) return;
+                if (ParallelRef.Parse(heRef) is not { } r) continue;
+                refLines.Add(id);
                 if (!partCounts.TryGetValue(r.Part, out int n)) parts.Add(r.Part);
                 partCounts[r.Part] = n + 1;
                 var k = (parts.IndexOf(r.Part), r.Siman, r.Seif);
                 if (previous is { } prev) { pairs++; if (k.CompareTo(prev) >= 0) ordered++; }
                 previous = k;
-            });
+            }
+            var linkSample = new List<int>();
+            for (int i = 0; i < ProfileLinkSampleLines && refLines.Count > 0; i++)
+            {
+                int id = refLines[(int)((long)i * refLines.Count / ProfileLinkSampleLines)];
+                if (linkSample.Count == 0 || linkSample[^1] != id) linkSample.Add(id);
+            }
             bool hasRefs = parts.Count > 0;
 
             int? commentaryType = reads.ReadConnectionTypeId("COMMENTARY");
             int? baseId = null;
             if (reads.HasBookBaseText) baseId = reads.ReadDeclaredBases(bookId).Cast<int?>().FirstOrDefault();
-            if (baseId is null && commentaryType is int ct) baseId = reads.ReadBaseByLinks(bookId, ct);
+            if (baseId is null && commentaryType is int ct) baseId = reads.ReadBaseByLinks(bookId, ct, linkSample);
             if (baseId == bookId) baseId = null;
 
             ParallelProfile? baseProfile = baseId is int b && depth < 3 ? Profile(reads, b, depth + 1) : null;
@@ -349,14 +385,14 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (baseId is int baseBook && commentaryType is int type)
             {
                 int same = 0, agree = 0;
-                foreach (var (baseRef, bookRef) in reads.ReadBaseLinkRefs(bookId, baseBook, type))
+                foreach (var (baseRef, bookRef) in reads.ReadBaseLinkRefs(linkSample, baseBook, type))
                 {
                     if (ParallelRef.Parse(baseRef) is not { } x || ParallelRef.Parse(bookRef) is not { } y) continue;
                     if (x.Siman != y.Siman || x.Seif == 0 || y.Seif == 0) continue;
                     same++;
                     if (x.Seif == y.Seif) agree++;
                 }
-                n2IsBaseSeif = same >= 20 && agree >= same * 0.9;
+                n2IsBaseSeif = same >= 10 && agree >= same * 0.9;
             }
 
             return new ParallelProfile(bookId, hasRefs, pairs == 0 || ordered >= pairs * 0.99, n2IsBaseSeif, baseId,

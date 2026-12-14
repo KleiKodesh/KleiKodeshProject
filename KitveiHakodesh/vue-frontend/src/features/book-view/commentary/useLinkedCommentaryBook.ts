@@ -12,7 +12,8 @@
  * the last place had none.
  *
  * B's whole TOC is still loaded once, for the panel's TOC tab and the section ranges only (no
- * lazy TOC API exists on master to replace it); following never matches titles over it.
+ * lazy TOC API exists on master: the lazy windowed TOC, 9a1310857 / fb5b0a9d8, was reverted in
+ * 7a2077645 and lives on branch book-toc-lazy-session-2026-12-11); following never matches titles over it.
  *
  * Lives in its own effect scope: dropped (and its TOC with it) when the panel goes back
  * to its own book or links another.

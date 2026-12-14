@@ -3715,20 +3715,52 @@ namespace KitveiHakodesh.Core.SeforimDb
         internal ParallelReads OpenParallelReads()
         {
             var conn = Open();
-            return new ParallelReads(conn, SchemaOf(conn).HasBookBaseText);
+            return new ParallelReads(this, conn, SchemaOf(conn).HasBookBaseText);
         }
 
         internal sealed class ParallelReads : IDisposable
         {
             private readonly SqliteConnection _conn;
-            internal ParallelReads(SqliteConnection conn, bool hasBookBaseText) { _conn = conn; HasBookBaseText = hasBookBaseText; }
-            public void Dispose() => _conn.Dispose();
+            /// <summary>Each statement prepared once per resolve and run again with new values (a
+            /// binary search runs the same probe a dozen times). Statements only, never results.</summary>
+            private readonly Dictionary<string, SqliteCommand> _commands = new(StringComparer.Ordinal);
+            private bool? _tablesPresent;
+            private readonly SeforimDbQueries _owner;
+            internal ParallelReads(SeforimDbQueries owner, SqliteConnection conn, bool hasBookBaseText)
+            {
+                _owner = owner;
+                _conn = conn;
+                HasBookBaseText = hasBookBaseText;
+            }
+            public void Dispose()
+            {
+                foreach (var cmd in _commands.Values) cmd.Dispose();
+                _conn.Dispose();
+            }
 
             private SqliteCommand Command(string sql)
             {
-                var cmd = _conn.CreateCommand();
+                if (_commands.TryGetValue(sql, out var cmd))
+                {
+                    cmd.Parameters.Clear();
+                    return cmd;
+                }
+                cmd = _conn.CreateCommand();
                 cmd.CommandText = sql;
+                _commands[sql] = cmd;
                 return cmd;
+            }
+
+            /// <summary>Both profile tables are in the attached companion (checked once per resolve).</summary>
+            private bool TablesPresent() => _tablesPresent ??=
+                CompanionHasTable(_conn, SeforimDbSqlStrings.ParallelStateTableName)
+                && CompanionHasTable(_conn, SeforimDbSqlStrings.ParallelProfileTableName);
+
+            /// <summary>After a write: the companion may have gained the tables.</summary>
+            internal void ForgetTables()
+            {
+                _tablesPresent = null;
+                if (!CompanionAttached(_conn)) _owner.AttachCompanionIfPresent(_conn, CompanionDatabasePath());
             }
 
             /// <summary>The library lists base texts in book_base_text (probed, never by app name).</summary>
@@ -3736,15 +3768,15 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             internal string? ReadSignature()
             {
-                if (!CompanionHasTable(_conn, SeforimDbSqlStrings.ParallelStateTableName)) return null;
-                using var cmd = Command(SeforimDbSqlStrings.StoredParallelSignature);
+                if (!TablesPresent()) return null;
+                var cmd = Command(SeforimDbSqlStrings.StoredParallelSignature);
                 return cmd.ExecuteScalar() as string;
             }
 
             internal ParallelProfileRow? ReadProfile(int bookId)
             {
-                if (!CompanionHasTable(_conn, SeforimDbSqlStrings.ParallelProfileTableName)) return null;
-                using var cmd = Command(SeforimDbSqlStrings.StoredParallelProfile);
+                if (!TablesPresent()) return null;
+                var cmd = Command(SeforimDbSqlStrings.StoredParallelProfile);
                 cmd.Parameters.AddWithValue("@bookId", bookId);
                 using var r = cmd.ExecuteReader();
                 if (!r.Read()) return null;
@@ -3754,7 +3786,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             internal (long Count, double IdTotal, long MaxIndex) ReadFingerprint(int bookId)
             {
-                using var cmd = Command(SeforimDbSqlStrings.ParallelBookFingerprint);
+                var cmd = Command(SeforimDbSqlStrings.ParallelBookFingerprint);
                 cmd.Parameters.AddWithValue("@bookId", bookId);
                 using var r = cmd.ExecuteReader();
                 r.Read();
@@ -3763,22 +3795,25 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             internal int ReadLastIndex(int bookId)
             {
-                using var cmd = Command(SeforimDbSqlStrings.ParallelBookLastIndex);
+                var cmd = Command(SeforimDbSqlStrings.ParallelBookLastIndex);
                 cmd.Parameters.AddWithValue("@bookId", bookId);
                 return cmd.ExecuteScalar() is long last ? (int)last : -1;
             }
 
-            internal void ForEachRef(int bookId, Action<string> onRef)
+            internal List<(int Id, string HeRef)> ReadRefSample(int bookId, int step)
             {
-                using var cmd = Command(SeforimDbSqlStrings.ParallelBookRefs);
+                var rows = new List<(int, string)>();
+                var cmd = Command(SeforimDbSqlStrings.ParallelBookRefSample);
                 cmd.Parameters.AddWithValue("@bookId", bookId);
+                cmd.Parameters.AddWithValue("@step", step);
                 using var r = cmd.ExecuteReader();
-                while (r.Read()) onRef(r.GetString(0));
+                while (r.Read()) rows.Add((r.GetInt32(0), r.GetString(1)));
+                return rows;
             }
 
             internal List<ParallelLineRow> ReadRefsFrom(int bookId, int fromIndex, int limit)
             {
-                using var cmd = Command(SeforimDbSqlStrings.ParallelRefsFrom);
+                var cmd = Command(SeforimDbSqlStrings.ParallelRefsFrom);
                 cmd.Parameters.AddWithValue("@bookId", bookId);
                 cmd.Parameters.AddWithValue("@fromIndex", fromIndex);
                 cmd.Parameters.AddWithValue("@limit", limit);
@@ -3787,7 +3822,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             internal List<ParallelLineRow> ReadLineWindow(int bookId, int fromIndex, int toIndex)
             {
-                using var cmd = Command(SeforimDbSqlStrings.ParallelLineWindow);
+                var cmd = Command(SeforimDbSqlStrings.ParallelLineWindow);
                 cmd.Parameters.AddWithValue("@bookId", bookId);
                 cmd.Parameters.AddWithValue("@fromIndex", fromIndex);
                 cmd.Parameters.AddWithValue("@toIndex", toIndex);
@@ -3804,7 +3839,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             internal (int BookId, int LineIndex)? ReadLine(int lineId)
             {
-                using var cmd = Command(SeforimDbSqlStrings.ParallelLineById);
+                var cmd = Command(SeforimDbSqlStrings.ParallelLineById);
                 cmd.Parameters.AddWithValue("@id", lineId);
                 using var r = cmd.ExecuteReader();
                 return r.Read() ? (r.GetInt32(0), r.GetInt32(1)) : null;
@@ -3814,7 +3849,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             {
                 var rows = new List<ParallelLinkRow>();
                 if (lineIds.Count == 0) return rows;
-                using var cmd = Command(SeforimDbSqlStrings.ParallelLinksToBook(lineIds.Count));
+                var cmd = Command(SeforimDbSqlStrings.ParallelLinksToBook(lineIds.Count));
                 BindList(cmd, "p", lineIds);
                 cmd.Parameters.AddWithValue("@b", bookId);
                 using var r = cmd.ExecuteReader();
@@ -3824,14 +3859,16 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             internal int? ReadConnectionTypeId(string name)
             {
-                using var cmd = Command(SeforimDbSqlStrings.ParallelConnectionTypeByName);
+                var cmd = Command(SeforimDbSqlStrings.ParallelConnectionTypeByName);
                 cmd.Parameters.AddWithValue("@name", name);
                 return cmd.ExecuteScalar() is long id ? (int)id : null;
             }
 
-            internal int? ReadBaseByLinks(int bookId, int typeId)
+            internal int? ReadBaseByLinks(int bookId, int typeId, List<int> sampleLineIds)
             {
-                using var cmd = Command(SeforimDbSqlStrings.ParallelBaseByLinks);
+                if (sampleLineIds.Count == 0) return null;
+                var cmd = Command(SeforimDbSqlStrings.ParallelBaseByLinks(sampleLineIds.Count));
+                BindList(cmd, "p", sampleLineIds);
                 cmd.Parameters.AddWithValue("@bookId", bookId);
                 cmd.Parameters.AddWithValue("@type", typeId);
                 return cmd.ExecuteScalar() is long id ? (int)id : null;
@@ -3840,18 +3877,19 @@ namespace KitveiHakodesh.Core.SeforimDb
             internal List<int> ReadDeclaredBases(int bookId)
             {
                 var ids = new List<int>();
-                using var cmd = Command(SeforimDbSqlStrings.ParallelDeclaredBases);
+                var cmd = Command(SeforimDbSqlStrings.ParallelDeclaredBases);
                 cmd.Parameters.AddWithValue("@bookId", bookId);
                 using var r = cmd.ExecuteReader();
                 while (r.Read()) ids.Add(r.GetInt32(0));
                 return ids;
             }
 
-            internal List<(string BaseRef, string BookRef)> ReadBaseLinkRefs(int bookId, int baseBookId, int typeId)
+            internal List<(string BaseRef, string BookRef)> ReadBaseLinkRefs(List<int> sampleLineIds, int baseBookId, int typeId)
             {
                 var rows = new List<(string, string)>();
-                using var cmd = Command(SeforimDbSqlStrings.ParallelBaseLinkRefs);
-                cmd.Parameters.AddWithValue("@bookId", bookId);
+                if (sampleLineIds.Count == 0) return rows;
+                var cmd = Command(SeforimDbSqlStrings.ParallelBaseLinkRefs(sampleLineIds.Count));
+                BindList(cmd, "p", sampleLineIds);
                 cmd.Parameters.AddWithValue("@base", baseBookId);
                 cmd.Parameters.AddWithValue("@type", typeId);
                 using var r = cmd.ExecuteReader();
@@ -3861,7 +3899,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             internal int? ReadTocHeadingAtOrBefore(int bookId, int lineIndex)
             {
-                using var cmd = Command(SeforimDbSqlStrings.ParallelTocHeadingAtOrBefore);
+                var cmd = Command(SeforimDbSqlStrings.ParallelTocHeadingAtOrBefore);
                 cmd.Parameters.AddWithValue("@bookId", bookId);
                 cmd.Parameters.AddWithValue("@lineIndex", lineIndex);
                 return cmd.ExecuteScalar() is long id ? (int)id : null;
@@ -3869,7 +3907,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             internal (int? ParentId, string Text)? ReadTocEntry(int id)
             {
-                using var cmd = Command(SeforimDbSqlStrings.ParallelTocEntryById);
+                var cmd = Command(SeforimDbSqlStrings.ParallelTocEntryById);
                 cmd.Parameters.AddWithValue("@id", id);
                 using var r = cmd.ExecuteReader();
                 return r.Read() ? (r.IsDBNull(0) ? null : r.GetInt32(0), r.IsDBNull(1) ? "" : r.GetString(1)) : null;
@@ -3877,14 +3915,14 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             internal List<ParallelTocRow> ReadTocChildren(int parentId)
             {
-                using var cmd = Command(SeforimDbSqlStrings.ParallelTocChildren);
+                var cmd = Command(SeforimDbSqlStrings.ParallelTocChildren);
                 cmd.Parameters.AddWithValue("@parentId", parentId);
                 return ReadToc(cmd);
             }
 
             internal List<ParallelTocRow> ReadTocRoots(int bookId)
             {
-                using var cmd = Command(SeforimDbSqlStrings.ParallelTocRoots);
+                var cmd = Command(SeforimDbSqlStrings.ParallelTocRoots);
                 cmd.Parameters.AddWithValue("@bookId", bookId);
                 return ReadToc(cmd);
             }

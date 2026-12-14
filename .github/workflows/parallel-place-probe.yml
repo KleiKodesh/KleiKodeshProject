@@ -2,6 +2,8 @@ name: Parallel place probe
 
 # Reports (ASCII only, in the log) whether the "parallel place" lookup's data (line.heRef, links,
 # SA-family books) exists in the public Otzaria and Zayit seforim.db releases. The log is the deliverable.
+# Job "resolver": Core's own ResolveParallelPlace (checked-out code, .github/parity/ParallelPlaceCheck) on
+# both libraries against link ground truth: accuracy per pair, method mix, cold and warm timing.
 
 on:
   workflow_dispatch:
@@ -50,3 +52,51 @@ jobs:
           echo "Release tag: $(cat /mnt/work/tag.txt)"
           python3 -I .github/scripts/parallel_place_probe.py /mnt/work/seforim.db "${{ matrix.lib }}" "$(cat /mnt/work/tag.txt)" 2>&1 | tee probe.txt
           if LC_ALL=C grep -qP '[^\x00-\x7F]' probe.txt; then echo "NON-ASCII OUTPUT"; exit 1; fi
+
+  resolver:
+    strategy:
+      fail-fast: false
+      matrix:
+        lib: [otzaria, zayit]
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Build the check rig (Core as checked out)
+        run: |
+          dotnet build -c Release .github/parity/ParallelPlaceCheck -o rig -v q \
+            -p:CoreDir="$GITHUB_WORKSPACE/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
+      - name: Download Otzaria (streamed)
+        if: matrix.lib == 'otzaria'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          echo "Otzaria release: $tag"
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
+          ls -l /c/dlwork/seforim.db
+      - name: Download Zayit and extract seforim.db only (streamed)
+        if: matrix.lib == 'zayit'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork && cd /c/dlwork
+          tag=$(gh api "repos/kdroidFilter/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim_bundle.tar.zst.part")))][0].tag_name')
+          echo "Zayit release: $tag"
+          urls=$(gh api "repos/kdroidFilter/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim_bundle.tar.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q | tar -x --wildcards '*seforim.db'
+          f=$(find . -name seforim.db | head -1); [ "$f" = "./seforim.db" ] || mv "$f" ./seforim.db
+          ls -l /c/dlwork/seforim.db
+      - name: Resolve and score (ASCII only)
+        run: |
+          set -o pipefail
+          mkdir -p /c/approot
+          KHS_APP_ROOT='C:\approot' rig/ParallelPlaceCheck.exe 'C:/dlwork/seforim.db' 2>&1 | tee check.txt
+          if LC_ALL=C grep -qP '[^\x00-\x7F]' check.txt; then echo "NON-ASCII OUTPUT"; exit 1; fi
+          echo; echo "SUMMARY"; grep -E '^(TYPES|BASE|FAMILY|COLD|TIMING)' check.txt
