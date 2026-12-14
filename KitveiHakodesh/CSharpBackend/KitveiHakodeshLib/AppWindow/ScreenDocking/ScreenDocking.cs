@@ -192,25 +192,29 @@ namespace KitveiHakodeshLib.AppWindow
                 var moving = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
                 OnWindowMovingRect(window, ref moving);
                 Marshal.StructureToPtr(moving, m.LParam, false);
+                NoteDragRect(window, moving);
             }
         }
 
         // After it: a title-bar move over a strip, and the end of a move.
         internal static void AfterWindowMessage(Form window, ref Message m)
         {
-            const int WM_MOVING = 0x0216, WM_EXITSIZEMOVE = 0x0232, WM_WINDOWPOSCHANGED = 0x0047;
+            const int WM_MOVING = 0x0216, WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232, WM_WINDOWPOSCHANGED = 0x0047;
             const uint SWP_NOZORDER = 0x4;
             if (m.Msg == WM_MOVING) OnWindowMoving(window);
+            // A new move loop: a mark left by a move without one (MoveBy) is not this drag's.
+            else if (m.Msg == WM_ENTERSIZEMOVE) { if (_unsnapAfterDrag == window) _unsnapAfterDrag = null; }
             else if (m.Msg == WM_EXITSIZEMOVE)
             {
                 OnWindowMoveEnded(window);
                 EndLineDrag();
-                // Dragged out of its place and let go free at the size it was given: Windows must not
-                // still count it snapped. A different size = Windows' own snap took it at the drop: kept.
+                // Dragged out of its place and let go free where the drag left it: Windows' arranged mark
+                // is stale, cleared. Anywhere else, Windows placed it at the drop (its snap, maximize): kept.
                 if (_unsnapAfterDrag == window)
                 {
                     _unsnapAfterDrag = null;
-                    if (!IsDocked(window) && window.Bounds.Size == _unsnapAfterDragSize) ClearWindowsSnap(window);
+                    if (!IsDocked(window) && window.WindowState == FormWindowState.Normal && window.Bounds == _unsnapAfterDragRect)
+                        ClearWindowsSnap(window);
                 }
             }
             else if (m.Msg == WM_WINDOWPOSCHANGED && m.LParam != IntPtr.Zero)

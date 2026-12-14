@@ -162,6 +162,7 @@ namespace KitveiHakodeshLib.AppWindow
             SnapGroup leaving = GroupOf(window, out _, out _);
             Undock(window, restoreSize: false, comingBack: true);
             PreDockBounds[window] = before;
+            if (_unsnapAfterDrag == window) _unsnapAfterDrag = null; // docked again: snapped on purpose
             if (window.WindowState != FormWindowState.Normal) window.WindowState = FormWindowState.Normal;
 
             SnapGroup group = SnapGroups.Find(g => g.ScreenName == screen.DeviceName);
@@ -533,7 +534,7 @@ namespace KitveiHakodeshLib.AppWindow
             // window being dragged is in front of everything.
             const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10;
             if (window.IsHandleCreated) SetWindowPos(window.Handle, IntPtr.Zero, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
-            if (!known) { _unsnapAfterDragSize = new Size(proposed.Right - proposed.Left, proposed.Bottom - proposed.Top); return; }
+            if (!known) return;
             Point cursor = Cursor.Position;
             int width = proposed.Right - proposed.Left;
             double share = width > 0 ? (cursor.X - proposed.Left) / (double)width : 0.5;
@@ -541,7 +542,6 @@ namespace KitveiHakodeshLib.AppWindow
             proposed.Left = newLeft;
             proposed.Right = newLeft + before.Width;
             proposed.Bottom = proposed.Top + before.Height;
-            _unsnapAfterDragSize = before.Size;
         }
 
         /// <summary>A docked window was restored from maximized: back in its place.</summary>

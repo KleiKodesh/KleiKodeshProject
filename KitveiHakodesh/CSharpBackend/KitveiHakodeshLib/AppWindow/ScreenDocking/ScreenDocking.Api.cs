@@ -63,6 +63,7 @@ namespace KitveiHakodeshLib.AppWindow
         {
             var r = new RECT { Left = proposed.Left, Top = proposed.Top, Right = proposed.Right, Bottom = proposed.Bottom };
             OnWindowMovingRect(window, ref r);
+            NoteDragRect(window, r);
             return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
         }
     }

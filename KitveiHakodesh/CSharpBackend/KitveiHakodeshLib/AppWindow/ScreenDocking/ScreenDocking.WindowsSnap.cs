@@ -231,7 +231,13 @@ namespace KitveiHakodeshLib.AppWindow
 
         // A window closing now (no unsnap call for it), and one undocked by the reader's drag (unsnapped when the drag ends if still snapped).
         private static Form _closingWindow, _unsnapAfterDrag;
-        private static Size _unsnapAfterDragSize;
+        // Where the drag that undocked _unsnapAfterDrag last put it (its WM_MOVING rectangle).
+        private static Rectangle _unsnapAfterDragRect;
+
+        private static void NoteDragRect(Form window, RECT moving)
+        {
+            if (_unsnapAfterDrag == window) _unsnapAfterDragRect = Rectangle.FromLTRB(moving.Left, moving.Top, moving.Right, moving.Bottom);
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct WINDOWPLACEMENT { public int length, flags, showCmd; public Point ptMinPosition, ptMaxPosition; public RECT rcNormalPosition; }
