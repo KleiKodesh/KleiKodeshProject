@@ -102,6 +102,11 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
   /** The caret at the end of the document (Ctrl+End), in the editing host. */
   async function caretToEnd() {
     await page.locator('[data-fast-doc-view-text-root]:visible').last().click()
+    // the click can land beside the text (an empty last row): the editing host takes the focus, as a user's click would
+    await page.evaluate(() => {
+      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+      if (host && !host.contains(document.activeElement)) host.focus()
+    })
     await page.keyboard.press('Control+End')
     await sleep(100)
   }
@@ -145,9 +150,13 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     await waitFor('the continuous view', () => page.evaluate(() => !document.querySelector('.paged-block[data-block]')), 15_000)
     // the editor settled: no key waiting for its caret or replay, no edit running (the test hook's flag)
-    await waitFor('the editor idle', async () => (await fdv())?.editorIdle === true, 15_000)
-    const first = (await pageParagraphs(page))[0] ?? ''
-    if (first !== 'א' + HAND_OVER_KEYS) throw new Error(`keys typed while the notebook was made: trail ${JSON.stringify(await page.evaluate(() => window.__nbKeyTrail))}; page shows ${JSON.stringify(first)} (all ${JSON.stringify(await pageParagraphs(page))}, editorIdle ${(await fdv())?.editorIdle})`)
+    // and the page drawn from the model (the hand-over's last edit may still be redrawing when the editor goes idle)
+    let first = ''
+    await waitFor('the editor idle with the hand-over keys in order', async () => {
+      first = (await pageParagraphs(page))[0] ?? ''
+      return (await fdv())?.editorIdle === true && first === 'א' + HAND_OVER_KEYS
+    }, 15_000).catch(() => undefined)
+    if (first !== 'א' + HAND_OVER_KEYS || (await fdv())?.editorIdle !== true) throw new Error(`keys typed while the notebook was made: trail ${JSON.stringify(await page.evaluate(() => window.__nbKeyTrail))}; page shows ${JSON.stringify(first)} (all ${JSON.stringify(await pageParagraphs(page))}, editorIdle ${(await fdv())?.editorIdle})`)
     const view = await page.evaluate(() => ({ pages: !!document.querySelector('.paged-block[data-block]'), active: document.activeElement?.className ?? null }))
     log(`notebook open settled: ${JSON.stringify(view)}`)
     file = (await call('notebookFile', { folder, categoryPath: [], title: TITLE, create: false })).path
@@ -235,6 +244,212 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await waitFor('redo restores the typed paragraphs exactly', same(typed), 10_000)
       .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageParagraphs(page))} want ${JSON.stringify(typed)}`) })
     return 'undo and redo give back the exact paragraph lists'
+  })
+
+  // ── Home > Clipboard (useFastDocViewClipboard) ──
+  /** A paste event with this clipboard (text/html + text/plain) on the editing host, as Ctrl+V gives it. */
+  const dispatchPaste = (html, text) => page.evaluate(([h, t]) => {
+    const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+    const data = new DataTransfer()
+    if (h) data.setData('text/html', h)
+    data.setData('text/plain', t)
+    host.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  }, [html, text])
+  const clipboardState = () => page.evaluate(() => window.__fastDocViewTest.clipboardState())
+  const pasteDone = async (what) => {
+    await waitFor(`${what}: the paste done`, async () => { const s = await fdv(); const c = await clipboardState(); return s.editorIdle === true && c.pasting === 0 }, 60_000)
+    await settle()
+  }
+  /** The first drawn occurrence of `word`: its box (window coordinates), or null. */
+  const wordBox = (word, whole) => page.evaluate(([w, all]) => {
+      for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const at = node.data.indexOf(w)
+          if (at < 0) continue
+          const range = document.createRange()
+          if (all) { range.setStart(node, at); range.setEnd(node, at + w.length) } else { range.setStart(node, at + 1); range.setEnd(node, at + 2) }
+          const rect = range.getBoundingClientRect()
+          if (rect.width === 0) continue
+          return { left: rect.left, right: rect.right, y: rect.top + rect.height / 2 }
+        }
+      }
+      return null
+    }, [word, whole])
+  /** Double-clicks the first drawn occurrence of `word` (selects it). */
+  async function doubleClickWord(word) {
+    const box = await wordBox(word, false)
+    if (!box) throw new Error(`"${word}" is not drawn`)
+    await page.mouse.dblclick((box.left + box.right) / 2, box.y)
+    await sleep(300)
+  }
+  /** Selects `word` with one press-drag-release (one pointerup, as a user's selection for the Format Painter). */
+  async function dragSelectWord(word) {
+    const box = await wordBox(word, true)
+    if (!box) throw new Error(`"${word}" is not drawn`)
+    await page.mouse.move(box.right + 4, box.y)
+    await page.mouse.down()
+    await page.mouse.move((box.left + box.right) / 2, box.y, { steps: 3 })
+    await page.mouse.move(box.left - 4, box.y, { steps: 3 })
+    await page.mouse.up()
+    await sleep(400)
+  }
+  const paragraphOf = (documentXml, text) => documentXml.split('</w:p>').find((p) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join('').includes(text)) ?? ''
+  const WORD_HTML = `<html xmlns:o="urn:schemas-microsoft-com:office:office"><head><style>p.MsoNormal{margin:0}</style></head><body lang=HE dir=RTL>
+<!--StartFragment--><h1 dir=RTL>כותרת מודבקת</h1>
+<p class=MsoNormal dir=RTL>רגיל <b>מודגש מודבק</b> <span style='color:#C00000'>אדום מודבק</span><o:p></o:p></p>
+<p class=MsoNormal dir=RTL><i>נטוי מודבק</i><o:p></o:p></p><!--EndFragment--></body></html>`
+  const WORD_TEXT = 'כותרת מודבקת\r\nרגיל מודגש מודבק אדום מודבק\r\nנטוי מודבק'
+
+  await check('notebook: rich paste from Word (Keep Source Formatting), page and docx', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    const before = (await fdv()).blockCount
+    const t0 = Date.now()
+    await dispatchPaste(WORD_HTML, WORD_TEXT)
+    await pasteDone('Word HTML')
+    const ms = Date.now() - t0
+    const shown = await pageParagraphs(page)
+    for (const want of ['כותרת מודבקת', 'רגיל מודגש מודבק אדום מודבק', 'נטוי מודבק'])
+      if (!shown.includes(want)) throw new Error(`page lacks ${JSON.stringify(want)}: ${JSON.stringify(shown.slice(-5))}`)
+    if ((await fdv()).blockCount !== before + 2) throw new Error(`blocks ${before} -> ${(await fdv()).blockCount}, expected +2`)
+    const c = await clipboardState()
+    if (c.lastOption !== 'keepSource' || !c.optionsShown) throw new Error(`paste options ${JSON.stringify(c)}`)
+    const d = await saveAndRead((x) => x.paragraphs.includes('נטוי מודבק'), 'rich paste')
+    const bold = runPropertiesOf(d.documentXml, 'מודגש מודבק'), red = runPropertiesOf(d.documentXml, 'אדום מודבק'), italic = runPropertiesOf(d.documentXml, 'נטוי מודבק')
+    if (!bold || !toggleOn(bold, 'b')) throw new Error(`bold run: ${bold}`)
+    if (!red || !/<w:color w:val="C00000"/.test(red)) throw new Error(`red run: ${red}`)
+    if (!italic || !toggleOn(italic, 'i')) throw new Error(`italic run: ${italic}`)
+    const heading = paragraphOf(d.documentXml, 'כותרת מודבקת')
+    const style = heading.match(/<w:pStyle w:val="([^"]+)"/)?.[1]
+    const styleName = style && d.stylesXml.split('</w:style>').find((x) => x.includes(`w:styleId="${style}"`))?.match(/<w:name w:val="([^"]+)"/)?.[1]
+    if (style !== 'Heading1' && !/^heading 1$/i.test(styleName ?? '')) throw new Error(`the pasted heading is not Heading 1: ${heading.slice(0, 300)}`)
+    await shot('03-rich-paste')
+    result('rich-paste-word-ms', ms)
+    return `${ms} ms; bold, red, italic runs and Heading 1 in the docx; paste options shown`
+  })
+
+  await check('notebook: paste options (Ctrl, then M / Ctrl+., then T) re-paste as one undo step', async () => {
+    const blocks = (await fdv()).blockCount
+    await page.keyboard.down('Control'); await page.keyboard.up('Control')
+    await waitFor('the options open (lone Ctrl)', async () => (await clipboardState()).optionsMenuOpen, 5_000)
+    await page.keyboard.press('m')
+    await waitFor('merged', async () => (await clipboardState()).lastOption === 'merge', 30_000)
+    await pasteDone('merge')
+    let d = await saveAndRead((x) => x.paragraphs.includes('נטוי מודבק') && !/C00000/.test(runPropertiesOf(x.documentXml, 'אדום מודבק') ?? 'C00000'), 'merge formatting')
+    if (!toggleOn(runPropertiesOf(d.documentXml, 'מודגש מודבק') ?? '', 'b')) throw new Error('merge lost the bold emphasis')
+    if (/<w:pStyle w:val="Heading1"/.test(paragraphOf(d.documentXml, 'כותרת מודבקת'))) throw new Error('merge kept the source heading style')
+    if ((await fdv()).blockCount !== blocks) throw new Error(`blocks ${blocks} -> ${(await fdv()).blockCount}: the option did not replace the paste`)
+    await page.keyboard.press('Control+Period')
+    await waitFor('the options open (Ctrl+.)', async () => (await clipboardState()).optionsMenuOpen, 5_000)
+    await page.keyboard.press('t')
+    await waitFor('text only', async () => (await clipboardState()).lastOption === 'textOnly', 30_000)
+    await pasteDone('text only')
+    d = await saveAndRead((x) => x.paragraphs.includes('נטוי מודבק') && !toggleOn(runPropertiesOf(x.documentXml, 'מודגש מודבק') ?? '<w:b/>', 'b'), 'keep text only')
+    if (toggleOn(runPropertiesOf(d.documentXml, 'נטוי מודבק') ?? '', 'i')) throw new Error('text only kept the italic')
+    if ((await fdv()).blockCount !== blocks) throw new Error(`blocks ${blocks} -> ${(await fdv()).blockCount}`)
+    // the whole paste is one undo step
+    await page.keyboard.press('Control+z')
+    await waitFor('the paste undone in one step', async () => !(await pageParagraphs(page)).some((p) => p.includes('מודבק')), 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await pageParagraphs(page)).slice(-5))}`) })
+    if ((await fdv()).blockCount !== blocks - 2) throw new Error(`after undo ${(await fdv()).blockCount} blocks, expected ${blocks - 2}`)
+    return 'keep source -> merge (red gone, bold kept, no heading) -> text only (plain); one Ctrl+Z took the paste back'
+  })
+
+  await check('notebook: rich paste from a web page (divs, <br>, bold by CSS)', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    const html = '<meta charset="utf-8"><div style="font-weight: 700; color: rgb(0, 0, 0);">אינטרנט מודגש</div><div>שורה<br>שבורה</div><ul><li>פריט ברשימה</li></ul>'
+    await dispatchPaste(html, 'אינטרנט מודגש\nשורה\nשבורה\nפריט ברשימה')
+    await pasteDone('web HTML')
+    const shown = await pageParagraphs(page)
+    if (!shown.includes('אינטרנט מודגש') || !shown.some((p) => p.replace(/\s/g, ' ') === 'שורה שבורה' || p === 'שורה\nשבורה') || !shown.includes('פריט ברשימה'))
+      throw new Error(`page: ${JSON.stringify(shown.slice(-5))}`)
+    const d = await saveAndRead((x) => x.paragraphs.includes('פריט ברשימה'), 'web paste')
+    if (!toggleOn(runPropertiesOf(d.documentXml, 'אינטרנט מודגש') ?? '', 'b')) throw new Error('the CSS bold was not pasted')
+    if (!/<w:br\/>/.test(paragraphOf(d.documentXml, 'שבורה'))) throw new Error(`the <br> is not a line break: ${paragraphOf(d.documentXml, 'שבורה').slice(0, 300)}`)
+    return 'CSS bold, a <br> as a line break, a list item as a paragraph'
+  })
+
+  await check('notebook: cut and paste back (Ctrl+X, Ctrl+V), the browser never pastes by itself', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('לגזירה והחזרה', { delay: 15 })
+    await settle()
+    await page.keyboard.press('Shift+Home')
+    await page.keyboard.press('Control+x')
+    await waitFor('cut', async () => !(await pageParagraphs(page)).includes('לגזירה והחזרה'), 15_000)
+    await settle()
+    const html = await page.evaluate(async () => { try { const items = await navigator.clipboard.read(); for (const i of items) if (i.types.includes('text/plain')) return await (await i.getType('text/plain')).text() } catch (e) { return 'read failed: ' + e } return '' })
+    await page.keyboard.press('Control+v')
+    let how = 'OS clipboard + Ctrl+V'
+    try {
+      await waitFor('pasted back', async () => (await pageParagraphs(page)).includes('לגזירה והחזרה'), 10_000)
+    } catch {
+      how = `the OS clipboard paste was not seen (clipboard read: ${JSON.stringify(html)}); a paste event with that text`
+      await dispatchPaste(null, 'לגזירה והחזרה')
+      await waitFor('pasted back', async () => (await pageParagraphs(page)).includes('לגזירה והחזרה'), 10_000)
+    }
+    await pasteDone('paste back')
+    // the browser never inserted HTML of its own: no <b>/<span style> elements foreign to the renderer in the text
+    const foreign = await page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root] meta, [data-fast-doc-view-text-root] [class^="Mso"]')].length)
+    if (foreign > 0) throw new Error(`${foreign} element(s) the browser pasted by itself`)
+    await saveAndRead((x) => x.paragraphs.includes('לגזירה והחזרה'), 'cut and paste back')
+    return how
+  })
+
+  await check('notebook: Format Painter (Ctrl+Shift+C / V, once, sticky, Esc)', async () => {
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('מקורמברשת', { delay: 15 })
+    await settle()
+    await page.keyboard.press('Shift+Home')
+    await page.keyboard.press('Control+b'); await sleep(400)
+    await page.keyboard.press('Control+i'); await sleep(400)
+    await page.keyboard.press('End')
+    for (const word of ['יעדמקשים', 'יעדפעם', 'יעדדביקא', 'יעדדביקב', 'יעדאחרי']) {
+      await page.keyboard.press('Enter')
+      await page.keyboard.type(word, { delay: 15 })
+    }
+    await settle()
+    await waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
+    // keys: copy at the source, paste onto a selection
+    await doubleClickWord('מקורמברשת')
+    await page.keyboard.press('Control+Shift+KeyC')
+    const copied = (await clipboardState()).copiedFormat
+    if (!copied?.run?.bold || !copied.run.italic) throw new Error(`copied ${JSON.stringify(copied)}`)
+    await doubleClickWord('יעדמקשים')
+    await page.keyboard.press('Control+Shift+KeyV')
+    await sleep(800)
+    // once: one click on the brush, one selection painted, then off
+    await doubleClickWord('מקורמברשת')
+    const brush = page.locator('[data-test="ribbon-format-painter"]')
+    await brush.click()
+    await waitFor('the brush on (once)', async () => (await clipboardState()).painter === 'once', 5_000)
+    await dragSelectWord('יעדפעם')
+    await waitFor('the brush off after one use', async () => (await clipboardState()).painter === null, 5_000)
+    // sticky: a double click, two selections painted, Esc ends it
+    await doubleClickWord('מקורמברשת')
+    await brush.dblclick()
+    await waitFor('the brush on (sticky)', async () => (await clipboardState()).painter === 'sticky', 5_000)
+    await dragSelectWord('יעדדביקא')
+    await dragSelectWord('יעדדביקב')
+    if ((await clipboardState()).painter !== 'sticky') throw new Error('the sticky brush went off')
+    await page.keyboard.press('Escape')
+    await waitFor('Esc ends the brush', async () => (await clipboardState()).painter === null, 5_000)
+    await dragSelectWord('יעדאחרי')
+    await sleep(800)
+    await waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
+    const d = await saveAndRead((x) => x.paragraphs.includes('יעדאחרי'), 'format painter')
+    const painted = ['יעדמקשים', 'יעדפעם', 'יעדדביקא', 'יעדדביקב'].filter((w) => { const r = runPropertiesOf(d.documentXml, w) ?? ''; return toggleOn(r, 'b') && toggleOn(r, 'i') })
+    if (painted.length !== 4) throw new Error(`painted ${JSON.stringify(painted)} of 4`)
+    const after = runPropertiesOf(d.documentXml, 'יעדאחרי') ?? ''
+    if (toggleOn(after, 'b')) throw new Error('a selection after Esc was painted')
+    await shot('04-format-painter')
+    return 'keys, once and sticky painted bold + italic; Esc ended the brush (the next selection unpainted)'
   })
 
   await check('notebook: bold / italic / underline and a heading style (docx)', async () => {
@@ -394,9 +609,25 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.press('Enter')
     const relayout = await page.evaluate(() => window.__nbRelayout)
     if (!Number.isFinite(relayout)) throw new Error('no new block on the pages within 10 s of Enter')
+    const viaModelBefore = (await fdv()).editorKeysViaModel
+    const reasonsBefore = (await fdv()).editorKeysViaModelReasons ?? {}
+    const perfBeforeLine = await takePerf()
     await page.keyboard.type('שורה בעמודים', { delay: 15 })
     await settle()
-    const perf = await takePerf()
+    // keys typed while the pages lay the new paragraph out go through the model, one service edit each: waited for, not lost
+    await waitFor('the typed line on the pages', async () => (await pageParagraphs(page)).includes('שורה בעמודים'), 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: the keys after Enter did not all reach the page within 15 s: ${JSON.stringify((await pageParagraphs(page)).slice(-3))}`) })
+    const lineKeys = (await takePerf()).filter((p) => p.key.length === 1).map((p) => p.ms)
+    const viaModel = (await fdv()).editorKeysViaModel - viaModelBefore
+    result('pages.afterEnter.keydown-to-paint.median.ms', fmt(median(lineKeys))); result('pages.afterEnter.keydown-to-paint.max.ms', fmt(max(lineKeys)))
+    result('pages.afterEnter.keysViaModel', viaModel)
+    const reasonsAfter = (await fdv()).editorKeysViaModelReasons ?? {}
+    const reasons = Object.fromEntries(Object.entries(reasonsAfter).map(([k, v]) => [k, v - (reasonsBefore[k] ?? 0)]).filter(([, v]) => v > 0))
+    log(`pages after Enter: keys via the model, by reason: ${JSON.stringify(reasons)}`)
+    // every key typed while the pages lay the new paragraph out is typed in the page (the replaced page stays drawn until
+    // its replacement is filled, VS Code viewLayer.ts _finishRenderingInvalidLines): none through the model
+    if (viaModel !== 0) throw new Error(`${viaModel} key(s) after Enter went through the model: ${JSON.stringify(reasons)}`)
+    const perf = [...perfBeforeLine, ...lineKeys.map((ms) => ({ key: 'x', ms }))]
     const keys = perf.filter((p) => p.key.length === 1).map((p) => p.ms)
     result('pages.keydown-to-paint.char.median.ms', fmt(median(keys))); result('pages.enter-relayout.ms', fmt(relayout))
     const shown = await pageParagraphs(page)
@@ -408,7 +639,62 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       })
       throw new Error(`page: ${JSON.stringify(shown)}; caret ${JSON.stringify(caret)}`)
     }
+    // a Pages relayout of the row while a key is still in flight, then the next key: both land in order, the caret after them
+    const caretNow = () => page.evaluate(() => {
+      const sel = getSelection(); const n = sel?.anchorNode; const el = n && (n.nodeType === 1 ? n : n.parentElement)
+      const b = el?.closest('.paged-block[data-block]')
+      if (!b) return null
+      const r = document.createRange(); r.selectNodeContents(b); r.setEnd(sel.anchorNode, sel.anchorOffset)
+      return { block: Number(b.dataset.block), offset: r.toString().length, text: b.textContent }
+    })
+    const lineCaret = await caretNow()
+    // (the row's text may carry a note mark drawn after it, e.g. "1")
+    if (!lineCaret || !lineCaret.text.startsWith('שורה בעמודים') || lineCaret.offset !== 'שורה בעמודים'.length) throw new Error(`the caret is not at the end of the typed line: ${JSON.stringify(lineCaret)}`)
+    await page.keyboard.type('ס')                                     // in flight ...
+    await page.evaluate((b) => window.__fastDocViewTest.refetchRange(b, b), lineCaret.block)   // ... while the row is laid out again
+    await page.keyboard.type('ע')                                     // the next key
+    await waitFor('both keys around the relayout, in order', async () => (await pageParagraphs(page)).includes('שורה בעמודיםסע'), 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await pageParagraphs(page)).slice(-3))}`) })
+    await settle()
+    const caretAfter = await caretNow()
+    if (!caretAfter || caretAfter.block !== lineCaret.block || caretAfter.offset !== 'שורה בעמודיםסע'.length)
+      throw new Error(`the caret after the relayout and the next key: ${JSON.stringify(caretAfter)}, want block ${lineCaret.block} offset ${'שורה בעמודיםסע'.length}`)
+    await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace')
+    await waitFor('the two keys taken back', async () => (await pageParagraphs(page)).includes('שורה בעמודים'), 15_000)
+    // Ctrl+Z, then a key at once: the key lands after the undone text, never on the row as it was drawn before the undo
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await waitFor('the continuous view', async () => !(await page.evaluate(() => !!document.querySelector('.paged-block[data-block]'))), 15_000)
+    await caretToEnd()
+    await page.keyboard.type('צק', { delay: 15 })
+    const typedRow = await waitFor('typed before the undo', async () => (await pageParagraphs(page)).find((p) => p.endsWith('צק')), 15_000)
+    const rowBefore = typedRow.slice(0, -2)
+    await settle()
+    await page.keyboard.press('Control+z')
+    await page.keyboard.type('ר')
+    await waitFor('the key after the undo', async () => (await pageParagraphs(page)).includes(rowBefore + 'ר'), 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: want ${JSON.stringify(rowBefore + 'ר')}; rows ${JSON.stringify((await pageParagraphs(page)).slice(-4))}`) })
+    await settle()
+    if ((await pageParagraphs(page)).some((p) => p.includes('צק'))) throw new Error('Ctrl+Z then a key: the undone typing is back')
+    await page.keyboard.press('Backspace')
+    await waitFor('the key taken back', async () => (await pageParagraphs(page)).includes(rowBefore) && !(await pageParagraphs(page)).includes(rowBefore + 'ר'), 15_000)
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
     await saveAndRead((d) => d.paragraphs.some((p) => p.endsWith('בעמודים')) && d.paragraphs.includes('שורה בעמודים'), 'Pages-view typing')
+    // fast scrolling while the pages lay an Enter out: no page left hidden (a replaced page's swap) or stuck loading
+    {
+      const pagesBox = await page.evaluate(() => { const r = document.querySelector('.paged-page')?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + Math.min(r.height / 2, 200) } : null })
+      if (pagesBox) await page.mouse.move(pagesBox.x, pagesBox.y)
+      await page.keyboard.press('Enter')
+      for (let i = 0; i < 12; i++) await page.mouse.wheel(0, i % 4 < 2 ? 1500 : -1500)
+      await page.keyboard.press('Backspace')
+      const pageState = () => page.evaluate(() => {
+        const shown = [...document.querySelectorAll('.paged-page')].filter((p) => { const r = p.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.width > 0 })
+        return { shown: shown.length, hidden: shown.filter((p) => p.style.visibility === 'hidden').length, loading: shown.filter((p) => p.classList.contains('paged-page-loading')).length,
+          retiring: document.querySelectorAll('.paged-page[data-retiring]').length }
+      })
+      await waitFor('every visible page drawn after fast scrolling during a relayout', async () => { const st = await pageState(); return st.shown > 0 && st.hidden === 0 && st.loading === 0 && st.retiring === 0 }, 15_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageState())}`) })
+      log(`pages after fast scrolling during a relayout: ${JSON.stringify(await pageState())}`)
+    }
     await shot('06-pages-typed')
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     return `key ${fmt(median(keys))} ms median, Enter relayout ${fmt(relayout)} ms`
@@ -584,54 +870,6 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     return `the file's copy landed on offset ${'טאב\tבגד '.length} (after a tab); the key replaced the match`
   })
 
-  await check('notebook: find in a paragraph taller than the viewport: no scroll when the match shows, centred when not', async () => {
-    await caretToEnd()
-    await page.keyboard.press('Enter')
-    const words = (n) => Array.from({ length: n }, (_, i) => `מילה${i % 10}`).join(' ')
-    await page.evaluate((text) => window.__fastDocViewTest.pastePlain(text), `${words(2500)} כתום ${words(300)}`)
-    await settle()
-    const geometry = () => page.evaluate(() => {
-      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
-      const row = [...document.querySelectorAll('[data-index]')].find((r) => r.textContent.includes('כתום'))
-      const view = host.getBoundingClientRect()
-      const box = row?.getBoundingClientRect()
-      const highlight = CSS.highlights.get('fast-doc-view-inactive-selection')
-      const range = highlight && [...highlight][0]
-      const sel = range?.toString() === 'כתום' ? range.getBoundingClientRect() : null
-      return { scrollTop: host.scrollTop, viewTop: view.top, viewHeight: view.height, rowTop: box?.top ?? null, rowHeight: box?.height ?? 0,
-               match: sel && { top: sel.top - view.top, bottom: sel.bottom - view.top } }
-    })
-    await waitFor('the tall paragraph drawn', async () => { const g = await geometry(); return g.rowHeight > g.viewHeight * 1.5 }, 15_000)
-      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await geometry())}`) })
-    // the paragraph's top at the viewport's top: the match (near its end) is below the viewport
-    await page.evaluate(() => {
-      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
-      const row = [...document.querySelectorAll('[data-index]')].find((r) => r.textContent.includes('כתום'))
-      host.scrollTop += row.getBoundingClientRect().top - host.getBoundingClientRect().top
-    })
-    await sleep(300)
-    const findOnce = async () => {
-      await page.keyboard.press('Control+f')
-      const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
-      await input.waitFor({ timeout: 5_000 })
-      await input.fill('כתום')
-      await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'כתום' && !st.isSearching && st.matchCount === 1 }, 15_000)
-      await input.press('Enter')
-      await waitFor('the match selected', async () => !!(await geometry()).match, 15_000)
-      await sleep(800)                                     // a smooth scroll ends
-      return geometry()
-    }
-    const first = await findOnce()
-    const mid = (first.match.top + first.match.bottom) / 2
-    if (Math.abs(mid - first.viewHeight / 2) > 40) throw new Error(`not centred: ${JSON.stringify(first)}`)
-    await page.keyboard.press('Escape')
-    // the match now shows (the paragraph still taller than the viewport): a second find does not scroll
-    const second = await findOnce()
-    if (Math.abs(second.scrollTop - first.scrollTop) > 1) throw new Error(`scrolled though the match showed: ${first.scrollTop} -> ${second.scrollTop}`)
-    await page.keyboard.press('Escape')
-    return `paragraph ${Math.round(first.rowHeight)} px in a ${Math.round(first.viewHeight)} px viewport; hidden match centred (middle at ${Math.round(mid)} px); shown match not scrolled`
-  })
-
   await check('notebook: an Enter drawn while a save is out counts its row once', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')
@@ -668,6 +906,202 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     return `${before} -> ${after} blocks, ${shownBefore} -> ${shownAfter.length} shown rows; ${wholeAfter - wholeBefore} own edit(s) came back whole; the saved file has the two rows once`
   })
 
+  await check('notebook: Ctrl+End while keys still wait in the model goes past them (no key split off)', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    const nonEmpty = async () => (await pageParagraphs(page)).filter((x) => x !== '')
+    const before = await nonEmpty()
+    try {
+      // a paste held in the queue (test gate): the keys after it wait in the editor's own queue, not in the file yet
+      await page.evaluate(() => {
+        window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve })
+        const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+        const dt = new DataTransfer(); dt.setData('text/plain', 'קצה')
+        host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+      })
+      await page.keyboard.type('אב')
+      await page.keyboard.press('Control+End')
+      await page.keyboard.type('ס')
+    } finally {
+      await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    }
+    await waitFor('the keys in order, the last after Ctrl+End', async () => (await nonEmpty()).at(-1) === 'קצהאבס', 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify((await nonEmpty()).slice(-3))} before ${JSON.stringify(before.slice(-2))}`) })
+    return 'paste, two queued keys, Ctrl+End, a key: "קצהאבס"'
+  })
+
+  await check('notebook: an arrow key while keys still wait in the model moves from the model caret', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    const nonEmpty = async () => (await pageParagraphs(page)).filter((x) => x !== '')
+    try {
+      await page.evaluate(() => {
+        window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve })
+        const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+        const dt = new DataTransfer(); dt.setData('text/plain', 'חץ')
+        host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+      })
+      await page.keyboard.type('אב')
+      // right-to-left text: ArrowRight steps one letter back (before the ב)
+      await page.keyboard.press('ArrowRight')
+      await page.keyboard.type('ס')
+    } finally {
+      await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    }
+    await waitFor('the key one letter back from the end', async () => (await nonEmpty()).at(-1) === 'חץאסב', 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify((await nonEmpty()).slice(-2))}`) })
+    await saveAndRead((d) => d.paragraphs.includes('חץאסב'), 'the arrow-in-turn line')
+    return 'paste, two queued keys, ArrowRight (RTL: back), a key: "חץאסב" (page and docx)'
+  })
+
+  await check('notebook: a queued arrow steps over a whole pointed letter (strings.ts prevCharLength)', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    const nonEmpty = async () => (await pageParagraphs(page)).filter((x) => x !== '')
+    // shin with its dot and qamats, then bet with dagesh and segol: two letters, three units each
+    const pointed = 'שָׁבֶּ'
+    try {
+      await page.evaluate((text) => {
+        window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve })
+        const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+        const dt = new DataTransfer(); dt.setData('text/plain', text)
+        host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+      }, pointed)
+      // right-to-left: ArrowRight steps back over the whole pointed bet
+      await page.keyboard.press('ArrowRight')
+      await page.keyboard.type('ס')
+    } finally {
+      await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    }
+    const want = 'שָׁסבֶּ'
+    await waitFor('the key between the two pointed letters', async () => (await nonEmpty()).at(-1) === want, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify((await nonEmpty()).slice(-2))}`) })
+    await saveAndRead((d) => d.paragraphs.includes(want), 'the pointed line')
+    return 'paste of two pointed letters, ArrowRight, a key: between them (page and docx)'
+  })
+
+  // keys queued behind an edit still out (the edit gate holds it): each runs in turn from the model's caret
+  const gatedPaste = async (text, keys) => {
+    try {
+      await page.evaluate((t) => {
+        window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve })
+        const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+        const dt = new DataTransfer(); dt.setData('text/plain', t)
+        host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer: dt, bubbles: true, cancelable: true }))
+      }, text)
+      await keys()
+    } finally {
+      await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+    }
+  }
+  const rowsNow = async () => (await pageParagraphs(page)).filter((x) => x !== '')
+
+  await check('notebook: word moves (Ctrl+Left / Ctrl+Right, VS Code WordOperations), queued and at once', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    // queued: right-to-left, so Ctrl+Right goes back to the start of the last word
+    await gatedPaste('אחת שתיים שלוש', async () => {
+      await page.keyboard.press('Control+ArrowRight')
+      await page.keyboard.type('ק')
+    })
+    await waitFor('the key at the last word\'s start', async () => (await rowsNow()).at(-1) === 'אחת שתיים קשלוש', 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await settle()
+    // at once (nothing queued): End, two words back, a key
+    await page.keyboard.press('End')
+    await page.keyboard.press('Control+ArrowRight')
+    await page.keyboard.press('Control+ArrowRight')
+    await page.keyboard.type('ז')
+    await waitFor('the key two words back', async () => (await rowsNow()).at(-1) === 'אחת זשתיים קשלוש', 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await settle()
+    // Ctrl+Left (forward in right-to-left text) to the end of the next word, a key
+    await page.keyboard.press('Home')
+    await page.keyboard.press('Control+ArrowLeft')
+    await page.keyboard.type('ע')
+    await waitFor('the key at the first word\'s end', async () => (await rowsNow()).at(-1) === 'אחתע זשתיים קשלוש', 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await saveAndRead((d) => d.paragraphs.includes('אחתע זשתיים קשלוש'), 'word moves')
+    return 'queued Ctrl+Right and at-once Ctrl+Right x2, Ctrl+Left: "אחתע זשתיים קשלוש" (page and docx)'
+  })
+
+  await check('notebook: queued Home / End, Up / Down, PageUp / PageDown move from the model caret', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('עליון')
+    await page.keyboard.press('Enter')
+    await settle()
+    // Home / End queued
+    await gatedPaste('ראשון', async () => { await page.keyboard.press('Home'); await page.keyboard.type('ט') })
+    await waitFor('queued Home', async () => (await rowsNow()).at(-1) === 'טראשון', 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await settle()
+    await page.keyboard.press('Home')
+    await gatedPaste('ג', async () => { await page.keyboard.press('End'); await page.keyboard.type('ד') })
+    await waitFor('queued End', async () => (await rowsNow()).at(-1) === 'גטראשוןד', 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await settle()
+    // Up queued: the key goes into the row above; Down queued back: the key into the last row
+    await gatedPaste('ה', async () => { await page.keyboard.press('ArrowUp'); await page.keyboard.type('ו') })
+    await waitFor('queued Up', async () => { const r = await rowsNow(); return r.at(-1) === 'גטראשוןדה' && r.at(-2).includes('ו') && r.at(-2).length === 'עליון'.length + 1 }, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await settle()
+    await gatedPaste('י', async () => { await page.keyboard.press('ArrowDown'); await page.keyboard.type('ל') })
+    await waitFor('queued Down', async () => { const r = await rowsNow(); return r.at(-2).includes('וי') && r.at(-1).includes('ל') && r.at(-1).length === 'גטראשוןדה'.length + 1 }, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await rowsNow()).slice(-2))}`) })
+    await settle()
+    // PageUp queued: the key lands in a row above the paste's; PageDown queued: in a row below it
+    const all = async () => pageParagraphs(page)
+    const before = await all()
+    const count = (rows, letter) => rows.join('').split(letter).length - 1
+    await gatedPaste('מ', async () => { await page.keyboard.press('PageUp'); await page.keyboard.type('נ') })
+    await waitFor('queued PageUp', async () => { const r = await all(); return count(r, 'נ') === count(before, 'נ') + 1 && count(r, 'מ') === count(before, 'מ') + 1 }, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await all()).slice(-6))}`) })
+    await settle()
+    const afterUp = await all()
+    const pastedUp = afterUp.length - 1 - [...afterUp].reverse().findIndex((x) => x.includes('מ'))
+    const newN = afterUp.findIndex((x, i) => x.split('נ').length - 1 > (before[i] ?? '').split('נ').length - 1)
+    if (!(newN >= 0 && newN < pastedUp)) throw new Error(`queued PageUp: the key in row ${newN}, the paste in row ${pastedUp} (want above)`)
+    await page.keyboard.press('Control+Home')
+    await settle()
+    const base = await saveAndRead(() => true, 'before PageDown')
+    await gatedPaste('ס', async () => { await page.keyboard.press('PageDown'); await page.keyboard.type('ת') })
+    // read from the saved file: the row PageDown lands in may be off the drawn window
+    const saved = await saveAndRead((d) => count(d.paragraphs, 'ס') === count(base.paragraphs, 'ס') + 1 && count(d.paragraphs, 'ת') === count(base.paragraphs, 'ת') + 1, 'queued PageDown')
+    const rowS = saved.paragraphs.findIndex((x) => x.startsWith('ס'))
+    const rowT = saved.paragraphs.findIndex((x, i) => i > rowS && x.includes('ת'))
+    if (!(rowS >= 0 && rowT > rowS)) throw new Error(`queued PageDown: the key in row ${rowT}, the paste in row ${rowS} (want below)`)
+    return `queued Home, End, Up, Down; PageUp (key row ${newN} above paste row ${pastedUp}), PageDown (key row ${rowT} below paste row ${rowS})`
+  })
+
+  await check('notebook: a caret put in the final section mark (a click there) goes to the last paragraph\'s end; the key lands there', async () => {
+    await page.keyboard.press('Control+End')
+    await settle()
+    const base = await saveAndRead(() => true, 'before the section-mark caret')
+    const lastRow = base.paragraphs.length - 1
+    const put = await page.evaluate(() => {
+      const roots = [...document.querySelectorAll('[data-index] [data-fast-doc-view-text-root]')]
+      const indexOf = (r) => Number(r.closest('[data-index]').getAttribute('data-index'))
+      const last = roots.sort((a, b) => indexOf(a) - indexOf(b)).at(-1)
+      if (!last) return null
+      const range = document.createRange(); range.setStart(last, 0); range.collapse(true)
+      const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range)
+      return { index: indexOf(last), text: last.textContent }
+    })
+    if (!put) throw new Error('no drawn block to put the caret in')
+    if (put.index !== lastRow + 1) throw new Error(`the last drawn block ${put.index} is not the section mark (want ${lastRow + 1})`)
+    await settle()
+    await page.keyboard.type('ש')
+    const saved = await saveAndRead((d) => d.paragraphs.join('').split('ש').length === base.paragraphs.join('').split('ש').length + 1, 'section-mark caret key')
+    if (saved.paragraphs.length !== base.paragraphs.length) throw new Error(`a paragraph was added: ${saved.paragraphs.length} vs ${base.paragraphs.length}`)
+    if (saved.paragraphs[lastRow] !== base.paragraphs[lastRow] + 'ש') throw new Error(`the key is not at the last paragraph's end: ${JSON.stringify(saved.paragraphs.slice(-2))} (caret put in block ${put.index})`)
+    return `caret put in block ${put.index} (${JSON.stringify(put.text)}); the key at the end of row ${lastRow}`
+  })
+
   await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {
     await caretToEnd()
     const before = await pageParagraphs(page)
@@ -683,7 +1117,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       // the empty block the document ends with (its section) stays
       const p = (await pageParagraphs(page)).filter((x) => x !== '')
       return p.length === 1 && p[0] === 'ט'
-    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
+    }, 15_000).catch(async (e) => { const f = await fdv(); throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}; editorIdle ${f?.editorIdle}, pending ${f?.editorPendingInputs}, focus ${await page.evaluate(() => document.activeElement?.className)}`) })
     await page.keyboard.press('Control+z')
     await waitFor('one undo brings the text back with the paste', async () => {
       const p = (await pageParagraphs(page)).filter((x) => x !== '')
@@ -707,6 +1141,11 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
   await check('notebook: 50k paragraphs pasted and saved', async () => {
     const lines = Array.from({ length: 50_000 }, (_, i) => `שורה ${i}`).join('\n')
     await page.locator('[data-fast-doc-view-text-root]:visible').last().click()
+    // the click can land beside the text (an empty last row): the editing host takes the focus, as a user's click would
+    await page.evaluate(() => {
+      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+      if (host && !host.contains(document.activeElement)) host.focus()
+    })
     await page.keyboard.press('Control+End')
     await page.evaluate((text) => window.__fastDocViewTest.pastePlain(text), lines)
     await waitFor('50k paragraphs', async () => (await fdv()).blockCount >= 50_000, 60_000)
@@ -715,6 +1154,33 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await saveAndRead((d) => d.paragraphs.length >= 50_000, '50k paragraphs pasted')
     big = true
     return `${(await fdv()).blockCount} blocks`
+  })
+
+  await check('notebook: rich paste 1 MB / 10 MB on 50k paragraphs (one edit each, undone)', async () => {
+    if (!big) throw new Error('no 50k document')
+    const richHtml = (n) => '<html><body>' + Array.from({ length: n }, (_, i) => `<p class=MsoNormal>שורה ${i} עם <b>מילים מודגשות</b> ועוד <i><span style='color:#C00000'>טקסט נטוי צבעוני לבדיקת מהירות ההדבקה</span></i></p>`).join('') + '</body></html>'
+    const out = []
+    for (const [label, n] of [['1MB', 4_000], ['10MB', 40_000]]) {
+      const html = richHtml(n)
+      const before = (await fdv()).blockCount
+      await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(25_000))
+      await sleep(500)
+      await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+      await settle()
+      const t0 = Date.now()
+      await dispatchPaste(html, 'x')
+      await waitFor(`${label}: the paragraphs in`, async () => (await fdv()).blockCount >= before + n - 1, 120_000)
+      const inMs = Date.now() - t0
+      await pasteDone(label)
+      const doneMs = Date.now() - t0
+      result(`rich-paste-${label}-ms`, inMs)
+      result(`rich-paste-${label}-settled-ms`, doneMs)
+      out.push(`${label} (${(html.length / 1e6).toFixed(1)} MB HTML): ${inMs} ms to the block count, ${doneMs} ms settled`)
+      await page.keyboard.press('Control+z')
+      await waitFor(`${label}: undone`, async () => (await fdv()).blockCount === before, 120_000)
+      await waitFor('the undo done', async () => (await fdv()).editorIdle === true, 60_000)
+    }
+    return out.join('; ')
   })
 
   await check('notebook: find lands on an off-screen match: inside the viewport, an inactive selection while the bar has the focus', async () => {
@@ -831,6 +1297,12 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const after = await page.evaluate(() => window.__fastDocViewTest.pagesState())
     if (after?.lastError) throw new Error(`pages: ${after.lastError}`)
     result('pages.refetch50k.ms', ms)
+    const watch = (await fdv()).editorRedrawWatchCost
+    if (watch) {
+      result('redrawWatch.batches', watch.batches); result('redrawWatch.records', watch.records); result('redrawWatch.roots', watch.roots)
+      result('redrawWatch.total.ms', fmt(watch.ms)); result('redrawWatch.maxBatch.ms', fmt(watch.maxMs))
+      result('redrawWatch.perRecord.ms', fmt(watch.records ? watch.ms / watch.records : 0))
+    }
     result('pages.refetch50k.dirtyBlocks', after.dirtyBlocks)
     result('pages.refetch50k.editPasses', after.editPasses - before.editPasses)
     if (!(after.dirtyBlocks > count / 2)) throw new Error(`most blocks should wait until shown: dirty ${after.dirtyBlocks} of ${count}`)
@@ -888,6 +1360,146 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
   // the runner has no library: the home page's library calls fail (not the notebook's doing)
   // the browser's ResizeObserver loop notice is a deferred-delivery report, not a failure (the observers get the sizes next frame)
   const noise = (e) => /ResizeObserver loop completed with undelivered notifications/.test(e) || /no seforim database is configured/.test(e) || (noDictionary && /no spell checking dictionary/i.test(e))
+  // last: its paragraph taller than the viewport hides the rows the checks above read
+  await check('notebook: find in a paragraph taller than the viewport: no scroll when the match shows, centred when not', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    const words = (n) => Array.from({ length: n }, (_, i) => `מילה${i % 10}`).join(' ')
+    // the match well inside the paragraph: 2500 words before it (its top far below the paragraph's top, so the paragraph's
+    // top at the viewport's top leaves it hidden) and 300 after (the paragraph goes on past it: its box, not the match's,
+    // is taller than the viewport, and the match is not where the caret of Ctrl+End would sit)
+    await page.evaluate((text) => window.__fastDocViewTest.pastePlain(text), `${words(2500)} כתום ${words(300)}`)
+    await settle()
+    const geometry = () => page.evaluate(() => {
+      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+      const row = [...document.querySelectorAll('[data-index]')].find((r) => r.textContent.includes('כתום'))
+      const view = host.getBoundingClientRect()
+      const box = row?.getBoundingClientRect()
+      const highlight = CSS.highlights.get('fast-doc-view-inactive-selection')
+      const range = highlight && [...highlight][0]
+      const sel = range?.toString() === 'כתום' ? range.getBoundingClientRect() : null
+      return { scrollTop: host.scrollTop, viewTop: view.top, viewHeight: view.height, rowTop: box?.top ?? null, rowHeight: box?.height ?? 0,
+               match: sel && { top: sel.top - view.top, bottom: sel.bottom - view.top } }
+    })
+    await waitFor('the tall paragraph drawn', async () => { const g = await geometry(); return g.rowHeight > g.viewHeight * 1.5 }, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await geometry())}`) })
+    // the paragraph's top at the viewport's top: the match (near its end) is below the viewport
+    await page.evaluate(() => {
+      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+      const row = [...document.querySelectorAll('[data-index]')].find((r) => r.textContent.includes('כתום'))
+      host.scrollTop += row.getBoundingClientRect().top - host.getBoundingClientRect().top
+    })
+    await sleep(300)
+    const findOnce = async () => {
+      await page.keyboard.press('Control+f')
+      const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+      await input.waitFor({ timeout: 5_000 })
+      await input.fill('כתום')
+      await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'כתום' && !st.isSearching && st.matchCount === 1 }, 15_000)
+      await input.press('Enter')
+      await waitFor('the match selected', async () => !!(await geometry()).match, 15_000)
+      await sleep(800)                                     // a smooth scroll ends
+      return geometry()
+    }
+    const first = await findOnce()
+    const mid = (first.match.top + first.match.bottom) / 2
+    if (Math.abs(mid - first.viewHeight / 2) > 40) throw new Error(`not centred: ${JSON.stringify(first)}`)
+    await page.keyboard.press('Escape')
+    // the match now shows (the paragraph still taller than the viewport): a second find does not scroll
+    const second = await findOnce()
+    if (Math.abs(second.scrollTop - first.scrollTop) > 1) throw new Error(`scrolled though the match showed: ${first.scrollTop} -> ${second.scrollTop}`)
+    await page.keyboard.press('Escape')
+    return `paragraph ${Math.round(first.rowHeight)} px in a ${Math.round(first.viewHeight)} px viewport; hidden match centred (middle at ${Math.round(mid)} px); shown match not scrolled`
+  })
+
+  await check('notebook: find never takes part of a custom note mark (w:customMarkFollows), page and service agree', async () => {
+    // a notebook file holding "אב", a footnote whose custom mark is "גד", then "הו" (as Word writes a custom mark)
+    const markTitle = 'מחברת סימון'
+    const markFile = path.join(folder, `${markTitle}.docx`)
+    const parts = path.join(scratch, `custom-mark-${Date.now()}`)
+    const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    const files = {
+      '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>',
+      '_rels/.rels': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+      'word/_rels/document.xml.rels': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/></Relationships>',
+      'word/document.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body><w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>אב</w:t></w:r><w:r><w:footnoteReference w:customMarkFollows="1" w:id="1"/><w:t>גד</w:t></w:r><w:r><w:t>הו</w:t></w:r></w:p><w:sectPr/></w:body></w:document>`,
+      'word/footnotes.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes ${W}><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote><w:footnote w:id="1"><w:p><w:r><w:t>הערה בסימן</w:t></w:r></w:p></w:footnote></w:footnotes>`,
+    }
+    for (const [name, xml] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(parts, name)), { recursive: true })
+      fs.writeFileSync(path.join(parts, name), xml, 'utf8')
+    }
+    // entries named with '/' (Windows PowerShell's ZipFile.CreateFromDirectory writes '\\', which is not a package part name)
+    const entries = Object.keys(files).map((name) => `@('${name}', '${path.join(parts, name)}')`).join(', ')
+    const zip = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+      `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression; if (Test-Path '${markFile}') { Remove-Item '${markFile}' }
+$fs = [IO.File]::Open('${markFile}', 'CreateNew'); $z = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create)
+foreach ($e in @(${entries})) { $w = $z.CreateEntry($e[0]).Open(); $b = [IO.File]::ReadAllBytes($e[1]); $w.Write($b, 0, $b.Length); $w.Dispose() }
+$z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
+    if (zip.status !== 0) throw new Error('writing the custom-mark docx failed: ' + zip.stderr)
+    await page.evaluate(([id, title]) => {
+      window.__khTestNotebookBooks = { ...window.__khTestNotebookBooks, [id]: { title, categoryPath: [] } }
+      window.__khTest.tabStore.openTab({ route: '/notebooks', bookId: id, title })
+    }, [BOOK_ID + 1, markTitle])
+    await waitFor('the custom-mark notebook drawn', async () => (await pageParagraphs(page)).includes('אבגדהו'), 30_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
+    // the continuous view (an earlier check may leave Pages on), drawn again
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await waitFor('the continuous view drawn', async () => !(await page.evaluate(() => !!document.querySelector('.paged-block[data-block]'))) && (await pageParagraphs(page)).includes('אבגדהו'), 15_000)
+    // the row of this notebook (another notebook's tab may still hold numbered notes in the page)
+    const marked = await page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root]')]
+      .find((r) => r.textContent.includes('אבגדהו'))?.outerHTML ?? null)
+    if (!/class="note-reference"[^>]*data-note-mark-length="2"/.test(marked ?? '')) throw new Error(`the custom mark's length is not drawn: ${marked}`)
+    await caretToEnd()
+    await page.keyboard.press('Control+h')
+    const input = page.locator('.fast-doc-view-main input:not(.replace-input)').first()
+    await input.waitFor({ timeout: 5_000 })
+    const counted = {}
+    // a positive control first: the page has drawn its highlights before the 0-match queries are trusted
+    for (const [query, want] of [['גד', 1], ['בג', 0], ['ג', 0], ['דה', 0], ['בגדה', 1], ['אב', 1]]) {
+      await input.fill(query)
+      const st = await waitFor(`find "${query}"`, async () => { const s = (await fdv()).search; return !s.isSearching && s.resultsQuery === query ? s : false }, 15_000)
+      // the page's own count of the drawn row (its highlights) agrees with the service's
+      const highlightCount = () => page.evaluate(() => (CSS.highlights?.get('fast-doc-view-find')?.size ?? 0) + (CSS.highlights?.get('fast-doc-view-find-current')?.size ?? 0))
+      // drawn after the result comes (a frame or two)
+      await waitFor(`the page's highlights for "${query}"`, async () => (await highlightCount()) === want, 5_000).catch(() => undefined)
+      const highlighted = await highlightCount()
+      counted[query] = [st.matchCount, highlighted]
+      if (st.matchCount !== want || highlighted !== want) throw new Error(`"${query}": service ${st.matchCount}, page ${highlighted}, want ${want}`)
+    }
+    // Replace All over part of the mark changes nothing
+    await input.fill('ג')
+    await waitFor('find "ג" settled', async () => { const s = (await fdv()).search; return !s.isSearching && s.resultsQuery === 'ג' }, 15_000)
+    await page.locator('.replace-input').fill('ש')
+    // no match: Replace All is disabled (nothing to replace); were it enabled, a click must change nothing either
+    const replaceAll = page.locator('button.replace-all')
+    const disabled = await replaceAll.isDisabled()
+    if (!disabled) { await replaceAll.click(); await sleep(800) }
+    if (!(await pageParagraphs(page)).includes('אבגדהו')) throw new Error(`replace changed part of the mark: ${JSON.stringify(await pageParagraphs(page))}`)
+    // Replace over the WHOLE custom mark: as typing over it, the mark goes with its note reference (DocxParagraphFind.Replace)
+    await input.fill('גד')
+    await waitFor('find "גד" settled', async () => { const s = (await fdv()).search; return !s.isSearching && s.resultsQuery === 'גד' && s.matchCount === 1 }, 15_000)
+    await page.locator('.replace-input').fill('ש')
+    await replaceAll.click()
+    await waitFor('the whole mark replaced', async () => (await pageParagraphs(page)).includes('אבשהו'), 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageParagraphs(page))}`) })
+    const rowOf = () => page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root]')].find((r) => r.textContent.includes('אבשהו'))?.outerHTML ?? null)
+    await waitFor('the note reference gone', async () => !(await rowOf())?.includes('note-reference'), 10_000)
+      .catch(async () => { throw new Error(`the note's reference is still drawn after its whole mark was replaced: ${await rowOf()}`) })
+    // saved: no reference and no orphan note body (the save drops a note no reference names: Word's rule)
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Control+s')
+    let savedMark = null
+    await waitFor('the custom-mark notebook saved', async () => {
+      try { savedMark = readDocx(markFile, scratch) } catch { return false }
+      return savedMark.paragraphs.includes('אבשהו')
+    }, 20_000, 500).catch(() => { throw new Error(`saved: ${JSON.stringify(savedMark?.paragraphs)}`) })
+    if (/footnoteReference/.test(savedMark.documentXml) || savedMark.footnotesXml.includes('הערה בסימן'))
+      throw new Error(`saved after replacing the whole mark: a reference or an orphan note body is left: ${savedMark.footnotesXml.slice(0, 600)}`)
+    await page.keyboard.press('Escape')
+    return `matches (service, page): ${JSON.stringify(counted)}; Replace All of part of the mark ${disabled ? 'disabled' : 'changed nothing'}; of the whole mark: "אבשהו", the reference gone`
+  })
+
   await check('notebook: no console errors', async () => {
     const errors = consoleErrors.filter((e) => !noise(e))
     if (errors.length) throw new Error(errors.join(' | '))

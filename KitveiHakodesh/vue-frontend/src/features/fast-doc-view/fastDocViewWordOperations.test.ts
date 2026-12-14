@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'vitest'
-import { deleteWordLeftFrom, deleteWordRightTo } from './fastDocViewWordOperations'
+import { describe, expect, it, test } from 'vitest'
+import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
 
 // Expected edges worked out from VS Code's cursorWordOperations.ts deleteWordLeft (WordStart) / deleteWordRight (WordEnd).
 describe('word deletes (VS Code deleteWordLeft / deleteWordRight)', () => {
@@ -59,5 +59,33 @@ describe('word deletes (VS Code deleteWordLeft / deleteWordRight)', () => {
       expect(deleteWordLeftFrom(text, text.length), word).toBe(4)
       expect(deleteWordRightTo(word + ' כתב', 0), word).toBe(word.length)
     }
+  })
+})
+
+
+describe('word moves (VS Code moveWordLeft WordStartFast / moveWordRight WordEnd)', () => {
+  const lines = ['foo bar.baz  qux', 'שלום עולם', '']
+  const textOf = (block: number) => lines[block]
+  it('Ctrl+Left: to the start of the word before; a lone separator before a letter is skipped', () => {
+    expect(wordLeft({ block: 0, offset: 16 }, textOf)).toEqual({ block: 0, offset: 13 })
+    expect(wordLeft({ block: 0, offset: 13 }, textOf)).toEqual({ block: 0, offset: 8 })
+    // "bar.baz": from "baz" start the "." (one separator, a regular after it) is passed over to "bar"
+    expect(wordLeft({ block: 0, offset: 8 }, textOf)).toEqual({ block: 0, offset: 4 })
+    expect(wordLeft({ block: 0, offset: 4 }, textOf)).toEqual({ block: 0, offset: 0 })
+    expect(wordLeft({ block: 0, offset: 0 }, textOf)).toEqual({ block: 0, offset: 0 })
+  })
+  it('Ctrl+Right: to the end of the next word; at a paragraph end to the next paragraph', () => {
+    expect(wordRight({ block: 0, offset: 0 }, textOf, 3)).toEqual({ block: 0, offset: 3 })
+    expect(wordRight({ block: 0, offset: 3 }, textOf, 3)).toEqual({ block: 0, offset: 7 })
+    expect(wordRight({ block: 0, offset: 7 }, textOf, 3)).toEqual({ block: 0, offset: 11 })
+    expect(wordRight({ block: 0, offset: 16 }, textOf, 3)).toEqual({ block: 1, offset: 4 })
+    expect(wordRight({ block: 1, offset: 9 }, textOf, 3)).toEqual({ block: 2, offset: 0 })
+    expect(wordRight({ block: 2, offset: 0 }, textOf, 3)).toEqual({ block: 2, offset: 0 })
+  })
+  it('Ctrl+Left at a paragraph start goes to the start of the last word of the paragraph before', () => {
+    expect(wordLeft({ block: 1, offset: 0 }, textOf)).toEqual({ block: 0, offset: 13 })
+  })
+  it('a paragraph whose text is not known: no move (the caller keeps the browser\'s)', () => {
+    expect(wordLeft({ block: 1, offset: 0 }, (b) => b === 1 ? 'x' : undefined)).toBeNull()
   })
 })

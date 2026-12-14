@@ -161,6 +161,15 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   // Find / replace in the notebook (useFastDocViewFindReplace): over the reader's Ctrl+F, and over the app bar's Ctrl+H while editing.
   { id: 'doc.find', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyF'], label: L + 'findInNotebook' },
   { id: 'doc.replace', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyH'], label: L + 'replaceInNotebook' },
+  // Home > Clipboard (useFastDocViewClipboard): cut / copy / paste are the browser's events, intercepted (the page never
+  // pastes by itself); paste options = VS Code's editor.changePasteType (Ctrl+.) - a lone Ctrl after a paste opens them too, as Word
+  { id: 'doc.cut', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyX', 'Shift+Delete'], label: L + 'clipboardCut', fixed: true },
+  { id: 'doc.copy', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyC', 'Ctrl+Insert'], label: L + 'clipboardCopy', fixed: true },
+  { id: 'doc.paste', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyV', 'Shift+Insert'], label: L + 'clipboardPaste', fixed: true },
+  { id: 'doc.pasteOptions', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Period'], label: L + 'pasteOptions' },
+  // Word's Format Painter keys: copy the formatting at the selection / apply it to the selection
+  { id: 'doc.copyFormat', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Shift+KeyC'], label: L + 'copyFormatting' },
+  { id: 'doc.pasteFormat', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Shift+KeyV'], label: L + 'pasteFormatting' },
   // Insert footnote at the caret, Word's key (FastDocViewPage: the note editor opens on the new note).
   { id: 'doc.insertFootnote', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+KeyF'], label: L + 'insertFootnote' },
 

@@ -22,7 +22,8 @@ export function useFastDocViewContextMenu(options: {
   /** Editing mode: copies a selection whose rows are not all drawn (select all) - resolves true when written, false when that failed, null when it is the browser's; awaited before Word pastes. */
   copySelection?: () => Promise<boolean | null>
   /** Editing mode: cut and paste at the head of the menu (the editor's own edits). */
-  editing?: { cut: () => void; paste: (text: string) => void }
+  /** pasteRich: the clipboard's HTML too, as the editor's rich paste (useFastDocViewClipboard); else its text. */
+  editing?: { cut: () => void; paste: (text: string) => void; pasteRich?: () => Promise<void> }
 }) {
   const hostWindow = useHostWindow()
 
@@ -58,6 +59,7 @@ export function useFastDocViewContextMenu(options: {
   function onPaste(): void {
     const editing = options.editing
     if (!editing) return
+    if (editing.pasteRich) { editing.pasteRich().catch(logged('useFastDocViewContextMenu: paste')); return }
     hostWindow.navigator.clipboard.readText().then(editing.paste)
       .catch(logged('useFastDocViewContextMenu: paste'))
   }

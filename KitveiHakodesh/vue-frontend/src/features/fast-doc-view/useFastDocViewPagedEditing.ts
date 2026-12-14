@@ -23,7 +23,7 @@ export function useFastDocViewPagedEditing(options: {
   /** The Pages view's scrolling element (null while the continuous view shows, or before the pages opened). */
   host: Ref<HTMLElement | null>
   /** The editor: its caret put back after a page is drawn again; a block with typing not sent keeps its copy. */
-  editor: () => { keepCaret(): void; isBlockHeld(index: number): boolean } | null
+  editor: () => { keepCaret(): void; isBlockHeld(index: number): boolean; typedText(): { block: number; text: string; root: HTMLElement | null } | null } | null
   /** The Pages view, told of every block change. */
   pages: () => {
     blocksChanged(first: number, oldLast: number, newLast: number, keep: HTMLElement | null, drawnHtml?: string): Promise<unknown>
@@ -52,11 +52,15 @@ export function useFastDocViewPagedEditing(options: {
    */
   let changedVersion = 0
   /** The newest block change whose layout has settled (PagedView runs them in order, each promise settles, failed or superseded). */
-  let laidOutVersion = 0
+  /** The pending changes that renumber blocks (by version): their first block - from there on the copies are stale. */
+  const renumbering = new Map<number, number>()
 
   /** Block `index`'s copy the editor works in: the one the selection is in, else one a page shows, else any; none while the pages are behind the blocks. */
   function blockElement(index: number): HTMLElement | null {
-    if (laidOutVersion < changedVersion) return null
+    // only the blocks a pending change renumbers (from its first block on) have stale copies; a change within the same
+    // blocks keeps every copy's number (VS Code viewLayer.ts VisibleLinesCollection: onLinesChanged keeps the line DOM,
+    // onLinesInserted / onLinesDeleted shift the numbers)
+    for (const pending of renumbering.values()) if (index >= pending) return null
     const copies = copiesOf(index)
     if (copies.length <= 1) return copies[0] ?? null
     const anchor = elementOf(hostWindow.getSelection()?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
@@ -98,7 +102,26 @@ export function useFastDocViewPagedEditing(options: {
       block.setAttribute(FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, '')
       lockDrawnPartsIfEditable(block, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)
     }
+    adoptTypedCopy(page)
     options.editor()?.keepCaret()
+  }
+
+  /**
+   * A page drawn to replace one still shown (PagedView keeps a replaced page until its replacement is filled): keys typed
+   * into the old page's copy meanwhile are not in the new one (drawn from the cache). The old copy that shows the typing
+   * goes into the new page in its place - the text the user typed into stays drawn, as VS Code never redraws a line from
+   * anything but the model's current text (viewLayer.ts renderLine reads the view model at render time).
+   */
+  function adoptTypedCopy(page: HTMLElement): void {
+    const typed = options.editor()?.typedText()
+    if (!typed) return
+    const fresh = page.querySelectorAll<HTMLElement>(`.paged-block[data-block="${typed.block}"]`)
+    if (fresh.length !== 1 || domText(fresh[0]!) === typed.text) return
+    // the copy typed into last: out of the document (its page taken out) or in a page being replaced, and showing the typing
+    const old = typed.root
+    if (!old || old === fresh[0] || old.dataset.block !== String(typed.block) || domText(old) !== typed.text) return
+    if (old.isConnected && !old.closest('.paged-page[data-retiring]')) return
+    fresh[0]!.replaceWith(old)
   }
 
   /**
@@ -158,7 +181,8 @@ export function useFastDocViewPagedEditing(options: {
     if (!typedHere && typedBlock >= first && typedBlock <= oldLast) { typedRedrawn = true; typedBlock = -1 }
     else if (typedBlock > oldLast) typedBlock += newLast - oldLast
     const version = ++changedVersion
-    const settled = () => { laidOutVersion = Math.max(laidOutVersion, version) }
+    if (newLast !== oldLast) renumbering.set(version, first)
+    const settled = () => { renumbering.delete(version) }
     pages.blocksChanged(first, oldLast, newLast, keep)
       .then(() => { settled(); options.editor()?.keepCaret(); showCaret() }, (error: unknown) => {
         settled()

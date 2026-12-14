@@ -26,6 +26,13 @@ export interface CompressRow {
   committed?: boolean
 }
 
+/** How the compress check opens the original and the compressed file (also the PDF live test's compress path). */
+export const openCompressPdf = (data: Uint8Array) => getDocument({
+  data, cMapUrl: `${PDF_RESOURCES_URL}cmaps/`, cMapPacked: true,
+  standardFontDataUrl: `${PDF_RESOURCES_URL}standard_fonts/`, wasmUrl: `${PDF_RESOURCES_URL}wasm/`,
+  iccUrl: `${PDF_RESOURCES_URL}iccs/`,
+})
+
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export function usePdfCompress(hostDocument: () => Document) {
@@ -43,11 +50,7 @@ export function usePdfCompress(hostDocument: () => Document) {
     },
   }
 
-  const open = (data: Uint8Array) => getDocument({
-    data, cMapUrl: `${PDF_RESOURCES_URL}cmaps/`, cMapPacked: true,
-    standardFontDataUrl: `${PDF_RESOURCES_URL}standard_fonts/`, wasmUrl: `${PDF_RESOURCES_URL}wasm/`,
-    iccUrl: `${PDF_RESOURCES_URL}iccs/`,
-  })
+  const open = openCompressPdf
 
   async function waitDone(jobId: string): Promise<PdfCompressStatus> {
     for (;;) {
