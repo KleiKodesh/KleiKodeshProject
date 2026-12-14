@@ -1,0 +1,52 @@
+name: Parallel place probe
+
+# Reports (ASCII only, in the log) whether the "parallel place" lookup's data (line.heRef, links,
+# SA-family books) exists in the public Otzaria and Zayit seforim.db releases. The log is the deliverable.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        lib: [otzaria, zayit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github/scripts, sparse-checkout-cone-mode: true }
+      - name: Prepare
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq zstd
+          sudo mkdir -p /mnt/work && sudo chown "$USER" /mnt/work
+      - name: Download Otzaria (streamed, no compressed copy kept)
+        if: matrix.lib == 'otzaria'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          echo "Otzaria release: $tag"
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /mnt/work/seforim.db
+          ls -l /mnt/work/seforim.db; echo "$tag" > /mnt/work/tag.txt
+      - name: Download Zayit and extract seforim.db only (streamed)
+        if: matrix.lib == 'zayit'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tag=$(gh api "repos/kdroidFilter/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim_bundle.tar.zst.part")))][0].tag_name')
+          echo "Zayit release: $tag"
+          urls=$(gh api "repos/kdroidFilter/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim_bundle.tar.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          cd /mnt/work
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q | tar -x --wildcards '*seforim.db'
+          find . -name seforim.db -exec mv {} /mnt/work/seforim.db \; 2>/dev/null || true
+          ls -l /mnt/work/seforim.db; echo "$tag" > /mnt/work/tag.txt
+      - name: Probe
+        run: |
+          set -o pipefail
+          echo "Release tag: $(cat /mnt/work/tag.txt)"
+          python3 -I .github/scripts/parallel_place_probe.py /mnt/work/seforim.db "${{ matrix.lib }}" "$(cat /mnt/work/tag.txt)" 2>&1 | tee probe.txt
+          if LC_ALL=C grep -qP '[^\x00-\x7F]' probe.txt; then echo "NON-ASCII OUTPUT"; exit 1; fi
