@@ -60,7 +60,12 @@ const { ROOT, ensureLoaded, unload, load, pathOf, folderNode } = useUserSpace()
 /** The folder the folder button picked, shown on top of the filter tree; null = none. */
 const pickedNode = shallowRef<CategoryNode | null>(null)
 /** The filter tree's top rows: the picked folder, then the UserSpace roots. */
-const filterRoots = computed(() => (pickedNode.value ? [pickedNode.value, ...ROOT.value.children] : ROOT.value.children))
+// Folders an index covers are searched first, the others after them: the filter lists them in that order.
+const filterRoots = computed(() => {
+  const roots = pickedNode.value ? [pickedNode.value, ...ROOT.value.children] : ROOT.value.children
+  const indexed = (n: CategoryNode) => { const p = pathOf(n); return !!p && folderIndexes.value.some((i) => isSameOrUnder(p, i.folder)) }
+  return [...roots.filter(indexed), ...roots.filter((n) => !indexed(n))]
+})
 const folderSearch = useFolderTextSearch(tabId)
 const tabStore = useTabStore()
 const localFileStore = useLocalFileStore()
@@ -149,6 +154,7 @@ async function onFolderSearch(q: string) {
   if (!folder) return
   // The picked folder joins the filter tree on top, checked; the UserSpace roots go unchecked.
   const node = folderNode(folder)
+  pickedByButton = true
   pickedNode.value = ROOT.value.children.includes(node) ? null : node
   uncheckAll()
   const folders = new Set(uncheckedFolderIds.value)
@@ -215,6 +221,8 @@ function searchScope(): { folders: string[]; skipped: string[] } {
     else node.children.forEach(walk)
   }
   filterRoots.value.forEach((root) => root.children.forEach(walk))
+  // Saved unchecked folders not opened yet (not in the tree): skipped all the same.
+  skipped.push(...savedFolderPaths.value)
   return { folders, skipped }
 }
 
@@ -316,12 +324,17 @@ function checkAll() {
   uncheckedFilePaths.value = new Set()
   uncheckedFolderIds.value = new Set()
   uncheckedCatalogIds.value = new Set()
+  savedFolderPaths.value = new Set()
+  pickedByButton = false
+  savedBookIds.clear()
 }
 function uncheckAll() {
   checkedBookIds.value = new Set()
   uncheckedFilePaths.value = new Set(allFilePaths.value)
   uncheckedFolderIds.value = new Set(filterRoots.value.flatMap(computerFolderIds))
   uncheckedCatalogIds.value = new Set(filterRoots.value.flatMap(catalogFolderIds))
+  savedFolderPaths.value = new Set()
+  savedBookIds.clear()
 }
 // From the roots' own boxes (the panel's rules), so unopened folders count too: with nothing opened
 // yet the books and files alone would be none, and the box never read "all".
@@ -334,6 +347,7 @@ const selectAllState = computed(() => {
 })
 
 function toggleBook(id: number) {
+  savedBookIds.delete(id)
   const next = new Set(checkedBookIds.value)
   if (!next.delete(id)) next.add(id)
   checkedBookIds.value = next
@@ -344,10 +358,12 @@ function toggleFile(path: string) {
   uncheckedFilePaths.value = next
 }
 function onToggleCategory(node: CategoryNode, on: boolean) {
+  const nodePath = pathOf(node)
+  if (nodePath) savedFolderPaths.value = new Set([...savedFolderPaths.value].filter((p) => !isSameOrUnder(p, nodePath)))
   const books = new Set(checkedBookIds.value)
   const files = new Set(uncheckedFilePaths.value)
   const folders = new Set(uncheckedFolderIds.value)
-  for (const id of subtreeBookIds(node)) on ? books.add(id) : books.delete(id)
+  for (const id of subtreeBookIds(node)) { savedBookIds.delete(id); on ? books.add(id) : books.delete(id) }
   for (const path of loadedFilePaths(node)) on ? files.delete(path) : files.add(path)
   for (const id of computerFolderIds(node)) on ? folders.delete(id) : folders.add(id)
   const categories = new Set(uncheckedCatalogIds.value)
@@ -362,6 +378,7 @@ function onToggleCategory(node: CategoryNode, on: boolean) {
 // unchecked folder everything arrives unchecked, subfolders included.
 async function onExpandNode(node: CategoryNode) {
   await ensureLoaded(node)
+  resolveSavedFolders(node.children)
   if (uncheckedCatalogIds.value.has(node.id))
     uncheckedCatalogIds.value = new Set([...uncheckedCatalogIds.value, ...node.children.map((c) => c.id)])
   if (!uncheckedFolderIds.value.has(node.id)) return
@@ -369,14 +386,89 @@ async function onExpandNode(node: CategoryNode) {
   uncheckedFolderIds.value = new Set([...uncheckedFolderIds.value, ...node.children.flatMap(computerFolderIds)])
 }
 function onCollapseNode(node: CategoryNode) {
+  // Unchecked subfolders leave the tree: held by path, as saved ones, until they show again.
+  const held = new Set(savedFolderPaths.value)
+  const walk = (n: CategoryNode) => { const p = pathOf(n); if (p && uncheckedFolderIds.value.has(n.id)) held.add(p); n.children.forEach(walk) }
+  node.children.forEach(walk)
+  if (held.size !== savedFolderPaths.value.size) savedFolderPaths.value = held
   unload(node)
 }
+
+// ── The filter is remembered: per tab (view state) and for new searches (the last one used) ──
+// Stable keys only: files and computer folders by path, catalog folders and books by id. A saved folder
+// not opened yet is held by path (savedFolderPaths) until it shows in the tree.
+type SavedFilter = { files: string[]; folders: string[]; catalog: number[]; books: number[] }
+const LAST_FILTER_KEY = 'userSpace.searchFilter'
+const savedFolderPaths = ref(new Set<string>())
+/** Saved unchecked books: those not loaded yet arrive unchecked. */
+const savedBookIds = new Set<number>()
+let filterReady = false
+/** The folder button picked the scope: this search's own, never saved as the filter. */
+let pickedByButton = false
+
+function resolveSavedFolders(nodes: CategoryNode[]) {
+  if (!savedFolderPaths.value.size) return
+  const ids = new Set(uncheckedFolderIds.value)
+  const left = new Set(savedFolderPaths.value)
+  const walk = (n: CategoryNode) => {
+    const p = pathOf(n)
+    if (p && left.delete(p)) for (const id of computerFolderIds(n)) ids.add(id)
+    n.children.forEach(walk)
+  }
+  nodes.forEach(walk)
+  if (left.size === savedFolderPaths.value.size) return
+  uncheckedFolderIds.value = ids
+  savedFolderPaths.value = left
+}
+function currentFilter(): SavedFilter {
+  const folders = new Set(savedFolderPaths.value)
+  const walk = (n: CategoryNode) => {
+    const p = pathOf(n)
+    if (p && uncheckedFolderIds.value.has(n.id)) folders.add(p)
+    n.children.forEach(walk)
+  }
+  filterRoots.value.forEach(walk)
+  const checked = checkedBookIds.value
+  return {
+    files: [...uncheckedFilePaths.value],
+    folders: [...folders],
+    catalog: [...uncheckedCatalogIds.value],
+    books: [...new Set([...savedBookIds, ...allBookIds.value.filter((id) => !checked.has(id))])],
+  }
+}
+function applyFilter(f: SavedFilter) {
+  uncheckedFilePaths.value = new Set(f.files)
+  uncheckedCatalogIds.value = new Set(f.catalog)
+  const off = new Set(f.books)
+  f.books.forEach((id) => savedBookIds.add(id))
+  checkedBookIds.value = new Set([...checkedBookIds.value].filter((id) => !off.has(id)))
+  savedFolderPaths.value = new Set(f.folders)
+  resolveSavedFolders(filterRoots.value)
+}
+async function restoreFilter() {
+  const own = (await tabStore.getTabViewState(tabId))?.userSpaceSearchFilter
+  const saved = own ?? lsGet<SavedFilter>(LAST_FILTER_KEY)
+  if (saved) applyFilter(saved)
+  filterReady = true
+}
+// A folder picked with the folder button is this search's own choice: not saved as the filter.
+let saving = Promise.resolve()
+watchDebounced([uncheckedFilePaths, uncheckedFolderIds, uncheckedCatalogIds, checkedBookIds, savedFolderPaths], () => {
+  if (!filterReady || pickedByButton) return
+  const f = currentFilter()
+  lsSet(LAST_FILTER_KEY, f)
+  // chained: two saves never land out of order
+  saving = saving.then(async () => {
+    const existing = (await tabStore.getTabViewState(tabId)) ?? {}
+    await tabStore.setTabViewState(tabId, { ...existing, userSpaceSearchFilter: f })
+  }).catch((e) => logError('user-space search: save filter', e))
+}, { debounce: 300 })
 
 // Books of roots added or removed, and of catalog folders loaded, follow: new ones arrive
 // checked unless their folder was unchecked.
 watch(allBookIds, (ids, before) => {
   const prev = new Set(before ?? [])
-  const added = ids.filter((id) => !prev.has(id) && !uncheckedCatalogIds.value.has(bookCategoryById.value.get(id) ?? NaN))
+  const added = ids.filter((id) => !prev.has(id) && !savedBookIds.has(id) && !uncheckedCatalogIds.value.has(bookCategoryById.value.get(id) ?? NaN))
   const kept = new Set(ids)
   checkedBookIds.value = new Set([...[...checkedBookIds.value].filter((id) => kept.has(id)), ...added])
 })
@@ -669,6 +761,7 @@ onMounted(async () => {
   try {
     await load()
     checkAll()
+    await restoreFilter()
   } catch (error) {
     restoring.value = false   // the options card must show even when the load failed
     throw error
