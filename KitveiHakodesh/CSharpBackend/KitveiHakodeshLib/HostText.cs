@@ -31,7 +31,7 @@ namespace KitveiHakodeshLib
         public static string CloseTabsToTheRight => T("סגור את כל הלשוניות שמימין", "Close tabs to the right");
 
         // ── Startup errors (AppViewer) ──
-        public static string ErrorBoxTitle => T("כזית", "Kezayit");
+        public static string ErrorBoxTitle => AppTitle;
         public static string InitFailed => T("שגיאה באתחול האפליקציה:", "Error starting the app:");
         public static string EnvironmentDetails => T("── פרטי סביבה ──", "── Environment details ──");
         public static string OtherWordDifferentElevation => T(
