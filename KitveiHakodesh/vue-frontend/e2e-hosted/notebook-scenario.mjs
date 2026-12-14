@@ -473,6 +473,22 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await waitFor('the key taken back', async () => (await pageParagraphs(page)).includes(rowBefore) && !(await pageParagraphs(page)).includes(rowBefore + 'ר'), 15_000)
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
     await saveAndRead((d) => d.paragraphs.some((p) => p.endsWith('בעמודים')) && d.paragraphs.includes('שורה בעמודים'), 'Pages-view typing')
+    // fast scrolling while the pages lay an Enter out: no page left hidden (a replaced page's swap) or stuck loading
+    {
+      const pagesBox = await page.evaluate(() => { const r = document.querySelector('.paged-page')?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + Math.min(r.height / 2, 200) } : null })
+      if (pagesBox) await page.mouse.move(pagesBox.x, pagesBox.y)
+      await page.keyboard.press('Enter')
+      for (let i = 0; i < 12; i++) await page.mouse.wheel(0, i % 4 < 2 ? 1500 : -1500)
+      await page.keyboard.press('Backspace')
+      const pageState = () => page.evaluate(() => {
+        const shown = [...document.querySelectorAll('.paged-page')].filter((p) => { const r = p.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.width > 0 })
+        return { shown: shown.length, hidden: shown.filter((p) => p.style.visibility === 'hidden').length, loading: shown.filter((p) => p.classList.contains('paged-page-loading')).length,
+          retiring: document.querySelectorAll('.paged-page[data-retiring]').length }
+      })
+      await waitFor('every visible page drawn after fast scrolling during a relayout', async () => { const st = await pageState(); return st.shown > 0 && st.hidden === 0 && st.loading === 0 && st.retiring === 0 }, 15_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageState())}`) })
+      log(`pages after fast scrolling during a relayout: ${JSON.stringify(await pageState())}`)
+    }
     await shot('06-pages-typed')
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     return `key ${fmt(median(keys))} ms median, Enter relayout ${fmt(relayout)} ms`

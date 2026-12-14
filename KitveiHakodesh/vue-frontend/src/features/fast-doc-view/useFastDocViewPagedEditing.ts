@@ -52,11 +52,15 @@ export function useFastDocViewPagedEditing(options: {
    */
   let changedVersion = 0
   /** The newest block change whose layout has settled (PagedView runs them in order, each promise settles, failed or superseded). */
-  let laidOutVersion = 0
+  /** The pending changes that renumber blocks (by version): their first block - from there on the copies are stale. */
+  const renumbering = new Map<number, number>()
 
   /** Block `index`'s copy the editor works in: the one the selection is in, else one a page shows, else any; none while the pages are behind the blocks. */
   function blockElement(index: number): HTMLElement | null {
-    if (laidOutVersion < changedVersion) return null
+    // only the blocks a pending change renumbers (from its first block on) have stale copies; a change within the same
+    // blocks keeps every copy's number (VS Code viewLayer.ts VisibleLinesCollection: onLinesChanged keeps the line DOM,
+    // onLinesInserted / onLinesDeleted shift the numbers)
+    for (const pending of renumbering.values()) if (index >= pending) return null
     const copies = copiesOf(index)
     if (copies.length <= 1) return copies[0] ?? null
     const anchor = elementOf(hostWindow.getSelection()?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
@@ -158,7 +162,8 @@ export function useFastDocViewPagedEditing(options: {
     if (!typedHere && typedBlock >= first && typedBlock <= oldLast) { typedRedrawn = true; typedBlock = -1 }
     else if (typedBlock > oldLast) typedBlock += newLast - oldLast
     const version = ++changedVersion
-    const settled = () => { laidOutVersion = Math.max(laidOutVersion, version) }
+    if (newLast !== oldLast) renumbering.set(version, first)
+    const settled = () => { renumbering.delete(version) }
     pages.blocksChanged(first, oldLast, newLast, keep)
       .then(() => { settled(); options.editor()?.keepCaret(); showCaret() }, (error: unknown) => {
         settled()

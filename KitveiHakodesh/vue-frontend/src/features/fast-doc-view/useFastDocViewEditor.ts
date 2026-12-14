@@ -866,8 +866,11 @@ export function useFastDocViewEditor(options: {
     const anchor = selection?.anchorNode
     const anchorElement = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)
     if (anchor && root.contains(anchor) && anchor.isConnected && anchorElement?.closest(BLOCK_ROW)) return
-    const element = blockElement(place.block)
-    if (element) placeCaret(element, Math.min(place.offset, domText(element).length))
+    // the editor's own typing wins: its caret (typedCaret, set as each key is typed) over a place read from the selection
+    // before the row was drawn again, which may lag the last key (VS Code: the cursor is the model's, not the DOM's)
+    const at = typedCaret && typedCaret.block === place.block && !composing.value ? typedCaret : place
+    const element = blockElement(at.block)
+    if (element) placeCaret(element, Math.min(at.offset, domText(element).length))
   }
 
   // The document drawn anew shorter (an "all" change): the caret's places stay inside it.
