@@ -1035,7 +1035,10 @@ $z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
       await input.fill(query)
       const st = await waitFor(`find "${query}"`, async () => { const s = (await fdv()).search; return !s.isSearching && s.resultsQuery === query ? s : false }, 15_000)
       // the page's own count of the drawn row (its highlights) agrees with the service's
-      const highlighted = await page.evaluate(() => CSS.highlights?.get('fast-doc-view-find')?.size ?? 0)
+      const highlightCount = () => page.evaluate(() => (CSS.highlights?.get('fast-doc-view-find')?.size ?? 0) + (CSS.highlights?.get('fast-doc-view-find-current')?.size ?? 0))
+      // drawn after the result comes (a frame or two)
+      await waitFor(`the page's highlights for "${query}"`, async () => (await highlightCount()) === want, 3_000).catch(() => undefined)
+      const highlighted = await highlightCount()
       counted[query] = [st.matchCount, highlighted]
       if (st.matchCount !== want || highlighted !== want) throw new Error(`"${query}": service ${st.matchCount}, page ${highlighted}, want ${want}`)
     }
