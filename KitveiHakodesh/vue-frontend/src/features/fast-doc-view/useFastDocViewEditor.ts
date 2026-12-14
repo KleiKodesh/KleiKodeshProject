@@ -566,6 +566,7 @@ export function useFastDocViewEditor(options: {
 
   /** Types one replayed input at the caret (it goes through beforeinput again; a paste as lines). */
   function typeReplayed(input: FastDocViewReplayedInput): void {
+    editTrail('replayed', () => ({ type: input.type, data: input.data, action: !!input.action, caretMoves, modelCaretMoves, modelCaret, active: hostWindow.document.activeElement === host.value }))
     if (input.action) { input.action(); return }
     if (input.type === 'historyUndo' || input.type === 'historyRedo') { undoOrRedo(input.type === 'historyRedo'); return }
     if (input.type.startsWith('format')) {
@@ -1057,6 +1058,7 @@ export function useFastDocViewEditor(options: {
     // a caret still landing (an Enter's new row mounting) or inputs still replayed: the key waits its turn
     if (!replay.typingNow && (startPending || awaitingCaret > 0 || replay.pending)) {
       event.preventDefault()
+      editTrail('key queued', () => ({ type, text, startPending, awaitingCaret, replay: replay.pending, pendingInputs }))
       replay.push({ type, data: text })
       return
     }
