@@ -127,10 +127,101 @@ public static class OtzariaSemanticPack
     /// <summary>One vector release for a library version.</summary>
     public sealed record Release(string Tag, int LibraryVersion, string ManifestUrl, string? ManifestSha256, SeforimLibraryReleaseAsset Segment);
 
-    /// <summary>Finds the vector release for <paramref name="libraryVersion"/> (network); null when Otzaria published none.</summary>
+    /// <summary>
+    /// Finds the vector release for <paramref name="libraryVersion"/> (network); null when Otzaria published none.
+    /// First the release feed + the manifest by its fixed name (plain github.com files, no API rate limit, which
+    /// behind a shared filter address is often used up); the GitHub API only when the feed cannot say.
+    /// </summary>
     public static async Task<Release?> FindAsync(HttpClient http, int libraryVersion, CancellationToken ct)
     {
         if (libraryVersion <= 0) return null;
+        try
+        {
+            if (await FindFromFeedAsync(http, libraryVersion, ct).ConfigureAwait(false) is { } fromFeed) return fromFeed;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // Feed unreachable or not as expected: the API below decides.
+        }
+        return await FindFromApiAsync(http, libraryVersion, ct).ConfigureAwait(false);
+    }
+
+    private const string ReleasesFeed = "https://github.com/Otzaria/SeforimLibrary/releases.atom";
+    private const string DownloadBase = "https://github.com/Otzaria/SeforimLibrary/releases/download/";
+    /// <summary>The manifest identity of this model's vectors; its first 8 hex digits are in the file names.</summary>
+    private const string VectorsIdentityDigest = "a31f76271e9979e11f72685b9ced3287a6ddb2013f3c666f090ea71802d692cc";
+
+    /// <summary>
+    /// The release from the Atom feed (exactly one vectors tag for this version, else null) and its manifest, which
+    /// must match in every field we rely on. The manifest's sha256 is taken of the bytes checked here, so the install
+    /// (which downloads it again) refuses any other file; the segment is checked against the manifest's sha256 and size.
+    /// </summary>
+    public static async Task<Release?> FindFromFeedAsync(HttpClient http, int libraryVersion, CancellationToken ct)
+    {
+        string v = libraryVersion.ToString(CultureInfo.InvariantCulture);
+        var tagRe = new Regex("^" + Regex.Escape(VectorsTagPrefix) + "(v" + v + @"-\d{14})$", RegexOptions.CultureInvariant);
+        System.Xml.Linq.XDocument feed;
+        using (var response = await http.GetAsync(ReleasesFeed, ct).ConfigureAwait(false))
+        {
+            response.EnsureSuccessStatusCode();
+            await using var s = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            feed = await System.Xml.Linq.XDocument.LoadAsync(s, System.Xml.Linq.LoadOptions.None, ct).ConfigureAwait(false);
+        }
+        System.Xml.Linq.XNamespace atom = "http://www.w3.org/2005/Atom";
+        var tags = feed.Root?.Elements(atom + "entry")
+            .SelectMany(e => e.Elements(atom + "link"))
+            .Select(l => (string?)l.Attribute("href") ?? "")
+            .Select(h => { int at = h.LastIndexOf("/releases/tag/", StringComparison.Ordinal); return at < 0 ? "" : Uri.UnescapeDataString(h[(at + 14)..]); })
+            .Where(t => tagRe.IsMatch(t)).Distinct(StringComparer.Ordinal).ToList() ?? [];
+        if (tags.Count != 1) return null;
+        string releaseTag = tags[0];
+        string libraryTag = tagRe.Match(releaseTag).Groups[1].Value;
+
+        string manifestName = $"otzaria-vectors-{VectorsIdentityDigest[..8]}-v{v}-base.manifest.json";
+        string manifestUrl = DownloadBase + Uri.EscapeDataString(releaseTag) + "/" + manifestName;
+        byte[] bytes;
+        using (var response = await http.GetAsync(manifestUrl, ct).ConfigureAwait(false))
+        {
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+            response.EnsureSuccessStatusCode();
+            bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        }
+        using var doc = JsonDocument.Parse(bytes);
+        var m = doc.RootElement;
+        static string Str(JsonElement e, string name) => e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString()! : "";
+        static long Num(JsonElement e, string name) => e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt64(out long n) ? n : -1;
+        long chunking = m.TryGetProperty("identity", out var id) && id.TryGetProperty("model", out var model) ? Num(model, "chunking_identity") : -1;
+        var seg = m.TryGetProperty("segment", out var sg) && sg.ValueKind == JsonValueKind.Object ? sg : default;
+        string segSha = seg.ValueKind == JsonValueKind.Object ? Str(seg, "sha256").ToLowerInvariant() : "";
+        long segSize = seg.ValueKind == JsonValueKind.Object ? Num(seg, "size") : -1;
+        if (Str(m, "format") != "otzaria-vectors-release" || Num(m, "formatVersion") != 1 || Str(m, "kind") != "base"
+            || Str(m, "identityDigest") != VectorsIdentityDigest || chunking != VectorsChunkingIdentity
+            || Num(m, "toLibraryVersion") != libraryVersion || Str(m, "libraryReleaseTag") != libraryTag
+            || !Regex.IsMatch(segSha, "^[0-9a-f]{64}$", RegexOptions.CultureInvariant) || segSize <= 0)
+            throw new InvalidDataException($"{manifestName} of {releaseTag} is not the manifest expected for library v{v}");
+        string manifestSha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+        // The manifest's segment sha256 / size are of the UNPACKED .oxv: the engine's install checks them after
+        // unpacking (seforim-vectors install.rs install_locked). The packed .zst we download has no published
+        // sha256 here, so none is passed; its size (progress, free space) comes from the file itself.
+        string segName = $"otzaria-vectors-{VectorsIdentityDigest[..8]}-v{v}-base.oxv.zst";
+        string segUrl = DownloadBase + Uri.EscapeDataString(releaseTag) + "/" + segName;
+        long packed;
+        using (var head = new HttpRequestMessage(HttpMethod.Head, segUrl))
+        using (var response = await http.SendAsync(head, ct).ConfigureAwait(false))
+        {
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+            response.EnsureSuccessStatusCode();
+            packed = response.Content.Headers.ContentLength
+                ?? throw new InvalidDataException($"{segName} of {releaseTag}: no size");
+        }
+        if (packed <= 0) throw new InvalidDataException($"{segName} of {releaseTag}: size {packed}");
+        return new Release(releaseTag, libraryVersion, manifestUrl, manifestSha,
+            new SeforimLibraryReleaseAsset(segName, packed, segUrl, null));
+    }
+
+    /// <summary>The GitHub API path (rate-limited): used only when the feed cannot name the release.</summary>
+    public static async Task<Release?> FindFromApiAsync(HttpClient http, int libraryVersion, CancellationToken ct)
+    {
         var tagOf = new Regex(@"^v(\d+)-", RegexOptions.CultureInvariant);
         string? libraryTag = null;
         for (int page = 1; page <= 3 && libraryTag == null; page++)
@@ -217,6 +308,7 @@ public static class OtzariaSemanticPack
             lastReport = done; p.Done = done; report(p);
         }
         var created = new List<string>();
+        bool downloaded = false;
         string downloadsDir = DownloadDir(dbPath);
         try
         {
@@ -256,7 +348,15 @@ public static class OtzariaSemanticPack
             long free = SemanticPackInstaller.FreeBytes(downloadsDir);
             if (free > 0 && free < release.Segment.Size * 3)
                 throw new IOException($"Not enough free space: {free / 1048576:N0} MB, need about {release.Segment.Size * 3 / 1048576:N0} MB");
-            string manifestJson = await http.GetStringAsync(release.ManifestUrl, ct).ConfigureAwait(false);
+            // Checked as bytes, exactly as published: a string decode could drop a BOM and change what the engine hashes.
+            byte[] manifestBytes = await http.GetByteArrayAsync(release.ManifestUrl, ct).ConfigureAwait(false);
+            if (release.ManifestSha256 != null)
+            {
+                string gotManifest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(manifestBytes));
+                if (!string.Equals(gotManifest, release.ManifestSha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"{release.ManifestUrl}: sha256 {gotManifest}, expected {release.ManifestSha256}");
+            }
+            string manifestJson = new System.Text.UTF8Encoding(false, true).GetString(manifestBytes);
             string segment = Path.Combine(downloadsDir, release.Segment.Name);
             string part2 = segment + ".part";
             await new SeforimLibraryResumableFileDownload(http).DownloadAsync(release.Tag, release.Segment, part2, part2 + ".resume.json",
@@ -272,6 +372,7 @@ public static class OtzariaSemanticPack
                 }
             }
             File.Move(part2, segment, overwrite: true);
+            downloaded = true;
             File.Delete(part2 + ".resume.json");
 
             p.Phase = "unpacking"; report(p);
@@ -287,6 +388,12 @@ public static class OtzariaSemanticPack
             // Cancel leaves nothing behind: the model files this run fetched and the partial vectors download.
             foreach (string f in created)
                 try { if (File.Exists(f)) File.Delete(f); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { if (Directory.Exists(downloadsDir)) Directory.Delete(downloadsDir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            throw;
+        }
+        catch (Exception) when (downloaded && !ct.IsCancellationRequested)
+        {
+            // A download that failed its checks (here or in the engine's install) is never kept: the next try starts clean.
             try { if (Directory.Exists(downloadsDir)) Directory.Delete(downloadsDir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             throw;
         }

@@ -17,6 +17,34 @@ permissions:
   contents: read
 
 jobs:
+  # Otzaria vectors release lookup: the feed path (no API rate limit) must give the same release as the API.
+  find:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build
+        shell: pwsh
+        run: dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
+
+      - name: Find
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
+          # The two newest library versions that have Windows vectors (the ones users are on).
+          $versions = gh api "repos/Otzaria/SeforimLibrary/releases?per_page=100" --jq '.[].tag_name' |
+            Where-Object { $_ -match '^vectors-qa491-windows-v(\d+)-\d{14}$' } | ForEach-Object { [int]$Matches[1] } |
+            Sort-Object -Unique -Descending | Select-Object -First 2
+          "versions: $versions"
+          if (-not $versions) { throw 'no vectors release found' }
+          & $exe.FullName otzaria-find @versions
+          exit $LASTEXITCODE
+
   check:
     runs-on: windows-latest
     timeout-minutes: 60
