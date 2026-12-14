@@ -23,7 +23,7 @@ export function useFastDocViewPagedEditing(options: {
   /** The Pages view's scrolling element (null while the continuous view shows, or before the pages opened). */
   host: Ref<HTMLElement | null>
   /** The editor: its caret put back after a page is drawn again; a block with typing not sent keeps its copy. */
-  editor: () => { keepCaret(): void; isBlockHeld(index: number): boolean; typedText(): { block: number; text: string } | null } | null
+  editor: () => { keepCaret(): void; isBlockHeld(index: number): boolean; typedText(): { block: number; text: string; root: HTMLElement | null } | null } | null
   /** The Pages view, told of every block change. */
   pages: () => {
     blocksChanged(first: number, oldLast: number, newLast: number, keep: HTMLElement | null, drawnHtml?: string): Promise<unknown>
@@ -117,8 +117,11 @@ export function useFastDocViewPagedEditing(options: {
     if (!typed) return
     const fresh = page.querySelectorAll<HTMLElement>(`.paged-block[data-block="${typed.block}"]`)
     if (fresh.length !== 1 || domText(fresh[0]!) === typed.text) return
-    const old = copiesOf(typed.block).find((copy) => copy.closest('.paged-page[data-retiring]') && domText(copy) === typed.text)
-    if (old && copiesOf(typed.block).filter((copy) => copy.closest('.paged-page[data-retiring]')).length === 1) fresh[0]!.replaceWith(old)
+    // the copy typed into last: out of the document (its page taken out) or in a page being replaced, and showing the typing
+    const old = typed.root
+    if (!old || old === fresh[0] || old.dataset.block !== String(typed.block) || domText(old) !== typed.text) return
+    if (old.isConnected && !old.closest('.paged-page[data-retiring]')) return
+    fresh[0]!.replaceWith(old)
   }
 
   /**

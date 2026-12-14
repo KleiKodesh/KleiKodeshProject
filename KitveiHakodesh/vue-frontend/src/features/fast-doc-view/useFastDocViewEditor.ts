@@ -471,6 +471,8 @@ export function useFastDocViewEditor(options: {
    */
   let typedRoot: Element | null = null
   let typedTruth: string | null = null
+  /** The text root the page's last key was typed into (kept when a redraw takes it out: the Pages view may put it back). */
+  let lastTypedInto: HTMLElement | null = null
   const typedRootDirty = () => { typedRoot = null; typedTruth = null }
   const redrawnRoots = new WeakSet<Element>()
   const ROOT_SELECTOR = `[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`
@@ -527,7 +529,9 @@ export function useFastDocViewEditor(options: {
     const selection = hostWindow.getSelection()
     const anchor = selection?.anchorNode
     const anchorRoot = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)?.closest(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
-    if (kind === 'insert' && anchor && anchorRoot && afterEmptyDrawnPart(anchorRoot, anchor, selection!.anchorOffset)) return refuse('after a mark')
+    // (an empty paragraph has no text on either side of a drawn part - a new paragraph's placeholder: typed in the page)
+    if (kind === 'insert' && anchor && anchorRoot && afterEmptyDrawnPart(anchorRoot, anchor, selection!.anchorOffset)
+        && domText(anchorRoot) !== '') return refuse('after a mark')
     const block = start.block
     const sentText = drawnTextKnown(block)
     if (sentText === null) return refuse(typing?.block === block ? 'typing' : kindAt(block) !== 'paragraph' ? `not a paragraph (${kindAt(block) ?? 'unknown'})`
@@ -552,6 +556,7 @@ export function useFastDocViewEditor(options: {
     typedCaret = { block, offset: kind === 'insert' ? start.offset + text.length : Math.min(start.offset, end.offset) }
     // the drawing shows this typing once the browser draws the key: the fast path's truth moves with it
     const typedInto = blockElement(block)
+    lastTypedInto = typedInto
     if (typedInto === typedRoot && typedTruth !== null) typedTruth = typed.compositionAt ? null : typed.text
     else { typedRoot = typedInto; typedTruth = null }
     modelCaret = null      // typed where the page's caret is: that is the caret now
@@ -2098,10 +2103,10 @@ export function useFastDocViewEditor(options: {
     /** A block the editor holds (typing drawn and not sent or not applied yet): its drawing is not replaced. */
     isBlockHeld,
     /** The block the page's typing is in and its typed text (buffered or in flight), or null (none, or an IME composing). */
-    typedText: (): { block: number; text: string } | null => {
+    typedText: (): { block: number; text: string; root: HTMLElement | null } | null => {
       if (!typedCaret || composing.value || typing?.compositionAt) return null
       const text = typing?.block === typedCaret.block ? typing.text : sentInFlight.stateOf(typedCaret.block)
-      return typeof text === 'string' && text !== 'unknown' ? { block: typedCaret.block, text } : null
+      return typeof text === 'string' && text !== 'unknown' ? { block: typedCaret.block, text, root: lastTypedInto } : null
     },
     /** Typing still buffered (100-500 ms) sent now, queued before anything asked after it (a find sees every key). */
     sendPendingTyping: () => sendTyping(),
