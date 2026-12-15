@@ -5,14 +5,14 @@
  * giving up their place first), with no captions (a line between groups): what does not fit goes behind a "more" button
  * (ribbonOverflow.ts). Groups are files in ./groups (fastDocViewRibbon.ts says how to add one). Presses keep the focus in the
  * text (only fields take it). File opens a menu (`fileItems`), as Word's File in a narrow window. The More tab ends with the
- * page's reading toolbar (`navigateHost`: the page teleports it there). The arrow at the strip's end opens Word's Ribbon
+ * page's reading toolbar (`navigateHost`: the page teleports it there). Undo and Redo are at the strip's end (greyed in a notebook not made yet); the arrow after them opens Word's Ribbon
  * Layout menu: classic or single line, the ribbon always shown or its tabs only (both kept, settings). The side panel's
  * button is first in the tab strip.
  */
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
-import { IconChevronDown12Regular } from '@iconify-prerendered/vue-fluent'
+import { IconArrowRedo16Regular, IconArrowUndo16Regular, IconChevronDown12Regular } from '@iconify-prerendered/vue-fluent'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import FastDocViewRibbonGroup from './FastDocViewRibbonGroup.vue'
@@ -32,7 +32,7 @@ const emit = defineEmits<{ toggleSide: [button: HTMLElement] }>()
 provideRibbonContext({ formatting: props.formatting, clipboard: props.clipboard, editing: props.editing, notes: props.notes ?? null, paragraph: props.paragraph ?? null, styles: props.styles ?? null, table: props.table ?? null })
 
 const groups = ribbonGroups()
-const tabs = computed(() => RIBBON_TABS.filter((tab) => groups.some((g) => g.tab === tab)))
+const tabs = computed(() => RIBBON_TABS.filter((tab) => (tab === 'more' && props.navigate) || groups.some((g) => g.tab === tab)))
 const keptTab = useRibbonTab()
 const activeTab = computed(() => tabs.value.includes(keptTab.value) ? keptTab.value : 'home')
 const shown = computed(() => groups.filter((g) => g.tab === activeTab.value))
@@ -57,7 +57,7 @@ function openFile(event: MouseEvent) {
 }
 /** Word's Ribbon Layout menu. */
 function openLayout(event: MouseEvent) {
-  openMenu(event, [
+  openMenu(event, () => [
     { type: 'heading', label: t('fastDocView.ribbon.layout.title') },
     { type: 'checkbox', label: t('fastDocView.ribbon.layout.classic'), checked: !singleRow.value, onChange: () => { layout.value = 'classic' } },
     { type: 'checkbox', label: t('fastDocView.ribbon.layout.single'), checked: singleRow.value, onChange: () => { layout.value = 'single' } },
@@ -89,6 +89,8 @@ function keepFocusInText(event: MouseEvent) {
         :data-test="`ribbon-tab-${tab}`"
         @click="openTab(tab)"
       >{{ $t(`fastDocView.ribbon.tabs.${tab}`) }}</button>
+      <button class="fdv-ribbon-fold strip-end" data-test="ribbon-undo" :title="$t('fastDocView.ribbon.undo')" :disabled="!editing || editing.canUndo.value === false" @click="editing?.undo()"><IconArrowUndo16Regular /></button>
+      <button class="fdv-ribbon-fold" data-test="ribbon-redo" :title="$t('fastDocView.ribbon.redo')" :disabled="!editing || editing.canRedo.value === false" @click="editing?.redo()"><IconArrowRedo16Regular /></button>
       <button class="fdv-ribbon-fold" data-test="ribbon-fold" :title="$t('fastDocView.ribbon.layout.title')" aria-haspopup="menu" @click="openLayout">
         <IconChevronDown12Regular />
       </button>
@@ -137,7 +139,10 @@ function keepFocusInText(event: MouseEvent) {
 .fdv-ribbon-side { display: flex; align-items: center; justify-content: center; width: 26px; height: 22px; padding: 0; border-radius: 4px; color: var(--text-primary); }
 .fdv-ribbon-side:hover { background: color-mix(in srgb, var(--text-primary) 7%, transparent); }
 .fdv-ribbon-side.active { background: color-mix(in srgb, var(--text-primary) 8%, transparent); }
-.fdv-ribbon-fold { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; margin-inline-start: auto; border-radius: 4px; color: var(--text-primary); }
+.fdv-ribbon-fold { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border-radius: 4px; color: var(--text-primary); }
+.strip-end { margin-inline-start: auto; }
+/* a press goes to the strip, which keeps the focus in the text (a disabled button's press would take it) */
+.fdv-ribbon-fold:disabled { opacity: 0.4; pointer-events: none; }
 .fdv-ribbon-fold:hover { background: color-mix(in srgb, var(--text-primary) 7%, transparent); }
 .two-rows { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 26px); row-gap: 4px; justify-items: start; }
 .single-row .two-rows { grid-template-rows: 26px; }

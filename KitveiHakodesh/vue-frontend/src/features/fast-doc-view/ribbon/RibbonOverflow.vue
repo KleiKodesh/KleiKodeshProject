@@ -32,13 +32,16 @@ watch(() => collapsed.value.length, () => { open.value = false })
 /** Under its button, moved in when it would cross the ribbon's edge. */
 async function place() {
   shift.value = 0
-  const ribbon = box.value?.closest('.fdv-ribbon')?.getBoundingClientRect()
-  widest.value = Math.max(0, (ribbon?.width ?? 0) - 4) // wider than the ribbon: its sections wrap
+  const element = box.value?.closest<HTMLElement>('.fdv-ribbon')
+  const ribbon = element?.getBoundingClientRect()
+  // the app zoom (CSS zoom) scales the rects, not the panel's own px
+  const scale = element && ribbon ? ribbon.width / element.offsetWidth || 1 : 1
+  widest.value = Math.max(0, (ribbon?.width ?? 0) / scale - 4) // wider than the ribbon: its sections wrap
   await nextTick()
   const own = panel.value?.getBoundingClientRect()
   if (!ribbon || !own) return
-  if (own.left < ribbon.left + 2) shift.value = ribbon.left + 2 - own.left
-  else if (own.right > ribbon.right - 2) shift.value = ribbon.right - 2 - own.right
+  if (own.left < ribbon.left + 2) shift.value = (ribbon.left + 2 - own.left) / scale
+  else if (own.right > ribbon.right - 2) shift.value = (ribbon.right - 2 - own.right) / scale
 }
 watch([open, ribbonLayout], () => { if (open.value) void place() })
 

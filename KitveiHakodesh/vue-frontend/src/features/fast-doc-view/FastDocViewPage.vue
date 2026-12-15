@@ -399,7 +399,7 @@ const contextMenu = useFastDocViewContextMenu({
   selectAllInContainer: () => editor ? editor.selectAll() : selectAllInContainer(),
   paneNavigation,
   copySelection: editor ? () => editor!.copySelection() : undefined,
-  editing: editor ? { cut: () => editor!.cutSelection(), paste: (text) => editor!.pasteText(text), pasteRich: clipboard ? () => clipboard.pasteFromClipboard() : undefined } : undefined,
+  editing: editor ? { cut: () => editor!.cutSelection(), paste: (text) => editor!.pasteText(text), pasteRich: clipboard ? (option) => clipboard.pasteFromClipboard(option) : undefined } : undefined,
 })
 // editing mode: Hebrew spell checking of the mounted rows; a misspelled word's suggestions head the menu
 const spelling = editor ? useFastDocViewSpelling({ host: editingHost, blockElement: editingBlockElement, editor, onSpliced: fastDocument.onSpliced }) : null
@@ -953,9 +953,12 @@ function toggleReplaceBar() {
   if (searchVisible.value && findReplace?.replaceVisible.value) closeSearch()
   else openReplace()
 }
-/** Select all on the ribbon's More tab (as Ctrl+A), and the caret kept over a dialog. */
+/** Undo and redo in the ribbon's tab strip, and the caret kept over a dialog. */
 const ribbonEditing = editor && findReplace ? {
-  selectAll: () => editor.selectAll(),
+  undo: () => editor.undoInTurn(false),
+  redo: () => editor.undoInTurn(true),
+  canUndo: editor.canUndo,
+  canRedo: editor.canRedo,
   keepCaret: () => {
     const caret = editor.selectionOrCaret()
     return () => { if (caret) editor.selectionTo(caret) }

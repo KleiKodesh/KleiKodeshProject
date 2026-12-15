@@ -628,7 +628,7 @@ export function useFastDocViewEditor(options: {
     typing = null
     // ended with no net change (a cancelled composition, a character typed over itself): let go as releaseSent lets go - a
     // redraw skipped while it was held comes now
-    if (text === sentText) { if (!isBlockHeld(block)) fastDocument.refetchBlocks([block]); return }
+    if (text === sentText) { undoUnknown(); if (!isBlockHeld(block)) fastDocument.refetchBlocks([block]); return }
     let start = 0
     while (start < text.length && start < sentText.length && text[start] === sentText[start]) start++
     let end = 0
@@ -805,6 +805,8 @@ export function useFastDocViewEditor(options: {
     if (!typing) {
       const known = drawnTextKnown(block) ?? sentText
       typing = { block, sentText: known, text: known, kind, continuesUndoStep: continues }
+      canUndo.value = true
+      canRedo.value = false
     }
     // the key applied to the typed text now (the browser draws it; the text sent is this one)
     const typed = typing
@@ -988,6 +990,10 @@ export function useFastDocViewEditor(options: {
    * Enter, a join, or a delete over paragraphs, drawn by the page when the paragraphs it changes are known and shown as
    * their text: the cache spliced at once (only the changed blocks; the rest renumbered), then one edit to the service.
    */
+  /** There is something to undo / redo, for the ribbon's buttons: as the last edit's result said; null: not known (no edit yet, or another view's since). */
+  const canUndo = ref<boolean | null>(null)
+  const canRedo = ref<boolean | null>(null)
+  const undoUnknown = () => { canUndo.value = canRedo.value = null }
   /**
    * Every edit this editor sends names its view (`madeBy`): the splices it causes - and its own Enter / join drawn here -
    * come back marked as its own (onSpliced `own`), told apart from another view's without a flag held across an await.
@@ -995,7 +1001,10 @@ export function useFastDocViewEditor(options: {
   function editHere(action: Parameters<typeof session.edit>[0], drawn?: Parameters<typeof session.edit>[1], ownTyping = false): ReturnType<typeof session.edit> {
     // any edit but the page's own typing changes the typed row's truth other than the drawing did: read it again
     if (!ownTyping) typedRootDirty()
-    return session.edit(action, drawn, fastDocument.origin)
+    const edited = session.edit(action, drawn, fastDocument.origin)
+    // a failure is the caller's to tell; text typed on and not sent yet is there to undo
+    void edited.then((result) => { canUndo.value = result.canUndo || !!typing; canRedo.value = result.canRedo && !typing }, undoUnknown)
+    return edited
   }
 
   function structureInPage(type: string, start: Place | null, end: Place | null): boolean {
@@ -1273,13 +1282,14 @@ export function useFastDocViewEditor(options: {
   // An undo and another view's edits reach this page as splices (onSpliced below, same-count text changes included:
   // useFastDocViewDocument's non-own branch). A change of the whole content (the 'all' change: reopened, replaced) is
   // not a splice: told on its own (onWholeChange), every flight unknown until it lands.
-  onScopeDispose(fastDocument.onWholeChange(() => { sentInFlight.allUnknown(); typedRootDirty() }))
+  onScopeDispose(fastDocument.onWholeChange(() => { sentInFlight.allUnknown(); typedRootDirty(); undoUnknown() }))
   onScopeDispose(() => sentInFlight.clear())
   options.fastDocument.onSpliced((_first, oldLast, newLast, own) => {
     const moved = (index: number) => index > oldLast ? index + newLast - oldLast : index > newLast ? newLast : index
     const movedPlace = (place: Place) => ({ ...place, block: moved(place.block) })
     editTrail('spliced', () => ({ first: _first, oldLast, newLast, typingBlock: typing?.block ?? null }))
     if (!own) cellSelection.value = null      // its offsets are not known after another's edit
+    if (!own) undoUnknown()      // this view's own edit: its result tells, after this
     typedRootDirty()      // an undo, a model edit or another view's: the typed row's truth is read again
     if (typing) typing.block = moved(typing.block)
     if (lastTyping) lastTyping.block = moved(lastTyping.block)
@@ -3226,6 +3236,10 @@ export function useFastDocViewEditor(options: {
     pasteContent,
     /** Undo, as Ctrl+Z (the paste options take a paste back before they make it again another way, VS Code postEditWidget.ts). */
     undo: () => undoOrRedo(false),
+    /** The ribbon's Undo / Redo: as Ctrl+Z / Ctrl+Y, after the keys typed before the press. */
+    undoInTurn: (redo: boolean) => { userActs++; inTurn(() => undoOrRedo(redo)) },
+    canUndo,
+    canRedo,
     /** The context menu's paste: `text` (read from the clipboard) typed over the selection as a paste, in its turn. */
     pasteText: (text: string) => inTurn(() => typeReplayed({ type: 'insertFromPaste', data: text })),
     /** The caret put back where it was when its drawing went away (the Pages view drew its page again). */

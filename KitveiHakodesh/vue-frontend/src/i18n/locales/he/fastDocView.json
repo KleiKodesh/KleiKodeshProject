@@ -183,6 +183,8 @@
     "hint": "Ctrl+Enter שומר"
   },
   "ribbon": {
+    "undo": "ביטול (Ctrl+Z)",
+    "redo": "ביצוע מחדש (Ctrl+Y)",
     "more": "עוד פקודות",
     "title": "רצועת הכלים",
     "layout": {
@@ -269,15 +271,9 @@
     "noMore": "אין עוד הערות מסוג זה בכיוון זה"
   },
   "editingGroup": {
-    "replace": "החלפה",
-    "selectAll": "בחר הכל"
+    "replace": "החלפה"
   },
   "clipboard": {
-    "title": "לוח",
-    "paste": "הדבקה",
-    "pasteMenu": "אפשרויות הדבקה",
-    "cut": "גזירה",
-    "copy": "העתקה",
     "formatPainter": "מברשת עיצוב",
     "formatPainterHint": "מברשת עיצוב: לחיצה מעצבת פעם אחת, לחיצה כפולה ממשיכה לעצב (Esc מסיים)",
     "pasteOptions": "אפשרויות הדבקה",

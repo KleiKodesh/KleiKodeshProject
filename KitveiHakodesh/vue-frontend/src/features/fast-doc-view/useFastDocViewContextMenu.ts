@@ -1,4 +1,5 @@
 import { IconSlideTextCursor20Regular, IconOptions20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconClipboardTextLtr20Regular, IconTextEffects20Regular, IconTextT20Regular } from '@iconify-prerendered/vue-fluent'
 import { IconCopy20Regular, IconDocumentArrowRight20Regular, IconSearch20Regular, IconCut20Regular, IconClipboardPaste20Regular } from '@iconify-prerendered/vue-fluent'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { t } from '@/i18n'
@@ -8,6 +9,7 @@ import type { PaneNavigation } from '@/composables/usePaneNavigation'
 import { pasteIntoWord } from '@/webview-host/bridge'
 import { toHebrewSearchQuery } from '@/features/book-view/lines/useBookViewLineCopyMenu'
 import { logged } from '@/utils/errorLog'
+import type { FastDocViewPasteOption } from './fastDocViewPasteHtml'
 
 /**
  * The book view's text context menu (useBookViewLineCopyMenu) for a Word document: the same
@@ -23,7 +25,7 @@ export function useFastDocViewContextMenu(options: {
   copySelection?: () => Promise<boolean | null>
   /** Editing mode: cut and paste at the head of the menu (the editor's own edits). */
   /** pasteRich: the clipboard's HTML too, as the editor's rich paste (useFastDocViewClipboard); else its text. */
-  editing?: { cut: () => void; paste: (text: string) => void; pasteRich?: () => Promise<void> }
+  editing?: { cut: () => void; paste: (text: string) => void; pasteRich?: (option?: FastDocViewPasteOption) => Promise<void> }
 }) {
   const hostWindow = useHostWindow()
 
@@ -64,10 +66,20 @@ export function useFastDocViewContextMenu(options: {
       .catch(logged('useFastDocViewContextMenu: paste'))
   }
 
+  /** Word's paste options, as the button after a paste has them (FastDocViewPasteOptions). */
+  const pasteOption = (option: FastDocViewPasteOption, icon: object) => ({
+    label: t(`fastDocView.clipboard.${option}`), icon,
+    action: () => { options.editing?.pasteRich?.(option).catch(logged('useFastDocViewContextMenu: paste with an option')) },
+  })
+
   const items: ContextMenuItem[] = [
     ...(options.editing ? [
       { label: t('bookView.edit.cut'), icon: IconCut20Regular, action: options.editing.cut, shortcut: 'Ctrl+X' },
       { label: t('bookView.edit.paste'), icon: IconClipboardPaste20Regular, action: onPaste, shortcut: 'Ctrl+V' },
+      ...(options.editing.pasteRich ? [{
+        type: 'submenu', label: t('fastDocView.clipboard.pasteOptions'), icon: IconClipboardPaste20Regular,
+        items: [pasteOption('keepSource', IconClipboardTextLtr20Regular), pasteOption('merge', IconTextEffects20Regular), pasteOption('textOnly', IconTextT20Regular)],
+      }] : []),
     ] as ContextMenuItem[] : []),
     { label: t('bookView.selectAll'), icon: IconSlideTextCursor20Regular, action: options.selectAllInContainer, shortcut: 'Ctrl+A' },
     { label: t('bookView.copy.copy'), icon: IconCopy20Regular, action: onCopy, shortcut: 'Ctrl+C' },

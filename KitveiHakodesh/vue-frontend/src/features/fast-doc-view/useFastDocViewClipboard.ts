@@ -54,7 +54,7 @@ export interface FastDocViewCopiedFormat {
 export interface ClipboardContent { html: string | null; text: string }
 
 /** The system clipboard's content, read in `hostWindow` (at the press that asked, while the click's focus holds). */
-export async function readClipboardContent(hostWindow: Window): Promise<ClipboardContent> {
+async function readClipboardContent(hostWindow: Window): Promise<ClipboardContent> {
   const clipboard = hostWindow.navigator.clipboard
   try {
     const content: ClipboardContent = { html: null, text: '' }
@@ -180,10 +180,9 @@ export function useFastDocViewClipboard(options: {
     void paste(content, content.html ? 'keepSource' : 'textOnly').catch(logged('useFastDocViewClipboard: paste'))
   }, { capture: true })
 
-  /** The ribbon's / menu's paste: the window's clipboard read (no paste event), HTML included where it has it. */
-  /** `read`: the content already read (a press on a notebook not made yet read it at the click); else read now. */
-  async function pasteFromClipboard(option?: FastDocViewPasteOption, read?: ClipboardContent): Promise<void> {
-    const content = read ?? await readClipboardContent(hostWindow)
+  /** The right-click menu's paste: the window's clipboard read (no paste event), HTML included where it has it. */
+  async function pasteFromClipboard(option?: FastDocViewPasteOption): Promise<void> {
+    const content = await readClipboardContent(hostWindow)
     if (!content.text && !content.html) return
     dismissOptions()
     await paste(content, option ?? (content.html ? 'keepSource' : 'textOnly'))

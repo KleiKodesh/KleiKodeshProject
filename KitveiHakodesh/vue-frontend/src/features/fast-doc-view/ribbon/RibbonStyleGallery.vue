@@ -141,7 +141,7 @@ function create(name: string) {
   font-size: 12px;
   color: var(--text-primary);
 }
-.style-combo-arrow { height: 100%; border-inline-start: 1px solid var(--border-color); }
+.style-combo .style-combo-arrow { height: auto; border-inline-start: 1px solid var(--border-color); }
 .style-gallery.ribbon-field {
   display: flex;
   align-items: stretch;

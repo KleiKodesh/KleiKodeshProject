@@ -6,7 +6,7 @@
  * edit, saves it, asks when Word changed it, brings a lost copy back, and is let go when this closes; the page attaches
  * to the same copy once the notebook opened it and follows its saves and changes.
  *
- * A notebook not made yet shows an empty line to type in: the first key makes the file (the edits typed meanwhile go
+ * A notebook not made yet shows an empty page (the Pages view's, which the editor opens in) to type in: the first key makes the file (the edits typed meanwhile go
  * in order), then the page shows it with the caret where the typing ended. The editor's ribbon shows over it at once
  * (useNotebookDraftRibbon): a press makes the notebook as the first key does and runs on the editor once it is up.
  */
@@ -20,6 +20,8 @@ import FastDocViewRibbon from '@/features/fast-doc-view/ribbon/FastDocViewRibbon
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { provideNotebookDelete, provideRibbonTab } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
 import type { FastDocViewRibbonContext } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
+import { useHostElementSize } from '@/composables/useHostResizeObserver'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { useNotebookDraftRibbon, type NotebookDraftLooks, type NotebookRibbonCommand } from './useNotebookDraftRibbon'
 import type { FastDocViewEditingSession, FastDocViewEditorHooks } from '@/features/fast-doc-view/fastDocViewEditing'
@@ -50,6 +52,20 @@ let draftFormatted = false
 /** Bumped after an IME composed in the draft: its lines are drawn anew (the IME changed the DOM Vue draws). */
 const draftKey = ref(0)
 const draftElement = ref<HTMLElement | null>(null)
+/**
+ * The draft's page as the Pages view will draw it: the template's A4 (NotebookTemplate.cs), zoomed as its 'auto' fit does
+ * (pagedView.ts fitZoom: the page and a 16 px gap at each side, never over 100 %).
+ */
+const DRAFT_PAGE_WIDTH = 11906 / 15, DRAFT_PAGE_GAP = 16
+const draftPages = ref<HTMLElement | null>(null)
+const { width: draftRoom } = useHostElementSize(draftPages)
+const draftZoom = computed(() => draftRoom.value > 0 ? Math.max(0.1, Math.min(1, draftRoom.value / (DRAFT_PAGE_WIDTH + 2 * DRAFT_PAGE_GAP))) : 1)
+const settings = useSettingsStore()
+/** A press beside the page or under it: the caret at the draft's end, as a press on the page. */
+function focusDraft() {
+  draftElement.value?.focus({ preventScroll: true })
+  caretToDraftEnd()
+}
 const rootElement = ref<HTMLElement | null>(null)
 let draftEdits: Promise<unknown> = Promise.resolve()
 let pendingDraftEdits = 0
@@ -416,20 +432,25 @@ function saveNow(event: KeyboardEvent) {
     />
     <div
       v-if="(!session && !notebook.isLoading.value && !props.location.filePath) || handingOver"
-      ref="draftElement"
-      class="notebook-draft word-document"
-      :class="{ 'is-empty': draft.length === 1 && !draft[0], 'is-handing-over': handingOver }"
-      :data-placeholder="$t('notebooks.editorPlaceholder')"
-      contenteditable="true"
-      spellcheck="true"
-      dir="rtl"
-      @beforeinput="onDraftInput"
-      @compositionstart="onDraftCompositionStart"
-      @compositionend="onDraftCompositionEnd"
-      @keydown="onDraftFormatKey"
-    ><p v-for="(runs, index) in draftRuns" :key="`${draftKey}-${index}`"><template v-if="runs.length"><span
-      v-for="(run, at) in runs" :key="at" :class="{ 'draft-bold': run.looks.bold, 'draft-italic': run.looks.italic, 'draft-underline': run.looks.underline }"
-    >{{ run.text }}</span></template><template v-else>{{ '\u200b' }}</template></p></div>
+      ref="draftPages" class="notebook-draft-pages" :class="{ 'is-handing-over': handingOver }" @mousedown.self.prevent="focusDraft"
+    >
+      <div
+        ref="draftElement"
+        class="notebook-draft word-document"
+        :class="{ 'is-empty': draft.length === 1 && !draft[0], flat: settings.fastDocViewFlatPages }"
+        :style="{ zoom: draftZoom }"
+        :data-placeholder="$t('notebooks.editorPlaceholder')"
+        contenteditable="true"
+        spellcheck="true"
+        dir="rtl"
+        @beforeinput="onDraftInput"
+        @compositionstart="onDraftCompositionStart"
+        @compositionend="onDraftCompositionEnd"
+        @keydown="onDraftFormatKey"
+      ><p v-for="(runs, index) in draftRuns" :key="`${draftKey}-${index}`"><template v-if="runs.length"><span
+        v-for="(run, at) in runs" :key="at" :class="{ 'draft-bold': run.looks.bold, 'draft-italic': run.looks.italic, 'draft-underline': run.looks.underline }"
+      >{{ run.text }}</span></template><template v-else>{{ '\u200b' }}</template></p></div>
+    </div>
   </div>
 </template>
 
@@ -442,26 +463,45 @@ function saveNow(event: KeyboardEvent) {
   min-height: 0;
 }
 /* the draft while the editor comes up: unseen and untouchable, it only keeps the focus and takes the keys */
-.notebook-draft.is-handing-over {
+.notebook-draft-pages.is-handing-over {
   position: absolute;
   inset: 0;
   opacity: 0;
   pointer-events: none;
 }
-.notebook-draft {
-  position: relative;
+/* the Pages view's look (PagedViewHost.vue, pagedView.ts): the paper follows the theme on the grey around it */
+.notebook-draft-pages {
   flex: 1;
   min-height: 0;
-  padding: 32px var(--page-gutter, 48px);
-  outline: none;
   overflow: auto;
+  scrollbar-gutter: stable; /* the page's zoom follows the width: never the scrollbar's coming and going */
+  background: var(--bg-secondary);
+}
+/* the template's page and text (NotebookTemplate.cs): A4, 2.54 cm margins, 12 pt, 1.25 of the font's single line (1.15) */
+.notebook-draft {
+  position: relative;
+  box-sizing: border-box;
+  width: calc(11906px / 15);
+  min-height: calc(16838px / 15);
+  margin: 16px auto;
+  padding: 96px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  font-family: 'Frank Ruehl Libre', 'Times New Roman', serif;
+  font-size: 12pt;
+  line-height: 1.4375;
+  outline: none;
   caret-color: var(--accent-color);
 }
 .notebook-draft ::selection {
   background: color-mix(in srgb, var(--accent-color) 28%, transparent);
 }
+.notebook-draft.flat { box-shadow: none; }
 .notebook-draft p {
-  margin: 0;
+  margin: 0 0 6pt;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .draft-bold { font-weight: bold; }
 .draft-italic { font-style: italic; }
@@ -469,7 +509,7 @@ function saveNow(event: KeyboardEvent) {
 .notebook-draft.is-empty::before {
   content: attr(data-placeholder);
   position: absolute;
-  inset-inline: var(--page-gutter, 48px);
+  inset-inline: 96px;
   color: var(--text-secondary);
   opacity: 0.7;
   font-style: italic;

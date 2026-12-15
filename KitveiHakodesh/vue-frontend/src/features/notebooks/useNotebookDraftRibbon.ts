@@ -2,15 +2,11 @@
  * The ribbon of a notebook not made yet (NotebookFastDocView's draft): the same ribbon as the editor's, shown at once.
  * Bold / italic / underline are the draft's own (Word's: pressed at the caret, the text typed next has them - `looks`,
  * read by the draft's typing). Every other press is handed to `press` as a command on the editor's own ribbon actions: the
- * notebook is made as the first key makes it, and the command runs once the editor is up (Paste: pasted - the clipboard
- * read at the click).
+ * notebook is made as the first key makes it, and the command runs once the editor is up.
  */
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
-import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
-import { logged } from '@/utils/errorLog'
 import { lastColor, lastHighlight, type RunLooks } from '@/features/fast-doc-view/useFastDocViewFormatting'
-import { readClipboardContent } from '@/features/fast-doc-view/useFastDocViewClipboard'
 import type { FastDocViewRibbonContext, RibbonClipboard, RibbonFormatting, RibbonParagraph } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
 import { BULLET_LIBRARY, NUMBER_LIBRARY } from '@/features/fast-doc-view/useFastDocViewParagraph'
 import { NOTEBOOK_QUICK_STYLES, type FastDocViewStyles } from '@/features/fast-doc-view/useFastDocViewStyles'
@@ -23,7 +19,6 @@ export type NotebookRibbonCommand = (ribbon: FastDocViewRibbonContext) => void
 export interface NotebookDraftLooks { bold: boolean; italic: boolean; underline: boolean }
 
 export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) => void, looks: Ref<NotebookDraftLooks>): FastDocViewRibbonContext {
-  const hostWindow = useHostWindow()
   const shortcuts = useShortcutsStore()
   const withKeys = (label: string, id: string) => {
     const keys = shortcuts.textFor(id)
@@ -56,14 +51,6 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
     withKeys,
   }
   const clipboard: RibbonClipboard = {
-    // read at the click (the press's focus and gesture), pasted by the editor once it is up; an empty clipboard makes nothing
-    pasteFromClipboard: async (option) => {
-      const content = await readClipboardContent(hostWindow)
-      if (!content.text && !content.html) return
-      press((ribbon) => { void ribbon.clipboard?.pasteFromClipboard(option, content).catch(logged('notebook draft ribbon: paste')) })
-    },
-    cut: () => press((ribbon) => { void ribbon.clipboard?.cut() }),
-    copy: () => press((ribbon) => ribbon.clipboard?.copy()),
     painter: ref(null),
     togglePainter: (sticky) => press((ribbon) => ribbon.clipboard?.togglePainter(sticky)),
     withKeys,
@@ -115,9 +102,7 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
     clipboard,
     paragraph,
     styles,
-    editing: {
-      selectAll: () => press((ribbon) => ribbon.editing?.selectAll()),
-    },
+    editing: null,
     // Home's note buttons: made in the editor once the notebook is up (a note at its caret)
     notes: {
       insert: (kind) => press((ribbon) => ribbon.notes?.insert(kind)),

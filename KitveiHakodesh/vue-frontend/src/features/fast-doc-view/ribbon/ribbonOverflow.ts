@@ -43,9 +43,16 @@ export function provideRibbonOverflow(row: Ref<HTMLElement | null>, content: () 
     layout,
   })
 
+  // both in the row's own px: the app zoom (CSS zoom) scales getBoundingClientRect, not offsetWidth or the observed size
   function groupsWidth(element: HTMLElement): number {
     const rects = [...element.children].map((child) => child.getBoundingClientRect())
-    return rects.length ? Math.ceil(Math.max(...rects.map((r) => r.right)) - Math.min(...rects.map((r) => r.left))) : 0
+    const scale = element.getBoundingClientRect().width / element.offsetWidth || 1
+    return rects.length ? Math.ceil((Math.max(...rects.map((r) => r.right)) - Math.min(...rects.map((r) => r.left))) / scale) : 0
+  }
+  /** The row's width inside its padding. */
+  function roomIn(element: HTMLElement): number {
+    const style = element.ownerDocument.defaultView?.getComputedStyle(element)
+    return element.offsetWidth - (parseFloat(style?.paddingLeft ?? '') || 0) - (parseFloat(style?.paddingRight ?? '') || 0)
   }
   async function fit() {
     if (running) { again = true; return }
@@ -55,8 +62,9 @@ export function provideRibbonOverflow(row: Ref<HTMLElement | null>, content: () 
         again = false
         for (;;) {
           await nextTick()
-          const available = width.value
-          if (!row.value || available <= 0) break
+          if (!row.value) break
+          const available = roomIn(row.value)
+          if (available <= 0) break
           widths[level.value] = groupsWidth(row.value)
           const known = knownLevel(widths, available)
           if (known === level.value) break

@@ -11,7 +11,7 @@
  * ribbon-field, active), Fluent (MS Office) icons from @iconify-prerendered/vue-fluent, menus by useRibbonMenu, the window
  * by useHostWindow. Two rows at most; the less used controls inside <RibbonOverflow> (ribbonOverflow.ts), for narrow windows. Strings in both locales (he + en); keys in shortcutRegistry.ts, scope docEditing.
  */
-import { inject, markRaw, provide, ref, type Component, type InjectionKey, type Ref } from 'vue'
+import { computed, inject, markRaw, provide, ref, shallowRef, type Component, type InjectionKey, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import type { ContextMenuItem } from '@/components/ContextMenu.vue'
@@ -22,7 +22,7 @@ import type { FastDocViewParagraph } from '../useFastDocViewParagraph'
 import type { FastDocViewStyles } from '../useFastDocViewStyles'
 import type { FastDocViewTableCommand } from '@/webview-host/notebooksApi'
 
-/** Word's tabs, in Word's order, with 'more' (clipboard, the notebook and its file, the reading toolbar). A tab shows once a group is on it. */
+/** Word's tabs, in Word's order, with 'more' (the page's reading toolbar; cut, copy, paste and select all are in the text's right-click menu). A tab shows once a group is on it ('more': once the page has that toolbar). */
 export const RIBBON_TABS = ['home', 'insert', 'layout', 'references', 'review', 'view', 'more'] as const
 export type RibbonTabId = (typeof RIBBON_TABS)[number]
 
@@ -71,14 +71,13 @@ export type RibbonFormatting = Pick<FastDocViewFormatting, 'runLooks' | 'capture
 export type RibbonParagraph = Pick<FastDocViewParagraph, 'looks' | 'showMarks' | 'visualAlignment' | 'align' | 'setDirection' | 'toggleBullets'
   | 'toggleNumbering' | 'applyBullet' | 'applyNumbering' | 'applyMultilevel' | 'lastBullet' | 'lastNumber' | 'indent' | 'sort' | 'lineSpacing'
   | 'toggleSpace' | 'lastShading' | 'shade' | 'lastBorder' | 'border' | 'borderLit' | 'openDialog' | 'withKeys'>
-/** The clipboard actions the ribbon uses. */
-export type RibbonClipboard = Pick<FastDocViewClipboard, 'pasteFromClipboard' | 'cut' | 'copy' | 'painter' | 'togglePainter' | 'withKeys'>
+/** The clipboard actions the ribbon uses: the Format Painter. */
+export type RibbonClipboard = Pick<FastDocViewClipboard, 'painter' | 'togglePainter' | 'withKeys'>
 
 /** What every group may use: the editing state and actions of the open notebook. */
 export interface FastDocViewRibbonContext {
   formatting: RibbonFormatting
   clipboard: RibbonClipboard | null
-  /** More: the editor's select all. */
   editing: FastDocViewRibbonEditing | null
   /** Home: insert a note. */
   notes: FastDocViewRibbonNotes | null
@@ -109,7 +108,11 @@ export interface FastDocViewRibbonNotes {
 }
 
 export interface FastDocViewRibbonEditing {
-  selectAll(): void
+  undo(): void
+  redo(): void
+  /** null: not known, the button is not greyed. */
+  canUndo: Readonly<Ref<boolean | null>>
+  canRedo: Readonly<Ref<boolean | null>>
   /** The caret or selection now; call the result to put it back (a dialog took the focus, and the text focused alone puts it at the start). */
   keepCaret?(): () => void
 }
@@ -140,7 +143,8 @@ export function ribbonGroups(): RibbonGroupEntry[] {
 export function useRibbonMenu() {
   const hostWindow = useHostWindow()
   const menuRef = ref<InstanceType<typeof ContextMenu> | null>(null)
-  const menuItems = ref<ContextMenuItem[]>([])
+  const source = shallowRef<() => ContextMenuItem[]>(() => [])
+  const menuItems = computed(() => source.value())
   let openAnchor: HTMLElement | null = null
   let closedByPressOn: HTMLElement | null = null
   // the menu's outside listener hides it on the click after this press, so here it is still open
@@ -156,8 +160,11 @@ export function useRibbonMenu() {
     event.preventDefault()
     menuRef.value.hide()
   }, { capture: true })
-  /** Under the control pressed (its event, or the element itself when items were awaited: an event forgets its currentTarget). */
-  function openMenu(from: MouseEvent | HTMLElement, items: ContextMenuItem[]) {
+  /**
+   * Under the control pressed (its event, or the element itself when items were awaited: an event forgets its currentTarget).
+   * Items as a function are live: a menu that stays open on a click shows the new state.
+   */
+  function openMenu(from: MouseEvent | HTMLElement, items: ContextMenuItem[] | (() => ContextMenuItem[])) {
     const pressed = ('currentTarget' in from ? from.currentTarget : from) as HTMLElement
     const anchor = (pressed.closest('.ribbon-split, .ribbon-field') ?? pressed) as HTMLElement
     if (closedByPressOn === anchor) {
@@ -167,13 +174,13 @@ export function useRibbonMenu() {
     }
     openAnchor = anchor
     const rect = anchor.getBoundingClientRect()
-    menuItems.value = items
+    source.value = typeof items === 'function' ? items : () => items
     void menuRef.value?.showAtPosition(rect.left, rect.bottom + 3, rect.right)
   }
   /** At the pointer (a right click). */
   function openMenuAt(event: MouseEvent, items: ContextMenuItem[]) {
     openAnchor = null
-    menuItems.value = items
+    source.value = () => items
     void menuRef.value?.showAtPosition(event.clientX, event.clientY)
   }
   return { menuRef, menuItems, openMenu, openMenuAt, hide: () => menuRef.value?.hide() }

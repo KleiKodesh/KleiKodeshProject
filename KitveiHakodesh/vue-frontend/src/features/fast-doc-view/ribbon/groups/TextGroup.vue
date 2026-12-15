@@ -56,10 +56,15 @@ const [DefineColorButtons, ColorButtons] = createReusableTemplate()
 const [DefineCaseButton, CaseButton] = createReusableTemplate()
 const [DefineDirectionButtons, DirectionButtons] = createReusableTemplate()
 /** Paragraph's two rows: a group of their own, or, once Font's less used buttons left their places, the ends of Font's rows (one group). */
-const [DefineParagraphTop, ParagraphTop] = createReusableTemplate<{ withDirection: boolean }>({ inheritAttrs: false })
-const [DefineParagraphBottom, ParagraphBottom] = createReusableTemplate()
-/** What gives up its place in a narrow window (`more` before the style tiles, the rest after the first two: RibbonStyleGallery; the whole Paragraph group last of all). */
-const overflowSections = [{ id: 'size', order: 18, own: true }, { id: 'font', order: 21, own: true }, ...(paragraph ? [{ id: 'paragraph', order: 110, own: true }, { id: 'direction', order: 20, own: true }] : []), ...(notes ? [{ id: 'notes', order: 19 }] : []), { id: 'more', order: 5 }, { id: 'format', order: 17 }]
+type InPlace = (id: string) => boolean
+const [DefineParagraphTop, ParagraphTop] = createReusableTemplate<{ withDirection: boolean; inPlace: InPlace }>({ inheritAttrs: false })
+const [DefineParagraphBottom, ParagraphBottom] = createReusableTemplate<{ inPlace: InPlace }>({ inheritAttrs: false })
+const [DefineListButton, ListButton] = createReusableTemplate()
+const [DefineIndentButtons, IndentButtons] = createReusableTemplate()
+const [DefineAlignButtons, AlignButtons] = createReusableTemplate()
+const [DefineSpacingButton, SpacingButton] = createReusableTemplate()
+/** What gives up its place in a narrow window (`more` before the style tiles, the rest after the first two: RibbonStyleGallery; Paragraph last of all, a part at a time: as one block it left its whole width empty when it just missed fitting). */
+const overflowSections = [{ id: 'size', order: 18, own: true }, { id: 'font', order: 21, own: true }, ...(paragraph ? [{ id: 'lists', order: 108, own: true }, { id: 'indents', order: 107, own: true }, { id: 'align', order: 110, own: true }, { id: 'spacing', order: 106, own: true }, { id: 'direction', order: 20, own: true }] : []), ...(notes ? [{ id: 'notes', order: 19 }] : []), { id: 'more', order: 5 }, { id: 'format', order: 17 }]
 const { menuRef, menuItems, openMenu, hide } = useRibbonMenu()
 
 // ── Fields: font name and size (typed, Enter applies; the selection taken when the field was pressed) ──
@@ -248,27 +253,46 @@ const alignment = computed(() => (looks.value && paragraph?.visualAlignment()) ?
       ><IconWord name="leftToRight" /></button>
     </template>
   </DefineDirectionButtons>
-  <DefineParagraphTop v-slot="{ withDirection }">
-    <div v-if="paragraph" class="text-row">
+  <DefineListButton>
+    <template v-if="paragraph">
       <div class="ribbon-split">
         <button class="ribbon-split-main" data-test="ribbon-list" :class="{ active: !!looks?.listKind }" :aria-pressed="!!looks?.listKind" :title="$t(lastListKind === 'number' ? 'fastDocView.paragraphGroup.numbering' : 'fastDocView.paragraphGroup.bullets')" @click="toggleList"><IconWord :name="lastListKind === 'number' ? 'numbering' : 'bullets'" /></button>
         <button class="ribbon-split-arrow" data-test="ribbon-list-menu" :title="$t('fastDocView.paragraphGroup.lists')" aria-haspopup="menu" @click="openLists"><IconChevronDown12Regular /></button>
       </div>
+    </template>
+  </DefineListButton>
+  <DefineIndentButtons>
+    <template v-if="paragraph">
       <button class="ribbon-button" data-test="ribbon-outdent" :title="paragraph.withKeys($t('fastDocView.paragraphGroup.decreaseIndent'), 'doc.para.outdent')" @click="paragraph.indent(-1)"><IconWord name="outdent" /></button>
       <button class="ribbon-button" data-test="ribbon-indent" :title="paragraph.withKeys($t('fastDocView.paragraphGroup.increaseIndent'), 'doc.para.indent')" @click="paragraph.indent(1)"><IconWord name="indent" /></button>
-      <template v-if="withDirection"><span class="group-line" /><DirectionButtons /></template>
-    </div>
-  </DefineParagraphTop>
-  <DefineParagraphBottom>
-    <div v-if="paragraph" class="text-row">
+    </template>
+  </DefineIndentButtons>
+  <DefineAlignButtons>
+    <template v-if="paragraph">
       <button
         v-for="entry in ALIGNMENTS" :key="entry.visual" class="ribbon-button" :data-test="`ribbon-align-${entry.visual}`" :class="{ active: alignment === entry.visual }"
         :aria-pressed="alignment === entry.visual" :title="paragraph.withKeys($t(`fastDocView.paragraphGroup.align.${entry.visual}`), entry.key)" @click="paragraph.align(entry.visual)"
       ><IconWord :name="entry.icon" /></button>
-      <span class="group-line" />
+    </template>
+  </DefineAlignButtons>
+  <DefineSpacingButton>
+    <template v-if="paragraph">
       <div class="ribbon-split">
         <button class="ribbon-split-main" data-test="ribbon-line-spacing" :title="$t('fastDocView.paragraphGroup.lineSpacing')" aria-haspopup="menu" @click="openSpacing"><IconWord name="lineSpacing" /></button>
       </div>
+    </template>
+  </DefineSpacingButton>
+  <DefineParagraphTop v-slot="{ withDirection, inPlace }">
+    <div v-if="paragraph" class="text-row">
+      <ListButton v-if="inPlace('lists')" />
+      <IndentButtons v-if="inPlace('indents')" />
+      <template v-if="withDirection"><span class="group-line" /><DirectionButtons /></template>
+    </div>
+  </DefineParagraphTop>
+  <DefineParagraphBottom v-slot="{ inPlace }">
+    <div v-if="paragraph" class="text-row">
+      <AlignButtons v-if="inPlace('align')" />
+      <template v-if="inPlace('spacing')"><span class="group-line" /><SpacingButton /></template>
     </div>
   </DefineParagraphBottom>
   <div class="text-group">
@@ -295,7 +319,7 @@ const alignment = computed(() => (looks.value && paragraph?.visualAlignment()) ?
             </div>
             <SizeButtons v-if="inPlace('size')" />
             <CaseButton v-if="inPlace('font')" />
-            <ParagraphTop v-else-if="inPlace('paragraph')" :with-direction="false" />
+            <ParagraphTop v-else-if="inPlace('lists')" :with-direction="false" :in-place="inPlace" />
           </div>
           <div class="text-row">
             <div class="text-row">
@@ -317,14 +341,17 @@ const alignment = computed(() => (looks.value && paragraph?.visualAlignment()) ?
             </div>
             <template v-if="inPlace('size')"><span class="group-line" /><ScriptButtons /></template>
             <template v-if="inPlace('font')"><span class="group-line" /><ColorButtons /></template>
-            <ParagraphBottom v-else-if="inPlace('paragraph')" />
+            <ParagraphBottom v-else-if="inPlace('align')" :in-place="inPlace" />
           </div>
         </div>
-        <div v-if="paragraph && inPlace('font')" class="text-rows main-rows next-group"><ParagraphTop :with-direction="inPlace('direction')" /><ParagraphBottom /></div>
+        <div v-if="paragraph && inPlace('font')" class="text-rows main-rows next-group"><ParagraphTop :with-direction="inPlace('direction')" :in-place="inPlace" /><ParagraphBottom :in-place="inPlace" /></div>
       </template>
       <template #middle><RibbonStyleGallery /></template>
       <template #font><div class="text-rows"><div class="text-row"><ColorButtons /></div><div class="text-row"><CaseButton /></div></div></template>
-      <template #paragraph><div class="text-rows main-rows"><ParagraphTop :with-direction="false" /><ParagraphBottom /></div></template>
+      <template #lists><ListButton /></template>
+      <template #indents><IndentButtons /></template>
+      <template #align><AlignButtons /></template>
+      <template #spacing><SpacingButton /></template>
       <template #direction><div class="text-rows"><DirectionButtons /></div></template>
       <template #size><div class="text-rows"><div class="text-row"><SizeButtons /></div><div class="text-row"><ScriptButtons /></div></div></template>
       <template #notes><div v-if="notes" class="text-rows">
@@ -364,7 +391,7 @@ const alignment = computed(() => (looks.value && paragraph?.visualAlignment()) ?
 .name-input { width: 100px; }
 .size-input { width: 30px; text-align: center; }
 .ribbon-field:focus-within { border-color: var(--accent-color); }
-.field-arrow { height: 100%; border-inline-start: 1px solid var(--border-color); }
+.ribbon-field .field-arrow { height: 100%; border-inline-start: 1px solid var(--border-color); }
 .color-main { flex-direction: column; gap: 1px; }
 .color-main svg { height: 14px !important; }
 .color-bar {
