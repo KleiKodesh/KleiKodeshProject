@@ -4,6 +4,7 @@
 import { computed, ref } from 'vue'
 import { ZMAN_NAMES, type ZmanName } from 'kleikodesh-zmanim'
 import { lsDelete, lsGet, lsSet } from '@/utils/persistence'
+import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 import { usePrimaryZmanNames } from './zmanimCommunity'
 
 const KEY = 'zmanim.shown'
@@ -42,9 +43,18 @@ export const ZMAN_GROUP_LIST: Array<[string, ZmanName[]]> = (() => {
   return [...map]
 })()
 
-const saved = lsGet<unknown>(KEY)
+function stored(): string[] | null {
+  const saved = lsGet<unknown>(KEY)
+  return Array.isArray(saved) ? saved.filter((x): x is string => typeof x === 'string') : null
+}
 /** The user's own selection; null = the default. */
-const custom = ref<string[] | null>(Array.isArray(saved) ? saved.filter((x): x is string => typeof x === 'string') : null)
+const custom = ref<string[] | null>(stored())
+/** The Word pane and the desktop app share the selection: another page's change is read again. */
+function readStored() {
+  const now = stored()
+  if (JSON.stringify(now) !== JSON.stringify(custom.value)) custom.value = now
+}
+onSharedChange(KEY, readStored, (key) => key === KEY)
 
 /**
  * A preset's lines: the default (Ashkenaz) list, where each of the community's lines takes the place of
@@ -70,14 +80,17 @@ export function useShownZmanNames() {
 export const isCustomSelection = computed(() => custom.value !== null)
 
 export function setZmanShown(shown: ReadonlySet<string>, name: string, on: boolean) {
-  const next = new Set(shown)
+  readStored()
+  const next = new Set(custom.value ?? shown)   // the stored selection, not a copy another page changed since
   if (on) next.add(name)
   else next.delete(name)
   custom.value = ZMAN_NAMES.filter((n) => next.has(n))
   lsSet(KEY, custom.value)
+  announceSharedChange(KEY)
 }
 
 export function resetZmanShown() {
   custom.value = null
   lsDelete(KEY)
+  announceSharedChange(KEY)
 }

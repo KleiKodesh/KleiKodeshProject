@@ -2,7 +2,8 @@ import { allHostWindows } from '@/composables/detachedWindow/hostWindow'
 import { defineStore } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Ref } from 'vue'
-import { lsGet, lsSet, lsDelete, lsKeys } from '@/utils/persistence'
+import { lsGet, lsHas, lsSet, lsDelete, lsKeys } from '@/utils/persistence'
+import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 import { useWorkspaceStore, workspaceDisplayKey } from './workspaceStore'
 import { CLEAN_TEXT } from '@/utils/hebrewTextProcessing'
 import { PUNCTUATION_PRESETS } from '@/utils/punctuationModes'
@@ -558,12 +559,56 @@ export const useSettingsStore = defineStore('settings', () => {
     watch(target, (value) => useWorkspaceStore().saveDisplaySetting(name, value))
   }
 
+  /** Every setting stored under a key of its own, and the values just read from storage (by key, as JSON). */
+  const sharedSettings = new Map<string, { target: Ref<unknown>; read: () => unknown }>()
+  const adopted = new Map<string, string>()
+  /** Changed here but refused by a full localStorage: the stored value is the older one, so it is not taken over this one. */
+  const unsaved = new Set<string>()
+
   /** Watch a ref and persist it to localStorage on every change. */
-  function persistSetting<T>(target: Ref<T>, key: string, afterSave?: () => void): void {
+  function persistSetting<T>(target: Ref<T>, key: string, afterSave?: () => void, normalize?: (stored: never) => T | null): void {
+    shareSetting(target, key, normalize)
     watch(target, (value) => {
-      lsSet(key, value)
+      // A value read from storage is not written back: two pages would answer each other for ever.
+      if (adopted.get(key) !== JSON.stringify(value)) {
+        if (lsSet(key, value) === false) unsaved.add(key)
+        else unsaved.delete(key)
+        announceSharedChange('settings')
+      }
+      adopted.delete(key)
       afterSave?.()
     })
+  }
+
+  // ── Settings changed in another page ──────────────────────────────────────
+  // The Word pane and the desktop app share the stored settings: a change in one is taken by the other at once. A workspace's
+  // own display state (persistInWorkspace) is not: a panel opened in the app must not open in Word's narrow pane meanwhile.
+  function shareSetting<T>(target: Ref<T>, key: string, normalize?: (stored: never) => T | null): void {
+    const initial = JSON.stringify(target.value)   // called before init(): the default, which a missing key means (settings reset)
+    const read = () => {
+      const byDefault = JSON.parse(initial) as T
+      if (!lsHas(key)) return byDefault
+      const stored = lsGet<T>(key)
+      return normalize ? normalize(stored as never) ?? byDefault : stored
+    }
+    sharedSettings.set(key, { target: target as Ref<unknown>, read })
+  }
+
+  function adoptStoredSettings(): void {
+    let changed = false
+    for (const [key, { target, read }] of sharedSettings) {
+      if (unsaved.has(key)) continue
+      const stored = read()
+      const json = JSON.stringify(stored)
+      if (json === JSON.stringify(target.value)) continue
+      adopted.set(key, json)
+      target.value = stored
+      changed = true
+    }
+    if (!changed) return
+    repairCopyFlags()
+    applyCSSVariables()
+    void nextTick(() => adopted.clear())   // the watchers have run: nothing stays to swallow a later change
   }
 
   // ── CSS sync ──────────────────────────────────────────────────────────────
@@ -649,6 +694,17 @@ export const useSettingsStore = defineStore('settings', () => {
   // ── Init ──────────────────────────────────────────────────────────────────
 
   // Synchronous — all settings are in localStorage
+  function repairCopyFlags() {
+    const repaired = normalizeCopyFlags({
+      copySourcePosition: copySourcePosition.value,
+      copyWithNotes: copyWithNotes.value,
+      copyAsSourceWithQuotation: copyAsSourceWithQuotation.value,
+    })
+    copySourcePosition.value = repaired.copySourcePosition
+    copyWithNotes.value = repaired.copyWithNotes
+    copyAsSourceWithQuotation.value = repaired.copyAsSourceWithQuotation
+  }
+
   function init() {
     // Accepts both the current mode string and the legacy boolean (true → 'yudDaled').
     const storedDivineNameMode = normalizeDivineNameMode(lsGet(KEYS.SETTINGS_CENSOR_DIVINE))
@@ -726,16 +782,7 @@ export const useSettingsStore = defineStore('settings', () => {
     // back verbatim with no validation, so normalize once here — otherwise a saved
     // e.g. {withNotes, sourcePosition:'end'} would drive the copy builder into a
     // self-contradicting state. See copyFlagExclusivity.ts for the rules.
-    {
-      const repaired = normalizeCopyFlags({
-        copySourcePosition: copySourcePosition.value,
-        copyWithNotes: copyWithNotes.value,
-        copyAsSourceWithQuotation: copyAsSourceWithQuotation.value,
-      })
-      copySourcePosition.value = repaired.copySourcePosition
-      copyWithNotes.value = repaired.copyWithNotes
-      copyAsSourceWithQuotation.value = repaired.copyAsSourceWithQuotation
-    }
+    repairCopyFlags()
     loadSetting(KEYS.SETTINGS_HB_LOCAL_FOLDER, hebrewBooksLocalFolder)
     loadSetting(KEYS.SETTINGS_NOTEBOOKS_FOLDER, notebooksFolder)
     loadSetting(KEYS.SETTINGS_HB_STORAGE_CHOSEN, hebrewBooksStorageChosen)
@@ -780,13 +827,20 @@ export const useSettingsStore = defineStore('settings', () => {
     const storedWebsitesView = lsGet<HomeView>(workspaceDisplayKey(KEYS.SETTINGS_WEBSITES_VIEW))
     if (storedWebsitesView === 'list' || storedWebsitesView === 'cards' || storedWebsitesView === 'tiles') websitesView.value = storedWebsitesView
     applyCSSVariables()
+    onSharedChange('settings', adoptStoredSettings, (key) => sharedSettings.has(key))
   }
 
   // ── Persistence watchers ──────────────────────────────────────────────────
 
-  persistSetting(divineNameMode, KEYS.SETTINGS_CENSOR_DIVINE, applyCSSVariables)
-  persistSetting(elokimMode, KEYS.SETTINGS_CENSOR_ELOKIM)
-  persistSetting(otherNamesSelected, KEYS.SETTINGS_CENSOR_OTHER_NAMES)
+  // Answered once for every page (saved by their own actions below): setup, terms and the hint.
+  shareSetting(setupDone, KEYS.SETTINGS_SETUP_DONE)
+  shareSetting(midotDisclaimerAccepted, KEYS.SETTINGS_MIDOT_DISCLAIMER)
+  shareSetting(termsAccepted, KEYS.SETTINGS_TERMS_ACCEPTED)
+  shareSetting(addressBarHintDone, KEYS.SETTINGS_ADDRESS_BAR_HINT_DONE)
+
+  persistSetting(divineNameMode, KEYS.SETTINGS_CENSOR_DIVINE, applyCSSVariables, normalizeDivineNameMode)
+  persistSetting(elokimMode, KEYS.SETTINGS_CENSOR_ELOKIM, undefined, normalizeElokimMode)
+  persistSetting(otherNamesSelected, KEYS.SETTINGS_CENSOR_OTHER_NAMES, undefined, normalizeOtherNamesSelected)
   persistSetting(cleanTextOptions, KEYS.SETTINGS_CLEAN_TEXT_OPTIONS)
   persistSetting(hiddenWordLinkMarkerBookIds, KEYS.SETTINGS_HIDDEN_WORD_LINK_MARKERS, applyCSSVariables)
   persistSetting(headerFont, KEYS.SETTINGS_HEADER_FONT, applyCSSVariables)
@@ -807,7 +861,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(appZoom, KEYS.SETTINGS_APP_ZOOM, applyCSSVariables)
   persistSetting(dictionaryZoom, KEYS.SETTINGS_DICTIONARY_ZOOM)
   persistSetting(dictionarySourceFilter, KEYS.SETTINGS_DICTIONARY_SOURCE_FILTER)
-  persistSetting(newTabPage, KEYS.SETTINGS_NEW_TAB_PAGE)
+  persistSetting(newTabPage, KEYS.SETTINGS_NEW_TAB_PAGE, undefined, normalizeNewTabPage)
   persistSetting(pdfPageFilters, KEYS.SETTINGS_PDF_FILTERS)
   persistSetting(htmlPageFilters, KEYS.SETTINGS_HTML_FILTERS)
   persistSetting(pdfPaperColor, KEYS.SETTINGS_PDF_PAPER_COLOR)
@@ -857,7 +911,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(hebrewBooksOcrVariants, KEYS.SETTINGS_HB_OCR_VARIANTS)
   persistSetting(linesContentMaxWidth, KEYS.SETTINGS_LINES_CONTENT_MAX_WIDTH, applyCSSVariables)
   persistSetting(linesLayout, KEYS.SETTINGS_LINES_LAYOUT)
-  persistSetting(pagesTextLayout, KEYS.SETTINGS_PAGES_TEXT_LAYOUT)
+  persistSetting(pagesTextLayout, KEYS.SETTINGS_PAGES_TEXT_LAYOUT, undefined, (stored: Partial<PagesTextLayout> | null) => ({ ...DEFAULTS.pagesTextLayout, ...stored }))
   persistSetting(scrollbarsHidden, KEYS.SETTINGS_SCROLLBARS_HIDDEN)
   persistInWorkspace(toolbarVisible, KEYS.SETTINGS_TOOLBAR)
   persistSetting(toolbarPosition, KEYS.SETTINGS_TOOLBAR_POSITION)
@@ -1101,6 +1155,7 @@ export const useSettingsStore = defineStore('settings', () => {
     // undone by them re-writing every key we just deleted. Clear once they have run.
     await nextTick()
     clearPersistedSettings()
+    announceSharedChange('settings')
   }
 
   return {

@@ -25,16 +25,34 @@
  *   // commit an entry when the value is "submitted": recents.record()
  *
  * Inputs sharing a `key` share one stored list — that is how several instances of the
- * same bar (one per tab or pane) end up offering a single history.
+ * same bar (one per tab or pane) end up offering a single history. The Word pane and the desktop app share it too:
+ * every change starts from what is stored, and another page's change is read again (webview-host/sharedData.ts).
  */
 import { ref, computed, readonly, nextTick, type Ref, type ComponentPublicInstance } from 'vue'
 import { lsGet, lsSet } from '@/utils/persistence'
+import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 
 /** What a Vue template `:ref` callback receives. */
 type TemplateRefTarget = Element | ComponentPublicInstance | null
 
 const LS_PREFIX = 'recent-searches.'
 const DEFAULT_MAX = 15
+
+/** The lists in use, by storage key: one per key, however many inputs show it. */
+const lists = new Map<string, Ref<string[]>>()
+
+function readStored(list: Ref<string[]>, lsKey: string): void {
+  const stored = lsGet<string[]>(lsKey) ?? []
+  if (JSON.stringify(stored) !== JSON.stringify(list.value)) list.value = stored
+}
+
+function sharedList(lsKey: string): Ref<string[]> {
+  if (!lists.size) onSharedChange('recent-searches', () => lists.forEach(readStored), (key) => lists.has(key))
+  const list = lists.get(lsKey) ?? ref<string[]>([])
+  lists.set(lsKey, list)
+  readStored(list, lsKey)
+  return list
+}
 
 export interface UseRecentSearchesOptions {
   /** Storage namespace — history is keyed by this, so inputs sharing a key share history. */
@@ -99,7 +117,7 @@ export function useRecentSearches(opts: UseRecentSearchesOptions): RecentSearche
   const inputEl = ref<HTMLInputElement | null>(null)
   const open = ref(false)
   const activeIndex = ref(-1)
-  const history = ref<string[]>(lsGet<string[]>(lsKey) ?? [])
+  const history = sharedList(lsKey)
   // Set by focus({ silent: true }); consumed by the next onFocus so a programmatic
   // focus (session restore) places the cursor without popping the suggestion bubble.
   let suppressNextFocusOpen = false
@@ -114,8 +132,10 @@ export function useRecentSearches(opts: UseRecentSearchesOptions): RecentSearche
     })
   })
 
-  function persist() {
+  function change(apply: (list: string[]) => string[]) {
+    history.value = apply(lsGet<string[]>(lsKey) ?? [])
     lsSet(lsKey, history.value)
+    announceSharedChange('recent-searches')
   }
 
   function setInput(el: TemplateRefTarget) {
@@ -176,8 +196,7 @@ export function useRecentSearches(opts: UseRecentSearchesOptions): RecentSearche
   }
 
   function remove(item: string) {
-    history.value = history.value.filter((x) => x !== item)
-    persist()
+    change((list) => list.filter((x) => x !== item))
     refreshOpen()
   }
 
@@ -188,8 +207,7 @@ export function useRecentSearches(opts: UseRecentSearchesOptions): RecentSearche
   function record(value?: string) {
     const v = (value ?? query.value).trim()
     if (!v) return
-    history.value = [v, ...history.value.filter((x) => x !== v)].slice(0, max)
-    persist()
+    change((list) => [v, ...list.filter((x) => x !== v)].slice(0, max))
   }
 
   function onKeydown(e: KeyboardEvent) {

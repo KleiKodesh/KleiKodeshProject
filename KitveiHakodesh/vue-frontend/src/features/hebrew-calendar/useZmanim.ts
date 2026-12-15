@@ -1,5 +1,7 @@
 import { ref, shallowRef, watch } from 'vue'
 import { lsGet, lsSet } from '@/utils/persistence'
+import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
+import { tryOnScopeDispose } from '@vueuse/core'
 import { communityPlaceId } from './zmanimCommunity'
 import { loadPlace, nearestPlace, type Place } from './zmanimPlaces'
 import { savedPlaceName } from './savedPlaceName'
@@ -62,9 +64,19 @@ export function useZmanim() {
   async function setCity(id: number) {
     pickedByUser = true
     lsSet(KEYS.SETTINGS_ZMANIM_CITY, id)
+    announceSharedChange(KEYS.SETTINGS_ZMANIM_CITY)
     activeCity.value = await loadPlace(id)
     status.value = 'manual'
   }
+
+  // The Word pane and the desktop app share the place: one picked in another page shows here.
+  tryOnScopeDispose(onSharedChange(KEYS.SETTINGS_ZMANIM_CITY, async () => {
+    const id = savedPlaceId()
+    if (id === undefined || !activeCity.value || id === activeCity.value.id) return
+    pickedByUser = true
+    activeCity.value = await loadPlace(id)
+    status.value = 'manual'
+  }, (key) => key === KEYS.SETTINGS_ZMANIM_CITY))
 
   return { activeCity, activeCityName, status, init, setCity }
 }

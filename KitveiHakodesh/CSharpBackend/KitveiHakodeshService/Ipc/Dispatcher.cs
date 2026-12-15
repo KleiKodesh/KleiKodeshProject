@@ -2084,6 +2084,14 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new UserSpaceVolumeFoldersResult { Paths = global::KitveiHakodesh.Core.LocalFiles.LocalVolumes.Resolve(a.Folders ?? new()) }));
                 }
 
+                // A page saved something every page shares: the others read it again (SharedDataChanges).
+                case "announceSharedDataChange":
+                {
+                    var a = MsgPack.De<SharedDataChange>(req.Args);
+                    SharedDataChanges.Announce(a.Name ?? "", a.Sender ?? "");
+                    return RpcResponse.Ok(MsgPack.Ser(new PongResult()));
+                }
+
                 case "checkUserSpaceFolder":
                 {
                     var a = MsgPack.De<StringArg>(req.Args);
@@ -2223,6 +2231,13 @@ public sealed class Dispatcher(
                     try { await global::KitveiHakodesh.Core.LocalFiles.LocalVolumeWatcher.WaitForChangeAsync(version, ct); }
                     catch (OperationCanceledException) { break; }
                 }
+                return true;
+            }
+
+            // Shared data another page changed: a frame now and one per change, open for the page's life (SharedDataChanges).
+            case "sharedDataChangesStream":
+            {
+                await SharedDataChanges.StreamAsync(change => writeFrame(RpcResponse.Ok(MsgPack.Ser(change))), ct);
                 return true;
             }
 

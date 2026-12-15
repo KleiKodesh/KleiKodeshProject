@@ -1,8 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref, computed, watch, nextTick, toRaw } from 'vue'
 import { lsGet, lsSet } from '@/utils/persistence'
+import { announceSharedChange, onSharedChange, withSharedLock } from '@/webview-host/sharedData'
 import { useCoalescedWrite } from '@/composables/useCoalescedWrite'
-import { allHostWindows, onDetachedWindowOpened } from '@/composables/detachedWindow/hostWindow'
 import { capturePositionsForTab } from '@/webview-host/persistenceFlush'
 import { tabsListKey } from './workspaceStore'
 import { useWorkspaceStore } from './workspaceStore'
@@ -1376,11 +1376,17 @@ export const useTabStore = defineStore('tabs', () => {
   let pendingRecentsWorkspaceId = ''
   const recentsSignature = (list: RecentLocation[]) =>
     list.map((l) => `${locationKey(l)}|${l.lastVisitedAt}|${l.pinned ? 1 : 0}`).join('\n')
-  async function syncRecents(wsId: string, write: boolean): Promise<void> {
+  // One page at a time: the list is read, merged and saved in steps.
+  const syncRecents = (wsId: string, write: boolean) => withSharedLock('recents', () => syncRecentsLocked(wsId, write))
+  async function syncRecentsLocked(wsId: string, write: boolean): Promise<void> {
     const before = recentLocations.value
     const stored = await loadRecentLocations(wsId)
     const merged = mergeRecentLocations(before, stored, recentSyncBaseMap)
-    if (write) await saveRecentLocations(wsId, merged)
+    if (write) {
+      await saveRecentLocations(wsId, merged)
+      // Only a real difference: the save that follows taking another page's list must not answer it back.
+      if (recentsSignature(merged) !== recentsSignature(stored)) announceSharedChange('recents')
+    }
     // The base is what this page holds from now on: the merged list when it takes it, else
     // its own (then the stored list already has this page's changes, and the next merge adds
     // only what this page does after this point).
@@ -1406,17 +1412,13 @@ export const useTabStore = defineStore('tabs', () => {
     { deep: true },
   )
 
-  // A window that gets focus picks up the other page's visits (its own pending save merges them).
+  // Another page's visits are picked up when it says so (its own pending save merges them).
   async function reloadSharedRecents(): Promise<void> {
     const flushed = recentsWrite.flush()
     if (flushed) await flushed
     else await syncRecents(useWorkspaceStore().activeId, false)
   }
-  const listenForFocus = (w: Window) => w.addEventListener('focus', () => { void reloadSharedRecents() })
-  if (typeof window !== 'undefined') {
-    allHostWindows().forEach(listenForFocus)
-    onDetachedWindowOpened(listenForFocus)
-  }
+  onSharedChange('recents', reloadSharedRecents)
 
   const activeTab = computed(
     (): Tab => tabs.value.find((t) => t.id === activeTabId.value) ?? tabs.value[0]!,

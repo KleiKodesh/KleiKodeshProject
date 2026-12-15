@@ -12,7 +12,9 @@
  * Only this store may access the `app-frequent-folders` IDB database.
  */
 import { defineStore } from 'pinia'
-import { dbGet, dbSet } from '@/utils/persistence'
+import { ref } from 'vue'
+import { dbGet, dbUpdate } from '@/utils/persistence'
+import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 import { folderDisplayName } from '@/utils/filePath'
 import {
   capByPopularity,
@@ -118,10 +120,36 @@ export function peekFrequentFolders(): FrequentFolderEntry[] | null {
   return _cache
 }
 
-function save(list: FrequentFolderEntry[]): void {
-  dbSet(FREQUENT_FOLDERS_DB, LIST_KEY, list).catch(() => {
-    // Losing a visit count is not worth surfacing to the user.
-  })
+/** Bumped when another page (Word pane / desktop app) changed the list: a view showing it asks for it again. */
+export const frequentFoldersRevision = ref(0)
+
+let changes = 0
+let writing = 0
+
+/** One change, applied to the list in memory at once and to the STORED one in one transaction (another page writes it too). */
+function change(apply: (list: FrequentFolderEntry[]) => FrequentFolderEntry[]): void {
+  if (_cache !== null) _cache = apply(_cache)
+  const mine = ++changes
+  writing++
+  let stored: FrequentFolderEntry[] | null = null
+  dbUpdate<FrequentFolderEntry[]>(FREQUENT_FOLDERS_DB, LIST_KEY, (list) => (stored = apply(list ?? [])))
+    .then(() => {
+      if (stored && mine === changes) _cache = stored
+      announceSharedChange(FREQUENT_FOLDERS_DB)
+    })
+    .catch(() => {
+      // Losing a visit count is not worth surfacing to the user.
+    })
+    .finally(() => { writing-- })
+}
+
+async function reloadStored(): Promise<void> {
+  if (_cache === null) return
+  const before = changes
+  const stored = (await dbGet<FrequentFolderEntry[]>(FREQUENT_FOLDERS_DB, LIST_KEY)) ?? []
+  if (changes !== before || writing > 0 || JSON.stringify(stored) === JSON.stringify(_cache)) return
+  _cache = stored
+  frequentFoldersRevision.value++
 }
 
 /**
@@ -137,6 +165,8 @@ export function resetFrequentFoldersCache(): void {
 // ── Store ─────────────────────────────────────────────────────────────────────
 
 export const useFrequentFoldersStore = defineStore('frequentFolders', () => {
+  onSharedChange(FREQUENT_FOLDERS_DB, reloadStored)
+
   /** The retained folders, most popular first. One IDB read on first call. */
   function getList(): Promise<FrequentFolderEntry[]> {
     return ensureLoaded().then((list) => sortByPopularity(list, Date.now()))
@@ -148,8 +178,7 @@ export const useFrequentFoldersStore = defineStore('frequentFolders', () => {
    * visit rather than carried forward: the stored ones are only as fresh as the
    * visit that created them.
    *
-   * Fire-and-forget: the in-memory cache updates synchronously so an immediate
-   * re-read is correct, and the IDB write is not awaited.
+   * Fire-and-forget: neither the first load nor the IDB write is awaited.
    */
   function trackVisit(key: string, fresh: (now: number) => FrequentFolderEntry): void {
     const now = Date.now()
@@ -169,13 +198,7 @@ export const useFrequentFoldersStore = defineStore('frequentFolders', () => {
       return capList([entry, ...list.filter((e) => e.path !== key)], now, key)
     }
 
-    if (_cache !== null) _cache = bump(_cache)
-
-    ensureLoaded().then((list) => {
-      const updated = bump(list)
-      _cache = updated
-      save(updated)
-    })
+    void ensureLoaded().then(() => change(bump))
   }
 
   /** Record that a file was opened from `folderPath`. */
@@ -222,13 +245,13 @@ export const useFrequentFoldersStore = defineStore('frequentFolders', () => {
     if (target && !target.pinned && pinBudgetExhausted(_cache, MAX_PINNED)) {
       return sortByPopularity(_cache, now)
     }
-    _cache = capList(
-      _cache.map((e) => (e.path === path ? { ...e, pinned: !e.pinned } : e)),
+    const pinned = !target?.pinned
+    change((list) => capList(
+      list.map((e) => (e.path === path ? { ...e, pinned } : e)),
       now,
       // A pin toggle must not evict the folder being toggled.
       path,
-    )
-    save(_cache)
+    ))
     return sortByPopularity(_cache, now)
   }
 
@@ -242,11 +265,7 @@ export const useFrequentFoldersStore = defineStore('frequentFolders', () => {
   function removeEntry(path: string): FrequentFolderEntry[] {
     if (_cache === null) return []
     const now = Date.now()
-    _cache = capList(
-      _cache.filter((e) => e.path !== path),
-      now,
-    )
-    save(_cache)
+    change((list) => capList(list.filter((e) => e.path !== path), now))
     return sortByPopularity(_cache, now)
   }
 

@@ -5,11 +5,12 @@ import dbSwitchSource from '@/webview-host/dbSwitchCleanup.ts?raw'
 
 // The default Torat Emet folders: added once, remembered in the roots' own database, back after a reset.
 const plain = vi.hoisted(() => (v: unknown) => JSON.parse(JSON.stringify(v)) as unknown)
-const db = vi.hoisted(() => ({ data: new Map<string, unknown>(), found: [] as string[], covered: true, throws: false, titles: {} as Record<string, string> }))
+const db = vi.hoisted(() => ({ data: new Map<string, unknown>(), found: [] as string[], covered: true, throws: false, failWrites: 0, titles: {} as Record<string, string> }))
 vi.mock('@/utils/persistence', () => ({
   dbGet: async (_db: string, key: string) => db.data.get(key) ?? null,
-  dbUpdate: async (_db: string, key: string, change: (v: unknown) => unknown) => { db.data.set(key, structuredClone(plain(change(db.data.get(key) ?? null)))) },
+  dbUpdate: async (_db: string, key: string, change: (v: unknown) => unknown) => { if (db.failWrites > 0) { db.failWrites--; throw new Error('write failed') } db.data.set(key, structuredClone(plain(change(db.data.get(key) ?? null)))) },
 }))
+vi.mock('@/webview-host/sharedData', () => ({ announceSharedChange: () => {}, onSharedChange: () => () => {} }))
 vi.mock('@/webview-host/bridge', () => ({
   claimDefaultUserSpaceFolders: async () => db.found,
   userSpaceRootTitles: async (folders: string[]) => folders.map((f) => db.titles[f] ?? ''),
@@ -143,6 +144,27 @@ describe('two pages on one profile (issue 430)', () => {
     const app = fresh(); await app.ensureLoaded()
     return { word, app }
   }
+
+  it('a failed write is tried again, and does not undo a later change that landed', async () => {
+    const { app } = await twoPages()
+    db.failWrites = 1
+    app.addComputerFolder('C:\\A')
+    app.addComputerFolder('C:\\B')
+    app.remove('computer:c:\\a')
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    expect(stored()).toEqual(['C:\\B'])
+    expect(paths(app)).toEqual(['C:\\B'])
+  })
+
+  it('a folder whose write landed only on the second try is still shown', async () => {
+    const { app } = await twoPages()
+    db.failWrites = 1
+    app.addComputerFolder('C:\\A')
+    app.addComputerFolder('C:\\B')
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    expect(stored().sort()).toEqual(['C:\\A', 'C:\\B'])
+    expect(paths(app).sort()).toEqual(['C:\\A', 'C:\\B'])
+  })
 
   it('a folder added in each is kept, and each page shows both', async () => {
     const { word, app } = await twoPages()

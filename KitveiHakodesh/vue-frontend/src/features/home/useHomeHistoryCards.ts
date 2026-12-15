@@ -13,6 +13,7 @@ import type { TabRoute } from '@/stores/tabStore'
 import {
   useFrequentFoldersStore,
   peekFrequentFolders,
+  frequentFoldersRevision,
   isCatalogCategoryEntry,
   type FrequentFolderEntry,
 } from '@/stores/frequentFoldersStore'
@@ -145,6 +146,11 @@ export function useHomeHistoryCards(actions: HomeHistoryCardActions) {
     { immediate: true },
   )
 
+
+  // Another page (Word pane / desktop app) changed the folders.
+  watch(frequentFoldersRevision, () => {
+    void frequentFoldersStore.getList().then((list) => (frequentFolderList.value = list))
+  })
 
   onMounted(() => {
     // Not awaited by the page's focus logic — a cold first IndexedDB read is slow.

@@ -6,7 +6,7 @@
  *
  * The Word pane and the desktop app are two pages on one browser profile, so both write this list. Every change is therefore
  * applied to what is STORED (one transaction, `dbUpdate`), never written as this page's whole copy, and the page takes the
- * stored list back after each change and whenever one of its windows gets the focus.
+ * stored list back after each change and when another page changed it (webview-host/sharedData.ts).
  *
  * Only this store may access the `app-user-space` IDB database.
  */
@@ -19,7 +19,7 @@ import {
   userSpaceVolumesStream, type UserSpaceFolderReason, type UserSpaceVolumeRef,
 } from '@/webview-host/bridge'
 import { logError, logged } from '@/utils/errorLog'
-import { allHostWindows, onDetachedWindowOpened } from '@/composables/detachedWindow/hostWindow'
+import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 
 export type UserSpaceRoot =
   | { kind: 'catalog'; categoryId: number; title: string }
@@ -95,10 +95,14 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     addUserSpaceVolumeFolders(volumes).catch(logged('userSpaceStore: addUserSpaceVolumeFolders'))
   }
 
+  /** The newest refreshVolumes: an older one that answers later knows fewer roots and is dropped. */
+  let volumesRun = 0
+
   /** Where each root kept by drive identity is now: its path follows the drive's letter; one not connected is marked. Never throws. */
   async function refreshVolumes(): Promise<void> {
     const volumeRoots = roots.value.filter((r): r is Extract<UserSpaceRoot, { kind: 'computer' }> => r.kind === 'computer' && !!r.volume)
     if (!volumeRoots.length) { offline.value = new Set(); volumesKnown.value = true; return }
+    const run = ++volumesRun
     let paths: string[]
     try { paths = await resolveUserSpaceVolumeFolders(volumeRoots.map((r) => r.volume!)) } catch (e) {
       // unanswered: the last known offline set stays, and the roots show (never vanish) - the next volume change asks again
@@ -106,6 +110,7 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
       volumesKnown.value = true
       return
     }
+    if (run !== volumesRun) return
     const gone = new Set<string>()
     const moved = new Map<string, string>()
     volumeRoots.forEach((r, i) => {
@@ -138,8 +143,11 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
   function watchVolumes() {
     if (volumesWatched) return
     volumesWatched = true
-    addVolumeFolders(roots.value.flatMap((r) => (r.kind === 'computer' && r.volume ? [r.volume] : [])))
-    void findLegacyVolumes()
+    // The stored list first: a folder another page removed must not be given back to the service.
+    void reloadStored().then(() => {
+      addVolumeFolders(roots.value.flatMap((r) => (r.kind === 'computer' && r.volume ? [r.volume] : [])))
+      return findLegacyVolumes()
+    })
     void (async () => {
       try {
         for await (const frame of userSpaceVolumesStream()) {
@@ -183,7 +191,7 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
         loading = null
         void resolveRootTitles()
         watchVolumes()
-        watchFocus()
+        onSharedChange(USER_SPACE_DB, reloadStored)
       })
     return loading
   }
@@ -216,15 +224,6 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     } catch (e) { logError('userSpaceStore: reloadStored', e) }
   }
 
-  let focusWatched = false
-  function watchFocus() {
-    if (focusWatched || typeof window === 'undefined') return
-    focusWatched = true
-    const listen = (w: Window) => w.addEventListener('focus', () => { void reloadStored() })
-    allHostWindows().forEach(listen)
-    onDetachedWindowOpened(listen)
-  }
-
   /** Asks Core for the names of the computer roots it has not been asked about yet. Never throws. */
   async function resolveRootTitles(): Promise<void> {
     const paths = roots.value.flatMap((r) => (r.kind === 'computer' && !(r.path.toLowerCase() in coreTitles.value) ? [r.path] : []))
@@ -249,19 +248,40 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
   /** Changes made by this page so far, and those whose write has not landed yet (see reloadStored). */
   let changes = 0
   let writing = 0
+  /** A write needed another try since then. */
+  let retried = false
+  /** The changes made since the last moment nothing was being written, in order (see changeStored). */
+  const unsettled: { key: string; change: (stored: never[]) => unknown[] }[] = []
 
-  /** One change of a stored list, applied inside one transaction to what is stored now. Never throws. */
+  /** One change of a stored list, applied inside one transaction to what is stored now; tried three times. Sent at once, so
+   *  closing the page right after loses nothing; a retry makes the changes that followed again, or a late add would undo a
+   *  remove that has landed. Never throws. */
   async function changeStored<T>(key: string, change: (stored: T[]) => T[]): Promise<T[] | null> {
     changes++
     writing++
-    let result: T[] | null = null
+    const mine = unsettled.push({ key, change: change as (stored: never[]) => unknown[] }) - 1
+    const again = (stored: T[]) => unsettled.slice(mine).filter((c) => c.key === key).reduce((list, c) => c.change(list as never[]) as T[], stored)
     try {
-      await dbUpdate<T[]>(USER_SPACE_DB, key, (stored) => (result = change(stored ?? [])))
-      return result
-    } catch (e) {
-      logError(`userSpaceStore: changeStored ${key}`, e)
-      return null
-    } finally { writing-- }
+      for (let attempt = 1; ; attempt++) {
+        let result: T[] | null = null
+        try {
+          await dbUpdate<T[]>(USER_SPACE_DB, key, (stored) => (result = (attempt === 1 ? change : again)(stored ?? [])))
+          announceSharedChange(USER_SPACE_DB)
+          return result
+        } catch (e) {
+          logError(`userSpaceStore: changeStored ${key}, attempt ${attempt}`, e)
+          if (attempt === 3) return null
+          retried = true
+          await new Promise((resolve) => setTimeout(resolve, 500 * attempt))
+        }
+      }
+    } finally {
+      if (--writing === 0) {
+        unsettled.length = 0
+        // A retry landed after a later change showed its own list here: show what is stored now.
+        if (retried) { retried = false; void reloadStored() }
+      }
+    }
   }
 
   /** Changes the roots here at once and in storage; `change` runs on both lists, so it must not assume they are the same. */
@@ -325,12 +345,12 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     } catch {
       return rejected   // a service that does not know the call (older than the app): no defaults, no error
     }
-    let changed = false
+    const claimed: string[] = []   // saved together at the end: a reload in between must not lose them
     for (const folder of found) {
       const key = folder.toLowerCase()
       if (removedFolders.includes(key)) continue   // the user removed it on purpose
       if (roots.value.some((r) => r.kind === 'computer' && r.path.toLowerCase() === key)) {
-        if (!defaultsAdded.includes(key)) { defaultsAdded = [...defaultsAdded, key]; changed = true }
+        if (!defaultsAdded.includes(key)) claimed.push(key)
         continue
       }
       // Not a root and not removed on purpose: new, or a root that went missing (a stale memory) - it is added (again).
@@ -344,13 +364,15 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
         rejected.push({ folder, reason: check.reason })
         continue
       }
+      await reloadStored()   // the checks took a while: another page may have removed it meanwhile
+      if (removedFolders.includes(key)) continue
       addComputerFolder(folder, check.volume)   // false = a concurrent claim added it meanwhile
-      if (!defaultsAdded.includes(key)) defaultsAdded = [...defaultsAdded, key]
-      changed = true
+      claimed.push(key)
     }
-    if (changed) {
-      const mine = defaultsAdded
-      void changeStored<string>(DEFAULTS_ADDED_KEY, (list) => [...new Set([...list, ...mine])])
+    if (claimed.length) {
+      const withClaimed = (list: string[]) => [...new Set([...list, ...claimed])]
+      defaultsAdded = withClaimed(defaultsAdded)
+      void changeStored<string>(DEFAULTS_ADDED_KEY, withClaimed)
     }
     return rejected
   }
