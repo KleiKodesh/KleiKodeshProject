@@ -51,13 +51,15 @@ export function useFastDocViewStyles(options: {
     const ask = ++asked
     try {
       const read = await options.quickStyles()
-      if (ask === asked && read) gallery.value = read
+      if (read && (ask === asked || !gallery.value.length)) gallery.value = read
     } catch (error) {
       logged('fast doc view: style gallery')(error)
     }
   }
 
   const current = computed(() => paragraph.looks.value ? galleryEntryOf(gallery.value, paragraph.looks.value.styleId) : null)
+  // not read yet (the first read came before the notebook was made, or failed): read once a paragraph's look is known
+  watch(paragraph.looks, (looks) => { if (looks && !gallery.value.length) void refresh() })
   // a paragraph whose style the gallery does not know by id (a heading the edit or a key just added): the gallery read again
   // (once per style id: a style outside the gallery, e.g. a semi-hidden one, is not asked about again)
   const askedFor = new Set<string>()

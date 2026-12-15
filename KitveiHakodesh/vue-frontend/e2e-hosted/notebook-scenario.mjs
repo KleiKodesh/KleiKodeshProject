@@ -812,6 +812,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
         const pattern = new RegExp(source, 'i')
         return [...document.querySelectorAll('[data-test="ribbon-style"]')].findIndex((e) => pattern.test(e.getAttribute('data-style') ?? ''))
       }, re.source)
+      await waitFor('the style gallery filled', async () => (await page.locator('[data-test="ribbon-style"]').count()) > 0, 10_000)
       const gallery = await page.evaluate(() => [...document.querySelectorAll('[data-test="ribbon-style"]')].map((e) => e.getAttribute('data-style')))
       if (!gallery.some((g) => /^normal$/i.test(g ?? ''))) throw new Error(`the gallery has no Normal: ${JSON.stringify(gallery)}`)
       const heading2 = await tile(/^(heading 2|Heading2)$/)
