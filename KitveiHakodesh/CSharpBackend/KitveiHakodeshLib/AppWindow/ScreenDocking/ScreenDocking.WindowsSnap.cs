@@ -41,13 +41,16 @@ namespace KitveiHakodeshLib.AppWindow
             {
                 if (window == null || window.IsDisposed || !window.IsHandleCreated) return;
                 ReleaseSnapProxiesOnThreadExit();
-                int result;
-                try { result = SnapByWindows(window.Handle, zone); }
-                catch (Exception ex)
+                // Windows 10 remembers the place the window has at this call; dragged here, that must be where
+                // the drag began (as its own snap does, and Windows 11 here by itself).
+                if (Environment.OSVersion.Version.Build < 22000 && window.WindowState == FormWindowState.Normal && !IsArranged(window.Handle))
                 {
-                    ReportSnapFailure("ScreenDocking.WindowsSnapPlacer.Snap", ex.GetType().Name + "|" + ex.HResult.ToString("X8"), ex);
-                    result = WinSnapApi.Failed;
+                    Rectangle began = Mimic.FreeBeforeDrag(window);
+                    if (window.Bounds != began) window.Bounds = began;
                 }
+                _halfSnapped = null;
+                int result = TrySnapByWindows(window, zone);
+                if (result == WinSnapApi.NoRoute && SnapThroughHalf(window, zone)) { Mimic.Forget(window); return; }
                 // Windows took it. Pending: it finishes in its own time. OffZone: it is still on its way, or
                 // Windows chose another size (the window's smallest, say) - its answer, never corrected here.
                 if (result == WinSnapApi.Ok || result == WinSnapApi.Pending || result == WinSnapApi.OffZone) { Mimic.Forget(window); return; }
@@ -56,6 +59,55 @@ namespace KitveiHakodeshLib.AppWindow
                 Rectangle free = Mimic.FreeBeforeDrag(window);
                 if (IsArranged(window.Handle)) WinSnapApi.Unsnap(window.Handle);
                 Mimic.Snap(window, zone, free);
+            }
+
+            private static int TrySnapByWindows(Form window, Rectangle zone)
+            {
+                try { return SnapByWindows(window.Handle, zone); }
+                catch (Exception ex)
+                {
+                    ReportSnapFailure("ScreenDocking.WindowsSnapPlacer.Snap", ex.GetType().Name + "|" + ex.HResult.ToString("X8"), ex);
+                    return WinSnapApi.Failed;
+                }
+            }
+
+            // Windows 10's shell snaps only to the left or right half, but a snapped window given another
+            // size stays snapped (measured, build 20348): snapped to the half first, then put on the zone.
+            private static Form _halfSnapped;
+            private static Rectangle _halfZone, _half;
+
+            private static bool SnapThroughHalf(Form window, Rectangle zone)
+            {
+                Rectangle work = Screen.FromRectangle(zone).WorkingArea;
+                bool left = zone.Left + zone.Width / 2 < work.Left + work.Width / 2;
+                Rectangle half = HalfOf(work, left ? DropSide.Left : DropSide.Right);
+                if (half == zone) return false;
+                int result = TrySnapByWindows(window, half);
+                if (result != WinSnapApi.Ok && result != WinSnapApi.Pending && result != WinSnapApi.OffZone)
+                {
+                    if (result != WinSnapApi.NoRoute) ReportWinSnapFailure("ScreenDocking.WindowsSnapPlacer.SnapThroughHalf", result);
+                    return false;
+                }
+                _halfSnapped = window;
+                _halfZone = zone;
+                _half = half;
+                // There already, or the shell's own move comes later and the window goes on from there.
+                OnPlaced(window);
+                return true;
+            }
+
+            /// <summary>The window was placed by somebody (WM_WINDOWPOSCHANGED).</summary>
+            public static void OnPlaced(Form window)
+            {
+                if (_halfSnapped != window) return;
+                if (IsIconic(window.Handle) || NativeMethods.IsZoomed(window.Handle)) { _halfSnapped = null; return; }
+                // On the half: at least its size (a window has a smallest one), at its outer edge.
+                Rectangle now = VisibleBounds(window);
+                bool atEdge = Math.Abs(now.Left - _half.Left) <= EdgeTolerance || Math.Abs(now.Right - _half.Right) <= EdgeTolerance;
+                if (!IsArranged(window.Handle) || !atEdge || Math.Abs(now.Top - _half.Top) > EdgeTolerance
+                    || now.Width < _half.Width - EdgeTolerance || now.Height < _half.Height - EdgeTolerance) return;
+                _halfSnapped = null;
+                SetVisibleBounds(window, _halfZone);
             }
 
             // The shell takes physical pixels; this thread's coordinates are not, on a monitor with another scale.
@@ -75,8 +127,16 @@ namespace KitveiHakodeshLib.AppWindow
             // Windows does its own; these are for the windows it could not snap.
             public void OnSizing(Form window, int edge, ref RECT proposed) => Mimic.OnSizing(window, edge, ref proposed);
             public void OnSized(Form window) => Mimic.OnSized(window);
-            public void OnMoving(Form window, ref RECT proposed) => Mimic.OnMoving(window, ref proposed);
-            public void Forget(Form window) => Mimic.Forget(window);
+            public void OnMoving(Form window, ref RECT proposed)
+            {
+                if (_halfSnapped == window) _halfSnapped = null;
+                Mimic.OnMoving(window, ref proposed);
+            }
+            public void Forget(Form window)
+            {
+                if (_halfSnapped == window) _halfSnapped = null;
+                Mimic.Forget(window);
+            }
 
             public string Describe(Form window)
                 => Mimic.Describe(window);

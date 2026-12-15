@@ -1115,14 +1115,14 @@ export function useFastDocViewEditor(options: {
   /** The selection was made by a triple click (a paragraph; dragged on: several), not changed by a key since. */
   let isParagraphClicked = false
   /**
-   * What the table commands act on. A triple click's selection may end at the start of the paragraph after (the next cell's,
+   * What the table commands and the formats act on, when an end is in a table. A triple click's selection may end at the start of the paragraph after (the next cell's,
    * seen as a selection of two cells): the end goes back to the end of the paragraph before. VS Code's line commands leave
    * out a last line the selection only touches at its start too (shiftCommand.ts getEditOperations: endColumn === 1).
    * Only after such a click: Shift+Down into an empty cell ends at its start and means that cell.
    */
   function tableRange(places: [Place, Place]): [Place, Place] {
     const [start, end] = places
-    if (!isParagraphClicked || samePlace(start, end)) return places
+    if (!isParagraphClicked || samePlace(start, end) || (kindAt(start.block) !== 'table' && kindAt(end.block) !== 'table')) return places
     const element = end.offset > 0 ? blockElement(end.block) : null
     if (element && crossesCellParagraph(domText(element).charAt(end.offset - 1))) return [start, { block: end.block, offset: end.offset - 1 }]
     const previous = end.offset === 0 ? previousParagraph(end.block) : -1
@@ -1827,7 +1827,7 @@ export function useFastDocViewEditor(options: {
   }
 
   /** `edit` at the selection as it is now, in its turn after the keys typed before it; refusals told as a format's. */
-  function runTableEdit(edit: (start: Place, end: Place, fromModel: boolean) => Promise<Place | null>): void {
+  function runTableEdit(edit: (start: Place, end: Place, fromModel: boolean) => Promise<Place | null>, refusedKey: 'refusedTable' | 'refusedInsertTable' = 'refusedTable'): void {
     const target = captureFormatTarget()
     if (!target) { showToast(t('fastDocView.formatBar.noSelection')); return }
     const moves = caretMoves, acts = selectionActs
@@ -1854,7 +1854,7 @@ export function useFastDocViewEditor(options: {
         }
         return await edit(places[0], places[1], fromModel)
       } catch (error) {
-        const refusal = formatRefusal(error, 'refusedTable')
+        const refusal = formatRefusal(error, refusedKey)
         if (!refusal) throw error
         showToast(refusal, { variant: 'error', duration: 6000 })
         return null
@@ -1869,7 +1869,7 @@ export function useFastDocViewEditor(options: {
       await checkEditable(at.block)
       const result = await editHere({ action: 'insertTable', block: at.block, offset: at.offset, rows, columns })
       return result.caretBlock < 0 ? null : { block: result.caretBlock, offset: result.caretOffset ?? 0 }
-    })
+    }, 'refusedInsertTable')
   }
 
   /** Word's Insert Left / Right: the side as seen - a right-to-left table's columns run from the right. */
@@ -2616,7 +2616,7 @@ export function useFastDocViewEditor(options: {
   }
 
   /** The service refused a format / style / table edit: its reason shown; other errors go on to the usual message. */
-  function formatRefusal(error: unknown, message: 'refused' | 'refusedTable' = 'refused'): string | null {
+  function formatRefusal(error: unknown, message: 'refused' | 'refusedTable' | 'refusedInsertTable' = 'refused'): string | null {
     const typed = typedServiceError(error)
     if (typed?.code !== FAST_DOC_VIEW_EDIT_REFUSED) return null
     const reason = editRefusalReason(typed.data.reason)
@@ -2671,6 +2671,8 @@ export function useFastDocViewEditor(options: {
     if (active && !host.value?.contains(active) && !givesFocusBack(active)) return
     host.value?.focus({ preventScroll: true })
     selectTarget(target, range)
+    // a triple click's end already taken back (tableRange): not once more by the next command
+    if (range !== target.places) isParagraphClicked = false
   }
 
   /** The focus goes back to the text from here after a format edit: the format bar and the ribbon (their fields, keyboard use), or nothing focused. */
@@ -2803,10 +2805,11 @@ export function useFastDocViewEditor(options: {
     }
     focusBackSoon(target)
     const acts = userActs
+    const places = target.places && tableRange(target.places)
     inTurn(() => {
       // a virtual selection stays one while the edit runs: a key typed meanwhile replaces all of it, not its drawn rows
       run(async () => {
-        let range: [Place, Place] | null = target.places
+        let range: [Place, Place] | null = places
         let before: (string | null)[] | null = null
         try {
           if (target.selected) range = await rangeOf(target.selected)
@@ -2934,6 +2937,43 @@ export function useFastDocViewEditor(options: {
   /** Word's Create a Style: a new paragraph style with the look of the selection's first text, on every paragraph it touches. */
   function createParagraphStyle(target: CapturedSelection | null, styleName: string, pending: { format: FastDocViewRunFormat; clear: boolean } | null): void {
     applyFormatEdit(target, (start, end) => ({ action: 'createStyle', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, styleName, ...pending?.format, ...(pending?.clear ? { clearFormat: true } : {}) }))
+  }
+
+  /** Word's Update to Match Selection: the style gets the look of the selection's first text, and goes on every paragraph it touches. */
+  function updateParagraphStyle(target: CapturedSelection | null, styleId: string, pending: { format: FastDocViewRunFormat; clear: boolean } | null): void {
+    applyFormatEdit(target, (start, end) => ({ action: 'updateStyle', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, styleId, ...pending?.format, ...(pending?.clear ? { clearFormat: true } : {}) }))
+  }
+
+  /**
+   * The user's own style renamed, or deleted (no name), in its turn after the keys still waiting. No place in the text is meant; the
+   * selection, when there is one, goes back after it (as applyFormatEdit's).
+   */
+  function changeOwnStyle(target: CapturedSelection | null, styleId: string, styleName: string | null): void {
+    if (target) focusBackSoon(target)
+    const acts = userActs
+    inTurn(() => {
+      run(async () => {
+        let range: [Place, Place] | null = target?.places ?? null
+        let before: (string | null)[] | null = null
+        try {
+          if (target?.selected) range = await rangeOf(target.selected)
+          const block = range?.[0].block ?? 0
+          const drawnBefore = range ? drawingsOf([range[0].block, range[1].block]) : null
+          try {
+            await editHere(styleName === null ? { action: 'deleteStyle', block, styleId } : { action: 'renameStyle', block, styleId, styleName })
+            if (styleName === null) before = drawnBefore      // a new name draws nothing otherwise
+          } catch (error) {
+            const typed = typedServiceError(error)
+            if (typed?.code !== FAST_DOC_VIEW_EDIT_REFUSED) throw error
+            const isName = editRefusalReason(typed.data.reason) === 'StyleName'
+            showToast(t(`fastDocView.stylesGroup.${isName ? 'renameRefused' : 'notChanged'}`), { variant: 'error', duration: 6000 })
+          }
+          return null
+        } finally {
+          if (target && range) reselect(target, range, before, acts)
+        }
+      })
+    })
   }
 
   /** Home > Paragraph: paragraph properties on the paragraphs the selection touches (a caret: its paragraph, as Word). */
@@ -3174,6 +3214,8 @@ export function useFastDocViewEditor(options: {
     clearFormatting,
     applyParagraphStyle,
     createParagraphStyle,
+    updateParagraphStyle,
+    changeOwnStyle,
     applyParagraphFormat,
     sortParagraphs,
     /** The context menu's cut: the selection to the clipboard and removed, as one edit, in its turn after the keys before it. */

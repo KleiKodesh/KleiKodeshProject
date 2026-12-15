@@ -157,6 +157,7 @@
     "partlyFormatted": "Some of the text (links, tables or other special content) was left unformatted.",
     "refused": "This formatting can't be applied here: {reason}",
     "refusedTable": "The table can't be changed this way: {reason}",
+    "refusedInsertTable": "A table can't be inserted here: {reason}",
     "refusedReason": {
       "Field": "the selection is inside a field.",
       "TrackedChange": "the selection has a tracked deletion.",
@@ -418,6 +419,12 @@
     "create": "Create a style",
     "createName": "Style name",
     "createOk": "Create",
+    "update": "Update \"{name}\" to match the selection",
+    "rename": "Rename",
+    "renameOk": "Save",
+    "delete": "Delete style",
+    "renameRefused": "The name is taken or is not a style name.",
+    "notChanged": "This style cannot be changed.",
     "createTaken": "A style already has this name.",
     "createBad": "A name cannot have a comma, semicolon, backslash or curly brackets.",
     "names": {

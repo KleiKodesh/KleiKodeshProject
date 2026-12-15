@@ -19,7 +19,7 @@ internal static class PastedStyleDefinition
     public static string Of(string name, FastDocViewPastedStyle look, string? basedOnStyleId)
     {
         var xml = new StringBuilder();
-        xml.Append($"<w:style xmlns:w=\"{W}\" w:type=\"paragraph\" w:styleId=\"{IdOf(name)}\"><w:name w:val=\"{Escape(name)}\"/>");
+        xml.Append($"<w:style xmlns:w=\"{W}\" w:type=\"paragraph\"{(IsWordsOwn(name) ? "" : " w:customStyle=\"1\"")} w:styleId=\"{IdOf(name)}\"><w:name w:val=\"{Escape(name)}\"/>");
         if (basedOnStyleId is not null) xml.Append($"<w:basedOn w:val=\"{Escape(basedOnStyleId)}\"/>");
         if (look.Gallery) xml.Append("<w:qFormat/>");
 
@@ -66,6 +66,11 @@ internal static class PastedStyleDefinition
         if (look.Underline is { } underline) xml.Append($"<w:u w:val=\"{(underline ? "single" : "none")}\"/>");
         return xml.Append("</w:rPr></w:style>").ToString();
     }
+
+    /// <summary>Word's own paragraph styles by name (the usual ones, from memory): every other is the user's, marked custom, so it can be renamed and deleted.</summary>
+    private static bool IsWordsOwn(string name) => System.Text.RegularExpressions.Regex.IsMatch(name,
+        "^(Normal.*|(heading|toc|index) [1-9]|Title|Subtitle|Quote|Intense Quote|No Spacing|List.*|Body Text.*|Block Text|Plain Text|header|footer|caption|footnote text|endnote text|annotation .*|Balloon Text|Bibliography|TOC Heading|Closing|Signature|Date|Salutation)$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static void Number(StringBuilder xml, string attribute, int? value, int least)
     {

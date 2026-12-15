@@ -103,6 +103,10 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
     captureTarget: () => null,
     restore: () => {},
     create: (name) => press((ribbon) => ribbon.styles?.create(name, ribbon.styles.captureTarget())),
+    update: (style) => press((ribbon) => ribbon.styles?.update(style, ribbon.styles.captureTarget())),
+    // the notebook's own styles are Word's: none to rename or delete
+    rename: () => {},
+    remove: () => {},
   }
   // Show / Hide ¶ pressed on the draft: the editor's marks shown once it is up
   watch(paragraph.showMarks, (shown) => press((ribbon) => { if (ribbon.paragraph) ribbon.paragraph.showMarks.value = shown }))

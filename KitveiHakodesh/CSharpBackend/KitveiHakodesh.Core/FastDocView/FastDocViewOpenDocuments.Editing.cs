@@ -83,7 +83,10 @@ public sealed class FastDocViewEditArgs
     public bool ResetParagraphs { get; set; }
     /// <summary>"style": "Normal" or "Heading1".."Heading6" (the notebook's styles, found in the document by their Word names, added when missing), or a document style's Word name (Home > Styles' gallery); null = Normal.</summary>
     public string? StyleId { get; set; }
-    /// <summary>"createStyle": the new style's name (made from the look of the text at Offset).</summary>
+    /// <summary>
+    /// "createStyle": the new style's name (made from the look of the text at Offset). "renameStyle": the new name of the style whose id is
+    /// <see cref="StyleId"/> ("deleteStyle" too takes the id). "updateStyle": <see cref="StyleId"/> as in "style".
+    /// </summary>
     public string? StyleName { get; set; }
     /// <summary>
     /// "paragraph" (Home > Paragraph, the Paragraph dialog): paragraph properties on paragraphs <see cref="Block"/>..<see cref="EndBlock"/>,
@@ -273,6 +276,8 @@ public sealed class FastDocViewQuickStyle
     public bool AllCaps { get; set; }
     public string? Color { get; set; }
     public string? FontName { get; set; }
+    /// <summary>The user's own style (w:customStyle): it can be renamed and deleted.</summary>
+    public bool IsCustom { get; set; }
 }
 
 /// <summary>fastDocViewNoteText: the plain text of the note referenced <see cref="Ordinal"/>-th in paragraph <see cref="Block"/>.</summary>
@@ -417,6 +422,10 @@ public sealed partial class FastDocViewOpenDocuments
             }
             : null;
 
+    /// <summary>The format pending at the caret as part of a style's look (null: none).</summary>
+    private static DocxRunFormat? PendingLookOf(FastDocViewEditArgs args) =>
+        (CaretFormatOf(args) ?? (args.ClearFormat ? new DocxRunFormat() : null)) is { } look ? look with { Clear = args.ClearFormat } : null;
+
     /// <summary>A new style's name; refused when it is an id the page names a notebook style by ("Heading1"): picking it would give that one.</summary>
     private static string NewStyleNameOf(FastDocViewEditArgs args) =>
         string.Equals(Notebooks.NotebookTemplate.StyleName(args.StyleName), args.StyleName, StringComparison.Ordinal) ? args.StyleName!
@@ -542,8 +551,21 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "createStyle":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphCreateStyle(args.EndBlock, NewStyleNameOf(args), args.Offset, args.EndOffset,
-                        (CaretFormatOf(args) ?? (args.ClearFormat ? new DocxRunFormat() : null)) is { } look ? look with { Clear = args.ClearFormat } : null)));
+                        PendingLookOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
+                    break;
+                case "updateStyle":
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphUpdateStyle(args.EndBlock, Notebooks.NotebookTemplate.StyleName(args.StyleId)!, args.Offset, args.EndOffset,
+                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), PendingLookOf(args))));
+                    caret = outcome.Changed ? args.Block : -1;
+                    break;
+                case "renameStyle":
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxRenameStyle(args.StyleId ?? "", NewStyleNameOf(args))));
+                    caret = -1;
+                    break;
+                case "deleteStyle":
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxDeleteStyle(args.StyleId ?? "")));
+                    caret = -1;
                     break;
                 case "paragraph":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetFormat(args.EndBlock, new DocxParagraphFormat
@@ -750,6 +772,7 @@ public sealed partial class FastDocViewOpenDocuments
                 {
                     Id = style.Id, Name = style.Name, Apply = style.Name, IsDefault = style.IsDefault, SizeHalfPoints = style.SizeHalfPoints,
                     Bold = style.Bold, Italic = style.Italic, Underline = style.Underline, AllCaps = style.AllCaps, Color = style.Color, FontName = style.FontName,
+                    IsCustom = style.IsCustom,
                 });
             // each after the heading above it (else after Normal), as Word's gallery has them: Normal, Heading 1, Heading 2...
             int at = styles.FindIndex(style => style.IsDefault) + 1;

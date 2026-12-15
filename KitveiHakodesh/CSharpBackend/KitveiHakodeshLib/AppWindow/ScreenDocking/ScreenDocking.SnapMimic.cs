@@ -9,8 +9,8 @@ namespace KitveiHakodeshLib.AppWindow
     public static partial class ScreenDocking
     {
         /// <summary>
-        /// Windows Snap's behaviour, for zones Windows itself cannot snap to (Windows 7 and 8, Windows 10
-        /// quarters): the window takes the zone; a shared edge dragged resizes the windows on both its
+        /// Windows Snap's behaviour, where Windows itself cannot be asked to snap (Windows 7 and
+        /// 8): the window takes the zone; a shared edge dragged resizes the windows on both its
         /// sides; dragged away by its title bar it gets back its size from before; closed, minimized or
         /// dragged away, it leaves its place empty and the others do not move; maximized, it comes back to
         /// its size from before. (Minimize needs nothing: the zone is the window's ordinary place.)

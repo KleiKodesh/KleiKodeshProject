@@ -2,9 +2,9 @@
 /**
  * The styles on Home, as Word's: the Quick Style gallery (the document's primary paragraph styles, each a tile drawn in its look) with
  * the paragraph's style lit; a press puts the style on every paragraph the selection touches (one edit, one undo step). The
- * arrow opens the whole gallery. Clear Formatting is TextGroup's.
+ * arrow opens the whole gallery; a right click on a style: update it to match the selection, rename it, delete it. Clear Formatting is TextGroup's.
  */
-import { computed, markRaw, nextTick, ref } from 'vue'
+import { computed, markRaw, nextTick, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { IconChevronDown12Regular } from '@iconify-prerendered/vue-fluent'
 import ContextMenu from '@/components/ContextMenu.vue'
@@ -52,15 +52,33 @@ function openGallery(event: MouseEvent) {
   if (!styles) return
   openMenu(event, [{
     type: 'component', component: markRaw(StyleGalleryMenu),
-    props: { gallery: styles.gallery.value, current: styles.current.value, onPick: (style: FastDocViewQuickStyle) => styles.apply(style), onCreate: openCreate },
+    props: { gallery: styles.gallery.value, current: styles.current.value, onPick: (style: FastDocViewQuickStyle) => styles.apply(style), onCreate: () => openNaming(null), onMenu: openStyleMenu },
   }])
 }
 
-// Create a Style: the selection taken before the name's dialog gets the focus
+// A style's own menu (Word's right click). Word's own styles are updated only
+const { menuRef: styleMenuRef, menuItems: styleMenuItems, openMenuAt } = useRibbonMenu()
+async function openStyleMenu(style: FastDocViewQuickStyle, event: MouseEvent) {
+  if (!styles) return
+  const target = styles.captureTarget()
+  const items = [
+    { label: t('fastDocView.stylesGroup.update', { name: quickStyleLabel(t, style) }), action: () => styles.update(style, target) },
+    ...(style.isCustom && style.id ? [
+      { label: t('fastDocView.stylesGroup.rename'), action: () => openNaming(style) },
+      { label: t('fastDocView.stylesGroup.delete'), action: () => styles.remove(style, target) },
+    ] : []),
+  ]
+  await nextTick()      // the gallery's menu closes first
+  openMenuAt(event, items)
+}
+
+// Create a Style, or rename one: the selection taken before the name's dialog gets the focus
 let createTarget: FastDocViewStyleTarget | null = null
 const naming = ref(false)
-const takenNames = computed(() => (styles?.gallery.value ?? []).flatMap((style) => [style.name, style.apply, quickStyleLabel(t, style)]))
-function openCreate() {
+const renamed = shallowRef<FastDocViewQuickStyle | null>(null)
+const takenNames = computed(() => (styles?.gallery.value ?? []).filter((style) => style !== renamed.value).flatMap((style) => [style.name, style.apply, quickStyleLabel(t, style)]))
+function openNaming(renaming: FastDocViewQuickStyle | null) {
+  renamed.value = renaming
   createTarget = styles?.captureTarget() ?? null
   naming.value = true
 }
@@ -71,7 +89,8 @@ async function cancelCreate() {
 }
 function create(name: string) {
   naming.value = false
-  styles?.create(name, createTarget)
+  if (renamed.value) styles?.rename(renamed.value, name, createTarget)
+  else styles?.create(name, createTarget)
 }
 </script>
 
@@ -93,6 +112,7 @@ function create(name: string) {
         :data-style="style.apply"
         data-test="ribbon-style"
         @click="styles.apply(style)"
+        @contextmenu.prevent.stop="openStyleMenu(style, $event)"
       >
         <span class="style-sample" :style="quickStyleLook(style, 13)">{{ $t('fastDocView.stylesGroup.sample') }}</span>
         <span class="style-name">{{ quickStyleLabel(t, style) }}</span>
@@ -102,7 +122,8 @@ function create(name: string) {
       </button>
     </div>
     <ContextMenu ref="menuRef" :items="menuItems" />
-    <StyleNameDialog v-if="naming" :taken="takenNames" @create="create" @close="cancelCreate" />
+    <ContextMenu ref="styleMenuRef" :items="styleMenuItems" />
+    <StyleNameDialog v-if="naming" :taken="takenNames" :renaming="renamed?.name" @create="create" @close="cancelCreate" />
   </div>
 </template>
 

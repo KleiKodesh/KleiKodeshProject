@@ -175,6 +175,7 @@ namespace KitveiHakodeshLib.AppWindow
             else if (m.Msg == WM_WINDOWPOSCHANGED)
             {
                 if (NativeMethods.IsZoomed(m.HWnd)) Mimic.OnMaximized(window);
+                WindowsSnapPlacer.OnPlaced(window);
                 UpdateCompactCaptionsSoon(window);
             }
         }

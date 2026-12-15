@@ -119,6 +119,16 @@ jobs:
           ./DockingCheck.exe snapoff | Out-Host
           if ($LASTEXITCODE -eq 3) { exit 1 } else { exit 0 }
 
+      # What else Windows 10's own snap call can do (quarters, uneven halves): only reported.
+      - name: Probe of Windows 10's snap call
+        if: steps.self.outputs.run == 'yes' && matrix.os == 'windows-2022'
+        timeout-minutes: 8
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}/check
+        run: |
+          ./DockingCheck.exe probe | Out-Host
+          exit 0
+
       - name: RESULT TABLE
         if: always() && steps.self.outputs.run == 'yes'
         timeout-minutes: 2

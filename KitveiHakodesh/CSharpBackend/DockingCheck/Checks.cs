@@ -33,6 +33,7 @@ namespace DockingCheck
             Report.Note("Windows snap setting for this run: " + Win.SnapSetting);
             if (_mode == "guide") Guide();
             else if (_mode == "snapoff") SnapOff();
+            else if (_mode == "probe") Probe();
             else
             {
                 Snapping();
@@ -104,7 +105,7 @@ namespace DockingCheck
         private static bool Snapped(Form form)
         {
             try { return Win.IsWindowArranged(H(form)); }
-            catch (EntryPointNotFoundException) { return false; }
+            catch (EntryPointNotFoundException) { return Win.HasOtherNormalPlace(H(form)); } // before Windows 10
         }
 
         private static string Text(Rectangle r) => r.Left + "," + r.Top + "-" + r.Right + "," + r.Bottom;

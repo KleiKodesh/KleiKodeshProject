@@ -12,6 +12,8 @@ defineProps<{
   current: FastDocViewQuickStyle | null
   onPick: (style: FastDocViewQuickStyle) => void
   onCreate: () => void
+  /** A tile right-clicked: the style's own menu, in place of this one. */
+  onMenu: (style: FastDocViewQuickStyle, event: MouseEvent) => void
 }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
@@ -29,6 +31,7 @@ const { t } = useI18n()
         :aria-selected="current === style"
         :data-style="style.apply"
         @click="onPick(style); emit('close')"
+        @contextmenu.prevent.stop="emit('close'); onMenu(style, $event)"
       >
         <span class="style-gallery-sample" :style="quickStyleLook(style, 14)">{{ t('fastDocView.stylesGroup.sample') }}</span>
         <span class="style-gallery-name">{{ quickStyleLabel(t, style) }}</span>
