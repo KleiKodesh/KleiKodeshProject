@@ -1010,6 +1010,7 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
           @toggle-filter="emit('toggle-filter-panel')"
           @toggle-search="emit('toggle-search')"
           @close="emit('close')"
+          @navigate-section="(d, id) => emit('navigate-section', d, id)"
         />
         <!-- Zero height, directly under the header bar: the loading bar lies along its lower edge. -->
         <div class="progress-anchor">
