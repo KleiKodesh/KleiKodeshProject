@@ -8,7 +8,7 @@ namespace KitveiHakodeshLib.AppWindow
     // over. From there on the window is Windows' - its shared resize, its snap group, what happens
     // when one is closed, minimized or dragged away. ScreenDocking keeps no layout of its own.
     //
-    // Where Windows has no snap route for a zone (Windows 7 and 8, Windows 10 quarters),
+    // Where Windows has no snap route for a zone (Windows 7 and 8),
     // ScreenDocking.SnapMimic.cs does what Windows Snap would have done.
     public static partial class ScreenDocking
     {
