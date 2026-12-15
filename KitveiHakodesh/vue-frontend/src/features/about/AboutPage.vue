@@ -7,6 +7,7 @@
 import { onMounted } from 'vue'
 import { useSelfUpdate } from '@/composables/useSelfUpdate'
 import AboutPageCredits from './AboutPageCredits.vue'
+import otzariaIcon from '@/assets/icons/otzaria.png'
 import { openUrlInSystemBrowser } from '@/webview-host/bridge'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 
@@ -39,6 +40,9 @@ function openLink(event: MouseEvent, url: string) {
     <div class="about-inner">
       <header class="about-header">
         <h1 class="about-app-name">{{ $t('settings.about.appName') }}</h1>
+        <p class="about-by" data-testid="about-by">
+          <img :src="otzariaIcon" alt="" width="20" height="20" />{{ $t('settings.about.byOtzaria') }}
+        </p>
         <p v-if="installedVersion" class="about-version" data-testid="about-version">
           {{ $t('settings.about.version', { version: installedVersion }) }}
         </p>
@@ -91,6 +95,14 @@ function openLink(event: MouseEvent, url: string) {
   font-size: 24px;
   font-weight: 700;
   color: var(--text-primary);
+}
+.about-by {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--text-secondary);
 }
 .about-text {
   margin: 8px 0 0;

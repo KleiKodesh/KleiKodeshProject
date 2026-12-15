@@ -50,7 +50,7 @@ pub fn register(layout: &Layout, desktop_shortcut: bool, open_with: bool, pdf_pr
         arguments: "",
         working_dir: &layout.install_dir,
         icon: &exe,
-        description: Text::new("כתבי הקודש — מאגר ספרי קודש", "Kitvei Hakodesh - a library of Torah texts").get(english),
+        description: Text::new("כתבי הקודש — מאגר ספרי קודש מבית אוצריא", "Kitvei Hakodesh - a library of Torah texts by Otzaria").get(english),
     };
     layout.place_shortcut(&SHORTCUT_NAMES, SHORTCUT.get(english), english, desktop_shortcut, &link)?;
 

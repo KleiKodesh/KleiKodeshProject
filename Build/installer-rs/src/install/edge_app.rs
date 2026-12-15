@@ -29,6 +29,11 @@ pub fn page_url(page: &Path) -> String {
     url
 }
 
+/// The arguments that open the page as an app window (quoted, for a shortcut).
+pub fn arguments(page: &Path) -> String {
+    format!("--app=\"{}\"", page_url(page))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -36,9 +41,4 @@ mod tests {
         let url = super::page_url(std::path::Path::new(r"C:\Users\משה כהן\a#b\index.html"));
         assert_eq!(url, "file:///C:/Users/%D7%9E%D7%A9%D7%94%20%D7%9B%D7%94%D7%9F/a%23b/index.html");
     }
-}
-
-/// The arguments that open the page as an app window (quoted, for a shortcut).
-pub fn arguments(page: &Path) -> String {
-    format!("--app=\"{}\"", page_url(page))
 }

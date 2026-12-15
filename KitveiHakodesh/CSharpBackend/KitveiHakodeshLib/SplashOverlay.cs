@@ -12,6 +12,7 @@ namespace KitveiHakodeshLib
         private readonly Timer _timer;        // the stage's (inner) only
         private readonly string _versionText;
         private readonly Font _versionFont;   // the stage's (inner) only: it draws the version line
+        private Image _otzariaLogo;           // the stage's (inner) only: bottom right corner
 
         // Host mode (the logo splash on the UI thread): paints only the background and the
         // title-bar band; the animated stage is a child window on its own thread (SplashStageWindow),
@@ -27,7 +28,11 @@ namespace KitveiHakodeshLib
             _isHost = !inner;
             _logo = logo;
             _versionText = versionText;
-            if (inner) _versionFont = new Font("Segoe UI", 12f);
+            if (inner)
+            {
+                _versionFont = new Font("Segoe UI", 12f);
+                _otzariaLogo = LoadOtzariaLogo();
+            }
 
             SetStyle(
                 ControlStyles.AllPaintingInWmPaint |
@@ -43,6 +48,15 @@ namespace KitveiHakodeshLib
         }
 
         private readonly bool _isInner;
+
+        private static Image LoadOtzariaLogo()
+        {
+            using (var s = typeof(SplashOverlay).Assembly.GetManifestResourceStream("OtzariaLogo.png"))
+            {
+                if (s == null) return null;
+                using (var img = Image.FromStream(s)) return new Bitmap(img);   // a copy: it outlives the stream
+            }
+        }
 
         private bool _timerPeriod;
         [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
@@ -192,6 +206,15 @@ namespace KitveiHakodeshLib
                     g.DrawString(_versionText, _versionFont, brush,
                         cx - size.Width / 2f, h - size.Height - 14f);
             }
+
+            // ── Otzaria's logo ───────────────────────────────────────────────────
+            // Bottom right corner; twice the version line's height, so it follows the screen's scaling.
+            if (_otzariaLogo != null && !bookOnly)
+            {
+                int side = _versionFont.Height * 2;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(_otzariaLogo, new Rectangle(w - side - 14, h - side - 14, side, side));
+            }
         }
 
         protected override void OnBackColorChanged(EventArgs e)
@@ -214,6 +237,8 @@ namespace KitveiHakodeshLib
                 _logo?.Dispose();
                 _logo = null;
                 _versionFont?.Dispose();
+                _otzariaLogo?.Dispose();
+                _otzariaLogo = null;
             }
             base.Dispose(disposing);
         }
