@@ -2205,6 +2205,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             SELECT e.parentId, e.level, tt.text, e.lineId, l.lineIndex FROM tocEntry e
             JOIN tocText tt ON tt.id = e.textId LEFT JOIN line l ON l.id = e.lineId WHERE e.id = @id";
 
+        /// <summary>Where a TOC section ends: the first heading after its line at its level or above (lines in
+        /// order on (bookId, lineIndex), each line's heading by lineId; stops at the first hit).</summary>
+        public const string ParallelTocSectionEnd = @"
+            SELECT l.lineIndex FROM line l JOIN tocEntry e ON e.lineId = l.id
+            WHERE l.bookId = @bookId AND l.lineIndex > @lineIndex AND e.level <= @level
+            ORDER BY l.lineIndex LIMIT 1";
+
         public const string ParallelTocEntryById = @"
             SELECT e.parentId, tt.text FROM tocEntry e JOIN tocText tt ON tt.id = e.textId WHERE e.id = @id";
 

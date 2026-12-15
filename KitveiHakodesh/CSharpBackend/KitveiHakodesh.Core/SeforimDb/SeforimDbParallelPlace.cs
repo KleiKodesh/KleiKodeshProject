@@ -268,18 +268,9 @@ namespace KitveiHakodesh.Core.SeforimDb
             entry ??= DescendToc(reads, bookId, lineIndex);
             if (entry is null) return null;
 
-            // The end: the next sibling's start, else the parent's next sibling's, up to the roots.
-            int end = reads.ReadLastIndex(bookId) + 1;
-            var current = entry;
-            for (int depth = 0; current is not null && depth < 32; depth++)
-            {
-                var siblings = current.ParentId is int parent ? reads.ReadTocChildren(parent) : reads.ReadTocRoots(bookId);
-                int? next = null;
-                foreach (var s in siblings)
-                    if (s.LineIndex is int li && li > entry.LineIndex && (next is null || li < next)) next = li;
-                if (next is int n) { end = n; break; }
-                current = current.ParentId is int up ? reads.ReadTocSection(up) : null;
-            }
+            // The end: the next heading at the entry's level or above (its next sibling's start, else an
+            // ancestor's next sibling's), in line order; none: the book's end.
+            int end = reads.ReadTocSectionEnd(bookId, entry.LineIndex, entry.Level) ?? reads.ReadLastIndex(bookId) + 1;
             entry.EndIndex = Math.Max(end, entry.LineIndex + 1);
             return entry;
         }

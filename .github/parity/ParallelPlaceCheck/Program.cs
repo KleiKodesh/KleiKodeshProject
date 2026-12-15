@@ -147,7 +147,7 @@ List<(int A, int B)> Truth(int a, int b) =>
     .Select(r => r[0] == a ? (r[1], r[2]) : (r[2], r[1])).ToList();
 
 var rnd = new Random(7);
-var timesRefs = new List<double>(); var timesFull = new List<double>(); var timesPath = new List<double>(); var tocChildrenPath = new List<int>(); var tocChildrenRowsPath = new List<int>();
+var timesRefs = new List<double>(); var timesFull = new List<double>(); var timesPath = new List<double>(); var tocChildrenPath = new List<int>(); int sectionsChecked = 0, sectionsDiffer = 0; var tocChildrenRowsPath = new List<int>();
 // Reader line, target book: the statement timings below rerun the resolver's statements on these.
 var stmtSamples = new List<(int Line, int Target)>();
 // The part's index in the book's stored profile (-1 = not there, -2 = no profile).
@@ -223,6 +223,11 @@ void Score(string name, int A, int B, List<(int A, int B)> truth)
             (byPath ? timesPath : links ? timesFull : timesRefs).Add(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
             if (byPath)
             {
+                if (res.Section is { } sec && res.TargetLineId is not null)
+                {
+                    sectionsChecked++;
+                    if (SiblingEnd(B, sec) != sec.EndIndex) sectionsDiffer++;
+                }
                 tocChildrenPath.Add(SeforimDbQueries.ParallelReads.TocChildrenReads - reads0);
                 tocChildrenRowsPath.Add(SeforimDbQueries.ParallelReads.TocChildrenRows - rows0);
             }
@@ -287,6 +292,7 @@ Console.WriteLine($"TIMING refs-only warm {Stats(timesRefs)}");
 Console.WriteLine($"TIMING full warm {Stats(timesFull)}");
 Console.WriteLine($"TIMING title path warm {Stats(timesPath)}");
 Console.WriteLine($"TOCREADS title path whole-level TocChildren reads per call {Stats(tocChildrenPath.Select(x => (double)x).ToList()).Replace("ms", "")}");
+Console.WriteLine($"SECTIONEND title path sections={sectionsChecked} differ from the sibling method={sectionsDiffer}");
 Console.WriteLine($"TOCREADS title path rows those reads returned per call {Stats(tocChildrenRowsPath.Select(x => (double)x).ToList()).Replace("ms", "")}");
 
 // Each resolver statement on its own (the same SQL strings Core runs): its query plan once, then its
@@ -343,9 +349,28 @@ Stmt("TocChildByText", SeforimDbSqlStrings.ParallelTocChildByText, s => EntryOf(
     ? new[] { ("@parentId", (object)pr[0][0]), ("@level", pr[0][1]), ("@minId", bd[0][0]), ("@maxId", bd[0][1]), ("@text", t), ("@clean", ParallelRef.Clean(t)) } : null);
 Stmt("TocIdBounds", SeforimDbSqlStrings.ParallelTocIdBounds, s => new[] { ("@bookId", (object)s.Target) });
 string? EntryText(long e) { using var q = c.CreateCommand(); q.CommandText = "select t.text from tocEntry e join tocText t on t.id = e.textId where e.id = $e"; q.Parameters.AddWithValue("$e", e); return q.ExecuteScalar() as string; }
+Stmt("TocSectionEnd", SeforimDbSqlStrings.ParallelTocSectionEnd, s => EntryOf(s.Line) is long e && Rows("select e.bookId, l.lineIndex, e.level from tocEntry e join line l on l.id=e.lineId where e.id=$e", ("$e", e)) is { Count: > 0 } r
+    ? new[] { ("@bookId", (object)r[0][0]), ("@lineIndex", r[0][1]), ("@level", r[0][2]) } : null);
 Stmt("TocSection", SeforimDbSqlStrings.ParallelTocSection, s => EntryOf(s.Line) is long e ? new[] { ("@id", (object)e) } : null);
 Stmt("TocEntryById", SeforimDbSqlStrings.ParallelTocEntryById, s => EntryOf(s.Line) is long e ? new[] { ("@id", (object)e) } : null);
 Stmt("TocRoots", SeforimDbSqlStrings.ParallelTocRoots, s => new[] { ("@bookId", (object)s.Target) });
 Stmt("BaseByLinks(40)", SeforimDbSqlStrings.ParallelBaseByLinks(40), s => LineOf(s.Line) is { } l
     ? ListArgs(Rows("select id from line where bookId=$b and lineIndex >= $f order by lineIndex limit 40", ("$b", l.Book), ("$f", l.Index)).Select(r => r[0]).Concat(Enumerable.Repeat(s.Line, 40)).Take(40).ToList(), ("@bookId", l.Book), ("@type", commentary))
     : null);
+
+// The section end as the sibling read found it (before the line-order query): the nearest sibling start
+// after the entry's line, else the parent's siblings', up to the roots; else the book's end.
+int SiblingEnd(int book, ParallelSection sec)
+{
+    long? id = sec.EntryId;
+    for (int depth = 0; id is long cur && depth < 32; depth++)
+    {
+        var parent = Scalar("select parentId from tocEntry where id=$e", ("$e", cur));
+        var next = parent is long p
+            ? Scalar("select min(l.lineIndex) from tocEntry e join line l on l.id=e.lineId where e.parentId=$p and l.lineIndex>$i", ("$p", p), ("$i", sec.LineIndex))
+            : Scalar("select min(l.lineIndex) from tocEntry e join line l on l.id=e.lineId where e.bookId=$b and e.parentId is null and e.level=0 and l.lineIndex>$i", ("$b", book), ("$i", sec.LineIndex));
+        if (next is long n) return Math.Max((int)n, sec.LineIndex + 1);
+        id = parent as long?;
+    }
+    return Math.Max((Scalar("select max(lineIndex) from line where bookId=$b", ("$b", book)) is long last ? (int)last : 0) + 1, sec.LineIndex + 1);
+}
