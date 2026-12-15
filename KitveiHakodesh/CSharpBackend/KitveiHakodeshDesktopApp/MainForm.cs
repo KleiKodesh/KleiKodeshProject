@@ -23,7 +23,8 @@ namespace KitveiHakodeshDesktopApp
         private Rectangle _lastNormalBounds;
 
         /// <summary>The WebView2 user-data folder of this window (Program starts its browser early).</summary>
-        internal const string WebCacheFolder = "webcache-standalone";
+        // The same profile as the Word pane (AppViewer's default): both run at once on one browser process.
+        internal const string WebCacheFolder = "webcache";
 
 
         /// <summary>

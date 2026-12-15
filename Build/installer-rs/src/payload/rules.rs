@@ -87,10 +87,21 @@ pub fn is_shared_calendar_file(relative: &Path) -> bool {
     normalize(relative).eq_ignore_ascii_case(CALENDAR_DLL)
 }
 
+/// Folders older versions wrote and newer ones no longer use, named one by one.
+/// KitveiHakodesh\webcache-standalone: the desktop app's own browser profile, before it shared the Word pane's
+/// (KitveiHakodesh\webcache).
+const STALE_FOLDERS: &[&str] = &[r"KitveiHakodesh\webcache-standalone"];
+
 pub fn purge_stale_files(install_dir: &Path) {
     for relative in STALE_FILES {
         let path = install_dir.join(relative);
         if path.exists() && std::fs::remove_file(&path).is_ok() {
+            crate::log::line(&format!("removed leftover {relative}"));
+        }
+    }
+    for relative in STALE_FOLDERS {
+        let path = install_dir.join(relative);
+        if path.is_dir() && std::fs::remove_dir_all(&path).is_ok() {
             crate::log::line(&format!("removed leftover {relative}"));
         }
     }

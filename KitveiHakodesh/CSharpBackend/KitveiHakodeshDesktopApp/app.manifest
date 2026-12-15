@@ -2,12 +2,14 @@
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <assemblyIdentity version="1.0.0.0" name="KitveiHakodeshDesktopApp.app"/>
 
-  <!-- Per-monitor DPI awareness v2 — tells Windows this process handles its own scaling.
-       Without this, Windows bitmap-scales the entire window, causing blur. -->
+  <!-- System DPI awareness, like Word: the app and the Word pane share one WebView2 profile, and
+       WebView2 refuses a second host whose DPI awareness differs (0x8007139F; Word's browser runs
+       with dpi-awareness=1, measured 2026-12-14). Cost: windows on a monitor with another scale
+       are bitmap-scaled. -->
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
-      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
-      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/PM</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">system</dpiAwareness>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware>
     </windowsSettings>
   </application>
 

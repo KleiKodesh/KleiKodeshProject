@@ -14,12 +14,12 @@ declare global {
 
 /**
  * Which desktop-app window this page is. The desktop app can show several windows, and
- * each keeps its own tabs, recents and per-tab state, so every workspace-scoped storage
- * key carries the window's id (see `windowScopedId`).
+ * each keeps its own tabs and per-tab state, so those workspace-scoped storage keys
+ * carry the window's id (see `windowScopedId`). Recents are shared: keyed by workspace only.
  *
- * The first window, and every other host (Word task pane, dev browser), has '' and uses
- * the plain workspace id - exactly what single-window builds wrote, so nothing saved
- * before needs moving.
+ * The first window, and the dev browser, has '' and uses the plain workspace id - exactly
+ * what single-window builds wrote, so nothing saved before needs moving. The Word task
+ * panes have 'word': they share the desktop app's browser profile (AddinCommands).
  */
 export const windowId: string =
   typeof window !== 'undefined' && typeof window.__webviewWindowId === 'string' ? window.__webviewWindowId : ''

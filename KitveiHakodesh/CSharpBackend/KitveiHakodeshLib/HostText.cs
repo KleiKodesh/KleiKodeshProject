@@ -35,11 +35,11 @@ namespace KitveiHakodeshLib
         public static string InitFailed => T("שגיאה באתחול האפליקציה:", "Error starting the app:");
         public static string EnvironmentDetails => T("── פרטי סביבה ──", "── Environment details ──");
         public static string OtherWordDifferentElevation => T(
-            "לא ניתן לפתוח את החלונית בוורד זה, כי וורד אחר כבר פתוח עם הרשאות שונות (אחד מהם רץ כמנהל).\n" +
-            "סגרו את כל חלונות וורד ופתחו את הקובץ שוב באופן רגיל (לא כמנהל).",
-            "The pane can't open in this Word because another Word is already open with different " +
-            "permissions (one of them runs as administrator).\n" +
-            "Close all Word windows and open the file again normally (not as administrator).");
+            "לא ניתן לפתוח את כתבי הקודש כאן, כי הוא כבר פתוח בתוכנה אחרת (וורד או התוכנה עצמה) בהגדרות שונות, למשל אחד מהם רץ כמנהל.\n" +
+            "סגרו את כל חלונות וורד ואת כתבי הקודש, ופתחו שוב באופן רגיל (לא כמנהל).",
+            "Kitvei Hakodesh can't open here because it is already open in another program (Word or the app) " +
+            "with different settings, for example one of them runs as administrator.\n" +
+            "Close all Word windows and Kitvei Hakodesh, then open again normally (not as administrator).");
         public static string ThisWordIsAdminReopen => T(
             "וורד זה רץ כמנהל, ולכן לא ניתן לפתוח בו את החלונית כל עוד וורד רגיל פתוח.\n" +
             "לפתוח את המסמך הזה מחדש בוורד רגיל? (וורד יבקש לשמור שינויים קודם.)",

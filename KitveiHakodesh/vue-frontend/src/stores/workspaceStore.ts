@@ -22,12 +22,13 @@ const KEYS = {
 export const tabsListKey = (storageId: string) => `tabs:${storageId}`
 
 /**
- * The disk name of a display setting each workspace (in each window) keeps for itself, so
- * a layout choice in one workspace never changes another. Not under `workspaces.`: a
- * settings reset must clear these, like every other display preference.
+ * The disk name of a display setting each workspace keeps for itself, so a layout choice in
+ * one workspace never changes another. Keyed by the workspace only: every window and the Word
+ * pane share it. Not under `workspaces.`: a settings reset must clear these, like every other
+ * display preference.
  */
 export function workspaceDisplayKey(name: string): string {
-  return `ws-display:${useWorkspaceStore().storageId}:${name}`
+  return `ws-display:${useWorkspaceStore().activeId}:${name}`
 }
 
 export interface Workspace {
@@ -58,6 +59,9 @@ function deleteStorageIdData(storageId: string): Promise<void> {
   // Per-tab search mirrors (localStorage) and the folder search's tab pointers (IDB).
   // And the display state the workspace kept for itself (workspaceDisplayKey).
   for (const prefix of STORAGE_ID_KEY_PREFIXES) {
+    // The plain id's display state is the workspace's own, shared by every window: only
+    // deleteWorkspaceData removes it. A `ws@win` one is what older builds kept per window.
+    if (prefix === 'ws-display' && !storageId.includes('@')) continue
     for (const key of lsKeys().filter((k) => k.startsWith(`${prefix}:${storageId}:`))) lsDelete(key)
   }
   return Promise.all([
@@ -66,12 +70,16 @@ function deleteStorageIdData(storageId: string): Promise<void> {
     idbTabsDeleteByPrefix(`book:${storageId}:`),
     // Its tabs' search-cache pins (owner = storageId:tab) go with them.
     useSearchCacheStore().unpinAllWithPrefix(`${storageId}:`),
-    deleteRecentLocations(storageId),
+    // Recents are shared per workspace now; this removes only a list older builds kept per window.
+    ...(storageId.includes('@') ? [deleteRecentLocations(storageId)] : []),
   ]).then(() => {})
 }
 
 /** A deleted workspace goes from every window: the first window's data and each other window's. */
 function deleteWorkspaceData(wsId: string): Promise<void> {
+  // Recents and display state are the workspace's own: shared by every window and the Word pane.
+  const recentsGone = deleteRecentLocations(wsId)
+  for (const key of lsKeys().filter((k) => k.startsWith(`ws-display:${wsId}:`))) lsDelete(key)
   // Another window's storage ids (`wsId@win`), found from any key that carries one: a window
   // may hold display or search keys for the workspace without a saved tab list.
   const otherWindows = new Set<string>()
@@ -80,7 +88,7 @@ function deleteWorkspaceData(wsId: string): Promise<void> {
       if (key.startsWith(`${prefix}:${wsId}@`)) otherWindows.add(key.slice(prefix.length + 1).split(':')[0]!)
     }
   }
-  return Promise.all([wsId, ...otherWindows].map(deleteStorageIdData)).then(() => {})
+  return Promise.all([recentsGone, ...[wsId, ...otherWindows].map(deleteStorageIdData)]).then(() => {})
 }
 
 const DEFAULT_WS_ID = 'default'
@@ -95,7 +103,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const activeId = ref<string>(DEFAULT_WS_ID)
 
   const activeWorkspace = computed(() => workspaces.value.find((w) => w.id === activeId.value))
-  /** The id this window's tabs, per-tab state and recents are stored under (see windowScope). */
+  /** The id this window's tabs and per-tab state are stored under (see windowScope). Recents use the plain workspace id. */
   const storageId = computed(() => windowScopedId(activeId.value))
   /** The storage id the page started with: a switch reloads the page, so a different one means "about to reload". */
   let loadedStorageId = storageId.value

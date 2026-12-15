@@ -3,6 +3,7 @@ import { dbDelete, dbGet, dbListEntriesWithPrefix, dbSet } from '@/utils/persist
 import { locationKey, type NavLocation } from './navLocation'
 import {
   capByPopularity,
+  decayedScore,
   pinBudgetExhausted,
   scoreAfterVisit,
   sortByPopularity,
@@ -113,6 +114,83 @@ export function recordVisit(locations: RecentLocation[], visit: NavLocation): Re
     maxPinned: MAX_PINNED,
     keyOf: locationKey,
     protectedKey: docKey,
+    floorBelowCap: false,
+  })
+}
+
+/** What one document looked like at this page's last sync: the base of the three-way merge. */
+export interface RecentSyncBase {
+  score: number
+  scoredAt: number
+  lastVisitedAt: number
+  pinned: boolean
+}
+
+/** The base to keep after a sync: a copy, since this page edits its entries in place. */
+export function recentSyncBase(list: RecentLocation[]): Map<string, RecentSyncBase> {
+  return new Map(list.map((l) => [locationKey(l), {
+    score: l.score, scoredAt: l.scoredAt, lastVisitedAt: l.lastVisitedAt, pinned: !!l.pinned,
+  }]))
+}
+
+/**
+ * Folds this page's list into the stored one, which the Word pane (another page on the same
+ * profile) also writes. A three-way merge against `base` (this page's last sync), so each
+ * side's changes count exactly once:
+ *  - points: stored + what this page added since the base (scores decay by one factor, so
+ *    the difference of decayed scores is exactly this page's own visits);
+ *  - pin: this page's if it flipped it since the base, else the stored one;
+ *  - location (position, route...): the copy visited last; lastVisitedAt / recentStamp: the latest;
+ *  - removed here (in base, not ours): gone; removed there (in base, not stored): gone unless
+ *    visited here since; new on either side: kept.
+ * The document visited last is protected from the cap, so it stays on top in both places.
+ */
+export function mergeRecentLocations(
+  ours: RecentLocation[],
+  stored: RecentLocation[],
+  base: ReadonlyMap<string, RecentSyncBase>,
+): RecentLocation[] {
+  const now = Date.now()
+  const decay = (e: { score: number; scoredAt: number }) => decayedScore({ ...e, lastVisitedAt: 0 }, now)
+  const oursByKey = new Map(ours.map((l) => [locationKey(l), l]))
+  const storedByKey = new Map(stored.map((l) => [locationKey(l), l]))
+  const merged: RecentLocation[] = []
+  for (const key of new Set([...oursByKey.keys(), ...storedByKey.keys()])) {
+    const mine = oursByKey.get(key)
+    const theirs = storedByKey.get(key)
+    const was = base.get(key)
+    if (!mine) {
+      // Removed here (or capped out) - unless the other page visited it since this page's sync.
+      if (was && theirs!.lastVisitedAt <= was.lastVisitedAt) continue
+      merged.push(theirs!) // added there, or visited there after the removal
+      continue
+    }
+    if (!theirs) {
+      // Removed there: stays only if visited here since this page last synced.
+      if (was && mine.lastVisitedAt <= was.lastVisitedAt) continue
+      merged.push(mine)
+      continue
+    }
+    const mineAdded = Math.max(0, decay(mine) - (was ? decay(was) : 0))
+    const latest = mine.lastVisitedAt >= theirs.lastVisitedAt ? mine : theirs
+    const pinned = was && !!mine.pinned !== was.pinned ? !!mine.pinned : !!theirs.pinned
+    const entry: RecentLocation = {
+      ...latest,
+      score: decay(theirs) + mineAdded,
+      scoredAt: now,
+      lastVisitedAt: Math.max(mine.lastVisitedAt, theirs.lastVisitedAt),
+      recentStamp: Math.max(mine.recentStamp, theirs.recentStamp),
+    }
+    if (pinned) entry.pinned = true
+    else delete entry.pinned
+    merged.push(entry)
+  }
+  const newest = merged.reduce<RecentLocation | undefined>((a, l) => (!a || l.lastVisitedAt > a.lastVisitedAt ? l : a), undefined)
+  return capByPopularity(merged, now, {
+    max: RECENT_LOCATIONS_MAX,
+    maxPinned: MAX_PINNED,
+    keyOf: locationKey,
+    protectedKey: newest ? locationKey(newest) : undefined,
     floorBelowCap: false,
   })
 }

@@ -50,7 +50,10 @@ namespace KitveiHakodeshLib
         {
             // The local HTML page origins' pool is kept per browser profile (HtmlPageHostPool.ForApp).
             HtmlPagesProfile = webCacheFolder;
-            return Path.Combine(HostTestMode.ProfileDir ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "KitveiHakodesh"), webCacheFolder);
+            // The app root, not this exe's folder: the Word add-in runs from Office's folder or a shadow copy, and the
+            // desktop app and the Word pane share one profile (same folder, same options - GetSharedEnv - or WebView2
+            // refuses the second one). A portable copy's root is its own folder (AppRootFolder).
+            return Path.Combine(HostTestMode.ProfileDir ?? Path.Combine(KitveiHakodesh.Core.Common.AppRootFolder.Path, "KitveiHakodesh"), webCacheFolder);
         }
 
         /// <summary>The browser profile's name (the WebView2 user data folder's), for the page origins' pool.</summary>
@@ -222,8 +225,8 @@ namespace KitveiHakodeshLib
         public bool IsVstoHost { get; set; } = false;
 
         /// <summary>
-        /// Which desktop-app window this viewer fills: "" for the first window (and every other
-        /// host), else a short id. The page keeps each window's tabs under its own storage keys
+        /// Which desktop-app window this viewer fills: "" for the first window, "word" for the Word
+        /// panes (they share the app's browser profile), else a short id. The page keeps each window's tabs under its own storage keys
         /// (window.__webviewWindowId, vue-frontend/src/stores/windowScope.ts). Set before the
         /// WebView2 finishes initialising, like <see cref="IsVstoHost"/>.
         /// </summary>
@@ -860,8 +863,8 @@ namespace KitveiHakodeshLib
         /// </summary>
         private static string BuildErrorMessage(Exception ex)
         {
-            // 0x8007139F (ERROR_INVALID_STATE): another Word with a different elevation
-            // (admin vs. normal) already holds the shared WebView2 data folder.
+            // 0x8007139F (ERROR_INVALID_STATE): another host (Word or the desktop app) already holds the
+            // shared WebView2 data folder with different options - elevation or DPI awareness.
             if (IsElevationClash(ex))
                 return HostText.OtherWordDifferentElevation;
 

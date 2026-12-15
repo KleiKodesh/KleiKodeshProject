@@ -22,6 +22,18 @@ The page draws every window: the main one, extra app windows, widget and comment
   start hide these problems). `logs/pdf-open.log` (`PdfOpenLog`, `hostDiagLog`) shows what a stuck open is waiting
   on and, after startup, `page window: visibilityState ..., frame after N ms`.
 
+# WebView2 per host: Word panes apart, app windows together (user, 2026-12-14)
+
+- Word add-in: every pane is its OWN WebView2 (AppViewer, `inWord: true`) ON PURPOSE, so a hidden
+  pane can be put to sleep on its own (TrySuspendAsync). Never merge Word panes into one page.
+- Desktop app: the opposite ON PURPOSE - one hidden page host draws every window, so all windows
+  share one page and its resources (see "Every window alike" above).
+- Both still use one CoreWebView2Environment per process (`AppViewer.GetSharedEnv`). Sharing a user
+  data folder between the app and Word needs identical environment options (else 0x8007139F), and
+  a service worker's requests may reach a WebResourceRequested handler of the OTHER process
+  (measured, probe 2026-12-14): a handler must leave a request it can't answer unanswered
+  (no 404), so WebView2 passes it to the next one.
+
 # Dropdowns follow their button (user, 2026-12-13)
 
 A dropdown or popup opened by a button stays attached to that button: when the window resizes or

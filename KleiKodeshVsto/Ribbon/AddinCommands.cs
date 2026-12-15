@@ -310,7 +310,9 @@ namespace KleiKodesh.Ribbon
             AddinUiLanguage.Apply();
             return TaskPaneManager.Show("KitveiHakodesh", () =>
             {
-                var viewer = new KitveiHakodeshLib.AppViewer(inWord: true);
+                // WindowId "word": the pane shares the desktop app's browser profile, so it keeps its tabs under
+                // its own storage keys - never the app's first window's (window '' = the plain keys).
+                var viewer = new KitveiHakodeshLib.AppViewer(inWord: true) { WindowId = "word" };
                 viewer.RequestFullscreenWindow = () => OfficePaneChrome.SidePanes.PopOutFullScreen(viewer);
                 return viewer;
             }, AddinText.Label("KitveiHakodesh"));

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, watch, nextTick, toRaw } from 'vue'
 import { lsGet, lsSet } from '@/utils/persistence'
 import { useCoalescedWrite } from '@/composables/useCoalescedWrite'
+import { allHostWindows, onDetachedWindowOpened } from '@/composables/detachedWindow/hostWindow'
 import { capturePositionsForTab } from '@/webview-host/persistenceFlush'
 import { tabsListKey } from './workspaceStore'
 import { useWorkspaceStore } from './workspaceStore'
@@ -26,6 +27,9 @@ import {
   togglePin,
   isLibraryDependent,
   type RecentLocation,
+  type RecentSyncBase,
+  mergeRecentLocations,
+  recentSyncBase,
 } from './recentLocations'
 import {
   isHistoryWorthy,
@@ -826,9 +830,14 @@ export const useTabStore = defineStore('tabs', () => {
   // lives separately again in navHistory.ts.
   const recentLocations = ref<RecentLocation[]>([])
   let recentStampTick = 0
+  /** The recents list as this page last synced it: the base of syncRecents' three-way merge. */
+  let recentSyncBaseMap = new Map<string, RecentSyncBase>()
 
   function nextRecentStamp(): number {
-    return ++recentStampTick
+    // Clock-based (still strictly rising): the recents list is shared with the Word pane, a
+    // separate page with its own counter, and both must order visits on one timeline.
+    recentStampTick = Math.max(recentStampTick + 1, Date.now())
+    return recentStampTick
   }
 
   // Monotonic counter for Tab.navNonce — see its declaration.
@@ -916,8 +925,10 @@ export const useTabStore = defineStore('tabs', () => {
     // Recents live in IDB, so they arrive after the synchronous restore above. They
     // are locations, not tabs, so there is nothing to reconcile against the live
     // list — only the stamp counter has to resume above the highest one loaded.
-    void loadRecentLocations(wsId).then((saved) => {
+    // Keyed by the workspace, not the window: the Word pane and the desktop app share one list.
+    void loadRecentLocations(wsStore.activeId).then((saved) => {
       recentLocations.value = saved
+      recentSyncBaseMap = recentSyncBase(saved)
       recentStampTick = saved.reduce((max, l) => Math.max(max, l.recentStamp ?? 0), 0)
 
       // Seed each restored tab's Back/Forward stack with where it currently is, so
@@ -1359,21 +1370,53 @@ export const useTabStore = defineStore('tabs', () => {
 
   // Locations are plain data, so the list persists whole. Deep watch: positions are
   // folded into existing entries in place by captureCurrentPosition.
+  // The list is shared with the Word pane (another page on the same profile), which writes it
+  // too: every save merges into what is stored (mergeRecentLocations) instead of replacing it,
+  // and takes the merged list back, so a visit in either place lands on top in both.
   let pendingRecentsWorkspaceId = ''
+  const recentsSignature = (list: RecentLocation[]) =>
+    list.map((l) => `${locationKey(l)}|${l.lastVisitedAt}|${l.pinned ? 1 : 0}`).join('\n')
+  async function syncRecents(wsId: string, write: boolean): Promise<void> {
+    const before = recentLocations.value
+    const stored = await loadRecentLocations(wsId)
+    const merged = mergeRecentLocations(before, stored, recentSyncBaseMap)
+    if (write) await saveRecentLocations(wsId, merged)
+    // The base is what this page holds from now on: the merged list when it takes it, else
+    // its own (then the stored list already has this page's changes, and the next merge adds
+    // only what this page does after this point).
+    const take = wsId === useWorkspaceStore().activeId && recentLocations.value === before
+      && recentsSignature(merged) !== recentsSignature(before)
+    recentSyncBaseMap = recentSyncBase(take ? merged : before)
+    // A change made meanwhile is left alone: its own save merges again.
+    if (!take) return
+    recentLocations.value = merged
+    recentStampTick = Math.max(recentStampTick, merged.reduce((max, l) => Math.max(max, l.recentStamp ?? 0), 0))
+  }
   // The put's promise is handed back so a host flush can wait for it to land.
-  const recentsWrite = useCoalescedWrite(() =>
-    saveRecentLocations(pendingRecentsWorkspaceId, recentLocations.value),
-  )
+  const recentsWrite = useCoalescedWrite(() => syncRecents(pendingRecentsWorkspaceId, true))
   watch(
     recentLocations,
     () => {
-      const wsId = useWorkspaceStore().storageId
+      // The workspace's id, not this window's: every window and the Word pane share one list.
+      const wsId = useWorkspaceStore().activeId
       if (pendingRecentsWorkspaceId !== wsId) recentsWrite.flush()
       pendingRecentsWorkspaceId = wsId
       recentsWrite.schedule()
     },
     { deep: true },
   )
+
+  // A window that gets focus picks up the other page's visits (its own pending save merges them).
+  async function reloadSharedRecents(): Promise<void> {
+    const flushed = recentsWrite.flush()
+    if (flushed) await flushed
+    else await syncRecents(useWorkspaceStore().activeId, false)
+  }
+  const listenForFocus = (w: Window) => w.addEventListener('focus', () => { void reloadSharedRecents() })
+  if (typeof window !== 'undefined') {
+    allHostWindows().forEach(listenForFocus)
+    onDetachedWindowOpened(listenForFocus)
+  }
 
   const activeTab = computed(
     (): Tab => tabs.value.find((t) => t.id === activeTabId.value) ?? tabs.value[0]!,
