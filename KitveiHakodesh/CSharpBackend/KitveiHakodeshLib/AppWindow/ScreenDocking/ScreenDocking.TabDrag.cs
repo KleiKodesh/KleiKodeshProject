@@ -335,7 +335,7 @@ namespace KitveiHakodeshLib.AppWindow
                     {
                         Undock(source, restoreSize: false);
                         if (source.WindowState != FormWindowState.Normal) source.WindowState = FormWindowState.Normal;
-                        source.Bounds = free;
+                        Placer.PlaceFree(source, free);
                         source.Activate();
                     }
                     else OpenWindowForTab(source, tab, window => { window.Bounds = free; });

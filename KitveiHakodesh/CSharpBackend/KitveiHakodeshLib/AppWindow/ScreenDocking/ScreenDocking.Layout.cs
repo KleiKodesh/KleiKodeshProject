@@ -162,7 +162,6 @@ namespace KitveiHakodeshLib.AppWindow
             SnapGroup leaving = GroupOf(window, out _, out _);
             Undock(window, restoreSize: false, comingBack: true);
             PreDockBounds[window] = before;
-            if (_unsnapAfterDrag == window) _unsnapAfterDrag = null; // docked again: snapped on purpose
             if (window.WindowState != FormWindowState.Normal) window.WindowState = FormWindowState.Normal;
 
             SnapGroup group = SnapGroups.Find(g => g.ScreenName == screen.DeviceName);
@@ -330,7 +329,6 @@ namespace KitveiHakodeshLib.AppWindow
                 }
             PreDockBounds.Remove(window);
             SetSquareCorners(window, false);
-            ClearWindowsSnap(window);
         }
 
         private static void ReleaseGroup(SnapGroup group)
@@ -350,7 +348,7 @@ namespace KitveiHakodeshLib.AppWindow
         /// Takes a window out of its group (closed, or dragged out): its neighbour takes its
         /// place. True when it was docked.
         /// </summary>
-        private static bool Undock(Form window, bool restoreSize, bool comingBack = false, bool byUserDrag = false)
+        private static bool Undock(Form window, bool restoreSize, bool comingBack = false)
         {
             SnapGroup group = GroupOf(window, out int slotIndex, out _);
             if (group == null) return false;
@@ -359,11 +357,6 @@ namespace KitveiHakodeshLib.AppWindow
             else slot.B = null;
             slot.Split = 0.5;
             SetSquareCorners(window, false);
-            // Windows' snapped state goes with the place (ScreenDocking.WindowsSnap.cs). Not in the
-            // middle of the reader's drag: Windows unsnaps a dragged window itself; whatever is left
-            // is cleared when the drag ends (AfterWindowMessage).
-            if (byUserDrag) { ForgetShellSnap(window); _unsnapAfterDrag = window; }
-            else if (!comingBack) ClearWindowsSnap(window);
             if (!restoreSize) PreDockBounds.Remove(window);
             if (group.Slots[0].IsEmpty && group.Slots[1].IsEmpty) { SnapGroups.Remove(group); UpdateGroupTaskbarEntries(); UpdateGapFillers(); return true; }
             FillEmptiedHalf(group);
@@ -424,10 +417,7 @@ namespace KitveiHakodeshLib.AppWindow
             SetSquareCorners(window, true);
             if (window.WindowState == FormWindowState.Minimized) return;
             if (window.WindowState == FormWindowState.Maximized) return; // its own; restore puts it back
-            // Windows' own snap first (ScreenDocking.WindowsSnap.cs); where it is missing or misses, set it ourselves.
-            // Not while a line is dragged (a shell call per mouse tick): the drag's end lays the group out by snap.
-            if (_draggedGroup == null && TrySnapToZone(window, cell)) return;
-            SetVisibleBounds(window, cell);
+            Placer.Place(window, cell); // Windows snap or direct (ScreenDocking.Placement.cs)
         }
 
         private static void SetSquareCorners(Form window, bool square)
@@ -528,13 +518,15 @@ namespace KitveiHakodeshLib.AppWindow
             if (!IsDocked(window)) return;
             Rectangle before;
             bool known = PreDockBounds.TryGetValue(window, out before);
-            Undock(window, restoreSize: true, byUserDrag: true);
+            // Snapped by Windows: Windows gives it back its size from before itself.
+            bool windowsRestores = Placer.WindowsOwnsResize(window);
+            Undock(window, restoreSize: true);
             PreDockBounds.Remove(window);
             // Out of its group, it is no longer kept beneath its lower neighbour (its shadow): the
             // window being dragged is in front of everything.
             const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10;
             if (window.IsHandleCreated) SetWindowPos(window.Handle, IntPtr.Zero, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
-            if (!known) return;
+            if (!known || windowsRestores) return;
             Point cursor = Cursor.Position;
             int width = proposed.Right - proposed.Left;
             double share = width > 0 ? (cursor.X - proposed.Left) / (double)width : 0.5;
@@ -578,6 +570,22 @@ namespace KitveiHakodeshLib.AppWindow
             SnapGroup group = GroupOf(window, out int slot, out int part);
             if (group == null) return;
             Rectangle cell = RectOf(group, slot, part < 0 ? 0 : part);
+            // Resized by Windows (a snapped window's shared edge dragged: Windows resizes its snapped
+            // neighbours too): the group's lines follow it; nothing is moved back.
+            if (VisibleBounds(window) != cell && Placer.WindowsOwnsResize(window) && FollowLines(group, slot, part, VisibleBounds(window)))
+            {
+                LastRelayoutCell.Remove(window);
+                // Members Windows did not resize (placed directly: no snap route for their zone) take the new lines.
+                for (int i = 0; i < 2; i++)
+                    foreach (Form other in new[] { group.Slots[i].A, group.Slots[i].B })
+                    {
+                        if (other == null || other == window || Placer.WindowsOwnsResize(other)) continue;
+                        Rectangle wanted = RectOf(group, i, other == group.Slots[i].A ? 0 : 1);
+                        if (IsShown(other) && VisibleBounds(other) != wanted) Place(other, wanted);
+                    }
+                UpdateGapFillers(group);
+                return;
+            }
             // Back from maximized in its own cell: no layout runs, so its fillers come back here.
             if (VisibleBounds(window) == cell) { LastRelayoutCell.Remove(window); UpdateGapFillers(group); return; }
             // Already put back into this very cell once: a window that cannot take the cell's exact
@@ -585,6 +593,38 @@ namespace KitveiHakodeshLib.AppWindow
             if (LastRelayoutCell.TryGetValue(window, out Rectangle tried) && tried == cell) { UpdateGapFillers(group); return; }
             LastRelayoutCell[window] = cell;
             window.BeginInvoke(new Action(() => { if (!window.IsDisposed) LayoutGroup(group); }));
+        }
+
+        /// <summary>
+        /// The group's lines moved to a member's inner edges (its outer edges unchanged). False when an
+        /// outer edge moved: that is no line move, the window goes back to its cell.
+        /// </summary>
+        private static bool FollowLines(SnapGroup group, int slot, int part, Rectangle seen)
+        {
+            if (group.Slots[slot].B == null) part = -1; // a lone window in its half
+            Rectangle cell = RectOf(group, slot, part < 0 ? 0 : part), area = group.Area;
+            bool otherHalf = !group.Slots[slot == 0 ? 1 : 0].IsEmpty;
+            SnapSlot s = group.Slots[slot];
+            // Every outer edge (on the area's border) must be where it was.
+            if (!group.Rows)
+            {
+                if ((slot == 0 ? seen.Left != cell.Left : seen.Right != cell.Right)) return false;
+                if (!otherHalf && (slot == 0 ? seen.Right != cell.Right : seen.Left != cell.Left)) return false;
+                if (part != 1 && seen.Top != cell.Top) return false;
+                if (part != 0 && seen.Bottom != cell.Bottom) return false;
+                if (otherHalf) group.Split = ((slot == 0 ? seen.Right : seen.Left) - area.Left) / (double)Math.Max(1, area.Width);
+                if (part >= 0) s.Split = ((part == 0 ? seen.Bottom : seen.Top) - area.Top) / (double)Math.Max(1, area.Height);
+            }
+            else
+            {
+                if ((slot == 0 ? seen.Top != cell.Top : seen.Bottom != cell.Bottom)) return false;
+                if (!otherHalf && (slot == 0 ? seen.Bottom != cell.Bottom : seen.Top != cell.Top)) return false;
+                if (part != 1 && seen.Left != cell.Left) return false;
+                if (part != 0 && seen.Right != cell.Right) return false;
+                if (otherHalf) group.Split = ((slot == 0 ? seen.Bottom : seen.Top) - area.Top) / (double)Math.Max(1, area.Height);
+                if (part >= 0) s.Split = ((part == 0 ? seen.Right : seen.Left) - area.Left) / (double)Math.Max(1, area.Width);
+            }
+            return true;
         }
 
         // The cell each window was last put back into after a resize (OnDockedWindowResized).
