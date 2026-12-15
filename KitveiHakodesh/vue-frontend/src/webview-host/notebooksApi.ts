@@ -14,6 +14,8 @@ export interface NotebookFile {
 export interface FastDocViewEditResult {
   blockCount: number
   caretBlock: number
+  /** 'insertTable' / 'table': the caret's place in `caretBlock` */
+  caretOffset?: number
   hasEdits: boolean
   canUndo: boolean
   canRedo: boolean
@@ -74,11 +76,11 @@ export type FastDocViewEditAction =
    * Formatting" (the paragraphs the range touches reset to Normal too)
    */
   | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean } & FastDocViewRunFormat)
-  /** paragraph style on paragraphs block..endBlock; styleId null = Normal */
+  /** paragraph style on paragraphs block..endBlock (in a table: its cell paragraphs from offset to endOffset); styleId null = Normal */
   /** styleId: a notebook style id (Normal, Heading1-6: added when missing) or a document style's Word name (Home > Styles' gallery) */
-  | { action: 'style'; block: number; endBlock: number; styleId: FastDocViewParagraphStyleId | string | null }
+  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; styleId: FastDocViewParagraphStyleId | string | null }
   /** Home > Paragraph / the Paragraph dialog: paragraph properties on paragraphs block..endBlock (a field left out is not touched), one undo step */
-  | ({ action: 'paragraph'; block: number; endBlock: number } & FastDocViewParagraphFormat)
+  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number } & FastDocViewParagraphFormat)
   /** Home > Paragraph > Sort: paragraphs block..endBlock in order of their text, one undo step */
   | { action: 'sortParagraphs'; block: number; endBlock: number; descending?: boolean }
   /**
@@ -94,6 +96,13 @@ export type FastDocViewEditAction =
   | { action: 'noteText'; block: number; ordinal: number; lines: string[]; noteId: number }
   /** that reference deleted, and its note with it */
   | { action: 'deleteNote'; block: number; ordinal: number }
+  /** Insert > Table: rows x columns empty cells at `offset` (a paragraph is split there; in a cell: a table in it); caretBlock / caretOffset: its first cell */
+  | { action: 'insertTable'; block: number; offset: number; rows: number; columns: number }
+  /** a command on the innermost table at [offset, endOffset) of table `block`, one undo step */
+  | { action: 'table'; block: number; offset: number; endOffset: number; command: FastDocViewTableCommand }
+
+/** insertRowBelow: an empty row like the selection's last one, below it. */
+export type FastDocViewTableCommand = 'deleteTable' | 'insertRowBelow'
 
 export type FastDocViewNoteKind = 'footnote' | 'endnote'
 /** Where a note kind's notes go (ST_FtnPos / ST_EdnPos): a footnote's page bottom or below the text, an endnote's section or document end. */
@@ -207,9 +216,9 @@ export interface FastDocViewParagraphLooks {
   styleId?: string | null
 }
 
-/** null: the block is no body paragraph (a table, a note drawn after the text). */
-export async function fastDocViewParagraphLooks(documentId: string, block: number): Promise<FastDocViewParagraphLooks | null> {
-  return (await serviceCall<FastDocViewParagraphLooks>('fastDocViewParagraphLooks', { documentId, block })) ?? null
+/** In a table: its cell paragraph at `offset`. null: the block has no paragraph to edit (a note drawn after the text). */
+export async function fastDocViewParagraphLooks(documentId: string, block: number, offset = 0): Promise<FastDocViewParagraphLooks | null> {
+  return (await serviceCall<FastDocViewParagraphLooks>('fastDocViewParagraphLooks', { documentId, block, offset })) ?? null
 }
 
 /**

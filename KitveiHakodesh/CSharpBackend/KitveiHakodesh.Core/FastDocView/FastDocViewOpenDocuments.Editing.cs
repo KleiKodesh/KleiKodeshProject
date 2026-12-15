@@ -20,7 +20,10 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// or an endnote when <see cref="NoteKind"/> is "endnote", at <see cref="Offset"/> of <see cref="Block"/>), "noteProperties"
 /// (Word's "Footnote and Endnote" dialog: the <see cref="NoteKind"/> notes of every section get <see cref="NotePosition"/>,
 /// <see cref="NoteFormat"/>, <see cref="NoteStart"/>, <see cref="NoteRestart"/>; one undo step), "noteText" (note reference <see cref="Ordinal"/> of <see cref="Block"/>
-/// gets the plain text <see cref="Lines"/>), "deleteNote" (that reference and its note deleted).
+/// gets the plain text <see cref="Lines"/>), "deleteNote" (that reference and its note deleted), "insertTable" (<see cref="Rows"/> x
+/// <see cref="Columns"/> empty cells at <see cref="Offset"/> of <see cref="Block"/>), "table" (<see cref="Command"/> on the innermost
+/// table at <see cref="Offset"/>..<see cref="EndOffset"/> of table <see cref="Block"/>; one undo step each). A table block's text is its
+/// cells' paragraphs (FastDocView DocxTableText): every place above may be in a cell.
 /// </summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewEditArgs
@@ -112,6 +115,11 @@ public sealed class FastDocViewEditArgs
     public int Ordinal { get; set; }
     /// <summary>"noteText": the note the editor was opened on (<see cref="FastDocViewNoteText.NoteId"/>); refused when the reference now points elsewhere. -1: not checked.</summary>
     public int NoteId { get; set; } = -1;
+    /// <summary>"insertTable": the new table's size.</summary>
+    public int Rows { get; set; }
+    public int Columns { get; set; }
+    /// <summary>"table": "deleteTable" or "insertRowBelow" (<see cref="DocxTableCommand"/>).</summary>
+    public string? Command { get; set; }
 }
 
 /// <summary>
@@ -174,12 +182,13 @@ public sealed class FastDocViewNotePropertiesArgs
     public string DocumentId { get; set; } = "";
 }
 
-/// <summary>fastDocViewParagraphLooks: paragraph <see cref="Block"/>'s resolved look.</summary>
+/// <summary>fastDocViewParagraphLooks: paragraph <see cref="Block"/>'s resolved look (in a table: its cell paragraph at <see cref="Offset"/>).</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewParagraphLooksArgs
 {
     public string DocumentId { get; set; } = "";
     public int Block { get; set; }
+    public int Offset { get; set; }
 }
 
 /// <summary>A paragraph's look in twips (alignment logical: left = start; borders by side name; list kind bullet / number or null).</summary>
@@ -262,6 +271,8 @@ public sealed class FastDocViewEditResult
     public int BlockCount { get; set; }
     /// <summary>The block the change is in (undo / redo: where it was undone), -1 when nothing changed.</summary>
     public int CaretBlock { get; set; } = -1;
+    /// <summary>"insertTable" / "table": the caret's place in <see cref="CaretBlock"/>'s text.</summary>
+    public int CaretOffset { get; set; }
     public bool HasEdits { get; set; }
     public bool CanUndo { get; set; }
     public bool CanRedo { get; set; }
@@ -453,7 +464,7 @@ public sealed partial class FastDocViewOpenDocuments
                     // template had the heading styles gets them with the edit (the save writes them)
                     string? styleName = Notebooks.NotebookTemplate.StyleName(args.StyleId);
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName,
-                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId))));
+                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), args.Offset, args.EndOffset)));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "paragraph":
@@ -463,7 +474,7 @@ public sealed partial class FastDocViewOpenDocuments
                         FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
                         Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
                         DeleteTextStart = args.DeleteTextStart,
-                    })));
+                    }, args.Offset, args.EndOffset)));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "sortParagraphs":
@@ -505,6 +516,22 @@ public sealed partial class FastDocViewOpenDocuments
                     Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphDeleteNote(args.Ordinal)));
                     caret = args.Block;
                     break;
+                case "insertTable":
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxInsertTable(args.Offset, args.Rows, args.Columns)));
+                    caret = outcome.CaretBlock;
+                    break;
+                case "table":
+                {
+                    DocxTableCommand command = args.Command switch
+                    {
+                        "deleteTable" => DocxTableCommand.DeleteTable,
+                        "insertRowBelow" => DocxTableCommand.InsertRowBelow,
+                        _ => throw new ArgumentException($"Unknown table command '{args.Command}'.", nameof(args)),
+                    };
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxTableEdit(args.Offset, args.EndOffset, command)));
+                    caret = outcome.Changed ? outcome.CaretBlock : -1;
+                    break;
+                }
                 case "split":
                     int run, offset;
                     // the place is read here, before the document's edit: the refusal is told with its block as the document's own are
@@ -524,7 +551,7 @@ public sealed partial class FastDocViewOpenDocuments
             }
             return new FastDocViewEditResult
             {
-                BlockCount = docx.BlockCount, CaretBlock = caret, HasEdits = docx.HasEdits,
+                BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
@@ -578,13 +605,13 @@ public sealed partial class FastDocViewOpenDocuments
 
     /// <summary>
     /// A paragraph's resolved look (Home > Paragraph's lit buttons, Home > Styles' lit style, the Paragraph dialog's values); null
-    /// for a block that is no body paragraph (a table, a note drawn after the text): the caret's row may be one, no error.
+    /// for a block that has no paragraph to edit (a note drawn after the text): the caret's row may be one, no error.
     /// </summary>
     public FastDocViewParagraphLooks? ParagraphLooks(FastDocViewParagraphLooksArgs args) =>
         Use(args.DocumentId, document =>
         {
             DocxParagraphLooks looks;
-            try { looks = Editable(document).ParagraphLooks(args.Block); }
+            try { looks = Editable(document).ParagraphLooks(args.Block, args.Offset); }
             catch (DocxEditRefusedException) { return null; }
             return new FastDocViewParagraphLooks
             {
@@ -624,7 +651,12 @@ public sealed partial class FastDocViewOpenDocuments
 
     /// <summary>The paragraph's text as the edit offsets count it; the page edits a paragraph only when it shows this text.</summary>
     public string ParagraphText(string documentId, int block) =>
-        Use(documentId, document => Editable(document).ParagraphText(block));
+        Use(documentId, document =>
+        {
+            // a table the editor does not model: told by its code, so the page still copies it whole
+            try { return Editable(document).ParagraphText(block); }
+            catch (DocxEditRefusedException exception) { throw new FastDocViewEditRefusedException(exception); }
+        });
 
     /// <summary>
     /// Writes the edits into the file (a new package swapped in), then opens the saved file: the reply is the new

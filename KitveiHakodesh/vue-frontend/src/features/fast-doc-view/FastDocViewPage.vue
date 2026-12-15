@@ -157,6 +157,7 @@ if (props.editing) {
     fastDocument,
     host: editingHost,
     blockElement: editingBlockElement,
+    copyShowing: (index, offset) => pagesView.value ? pagedEditing?.copyShowing(index, offset) ?? null : undefined,
     revealIndex: (index) => {
       if (pagesView.value) void pagedView.value?.jumpToBlock(index)
       else windowedScroller.value?.revealIndex(index)
@@ -181,13 +182,13 @@ const formatting = editor ? useFastDocViewFormatting({
 const paragraph = editor ? useFastDocViewParagraph({
   editor,
   host: editingHost,
-  // a block gone (an undo, a join) or known as no paragraph (a table, an endnote row's number past the body): no look, not
+  // a block gone (an undo, a join) or known as no paragraph (an endnote row's number past the body): no look, not
   // asked (the service answers null for one it refuses, as a race between the caret and an edit may still ask)
-  looksOf: props.editing?.paragraphLooks ? (block) => {
+  looksOf: props.editing?.paragraphLooks ? (block, offset) => {
     if (block < 0 || block >= fastDocument.blockCount.value) return Promise.resolve(null)
     const kind = fastDocument.isBlockFresh(block) ? fastDocument.blockAt(block)?.kind : undefined
-    if (kind !== undefined && kind !== 'paragraph') return Promise.resolve(null)
-    return props.editing!.paragraphLooks!(block)
+    if (kind !== undefined && kind !== 'paragraph' && kind !== 'table') return Promise.resolve(null)
+    return props.editing!.paragraphLooks!(block, offset)
   } : undefined,
   contentVersion: () => fastDocument.contentVersion.value + fastDocument.refetchVersion.value,
 }) : null
@@ -961,8 +962,10 @@ const ribbonNotes = editor ? {
   toggleNotes: () => toggleNotes(),
   openDialog: () => { void openNoteDialog() },
 } : null
+/** Insert > Table on the ribbon. */
+const ribbonTable = editor ? { insert: editor.insertTable, command: editor.applyTableCommand, isInTable: editor.isInTable } : null
 // a notebook just made: the ribbon presses made on its draft run on these once the editor is up
-if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing, notes: ribbonNotes, paragraph, styles })
+if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing, notes: ribbonNotes, paragraph, styles, table: ribbonTable })
 function onReplaceKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') { closeSearch(); return }
   if (event.key !== 'Enter' || !findReplace) return
@@ -1860,7 +1863,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       </ReaderSideBar>
       <div class="fast-doc-view-main" :style="{ '--reading-search-bar-top-offset': `${ribbonHeight}px` }">
         <!-- editing mode: the formatting bar, shown / hidden by the toolbar's toggle -->
-        <FastDocViewRibbon v-if="formatting && formatBarVisible" ref="ribbonRef" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" :paragraph="paragraph" :styles="styles" />
+        <FastDocViewRibbon v-if="formatting && formatBarVisible" ref="ribbonRef" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" :paragraph="paragraph" :styles="styles" :table="ribbonTable" />
         <FastDocViewPasteOptions v-if="clipboard" :clipboard="clipboard" />
         <!-- the Font dialog (Ctrl+D, the ribbon's launcher): drawn here so it opens with the ribbon hidden too -->
         <FastDocViewFontDialog

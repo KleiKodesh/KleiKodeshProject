@@ -187,6 +187,12 @@
       "view": "View"
     }
   },
+  "tableGroup": {
+    "title": "Table",
+    "insert": "Insert table",
+    "size": "{columns} x {rows} table",
+    "delete": "Delete table"
+  },
   "footnotesGroup": {
     "title": "Footnotes",
     "insertFootnote": "Insert Footnote",

@@ -5,9 +5,45 @@
  *
  * Parts drawn, not typed (contenteditable="false", fastDocViewEditableParts: list labels, fields, note marks, pictures)
  * are not the paragraph's text and are skipped - except a tab's span, which is the tab character itself.
+ *
+ * A table's text is its cell paragraphs' texts in the order they are drawn, with one character between two of them:
+ * PARAGRAPH_MARK inside one cell, CELL_MARK from a cell to the next (the service's DocxTableText counts the same).
  */
 
 import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR } from '@/features/fast-doc-view/fastDocViewEditableParts'
+
+/** Between two paragraphs of one table cell. */
+export const PARAGRAPH_MARK = '\r'
+/** Between the last paragraph of a table cell and the first of the next (a nested table's cells too). */
+export const CELL_MARK = '\x07'
+const isMark = (char: string | undefined) => char === PARAGRAPH_MARK || char === CELL_MARK
+
+/** Whether `text` (a part of a block's text) goes over a cell paragraph's edge. */
+export const crossesCellParagraph = (text: string) => text.includes(PARAGRAPH_MARK) || text.includes(CELL_MARK)
+
+/** The line `offset` is in: the cell paragraph of a table's text, the whole text of a paragraph. */
+export function lineAround(text: string, offset: number): { start: number; end: number } {
+  let start = Math.min(offset, text.length), end = start
+  while (start > 0 && !isMark(text[start - 1])) start--
+  while (end < text.length && !isMark(text[end])) end++
+  return { start, end }
+}
+
+/** The table cell whose paragraph `node` is, or null for any other node. */
+function cellOfParagraph(node: Node): Element | null {
+  const name = node.nodeName
+  if (name !== 'P' && !(name.length === 2 && name[0] === 'H' && name !== 'HR')) return null
+  return node.parentElement?.closest('td, th') ?? null
+}
+
+/** The cell paragraphs under `node` (itself included), a page's repeated header rows left out. */
+function cellParagraphs(node: Node): Element[] {
+  if (node.nodeType !== Node.ELEMENT_NODE) return []
+  const element = node as Element
+  if (cellOfParagraph(element)) return [element]
+  if (!element.querySelector('td, th') && !element.matches('td, th')) return []
+  return [...element.querySelectorAll('p, h1, h2, h3, h4, h5, h6')].filter((one) => cellOfParagraph(one) && !lockedAncestor(element, one))
+}
 
 /**
  * A locked (drawn-only) element's share of the text ('' for most; a tab span is its tab), or null for any other node.
@@ -27,6 +63,26 @@ function isOwnTextNode(node: Node): boolean {
   return node.nodeType === Node.TEXT_NODE
 }
 
+/**
+ * The cell paragraph `offset` of a table's text `from` is in, found in `to` - the same table's text read another way (the
+ * drawing counts a link's text, the file's text does not): where it starts and ends in `to`, the place as far into it as it
+ * goes, and whether the paragraph reads the same in both. Null when the two do not have the same cells and paragraphs.
+ */
+export function cellParagraphIn(from: string, to: string, offset: number): { start: number; end: number; offset: number; isSame: boolean; length: number } | null {
+  const marks = (text: string) => text.replace(/[^\r\x07]/g, '')
+  if (from !== to && marks(from) !== marks(to)) return null
+  const index = marks(from.slice(0, offset)).length
+  const own = lineAround(from, offset)
+  const paragraphs = to.split(/[\r\x07]/)
+  const start = paragraphs.slice(0, index).reduce((length, paragraph) => length + paragraph.length + 1, 0)
+  const end = start + paragraphs[index]!.length
+  return { start, end, offset: Math.min(start + offset - own.start, end), isSame: from.slice(own.start, own.end) === paragraphs[index], length: own.end - own.start }
+}
+/** The place of {@link cellParagraphIn} alone. */
+export function sameCellParagraph(from: string, to: string, offset: number): number | null {
+  return cellParagraphIn(from, to, offset)?.offset ?? null
+}
+
 /** The block's text: every text node in order, a <br> as '\n'. */
 export function domText(root: Node): string {
   let text = ''
@@ -34,6 +90,9 @@ export function domText(root: Node): string {
     if (isOwnTextNode(node)) text += (node as Text).data
     else if (node.nodeName === 'BR') text += '\n'
     else text += lockedText(node) ?? ''
+    return false
+  }, undefined, (previous, next) => {
+    text += cellOfParagraph(previous) === cellOfParagraph(next) ? PARAGRAPH_MARK : CELL_MARK
     return false
   })
   return text
@@ -47,6 +106,12 @@ export function domOffset(root: Node, container: Node, offset: number): number {
   // A position between children: the text before the child at `offset`.
   if (container.nodeType !== Node.TEXT_NODE) {
     const child = container.childNodes[offset]
+    // beside a table's rows or cells: the start of the first cell paragraph after the place, else the end of the last before
+    const inside = cellParagraphs(child ?? container)
+    if (inside.length > 0) {
+      const at = child ? inside[0]! : inside[inside.length - 1]!
+      return textBefore(root, at) + (child ? 0 : domText(at).length)
+    }
     if (child) return textBefore(root, child)
     if (container === root) return domText(root).length
     return textBefore(root, container) + domText(container).length
@@ -60,10 +125,10 @@ export function placeCaret(root: HTMLElement, offset: number): void {
   if (!selection) return
   const range = root.ownerDocument.createRange()
   const found = domPosition(root, offset)
-  if (found) range.setStart(found.node, found.offset)
+  if (found && !found.emptyParagraph) range.setStart(found.node, found.offset)
   else {
     // past the text, or no text at all (an empty paragraph): inside the last element that is not drawn-only, in a text node
-    let last: Element = root
+    let last: Element = found?.emptyParagraph ?? cellParagraphs(root).at(-1) ?? root
     while (last.lastElementChild && lockedText(last.lastElementChild) === null && last.lastElementChild.nodeName !== 'BR') last = last.lastElementChild
     let text = last.lastChild?.nodeType === Node.TEXT_NODE ? last.lastChild as Text : null
     if (!text) {
@@ -80,9 +145,9 @@ export function placeCaret(root: HTMLElement, offset: number): void {
 }
 
 /** The DOM position of text offset `offset` of `root`, or null past its end. */
-export function domPosition(root: Node, offset: number): { node: Node; offset: number } | null {
+export function domPosition(root: Node, offset: number): DomPosition | null {
   let left = offset
-  let target: { node: Node; offset: number } | null = null
+  let target: DomPosition | null = null
   walk(root, (node) => {
     if (isOwnTextNode(node)) {
       const length = (node as Text).data.length
@@ -94,9 +159,20 @@ export function domPosition(root: Node, offset: number): { node: Node; offset: n
       left -= length
     }
     return false
+  }, undefined, (previous) => {
+    // the end of the cell paragraph before: no text node of it took the place (empty, or ending in a break or a drawn part)
+    if (left === 0) {
+      target = { node: previous, offset: previous.childNodes.length, ...(domText(previous) === '' ? { emptyParagraph: previous } : {}) }
+      return true
+    }
+    left--
+    return false
   })
-  return target as { node: Node; offset: number } | null
+  return target as DomPosition | null
 }
+
+/** `emptyParagraph`: the place is in a table cell's paragraph with no text (placeCaret makes the text node to type in). */
+interface DomPosition { node: Node; offset: number; emptyParagraph?: Element }
 
 /** The paragraph element a block draws (its only element child), or null when the drawing is another shape. */
 function drawnParagraph(block: Element): Element | null {
@@ -173,17 +249,25 @@ function textBefore(root: Node, stop: Node): number {
     else if (node.nodeName === 'BR') length += 1
     else length += lockedText(node)?.length ?? 0
     return false
-  }, stop)
+  }, stop, () => { length += 1; return false })
   return length
 }
 
-/** Depth-first over `root`'s descendants; `visit` returns true to stop. Stops at `stop` before entering it. */
-function walk(root: Node, visit: (node: Node) => boolean, stop?: Node): boolean {
+/**
+ * Depth-first over `root`'s descendants; `visit` returns true to stop. Stops at `stop` before entering it. `between`: told
+ * before each table cell paragraph after the first (the mark between two of them), true to stop.
+ */
+function walk(root: Node, visit: (node: Node) => boolean, stop?: Node, between?: (previous: Element, next: Element) => boolean,
+              seen: { paragraph: Element | null } = { paragraph: null }): boolean {
   for (let child = root.firstChild; child; child = child.nextSibling) {
+    if (between && cellOfParagraph(child)) {
+      if (seen.paragraph && between(seen.paragraph, child as Element)) return true
+      seen.paragraph = child as Element
+    }
     if (child === stop) { visit(child); return true }
     if (visit(child)) return true
     // a drawn-only part counts as a whole (lockedText), never its inside
-    if (child.firstChild && lockedText(child) === null && walk(child, visit, stop)) return true
+    if (child.firstChild && lockedText(child) === null && walk(child, visit, stop, between, seen)) return true
   }
   return false
 }
@@ -212,7 +296,10 @@ function emptyDrawnPartBefore(root: Node, node: Node, offset: number): Element |
     : offset > 0 ? node.childNodes[offset - 1] ?? null : node.previousSibling
   let at: Node | null = node.nodeType === Node.TEXT_NODE || offset === 0 ? node : null
   for (;;) {
-    while (!previous && at && at !== root) { at = at.parentNode; previous = at && at !== root ? at.previousSibling : null }
+    while (!previous && at && at !== root) {
+      if (cellOfParagraph(at)) return null       // a cell paragraph's start: what is before it is another paragraph's
+      at = at.parentNode; previous = at && at !== root ? at.previousSibling : null
+    }
     if (!previous) return null
     const locked = lockedText(previous)
     // a list label is not in the text: the item's start is after it, never before

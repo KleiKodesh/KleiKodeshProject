@@ -36,8 +36,8 @@ export interface FastDocViewEditingSession {
   noteText(block: number, ordinal: number): Promise<FastDocViewNoteText>
   /** The footnote and endnote properties (Word's "Footnote and Endnote" dialog), after the edits queued before. */
   noteProperties?(): Promise<FastDocViewNoteProperties>
-  /** Paragraph `block`'s resolved look (Home > Paragraph's lit buttons, the Paragraph dialog), after the edits queued before. */
-  paragraphLooks?(block: number): Promise<FastDocViewParagraphLooks | null>
+  /** Paragraph `block`'s resolved look (in a table: its cell paragraph at `offset`; Home > Paragraph's lit buttons, the Paragraph dialog), after the edits queued before. */
+  paragraphLooks?(block: number, offset?: number): Promise<FastDocViewParagraphLooks | null>
   /** Home > Styles' gallery (the document's Quick Styles), after the edits queued before; null before the notebook is made. */
   quickStyles?(): Promise<FastDocViewQuickStyle[] | null>
   /** A find step on the edited copy, queued after the edits and saves before it (never on a copy a save replaced). */

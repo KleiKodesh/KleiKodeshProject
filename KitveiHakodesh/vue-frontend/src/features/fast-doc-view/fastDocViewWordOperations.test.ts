@@ -89,3 +89,16 @@ describe('word moves (VS Code moveWordLeft WordStartFast / moveWordRight WordEnd
     expect(wordLeft({ block: 1, offset: 0 }, (b) => b === 1 ? 'x' : undefined)).toBeNull()
   })
 })
+
+describe('word moves in a table', () => {
+  const text = 'אב גד\x07\x07הו'
+  it('go from cell to cell, each cell paragraph a line', () => {
+    const textOf = () => text
+    expect(wordRight({ block: 0, offset: 3 }, textOf, 1)).toEqual({ block: 0, offset: 5 })
+    expect(wordRight({ block: 0, offset: 5 }, textOf, 1)).toEqual({ block: 0, offset: 6 })
+    expect(wordRight({ block: 0, offset: 6 }, textOf, 1)).toEqual({ block: 0, offset: 9 })
+    expect(wordLeft({ block: 0, offset: 9 }, textOf)).toEqual({ block: 0, offset: 7 })
+    expect(wordLeft({ block: 0, offset: 7 }, textOf)).toEqual({ block: 0, offset: 6 })
+    expect(wordLeft({ block: 0, offset: 6 }, textOf)).toEqual({ block: 0, offset: 3 })
+  })
+})

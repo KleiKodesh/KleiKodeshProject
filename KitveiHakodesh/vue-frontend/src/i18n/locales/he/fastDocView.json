@@ -187,6 +187,12 @@
       "view": "תצוגה"
     }
   },
+  "tableGroup": {
+    "title": "טבלה",
+    "insert": "הוספת טבלה",
+    "size": "טבלה: {columns} עמודות, {rows} שורות",
+    "delete": "מחיקת הטבלה"
+  },
   "footnotesGroup": {
     "title": "הערות שוליים",
     "insertFootnote": "הוסף הערת שוליים",

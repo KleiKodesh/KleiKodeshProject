@@ -87,7 +87,10 @@ function runPropertiesOf(documentXml, text) {
 /** A toggle property on (<w:b/>, <w:b w:val="1|true|on"/>) - exact element name, so <w:bidi/> or <w:ind> never count. */
 const toggleOn = (rPr, name) => new RegExp(`<w:${name}(?:\\s+w:val="(?:1|true|on)")?\\s*/>`).test(rPr)
 
-export async function runNotebookChecks({ page, check, waitFor, root, consoleErrors, log }) {
+export async function runNotebookChecks({ page, check: runCheck, waitFor, root, consoleErrors, log }) {
+  // NB_ONLY=<regular expression>: while working on one check, only those it matches (a notebook is always opened first)
+  const only = process.env.NB_ONLY ? new RegExp(`^notebook: a new notebook|no console errors|${process.env.NB_ONLY}`) : null
+  const check = (name, run) => only && !only.test(name) ? Promise.resolve() : runCheck(name, run)
   const call = (op, args) => page.evaluate(([o, a]) => window.__khTest.serviceCall(o, a), [op, args])
   const fdv = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   // the ribbon shows by default; checks before the Format Painter one ran without it (they find their inputs in the page)
@@ -1246,6 +1249,206 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     }
   })
 
+  // ── Insert > Table (ribbon/groups/TableGroup.vue) ──
+  /** The last drawn table's rows: each cell's paragraphs joined by '|' (one copy of the block; no repeated header rows). */
+  const drawnTable = () => page.evaluate(() => {
+    const tables = [...document.querySelectorAll('[data-fast-doc-view-text-root] table:not(.paged-repeated-header)')].filter((t) => t.offsetParent !== null)
+    const table = tables.at(-1)
+    if (!table) return null
+    const textOf = (p) => { const copy = p.cloneNode(true); for (const locked of copy.querySelectorAll('[contenteditable="false"]')) locked.remove(); return copy.textContent.replace(/\u200b/g, '') }
+    return [...table.rows].map((row) => [...row.cells].map((cell) => [...cell.querySelectorAll('p, h1, h2, h3')].map(textOf).join('|')))
+  })
+  const tableIs = async (want, what) => waitFor(what, async () => JSON.stringify(await drawnTable()) === JSON.stringify(want), 15_000)
+    .catch(async (e) => { throw new Error(`${e.message}: drawn ${JSON.stringify(await drawnTable())}, want ${JSON.stringify(want)}`) })
+  /** The caret's (or selection's) cell: row, column and the text selected. */
+  const cellOfCaret = () => page.evaluate(() => {
+    const selection = getSelection(), node = selection?.focusNode
+    const cell = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('td')
+    return cell ? { row: cell.parentElement.rowIndex, column: cell.cellIndex, selected: selection.toString() } : null
+  })
+  const caretIn = async (row, column, selected, what) => waitFor(what, async () => { const at = await cellOfCaret(); return at?.row === row && at.column === column && at.selected === selected }, 10_000)
+    .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await cellOfCaret())}, want row ${row} column ${column} selected "${selected}"`) })
+  const editorIdle = (what) => waitFor(what, async () => (await fdv()).editorIdle === true, 15_000)
+
+  async function insertTableByRibbon(rows, columns) {
+    await page.locator('[data-test="ribbon-tab-insert"]').click()
+    await page.locator('[data-test="ribbon-insert-table"]').click()
+    const cell = page.locator(`[data-test="ribbon-table-${rows}x${columns}"]`)
+    await cell.waitFor({ timeout: 10_000 })
+    await cell.hover()
+    const t0 = Date.now()
+    await cell.click()
+    return t0
+  }
+
+  async function tableRoundTrip(view) {
+    await caretToEnd()
+    await settle()
+    const before = await waitFor('the paragraphs drawn', async () => { const drawn = await pageParagraphs(page); return drawn.length > 0 && drawn }, 15_000)
+    const blocksBefore = (await fdv()).blockCount
+    await page.keyboard.press('Enter')
+    await settle()
+    const t0 = await insertTableByRibbon(2, 3)
+    await tableIs([['', '', ''], ['', '', '']], `${view}: the table drawn`)
+    result(`table.${view}.insert-to-drawn.ms`, Date.now() - t0)
+    await caretIn(0, 0, '', `${view}: the caret in the first cell`)
+    if (await page.locator('.table-size').count() !== 0) throw new Error('the size grid stayed open')
+    // right to left, as the paragraph: the first column is the rightmost
+    const lefts = await page.evaluate(() => [...[...document.querySelectorAll('[data-fast-doc-view-text-root] table')].filter((t) => t.offsetParent !== null).at(-1).rows[0].cells].map((c) => Math.round(c.getBoundingClientRect().left)))
+    if (!(lefts[0] > lefts[1] && lefts[1] > lefts[2])) throw new Error(`the table is not right to left: cells at ${lefts}`)
+    // typing with Tab from cell to cell, no pause: every key in its own cell
+    await page.keyboard.type('אחד', { delay: 15 })
+    await page.keyboard.press('Tab')
+    await page.keyboard.type('שתיים', { delay: 15 })
+    await page.keyboard.press('Tab')
+    await page.keyboard.type('שלוש', { delay: 15 })
+    await page.keyboard.press('Tab')
+    await page.keyboard.type('ארבע', { delay: 15 })
+    await tableIs([['אחד', 'שתיים', 'שלוש'], ['ארבע', '', '']], `${view}: typed over cells with Tab`)
+    await editorIdle('the cells typed')
+    // keys in a cell at rest are drawn by the page (none through the model)
+    await settle()
+    const modelBefore = (await fdv()).editorKeysViaModel
+    await takePerf()
+    await page.keyboard.type('abcd', { delay: 15 })      // Latin: Playwright presses no key for Hebrew letters (no sample)
+    await settle()
+    await tableIs([['אחד', 'שתיים', 'שלוש'], ['ארבעabcd', '', '']], `${view}: typing in a cell at rest`)
+    const keys = (await takePerf()).filter((p) => p.key.length === 1).map((p) => p.ms)
+    result(`table.${view}.keydown-to-paint.char.median.ms`, fmt(median(keys)))
+    if ((await fdv()).editorKeysViaModel !== modelBefore) throw new Error(`keys in a cell went through the model: ${JSON.stringify((await fdv()).editorKeysViaModelReasons)}`)
+    // Shift+Tab: the cell before selected whole; a key replaces it
+    await page.keyboard.press('Shift+Tab')
+    await caretIn(0, 2, 'שלוש', `${view}: Shift+Tab selects the cell before`)
+    await page.keyboard.type('ג')
+    await tableIs([['אחד', 'שתיים', 'ג'], ['ארבעabcd', '', '']], `${view}: a key over the selected cell`)
+    // Enter in a cell: a paragraph of that cell; Backspace joins it back, and at the cell's start does nothing
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('ד')
+    await tableIs([['אחד', 'שתיים', 'ג|ד'], ['ארבעabcd', '', '']], `${view}: Enter in a cell`)
+    await page.keyboard.press('Backspace')
+    await page.keyboard.press('Backspace')
+    await tableIs([['אחד', 'שתיים', 'ג'], ['ארבעabcd', '', '']], `${view}: Backspace joins the cell's paragraphs`)
+    await page.keyboard.press('Backspace')
+    await page.keyboard.press('Backspace')
+    await settle()
+    await tableIs([['אחד', 'שתיים', ''], ['ארבעabcd', '', '']], `${view}: Backspace at a cell's start keeps the cells apart`)
+    // Tab in the last cell: a new row, the caret in its first cell
+    await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); await page.keyboard.press('Tab')
+    await caretIn(1, 2, '', `${view}: the last cell`)
+    const t1 = Date.now()
+    await page.keyboard.press('Tab')
+    await tableIs([['אחד', 'שתיים', ''], ['ארבעabcd', '', ''], ['', '', '']], `${view}: Tab in the last cell adds a row`)
+    result(`table.${view}.new-row-to-drawn.ms`, Date.now() - t1)
+    await caretIn(2, 0, '', `${view}: the caret in the new row`)
+    await page.keyboard.type('חדש', { delay: 15 })
+    await settle()
+    const filled = [['אחד', 'שתיים', ''], ['ארבעabcd', '', ''], ['חדש', '', '']]
+    await tableIs(filled, `${view}: typed in the new row`)
+    const d = await saveAndRead((x) => x.paragraphs.includes('ארבעabcd') && x.paragraphs.includes('חדש'), 'the table')
+    const xml = /<w:tbl>[\s\S]*<\/w:tbl>/.exec(d.documentXml)?.[0] ?? ''
+    if ((xml.match(/<w:tr[ >]/g) ?? []).length !== 3 || (xml.match(/<w:tc>/g) ?? []).length !== 9 || (xml.match(/<w:gridCol /g) ?? []).length !== 3)
+      throw new Error(`saved table: ${xml.slice(0, 1500)}`)
+    if (!/<w:bidiVisual\s*\/>/.test(xml)) throw new Error(`the saved table is not right to left: ${xml.slice(0, 600)}`)
+    if (!/<w:style [^>]*w:type="table"[^>]*>(?:(?!<\/w:style>)[\s\S])*<w:name w:val="Table Grid"/.test(d.stylesXml)) throw new Error('styles.xml has no Table Grid style')
+    await shot(`04c-table-${view}`)
+    // (a save draws the Pages view anew, its focus gone: FastDocViewPage keys it by the document id - the text clicked again)
+    if (view === 'pages') { await settle(); await page.locator('.paged-block[data-block][data-fast-doc-view-text-root] td:visible').last().click() }
+    // undo to before the row, redo it, then the table deleted by its button: one undo step each
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+z')
+    await tableIs(filled.slice(0, 2), `${view}: undo takes the typing and the row back`)
+    await page.keyboard.press('Control+y')
+    await tableIs([...filled.slice(0, 2), ['', '', '']], `${view}: redo adds the row`)
+    await editorIdle('the redo done')
+    await page.locator('[data-fast-doc-view-text-root] td:visible').last().click()
+    await page.locator('[data-test="ribbon-delete-table"]:not([disabled])').click({ timeout: 10_000 })
+    await waitFor(`${view}: the table gone`, async () => (await drawnTable()) === null, 15_000)
+    await editorIdle('the delete done')
+    await page.keyboard.press('Control+z')
+    await waitFor(`${view}: undo brings the table back`, async () => (await drawnTable())?.length === 3, 15_000)
+    await editorIdle('the undo done')
+    await page.keyboard.press('Control+y')
+    await waitFor(`${view}: redo deletes it`, async () => (await drawnTable()) === null, 15_000)
+    await editorIdle('the redo done')
+    // as it was: the empty paragraph the table took the place beside joined back
+    for (let i = 0; i < 4 && (await fdv()).blockCount > blocksBefore; i++) { await caretToEnd(); await page.keyboard.press('Backspace'); await settle(); await editorIdle('the empty paragraph taken back') }
+    const after = await pageParagraphs(page)
+    if ((await fdv()).blockCount !== blocksBefore || JSON.stringify(after.slice(-3)) !== JSON.stringify(before.slice(-3)))
+      throw new Error(`${view}: not as before: ${blocksBefore} -> ${(await fdv()).blockCount} blocks, ${JSON.stringify(after.slice(-4))}, was ${JSON.stringify(before.slice(-4))}`)
+    return `${view}: key in a cell ${fmt(median(keys))} ms`
+  }
+
+  /** A table left in the document by a check that failed midway: taken out, so the next checks meet the document they know. */
+  async function removeTableLeft() {
+    if ((await drawnTable()) === null) return
+    await page.locator('[data-fast-doc-view-text-root] td:visible').last().click()
+    await page.locator('[data-test="ribbon-tab-insert"]').click()
+    await page.locator('[data-test="ribbon-delete-table"]:not([disabled])').click({ timeout: 10_000 })
+    await editorIdle('the table left taken out')
+  }
+
+  /** Pages: a table over two pages - Tab and Shift+Tab over the cut select the cell on the page that shows it. */
+  async function tableOverPages() {
+    await caretToEnd()
+    await settle()
+    const blocksBefore = (await fdv()).blockCount
+    await page.keyboard.press('Enter')
+    await settle()
+    await insertTableByRibbon(1, 1)
+    await tableIs([['']], 'pages: a table of one cell')
+    const copies = () => page.evaluate(() => new Set([...document.querySelectorAll('.paged-block[data-block]')].filter((b) => b.querySelector('table:not(.paged-repeated-header)')).map((b) => b.closest('.paged-page'))).size)
+    let rows = 1
+    for (; rows < 70 && (rows % 5 !== 0 || (await copies()) < 2); rows++) {
+      await page.keyboard.type('a')
+      await page.keyboard.press('Tab')
+      await waitFor(`row ${rows + 1}`, async () => (await drawnTable())?.length === rows + 1, 15_000)
+    }
+    if ((await copies()) < 2) throw new Error(`the table is on one page with ${rows} rows`)
+    await page.keyboard.type('a')
+    await editorIdle('the rows typed')
+    await settle()
+    // the selected cell: its row, and whether the page shows it, inside the window
+    const at = () => page.evaluate(() => {
+      const node = getSelection().focusNode, cell = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('td')
+      const body = cell?.closest('.paged-page-body')?.getBoundingClientRect(), r = cell?.querySelector('p')?.getBoundingClientRect()
+      const view = document.querySelector('.paged-view-sc, .paged-row')?.closest('.windowed-scroller-viewport')?.getBoundingClientRect()
+      return cell && body && r ? { row: cell.parentElement.rowIndex, selected: getSelection().toString(), shown: r.height > 0 && r.top >= body.top - 2 && r.bottom <= body.bottom + 2 && r.left >= body.left - 2 && r.right <= body.right + 2 && r.bottom > view.top && r.top < view.bottom } : null
+    })
+    const steps = Math.min(rows - 1, 12)
+    for (const [key, step] of [['Shift+Tab', -1], ['Tab', 1]]) {
+      const from = (await at())?.row
+      for (let i = 1; i <= steps; i++) {
+        await page.keyboard.press(key)
+        await waitFor(`${key} ${i}`, async () => { const now = await at(); return now && now.row === from + step * i && now.shown && now.selected.trim() === 'a' }, 10_000)
+          .catch(async (e) => { throw new Error(`pages: ${e.message} over a page cut (${rows} rows, from row ${from}): ${JSON.stringify(await at())}`) })
+      }
+    }
+    await page.locator('[data-test="ribbon-delete-table"]:not([disabled])').click({ timeout: 10_000 })
+    await waitFor('the long table gone', async () => (await drawnTable()) === null, 15_000)
+    await editorIdle('the long table deleted')
+    for (let i = 0; i < 4 && (await fdv()).blockCount > blocksBefore; i++) { await caretToEnd(); await page.keyboard.press('Backspace'); await settle(); await editorIdle('the empty paragraph taken back') }
+    if ((await fdv()).blockCount !== blocksBefore) throw new Error(`pages: ${blocksBefore} -> ${(await fdv()).blockCount} blocks after the long table`)
+    return `a table of ${rows} rows over two pages`
+  }
+
+  await check('notebook: Insert > Table (size grid, typing, Tab / Shift+Tab, a new row, delete), page and docx, both views', async () => {
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    try {
+      const told = [await tableRoundTrip('continuous')]
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+      await waitFor('pages drawn', () => page.evaluate(() => document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]').length > 0), 30_000)
+      told.push(await tableRoundTrip('pages'))
+      told.push(await tableOverPages())
+      return told.join('; ')
+    } finally {
+      await removeTableLeft().catch((e) => log(`a table was left in the document: ${e.message}`))
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+      await page.locator('[data-test="ribbon-tab-home"]').click().catch(() => {})
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+      await waitFor('the continuous view', async () => !(await page.evaluate(() => !!document.querySelector('.paged-block[data-block]'))), 15_000)
+    }
+  })
+
   await check('notebook: spelling', async () => {
     let ms
     try {
@@ -2002,6 +2205,46 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     }
     return out.join('; ')
   }, 660_000)   // up to 2 x (120 s paste + 120 s undo + 60 s settle)
+
+  await check('notebook: a table on 50k paragraphs (insert, type, new row, delete: edits local, undone)', async () => {
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    try {
+      await caretToEnd()
+      await settle()
+      const blocks = (await fdv()).blockCount
+      const t0 = await insertTableByRibbon(8, 10)
+      await waitFor('the table drawn', async () => (await drawnTable())?.length === 8, 30_000)
+      const insert = Date.now() - t0
+      await caretIn(0, 0, '', 'the caret in the first cell')
+      await settle()
+      await takePerf()
+      await page.keyboard.type('cell', { delay: 15 })
+      await waitFor('typed in the cell', async () => (await drawnTable())?.[0][0] === 'cell', 15_000)
+      const keys = (await takePerf()).filter((p) => p.key.length === 1).map((p) => p.ms)
+      await settle()
+      await page.keyboard.press('Shift+Tab')      // the first cell: stays
+      await page.locator('[data-fast-doc-view-text-root] td:visible').last().click()
+      await settle()
+      const t1 = Date.now()
+      await page.keyboard.press('Tab')
+      await waitFor('the new row', async () => (await drawnTable())?.length === 9, 30_000)
+      const row = Date.now() - t1
+      await editorIdle('the row added')
+      const t2 = Date.now()
+      await page.locator('[data-test="ribbon-delete-table"]').click()
+      await waitFor('the table gone', async () => (await drawnTable()) === null, 30_000)
+      const deleted = Date.now() - t2
+      result('table.50k.insert.ms', insert); result('table.50k.keydown-to-paint.char.median.ms', fmt(median(keys))); result('table.50k.new-row.ms', row); result('table.50k.delete.ms', deleted)
+      for (let i = 0; i < 4; i++) { await page.keyboard.press('Control+z'); await editorIdle('undone') }
+      await waitFor('the document as before', async () => (await fdv()).blockCount === blocks && (await drawnTable()) === null, 30_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${blocks} -> ${(await fdv()).blockCount} blocks, table ${JSON.stringify(await drawnTable())}`) })
+      return `insert 8x10 ${insert} ms, key ${fmt(median(keys))} ms, new row ${row} ms, delete ${deleted} ms`
+    } finally {
+      await removeTableLeft().catch((e) => log(`a table was left in the document: ${e.message}`))
+      await page.locator('[data-test="ribbon-tab-home"]').click().catch(() => {})
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+    }
+  })
 
   await check('notebook: find lands on an off-screen match: inside the viewport, an inactive selection while the bar has the focus', async () => {
     if (!big) throw new Error('no 50k document')

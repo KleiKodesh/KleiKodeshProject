@@ -338,7 +338,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   function lastBlockOf(_view: NotebookView, action: FastDocViewEditAction): number {
     const count = copy?.summary.blockCount ?? 0
     switch (action.action) {
-      case 'text': case 'split': return action.block
+      case 'text': case 'split': case 'insertTable': return action.block
+      case 'table': return action.command === 'deleteTable' ? Math.min(action.block + 1, count - 1) : action.block
       case 'replace': case 'format': case 'style': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': return action.endBlock
       case 'join': return Math.max(action.block, Math.min(action.block + 1, count - 1))
       default: return -1
@@ -486,10 +487,10 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   }
 
   /** Paragraph `block`'s resolved look (Home > Paragraph, the Paragraph dialog), after the edits queued before; null before the notebook is made. */
-  function paragraphLooks(block: number): Promise<FastDocViewParagraphLooks | null> {
+  function paragraphLooks(block: number, offset = 0): Promise<FastDocViewParagraphLooks | null> {
     return enqueue(async () => {
       if (!summary.value) return null
-      return (await onOpenCopy((id) => fastDocViewParagraphLooks(id, block))).value
+      return (await onOpenCopy((id) => fastDocViewParagraphLooks(id, block, offset))).value
     })
   }
 
@@ -702,7 +703,7 @@ export function useNotebookDocument() {
       shared.value?.selectionHtml(block, offset, endBlock, endOffset) ?? Promise.resolve(''),
     noteText: (block: number, ordinal: number) => shared.value?.noteText(block, ordinal) ?? Promise.resolve({ lines: [''], noteId: -1 }),
     noteProperties: () => shared.value?.noteProperties() ?? Promise.resolve(DEFAULT_NOTE_PROPERTIES),
-    paragraphLooks: (block: number) => shared.value?.paragraphLooks(block) ?? Promise.resolve(null),
+    paragraphLooks: (block: number, offset?: number) => shared.value?.paragraphLooks(block, offset) ?? Promise.resolve(null),
     quickStyles: () => shared.value?.quickStyles() ?? Promise.resolve(null),
     settled: () => shared.value?.settled() ?? Promise.resolve(),
     find: (options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number) =>
