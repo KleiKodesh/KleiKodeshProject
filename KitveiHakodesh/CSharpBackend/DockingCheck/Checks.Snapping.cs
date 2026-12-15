@@ -72,7 +72,7 @@ namespace DockingCheck
         private Point FreePoint => new Point(_work.Left + _work.Width / 10, _work.Top + (int)(_work.Height * 0.7));
 
         // The mark counts only where Windows does the snapping.
-        private bool MarkCounts => _mode != "mimic" && _mode != "snapoff";
+        private bool MarkCounts => _mode != "mimic" && _mode != "snapoff" && Win.SnapsByRequest;
 
         private void CheckPlace(string name, Form form, Rectangle want)
             => Report.Check(name, Frame(form) == want && (!MarkCounts || Snapped(form)), "at " + Place(form) + ", wanted " + Text(want) + (MarkCounts ? " A" : ""));

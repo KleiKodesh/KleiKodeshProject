@@ -183,9 +183,11 @@ namespace DockingCheck
         }
 
         private static Dictionary<string, string> Rows(string mode, out List<string[]> checks)
+            => ReadRows("results-" + mode + ".txt", out checks);
+
+        private static Dictionary<string, string> ReadRows(string file, out List<string[]> checks)
         {
             checks = new List<string[]>();
-            string file = "results-" + mode + ".txt";
             if (!File.Exists(file)) return null;
             var rows = new Dictionary<string, string>();
             foreach (string line in File.ReadAllLines(file))
@@ -199,6 +201,40 @@ namespace DockingCheck
 
         // "0,0-960,1008 A" without its arranged mark.
         private static string Bare(string places) => places.Replace(" A", "");
+
+        // The fallback copies Windows 11, which older versions do not behave like (no quarters, no shared
+        // resizing): a snapped window is wanted where Windows 11 put it (windows11-snap.txt, at this
+        // screen's size), any other window where this Windows put its own.
+        private static string Windows11Wants(string recorded, string control, Rectangle work)
+        {
+            string[] there = recorded.Split(new[] { " ; " }, StringSplitOptions.None), here = control.Split(new[] { " ; " }, StringSplitOptions.None);
+            return string.Join(" ; ", there.Select((place, i) =>
+            {
+                if (!place.EndsWith(" A")) return here[i];
+                int[] n = Numbers(place);
+                return (work.Left + n[0] * work.Width / 1920) + "," + (work.Top + n[1] * work.Height / 1032) + "-"
+                    + (work.Left + n[2] * work.Width / 1920) + "," + (work.Top + n[3] * work.Height / 1032);
+            }));
+        }
+
+        // "960,0-1920,516 A" as its four numbers; null for anything else.
+        private static int[] Numbers(string place)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(place, @"^(-?\d+),(-?\d+)-(-?\d+),(-?\d+)( A)?$");
+            return m.Success ? Enumerable.Range(1, 4).Select(i => int.Parse(m.Groups[i].Value)).ToArray() : null;
+        }
+
+        // Scaled numbers may be a pixel off.
+        private static bool SamePlaces(string got, string want)
+        {
+            string[] a = Bare(got).Split(new[] { " ; " }, StringSplitOptions.None), b = Bare(want).Split(new[] { " ; " }, StringSplitOptions.None);
+            return a.Length == b.Length && a.Zip(b, (x, y) =>
+            {
+                if (x == y) return true;
+                int[] m = Numbers(x), n = Numbers(y);
+                return m != null && n != null && m.Zip(n, (p, q) => Math.Abs(p - q) <= 1).All(near => near);
+            }).All(same => same);
+        }
 
         public static int Compare()
         {
@@ -215,6 +251,7 @@ namespace DockingCheck
             Console.WriteLine("|---|---|---|---|");
             Dictionary<string, string> control = Rows("control", out List<string[]> controlChecks);
             foreach (string[] c in controlChecks) Line(c[1], "control", c[2], c[3]);
+            Dictionary<string, string> windows11 = ReadRows(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "windows11-snap.txt"), out _);
             foreach (string mode in new[] { "ours", "mimic" })
             {
                 Dictionary<string, string> rows = Rows(mode, out List<string[]> checks);
@@ -224,12 +261,18 @@ namespace DockingCheck
                     foreach (string step in control.Keys)
                     {
                         string want = control[step];
+                        bool byWindows11 = Environment.OSVersion.Version.Build < 22000 && (mode == "mimic" || !Win.SnapsByRequest);
+                        if (byWindows11)
+                        {
+                            if (windows11 == null || !windows11.TryGetValue(step, out string recorded)) { Line("FAIL", mode, step, "not in windows11-snap.txt"); continue; }
+                            want = Windows11Wants(recorded, want, Screen.PrimaryScreen.WorkingArea);
+                        }
                         if (!rows.TryGetValue(step, out string got)) { Line("FAIL", mode, step, "step missing; control " + want); continue; }
-                        bool places = Bare(got) == Bare(want);
+                        bool places = byWindows11 ? SamePlaces(got, want) : Bare(got) == Bare(want);
                         // The mimic's windows are never snapped for Windows: only their places count.
-                        bool same = mode == "mimic" ? places : got == want;
+                        bool same = mode == "mimic" || byWindows11 ? places : got == want;
                         Line(same ? "PASS" : "FAIL", mode, step,
-                            same ? got : got + " (control: " + want + ")" + (places ? " - same places, the snapped mark differs" : ""));
+                            same ? got : got + (byWindows11 ? " (Windows 11: " : " (control: ") + want + ")" + (places ? " - same places, the snapped mark differs" : ""));
                     }
                 foreach (string[] c in checks) Line(c[1], mode, c[2], c[3]);
             }
