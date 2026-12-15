@@ -65,8 +65,8 @@ const pdfCloseDesc = computed(() => {
   return [...titles.map((title) => `• ${title}`), t('app.unsavedDesc')].join('\n')
 })
 
-// Save from the unsaved-changes dialog: the tab's viewer is the mounted one (only a tab's
-// active page is mounted, and only a mounted viewer can be dirty). Saved: the close /
+// Save from the unsaved-changes dialog: the tab's PDF viewer (a dirty one is mounted) or
+// its held .docx edits. Saved: the close /
 // navigation goes on; not saved (cancelled Save As, failed write): the tab stays as it is.
 const pdfSaveBusy = ref(false)
 
@@ -74,11 +74,9 @@ async function pdfCloseSave() {
   if (pdfSaveBusy.value) return
   const pending = bookViewStore.takePdfClosePending()
   if (!pending?.tabId) return
-  const bridge = bookViewStore.getPdfBridge(pending.tabId)
-  if (!bridge) return pending.proceed() // nothing mounted, nothing unsaved
   pdfSaveBusy.value = true
   try {
-    if (await bridge.save()) pending.proceed()
+    if (await bookViewStore.saveUnsaved(pending.tabId)) pending.proceed()
   } finally {
     pdfSaveBusy.value = false
   }

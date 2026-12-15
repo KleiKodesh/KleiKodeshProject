@@ -10,11 +10,11 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : S
  * back, Word holding or changing the file (keep this version or take the file's; a version that cannot go over the file
  * is saved beside it, and its path told). Returns the save-failure report, for the view's own saves.
  */
-export function useNotebookNotices(notebook: ReturnType<typeof useNotebookDocument>) {
+export function useNotebookNotices(notebook: ReturnType<typeof useNotebookDocument>, isUserFile: () => boolean = () => false, onRecovered: () => void = () => {}) {
   const hostWindow = useHostWindow()
   const reportSaveFailed = (error: unknown) => {
     console.error('[notebooks] save failed', error)
-    showToast(t('notebooks.saveFailed', { message: messageOf(error) }), { variant: 'error', duration: 6000 })
+    showToast(t(isUserFile() ? 'fastDocView.saveFile.failed' : 'notebooks.saveFailed', { message: messageOf(error) }), { variant: 'error', duration: 6000 })
   }
   notebook.onSaveFailed(reportSaveFailed)
   notebook.onChangedOutside(
@@ -26,6 +26,8 @@ export function useNotebookNotices(notebook: ReturnType<typeof useNotebookDocume
   )
   notebook.onNotice((notice) => {
     if (notice === 'droppedEdits') showToast(t('notebooks.droppedEdits'), { variant: 'error', duration: 8000 })
+    else if (notice === 'recovered') onRecovered()
+    else if (notice === 'fileBusyNotSaved') showToast(t('fastDocView.saveFile.busy'), { variant: 'error', duration: 8000 })
     else showToast(t('notebooks.fileBusy'), { duration: 6000 })
   })
   return { reportSaveFailed, messageOf }

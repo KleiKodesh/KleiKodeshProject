@@ -21,6 +21,7 @@ import {
   IconArrowUp20Regular,
   IconChevronDown12Regular,
   IconDismiss20Regular,
+  IconEdit20Regular,
   IconCheckmark20Regular,
   IconReadAloud20Regular,
   IconReadAloud20Filled,
@@ -35,6 +36,7 @@ import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-
 import IconPagedViewContinuous from '@/components/pagedView/IconPagedViewContinuous.vue'
 import IconPdfFirstPage from '@/features/pdf-reader/icons/IconPdfFirstPage.vue'
 import IconPdfLastPage from '@/features/pdf-reader/icons/IconPdfLastPage.vue'
+import { useFileEditing } from './fastDocViewFileEditing'
 import IconWord, { type WordIconName } from './ribbon/IconWord.vue'
 import { wordIcon } from './ribbon/wordIcon'
 import IconReaderSideBar from '@/components/sideBar/IconReaderSideBar.vue'
@@ -216,6 +218,8 @@ function onToggleToc(event: MouseEvent) {
   emit('toggleToc', event.currentTarget as HTMLElement)
 }
 const { t } = useI18n()
+/** The edit toggle of a file opened for reading. */
+const fileEditing = useFileEditing()
 /** The notebook's delete question (its view gives it); none for a document that is no notebook. */
 const shortcuts = useShortcutsStore()
 const replaceTitle = computed(() => { const keys = shortcuts.textFor('doc.replace'); return t('fastDocView.editingGroup.replace') + (keys ? ` (${keys})` : '') })
@@ -228,7 +232,7 @@ const commentaryButtons = computed(() => commentaryPanelButtons(props.commentary
 type FastDocToolbarKey =
   | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view' | 'page-box' | 'pages-fit' | 'pages-paper'
   | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app' | 'read-aloud' | 'commentaries'
-  | 'next-note'
+  | 'next-note' | 'edit-file'
 const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // START (as the PDF's): the side panel, then the layout (pages view and its fit / scroll / spread
   // dropdowns in the PDF toolbar's order), then how the text looks.
@@ -253,6 +257,7 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'notes', group: 'tools', zone: 'end', width: CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS },
   { key: 'notes-sync', group: 'tools', zone: 'end' },
   { key: 'read-aloud', group: 'tools', zone: 'end' },
+  { key: 'edit-file', group: 'tools', zone: 'end' },
   { key: 'open-as-pdf', group: 'open', zone: 'end' },
   { key: 'open-in-default-app', group: 'open', zone: 'end' },
   { key: 'clean-text', group: 'view', zone: 'end' },
@@ -261,7 +266,7 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
 /** First key = first to collapse into "more": other ways to open first, reading navigation last. */
 const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
   'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'pages-paper', 'pages-fit', 'pages-view', 'notes-sync', 'clean-text',
-  'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'commentaries', 'section-jump', 'line-step', 'toc',
+  'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'edit-file', 'commentaries', 'section-jump', 'line-step', 'toc',
 ]
 /** The same in the ribbon (the file's own commands are in its File menu): read aloud first, then how the page looks, the notes; moving about, zoom and find stay longest. */
 const RIBBON_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
@@ -269,7 +274,7 @@ const RIBBON_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
   'notes-sync', 'pages-fit', 'next-note', 'section-jump', 'notes', 'page-box', 'zoom', 'search', 'line-step',
 ]
 /** What the bar carries - navigation, search, zoom, the side panel and the notes pane. */
-const TOP_BAR_KEYS: ReadonlySet<FastDocToolbarKey> = new Set<FastDocToolbarKey>(['toc', 'commentaries', 'notes', 'notes-sync', 'section-jump', 'line-step', 'page-box', 'pages-fit', 'search', 'zoom', 'clean-text'])
+const TOP_BAR_KEYS: ReadonlySet<FastDocToolbarKey> = new Set<FastDocToolbarKey>(['toc', 'commentaries', 'notes', 'notes-sync', 'section-jump', 'line-step', 'page-box', 'pages-fit', 'search', 'zoom', 'edit-file', 'clean-text'])
 /** Never on the docked bar (in the ribbon they are, "more" holds only what does not fit): always rows of "more", in this order. */
 const STATIC_MORE_KEYS: readonly FastDocToolbarKey[] = ['pages-view', 'pages-paper', 'ignore-margins', 'read-aloud', 'open-as-pdf', 'open-in-default-app']
 const onThisBar = (key: FastDocToolbarKey) => props.embedded || TOP_BAR_KEYS.has(key)
@@ -309,6 +314,7 @@ const readAloudSupported = typeof window !== 'undefined' && 'speechSynthesis' in
 /** Must match each control's v-if, or the fit counts room for a control that is not drawn. */
 function isPresent(key: FastDocToolbarKey): boolean {
   if (key === 'open-in-default-app' && props.embedded) return false
+  if (key === 'edit-file') return !props.embedded && !!fileEditing
   if (key === 'next-note') return !!props.embedded
   if (key === 'toc' && props.embedded) return false // always shown, over "more"
   if (!onThisBar(key)) return false
@@ -461,6 +467,10 @@ const moreItems = computed<ContextMenuItem[]>(() => {
           else if (props.pdfState === 'done') items.push({ icon: IconCheckmark20Regular, label: t('fastDocView.openConvertedPdf'), action: () => emit('openConvertedPdf') })
           else items.push({ icon: drawn('pdf', IconDocumentPdf20Regular), label: t('fastDocView.openAsPdf'), action: () => emit('openAsPdf') })
         }
+        break
+      case 'edit-file':
+        if (fileEditing?.state.value === 'busy') items.push({ icon: IconDismiss20Regular, label: t('fastDocView.editFile.cancelConvert'), action: () => fileEditing.cancel() })
+        else items.push({ icon: IconEdit20Regular, label: t('fastDocView.editFile.enable'), action: () => fileEditing?.start() })
         break
       case 'next-note':
         items.push(...noteMenuItems.value)
@@ -702,6 +712,18 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       </button>
       </div>
       <div class="tb-row">
+      <ConversionActionButton
+        v-if="!embedded && fileEditing"
+        v-bind="collapseAttrs('edit-file')"
+        data-test="edit-file-enable"
+        :state="fileEditing.state.value"
+        :idle-title="$t('fastDocView.editFile.enable')"
+        :busy-title="$t('fastDocView.editFile.cancelConvert')"
+        @start="fileEditing.start()"
+        @cancel="fileEditing.cancel()"
+      >
+        <IconEdit20Regular />
+      </ConversionActionButton>
       <!-- the book view's clean-text combo (Ctrl+D): the same global setting and options dropdown; last on the docked bar, beside "more" -->
       <BookViewCleanTextCombo v-if="!embedded" ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
       <button

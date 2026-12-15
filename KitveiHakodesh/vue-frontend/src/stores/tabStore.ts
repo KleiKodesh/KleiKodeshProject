@@ -51,7 +51,7 @@ import {
   canGoBack as historyCanGoBack,
   canGoForward as historyCanGoForward,
 } from './navHistory'
-import { useBookViewStore } from './bookViewStore'
+import { useBookViewStore, type DocumentGuard } from './bookViewStore'
 import {
   navigatesDestinationsInPlace,
   hasNativeChromeTabs,
@@ -96,6 +96,8 @@ export interface Tab {
   localFileHbPath?: string // in-memory only — a HebrewBooks PDF's file on disk (the in-document search reads it)
   localFileName?: string
   localFilePath?: string // persisted — local file path (for local PDF / Word / HTML files)
+  editingFile?: string // persisted — the .docx this tab edits (fastDocViewFileEditing.ts); another file in the tab is read
+  readingFile?: string // persisted — the .docx this tab was left reading, though another tab may edit it
   localFileHbBookId?: string // persisted — HebrewBooks book ID (for cache restore / re-download)
   localFileHbBookTitle?: string // persisted — HebrewBooks book title (used as cache filename)
   localFileConverting?: boolean // in-memory only — true while Word conversion is in progress
@@ -339,6 +341,8 @@ const WATCHED_FIELDS = [
   'route',
   'localFileName',
   'localFilePath',
+  'editingFile',
+  'readingFile',
   'localFileHbBookId',
   'localFileHbBookTitle',
   'isOtzariaAddin',
@@ -1620,14 +1624,24 @@ export const useTabStore = defineStore('tabs', () => {
    * The dirty check asks the tab's live PDF viewer (its registered bridge); a tab
    * whose page is not mounted has nothing unsaved.
    */
-  function guardPdfClose(candidates: Tab[], retry: () => void): boolean {
+  function guardPdfClose(candidates: Tab[], retry: () => void, leavingOnly = false): boolean {
     const bookViewStore = useBookViewStore()
+    const closing = candidates.map((t) => t.id)
+    // A .docx's edits stay held while the tab shows something else: only closing the tab asks about them.
+    const documentsOf = (t: Tab): DocumentGuard[] => leavingOnly ? [] : bookViewStore.unsavedDocuments(t.id, closing)
     const dirty = candidates.filter(
-      (t) => !approvedPdfClose.has(t.id) && bookViewStore.hasUnsavedPdfChanges(t.id),
+      (t) => !approvedPdfClose.has(t.id) && (bookViewStore.hasUnsavedPdfChanges(t.id) || documentsOf(t).length > 0),
     )
     if (dirty.length === 0) return false
+    // One file in several of the tabs is named (and saved) once; the answer still holds for each of them.
+    const named = new Set<string>()
+    const toSave = dirty.map((t) => {
+      const titles = bookViewStore.hasUnsavedPdfChanges(t.id) ? [t.title || t.localFileName || ''] : []
+      for (const document of documentsOf(t)) if (!named.has(document.key)) { named.add(document.key); titles.push(document.title) }
+      return { id: t.id, titles }
+    }).filter(({ titles }) => titles.length > 0)
     bookViewStore.requestPdfCloseConfirm(
-      dirty.map((t) => t.title || t.localFileName || ''),
+      toSave.flatMap(({ titles }) => titles),
       () => {
         for (const t of dirty) approvedPdfClose.add(t.id)
         try {
@@ -1641,7 +1655,7 @@ export const useTabStore = defineStore('tabs', () => {
           for (const t of dirty) approvedPdfClose.delete(t.id)
         }
       },
-      dirty.length === 1 ? dirty[0]!.id : null,
+      toSave.length === 1 ? toSave[0]!.id : null,
     )
     return true
   }
@@ -1649,11 +1663,12 @@ export const useTabStore = defineStore('tabs', () => {
   /** The same guard for a tab that stays open but leaves its PDF (switch tab, navigate, Back). */
   function guardPdfLeave(tabId: string, retry: () => void): boolean {
     const tab = tabs.value.find((t) => t.id === tabId)
-    return !!tab && guardPdfClose([tab], retry)
+    return !!tab && guardPdfClose([tab], retry, true)
   }
 
   /** Post-close cleanup shared by every close path. */
   function releasePdfCloseState(id: string) {
+    useBookViewStore().releaseDocumentGuards(id, approvedPdfClose.has(id))
     approvedPdfClose.delete(id)
   }
 
@@ -1907,10 +1922,11 @@ export const useTabStore = defineStore('tabs', () => {
     return tabs.value.find((t) => t.id === tab.id) ?? tab
   }
 
-  /** True when the tab's PDF has edits that would be lost: such a tab does not move. */
+  /** True when the tab (or its second pane) has edits that would be lost, a PDF's or a .docx's: such a tab does not move. */
   function hasUnsavedEdits(id: string): boolean {
+    const bookViewStore = useBookViewStore()
     const pane = splitPaneOf(id)
-    return useBookViewStore().hasUnsavedPdfChanges(id) || (!!pane && useBookViewStore().hasUnsavedPdfChanges(pane.id))
+    return [id, ...(pane ? [pane.id] : [])].some((one) => bookViewStore.unsavedTitles(one).length > 0)
   }
 
   // Home is not unique: every "new tab" gesture gets its own home tab, exactly as a

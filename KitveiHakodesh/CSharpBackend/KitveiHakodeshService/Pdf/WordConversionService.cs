@@ -34,6 +34,10 @@ public sealed class WordConversionService
     /// <summary>The step the conversion of <paramref name="sourcePath"/> is at (0 = none runs).</summary>
     public int StageOf(string sourcePath) => _renderer.StageOf(sourcePath);
 
+    /// <summary>Write the file as a .docx to <paramref name="targetPath"/>, through Word.</summary>
+    public Task ConvertToDocxAsync(string sourcePath, string targetPath, CancellationToken ct) =>
+        _renderer.ConvertToDocxAsync(sourcePath, targetPath, ct);
+
     /// <summary>Render to a cached PDF (Word) or HTML (fallback). Throws when no route can render it.</summary>
     public Task<(string path, bool isHtml)> RenderAsync(string sourcePath, CancellationToken ct) =>
         _renderer.RenderAsync(sourcePath, ct);

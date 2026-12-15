@@ -74,19 +74,32 @@ namespace KitveiHakodeshLib.Pdf
         /// Converts to <paramref name="outputPath"/> through a private file renamed on success, so a cancelled
         /// conversion never leaves a cut-off PDF under the cache name.
         /// </summary>
-        public static async Task<string> ConvertWordToPdfAsync(string sourcePath, string outputPath)
+        public static Task<string> ConvertWordToPdfAsync(string sourcePath, string outputPath) => ConvertAsync(sourcePath, outputPath, false);
+
+        /// <summary>The same to a .docx (one already at <paramref name="outputPath"/> is replaced once the new one is whole);
+        /// fields and links stay.</summary>
+        public static Task<string> ConvertWordToDocxAsync(string sourcePath, string outputPath)
+        {
+            if (!string.Equals(Path.GetExtension(outputPath), ".docx", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(NormalizeKey(sourcePath), NormalizeKey(outputPath), StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("The converted file must be another file, a .docx: " + outputPath);
+            return ConvertAsync(sourcePath, outputPath, true);
+        }
+
+        private static async Task<string> ConvertAsync(string sourcePath, string outputPath, bool toDocx)
         {
             string key = NormalizeKey(sourcePath);
             using (var linked = CancellationTokenSource.CreateLinkedTokenSource(_hostCts.Token))
             {
                 _conversions[key] = linked;
-                string partial = Path.ChangeExtension(outputPath, "." + Guid.NewGuid().ToString("N") + ".part.pdf");
+                string partial = Path.ChangeExtension(outputPath, "." + Guid.NewGuid().ToString("N") + ".part" + (toDocx ? ".docx" : ".pdf"));
                 try
                 {
-                    await Task.Run(() => { using (var conv = new WordConversion()) conv.Convert(sourcePath, partial, stage => { if (!linked.IsCancellationRequested) _stages[key] = stage; }, linked.Token); }, linked.Token).ConfigureAwait(false);
+                    await Task.Run(() => { using (var conv = new WordConversion()) conv.Convert(sourcePath, partial, toDocx, stage => { if (!linked.IsCancellationRequested) _stages[key] = stage; }, linked.Token); }, linked.Token).ConfigureAwait(false);
                     linked.Token.ThrowIfCancellationRequested();
-                    if (File.Exists(outputPath)) File.Delete(outputPath);
-                    File.Move(partial, outputPath);
+                    // Replaced in one step: a failure leaves the file that was there as it was.
+                    if (File.Exists(outputPath)) File.Replace(partial, outputPath, null);
+                    else File.Move(partial, outputPath);
                     return outputPath;
                 }
                 catch (Exception ex) when (!(ex is OperationCanceledException) && linked.IsCancellationRequested)
@@ -132,7 +145,7 @@ namespace KitveiHakodeshLib.Pdf
             private Process _ownProcess;                         // the WINWORD this conversion started (for a cancel)
             private CancellationTokenRegistration _cancelRegistration;
 
-            public string Convert(string sourcePath, string outputPath, Action<int> onStage, CancellationToken ct = default)
+            public string Convert(string sourcePath, string outputPath, bool toDocx, Action<int> onStage, CancellationToken ct = default)
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
 
@@ -163,15 +176,18 @@ namespace KitveiHakodeshLib.Pdf
                     ReadOnly: true, AddToRecentFiles: false, Visible: false, NoEncodingDialog: true);
                 Log("Open: " + sw.ElapsedMilliseconds + "ms");
                 onStage(3);
-                _doc.Fields.Unlink();
-                Log("Fields.Unlink: " + sw.ElapsedMilliseconds + "ms");
-                foreach (Word.Hyperlink hl in _doc.Hyperlinks) try { hl.Delete(); } catch (Exception swallowed) { HostErrorLog.Report("WordToPdfConverter.Convert", swallowed); }
-                Log("Links cleared: " + sw.ElapsedMilliseconds + "ms");
+                if (!toDocx)
+                {
+                    _doc.Fields.Unlink();
+                    Log("Fields.Unlink: " + sw.ElapsedMilliseconds + "ms");
+                    foreach (Word.Hyperlink hl in _doc.Hyperlinks) try { hl.Delete(); } catch (Exception swallowed) { HostErrorLog.Report("WordToPdfConverter.Convert", swallowed); }
+                    Log("Links cleared: " + sw.ElapsedMilliseconds + "ms");
+                }
 
                 ct.ThrowIfCancellationRequested();
 
                 onStage(4);
-                _doc.SaveAs2(outputPath, Word.WdSaveFormat.wdFormatPDF);
+                _doc.SaveAs2(outputPath, toDocx ? Word.WdSaveFormat.wdFormatXMLDocument : Word.WdSaveFormat.wdFormatPDF);
                 Log("Export: " + sw.ElapsedMilliseconds + "ms");
                 Log("Total: " + sw.ElapsedMilliseconds + "ms");
 

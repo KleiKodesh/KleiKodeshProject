@@ -12,12 +12,14 @@
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
-import { IconArrowRedo16Regular, IconArrowUndo16Regular, IconChevronDown12Regular } from '@iconify-prerendered/vue-fluent'
+import { IconArrowRedo16Regular, IconArrowUndo16Regular, IconChevronDown12Regular, IconDismiss16Regular } from '@iconify-prerendered/vue-fluent'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import FastDocViewRibbonGroup from './FastDocViewRibbonGroup.vue'
 import { provideRibbonContext, provideRibbonSingleRow, ribbonGroups, RIBBON_TABS, useRibbonMenu, useRibbonTab, type FastDocViewRibbonEditing, type FastDocViewRibbonNotes, type FastDocViewRibbonTable, type RibbonClipboard, type RibbonParagraph, type RibbonFormatting, type RibbonTabId } from './fastDocViewRibbon'
 import type { FastDocViewStyles } from '../useFastDocViewStyles'
+import { useFileEditing } from '../fastDocViewFileEditing'
+import { useFileSaving } from '../fastDocViewFileSaving'
 import { provideRibbonOverflow } from './ribbonOverflow'
 import IconWord from './IconWord.vue'
 import './ribbon.css'
@@ -38,6 +40,10 @@ const activeTab = computed(() => tabs.value.includes(keptTab.value) ? keptTab.va
 const shown = computed(() => groups.filter((g) => g.tab === activeTab.value))
 
 const { t } = useI18n()
+/** A file of the user's own: its AutoSave switch, beside Undo. */
+const fileSaving = useFileSaving()
+/** Its button back to reading. */
+const fileEditing = useFileEditing()
 const { fastDocViewFormatBar: open, fastDocViewRibbonLayout: layout } = storeToRefs(useSettingsStore())
 const singleRow = computed(() => layout.value === 'single')
 provideRibbonSingleRow(singleRow)
@@ -89,7 +95,12 @@ function keepFocusInText(event: MouseEvent) {
         :data-test="`ribbon-tab-${tab}`"
         @click="openTab(tab)"
       >{{ $t(`fastDocView.ribbon.tabs.${tab}`) }}</button>
-      <button class="fdv-ribbon-fold strip-end" data-test="ribbon-undo" :title="$t('fastDocView.ribbon.undo')" :disabled="!editing || editing.canUndo.value === false" @click="editing?.undo()"><IconArrowUndo16Regular /></button>
+      <label v-if="fileSaving" class="fdv-ribbon-autosave strip-end" :title="$t('fastDocView.saveFile.autoSaveHint')" @mousedown.prevent>
+        {{ $t('fastDocView.saveFile.autoSave') }}
+        <input type="checkbox" role="switch" class="switch" tabindex="-1" data-test="ribbon-autosave" :checked="fileSaving.autoSave.value" @change="fileSaving.setAutoSave(($event.target as HTMLInputElement).checked)" />
+      </label>
+      <button v-if="fileSaving && fileEditing" class="fdv-ribbon-tab fdv-ribbon-stop" data-test="edit-file-stop" @click="fileEditing.stop()"><IconDismiss16Regular />{{ $t('fastDocView.editFile.stop') }}</button>
+      <button class="fdv-ribbon-fold" :class="{ 'strip-end': !fileSaving }" data-test="ribbon-undo" :title="$t('fastDocView.ribbon.undo')" :disabled="!editing || editing.canUndo.value === false" @click="editing?.undo()"><IconArrowUndo16Regular /></button>
       <button class="fdv-ribbon-fold" data-test="ribbon-redo" :title="$t('fastDocView.ribbon.redo')" :disabled="!editing || editing.canRedo.value === false" @click="editing?.redo()"><IconArrowRedo16Regular /></button>
       <button class="fdv-ribbon-fold" data-test="ribbon-fold" :title="$t('fastDocView.ribbon.layout.title')" aria-haspopup="menu" @click="openLayout">
         <IconChevronDown12Regular />
@@ -140,6 +151,8 @@ function keepFocusInText(event: MouseEvent) {
 .fdv-ribbon-side:hover { background: color-mix(in srgb, var(--text-primary) 7%, transparent); }
 .fdv-ribbon-side.active { background: color-mix(in srgb, var(--text-primary) 8%, transparent); }
 .fdv-ribbon-fold { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border-radius: 4px; color: var(--text-primary); }
+.fdv-ribbon-stop { display: flex; align-items: center; gap: 4px; border-radius: 4px; white-space: nowrap; }
+.fdv-ribbon-autosave { display: flex; align-items: center; gap: 6px; padding: 0 6px; font-size: 12px; white-space: nowrap; color: var(--text-primary); cursor: pointer; }
 .strip-end { margin-inline-start: auto; }
 /* a press goes to the strip, which keeps the focus in the text (a disabled button's press would take it) */
 .fdv-ribbon-fold:disabled { opacity: 0.4; pointer-events: none; }

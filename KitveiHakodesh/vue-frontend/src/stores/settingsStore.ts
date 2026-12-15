@@ -60,6 +60,7 @@ const KEYS = {
   // the ribbon (was the formatting bar, off by default): a new key so an old saved "off" does not hide it
   SETTINGS_FAST_DOC_VIEW_FORMAT_BAR: 'fastDocView.ribbon',
   SETTINGS_FAST_DOC_VIEW_RIBBON_LAYOUT: 'fastDocView.ribbonLayout',
+  SETTINGS_FAST_DOC_VIEW_AUTO_SAVE: 'fastDocView.autoSave',
   SETTINGS_BOOK_FLAT_PAGES: 'text.pagesFlat',
   SETTINGS_COPY_JOIN_LINES: 'copy.joinLines',
   SETTINGS_COPY_SOURCE_POSITION: 'copy.sourcePosition',
@@ -307,6 +308,8 @@ const DEFAULTS = {
   fastDocViewFormatBar: true,
   /** The notebook ribbon's layout, as Word's: two rows (classic) or one (single line). */
   fastDocViewRibbonLayout: 'classic' as 'classic' | 'single',
+  /** A .docx of the user's own files is saved by itself while edited (notebooks always are). */
+  fastDocViewAutoSave: false,
   bookFlatPages: false,
   // Join the selected lines into one continuous run of text with NO line break
   // between them (default off = keep one line break per source line on paste).
@@ -485,6 +488,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const fastDocViewFlatPages = ref(DEFAULTS.fastDocViewFlatPages)
   const fastDocViewFormatBar = ref(DEFAULTS.fastDocViewFormatBar)
   const fastDocViewRibbonLayout = ref(DEFAULTS.fastDocViewRibbonLayout)
+  const fastDocViewAutoSave = ref(DEFAULTS.fastDocViewAutoSave)
   const bookFlatPages = ref(DEFAULTS.bookFlatPages)
   const copyJoinLines = ref(DEFAULTS.copyJoinLines)
   const copySourcePosition = ref<'end' | 'start' | null>(DEFAULTS.copySourcePosition)
@@ -791,6 +795,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_FLAT_PAGES, fastDocViewFlatPages)
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_FORMAT_BAR, fastDocViewFormatBar)
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_RIBBON_LAYOUT, fastDocViewRibbonLayout)
+    loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_AUTO_SAVE, fastDocViewAutoSave)
     loadSetting(KEYS.SETTINGS_BOOK_FLAT_PAGES, bookFlatPages)
     loadSetting(KEYS.SETTINGS_COPY_JOIN_LINES, copyJoinLines)
     loadSetting(KEYS.SETTINGS_COPY_SOURCE_POSITION, copySourcePosition)
@@ -915,6 +920,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(fastDocViewFlatPages, KEYS.SETTINGS_FAST_DOC_VIEW_FLAT_PAGES)
   persistSetting(fastDocViewFormatBar, KEYS.SETTINGS_FAST_DOC_VIEW_FORMAT_BAR)
   persistSetting(fastDocViewRibbonLayout, KEYS.SETTINGS_FAST_DOC_VIEW_RIBBON_LAYOUT)
+  persistSetting(fastDocViewAutoSave, KEYS.SETTINGS_FAST_DOC_VIEW_AUTO_SAVE)
   persistSetting(bookFlatPages, KEYS.SETTINGS_BOOK_FLAT_PAGES)
   persistSetting(copyJoinLines, KEYS.SETTINGS_COPY_JOIN_LINES)
   persistSetting(copySourcePosition, KEYS.SETTINGS_COPY_SOURCE_POSITION)
@@ -1135,6 +1141,7 @@ export const useSettingsStore = defineStore('settings', () => {
     fastDocViewFlatPages.value = DEFAULTS.fastDocViewFlatPages
     fastDocViewFormatBar.value = DEFAULTS.fastDocViewFormatBar
     fastDocViewRibbonLayout.value = DEFAULTS.fastDocViewRibbonLayout
+    fastDocViewAutoSave.value = DEFAULTS.fastDocViewAutoSave
     bookFlatPages.value = DEFAULTS.bookFlatPages
     copyJoinLines.value = DEFAULTS.copyJoinLines
     copySourcePosition.value = DEFAULTS.copySourcePosition
@@ -1191,7 +1198,7 @@ export const useSettingsStore = defineStore('settings', () => {
     searchMaxWordDistance, searchRequireOrdered, searchExpandKetiv, searchExpandInflections, searchExpandSynonyms, searchWildcardPrefix, searchWildcardSuffix, searchGrammarPrefix, searchGrammarSuffix, searchFuzzy,
     copyStripNikkud, copyStripTeamim, copyStripModernPunctuation, copyCleanFlags,
     fastDocViewIgnoreMargins,
-    pdfFlatPages, fastDocViewFlatPages, fastDocViewFormatBar, fastDocViewRibbonLayout, bookFlatPages,
+    pdfFlatPages, fastDocViewFlatPages, fastDocViewFormatBar, fastDocViewRibbonLayout, fastDocViewAutoSave, bookFlatPages,
     copyJoinLines,
     copySourcePosition,
     copyWithNotes,

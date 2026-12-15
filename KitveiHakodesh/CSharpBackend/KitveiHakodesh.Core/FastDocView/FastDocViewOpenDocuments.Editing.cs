@@ -378,6 +378,8 @@ public sealed class FastDocViewSaveResult
 public sealed class FastDocViewSaveCopyArgs
 {
     public string DocumentId { get; set; } = "";
+    /// <summary>Save As: the .docx to write (one already there is replaced); null = a free name beside the file.</summary>
+    public string? TargetPath { get; set; }
 }
 
 /// <summary>The rescue copy written beside the file: its path; <see cref="TextOnly"/> when only the text could be kept.</summary>
@@ -856,6 +858,7 @@ public sealed partial class FastDocViewOpenDocuments
         {
             DocxWindowedDocument docx = Editable(document);
             string path = Path.GetFullPath(docx.FilePath);
+            if (args.TargetPath is { Length: > 0 } target) return SaveAs(docx, path, Path.GetFullPath(target));
             string folder = Path.GetDirectoryName(path)!;
             string name = Path.GetFileNameWithoutExtension(path);
             string extension = Path.GetExtension(path);
@@ -875,6 +878,26 @@ public sealed partial class FastDocViewOpenDocuments
                 catch (IOException) when (File.Exists(copy) && number < 1000) { }      // taken in between: the next name
             }
         });
+
+    /// <summary>Save As: written beside the target first, then moved over it, so a failed write leaves a file there as it was.</summary>
+    private static FastDocViewSaveCopyResult SaveAs(DocxWindowedDocument docx, string path, string target)
+    {
+        if (!string.Equals(Path.GetExtension(target), ".docx", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Only a .docx is written: " + target);
+        if (string.Equals(path, target, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Save As needs another file than the one open.");
+        string written = Path.Combine(Path.GetDirectoryName(target)!, "~" + Guid.NewGuid().ToString("N") + ".docx");
+        try
+        {
+            bool textOnly = docx.SaveEditsAsCopy(written);
+            File.Move(written, target, overwrite: true);
+            return new FastDocViewSaveCopyResult { Path = target, TextOnly = textOnly };
+        }
+        finally
+        {
+            if (File.Exists(written)) File.Delete(written);
+        }
+    }
 
     /// <summary>The plain text of a selection (copy / cut, select-all included): paragraphs joined by '\n', as edit offsets count it.</summary>
     public string SelectionText(FastDocViewSelectionTextArgs args) =>

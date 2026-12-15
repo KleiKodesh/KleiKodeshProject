@@ -1,0 +1,415 @@
+/**
+ * `--file-editing` scenario of the hosted rig: the user's own .docx in the real desktop host - the read / edit toggle and how
+ * it is remembered, File > Save / Save As, AutoSave, the close and quit prompts, recovery after the app died, and the
+ * conversion another file type is offered. What was saved is read from the .docx on the disk.
+ * The host's Save dialog is native: its answer is given in its place. No Divine Name in any text typed here.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { pageParagraphs, readDocx, writeDocxParts } from './notebook-scenario.mjs'
+
+const BASE = 'שורת מקור'
+/** An edit is saved by itself 2 s after it (AutoSave), so by now it would have been. */
+const PAST_AUTO_SAVE_MS = 5000
+/** The page writes its storage to the disk every few seconds: before the app is killed. */
+const STORAGE_ON_DISK_MS = 10_000
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const must = (cond, msg) => { if (!cond) throw new Error(msg) }
+
+const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+const PARTS = {
+  '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+  '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relationships}/officeDocument" Target="word/document.xml"/></Relationships>`,
+  'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>${BASE}</w:t></w:r></w:p></w:body></w:document>`,
+}
+
+/** The scenario in parts, each on the page of one start of the app: the rig kills and starts it again between them. */
+export function fileEditingScenario({ check, waitFor, root, frontendDir }) {
+  const folder = path.join(root, 'own-files')
+  const scratch = path.join(root, 'own-files-scratch')
+  for (const dir of [folder, scratch]) fs.mkdirSync(dir, { recursive: true })
+  const locales = ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, 'fastDocView.json'), 'utf8')))
+  /** A text of the page in either language; `whole`: nothing after it ("Save", not "Save As"). */
+  const textOf = (pick, whole = false) =>
+    new RegExp(`^\\s*(?:${locales.map((l) => pick(l).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})${whole ? '\\s*$' : ''}`)
+
+  const makeDocx = (name) => {
+    const file = path.join(folder, name)
+    writeDocxParts(file, PARTS, scratch)
+    return file
+  }
+  /** The text of the file on the disk. */
+  const savedText = (file) => readDocx(file, scratch).paragraphs.join('|')
+
+  /** What the checks do on one page. */
+  function driver(page) {
+    const editor = page.locator('[contenteditable="true"]:has([data-fast-doc-view-text-root]):visible')
+    const dialogButtons = page.locator('.dlg-btn:visible')
+    const tab = (id) => page.evaluate((i) => {
+      const found = window.__khTest.tabStore.tabs.find((one) => one.id === i)
+      return found ? { path: found.localFilePath ?? null, editing: found.editingFile ?? null } : null
+    }, id)
+    const tabOf = (file) => page.evaluate((p) => window.__khTest.tabStore.tabs.find((one) => one.localFilePath === p)?.id ?? null, file)
+    const show = (id) => page.evaluate((i) => { window.__khTest.tabStore.activeTabId = i }, id)
+    const shownText = async () => (await pageParagraphs(page)).join('|')
+    const open = (file) => page.evaluate((p) => {
+      const name = p.split(/[\\/]/).pop()
+      return window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p }).id
+    }, file)
+    const shows = (text, what) => waitFor(`${what}: the page shows "${text}"`, async () => (await shownText()).includes(text), 60_000)
+      .catch(async (e) => { throw new Error(`${e.message}; it shows "${await shownText()}"`) })
+    const isEditing = async () => await editor.count() > 0
+    /** The document drawn, for reading or editing. */
+    const drawn = async (editing, what) => {
+      await shows(BASE, what)
+      await waitFor(`${what}: ${editing ? 'editing' : 'reading'}`, async () => await isEditing() === editing, 30_000)
+    }
+    const idle = () => waitFor('the keys typed taken in', () => page.evaluate(() => window.__fastDocViewTest?.state()?.editorIdle !== false), 30_000)
+    const pressEdit = () => page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+    const startEditing = async () => {
+      await pressEdit()
+      await drawn(true, 'edit pressed')
+      await idle()
+    }
+    const stopEditing = async () => {
+      await page.locator('[data-test="edit-file-stop"]:visible').click({ timeout: 15_000 })
+      await drawn(false, 'stop pressed')
+    }
+    const type = async (text) => {
+      await page.locator('[data-fast-doc-view-text-root]:visible').last().click()
+      await page.keyboard.press('Control+End')
+      await page.keyboard.type(text, { delay: 20 })
+      await sleep(700)                                   // the typing run is sent
+      await idle()
+      await shows(text, 'typed')
+    }
+    const unsaved = () => page.evaluate(() => window.__khTest.bookViewStore.unsavedTabIds())
+    const nothingUnsaved = () => waitFor('nothing unsaved', async () => (await unsaved()).length === 0, 10_000)
+    const fileMenu = async (pick) => {
+      await page.locator('[data-test="ribbon-tab-file"]:visible').click({ timeout: 15_000 })
+      await page.getByText(textOf(pick, true)).last().click({ timeout: 10_000 })
+    }
+    const closeTab = (id) => page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), id)
+    const closed = (id) => waitFor('the tab closed', async () => !(await tab(id)), 15_000)
+    const answer = async (which) => {
+      await page.locator(`.dlg-btn[data-answer="${which}"]:visible`).click({ timeout: 15_000 })
+      await waitFor('the dialog closed', async () => await dialogButtons.count() === 0, 15_000)
+    }
+    const noDialog = async (what) => must(await dialogButtons.count() === 0, `${what}: a dialog is up: ${await dialogButtons.allInnerTexts()}`)
+    /** The host's Save dialog answers `picked` (null: cancelled); `playWord`: the conversion waits for `__rigConverted.done()`. */
+    const answerHost = (picked, playWord = false) => page.evaluate(([target, play]) => {
+      const real = window.__rigRealAction ??= window.__webviewAction
+      window.__rigConverted = null
+      window.__webviewAction = (name, args) => {
+        if (name === 'pickDocxSavePath') return Promise.resolve(target ? { filePath: target } : { cancelled: true })
+        if (play && name === 'convertFileToDocx') return new Promise((done) => { window.__rigConverted = { args, done: () => done({ ok: true }) } })
+        return real(name, args)
+      }
+    }, [picked, playWord])
+    const onDisk = (file, text, what) => {
+      let last = null
+      return waitFor(what, () => { try { last = savedText(file) } catch (e) { last = String(e); return false } return last.includes(text) }, 20_000, 400)
+        .catch((e) => { throw new Error(`${e.message}; the file holds "${last}"`) })
+    }
+    return { tab, tabOf, show, open, shows, shownText, isEditing, drawn, pressEdit, startEditing, stopEditing, type, unsaved, nothingUnsaved, fileMenu, closeTab, closed, answer, noDialog, answerHost, onDisk }
+  }
+
+  const noErrors = (consoleErrors) => {
+    // expected here: no library, and the conversion that must fail with no Word
+    const errors = consoleErrors.filter((e) => !/ResizeObserver loop completed|no seforim database is configured|converting to \.docx failed/.test(e))
+    must(errors.length === 0, errors.join(' | '))
+    return 'none'
+  }
+
+  const crash = { file: path.join(folder, 'קריסה.docx'), first: 'לפניקריסה', second: 'שני' }
+
+  async function beforeCrash(page, consoleErrors) {
+    const d = driver(page)
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    const autoSave = page.locator('[data-test="ribbon-autosave"]:visible')
+    const file = makeDocx('עריכה.docx')
+    let id = null
+
+    await check('own file: opens for reading; edit shows the editor and a message, AutoSave off', async () => {
+      id = await d.open(file)
+      await d.drawn(false, 'opened')
+      await d.pressEdit()
+      await page.getByText(textOf((l) => l.editFile.started)).first().waitFor({ timeout: 10_000 })
+      await d.drawn(true, 'edit pressed')
+      await autoSave.waitFor({ timeout: 15_000 })
+      must(!(await autoSave.isChecked()), 'AutoSave is on')
+      return 'message shown'
+    })
+    if (!id) return
+
+    await check('own file: an edit is written only by Ctrl+S and by File > Save', async () => {
+      await d.type('אחת')
+      await sleep(PAST_AUTO_SAVE_MS)
+      must(savedText(file) === BASE, `written by itself: "${savedText(file)}"`)
+      must((await d.unsaved()).includes(id), 'the tab is not marked unsaved')
+      await page.keyboard.press('Control+s')
+      await d.onDisk(file, 'אחת', 'Ctrl+S wrote the file')
+      await d.nothingUnsaved()
+      await d.type('שתיים')
+      await d.fileMenu((l) => l.saveFile.save)
+      await d.onDisk(file, 'שתיים', 'File > Save wrote the file')
+      return savedText(file)
+    })
+
+    await check('own file: back to reading and another tab keep the unsaved edit and its undo, and never ask', async () => {
+      await d.type('שלוש')
+      await d.stopEditing()
+      await d.noDialog('stop pressed')
+      await d.startEditing()
+      await d.shows('שלוש', 'editing again')
+      const other = await d.open(makeDocx('אחר.docx'))
+      await waitFor('the other tab for reading', async () => !(await d.isEditing()) && await d.shownText() === BASE, 30_000)
+      await d.noDialog('another tab')
+      await d.closeTab(other)
+      await d.show(id)
+      await d.drawn(true, 'the tab again')
+      await d.shows('שלוש', 'the tab again')
+      must(!savedText(file).includes('שלוש'), 'written without a save')
+      await page.locator('[data-test="ribbon-undo"]:visible').click()
+      await waitFor('undone', async () => !(await d.shownText()).includes('שלוש'), 10_000)
+      await page.locator('[data-test="ribbon-redo"]:visible').click()
+      await d.shows('שלוש', 'redo')
+      return 'kept'
+    })
+
+    await check('own file: closing the tab asks: cancel stays, save writes and closes', async () => {
+      await d.closeTab(id)
+      await d.answer('cancel')
+      must(await d.tab(id), 'the tab closed on cancel')
+      await d.shows('שלוש', 'cancelled')
+      await d.closeTab(id)
+      await d.answer('extra')
+      await d.closed(id)
+      must(savedText(file).includes('שלוש'), `closed, but the file holds "${savedText(file)}"`)
+      return 'cancelled, then saved and closed'
+    })
+
+    await check('own file: opens as it was last left; closing without saving leaves the file', async () => {
+      id = await d.open(file)
+      await d.drawn(true, 'opened again')
+      await d.type('נזרק')
+      await page.keyboard.type('ך')                      // closed at once: a key not sent yet counts too
+      await d.closeTab(id)
+      await d.answer('confirm')
+      await d.closed(id)
+      must(!savedText(file).includes('נזרק'), 'written')
+      id = await d.open(file)
+      await d.drawn(true, 'opened after the edit was dropped')
+      await sleep(1500)
+      await d.noDialog('opened after the edit was dropped')
+      must(!(await d.shownText()).includes('נזרק'), 'the dropped edit is back')
+      await d.stopEditing()
+      await d.closeTab(id)
+      await d.closed(id)
+      id = await d.open(file)
+      await d.drawn(false, 'last left for reading')
+      return 'editing, then reading'
+    })
+
+    await check('own file: the first key typed counts at once: a close right after it asks', async () => {
+      const quick = makeDocx('מיד.docx')
+      const tab = await d.open(quick)
+      await waitFor('the file for reading', async () => !(await d.isEditing()) && await d.shownText() === BASE, 30_000)
+      await d.startEditing()
+      await page.locator('[data-fast-doc-view-text-root]:visible').last().click()
+      await page.keyboard.press('Control+End')
+      await page.evaluate((i) => { document.addEventListener('input', () => queueMicrotask(() => window.__khTest.tabStore.closeTab(i, false, true)), { once: true }) }, tab)
+      await page.keyboard.type('ך')
+      await d.answer('extra')
+      await d.closed(tab)
+      must(savedText(quick) === `${BASE}ך`, `the file holds "${savedText(quick)}"`)
+      return 'asked, saved with the key'
+    })
+
+    await check('own file: a tab reading the file stays so while another tab edits it', async () => {
+      const reading = await page.evaluate((p) => {
+        const { tabStore } = window.__khTest
+        return tabStore.openTab({ route: '/fast-doc-view', title: 'reading', localFileName: 'reading', localFilePath: p, readingFile: p }).id
+      }, file)
+      if (reading === id) return { notChecked: 'the app shows one tab per file' }
+      await d.drawn(false, 'the reading tab')
+      await d.show(id)
+      await d.startEditing()
+      await d.show(reading)
+      await d.drawn(false, 'the reading tab again')
+      // both tabs closed together: asked once, and the edit given up is gone
+      await d.show(id)
+      await d.type('יחד')
+      await page.evaluate((ids) => window.__khTest.tabStore.closeTabs(ids), [reading, id]).catch(() => {})
+      const both = async () => !(await d.tab(reading)) && !(await d.tab(id))
+      for (let i = 0; i < 2 && !(await both()); i++) if (await page.locator('.dlg-btn:visible').count()) await d.answer('confirm')
+      await waitFor('both tabs closed', both, 15_000)
+      must((await d.unsaved()).length === 0 && !savedText(file).includes('יחד'), 'the edit given up is kept')
+      id = await d.open(file)
+      await d.drawn(true, 'opened again')
+      await sleep(1500)
+      await d.noDialog('opened again')
+      must(!(await d.shownText()).includes('יחד'), 'the edit given up is back')
+      await d.stopEditing()
+      return 'reading; both closed, the edit gone'
+    })
+
+    await check('own file: Save As goes on in the new file, the old one stays as it was', async () => {
+      await d.startEditing()
+      await d.type('בשם')
+      const before = savedText(file)
+      const target = path.join(folder, 'בשם אחר.docx')
+      await d.answerHost(null)
+      await d.fileMenu((l) => l.saveFile.saveAs)
+      await sleep(1000)
+      must((await d.tab(id)).path === file, 'a cancelled Save As moved the tab')
+      await d.answerHost(target)
+      await d.fileMenu((l) => l.saveFile.saveAs)
+      await waitFor('the tab on the new file', async () => (await d.tab(id)).path === target, 20_000)
+      await d.drawn(true, 'the new file')
+      await d.shows('בשם', 'the new file')
+      must(savedText(target).includes('בשם'), `the new file holds "${savedText(target)}"`)
+      must(savedText(file) === before, `the old file changed: "${savedText(file)}"`)
+      await d.nothingUnsaved()
+      await d.type('המשך')
+      await page.keyboard.press('Control+s')
+      await d.onDisk(target, 'המשך', 'the next save goes to the new file')
+      must(savedText(file) === before, 'the next save changed the old file')
+      must(!fs.readdirSync(folder).some((name) => name.startsWith('~')), `left beside the files: ${fs.readdirSync(folder)}`)
+      return path.basename(target)
+    })
+
+    await check('own file: AutoSave on writes what waits and every edit after; off again stops', async () => {
+      const { path: target } = await d.tab(id)
+      await d.type('ממתין')
+      await autoSave.click()
+      await d.onDisk(target, 'ממתין', 'turned on: the waiting edit written')
+      await d.type('לבד')
+      await d.onDisk(target, 'לבד', 'written by itself')
+      await d.nothingUnsaved()
+      await autoSave.click()
+      await d.type('ידני')
+      await sleep(PAST_AUTO_SAVE_MS)
+      must(!savedText(target).includes('ידני'), 'written with AutoSave off')
+      await page.keyboard.press('Control+s')
+      await d.onDisk(target, 'ידני', 'saved')
+      await d.nothingUnsaved()
+      return 'on and off'
+    })
+
+    await check('own file: a page reload brings the tab back in editing mode', async () => {
+      const { path: target } = await d.tab(id)
+      await sleep(2000)                                  // the tabs are written a moment after a change
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
+      id = await waitFor('the tab', () => d.tabOf(target), 30_000)
+      await d.show(id)
+      await d.drawn(true, 'after the reload')
+      await d.noDialog('after the reload')
+      return 'editing'
+    })
+
+    await check('own file: another type is never edited; converted, the .docx opens in the same tab for editing', async () => {
+      const source = path.join(folder, 'טקסט.txt')
+      fs.writeFileSync(source, BASE, 'utf8')
+      const target = path.join(folder, 'טקסט.docx')
+      const textTab = await d.open(source)
+      await waitFor('the text file for reading', async () => !(await d.isEditing()) && await d.shownText() === BASE, 30_000)
+      const offer = async (which) => { await d.pressEdit(); await d.answer(which) }
+      await offer('cancel')
+      // the real conversion first: through Word where this machine has it, else it must say it failed and change nothing
+      await d.answerHost(target)
+      await offer('confirm')
+      const hasWord = spawnSync('reg', ['query', 'HKCR\\Word.Application\\CLSID'], { stdio: 'ignore' }).status === 0
+      if (hasWord) await waitFor('Word wrote the .docx', () => fs.existsSync(target), 120_000)
+      else {
+        await page.getByText(textOf((l) => l.editFile.convertFailed.split('{')[0].trim())).first().waitFor({ timeout: 60_000 })
+        must(!fs.existsSync(target), 'the failed conversion left a file')
+        must((await d.tab(textTab)).path === source && !(await d.isEditing()), 'the tab moved though nothing was converted')
+        await d.answerHost(target, true)
+        await offer('confirm')
+        await page.getByText(textOf((l) => l.pdfConversion.startingWord)).first().waitFor({ timeout: 10_000 })
+        const args = await waitFor('the conversion asked for', () => page.evaluate(() => window.__rigConverted?.args), 10_000)
+        must(args.filePath === source && args.targetPath === target, `asked for ${JSON.stringify(args)}`)
+        makeDocx(path.basename(target))
+        await page.evaluate(() => window.__rigConverted.done())
+      }
+      await waitFor('the tab on the .docx', async () => (await d.tab(textTab)).path === target, 30_000)
+      await d.drawn(true, 'the converted file')
+      must(fs.readFileSync(source, 'utf8') === BASE, 'the original changed')
+      await d.closeTab(textTab)
+      return hasWord ? 'through Word' : 'no Word here: the failure told, the rest with Word\'s answer played'
+    })
+
+    await check('own file: an unsaved edit waits for the app to die', async () => {
+      makeDocx(path.basename(crash.file))
+      await d.open(crash.file)
+      await waitFor('the file for reading', async () => !(await d.isEditing()) && await d.shownText() === BASE, 30_000)
+      await d.startEditing()
+      await d.type(crash.first)
+      await sleep(STORAGE_ON_DISK_MS)
+      must(savedText(crash.file) === BASE, 'written by itself')
+      return 'typed, not saved'
+    })
+    await check('own file: no console errors before the app died', async () => noErrors(consoleErrors))
+  }
+
+  /** The file's tab is back with the session, in editing mode, and asks about the edit. */
+  async function askedAgain(page, d) {
+    await d.show(await waitFor('the tab back after the start', () => d.tabOf(crash.file), 30_000))
+    await page.getByText(textOf((l) => l.saveFile.recoveredTitle)).first().waitFor({ timeout: 60_000 })
+  }
+
+  async function afterCrash(page) {
+    const d = driver(page)
+    await check('own file: the app and the service died: the unsaved edit is offered; restored, it waits for a save', async () => {
+      await askedAgain(page, d)
+      await d.answer('extra')
+      await d.drawn(true, 'restored')
+      await d.shows(crash.first, 'restored')
+      must(savedText(crash.file) === BASE, 'written without a save')
+      must((await d.unsaved()).length === 1, 'not marked unsaved')
+      await page.keyboard.press('Control+s')
+      await d.onDisk(crash.file, crash.first, 'saved after the restore')
+      await d.type(crash.second)
+      // AutoSave is on at the next start, with this edit not written yet
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewAutoSave = true })
+      await sleep(STORAGE_ON_DISK_MS)
+      must(!savedText(crash.file).includes(crash.second), 'written')
+      return 'restored, saved; another edit waits'
+    })
+  }
+
+  /** `closeApp` asks the app's windows to close, as their X does; `appGone` says whether it ended. */
+  async function afterSecondCrash(page, consoleErrors, { closeApp, appGone }) {
+    const d = driver(page)
+    await check('own file: the app alone died, AutoSave on: nothing is written while it asks; deleted, the file stays as saved', async () => {
+      await askedAgain(page, d)
+      await sleep(PAST_AUTO_SAVE_MS)
+      must(!savedText(crash.file).includes(crash.second), 'written before the answer')
+      await d.answer('confirm')
+      await waitFor('the edit gone', async () => { const text = await d.shownText(); return text.includes(crash.first) && !text.includes(crash.second) }, 20_000)
+      await d.nothingUnsaved()
+      must(!savedText(crash.file).includes(crash.second), 'written')
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewAutoSave = false })
+      return 'gone'
+    })
+    await check('own file: no console errors after the starts', async () => noErrors(consoleErrors))
+    await check('own file: closing the app asks: cancel stays, save writes and the app ends', async () => {
+      await d.type('ביציאה')
+      closeApp()
+      await d.answer('cancel')
+      await sleep(1500)
+      must(!appGone(), 'the app ended on cancel')
+      closeApp()
+      await page.locator('.dlg-btn[data-answer="extra"]:visible').click({ timeout: 15_000 })
+      await waitFor('the app ended', appGone, 30_000)
+      must(savedText(crash.file).includes('ביציאה'), `the app ended, the file holds "${savedText(crash.file)}"`)
+      return 'cancelled, then saved and ended'
+    })
+  }
+
+  return { beforeCrash, afterCrash, afterSecondCrash }
+}

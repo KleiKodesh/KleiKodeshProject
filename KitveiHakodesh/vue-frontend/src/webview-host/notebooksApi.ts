@@ -407,8 +407,9 @@ export interface FastDocViewSaveCopyResult {
  * The rescue when this version cannot be saved over the file (`cannotOverwrite`): writes the held edited version to a
  * new file beside the notebook; the original is not touched and the edits stay held.
  */
-export async function fastDocViewSaveEditsAsCopy(documentId: string): Promise<FastDocViewSaveCopyResult> {
-  return (await serviceCall<FastDocViewSaveCopyResult>('fastDocViewSaveEditsAsCopy', { documentId }))!
+export async function fastDocViewSaveEditsAsCopy(documentId: string, targetPath?: string): Promise<FastDocViewSaveCopyResult> {
+  // targetPath: Save As - written there (a file there is replaced: the Save dialog asked)
+  return (await serviceCall<FastDocViewSaveCopyResult>('fastDocViewSaveEditsAsCopy', { documentId, ...(targetPath ? { targetPath } : {}) }))!
 }
 
 /** Spell checking (Windows' own checker, Core SpellCheck): the misspelled words of each text, as UTF-16 offsets. */

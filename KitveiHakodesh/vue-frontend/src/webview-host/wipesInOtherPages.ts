@@ -14,9 +14,9 @@ import { DB_SWITCH_LS_KEY, dbSwitchReleased, didStartDuringSwitch, sealForDbSwit
  * library switch, whose flag waits for the service to restart. */
 const GIVE_UP_MS = 120_000
 
-/** Not over unsaved PDF edits: the browser would ask, and "stay" would leave this page saving nothing. It waits for them. */
+/** Not over unsaved PDF or .docx edits: the browser would ask, and "stay" would leave this page saving nothing. It waits for them. */
 function reloadWhenSafe(): void {
-  if (useBookViewStore().hasAnyUnsavedPdfChanges()) setTimeout(reloadWhenSafe, 2000)
+  if (useBookViewStore().unsavedTabIds().length > 0) setTimeout(reloadWhenSafe, 2000)
   else window.location.reload()
 }
 

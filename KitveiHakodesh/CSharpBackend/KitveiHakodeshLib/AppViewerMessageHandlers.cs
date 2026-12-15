@@ -152,6 +152,8 @@ namespace KitveiHakodeshLib
                             break;
                         case "writePdfTail": _localFile.HandleWritePdfTail(root, id); break;
                         case "writePdfFile": _localFile.HandleWritePdfFile(root, id); break;
+                        case "convertFileToDocx": await _localFile.HandleConvertFileToDocx(root, id); break;
+                        case "pickDocxSavePath": _localFile.HandlePickDocxSavePath(root, id, this); break;
                         case "savePdfAs": _localFile.HandleSavePdfAs(root, id, this); break;
                         case "printPdfFile": _localFile.HandlePrintPdfFile(root, id, this); break;
                         case "cancelPrintPdfFile": _localFile.HandleCancelPrintPdfFile(id); break;

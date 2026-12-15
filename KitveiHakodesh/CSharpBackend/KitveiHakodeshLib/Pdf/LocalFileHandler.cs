@@ -406,6 +406,51 @@ namespace KitveiHakodeshLib.LocalFile
             catch (Exception ex) { _bridge.ReplyError(id, ex); }
         }
 
+        /// <summary>Converts a Word-readable file to a .docx where the user picked, through Word. Replies { ok } | { error }; its
+        /// steps and cancel are the PDF conversion's (localFileConversionProgress, cancelLocalFileConversion).</summary>
+        public async Task HandleConvertFileToDocx(JsonElement root, string id)
+        {
+            try
+            {
+                string source = root.GetProperty("filePath").GetString();
+                string target = root.GetProperty("targetPath").GetString();
+                if (!File.Exists(source)) { _bridge.Reply(id, new { error = HostText.FileNotFound }); return; }
+                await WordToPdfConverter.ConvertWordToDocxAsync(source, target);
+                _bridge.Reply(id, new { ok = true });
+            }
+            catch (Exception ex) { _bridge.ReplyError(id, ex); }
+        }
+
+        /// <summary>Where to write a .docx (Save As, a converted file): the Save dialog, opened on the file's own name and folder. Replies { filePath } |
+        /// { cancelled }; the service writes the file (fastDocViewSaveEditsAsCopy).</summary>
+        public void HandlePickDocxSavePath(JsonElement root, string id, Control owner)
+        {
+            // Read out of `root` before BeginInvoke: its JsonDocument is disposed when this returns.
+            string current = root.TryGetProperty("filePath", out var fp) && fp.ValueKind == JsonValueKind.String ? fp.GetString() : null;
+            owner.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    using (var dlg = new SaveFileDialog())
+                    {
+                        dlg.Title = HostText.SaveFileTitle;
+                        dlg.Filter = "Word (*.docx)|*.docx";
+                        dlg.DefaultExt = "docx";
+                        dlg.AddExtension = true;
+                        dlg.OverwritePrompt = true;
+                        if (!string.IsNullOrEmpty(current))
+                        {
+                            dlg.FileName = Path.GetFileName(current);
+                            string folder = Path.GetDirectoryName(current);
+                            if (Directory.Exists(folder)) dlg.InitialDirectory = folder;
+                        }
+                        _bridge.Reply(id, dlg.ShowDialog(owner) == DialogResult.OK ? (object)new { filePath = dlg.FileName } : new { cancelled = true });
+                    }
+                }
+                catch (Exception ex) { _bridge.ReplyError(id, ex); }
+            }));
+        }
+
         /// <summary>PDF viewer TOC autosave: write an incremental-save tail back into the file
         /// (rules in PdfIncrementalSaveWriter). Bytes arrive base64 over the JSON bridge.</summary>
         public void HandleWritePdfTail(JsonElement root, string id)

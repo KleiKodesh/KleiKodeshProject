@@ -27,6 +27,15 @@ VS Code-grade performance.
 
 - Notebooks + the editor stay DEV-ONLY (`import.meta.env.DEV` gates in features/home/useHomeNavCards.ts and
   layout/appNavItems.ts) until the user explicitly says to release. Never remove those gates.
+- Editing is for .docx ONLY, for good (user, 2026-12-15): never build or suggest editing of any other file type
+  (.doc, .odt, .rtf, .txt...). Those show the regular fast doc view toolbar, never the editing ribbon. Their edit
+  toggle still shows: it offers to convert the file to .docx, the user picks where to save it, and is warned that
+  the conversion may lose some formatting. For the meantime the conversion runs through the MS Word API, and its
+  progress is shown to the user just like the PDF conversion progress (reuse that UI). The new .docx opens in the same tab,
+  ready to edit; the original is never changed.
+- A .docx has a read / edit toggle, remembered per file: by the tab (tab switch, session restore) and by the "remember last
+  position" setting. AutoSave is a switch in the ribbon, off by default; with it off unsaved edits get every protection the
+  PDF page gives (close, quit and reload prompts, recovery after a crash).
 - NEVER a Divine Name in any test, sample or demo text.
 - Do what was asked. If the asked way seems wrong, say why and ASK; never swap in another design on your own.
 - Never state a fact about code/data/speed you did not check or measure; unchecked = "not checked".

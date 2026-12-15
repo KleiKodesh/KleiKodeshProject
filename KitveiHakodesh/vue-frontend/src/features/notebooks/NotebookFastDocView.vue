@@ -18,6 +18,10 @@ import { t } from '@/i18n'
 import FastDocViewPage from '@/features/fast-doc-view/FastDocViewPage.vue'
 import FastDocViewRibbon from '@/features/fast-doc-view/ribbon/FastDocViewRibbon.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import { rememberEditing } from '@/features/fast-doc-view/fastDocViewFileEditing'
+import { provideFileSaving } from '@/features/fast-doc-view/fastDocViewFileSaving'
+import { pickDocxSavePath } from '@/webview-host/bridge'
+import { useTabStore } from '@/stores/tabStore'
 import { provideNotebookDelete, provideRibbonTab } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
 import type { FastDocViewRibbonContext } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
@@ -25,17 +29,27 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { useNotebookDraftRibbon, type NotebookDraftLooks, type NotebookRibbonCommand } from './useNotebookDraftRibbon'
 import type { FastDocViewEditingSession, FastDocViewEditorHooks } from '@/features/fast-doc-view/fastDocViewEditing'
-import { NotebookNotDeleted, useNotebookDocument, type NotebookLocation } from './useNotebookDocument'
+import { NotebookNotDeleted, saveHeldFiles, useNotebookDocument, type NotebookLocation } from './useNotebookDocument'
 import type { FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import { useNotebookNotices } from './useNotebookNotices'
 
-const props = defineProps<{ location: NotebookLocation }>()
-const emit = defineEmits<{ /** The notebook was deleted (here or in another window): nothing left to show. */ deleted: [] }>()
+const props = defineProps<{ location: NotebookLocation; /** The tab of a file of the user's own: Save As moves it to the new file. */ tabId?: string }>()
+const emit = defineEmits<{ /** The notebook was deleted (here or in another window): nothing left to show. */ deleted: []; /** The user's own file cannot be edited. */ openFailed: [] }>()
 
 const hostWindow = useHostWindow()
 // windowed: the page reads the blocks it shows from the shared copy; the notebook never reads them all
 const notebook = useNotebookDocument()
-const { reportSaveFailed, messageOf } = useNotebookNotices(notebook)
+/** A file of the user's own opened with edits an earlier session did not save (a crash): restored or dropped, as the PDF page asks. */
+const askingRecovered = ref(false)
+const { reportSaveFailed, messageOf } = useNotebookNotices(notebook, () => !!props.location.filePath, () => { askingRecovered.value = true })
+function keepRecovered() {
+  askingRecovered.value = false
+  notebook.keepRecovered()
+}
+function dropRecovered() {
+  askingRecovered.value = false
+  notebook.revertToFile().catch(reportSaveFailed)
+}
 
 /** The page's session, once the notebook's file is open (null: not opened yet, or no file until the first edit). */
 const session = shallowRef<FastDocViewEditingSession | null>(null)
@@ -187,6 +201,7 @@ watch(() => [props.location.folder, props.location.title, props.location.categor
   } catch (error) {
     console.error('[notebooks] open failed', error)
     showToast(t(where.filePath ? 'notebooks.openFileFailed' : 'notebooks.openFailed', { message: messageOf(error) }), { variant: 'error' })
+    if (where.filePath && where === props.location) emit('openFailed')     // shown for reading
     return
   }
   if (where !== props.location) return
@@ -355,6 +370,52 @@ function endHandOver() {
 
 provideRibbonTab()
 
+// ---- A file of the user's own: File > Save / Save As, the AutoSave switch ----
+if (props.location.filePath) provideFileSaving({
+  unsaved: notebook.hasUnsavedEdits,
+  save: () => {
+    flushEditor().then(() => notebook.saveHeld())
+      .then((saved) => { if (saved) showToast(t('fastDocView.saveFile.saved')) })
+      .catch(reportSaveFailed)
+  },
+  saveAs: () => { saveFileAs().catch(reportSaveFailed) },
+  autoSave: computed(() => settings.fastDocViewAutoSave),
+  setAutoSave: (on) => {
+    settings.fastDocViewAutoSave = on
+    if (!on) return
+    showToast(t('fastDocView.saveFile.autoSaveOn'), { duration: 5000 })
+    saveHeldFiles()
+  },
+})
+/** The new file is being written: no input until the tab shows it (typed meanwhile, it would be in neither file). */
+const savingAs = ref(false)
+async function saveFileAs() {
+  const from = props.location.filePath!
+  const target = await pickDocxSavePath(from)
+  if (!target) return
+  if (target.toLowerCase() === from.toLowerCase()) {
+    await flushEditor()
+    if (await notebook.saveHeld()) showToast(t('fastDocView.saveFile.saved'))
+    return
+  }
+  savingAs.value = true
+  try {
+    await nextTick()
+    await flushEditor()
+    await notebook.saveAs(target)
+  } catch (error) {
+    savingAs.value = false
+    throw error
+  }
+  showToast(t('fastDocView.saveFile.saved'))
+  rememberEditing(target, true)
+  const localFileName = target.replace(/^.*[\\/]/, '')
+  const tabStore = useTabStore()
+  const tab = tabStore.tabs.find((one) => one.id === props.tabId)
+  // the tab goes on in the new file (this page is made again for it), unless it went elsewhere meanwhile
+  if (tab?.route === '/fast-doc-view' && tab.localFilePath === from) tabStore.updateTabWithoutHistory(tab.id, { localFilePath: target, editingFile: target, localFileName, title: localFileName.replace(/\.docx$/i, '') })
+}
+
 // ---- Delete Notebook (the ribbon's More tab): asked first, the Recycle Bin or for good ----
 const askingDelete = ref(false)
 let putCaretBack: (() => void) | undefined
@@ -405,8 +466,13 @@ onBeforeUnmount(() => {
   // Vue does not wait for an unmount: the close runs on its own, queued after every edit the flush made
   flushEditor().then(() => notebook.close()).catch(reportSaveFailed)
 })
+/** Typing counts as unsaved from the key itself: a close right after it asks too. */
+function noteTyped(event: Event) {
+  if (!(event.target as HTMLElement | null)?.closest?.('[contenteditable="true"]')) return      // the search bar, a switch
+  notebook.noteTyped(event.type === 'input' && !!(event as InputEvent).isComposing)
+}
 useEventListener(hostWindow, 'pagehide', () => {
-  flushEditor().then(() => notebook.save()).catch(reportSaveFailed)
+  flushEditor().then(() => notebook.leave()).catch(reportSaveFailed)
 })
 
 function saveNow(event: KeyboardEvent) {
@@ -417,11 +483,17 @@ function saveNow(event: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="notebook-fast-doc-view" ref="rootElement" @keydown="saveNow">
+  <div class="notebook-fast-doc-view" ref="rootElement" :inert="savingAs" @keydown="saveNow" @input="noteTyped" @compositionend="noteTyped">
     <ConfirmDialog
       v-if="askingDelete" :title="$t('notebooks.delete.title', { title: props.location.title })" :desc="$t('notebooks.delete.text')"
       :extra-label="$t('notebooks.delete.recycle')" :confirm-label="$t('notebooks.delete.permanent')" enter-action="extra" take-focus
       @extra="deleteNotebook(false)" @confirm="deleteNotebook(true)" @cancel="endDeleteQuestion"
+    />
+    <!-- Enter, Escape and a click beside it keep the edits: only Delete drops them -->
+    <ConfirmDialog
+      v-if="askingRecovered" :title="$t('fastDocView.saveFile.recoveredTitle')" :desc="$t('fastDocView.saveFile.recoveredText', { name: props.location.title })"
+      :extra-label="$t('fastDocView.saveFile.recoveredRestore')" :confirm-label="$t('fastDocView.saveFile.recoveredDiscard')" enter-action="extra" take-focus
+      @extra="keepRecovered" @confirm="dropRecovered" @cancel="keepRecovered"
     />
     <!-- keyed by the file: FastDocViewPage reads its file once -->
     <FastDocViewPage v-if="session" :key="session.filePath" :editing="session" />

@@ -14,13 +14,14 @@ import SplitPane from '@/components/SplitPane.vue'
 import ReaderSideBar from '@/components/sideBar/ReaderSideBar.vue'
 import SideBarSearchResults from '@/components/sideBar/SideBarSearchResults.vue'
 import type { ReaderSideMode } from '@/components/sideBar/readerSideBarTypes'
-import { IconTextBulletListTree16Regular, IconSearch16Regular } from '@iconify-prerendered/vue-fluent'
+import { IconTextBulletListTree16Regular, IconSearch16Regular, IconSave20Regular, IconSaveEdit20Regular } from '@iconify-prerendered/vue-fluent'
 import MessageBanner from '@/components/MessageBanner.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useScopedKeys } from '@/composables/useTextSelectionKeys'
 import { useVirtualizedTextSelection } from '@/composables/useVirtualizedTextSelection'
 import { paperSurface } from '@/components/pagedView/paperSurface'
+import { useFileSaving } from './fastDocViewFileSaving'
 import { fastDocViewPaperColors } from './fastDocViewPaperColors'
 import { useZoomHandler, zoomIn, zoomOut, PAGES_ZOOM_MIN, ZOOM_CONFIG } from '@/composables/useZoom'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -971,6 +972,8 @@ const ribbonNotes = editor ? {
 /** Insert > Table on the ribbon. */
 const ribbonTable = editor ? { insert: editor.insertTable, command: editor.applyTableCommand, insertColumn: editor.insertColumnAt, split: editor.splitCell, isInTable: editor.isInTable, isOverCells: editor.isOverCells } : null
 const notebookDelete = useNotebookDelete()
+/** A file of the user's own being edited: Save and Save As in the File menu. */
+const fileSaving = useFileSaving()
 // a notebook just made: the ribbon presses made on its draft run on these once the editor is up
 if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing, notes: ribbonNotes, paragraph, styles, table: ribbonTable })
 function onReplaceKeydown(event: KeyboardEvent) {
@@ -1200,8 +1203,8 @@ const readErrorText = computed(() => describeFailure(fastDocument.readError.valu
 
 // A file that names itself (a Torat Emet book) gives its tab that name; one without a title keeps the file name.
 watch(() => fastDocument.summary.value?.title, (title) => {
-  // a notebook's tab keeps the book's name (editing mode)
-  if (title && !isEditable) tabStore.updateTab(tabId, { title })
+  // a notebook's tab keeps the book's name
+  if (title && (!isEditable || fileSaving)) tabStore.updateTab(tabId, { title })
 })
 
 async function retryOpen() {
@@ -1218,9 +1221,17 @@ const { pdfState, openAsPdf, openConvertedPdf, cancelOpenAsPdf, dropConvertedPdf
 })
 // The file changed on disk (the document reopened): a PDF converted from the old file is stale.
 watch(() => fastDocument.contentVersion.value, dropConvertedPdf)
-/** The ribbon's File menu (Word's File in a narrow window): the file in Word, in its folder, its details, Delete Notebook. */
+/** The ribbon's File menu (Word's File in a narrow window): Save and Save As (the user's own file), the file in Word, in its folder, its details, Delete Notebook. */
 function fileMenuItems(): ContextMenuItem[] {
-  const items: ContextMenuItem[] = [{ label: t('fastDocView.openInDefaultApp'), icon: wordIcon('wordDocument'), action: () => { void openInDefaultApp() } }]
+  const items: ContextMenuItem[] = []
+  if (fileSaving) {
+    items.push(
+      { label: t('fastDocView.saveFile.save'), icon: IconSave20Regular, shortcut: 'Ctrl+S', disabled: !fileSaving.unsaved.value, action: () => fileSaving.save() },
+      { label: t('fastDocView.saveFile.saveAs'), icon: IconSaveEdit20Regular, action: () => fileSaving.saveAs() },
+      { type: 'separator' },
+    )
+  }
+  items.push({ label: t('fastDocView.openInDefaultApp'), icon: wordIcon('wordDocument'), action: () => { void openInDefaultApp() } })
   if (filePath) items.push({ label: t('components.openFileLocation'), icon: wordIcon('folder'), action: () => { void revealFileInFolder(filePath) } })
   items.push({ type: 'separator' }, { label: t('fastDocView.details'), icon: wordIcon('details'), action: () => { detailsOpen.value = true } })
   if (notebookDelete) {

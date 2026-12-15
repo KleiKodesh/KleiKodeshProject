@@ -267,8 +267,9 @@ public static unsafe partial class AotWordConverter
     /// it started, so no other Word (the user's) is ever touched. The blocked call then fails and
     /// this throws <see cref="OperationCanceledException"/>.</para>
     /// <para><paramref name="onStage"/>: told each step as it begins: 1 starting Word, 2 opening the
-    /// document, 4 writing the PDF (3, preparing, exists only in KitveiHakodeshLib's converter).</para></summary>
-    public static void Convert(string sourcePath, string outputPath, CancellationToken cancellation = default, Action<int>? onStage = null)
+    /// document, 4 writing the PDF (3, preparing, exists only in KitveiHakodeshLib's converter).</para>
+    /// <para><paramref name="saveFormat"/>: Word's WdSaveFormat: 17 PDF, 12 .docx.</para></summary>
+    public static void Convert(string sourcePath, string outputPath, CancellationToken cancellation = default, Action<int>? onStage = null, int saveFormat = 17)
     {
         cancellation.ThrowIfCancellationRequested();
         int hr = CoInitializeEx(0, COINIT_APARTMENTTHREADED);
@@ -305,7 +306,7 @@ public static unsafe partial class AotWordConverter
             if (doc == 0) throw new COMException("Documents.Open returned no document.");
 
             onStage?.Invoke(4);
-            InvokeMethodVoid(doc, "SaveAs2", [I4(17), Bstr(outputPath)]); // wdFormatPDF = 17
+            InvokeMethodVoid(doc, "SaveAs2", [I4(saveFormat), Bstr(outputPath)]);
             InvokeMethodVoid(doc, "Close", [I4(0)]);                       // wdDoNotSaveChanges
             Release(doc); doc = 0; // Close is NOT Release — drop the ref or Word never exits
         }

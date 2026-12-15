@@ -1,18 +1,14 @@
 import { effectScope, onBeforeUnmount, ref, watch, type EffectScope } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ConversionActionState } from '@/components/ConversionActionButton.vue'
-import { dismissToast, showToast, updateToast } from '@/composables/useToast'
+import { dismissToast, showToast } from '@/composables/useToast'
 import { useTabStore } from '@/stores/tabStore'
-import { cancelLocalFileConversion, getLocalFileConversionStage, openLocalFile, type LocalFileOpenResult } from '@/webview-host/bridge'
+import { cancelLocalFileConversion, openLocalFile, type LocalFileOpenResult } from '@/webview-host/bridge'
+import { followWordConversion } from './wordConversionStages'
 
-const STAGE_POLL_MS = 300
-/** The bar's percent and text at each step. Word reports no percent of its own, so the bar moves step by step. */
+/** The text at each step. */
 const STAGES = [
-  { percent: 0, text: 'startingWord' },
-  { percent: 10, text: 'startingWord' },
-  { percent: 30, text: 'openingDocument' },
-  { percent: 55, text: 'preparingDocument' },
-  { percent: 70, text: 'writingPdf' },
+  'startingWord', 'startingWord', 'openingDocument', 'preparingDocument', 'writingPdf',
 ] as const
 
 /**
@@ -56,20 +52,7 @@ export function useFastDocViewPdfConversion(options: {
     tabWatch = null
   }
 
-  const stageText = (stage: number) => t(`fastDocView.pdfConversion.${STAGES[stage]!.text}`)
-
-  async function followStages(running: number) {
-    let shown = 0
-    while (running === generation && pdfState.value === 'busy') {
-      const stage = await getLocalFileConversionStage(filePath!)
-      if (running !== generation || pdfState.value !== 'busy') return
-      if (stage > shown && stage < STAGES.length) {
-        shown = stage
-        updateToast(toastId, stageText(stage), STAGES[stage]!.percent)
-      }
-      await new Promise((resolve) => setTimeout(resolve, STAGE_POLL_MS))
-    }
-  }
+  const stageText = (stage: number) => t(`fastDocView.pdfConversion.${STAGES[stage]!}`)
 
   async function openAsPdf() {
     if (!filePath || !canConvert || pdfState.value !== 'idle') return
@@ -77,7 +60,7 @@ export function useFastDocViewPdfConversion(options: {
     const running = ++generation
     toastId = showToast(stageText(0), { duration: 0, progress: 0 })
     watchTab()
-    void followStages(running)
+    void followWordConversion(filePath, toastId, stageText, () => running === generation && pdfState.value === 'busy')
     const opened = await openLocalFile(filePath)
     if (running !== generation) return
     closeToast()

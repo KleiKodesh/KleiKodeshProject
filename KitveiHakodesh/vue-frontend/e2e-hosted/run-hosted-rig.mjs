@@ -30,6 +30,7 @@ import { runApiChecks } from './api-scenario.mjs'
 import { runIssueChecks } from './issue-checks.mjs'
 import { runTwoHostsChecks } from './two-hosts-scenario.mjs'
 import { runNotebookChecks } from './notebook-scenario.mjs'
+import { fileEditingScenario } from './file-editing-scenario.mjs'
 import { runUserSpaceChecks, runServiceBannerChecks, cleanupSetupStub } from './userspace-scenario.mjs'
 import { runPdfGlyphDesktopChecks } from './pdf-glyph/pdf-glyph-desktop.mjs'
 
@@ -60,6 +61,8 @@ const issueChecks = flag('--issue-checks')
 const twoHosts = flag('--two-hosts')
 // --notebook: a notebook in editing mode driven with real keys (notebook-scenario.mjs); the host starts with no file
 const notebook = flag('--notebook')
+// --file-editing: the user's own .docx edited, saved, recovered after a crash (file-editing-scenario.mjs); alone, or after --notebook
+const fileEditing = flag('--file-editing')
 // --userspace: user space with a removable drive (FAT32 VHD) + the Settings "open setup" row (userspace-scenario.mjs)
 const userspace = flag('--userspace')
 // --service-banner: afterwards, the host again with NO service (banner, open setup, try again), in he and en
@@ -69,7 +72,7 @@ const hostConfig = option('--host-config', 'Debug')
 // --pdf-glyph <dir>: the PDF reader's PDFium glyph checks on the test PDFs in <dir> (pdf-glyph/pdf-glyph-desktop.mjs)
 const pdfGlyphOpt = option('--pdf-glyph', null)
 const pdfGlyphDir = pdfGlyphOpt && path.resolve(pdfGlyphOpt)
-const noFileLaunch = notebook || userspace || !!pdfGlyphDir
+const noFileLaunch = notebook || fileEditing || userspace || !!pdfGlyphDir
 // --require-all: a check that could not run here (NOT-CHECKED) fails the run (CI: every check must run)
 const requireAll = flag('--require-all')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
@@ -421,9 +424,12 @@ async function main() {
   const serviceExe = shadowService()
   // One app root for both processes (AppRootFolder): the rig's own folder, never the user's.
   const appRoot = path.join(root, 'app-root')
-  startProcess('service', serviceExe, [], { ...toratEmetEnv(toratFixtures), KHS_PIPE_NAME: pipeName, KHS_DATA_DIR: serviceBuildDir, KHS_APP_ROOT: appRoot, KHS_OWNER_PID: String(process.pid) })
-  await waitFor(`service pipe ${pipeName}`, async () => pipeListed(), 120_000)
-  log(`service up on ${pipeName}`)
+  const startService = async () => {
+    startProcess('service', serviceExe, [], { ...toratEmetEnv(toratFixtures), KHS_PIPE_NAME: pipeName, KHS_DATA_DIR: serviceBuildDir, KHS_APP_ROOT: appRoot, KHS_OWNER_PID: String(process.pid) })
+    await waitFor(`service pipe ${pipeName}`, async () => pipeListed(), 120_000)
+    log(`service up on ${pipeName}`)
+  }
+  await startService()
 
   const port = await freePort()
   const profile = path.join(root, 'profile')
@@ -440,15 +446,40 @@ async function main() {
     KH_TEST_CDP_PORT: String(port), KH_TEST_PROFILE_DIR: profile, KHS_PIPE_NAME: pipeName, KHS_APP_ROOT: appRoot,
   }
   startProcess('host', hostExe, noFileLaunch ? [] : [api ? launchPdf : textDoc], hostEnv)
+  const ownFiles = fileEditing ? fileEditingScenario({ check, waitFor, root, frontendDir }) : null
   await attachAndRun(port, async (page, consoleErrors) => {
     if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log })
     else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })
     else if (userspace) await runUserSpaceChecks({ page, check, waitFor, log, consoleErrors, hostRelease: hostConfig === 'Release' })
     else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
-    else await runChecks(page, consoleErrors)
+    else if (!fileEditing) await runChecks(page, consoleErrors)
+    if (ownFiles) {
+      consoleErrors.length = 0                           // the notebook's were judged by its own check
+      await ownFiles.beforeCrash(page, consoleErrors)
+    }
     if (issueChecks) await runIssueChecks({ page, check, waitFor, hostAlive: () => started.some((s) => s.name === 'host' && s.child.exitCode == null) })
     if (twoHosts) await runTwoHostsChecks({ page, check, waitFor, root, log, startWordPane: () => startProcess('word-pane', hostExe, [], { ...hostEnv, KH_TEST_WORD_PANE: '1' }) })
   })
+
+  if (ownFiles) {
+    /** The app killed, as a crash does (with the service: as a power cut), and started again on the same profile. */
+    const restart = async (withService, run) => {
+      stopProcess('host')
+      if (withService) {
+        stopProcess('service')
+        await waitFor('the service gone', async () => !pipeListed(), 30_000)
+        await startService()
+      }
+      const nextPort = await freePort()
+      const host = startProcess('host', hostExe, [], { ...hostEnv, KH_TEST_CDP_PORT: String(nextPort) })
+      await attachAndRun(nextPort, (page, consoleErrors) => run(page, consoleErrors, host))
+    }
+    await restart(true, (page) => ownFiles.afterCrash(page))
+    await restart(false, (page, consoleErrors, host) => ownFiles.afterSecondCrash(page, consoleErrors, {
+      closeApp: () => closeWindowsOf(host.pid),
+      appGone: () => host.exitCode != null,
+    }))
+  }
 
   if (serviceBanner) {
     // The host again, with nothing on its pipe and no service exe to start: the service is "not installed".
@@ -471,6 +502,34 @@ async function main() {
   }
 }
 
+/** Asks every visible window of process `pid` to close (WM_CLOSE, what its X sends). */
+function closeWindowsOf(pid) {
+  const ps = `Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class RigWindows {
+  delegate bool Each(IntPtr window, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr data);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint which);
+  public static int Close(uint wanted) {
+    int asked = 0;
+    EnumWindows((window, data) => {
+      uint pid; GetWindowThreadProcessId(window, out pid);
+      if (pid == wanted && IsWindowVisible(window) && GetWindow(window, 4) == IntPtr.Zero) { PostMessage(window, 0x10, IntPtr.Zero, IntPtr.Zero); asked++; }
+      return true;
+    }, IntPtr.Zero);
+    return asked;
+  }
+}
+'@
+[RigWindows]::Close(${pid})`
+  const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { encoding: 'utf8' })
+  if (!(Number(r.stdout.trim()) > 0)) throw new Error(`no window of the app to close: ${r.stdout}${r.stderr}`)
+  log(`asked ${r.stdout.trim()} window(s) of the app to close`)
+}
+
 function stopProcess(name) {
   for (const s of started) {
     if (s.name !== name || s.child.exitCode != null) continue
@@ -489,7 +548,7 @@ async function attachAndRun(port, run) {
     page.on('console', (m) => { if (m.type() === 'error') { const at = m.location(); consoleErrors.push(m.text() + (at?.url ? `  @ ${at.url}:${at.lineNumber}` : '')) } })
     page.on('pageerror', (e) => consoleErrors.push(e.stack || String(e)))
     // the notebook run prints the whole page console into the log
-    if (notebook || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
+    if (notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
     await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
     // a fresh profile shows the first-run wizard over everything: seed the two settings it checks
     // (settingsStore app.setupDone / app.termsAccepted under the persistence prefix) and reload once

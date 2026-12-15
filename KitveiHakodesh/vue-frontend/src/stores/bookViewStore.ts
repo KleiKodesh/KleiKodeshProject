@@ -68,6 +68,20 @@ export interface PdfBridge extends OutlineBridge {
   discardDraft?: () => void
 }
 
+/**
+ * A file a tab edits outside a PdfBridge (a .docx): closing the tab or the app asks about its unsaved edits. Unlike a PDF's
+ * viewer it stays registered when the page unmounts - the edits stay held, so leaving the tab never asks.
+ */
+export interface DocumentGuard {
+  /** The file: while another tab has it too, closing one asks nothing. */
+  key: string
+  title: string
+  hasUnsavedChanges: () => boolean
+  /** True once the file was written. */
+  save: () => Promise<boolean>
+  discard: () => Promise<void>
+}
+
 export const useBookViewStore = defineStore('bookView', () => {
   const tabStore = useTabStore()
 
@@ -470,9 +484,59 @@ export const useBookViewStore = defineStore('bookView', () => {
     return ids
   }
 
-  /** True when ANY tab has unsaved PDF edits - the app-close guard. */
-  function hasAnyUnsavedPdfChanges(): boolean {
-    return unsavedPdfTabIds().length > 0
+  const documentGuards = shallowReactive(new Map<string, DocumentGuard & { tabId: string }>())
+
+  function registerDocumentGuard(tabId: string, guard: DocumentGuard) {
+    for (const [id, held] of documentGuards) if (held.tabId === tabId && !held.hasUnsavedChanges()) documentGuards.delete(id)
+    documentGuards.set(`${tabId}\n${guard.key}`, { ...guard, tabId })
+  }
+
+  /** The tab's files with unsaved edits that no tab outside `closing` has open. */
+  function unsavedDocuments(tabId: string, closing: readonly string[] = [tabId]): DocumentGuard[] {
+    const guards = [...documentGuards.values()]
+    return guards.filter((guard) => guard.tabId === tabId && guard.hasUnsavedChanges()
+      && !guards.some((other) => other.key === guard.key && !closing.includes(other.tabId)))
+  }
+
+  /** The tab closed: `discard` = the reader chose to (what was saved has nothing left to drop). */
+  function releaseDocumentGuards(tabId: string, discard: boolean) {
+    const dropped = discard ? unsavedDocuments(tabId) : []
+    for (const [id, guard] of documentGuards) if (guard.tabId === tabId) documentGuards.delete(id)
+    for (const guard of dropped) void guard.discard().catch((error) => console.error('[documents] dropping the unsaved edits failed', error))
+  }
+
+  /** Every tab with unsaved edits of any kind - the app-quit and page-reload guards. */
+  function unsavedTabIds(): string[] {
+    const ids = new Set(unsavedPdfTabIds())
+    const keys = new Set<string>()
+    for (const guard of documentGuards.values()) {
+      if (keys.has(guard.key) || !guard.hasUnsavedChanges()) continue      // one file in two tabs: asked once
+      keys.add(guard.key)
+      ids.add(guard.tabId)
+    }
+    return [...ids]
+  }
+
+  const heldDocuments = (tabId: string) => [...documentGuards.values()].filter((guard) => guard.tabId === tabId && guard.hasUnsavedChanges())
+
+  /** What the tab has unsaved, by name (the quit prompt): the tab may show another page than its held files. */
+  function unsavedTitles(tabId: string): string[] {
+    const tab = tabStore.tabs.find((one) => one.id === tabId)
+    return [...(hasUnsavedPdfChanges(tabId) ? [tab?.title || tab?.localFileName || tabId] : []), ...heldDocuments(tabId).map((guard) => guard.title)]
+  }
+
+  /** Saves what the tab has unsaved; false when something was not written. */
+  async function saveUnsaved(tabId: string): Promise<boolean> {
+    const bridge = getPdfBridge(tabId)
+    if (bridge?.hasUnsavedChanges() && !(await bridge.save())) return false
+    for (const guard of heldDocuments(tabId)) if (!(await guard.save())) return false
+    return true
+  }
+
+  /** Gives up what the tab has unsaved (the app quits without saving). */
+  async function discardUnsaved(tabId: string): Promise<void> {
+    getPdfBridge(tabId)?.discardDraft?.()
+    for (const guard of heldDocuments(tabId)) await guard.discard()
   }
 
   /**
@@ -509,8 +573,14 @@ export const useBookViewStore = defineStore('bookView', () => {
 
   return {
     hasUnsavedPdfChanges,
-    hasAnyUnsavedPdfChanges,
     unsavedPdfTabIds,
+    registerDocumentGuard,
+    unsavedDocuments,
+    releaseDocumentGuards,
+    unsavedTabIds,
+    unsavedTitles,
+    saveUnsaved,
+    discardUnsaved,
     pdfClosePending,
     requestPdfCloseConfirm,
     resolvePdfCloseConfirm,

@@ -8,6 +8,8 @@ import { dbGet, dbSet, dbDelete, dbCount, dbListEntries } from '@/utils/persiste
  * outlives tab close, which is what makes it different from the `BookState` in
  * `tabStatePersistence.ts` (same shape, but scoped to one tab's view of the book).
  *
+ * A file's entry (`file:<path>`) says only that it was last left in editing mode; a file last read has none.
+ *
  * Owns the 1000-entry cap, enforced by `writeLastRead`: always write through `setLastReadPos`.
  */
 
@@ -95,6 +97,18 @@ async function writeLastRead(bookId: number, value: LastReadState): Promise<void
   // An evicted id written again later is a NEW entry and must bump the bound again.
   for (const k of keysToDelete) writtenThisSession.delete(Number(k.slice('lastread:'.length)))
   diskCount -= keysToDelete.length
+}
+
+// ── Files: the editing mode ───────────────────────────────────────────────────
+
+const fileKey = (filePath: string) => `file:${filePath.toLowerCase()}`
+
+export async function getFileLastEditing(filePath: string): Promise<boolean> {
+  return !!(await dbGet<{ editing?: boolean }>(LASTREAD_DB, fileKey(filePath)))?.editing
+}
+
+export function setFileLastEditing(filePath: string, editing: boolean): Promise<void> {
+  return editing ? dbSet(LASTREAD_DB, fileKey(filePath), { editing: true, savedAt: Date.now() }) : dbDelete(LASTREAD_DB, fileKey(filePath))
 }
 
 // ── Read / write ──────────────────────────────────────────────────────────────

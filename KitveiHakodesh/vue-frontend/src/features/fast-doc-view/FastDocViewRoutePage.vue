@@ -1,73 +1,77 @@
-<script lang="ts">
-import { reactive } from 'vue'
-/** Tabs whose .docx is open for editing (Word's "Enable Editing"); kept while the app runs, a reload opens it for reading. */
-const editingTabs = reactive(new Set<string>())
-</script>
-
 <script setup lang="ts">
 /**
- * The '/fast-doc-view' route: a file opened for reading (FastDocViewPage). A .docx gets Word's Protected View bar; its
- * "Enable editing" shows the same file in the notebook editor (NotebookFastDocView with the file's path: edited in place).
- * Dev build only, like notebooks, until the editor is released.
+ * The '/fast-doc-view' route: a file opened for reading (FastDocViewPage). Its edit toggle (fastDocViewFileEditing.ts) shows a
+ * .docx in the notebook editor (NotebookFastDocView with the file's path: edited in place, saved by hand unless AutoSave is
+ * on). Only a .docx is ever edited: for any other file the toggle offers to convert it to one.
+ * The toggle is in the dev build only (and the hosted rig's), like notebooks, until the editor is released.
  */
-import { computed, onBeforeUnmount } from 'vue'
-import { IconEdit20Regular, IconDismiss20Regular } from '@iconify-prerendered/vue-fluent'
+import { computed, ref } from 'vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
-import { useTabStore } from '@/stores/tabStore'
+import { showToast } from '@/composables/useToast'
+import { t } from '@/i18n'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import { useBookViewStore } from '@/stores/bookViewStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import FastDocViewPage from './FastDocViewPage.vue'
+import { isEditingFile, isFileModeKnown, keepFileMode, provideFileEditing, setEditingFile, wasLastEdited } from './fastDocViewFileEditing'
+import { useFastDocViewDocxConversion } from './useFastDocViewDocxConversion'
 import NotebookFastDocView from '@/features/notebooks/NotebookFastDocView.vue'
-import type { NotebookLocation } from '@/features/notebooks/useNotebookDocument'
+import { heldFile, type NotebookLocation } from '@/features/notebooks/useNotebookDocument'
 
 const paneNavigation = usePaneNavigation()
 const tabId = paneNavigation.activeTabId
 // Read once: AppPageView keys this page by tab and file, so another file remounts it.
 const filePath = paneNavigation.activeTab.localFilePath ?? null
-const canEdit = import.meta.env.DEV && !!filePath && /\.docx$/i.test(filePath)
-const editing = computed(() => canEdit && editingTabs.has(tabId))
-const location: NotebookLocation | null = filePath
-  ? { folder: '', categoryPath: [], title: filePath.replace(/^.*[\\/]/, '').replace(/\.docx$/i, ''), filePath }
-  : null
+const canToggle = (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') && !!filePath
+const title = filePath?.replace(/^.*[\\/]/, '').replace(/\.docx$/i, '') ?? ''
+/** The .docx to edit; null for any other file. */
+const location: NotebookLocation | null = canToggle && /\.docx$/i.test(filePath!) ? { folder: '', categoryPath: [], title, filePath: filePath! } : null
+const editing = computed(() => !!location && isEditingFile(tabId, filePath!))
 
-// a closed tab's id leaves the set (the page unmounts when its tab closes)
-const tabStore = useTabStore()
-onBeforeUnmount(() => { if (!tabStore.tabs.some((tab) => tab.id === tabId)) editingTabs.delete(tabId) })
+/** Nothing is drawn until it is known how the file was last left. */
+const ready = ref(!location || isFileModeKnown(tabId, filePath!))
+if (!ready.value) {
+  wasLastEdited(filePath!)
+    .then((edited) => keepFileMode(tabId, filePath!, edited))
+    .catch((error) => console.error('[FastDocView] reading the last editing mode failed', error))
+    .finally(() => { ready.value = true })
+}
+// Edits not saved stay held when the tab shows another page or goes back to reading; closing the tab or the app asks about them.
+if (location) useBookViewStore().registerDocumentGuard(tabId, { key: filePath!, title, ...heldFile(location) })
 
-function setEditing(on: boolean) {
-  if (on) editingTabs.add(tabId)
-  else editingTabs.delete(tabId)
+const settings = useSettingsStore()
+const conversion = canToggle && !location ? useFastDocViewDocxConversion(tabId, filePath!) : null
+const askingConvert = ref(false)
+if (canToggle) provideFileEditing({
+  state: computed(() => conversion?.state.value ?? 'idle'),
+  start: () => {
+    if (!location) { askingConvert.value = true; return }
+    setEditingFile(tabId, filePath!, true)
+    showToast(t(settings.fastDocViewAutoSave ? 'fastDocView.editFile.startedAutoSave' : 'fastDocView.editFile.started'), { duration: 5000 })
+  },
+  stop: () => setEditingFile(tabId, filePath!, false),
+  cancel: () => conversion?.cancel(),
+})
+function convert() {
+  askingConvert.value = false
+  void conversion?.convert()
 }
 </script>
 
 <template>
   <div class="fast-doc-view-route">
-    <div v-if="canEdit" class="edit-file-bar" :class="{ editing }" data-test="edit-file-bar">
-      <template v-if="!editing">
-        <span class="edit-file-notice">{{ $t('fastDocView.editFile.notice') }}</span>
-        <button class="edit-file-button" data-test="edit-file-enable" @click="setEditing(true)"><IconEdit20Regular />{{ $t('fastDocView.editFile.enable') }}</button>
-      </template>
-      <button v-else class="edit-file-button" data-test="edit-file-stop" @click="setEditing(false)"><IconDismiss20Regular />{{ $t('fastDocView.editFile.stop') }}</button>
-    </div>
-    <NotebookFastDocView v-if="editing && location" class="fast-doc-view-route-body" :location="location" />
-    <FastDocViewPage v-else class="fast-doc-view-route-body" />
+    <template v-if="ready">
+      <NotebookFastDocView v-if="editing && location" class="fast-doc-view-route-body" :location="location" :tab-id="tabId" @open-failed="setEditingFile(tabId, location.filePath!, false)" />
+      <FastDocViewPage v-else class="fast-doc-view-route-body" />
+    </template>
+    <ConfirmDialog
+      v-if="askingConvert" :title="$t('fastDocView.editFile.convertTitle')" :desc="$t('fastDocView.editFile.convertText')"
+      :confirm-label="$t('fastDocView.editFile.convert')" safe @confirm="convert" @cancel="askingConvert = false"
+    />
   </div>
 </template>
 
 <style scoped>
 .fast-doc-view-route { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
 .fast-doc-view-route-body { flex: 1 1 auto; min-height: 0; }
-/* Word's Protected View message bar: pale yellow, one line, the action button at its side */
-.edit-file-bar {
-  display: flex; align-items: center; gap: 12px; flex: 0 0 auto;
-  padding: 4px 12px; font-size: 13px;
-  background: color-mix(in srgb, var(--status-warning) 18%, var(--bg-primary));
-  color: var(--text-primary); border-bottom: 1px solid color-mix(in srgb, var(--status-warning) 40%, var(--bg-primary));
-}
-.edit-file-bar.editing { background: transparent; border-bottom-color: transparent; justify-content: flex-end; padding: 2px 8px; }
-.edit-file-notice { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.edit-file-button {
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 2px 10px; border: 1px solid var(--border-color); border-radius: 2px;
-  background: var(--bg-primary); color: inherit; font: inherit; cursor: pointer;
-}
-.edit-file-button:hover { background: var(--bg-secondary); }
 </style>

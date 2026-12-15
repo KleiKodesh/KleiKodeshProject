@@ -1,8 +1,30 @@
 {
   "editFile": {
-    "notice": "Opened for reading. Edits are saved straight into this file.",
-    "enable": "Enable editing",
-    "stop": "Stop editing"
+    "enable": "Edit",
+    "stop": "Stop editing",
+    "started": "Changes go into the file only when you save (Ctrl+S), or with AutoSave on",
+    "startedAutoSave": "Changes are saved straight into this file",
+    "convertTitle": "Convert to .docx",
+    "convertText": "Only a .docx file can be edited.\nSome formatting may change or be lost in the conversion.\nThe original file will not change.",
+    "convert": "Convert...",
+    "cancelConvert": "Cancel the conversion",
+    "writingDocx": "Writing the .docx file...",
+    "converted": "The file was converted and opened for editing",
+    "convertFailed": "The file could not be converted: {message}"
+  },
+  "saveFile": {
+    "recoveredTitle": "Unsaved changes found",
+    "recoveredText": "The file \"{name}\"\nThe app closed before your changes were saved.\nYou can restore them and go on, or delete them.",
+    "recoveredRestore": "Restore",
+    "recoveredDiscard": "Delete",
+    "save": "Save",
+    "saveAs": "Save As...",
+    "autoSave": "AutoSave",
+    "busy": "The file is open in another program (Word) and was not saved. Close it there and save again.",
+    "autoSaveHint": "Every change is saved into the file by itself",
+    "autoSaveOn": "From now on every change is saved into the file by itself",
+    "saved": "The file was saved",
+    "failed": "The file could not be saved: {message}"
   },
   "loading": "Opening document...",
   "loadError": "The document could not be opened",

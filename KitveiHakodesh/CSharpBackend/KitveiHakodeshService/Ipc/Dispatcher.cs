@@ -1093,6 +1093,14 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = cancelled }));
                 }
 
+                // A file written as a .docx through Word (the desktop app does this itself; this is the dev page's).
+                case "convertFileToDocx":
+                {
+                    var a = MsgPack.De<ConvertFileToDocxArgs>(req.Args);
+                    await wordConversion.ConvertToDocxAsync(a.FilePath ?? "", a.TargetPath ?? "", ct);
+                    return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = true }));
+                }
+
                 // Polled by the page while a Word conversion runs: the step it is at.
                 case "localFileConversionProgress":
                 {

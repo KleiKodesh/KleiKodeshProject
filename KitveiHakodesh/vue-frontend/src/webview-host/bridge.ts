@@ -301,6 +301,17 @@ export async function revealFileInFolder(filePath: string): Promise<boolean> {
 }
 
 /**
+ * Where to write a .docx (Save As, a file converted to .docx): the host's Save dialog, opened on `filePath` (C# `pickDocxSavePath`; only asks, writes nothing).
+ * Null when cancelled. Dev has no host dialog: the path is typed.
+ */
+export async function pickDocxSavePath(filePath: string): Promise<string | null> {
+  if (typeof window.__webviewAction !== 'function') return import.meta.env.DEV ? window.prompt('Save as', filePath) : null
+  const reply = await action<{ filePath?: string; error?: string }>('pickDocxSavePath', { filePath })
+  if (reply?.error) throw new Error(reply.error)
+  return reply?.filePath || null
+}
+
+/**
  * Deletes a notebook's .docx (under the notebooks `folder`): to the Recycle Bin, or for good. Op `deleteNotebookFile`
  * (desktopOp: the user's own Recycle Bin). Null when deleted, else 'busy' (open in Word), 'noRecycleBin', 'cancelled' or a message.
  */
@@ -1592,6 +1603,15 @@ export function cancelHbDownload(bookId: string): void {
 export function cancelLocalFileConversion(sourcePath: string): void {
   if (!sourcePath) return
   void desktopOp('cancelLocalFileConversion', { filePath: sourcePath }).catch(logged('bridge: desktopOp'))
+}
+
+/**
+ * Converts a Word-readable file to a .docx at `targetPath` through Word (op `convertFileToDocx`, desktopOp: the app's
+ * WordToPdfConverter, or the service in dev); its steps and cancel are the PDF conversion's. Throws when it was not written.
+ */
+export async function convertFileToDocx(filePath: string, targetPath: string): Promise<void> {
+  const reply = await desktopOp<{ ok?: boolean; error?: string }>('convertFileToDocx', { filePath, targetPath })
+  if (!reply?.ok) throw new Error(reply?.error || 'no reply')
 }
 
 /**

@@ -1,7 +1,8 @@
 # Notebook editor, live: the real desktop app with a notebook in editing mode, driven with real keys
 # (KitveiHakodesh/vue-frontend/e2e-hosted/notebook-scenario.mjs): typing, Enter, Backspace, paste, undo/redo,
 # B/I/U + styles, find & replace, footnotes, spelling, Pages-view editing; text checked in the page and the saved
-# docx; RESULT lines (timings) and the page console in the log; screenshots + the saved docx as artifacts.
+# docx; then the user's own .docx (file-editing-scenario.mjs): edit toggle, Save / Save As, AutoSave, close prompts,
+# crash recovery, conversion; RESULT lines (timings) and the page console in the log; screenshots + the saved docx as artifacts.
 name: Notebook live test
 
 on:
@@ -9,6 +10,10 @@ on:
     inputs:
       no_mark_stop:
         description: 'Diagnostics: turn off moving a caret after a note mark to before it'
+        type: boolean
+        default: false
+      only_file_editing:
+        description: "Only the checks on the user's own files (edit toggle, Save, AutoSave, crash recovery)"
         type: boolean
         default: false
 
@@ -52,7 +57,7 @@ jobs:
 
       - name: Run the notebook scenario
         # a healthy run takes 5-7 min; a hang (runs 49294997937 etc. sat 58 min) now fails fast and still uploads the log
-        timeout-minutes: 15
+        timeout-minutes: 20
         working-directory: KitveiHakodesh/vue-frontend
         env:
           NOTEBOOK_ARTIFACTS: ${{ github.workspace }}\notebook-artifacts
@@ -60,7 +65,7 @@ jobs:
           VITE_KH_EDIT_TRAIL: '1'
         shell: pwsh
         run: |
-          node e2e-hosted/run-hosted-rig.mjs --aot --notebook 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
+          node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
           exit $LASTEXITCODE
 
       - name: RESULT lines

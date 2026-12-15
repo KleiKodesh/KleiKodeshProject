@@ -23,7 +23,7 @@ const fmt = (x) => Number.isFinite(x) ? x.toFixed(1) : 'n/a'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /** The paragraphs the page shows, in block order (one copy per block; drawn-only parts left out). */
-const pageParagraphs = (page) => page.evaluate(() => {
+export const pageParagraphs = (page) => page.evaluate(() => {
   const byBlock = new Map()
   for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
     const row = root.closest('[data-index], .paged-block[data-block]')
@@ -51,7 +51,7 @@ const drawnRows = (page) => page.evaluate(() => {
 }).then((rows) => new Map(rows))
 
 /** The saved .docx: its body paragraphs' text, the raw document.xml, footnotes.xml, endnotes.xml and settings.xml. */
-function readDocx(file, scratch) {
+export function readDocx(file, scratch) {
   const out = path.join(scratch, `docx-${Date.now()}.json`)
   const ps = `$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -71,6 +71,24 @@ $z.Dispose(); $fs.Dispose()
   const body = documentXml.split(/<w:body>/)[1] ?? ''
   const paragraphs = body.split('</w:p>').slice(0, -1).map((p) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join(''))
   return { paragraphs, documentXml, footnotesXml, stylesXml, numberingXml, endnotesXml: json['word/endnotes.xml'] ?? '', settingsXml: json['word/settings.xml'] ?? '' }
+}
+
+let writtenDocx = 0
+/** Writes a .docx holding `files` (part name -> XML). */
+export function writeDocxParts(target, files, scratch) {
+  const parts = path.join(scratch, `written-docx-${Date.now()}-${++writtenDocx}`)
+  for (const [name, xml] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(parts, name)), { recursive: true })
+    fs.writeFileSync(path.join(parts, name), xml, 'utf8')
+  }
+  // entries named with '/' (Windows PowerShell's ZipFile.CreateFromDirectory writes '\\', which is not a package part name)
+  const entries = Object.keys(files).map((name) => `@('${name}', '${path.join(parts, name)}')`).join(', ')
+  const zip = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+    `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression; if (Test-Path '${target}') { Remove-Item '${target}' }
+$fs = [IO.File]::Open('${target}', 'CreateNew'); $z = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create)
+foreach ($e in @(${entries})) { $w = $z.CreateEntry($e[0]).Open(); $b = [IO.File]::ReadAllBytes($e[1]); $w.Write($b, 0, $b.Length); $w.Dispose() }
+$z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
+  if (zip.status !== 0) throw new Error('writing the docx failed: ' + zip.stderr)
 }
 
 /** The run properties (<w:rPr>) of the run (<w:r>) whose text holds `text`, or null. */
@@ -2856,19 +2874,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
   /** Writes a notebook file holding `files` (part name -> XML) and opens it in a tab of its own. */
   async function openWrittenNotebook(id, title, files) {
     const target = path.join(folder, `${title}.docx`)
-    const parts = path.join(scratch, `written-notebook-${id}-${Date.now()}`)
-    for (const [name, xml] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(parts, name)), { recursive: true })
-      fs.writeFileSync(path.join(parts, name), xml, 'utf8')
-    }
-    // entries named with '/' (Windows PowerShell's ZipFile.CreateFromDirectory writes '\\', which is not a package part name)
-    const entries = Object.keys(files).map((name) => `@('${name}', '${path.join(parts, name)}')`).join(', ')
-    const zip = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-      `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression; if (Test-Path '${target}') { Remove-Item '${target}' }
-$fs = [IO.File]::Open('${target}', 'CreateNew'); $z = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create)
-foreach ($e in @(${entries})) { $w = $z.CreateEntry($e[0]).Open(); $b = [IO.File]::ReadAllBytes($e[1]); $w.Write($b, 0, $b.Length); $w.Dispose() }
-$z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
-    if (zip.status !== 0) throw new Error('writing the docx failed: ' + zip.stderr)
+    writeDocxParts(target, files, scratch)
     await page.evaluate(([id, title]) => {
       window.__khTestNotebookBooks = { ...window.__khTestNotebookBooks, [id]: { title, categoryPath: [] } }
       window.__khTest.tabStore.openTab({ route: '/notebooks', bookId: id, title })

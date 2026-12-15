@@ -33,6 +33,14 @@ public sealed class LocateDocumentsArgs
     public string? Sort { get; set; }
 }
 
+/// <summary>Args for <c>convertFileToDocx</c>: the file, and the .docx to write.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ConvertFileToDocxArgs
+{
+    public string? FilePath { get; set; }
+    public string? TargetPath { get; set; }
+}
+
 /// <summary>Args for <c>openLocalFile</c> (a local file path to authorize for serving), <c>cancelLocalFileConversion</c> and <c>localFileConversionProgress</c>.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class OpenLocalFileArgs
