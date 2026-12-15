@@ -288,7 +288,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    * Another holder (a notebook's editing) changed the copy under the same id. Fetches begun before are stale (the epoch).
    * The changed blocks still numbered are marked stale (fetched again on screen; their drawing stays meanwhile), the
    * blocks after move by what was added or removed - the cache is never emptied, the window never blanks - and are
-   * marked stale too when the count changed (list numbers). This view's own drawn edits (`origin`) are drawn here
+   * marked stale too when the count or a list item changed (list numbers). This view's own drawn edits (`origin`) are drawn here
    * already: typing is only marked to be fetched when next asked (the caret stays); an Enter or a join has its blocks
    * and those after fetched again (notes, list numbers).
    */
@@ -338,11 +338,14 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       }
     } else {
       cache.splice(change.first, change.oldLast, change.newLast, withIndex)
-      if (change.newLast !== change.oldLast) markStaleFrom(change.newLast + 1)
+      const isRenumbered = change.renumbersLists && change.newLast === change.oldLast
+      if (change.newLast !== change.oldLast || isRenumbered) markStaleFrom(change.newLast + 1)
       blockCount.value = held.summary.blockCount + localDelta
       for (const listener of [...spliceListeners]) listener(change.first, change.oldLast, change.newLast, change.madeBy === origin)
       refetchVersion.value++
       blocksChanged(change.first, change.oldLast, change.newLast)
+      // nothing after moved: only read again
+      if (isRenumbered && change.newLast + 1 < blockCount.value) blocksChanged(change.newLast + 1, blockCount.value - 1, blockCount.value - 1, false, true)
     }
     if (summary.value.blockCount !== blockCount.value)
       summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }

@@ -970,6 +970,90 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     }
   })
 
+  await check('notebook: Tab / Shift+Tab over several selected list items: every item a level, one undo, the selection kept; plain paragraphs stay', async () => {
+    const idle = () => waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
+    await caretToEnd()
+    await idle()
+    const blocksBefore = (await fdv()).blockCount
+    const texts = ['פריט אלף', 'פריט בית', 'פריט גימל', 'שורה פשוטה', 'פריט דלת']
+    /** label|text of each of the check's rows, and the text selected. */
+    const state = () => page.evaluate((texts) => ({
+      rows: texts.map((text) => {
+        const root = [...document.querySelectorAll('[data-fast-doc-view-text-root]')].filter((r) => r.textContent.includes(text)).at(-1)
+        return root ? root.querySelector('.list-marker')?.textContent.trim() ?? '-' : null
+      }).join(' '),
+      selected: texts.filter((text) => getSelection().toString().includes(text)).length,
+      tabs: document.querySelector('[contenteditable="true"]')?.textContent.split('\t').length,
+    }), texts)
+    const want = async (what, rows, selected) => {
+      let last = null
+      await waitFor(what, async () => { last = await state(); return (await fdv()).editorIdle === true && last.rows === rows && (selected === undefined || last.selected === selected) }, 10_000)
+        .catch((e) => { throw new Error(`${e.message}: ${JSON.stringify(last)}, wanted "${rows}", ${selected} selected`) })
+    }
+    try {
+      await page.keyboard.press('Enter')
+      await page.keyboard.type(`1. ${texts[0]}`, { delay: 15 })
+      for (const text of [texts[1], texts[2]]) { await page.keyboard.press('Enter'); await page.keyboard.type(text, { delay: 15 }) }
+      await page.keyboard.press('Enter')
+      await page.keyboard.press('Enter')
+      await page.keyboard.type(texts[3], { delay: 15 })
+      await page.keyboard.press('Enter')
+      await page.keyboard.type(`1. ${texts[4]}`, { delay: 15 })
+      await want('the list typed', '1. 2. 3. - 1.')
+      const { tabs } = await state()
+      // the second and third items, the plain paragraph and the last item
+      for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowUp')
+      await page.keyboard.press('Shift+Home')
+      await want('four paragraphs selected', '1. 2. 3. - 1.', 4)
+      await page.keyboard.press('Tab')
+      await want('Tab: the items a level down, the selection kept', '1. a. b. - a.', 4)
+      // two more while the edits are held back: the second Tab comes before the first one's edit is made
+      await page.evaluate(() => { window.__fdvEditGate = new Promise((resolve) => { window.__fdvReleaseEdits = resolve }) })
+      try {
+        await page.keyboard.press('Tab')
+        await page.keyboard.press('Tab')
+        const waiting = (await fdv()).editorPendingInputs
+        if (!(waiting >= 2)) throw new Error(`the two Tabs did not wait together (${waiting} pending)`)
+      } finally {
+        await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
+      }
+      await want('two more at once', '1. 1. 2. - 1.', 4)
+      await page.keyboard.press('Shift+Tab')
+      await page.keyboard.press('Shift+Tab')
+      await page.keyboard.press('Shift+Tab')
+      await want('three Shift+Tab: the first level', '1. 2. 3. - 1.', 4)
+      await page.keyboard.press('Shift+Tab')
+      await idle()
+      await sleep(300)
+      await want('Shift+Tab at the first level changes nothing', '1. 2. 3. - 1.', 4)
+      await page.keyboard.press('Tab')
+      await want('Tab again', '1. a. b. - a.', 4)
+      if ((await state()).tabs !== tabs) throw new Error('a tab was typed into the text')
+      await page.keyboard.press('Control+z')
+      await want('one undo: all of them back', '1. 2. 3. - 1.')
+      await page.keyboard.press('Control+y')
+      await want('redo', '1. a. b. - a.')
+      const d = await saveAndRead((x) => texts.every((text) => x.paragraphs.includes(text)), 'the list levels')
+      const levels = texts.map((text) => paragraphOf(d.documentXml, text).match(/<w:ilvl w:val="(\d)"/)?.[1] ?? '-').join(' ')
+      if (levels !== '0 1 1 - 1') throw new Error(`the docx levels are ${levels}`)
+      // one item selected from its start: it alone moves, and the item after it, not in the edit, is numbered again
+      await page.keyboard.press('Control+z')
+      await want('undone again', '1. 2. 3. - 1.')
+      await caretToEnd()
+      for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowUp')
+      await page.keyboard.press('End')
+      await page.keyboard.press('Shift+Home')
+      await want('the second item selected', '1. 2. 3. - 1.', 1)
+      await page.keyboard.press('Tab')
+      await want('the item after the moved one is numbered again', '1. a. 2. - 1.', 1)
+      return 'every selected item moved, labels right (the item after too), selection kept, quick Tabs, one undo, plain paragraph untouched; docx levels 0 1 1 - 1'
+    } finally {
+      for (let i = 0; i < 80 && (await fdv()).blockCount > blocksBefore; i++) { await page.keyboard.press('Control+z'); await sleep(80); await idle() }
+      await caretToEnd()
+      await idle()
+    }
+  })
+
   await check('notebook: Ctrl+R in the editor aligns right and never reloads the page (a real OS key: the browser\'s own accelerators see it)', async () => {
     if (!process.env.CI) return { notChecked: 'a real OS key is pressed on the CI runner only' }
     await caretToEnd()
@@ -2587,11 +2671,32 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     return `paragraph ${Math.round(first.rowHeight)} px in a ${Math.round(first.viewHeight)} px viewport; hidden match centred (middle at ${Math.round(mid)} px); shown match not scrolled`
   })
 
+  /** Writes a notebook file holding `files` (part name -> XML) and opens it in a tab of its own. */
+  async function openWrittenNotebook(id, title, files) {
+    const target = path.join(folder, `${title}.docx`)
+    const parts = path.join(scratch, `written-notebook-${id}-${Date.now()}`)
+    for (const [name, xml] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(parts, name)), { recursive: true })
+      fs.writeFileSync(path.join(parts, name), xml, 'utf8')
+    }
+    // entries named with '/' (Windows PowerShell's ZipFile.CreateFromDirectory writes '\\', which is not a package part name)
+    const entries = Object.keys(files).map((name) => `@('${name}', '${path.join(parts, name)}')`).join(', ')
+    const zip = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+      `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression; if (Test-Path '${target}') { Remove-Item '${target}' }
+$fs = [IO.File]::Open('${target}', 'CreateNew'); $z = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create)
+foreach ($e in @(${entries})) { $w = $z.CreateEntry($e[0]).Open(); $b = [IO.File]::ReadAllBytes($e[1]); $w.Write($b, 0, $b.Length); $w.Dispose() }
+$z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
+    if (zip.status !== 0) throw new Error('writing the docx failed: ' + zip.stderr)
+    await page.evaluate(([id, title]) => {
+      window.__khTestNotebookBooks = { ...window.__khTestNotebookBooks, [id]: { title, categoryPath: [] } }
+      window.__khTest.tabStore.openTab({ route: '/notebooks', bookId: id, title })
+    }, [id, title])
+  }
+
   await check('notebook: find never takes part of a custom note mark (w:customMarkFollows), page and service agree', async () => {
     // a notebook file holding "אב", a footnote whose custom mark is "גד", then "הו" (as Word writes a custom mark)
     const markTitle = 'מחברת סימון'
     const markFile = path.join(folder, `${markTitle}.docx`)
-    const parts = path.join(scratch, `custom-mark-${Date.now()}`)
     const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
     const files = {
       '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>',
@@ -2600,22 +2705,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
       'word/document.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body><w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>אב</w:t></w:r><w:r><w:footnoteReference w:customMarkFollows="1" w:id="1"/><w:t>גד</w:t></w:r><w:r><w:t>הו</w:t></w:r></w:p><w:sectPr/></w:body></w:document>`,
       'word/footnotes.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes ${W}><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote><w:footnote w:id="1"><w:p><w:r><w:t>הערה בסימן</w:t></w:r></w:p></w:footnote></w:footnotes>`,
     }
-    for (const [name, xml] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(parts, name)), { recursive: true })
-      fs.writeFileSync(path.join(parts, name), xml, 'utf8')
-    }
-    // entries named with '/' (Windows PowerShell's ZipFile.CreateFromDirectory writes '\\', which is not a package part name)
-    const entries = Object.keys(files).map((name) => `@('${name}', '${path.join(parts, name)}')`).join(', ')
-    const zip = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-      `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression; if (Test-Path '${markFile}') { Remove-Item '${markFile}' }
-$fs = [IO.File]::Open('${markFile}', 'CreateNew'); $z = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create)
-foreach ($e in @(${entries})) { $w = $z.CreateEntry($e[0]).Open(); $b = [IO.File]::ReadAllBytes($e[1]); $w.Write($b, 0, $b.Length); $w.Dispose() }
-$z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
-    if (zip.status !== 0) throw new Error('writing the custom-mark docx failed: ' + zip.stderr)
-    await page.evaluate(([id, title]) => {
-      window.__khTestNotebookBooks = { ...window.__khTestNotebookBooks, [id]: { title, categoryPath: [] } }
-      window.__khTest.tabStore.openTab({ route: '/notebooks', bookId: id, title })
-    }, [BOOK_ID + 1, markTitle])
+    await openWrittenNotebook(BOOK_ID + 1, markTitle, files)
     await waitFor('the custom-mark notebook drawn', async () => (await pageParagraphs(page)).includes('אבגדהו'), 30_000)
       .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
     // the continuous view (an earlier check may leave Pages on), drawn again
@@ -2673,6 +2763,63 @@ $z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
       throw new Error(`saved after replacing the whole mark: a reference or an orphan note body is left: ${savedMark.footnotesXml.slice(0, 600)}`)
     await page.keyboard.press('Escape')
     return `matches (service, page): ${JSON.stringify(counted)}; Replace All of part of the mark ${disabled ? 'disabled' : 'changed nothing'}; of the whole mark: "אבשהו", the reference gone`
+  })
+
+  await check('notebook: Enter on an empty list item that ends a section: out of the list, the section break stays in it (page, undo, docx)', async () => {
+    const title = 'מחברת מקטע'
+    const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    const main = 'application/vnd.openxmlformats-officedocument.wordprocessingml'
+    const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    const section = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>'
+    const item = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>'
+    await openWrittenNotebook(BOOK_ID + 2, title, {
+      '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${main}.document.main+xml"/><Override PartName="/word/numbering.xml" ContentType="${main}.numbering+xml"/></Types>`,
+      '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relationships}/officeDocument" Target="word/document.xml"/></Relationships>`,
+      'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relationships}/numbering" Target="numbering.xml"/></Relationships>`,
+      'word/numbering.xml': `${head}<w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
+      'word/document.xml': `${head}<w:document ${W}><w:body><w:p><w:pPr>${item}<w:bidi/></w:pPr><w:r><w:t>לפני המעבר</w:t></w:r></w:p><w:p><w:pPr>${item}<w:bidi/>${section}</w:pPr></w:p><w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>אחרי המעבר</w:t></w:r></w:p><w:sectPr/></w:body></w:document>`,
+    })
+    /** The notebook's rows around the break: text, label, whether the row draws the section break; the caret's row marked. */
+    const rows = () => page.evaluate(() => {
+      const all = [...document.querySelectorAll('[data-index]')].filter((row) => row.offsetParent)
+      const from = all.findIndex((row) => row.textContent.includes('לפני המעבר'))
+      const anchor = getSelection().anchorNode
+      return from < 0 ? null : all.slice(from).map((row) => {
+        const root = row.querySelector('[data-fast-doc-view-text-root]')
+        const copy = root?.cloneNode(true)
+        for (const locked of copy?.querySelectorAll('[contenteditable="false"], .list-marker') ?? []) locked.remove()
+        return { text: (copy?.textContent ?? '').replace(/\u200b/g, '').trim(), item: !!row.querySelector('.list-marker'), break: !!row.querySelector('.section-break'), caret: row.contains(anchor) }
+      }).slice(0, 4)
+    })
+    const want = async (what, second, more = () => true) => {
+      let last = null
+      await waitFor(what, async () => {
+        last = await rows()
+        return last && (await fdv())?.editorIdle === true && last[0].item && last[1]?.text === '' && last[1].break && last[1].item === second && last[2]?.text === 'אחרי המעבר' && !last[2].break && more(last)
+      }, 15_000).catch((e) => { throw new Error(`${e.message}: rows ${JSON.stringify(last)}`) })
+    }
+    await page.evaluate(() => window.__fastDocViewTest?.setPagesView(false))
+    await waitFor('the section notebook drawn', async () => (await rows())?.length >= 3, 30_000)
+    await page.locator('[data-fast-doc-view-text-root]:visible', { hasText: 'לפני המעבר' }).first().click()
+    await page.keyboard.press('End')
+    await page.keyboard.press('ArrowDown')
+    await want('the caret in the empty item', true, (r) => r[1].caret)
+    await page.keyboard.press('Enter')
+    await want('Enter: no list item, the break in the same paragraph, no paragraph added', false, (r) => r[1].caret)
+    await page.keyboard.press('Control+z')
+    await want('undo: the item again', true)
+    await page.keyboard.press('Control+y')
+    await want('redo', false)
+    await page.keyboard.press('Control+s')
+    let saved = null
+    await waitFor('saved', async () => {
+      try { saved = readDocx(path.join(folder, `${title}.docx`), scratch).documentXml } catch { return false }
+      return (saved.match(/<w:numPr>/g) ?? []).length === 1
+    }, 20_000, 500).catch(() => { throw new Error(`saved: ${saved}`) })
+    const paragraphs = saved.split('</w:p>')
+    if (paragraphs.length !== 4 || !paragraphs[1].includes(section) || paragraphs[0].includes('sectPr') || paragraphs[2].includes('sectPr')) throw new Error(`the section break is not where it was: ${saved}`)
+    return 'the item left the list in place; its section break stayed in page, undo, redo and docx'
   })
 
   await check('notebook: no console errors', async () => {

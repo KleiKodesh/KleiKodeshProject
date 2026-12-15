@@ -94,6 +94,8 @@ public sealed class FastDocViewEditArgs
     public int? IndentEnd { get; set; }
     public int? FirstLine { get; set; }
     public int IndentSteps { get; set; }
+    /// <summary>"paragraph": <see cref="IndentSteps"/> for the range's list items alone (Tab / Shift+Tab over a selection).</summary>
+    public bool ListItemsOnly { get; set; }
     public int? SpaceBefore { get; set; }
     public int? SpaceAfter { get; set; }
     public int? Line { get; set; }
@@ -306,6 +308,8 @@ public sealed class FastDocViewEditResult
     public int SkippedTables { get; set; }
     /// <summary>"replaceMatches": how many matches were replaced (0: nothing changed, no undo step).</summary>
     public int Replaced { get; set; }
+    /// <summary>"paragraph" with indent steps: the range holds a list item (changed, or at its first / last level already).</summary>
+    public bool HasListItem { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
     public int NoteVersion { get; set; }
     /// <summary>"insertNote": the new reference's place among the paragraph's note references (the note editor opens on it); else -1.</summary>
@@ -491,7 +495,7 @@ public sealed partial class FastDocViewOpenDocuments
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetFormat(args.EndBlock, new DocxParagraphFormat
                     {
                         Alignment = args.Alignment, RightToLeft = args.RightToLeft, IndentStart = args.IndentStart, IndentEnd = args.IndentEnd,
-                        FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
+                        FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, ListItemsOnly = args.ListItemsOnly, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
                         Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
                         DeleteTextStart = args.DeleteTextStart,
                     }, args.Offset, args.EndOffset)));
@@ -573,7 +577,7 @@ public sealed partial class FastDocViewOpenDocuments
             {
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
-                UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
+                UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced, HasListItem = outcome.HasListItem,
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });

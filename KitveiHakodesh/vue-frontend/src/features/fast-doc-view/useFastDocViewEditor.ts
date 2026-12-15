@@ -43,7 +43,11 @@ type TypingKind = 'insert' | 'delete'
 /** Fields of a one-paragraph "text" edit besides its place and text: a caret format, a continued typing step. */
 type TypedTextFields = FastDocViewRunFormat & { continuesUndoStep?: boolean; clearFormat?: boolean }
 /** A virtual selection: its ends, and the DOM selection drawn for it (the mounted part). */
-type VirtualSelection = { start: Edge; end: Edge; shown: { start: [Node, number]; end: [Node, number] } | null }
+type VirtualSelection = {
+  start: Edge; end: Edge; shown: { start: [Node, number]; end: [Node, number] } | null
+  /** One object for a selection and its copies (moved with the blocks): a Tab replaced it, so an input that took it before that acts at the caret the Tab left. */
+  fate?: { isReplaced: boolean }
+}
 /** A selection taken at a key press (a cut queued behind a landing caret): moved with the blocks until it runs. */
 type CapturedSelection = { selected: VirtualSelection | null; places: [Place, Place] | null }
 
@@ -190,7 +194,7 @@ export function useFastDocViewEditor(options: {
     modelCaret = null      // a selection made now (by the user or put back by code) is where the next key goes
     const root = host.value
     const selection = hostWindow.getSelection()
-    virtual = { start, end, shown: null }
+    virtual = { start, end, shown: null, fate: { isReplaced: false } }
     if (!root || !selection) return
     draw(selection, root)
     if (selection.rangeCount === 0) return
@@ -236,6 +240,7 @@ export function useFastDocViewEditor(options: {
 
   /** The ends of what an input acts on: the virtual selection's (`snapshot`, taken when the input came), else the DOM's. */
   async function rangeOf(snapshot: VirtualSelection | null): Promise<[Place, Place] | null> {
+    if (snapshot?.fate?.isReplaced) return modelCaret ? [modelCaret, modelCaret] : selectionPlaces()
     if (snapshot) return [await placeOfEdge(snapshot.start), await placeOfEdge(snapshot.end)]
     return selectionPlaces()
   }
@@ -417,10 +422,48 @@ export function useFastDocViewEditor(options: {
     return { block, offset: 0 }
   }
 
-  /** The item shows nothing but its label: no text, and no part the text does not count (a picture, a note's mark, a field, a link). */
+  /**
+   * Tabs pressed one after another on one selection: the keys still waiting act on the selection the first one had, not on
+   * a drawing being redrawn. `range`: its places; `isOver`: it held no list item, so the first Tab replaced it.
+   */
+  interface LevelTabs { target: CapturedSelection; range: [Place, Place] | null; isOver: boolean }
+  /** The last Tab over a selection (`acts`: userActs at its key), until the selection is back. */
+  let levelTabs: { tabs: LevelTabs; acts: number } | null = null
+  /**
+   * Tab / Shift+Tab over a selection of several paragraphs, or of one item from its start: every list item in it moves a
+   * level, one edit and one undo step, the selection kept; plain paragraphs between stay (LibreOffice docnum.cxx
+   * SwDoc::NumUpDown changes the nodes with a list rule alone; what Word does with them: no source found). An item at its
+   * first / last level stays there (LibreOffice then changes none). False: no list item in it, nothing was changed.
+   */
+  async function changeListLevels(target: CapturedSelection, range: [Place, Place], steps: number, acts: number): Promise<boolean> {
+    const [start, end] = range
+    // a selection that ends before the last paragraph's first character takes nothing of it (its end mark is not selected),
+    // but one to the document's end takes its last paragraph, empty too
+    let last = end.block
+    if (last > start.block && ((end.offset === 0 && target.selected?.end !== 'documentEnd') || kindAt(last) === 'other')) last = Math.max(start.block, previousParagraph(last))
+    // a table alone has no item to move (the service refuses it)
+    if (last === start.block && (kindAt(last) ?? 'paragraph') !== 'paragraph') return false
+    const drawn = drawingsOf([start.block, end.block])
+    let before: (string | null)[] | null = null
+    try {
+      const result = await editHere({ action: 'paragraph', block: start.block, offset: 0, endBlock: last, endOffset: 0, indentSteps: steps, listItemsOnly: true })
+      if (!result.hasListItem) return false
+      if (result.caretBlock >= 0) before = drawn
+    } catch (error) {
+      const refusal = formatRefusal(error)
+      if (!refusal) throw error
+      showToast(refusal, { variant: 'error', duration: 6000 })
+    }
+    void restoreSelection(target, range, before, acts)
+      .catch((error) => console.error('[FastDocView] putting the selection back after a list level change failed', { range, error }))
+      .finally(() => { if (levelTabs?.acts === acts) levelTabs = null })      // a later Tab keeps it
+    return true
+  }
+
+  /** The item shows nothing but its label (and the section break it ends): no text, and no part the text does not count (a picture, a note's mark, a field, a link). */
   function showsOnlyItsLabel(root: Element): boolean {
     const copy = root.cloneNode(true) as Element
-    for (const label of copy.querySelectorAll('.list-marker')) label.remove()
+    for (const label of copy.querySelectorAll('.list-marker, .section-break')) label.remove()
     return !copy.querySelector(FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR) && (copy.textContent ?? '').replace(/[\s\u200b]/g, '') === ''
   }
   /** Paragraph `block` is an empty list item (its drawing from the file read when its text is empty: one block). */
@@ -1845,6 +1888,7 @@ export function useFastDocViewEditor(options: {
           const range = selected ? await rangeOf(selected) : places
           if (!range) return null
           const [start, end] = range
+          if (samePlace(start, end)) return selected?.fate?.isReplaced ? start : null      // replaced meanwhile (a Tab): nothing to copy, the clipboard stays
           await writeSelectionToClipboard(start, end)
           written = true
           resolve(true)
@@ -2117,14 +2161,33 @@ export function useFastDocViewEditor(options: {
     } else if (event.key === 'Tab' && !control && !event.altKey) {
       event.preventDefault()
       const back = event.shiftKey
+      const acts = userActs      // this key's own count, also when its turn comes later
       inTurn(() => {
-        const selected = virtual
-        virtual = null
+        const again = levelTabs?.acts === acts - 1 ? levelTabs.tabs : null
+        const target = again?.target ?? captureSelection()
+        const tabs: LevelTabs | null = again ?? (target && { target, range: null, isOver: false })
+        levelTabs = tabs && { tabs, acts }
         const queuedMoves = caretMoves
         run(async () => {
-          const model = selected ? null : modelCaretFor(queuedMoves)
-          const places = model ? [model, model] as const : await rangeOf(selected)
+          const selected = tabs && !tabs.isOver ? tabs.target.selected : null
+          const model = selected || tabs?.range ? null : modelCaretFor(queuedMoves)
+          const places = model ? [model, model] as const : tabs?.range ?? await rangeOf(selected)
           if (!places) return null
+          const reachesItems = places[0].block !== places[1].block || (places[0].offset === 0 && places[1].offset > 0 && kindAt(places[0].block) !== 'table')
+          if (tabs && !tabs.isOver && reachesItems) {
+            tabs.range = [places[0], places[1]]
+            if (await changeListLevels(tabs.target, tabs.range, back ? -1 : 1, acts)) return null
+          }
+          // the selection is replaced (while its items change level a virtual one stays: a key typed meanwhile replaces all of it)
+          if (tabs) {
+            tabs.isOver = true
+            tabs.range = null
+            if (levelTabs?.acts === acts) levelTabs = null
+          }
+          if (selected) {
+            if (selected.fate) selected.fate.isReplaced = true
+            if (virtual?.fate === selected.fate) virtual = null
+          }
           if (places[0].block === places[1].block && kindAt(places[0].block) === 'table') return stepCell(places, back, !!model)
           // at a list item's start: the item's level (LibreOffice edtwin.cxx KEY_TAB -> NumDown / NumUp), not a tab
           if (samePlace(places[0], places[1]) && places[0].offset === 0 && await isListItem(places[0].block)) {

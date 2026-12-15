@@ -29,6 +29,8 @@ export interface FastDocViewEditResult {
   skippedTables: number
   /** 'replaceMatches': how many matches were replaced (0: nothing changed, no undo step) */
   replaced?: number
+  /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
+  hasListItem?: boolean
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
   noteVersion?: number
   /** 'insertNote': the new reference's place among the paragraph's note references (the note editor opens on it) */
@@ -193,6 +195,8 @@ export interface FastDocViewParagraphFormat {
   indentEnd?: number
   firstLine?: number
   indentSteps?: number
+  /** `indentSteps` for the range's list items alone (Tab / Shift+Tab over a selection): plain paragraphs and tables stay. */
+  listItemsOnly?: boolean
   spaceBefore?: number
   spaceAfter?: number
   line?: number
