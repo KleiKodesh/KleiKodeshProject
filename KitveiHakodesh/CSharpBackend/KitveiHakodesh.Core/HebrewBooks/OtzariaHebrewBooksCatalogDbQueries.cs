@@ -30,6 +30,11 @@ namespace KitveiHakodesh.Core.HebrewBooks
             "WHERE o.otzaria_id = @bookId " +
             "ORDER BY o.is_best DESC, CASE o.confidence WHEN 'certain' THEN 0 ELSE 1 END, h.title";
 
+        // The other way: the books one scan holds (often several - the volumes of a set), sure matches first, in library order.
+        private const string TextBooksOfScanSql =
+            "SELECT otzaria_id FROM otzaria_hebrew_books WHERE hb_id = @hbId " +
+            "ORDER BY CASE confidence WHEN 'certain' THEN 0 ELSE 1 END, otzaria_id";
+
         // Zayit's schema has no version_line table; Otzaria's does (steering: detect by structure).
         private const string IsOtzariaShapedSql =
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'version_line'";
@@ -92,6 +97,20 @@ namespace KitveiHakodesh.Core.HebrewBooks
                 });
             }
             return editions;
+        }
+
+        /// <summary>The ids of the Otzaria books a HebrewBooks scan is an edition of (one lookup by hb_id, the table's key).
+        /// Ids only: the map's titles are older than the library's, and a few of its books are gone from it.</summary>
+        public List<int> TextBooksOf(int hebrewBooksId)
+        {
+            var books = new List<int>();
+            using var connection = SqliteConnectionFactory.OpenCorpusRead(_databasePath);
+            using var command = connection.CreateCommand();
+            command.CommandText = TextBooksOfScanSql;
+            command.Parameters.AddWithValue("@hbId", hebrewBooksId);
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) books.Add(reader.GetInt32(0));
+            return books;
         }
     }
 }

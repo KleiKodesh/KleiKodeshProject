@@ -3027,6 +3027,19 @@ namespace KitveiHakodesh.Core.SeforimDb
                 return rows;
             }
 
+            /// <summary>Per other book with dependant-type links into this one (declared or not): how many.</summary>
+            internal List<(int SourceBookId, long Count)> ReadDependantLinkCountsInto(int bookId, List<int> typeIds)
+            {
+                var rows = new List<(int, long)>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.DependantLinkCountsInto(typeIds.Count);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                for (int i = 0; i < typeIds.Count; i++) cmd.Parameters.AddWithValue("@c" + i, typeIds[i]);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) rows.Add((r.GetInt32(0), r.GetInt64(1)));
+                return rows;
+            }
+
             /// <summary>The books whose book_base_text row names one of the given bases, by id.</summary>
             internal List<int> ReadBooksBasedOn(IReadOnlyCollection<int> baseBookIds)
             {

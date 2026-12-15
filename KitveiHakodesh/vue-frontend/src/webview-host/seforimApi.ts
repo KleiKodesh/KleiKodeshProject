@@ -229,6 +229,24 @@ export async function getHebrewBooksEditions(
   }
 }
 
+/** A text book that a scanned edition (a PDF) is an edition of. */
+export interface ScannedEditionTextBook {
+  bookId: number
+  title: string
+  /** Found only by its title: it may be another author's book of the same name. */
+  byName?: boolean
+}
+
+/** The text books the PDF is an edition of, by its HebrewBooks id or its path - else the book titled one of `names`; [] when none. */
+export async function getScannedEditionTextBooks(pdf: { hbId?: string | null; filePath?: string | null; names?: string[] }): Promise<ScannedEditionTextBook[]> {
+  const result = await seforimOp<{ books: ScannedEditionTextBook[] }>('getScannedEditionTextBooks', {
+    hbId: pdf.hbId ?? null,
+    filePath: pdf.filePath ?? null,
+    names: pdf.names ?? [],
+  })
+  return result.books ?? []
+}
+
 /** The user's own scanned editions of a book, newest first; [] on any failure. */
 export async function listUserEditions(bookId: number, localFolder?: string | null): Promise<UserEdition[]> {
   if (bookId <= 0) return []

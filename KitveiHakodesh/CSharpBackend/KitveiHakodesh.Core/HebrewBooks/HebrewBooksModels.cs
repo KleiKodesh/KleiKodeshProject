@@ -44,6 +44,16 @@ namespace KitveiHakodesh.Core.HebrewBooks
         public bool IsOnDisk { get; set; }
     }
 
+    /// <summary>A text book of the library that a scanned edition (a PDF) is an edition of.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class ScannedEditionTextBook
+    {
+        public int BookId { get; set; }
+        public string Title { get; set; } = "";
+        /// <summary>Found only by its title: it may be another author's book of the same name.</summary>
+        public bool ByName { get; set; }
+    }
+
     /// <summary>Why an acquire did not produce a file. The caller turns this into a message —
     /// Core never phrases one (project rule 3).</summary>
     public enum HebrewBookAcquireFailure

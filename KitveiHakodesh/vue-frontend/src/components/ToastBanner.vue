@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount } from 'vue'
 import { useToast } from '@/composables/useToast'
+import { IconDismiss16Regular } from '@iconify-prerendered/vue-fluent'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 
 // Global toast, Fluent 2 style: a compact card anchored to the bottom corner,
@@ -8,9 +9,15 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 // with `import { showToast } from '@/composables/useToast'`.
 // Also mounted in each detached window (DetachedWindow.vue): each copy shows the
 // banner only when it was raised in its own window.
-const { message, variant, targetWindow, dismissToast } = useToast()
+const { message, variant, progress, onClick, targetWindow, dismissToast } = useToast()
 const hostWindow = useHostWindow()
 const isHere = computed(() => targetWindow.value === hostWindow)
+
+function onBannerClick() {
+  const run = onClick.value
+  dismissToast()
+  run?.()
+}
 
 onBeforeUnmount(() => {
   if (isHere.value) dismissToast()
@@ -25,7 +32,7 @@ onBeforeUnmount(() => {
         class="toast"
         :class="`toast-${variant}`"
         role="status"
-        @click="dismissToast"
+        @click="onBannerClick"
       >
         <span class="toast-icon" aria-hidden="true">
           <!-- success -->
@@ -41,7 +48,24 @@ onBeforeUnmount(() => {
             <path d="M10 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm0 7a.75.75 0 0 0-.74.65l-.01.1v3.5a.75.75 0 0 0 1.49.1l.01-.1V9.75A.75.75 0 0 0 10 9Zm0-3a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"/>
           </svg>
         </span>
-        <span class="toast-text">{{ message }}</span>
+        <span class="toast-text">
+          {{ message }}
+          <span v-if="progress !== null" class="toast-progress">
+            <span
+              class="toast-progress-track"
+              role="progressbar"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              :aria-valuenow="progress"
+            >
+              <span class="toast-progress-fill" :style="{ width: `${progress}%` }" />
+            </span>
+            <span class="toast-progress-percent">{{ progress }}%</span>
+          </span>
+        </span>
+        <button v-if="onClick" class="toast-close" :title="$t('components.close')" @click.stop="dismissToast()">
+          <IconDismiss16Regular />
+        </button>
       </div>
     </Transition>
   </Teleport>
@@ -86,6 +110,41 @@ onBeforeUnmount(() => {
 .toast-text {
   flex: 1;
   min-width: 0;
+}
+
+.toast-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.toast-progress-track {
+  flex: 1;
+  min-width: 180px;
+  height: 4px;
+  overflow: hidden;
+  background: var(--border-color);
+  border-radius: 2px;
+}
+.toast-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent-color);
+  border-radius: 2px;
+  transition: width 300ms ease;
+}
+.toast-progress-percent {
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
+}
+.toast-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  padding: 2px;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
 }
 
 /* Fluent-ish entrance: slide up + fade, unhurried. */

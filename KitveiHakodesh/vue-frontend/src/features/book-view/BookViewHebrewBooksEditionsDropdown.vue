@@ -31,9 +31,11 @@ import type { HebrewBooksEdition } from '@/webview-host/queries.types'
 const props = defineProps<{
   editions: HebrewBooksEdition[]
   talmudPdfPath: string | null
+  /** No tractate scan on disk, but it can be downloaded: the list offers it. */
+  talmudPdfDownloadable: boolean
 }>()
 
-const emit = defineEmits<{ 'open-change': [isOpen: boolean] }>()
+const emit = defineEmits<{ 'open-change': [isOpen: boolean]; 'download-talmud': [] }>()
 
 const { t } = useI18n()
 
@@ -77,6 +79,11 @@ async function onAddHebrewBook(book: HebrewBook) {
 
 const choices = useBookEditionsChoices(() => props.editions, () => props.talmudPdfPath, () => setOpen(false))
 
+/** Asked of the toolbar: its question and the download outlive this list. */
+function downloadTalmud() {
+  emit('download-talmud')
+}
+
 /**
  * This control as a row of the toolbar's "more" menu: the same list as a submenu - the side-panel
  * options, the reader's own items (the bin at a row's end drops it), the tractate, the catalog
@@ -89,7 +96,9 @@ const MenuBody = defineComponent({
     return () => h(BookViewHebrewBooksPicker, {
       editions: props.editions,
       talmudPdfPath: props.talmudPdfPath,
+      talmudPdfDownloadable: props.talmudPdfDownloadable,
       onPicked: () => emit('close'),
+      onDownloadTalmud: downloadTalmud,
       onAddHebrewBook: openAddDialog,
     })
   },
@@ -117,7 +126,7 @@ const dropdownPositionClass = computed(() => "dropdown-top")
     </button>
 
     <div v-if="isOpen" ref="dropdownRef" class="editions-dropdown" :class="dropdownPositionClass">
-      <BookViewHebrewBooksPicker :editions="editions" :talmud-pdf-path="talmudPdfPath" @picked="setOpen(false)" @add-hebrew-book="openAddDialog" />
+      <BookViewHebrewBooksPicker :editions="editions" :talmud-pdf-path="talmudPdfPath" :talmud-pdf-downloadable="talmudPdfDownloadable" @download-talmud="downloadTalmud" @picked="setOpen(false)" @add-hebrew-book="openAddDialog" />
     </div>
     <BookViewHebrewBooksAddDialog
       v-if="isAddDialogOpen"

@@ -5,7 +5,6 @@ import { useDebounceFn, useEventListener } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import {
   IconSearch20Regular,
-  IconImage20Regular,
   IconInfo20Regular,
   IconPrint20Regular,
   IconLayoutRowTwo20Regular,
@@ -99,7 +98,7 @@ const props = defineProps<{
   hebrewBooksEditions: HebrewBooksEdition[]
   /** Otzaria's scanned tractate PDF on this computer (Talmud Bavli), or null. */
   hebrewBooksTalmudPdfPath: string | null
-  /** No scan on disk, but the library is not Otzaria's: the button offers to download the scans. */
+  /** No scan on disk, but the library is not Otzaria's: the editions list offers to download the scans. */
   hebrewBooksTalmudPdfDownloadable?: boolean
   currentScrollLineIndex: number
   bottomCommentaryVisible?: boolean
@@ -298,16 +297,9 @@ const wordLinkMarkersPresent = ref(false)
  * component - or the toolbar counts room for a control that is not there, or misses one
  * that is and leaves it overflowing the pane.
  */
-// Otzaria's scan of this tractate: this tab moves to the PDF view in the text's place (its own button, whatever the editions list opens in).
 const editionOpen = useBookEditionOpen()
 const localFileStore = useLocalFileStore()
 const paneNavigation = usePaneNavigation()
-function switchToScan() {
-  const filePath = props.hebrewBooksTalmudPdfPath
-  if (filePath) editionOpen.openLocalPdf(filePath, paneNavigation.activeTab.title, 'here')
-  else if (props.hebrewBooksTalmudPdfDownloadable) void askOrOpenScan()
-}
-const scanAvailable = computed(() => !!(props.hebrewBooksTalmudPdfPath || props.hebrewBooksTalmudPdfDownloadable))
 
 // The scans are not on disk (a library other than Otzaria's): ask, then the PDF view downloads them and opens this tractate.
 const askScanDownload = ref(false)
@@ -342,7 +334,6 @@ function isRendered(key: ToolbarOverflowKey): boolean {
     case 'pages-paper': return true
     case 'pages-fit': case 'page-box': return !isVstoEnvironment && !!props.pagesView
     case 'related-books': return props.hasRelatedBooks
-    case 'scanned-pdf': return scanAvailable.value
     // Present even for a book with no commentaries: a panel can show another book's.
     case 'side-commentaries': return !!props.canUseSidePanel
     case 'bottom-commentary': return true
@@ -449,9 +440,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'bottom-commentary':
         items.push({ type: 'checkbox', icon: props.bottomCommentaryVisible ? IconLayoutRowTwoFocusBottom20Filled : IconLayoutRowTwo20Regular, label: bottomCommentaryTitle.value, checked: !!props.bottomCommentaryVisible, onChange: () => { hide(); emit('toggleBottomCommentary') } })
-        break
-      case 'scanned-pdf':
-        items.push({ icon: IconImage20Regular, label: t('bookView.toolbar.switchToScan'), action: () => { hide(); switchToScan() } })
         break
       case 'related-books':
         if (relatedBooksRef.value) items.push(relatedBooksRef.value.moreMenuRow())
@@ -597,15 +585,18 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     >
       <IconSearch20Regular />
     </button>
-    <button
-      v-if="scanAvailable"
-      v-bind="collapseAttrs('scanned-pdf')"
-      class="switch-to-scan"
-      :title="$t('bookView.toolbar.switchToScan')"
-      @click="switchToScan"
-    >
-      <IconImage20Regular />
-    </button>
+    <!-- Scanned editions: the reader's own items, Otzaria's Talmud scan (offered for download when missing), catalog suggestions, and adding more. -->
+    <BookViewHebrewBooksEditionsDropdown
+      v-if="hasHebrewBooksEditions"
+      ref="hebrewBooksEditionsRef"
+      v-bind="collapseAttrs('hebrewbooks-editions')"
+      class="dropdown-host"
+      :editions="hebrewBooksEditions"
+      :talmud-pdf-path="hebrewBooksTalmudPdfPath"
+      :talmud-pdf-downloadable="!!hebrewBooksTalmudPdfDownloadable"
+      @download-talmud="askOrOpenScan"
+      @open-change="(isOpen: boolean) => { if (isOpen) emit('loadMenuLists') }"
+    />
     <BookViewRelatedBooksDropdown
       v-if="hasRelatedBooks"
       ref="relatedBooksRef"
@@ -653,16 +644,6 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       :active-version-id="activeVersionId"
       @open-change="(isOpen: boolean) => { if (isOpen) emit('loadMenuLists') }"
       @select="$emit('selectVersion', $event)"
-    />
-    <!-- Scanned editions: catalog suggestions, the reader's own items, and adding more. -->
-    <BookViewHebrewBooksEditionsDropdown
-      v-if="hasHebrewBooksEditions"
-      ref="hebrewBooksEditionsRef"
-      v-bind="collapseAttrs('hebrewbooks-editions')"
-      class="dropdown-host"
-      :editions="hebrewBooksEditions"
-      :talmud-pdf-path="hebrewBooksTalmudPdfPath"
-      @open-change="(isOpen: boolean) => { if (isOpen) emit('loadMenuLists') }"
     />
 
     </div>

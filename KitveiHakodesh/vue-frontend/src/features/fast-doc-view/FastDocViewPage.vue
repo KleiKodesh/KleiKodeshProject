@@ -28,12 +28,12 @@ import { useBookViewStore, type OutlineBridge, type PdfOutlineEntry } from '@/st
 import { useFastDocViewCommands } from '@/composables/fastDocViewCommands'
 import { useTabStore } from '@/stores/tabStore'
 import { fastDocViewApi, parseFastDocViewOpenFailure } from '@/webview-host/fastDocViewApi'
-import { cancelLocalFileConversion, openFileInDefaultApp, openUrlInSystemBrowser, openLocalFile } from '@/webview-host/bridge'
+import { openFileInDefaultApp, openUrlInSystemBrowser } from '@/webview-host/bridge'
 import { useI18n } from 'vue-i18n'
 import { showToast } from '@/composables/useToast'
 import { isLibraryAppLink, parseBookLink, parseSearchLink, type ParsedBookLink } from '@/utils/appDeepLink'
 import { useHostSearchStore } from '@/stores/hostSearchStore'
-import type { ConversionActionState } from '@/components/ConversionActionButton.vue'
+import { useFastDocViewPdfConversion } from './useFastDocViewPdfConversion'
 import { useFastDocViewDocument } from './useFastDocViewDocument'
 import { useFastDocViewEmbeddedFonts, withoutEmbeddedFonts } from './useFastDocViewEmbeddedFonts'
 import { buildFastDocViewOutline, type FastDocViewOutlineNode } from './fastDocViewOutline'
@@ -1204,42 +1204,17 @@ watch(() => fastDocument.summary.value?.title, (title) => {
 async function retryOpen() {
   if (filePath) await fastDocument.open(filePath, { reachIndex: initialIndex.value })
 }
-/** idle -> busy (converting; the button cancels) -> done (a check; the click opens the result). */
-const pdfState = ref<ConversionActionState>('idle')
-let convertedPdf: { url: string; kind?: 'pdf' | 'html' } | null = null
 /** Only the Word family converts to PDF (Word itself does the conversion); not .txt. */
 // not for a notebook being edited: the PDF would replace this tab (and its unsaved edits) with a frozen copy
 const canOpenAsPdf = !!filePath && !filePath.toLowerCase().endsWith('.txt') && !isEditable
-/** Bumped by a cancel: the conversion that was running no longer opens or reports anything. */
-let openAsPdfGeneration = 0
-async function openAsPdf() {
-  if (!filePath || !canOpenAsPdf || pdfState.value !== 'idle') return
-  pdfState.value = 'busy'
-  showToast(t('fastDocView.convertingToast'))
-  const generation = ++openAsPdfGeneration
-  const restored = await openLocalFile(filePath)
-  if (generation !== openAsPdfGeneration) return
-  if (!restored?.url) {
-    pdfState.value = 'idle'
-    showToast(t('fastDocView.openAsPdfFailed'), { variant: 'error', duration: 6000 })
-    return
-  }
-  convertedPdf = { url: restored.url, kind: restored.kind }
-  pdfState.value = 'done'
-}
-/** Opens the converted PDF in this tab: a navigation, so Back returns here at the same block. */
-async function openConvertedPdf() {
-  if (!filePath || !convertedPdf) return
-  const fileName = filePath.substring(Math.max(filePath.lastIndexOf('\\'), filePath.lastIndexOf('/')) + 1)
-  await savePositionNow()
-  tabStore.updateTab(tabId, {
-    route: convertedPdf.kind === 'html' ? '/html-view' : '/pdf-view',
-    localFileName: fileName,
-    localFilePath: filePath,
-    localFileVirtualUrl: convertedPdf.url,
-    isOtzariaAddin: false,
-  })
-}
+const { pdfState, openAsPdf, openConvertedPdf, cancelOpenAsPdf, dropConvertedPdf } = useFastDocViewPdfConversion({
+  tabId,
+  filePath,
+  canConvert: canOpenAsPdf,
+  savePosition: savePositionNow,
+})
+// The file changed on disk (the document reopened): a PDF converted from the old file is stale.
+watch(() => fastDocument.contentVersion.value, dropConvertedPdf)
 /** The ribbon's File menu (Word's File in a narrow window): the file in Word, in its folder, its details, Delete Notebook. */
 function fileMenuItems(): ContextMenuItem[] {
   const items: ContextMenuItem[] = [{ label: t('fastDocView.openInDefaultApp'), icon: wordIcon('wordDocument'), action: () => { void openInDefaultApp() } }]
@@ -1255,18 +1230,6 @@ function fileMenuItems(): ContextMenuItem[] {
 async function openInDefaultApp() {
   if (!filePath) return
   if (!(await openFileInDefaultApp(filePath))) showToast(t('fastDocView.openInDefaultAppFailed'), { variant: 'error', duration: 6000 })
-}
-// The file changed on disk (the document reopened): a PDF converted from the old file is stale.
-watch(() => fastDocument.contentVersion.value, () => {
-  if (pdfState.value !== 'done') return
-  convertedPdf = null
-  pdfState.value = 'idle'
-})
-function cancelOpenAsPdf() {
-  if (!filePath || pdfState.value !== 'busy') return
-  openAsPdfGeneration++
-  pdfState.value = 'idle'
-  cancelLocalFileConversion(filePath)
 }
 
 // Dev-only test hook (stripped from production builds, like devTestHook.ts): plain data for

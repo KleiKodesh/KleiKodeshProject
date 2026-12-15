@@ -16,11 +16,16 @@
   "zoomOut": "Zoom out (Ctrl-)\nText: {text}% {'|'} Notes: {notes}%\nReset: Ctrl+0",
   "footnote": "Footnote",
   "endnote": "Endnote",
-  "openAsPdf": "Open as PDF (through Word)",
+  "openAsPdf": "Convert to PDF through Word",
   "openAsPdfFailed": "The document could not be opened as PDF",
   "indexBuildFailed": "Only part of the document could be loaded. Open the file again to load the rest.",
   "cancelOpenAsPdf": "Cancel the conversion to PDF",
-  "convertingToast": "The document must first be converted to PDF through Word - please wait...",
+  "pdfConversion": {
+    "startingWord": "Starting Word...",
+    "openingDocument": "Opening the document...",
+    "preparingDocument": "Preparing the document...",
+    "writingPdf": "Creating the PDF..."
+  },
   "openConvertedPdf": "The PDF is ready - click to open it",
   "openInDefaultApp": "Open in the default program",
   "openInDefaultAppFailed": "The file could not be opened in another program",

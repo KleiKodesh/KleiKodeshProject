@@ -132,6 +132,14 @@ namespace KitveiHakodeshLib
                                     && KitveiHakodeshLib.Pdf.WordToPdfConverter.Cancel(cancelPath.GetString()),
                             });
                             break;
+                        // Polled by the page while a conversion runs: the step it is at (0 = none runs).
+                        case "localFileConversionProgress":
+                            _bridge.Reply(id, new
+                            {
+                                stage = root.TryGetProperty("filePath", out var progressPath)
+                                    ? KitveiHakodeshLib.Pdf.WordToPdfConverter.StageOf(progressPath.GetString()) : 0,
+                            });
+                            break;
                         case "openInDefaultApp": _localFile.HandleOpenInDefaultApp(root, id); break;
                         case "revealInFolder": _localFile.HandleRevealInFolder(root, id); break;
                         case "deleteNotebookFile": _localFile.HandleDeleteNotebookFile(root, id); break;

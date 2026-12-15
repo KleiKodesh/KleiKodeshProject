@@ -82,7 +82,7 @@ public sealed class Dispatcher(
         "ping" or "getHttpPort" or "registerOwner" or "releaseOwner" or "stopIfUnowned"
         or "getSeforimDbPath" or "getFtsIndexFolder" or "getUpdateStatus"
         or "ftsIndexingStatus" or "catalogTocStatus" or "localFileIndexStatus" or "hbDownloadProgress"
-        or "indexBuildReasons" or "seforimLibraryDownloadStatus" or "pdfCompressStatus";
+        or "indexBuildReasons" or "seforimLibraryDownloadStatus" or "pdfCompressStatus" or "localFileConversionProgress";
 
     public async Task<byte[]> DispatchAsync(byte[] request, CancellationToken ct)
     {
@@ -1093,6 +1093,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = cancelled }));
                 }
 
+                // Polled by the page while a Word conversion runs: the step it is at.
+                case "localFileConversionProgress":
+                {
+                    var a = MsgPack.De<OpenLocalFileArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new ConversionProgressResult { Stage = wordConversion.StageOf(a.FilePath ?? "") }));
+                }
+
                 // Restore a persisted HB tab: local/cache only, no download. A hit returns a
                 // handle; a miss returns Redownload=true so the client re-runs triggerHbDownload.
                 case "restoreHbPdf":
@@ -1116,6 +1123,38 @@ public sealed class Dispatcher(
                         TalmudPdfPath = tractate.Path,
                         TalmudPdfDownloadable = tractate.Downloadable,
                     }));
+                }
+
+                // The reverse of the editions list: the text books a PDF is an edition of - the reader's own
+                // attachments, Otzaria's tractate scans, the HebrewBooks map - else the book titled like the PDF.
+                case "getScannedEditionTextBooks":
+                {
+                    var a = MsgPack.De<ScannedEditionTextBooksArgs>(req.Args);
+                    string? path = string.IsNullOrWhiteSpace(a.FilePath) ? null : a.FilePath;
+                    string? hbId = !string.IsNullOrWhiteSpace(a.HbId) ? a.HbId
+                        : path is null ? null : HebrewBooksService.BookIdOfFile(path, HebrewBooksLocalFolder.Resolve(null));
+                    var ids = userSettings.BooksOfEdition(path, hbId);
+                    if (path != null && global::KitveiHakodesh.Core.TalmudPdf.TalmudBavliPdfLocator.IsInScansFolder(path))
+                        foreach (var row in seforim.Queries.GetBookIdByExactTitle(Path.GetFileNameWithoutExtension(path)))
+                            if (string.Equals(global::KitveiHakodesh.Core.TalmudPdf.TalmudBavliPdfLocator.TalmudPdfPathOf(row.Id), path, StringComparison.OrdinalIgnoreCase))
+                                ids.Add(row.Id);
+                    ids.AddRange(hebrewBooks.TextBooksOf(hbId));
+                    // The library's own titles, in this order; a book it no longer has is left out.
+                    var books = ids.Count == 0 ? [] : seforim.Queries.GetBookSummaries(ids.Distinct().ToList())
+                        .ConvertAll(b => new ScannedEditionTextBook { BookId = b.Id, Title = b.Title });
+                    if (books.Count == 0)
+                    {
+                        var names = new List<string>(a.Names ?? []);
+                        // A {id}.pdf in the HebrewBooks folder: its name is a number, its catalog title is the book's.
+                        if (path != null) names.Add(HebrewBooksFileTitles.Titles([path], [false])[0]);
+                        names.RemoveAll(string.IsNullOrWhiteSpace);
+                        int named = names.Count == 0 ? 0 : seforim.Queries.FindBooksByName(
+                            [names.ConvertAll(n => new global::KitveiHakodesh.Core.SeforimDb.BookNameQuery { Title = n })])[0];
+                        if (named != 0)
+                            books = seforim.Queries.GetBookSummaries([named])
+                                .ConvertAll(b => new ScannedEditionTextBook { BookId = b.Id, Title = b.Title, ByName = true });
+                    }
+                    return RpcResponse.Ok(MsgPack.Ser(new ScannedEditionTextBooksResult { Books = books }));
                 }
 
                 case "listUserEditions":

@@ -308,6 +308,8 @@
   "pageNumbersStaged": "Numbers added to {count} pages. Save to keep them in the file (then turn the page numbers off here).",
   "pageNumbersFailed": "The page numbers could not be added.",
   "compressFile": "Compress file (lossless)",
+  "switchToText": "Switch to the parallel text",
+  "switchToSameName": "Switch to the text of the book with the same name: {title}",
   "backToText": "Back to the book's text",
   "compressFolder": "Compress PDFs in a folder\u2026",
   "compress": {

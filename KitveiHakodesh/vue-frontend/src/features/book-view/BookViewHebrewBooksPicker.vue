@@ -20,8 +20,8 @@ import { isVstoEnvironment } from '@/webview-host/bridge'
 import { useBookEditionsChoices } from './useBookEditionsChoices'
 import type { HebrewBooksEdition } from '@/webview-host/queries.types'
 
-const props = defineProps<{ editions: HebrewBooksEdition[]; talmudPdfPath: string | null }>()
-const emit = defineEmits<{ picked: []; 'add-hebrew-book': [] }>()
+const props = defineProps<{ editions: HebrewBooksEdition[]; talmudPdfPath: string | null; talmudPdfDownloadable: boolean }>()
+const emit = defineEmits<{ picked: []; 'add-hebrew-book': []; 'download-talmud': [] }>()
 
 const {
   userEditions,
@@ -70,9 +70,13 @@ function isOther(event: MouseEvent): boolean {
       <button v-if="talmudPdfPath" class="hb-card" :title="talmudPdfPath" @click="openTalmud(isOther($event))">
         <span class="hb-title">{{ $t('bookView.hebrewBooks.otzariaTalmud') }}</span>
       </button>
+      <button v-else-if="talmudPdfDownloadable" class="hb-card" @click="emit('picked'); emit('download-talmud')">
+        <span class="hb-title">{{ $t('bookView.hebrewBooks.otzariaTalmud') }}</span>
+        <span class="hb-meta">{{ $t('bookView.hebrewBooks.talmudNotOnDisk') }}</span>
+      </button>
 
       <template v-if="visibleEditions.length">
-        <div v-if="userEditions.length || talmudPdfPath" class="hb-separator" role="separator" />
+        <div v-if="userEditions.length || talmudPdfPath || talmudPdfDownloadable" class="hb-separator" role="separator" />
         <button
           v-for="edition in visibleEditions"
           :key="edition.id"

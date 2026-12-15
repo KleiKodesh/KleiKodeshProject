@@ -37,7 +37,7 @@ public static class HebrewBooksFileTitles
     }
 
     /// <summary>The book id of <paramref name="path"/> when it is {bookId}.pdf directly in <paramref name="folder"/>.</summary>
-    private static int? BookIdOf(string? path, string folder)
+    public static int? BookIdOf(string? path, string folder)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
         if (!string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase)) return null;

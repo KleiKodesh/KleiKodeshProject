@@ -16,11 +16,16 @@
   "zoomOut": "הקטן (Ctrl-)\nטקסט: {text}% {'|'} הערות: {notes}%\nאיפוס: Ctrl+0",
   "footnote": "הערת שוליים",
   "endnote": "הערת סוף",
-  "openAsPdf": "המר ל-PDF",
+  "openAsPdf": "המר ל-PDF באמצעות Word",
   "openAsPdfFailed": "הפתיחה כ-PDF נכשלה",
   "indexBuildFailed": "רק חלק מהמסמך נטען. פתחו את הקובץ מחדש.",
   "cancelOpenAsPdf": "ביטול ההמרה ל-PDF",
-  "convertingToast": "יש להמיר תחלה את המסמך ל-PDF באמצעות Word - נא להמתין...",
+  "pdfConversion": {
+    "startingWord": "פותח את Word...",
+    "openingDocument": "פותח את המסמך...",
+    "preparingDocument": "מכין את המסמך...",
+    "writingPdf": "יוצר את קובץ ה-PDF..."
+  },
   "openConvertedPdf": "קובץ ה-PDF מוכן - לחצו לפתיחה",
   "openInDefaultApp": "פתיחה בתוכנת ברירת המחדל",
   "openInDefaultAppFailed": "לא ניתן היה לפתוח את הקובץ בתוכנה אחרת",

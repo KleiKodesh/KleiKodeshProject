@@ -30,6 +30,17 @@ namespace KitveiHakodesh.Core.TalmudPdf
         /// (e.g. a commentary) or no PDF is on disk.</summary>
         public static string? TalmudPdfPathOf(int bookId) => Describe(bookId).Path;
 
+        /// <summary>Whether the file sits directly in one of the tractate-scan folders: only such a file can be a tractate's scan.</summary>
+        public static bool IsInScansFolder(string filePath)
+        {
+            string? seforimDbPath = SeforimDbPathResolver.Resolve().Path;
+            string? folder = Path.GetDirectoryName(filePath);
+            if (string.IsNullOrWhiteSpace(seforimDbPath) || string.IsNullOrEmpty(folder)) return false;
+            foreach (string candidate in CandidateFolders(seforimDbPath!))
+                if (string.Equals(candidate.TrimEnd('\\', '/'), folder!.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
         /// <summary>The book as a Talmud Bavli tractate: its PDF on disk, or - when there is none
         /// anywhere - that the scans can be downloaded beside the app (<see cref="TalmudBavliPdfDownload"/>).</summary>
         public static TalmudBavliTractate Describe(int bookId)

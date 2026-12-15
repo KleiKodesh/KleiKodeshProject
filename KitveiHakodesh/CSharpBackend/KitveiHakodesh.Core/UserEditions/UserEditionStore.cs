@@ -48,6 +48,13 @@ namespace KitveiHakodesh.Core.UserEditions
             return _queries.ReadEditions(bookId);
         }
 
+        /// <summary>The books a PDF (its path) or HebrewBooks scan (its id) was attached to, latest first.</summary>
+        public List<int> BooksOf(string? filePath, string? hbId)
+        {
+            EnsureCreated();
+            return _queries.ReadBooksOfEdition(filePath, hbId);
+        }
+
         /// <summary>Adds an edition, or returns the existing row for the same book + kind + path/id.</summary>
         public UserEdition Add(int bookId, string kind, string? filePath, string? hbId, string? title)
         {

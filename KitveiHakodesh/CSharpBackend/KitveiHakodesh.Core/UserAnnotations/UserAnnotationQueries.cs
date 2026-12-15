@@ -483,6 +483,20 @@ namespace KitveiHakodesh.Core.UserAnnotations
             return reader.Read() ? ReadEdition(reader) : null;
         }
 
+        /// <summary>The books this file or HebrewBooks id was attached to, latest first.</summary>
+        public List<int> ReadBooksOfEdition(string? filePath, string? hbId)
+        {
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            using var command = connection.CreateCommand();
+            command.CommandText = S.BooksOfEdition;
+            command.Parameters.AddWithValue("@f", (object?)filePath ?? DBNull.Value);
+            command.Parameters.AddWithValue("@h", (object?)hbId ?? DBNull.Value);
+            var ids = new List<int>();
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) ids.Add(reader.GetInt32(0));
+            return ids;
+        }
+
         /// <summary>Inserts the row; returns its new id.</summary>
         public long InsertEdition(UserEditions.UserEdition row)
         {

@@ -33,7 +33,7 @@ public sealed class LocateDocumentsArgs
     public string? Sort { get; set; }
 }
 
-/// <summary>Args for <c>openLocalFile</c> (a local file path to authorize for serving) and <c>cancelLocalFileConversion</c>.</summary>
+/// <summary>Args for <c>openLocalFile</c> (a local file path to authorize for serving), <c>cancelLocalFileConversion</c> and <c>localFileConversionProgress</c>.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class OpenLocalFileArgs
 {
@@ -449,6 +449,24 @@ public sealed class HebrewBooksEditionsResult
     public bool TalmudPdfDownloadable { get; set; }
 }
 
+/// <summary>Args for <c>getScannedEditionTextBooks</c>: the PDF shown, by its HebrewBooks id or its path on disk.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ScannedEditionTextBooksArgs
+{
+    public string? HbId { get; set; }
+    public string? FilePath { get; set; }
+    /// <summary>The titles the PDF's name may stand for, best first: tried only when no edition record names its book.</summary>
+    public List<string>? Names { get; set; }
+}
+
+/// <summary>Result of <c>getScannedEditionTextBooks</c>: the text books the PDF is an edition of, else the one
+/// of its name; empty when none.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ScannedEditionTextBooksResult
+{
+    public List<global::KitveiHakodesh.Core.HebrewBooks.ScannedEditionTextBook> Books { get; set; } = new();
+}
+
 /// <summary>Args for <c>listUserEditions</c>.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class ListUserEditionsArgs
@@ -539,6 +557,14 @@ public sealed class HbProgressResult
     public bool Active { get; set; }
     public long Received { get; set; }
     public long Total { get; set; }
+}
+
+/// <summary>Result of <c>localFileConversionProgress</c>: 1 starting Word, 2 opening the document,
+/// 3 preparing it (the desktop app only), 4 writing the PDF; 0 = no conversion runs.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ConversionProgressResult
+{
+    public int Stage { get; set; }
 }
 
 /// <summary>Args for <c>displayLocalPaths</c>: the paths and, parallel, whether each is a folder.</summary>

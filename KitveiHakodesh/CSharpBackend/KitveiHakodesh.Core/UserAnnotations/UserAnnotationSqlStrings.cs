@@ -200,6 +200,11 @@ namespace KitveiHakodesh.Core.UserAnnotations
         internal const string EditionByHebrewBooksId =
             "SELECT " + EditionColumns + " FROM user_editions WHERE bookId = @b AND kind = @k AND hbId = @v LIMIT 1";
 
+        /// <summary>The books an edition was attached to: by its file path (@f) or HebrewBooks id (@h), either may be NULL.</summary>
+        internal const string BooksOfEdition =
+            "SELECT bookId FROM user_editions WHERE (kind = 'file' AND filePath = @f COLLATE NOCASE) OR (kind = 'hb' AND hbId = @h) " +
+            "GROUP BY bookId ORDER BY MAX(addedAt) DESC";
+
         internal const string InsertEdition =
             "INSERT INTO user_editions (bookId, kind, filePath, hbId, title, addedAt) VALUES (@b, @k, @f, @h, @t, @a); SELECT last_insert_rowid();";
 

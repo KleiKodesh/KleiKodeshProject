@@ -1,0 +1,36 @@
+# What Windows 11 itself does with plain windows (control, build 26200, run 49631970747), work area 1920x1032.
+A|pair: free|199,103-1087,705 ; 314,154-1202,756
+A|pair: 1 snapped|0,0-960,1032 A ; 314,154-1202,756
+A|pair: 2 snapped|0,0-960,1032 A ; 960,0-1920,1032 A
+A|pair: 1's edge -10%|0,0-768,1032 A ; 768,0-1920,1032 A
+A|pair: 2's edge +5%|0,0-864,1032 A ; 864,0-1920,1032 A
+A|pair: 2 minimized|0,0-960,1032 A ; minimized
+A|pair: 2 back from minimized|0,0-960,1032 A ; 960,0-1920,1032 A
+A|pair: 1 minimized|minimized ; 960,0-1920,1032 A
+A|pair: 1 back from minimized|0,0-960,1032 A ; 960,0-1920,1032 A
+A|pair: edge -5% after minimize|0,0-864,1032 A ; 864,0-1920,1032 A
+A|pair: 2 maximized|0,0-960,1032 A ; MAX 0,0-1920,1032
+A|pair: 2 back from maximized|0,0-960,1032 A ; 314,154-1202,756
+A|pair: edge -5% after maximize|0,0-864,1032 A ; 314,154-1202,756
+A|pair: 2 closed|0,0-960,1032 A ; closed
+A|pair: 2 dragged away|0,0-768,1032 A ; size 888x602
+A|pair: 2 snapped again|0,0-768,1032 A ; 768,0-1920,1032 A
+A|three: free|199,103-1087,705 ; 314,154-1202,756 ; 429,206-1317,808
+A|three: 1 snapped|0,0-960,1032 A ; 314,154-1202,756 ; 429,206-1317,808
+A|three: 2 snapped|0,0-960,1032 A ; 960,0-1920,516 A ; 429,206-1317,808
+A|three: 3 snapped|0,0-960,1032 A ; 960,0-1920,516 A ; 960,516-1920,1032 A
+A|three: 1's edge -10%|0,0-768,1032 A ; 768,0-1920,516 A ; 768,516-1920,1032 A
+A|three: 2's edge +5%|0,0-864,1032 A ; 864,0-1920,516 A ; 864,516-1920,1032 A
+A|three: quarters' line +10%|0,0-864,1032 A ; 864,0-1920,619 A ; 864,619-1920,1032 A
+A|three: 2 minimized|0,0-960,1032 A ; minimized ; 960,516-1920,1032 A
+A|three: 2 back from minimized|0,0-960,1032 A ; 960,0-1920,516 A ; 960,516-1920,1032 A
+A|three: 1 minimized|minimized ; 960,0-1920,516 A ; 960,516-1920,1032 A
+A|three: 1 back from minimized|0,0-960,1032 A ; 960,0-1920,516 A ; 960,516-1920,1032 A
+A|three: edge -5% after minimize|0,0-864,1032 A ; 864,0-1920,516 A ; 864,516-1920,1032 A
+A|three: 2 maximized|0,0-960,1032 A ; MAX 0,0-1920,1032 ; 960,516-1920,1032 A
+A|three: 2 back from maximized|0,0-960,1032 A ; 314,154-1202,756 ; 960,516-1920,1032 A
+A|three: edge -5% after maximize|0,0-864,1032 A ; 314,154-1202,756 ; 864,516-1920,1032 A
+A|three: 2 closed|0,0-960,1032 A ; closed ; 960,516-1920,1032 A
+A|three: 1 closed too|closed ; closed ; 960,516-1920,1032 A
+A|three: 2 dragged away|0,0-768,1032 A ; size 888x602 ; 768,516-1920,1032 A
+A|three: 2 snapped again|0,0-768,1032 A ; 768,0-1920,516 A ; 768,516-1920,1032 A
