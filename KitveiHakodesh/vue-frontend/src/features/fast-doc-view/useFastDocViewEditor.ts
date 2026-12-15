@@ -2790,9 +2790,10 @@ export function useFastDocViewEditor(options: {
         try { at = await typeIntoModel(input, at) }
         catch (error) { console.error('[FastDocView] a key typed while the notebook was made could not be typed', { input, at, error }) }
       }
-      startPending = false
       if (!blockShown) return
       const text = await textOfCaretBlock(at.block)
+      // only now, with the caret's wait begun in the same turn: a queued key let go between the two had no caret and went to the text's start
+      startPending = false
       caretPlaced = await placeCaretWhenDrawn(at, text)
     } finally {
       startPending = false
