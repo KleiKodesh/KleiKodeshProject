@@ -331,6 +331,7 @@
     },
     "welcome": {
       "title": "Welcome to Kitvei Hakodesh",
+      "byOtzaria": "A library of Torah texts by Otzaria",
       "desc": "This wizard walks you through setting up the app in a few short steps. You can change everything later."
     },
     "db": {

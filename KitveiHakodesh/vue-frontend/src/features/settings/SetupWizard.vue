@@ -221,6 +221,7 @@ function skip() {
                 <div v-if="currentStep === 'welcome'" class="step-welcome">
                   <img src="/images/KitveiHakodesh.png" class="welcome-logo" alt="" />
                   <h1 class="welcome-title">{{ $t(currentStepMeta.title) }}</h1>
+                  <p class="welcome-by">{{ $t('settings.wizard.welcome.byOtzaria') }}</p>
                   <p class="welcome-body">{{ currentStepMeta.desc && $t(currentStepMeta.desc) }}</p>
                 </div>
                 <SetupWizardStepTerms v-else-if="currentStep === 'terms'" v-model="termsAgreed" />
@@ -403,6 +404,13 @@ function skip() {
   font-weight: 700;
   color: var(--text-primary);
   line-height: 1.2;
+}
+
+.welcome-by {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
 .welcome-body {
