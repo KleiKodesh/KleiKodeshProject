@@ -619,9 +619,11 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         }
     }
 
-    /// <summary>A range of an indexed file's blocks, as indexed (the result row's preview scrolls through the file with them).</summary>
+    /// <summary>A range of a result file's blocks (the result row's preview scrolls through the file with them): an indexed file's
+    /// as indexed, another file's read from the file itself (no folder index needs to exist).</summary>
     public async Task<UserSpaceFolderIndexBlocksResult> BlocksAsync(UserSpaceFolderIndexBlocksRequest request, CancellationToken token)
     {
+        if (!request.Indexed) return await Task.Run(() => ReadUnindexedBlocks(request, token), token).ConfigureAwait(false);
         await Opened().ConfigureAwait(false);
         request.Path = Internal(request.Path, LocalVolumeWatcher.Volumes);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
@@ -630,6 +632,20 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         {
             var read = await Task.Run(() => ReadFromFileReads(all, reads => reads.Blocks(request.Path, request.From, request.Count)), linked.Token).ConfigureAwait(false);
             return read is { } got ? new UserSpaceFolderIndexBlocksResult { Texts = got.Texts, BlockCount = got.BlockCount } : new UserSpaceFolderIndexBlocksResult { BlockCount = -1 };
+        }
+    }
+
+    private static UserSpaceFolderIndexBlocksResult ReadUnindexedBlocks(UserSpaceFolderIndexBlocksRequest request, CancellationToken token)
+    {
+        try
+        {
+            (string[] texts, int blockCount) = UserSpaceFolderIndexFastDocViewText.ReadUnindexedBlockRange(request.Path, request.From, request.Count, token);
+            return new UserSpaceFolderIndexBlocksResult { Texts = texts, BlockCount = blockCount };
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            HandledErrorLog.Report($"Folder search: could not read blocks {request.From}+{request.Count} of {request.Path}", exception);
+            return new UserSpaceFolderIndexBlocksResult { BlockCount = -1 };
         }
     }
 

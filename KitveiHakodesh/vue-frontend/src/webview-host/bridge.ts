@@ -986,8 +986,8 @@ export async function folderIndexTocPaths(request: { paths: string[]; blocks: nu
   return serviceCall('userSpaceFolderIndexTocPaths', request)
 }
 
-/** A range of an indexed file's blocks, as indexed, and the file's block count (-1 = cannot be read now). */
-export async function folderIndexBlocks(request: { path: string; from: number; count: number }): Promise<{ texts: string[]; blockCount: number }> {
+/** A range of a result file's blocks and the file's block count (-1 = cannot be read now). `indexed` false: read from the file itself. */
+export async function folderIndexBlocks(request: { path: string; from: number; count: number; indexed: boolean }): Promise<{ texts: string[]; blockCount: number }> {
   return serviceCall('userSpaceFolderIndexBlocks', request)
 }
 

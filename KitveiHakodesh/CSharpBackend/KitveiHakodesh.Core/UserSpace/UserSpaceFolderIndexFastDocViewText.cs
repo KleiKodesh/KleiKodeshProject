@@ -1,4 +1,5 @@
 using KitveiHakodesh.Core.Common;
+using KitveiHakodesh.Core.FastDocView;
 using global::FastDocView;
 using SeforimSearch.Engine;
 
@@ -123,6 +124,23 @@ public static class UserSpaceFolderIndexFastDocViewText
             at = batch.Next;
         }
         return texts;
+    }
+
+    /// <summary>
+    /// The same range of a file no folder index holds: opened, read and closed. A big file's FastDocView index is finished on
+    /// the first read and kept in the app's shared sidecar folder, so the next ranges (scrolling) do not scan the file again.
+    /// </summary>
+    public static (string[] Texts, int BlockCount) ReadUnindexedBlockRange(string filePath, int from, int count, CancellationToken token)
+    {
+        Directory.CreateDirectory(FastDocViewOpenDocuments.IndexCacheDirectory);
+        var policy = new WordIndexPolicy { CacheDirectory = FastDocViewOpenDocuments.IndexCacheDirectory, IndexesOnDemand = false };
+        using IWordWindowedDocument document = WordWindowedDocumentOpener.Open(filePath, policy, progress: null, cancellation: token);
+        while (!document.IsIndexComplete)
+        {
+            token.ThrowIfCancellationRequested();
+            document.ScanAhead(BlocksPerBatch);
+        }
+        return (ReadBlockRange(document, from, count), document.KnownBlockCount);
     }
 
     /// <summary>The text of one note, as <see cref="IndexFile"/> indexed it (read directly, no HTML render), and its mark; null

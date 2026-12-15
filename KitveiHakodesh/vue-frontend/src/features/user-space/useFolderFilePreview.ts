@@ -2,8 +2,8 @@
  * The eye button's preview of a non-PDF file result (FastDocView formats): the library search's live preview
  * (FullTextSearchResultPreview, the same state shape) over the file's blocks instead of a book's lines - a fixed-height window
  * seeded around the hit's block, loading a chunk at either edge as the reader scrolls and trimming the far edge past a cap, so
- * the whole file is reachable while only a bounded window is held. The blocks come from the folder index's kept FastDocView
- * index (`userSpaceFolderIndexBlocks`), as indexed.
+ * the whole file is reachable while only a bounded window is held. The blocks come from `userSpaceFolderIndexBlocks`: an indexed
+ * file's from the folder index's kept FastDocView index, another file's from the file itself.
  */
 import { reactive } from 'vue'
 import { folderIndexBlocks } from '@/webview-host/bridge'
@@ -19,9 +19,11 @@ export interface FolderPreviewTarget {
   key: number
   path: string
   block: number
-  /** The block's text as html with the hit marked (the row's snippet html). */
+  /** A hit of the indexed search (false: its file is in no folder index). */
+  indexed: boolean
+  /** The row's snippet html (clipped around the hit): shown only when the block's own text cannot be read. */
   hitHtml: string
-  /** Other blocks' text as html, the query's words marked. */
+  /** A block's text as html, the matched words marked. */
   toHtml: (text: string) => string
 }
 
@@ -36,7 +38,7 @@ export function useFolderFilePreview() {
   }
 
   async function fetchLines(target: FolderPreviewTarget, from: number, count: number): Promise<{ lines: PreviewLine[]; blockCount: number }> {
-    const { texts, blockCount } = await folderIndexBlocks({ path: target.path, from, count })
+    const { texts, blockCount } = await folderIndexBlocks({ path: target.path, from, count, indexed: target.indexed })
     const lines: PreviewLine[] = []
     // the file cannot be read now (the service reported why): the hit's own text stays, alone
     if (blockCount < 0) {
@@ -46,7 +48,7 @@ export function useFolderFilePreview() {
     texts.forEach((text, k) => {
       const block = from + k
       if (!text && block !== target.block) return
-      lines.push({ id: block, lineIndex: block, html: block === target.block ? target.hitHtml : target.toHtml(text), notes: [], block: true })
+      lines.push({ id: block, lineIndex: block, html: text ? target.toHtml(text) : target.hitHtml, notes: [], block: true })
     })
     return { lines, blockCount }
   }

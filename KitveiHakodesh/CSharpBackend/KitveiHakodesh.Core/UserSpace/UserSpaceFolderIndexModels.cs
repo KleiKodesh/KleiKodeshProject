@@ -156,13 +156,15 @@ public sealed class UserSpaceFolderIndexTocPathsResult
     public string[]?[] Paths { get; set; } = [];
 }
 
-/// <summary>A range of an indexed file's blocks (a result row's preview).</summary>
+/// <summary>A range of a result file's blocks (a result row's preview).</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderIndexBlocksRequest
 {
     public string Path { get; set; } = "";
     public int From { get; set; }
     public int Count { get; set; }
+    /// <summary>False: a hit of the search without an index; its file is opened directly, not through a folder index.</summary>
+    public bool Indexed { get; set; } = true;
 }
 
 [MessagePackObject(keyAsPropertyName: true)]

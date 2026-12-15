@@ -12,9 +12,11 @@ import FullTextSearchSnippet from '@/features/full-text-search/FullTextSearchSni
 import { highlightFastDocViewSearchMatches } from '@/features/fast-doc-view/fastDocViewSearchHighlight'
 import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import { logError } from '@/utils/errorLog'
+import { showToast } from '@/composables/useToast'
+import { openFileInDefaultApp } from '@/webview-host/bridge'
 import type { FolderSearchResults } from './folderSearchResults'
 import PdfHitCropView from './PdfHitCropView.vue'
-import { IconDismiss24Regular, IconDocumentHeader24Regular, IconEye24Regular, IconTextT24Regular, IconImage24Regular } from '@iconify-prerendered/vue-fluent'
+import { IconDismiss24Regular, IconDocumentHeader24Regular, IconEye24Regular, IconTextT24Regular, IconImage24Regular, IconWindowArrowUp24Regular } from '@iconify-prerendered/vue-fluent'
 import PdfPagePreviewDialog from './PdfPagePreviewDialog.vue'
 import PdfPageTopTip from './PdfPageTopTip.vue'
 import { createTocPaths } from './pdfTocPaths'
@@ -150,16 +152,29 @@ function headerPath(index: number): string {
 const filePreview = useFolderFilePreview()
 watch(() => props.generation, () => { filePreview.clearPreviews(); toc.clear(); pageTop.value = null })
 function fileTarget(index: number) {
+  // the words a query language matched in this hit (null: a plain word, marked by the typed text)
+  const matched = props.results.markedWordsOf(index)
+  const words = matched.length ? matched : null
   return {
     key: props.results.globalRow(index),
     path: props.results.pathOf(index),
     block: props.results.blockOf(index),
+    indexed: props.results.isIndexed(index),
     hitHtml: hitHtml(index),
-    toHtml: (text: string) => censorDivineNames(highlightFastDocViewSearchMatches(escapeHtml(text), props.query), settingsStore.censorOptions),
+    toHtml: (text: string) => censorDivineNames(highlightFastDocViewSearchMatches(escapeHtml(text), props.query, words), settingsStore.censorOptions),
   }
 }
 function toggleFilePreview(index: number) {
+  // a collapsed row (headers only) has no room for the preview: it opens with it
+  if (isCollapsed(index)) {
+    flipRow(index)
+    if (filePreview.previewOf(props.results.globalRow(index))) return
+  }
   void filePreview.togglePreview(fileTarget(index)).catch((e) => logError('folder search: the file preview', e))
+}
+/** Hands the row's file to the computer's default program for its type. */
+async function openInDefaultApp(index: number) {
+  if (!(await openFileInDefaultApp(props.results.pathOf(index)))) showToast(i18n.t('fastDocView.openInDefaultAppFailed'), { variant: 'error', duration: 6000 })
 }
 const renderPreviewHtml = (html: string) => html
 /** A PDF row's header path: the file's TOC over its page, else its page number (until the TOC is known: the page number). */
@@ -387,37 +402,46 @@ function markedHtml(row: number): string {
           <span v-if="results.isNote(index)" class="note-label">{{
             $t(results.isEndnote(index) ? 'userSpace.folderSearchEndnote' : 'userSpace.folderSearchFootnote', { label: results.labelOf(index) })
           }}</span>
-          <template v-if="isPdfRow(index)" #actions>
+          <template #actions>
             <button
               class="row-mode-btn"
-              :title="$t('userSpace.folderSearchShowPageTop')"
-              :disabled="results.blockOf(index) < 1"
-              @click.stop="togglePageTop(index, $event)"
+              :title="$t('localFileSearch.openInDefaultApp')"
+              @click.stop="openInDefaultApp(index)"
+              @auxclick.stop
             >
-              <IconDocumentHeader24Regular />
+              <IconWindowArrowUp24Regular />
             </button>
+            <template v-if="isPdfRow(index)">
+              <button
+                class="row-mode-btn row-mode-btn--next"
+                :title="$t('userSpace.folderSearchShowPageTop')"
+                :disabled="results.blockOf(index) < 1"
+                @click.stop="togglePageTop(index, $event)"
+              >
+                <IconDocumentHeader24Regular />
+              </button>
+              <button
+                class="row-mode-btn row-mode-btn--next"
+                :title="$t('userSpace.folderSearchShowWholePage')"
+                :disabled="results.blockOf(index) < 1"
+                @click.stop="openPreview(index)"
+              >
+                <IconEye24Regular />
+              </button>
+              <button
+                class="row-mode-btn row-mode-btn--next"
+                :title="showsText(index) ? $t('userSpace.folderSearchShowPage') : $t('userSpace.folderSearchShowText')"
+                @click.stop="toggleText(index)"
+              >
+                <IconImage24Regular v-if="showsText(index)" />
+                <IconTextT24Regular v-else />
+              </button>
+            </template>
             <button
+              v-else-if="!results.isNote(index)"
               class="row-mode-btn row-mode-btn--next"
-              :title="$t('userSpace.folderSearchShowWholePage')"
-              :disabled="results.blockOf(index) < 1"
-              @click.stop="openPreview(index)"
-            >
-              <IconEye24Regular />
-            </button>
-            <button
-              class="row-mode-btn row-mode-btn--next"
-              :title="showsText(index) ? $t('userSpace.folderSearchShowPage') : $t('userSpace.folderSearchShowText')"
-              @click.stop="toggleText(index)"
-            >
-              <IconImage24Regular v-if="showsText(index)" />
-              <IconTextT24Regular v-else />
-            </button>
-          </template>
-          <template v-else-if="!results.isNote(index)" #actions>
-            <button
-              class="row-mode-btn"
               :title="filePreview.previewOf(results.globalRow(index)) ? $t('fullTextSearch.list.closePreview') : $t('fullTextSearch.list.showMore')"
-              :disabled="!results.isIndexed(index) || results.isPending(index) || results.blockOf(index) < 0"
+              :disabled="results.isPending(index) || results.blockOf(index) < 0"
               @click.stop="toggleFilePreview(index)"
             >
               <IconDismiss24Regular v-if="filePreview.previewOf(results.globalRow(index))" />
@@ -479,7 +503,11 @@ function markedHtml(row: number): string {
 .row-mode-btn--next {
   margin-inline-start: 0;
 }
-.row-mode-btn:hover {
+.row-mode-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+.row-mode-btn:not(:disabled):hover {
   color: var(--accent-color);
   opacity: 1;
 }
