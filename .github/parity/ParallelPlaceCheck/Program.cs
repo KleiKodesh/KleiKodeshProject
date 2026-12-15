@@ -324,6 +324,13 @@ Stmt("RefsFrom", SeforimDbSqlStrings.ParallelRefsFrom, s => new[] { ("@bookId", 
 Stmt("TocHeadingAtOrBefore", SeforimDbSqlStrings.ParallelTocHeadingAtOrBefore, s => LineOf(s.Line) is { } l ? new[] { ("@bookId", (object)l.Book), ("@lineIndex", l.Index) } : null);
 Stmt("TocHeadingInWindow", SeforimDbSqlStrings.ParallelTocHeadingInWindow, s => LineOf(s.Line) is { } l ? new[] { ("@bookId", (object)l.Book), ("@fromIndex", Math.Max(0, l.Index - 512)), ("@lineIndex", l.Index) } : null);
 Stmt("LineTocEntryId", SeforimDbSqlStrings.ParallelLineTocEntryId, s => new[] { ("@id", (object)s.Line) });
+// The title-path walk's statements (TocWalk / SectionOf), on the reader line's own TOC entry.
+long? EntryOf(int lineId) => Scalar(@"select e.id from line l join tocEntry e on e.lineId = l.id
+    where l.bookId = (select bookId from line where id=$i) and l.lineIndex <= (select lineIndex from line where id=$i)
+    order by l.lineIndex desc, e.level desc, e.id desc limit 1", ("$i", lineId)) as long?;
+Stmt("TocChildren", SeforimDbSqlStrings.ParallelTocChildren, s => EntryOf(s.Line) is long e && Scalar("select parentId from tocEntry where id=$e", ("$e", e)) is long p ? new[] { ("@parentId", (object)p) } : null);
+Stmt("TocSection", SeforimDbSqlStrings.ParallelTocSection, s => EntryOf(s.Line) is long e ? new[] { ("@id", (object)e) } : null);
+Stmt("TocEntryById", SeforimDbSqlStrings.ParallelTocEntryById, s => EntryOf(s.Line) is long e ? new[] { ("@id", (object)e) } : null);
 Stmt("TocRoots", SeforimDbSqlStrings.ParallelTocRoots, s => new[] { ("@bookId", (object)s.Target) });
 Stmt("BaseByLinks(40)", SeforimDbSqlStrings.ParallelBaseByLinks(40), s => LineOf(s.Line) is { } l
     ? ListArgs(Rows("select id from line where bookId=$b and lineIndex >= $f order by lineIndex limit 40", ("$b", l.Book), ("$f", l.Index)).Select(r => r[0]).Concat(Enumerable.Repeat(s.Line, 40)).Take(40).ToList(), ("@bookId", l.Book), ("@type", commentary))
