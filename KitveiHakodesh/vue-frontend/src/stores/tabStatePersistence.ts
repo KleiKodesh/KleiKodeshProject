@@ -145,6 +145,15 @@ function bookCacheKeyPrefixForTab(wsId: string, tabId: string): string {
  */
 let pendingBookStateSave: Promise<void> | null = null
 
+/**
+ * The id a content search page (user space, HebrewBooks) keeps its `TabState` under. Where every page
+ * opens in the one tab (Word, dev) it is the page's own: one shared record would hand one search page's
+ * sort and scroll to the next. Elsewhere the tab's, which also moves with the tab to another window.
+ */
+export function searchPageStateId(page: 'us' | 'hb', tabId: string, pagesShareTab: boolean): string {
+  return pagesShareTab ? `${page}:${tabId}` : tabId
+}
+
 // ── TabState (per tab) ────────────────────────────────────────────────────────
 
 export function getTabViewState(tabId: string): Promise<TabState | null> {
@@ -278,6 +287,11 @@ export function deleteAllStateForTab(tabId: string): void {
   idbTabsDelete(KEYS.tab(wsId, tabId))
   idbTabsDeleteByPrefix(KEYS.tabPrefix(wsId, tabId))
   tabStateCache.delete(KEYS.tab(wsId, tabId))
+  for (const page of ['us', 'hb'] as const) {
+    const key = KEYS.tab(wsId, searchPageStateId(page, tabId, true))
+    idbTabsDelete(key)
+    tabStateCache.delete(key)
+  }
   const prefix = bookCacheKeyPrefixForTab(wsId, tabId)
   for (const key of bookStateCache.keys()) {
     if (key.startsWith(prefix)) bookStateCache.delete(key)

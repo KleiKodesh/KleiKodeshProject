@@ -369,7 +369,7 @@ const DEFAULTS = {
  * a list of bare names — so a new structural key is preserved automatically as long
  * as it lands under one of these namespaces.
  */
-const PRESERVE_PREFIXES = ['tabs:', 'workspaces.']
+const PRESERVE_PREFIXES = ['tabs:', 'nav-side-panel.tabs:', 'workspaces.']
 // The two accepted notices are answers the user gave once, not preferences.
 const PRESERVE_KEYS = new Set<string>([
   KEYS.SETTINGS_SETUP_DONE,

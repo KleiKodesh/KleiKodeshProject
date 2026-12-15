@@ -44,7 +44,7 @@ onMounted(() => {
 })
 
 const query = ref('')
-useTabText('websites-search', query)
+useTabText('websites-search', query, { persist: true })
 const needle = computed(() => query.value.trim().toLowerCase())
 const matches = (...texts: (string | undefined)[]) =>
   !needle.value || texts.some((text) => (text ?? '').toLowerCase().includes(needle.value))

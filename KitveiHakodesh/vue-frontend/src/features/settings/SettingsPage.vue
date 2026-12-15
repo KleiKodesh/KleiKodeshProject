@@ -7,14 +7,8 @@ import { useHostWindow, onNextHostFrame } from '@/composables/detachedWindow/hos
 import { ref, computed, watch, nextTick, onMounted } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { IconSearch20Regular, IconDismiss16Regular } from '@iconify-prerendered/vue-fluent'
-import {
-  getSettingsScrollTop,
-  setSettingsScrollTop,
-  getSettingsSearchQuery,
-  setSettingsSearchQuery,
-  getSettingsActiveSection,
-  setSettingsActiveSection,
-} from './settingsViewMemory'
+import { getSettingsViewState, setSettingsViewState } from './settingsViewMemory'
+import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import { useSettingsSearch } from './useSettingsSearch'
 import { provideSettingsCardStyle } from './settingsCardStyle'
 import SettingsPageSideNav from './SettingsPageSideNav.vue'
@@ -39,10 +33,11 @@ const searchInputRef = ref<HTMLInputElement | null>(null)
 const { searchQuery, getSectionNavEntries } = useSettingsSearch(scrollContainerRef)
 
 // Restored at setup so the input renders with the query on the first paint.
-searchQuery.value = getSettingsSearchQuery()
+const place = useIsInNavSidePanel() ? 'panel' : 'tab'
+searchQuery.value = getSettingsViewState(place).searchQuery
 
 const navEntries = ref<{ id: string; label: string }[]>([])
-const activeSection = ref(getSettingsActiveSection())
+const activeSection = ref(getSettingsViewState(place).activeSection)
 const isSearching = computed(() => searchQuery.value.trim() !== '')
 const noResults = ref(false)
 
@@ -78,19 +73,19 @@ let restoringScroll = false
 useEventListener(scrollContainerRef, 'scroll', () => {
   if (restoringScroll) return
   const el = scrollContainerRef.value
-  if (el) setSettingsScrollTop(el.scrollTop)
+  if (el) setSettingsViewState(place, { scrollTop: el.scrollTop })
 })
 
 watch(searchQuery, (query) => {
-  setSettingsSearchQuery(query)
-  setSettingsScrollTop(0)
+  setSettingsViewState(place, { searchQuery: query })
+  setSettingsViewState(place, { scrollTop: 0 })
   if (scrollContainerRef.value) scrollContainerRef.value.scrollTop = 0
   applyCategoryVisibility()
   updateNoResults()
 })
 
 watch(activeSection, (id) => {
-  setSettingsActiveSection(id)
+  setSettingsViewState(place, { activeSection: id })
   applyCategoryVisibility()
 })
 
@@ -116,7 +111,7 @@ onMounted(() => {
     applyCategoryVisibility()
     updateNoResults()
 
-    const saved = getSettingsScrollTop()
+    const saved = getSettingsViewState(place).scrollTop
     const el = scrollContainerRef.value
     if (saved > 0 && el) {
       restoringScroll = true
@@ -134,7 +129,7 @@ function openCategory(sectionId: string) {
   ;(hostWindow.document.activeElement as HTMLElement | null)?.blur()
   searchQuery.value = ''
   activeSection.value = sectionId
-  setSettingsScrollTop(0)
+  setSettingsViewState(place, { scrollTop: 0 })
   if (scrollContainerRef.value) scrollContainerRef.value.scrollTop = 0
 }
 

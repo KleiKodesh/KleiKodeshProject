@@ -22,7 +22,7 @@ import { useFullTextSearchPanelsClose } from '@/features/full-text-search/useFul
 import type { FullTextSearchSortOrder } from '@/features/full-text-search/fullTextSearchTypes'
 import { useUserSpace } from './useUserSpace'
 import { useFolderTextSearch } from './useFolderTextSearch'
-import { pickFolder, userSpaceSearch, type UserSpaceSearchRoot } from '@/webview-host/bridge'
+import { navigatesDestinationsInPlace, pickFolder, userSpaceSearch, type UserSpaceSearchRoot } from '@/webview-host/bridge'
 import { lsDelete, lsGet, lsSet } from '@/utils/persistence'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { parseSearchQuery } from '@/features/full-text-search/useFullTextSearchFilters'
@@ -33,6 +33,7 @@ import { buildFolderSearchResultTree, type FolderIds } from './folderSearchResul
 import { categoryCheckStates } from '@/features/full-text-search/fullTextSearchFilterTree'
 import { isSameOrUnder, scopeKey, scopeMatcher, type SearchScope } from './folderSearchScope'
 import { useTabStore } from '@/stores/tabStore'
+import { searchPageStateId } from '@/stores/tabStatePersistence'
 import FolderTextSearchResultsList from './FolderTextSearchResultsList.vue'
 import SearchStageRow from '@/features/full-text-search/SearchStageRow.vue'
 import { useSearchResultsKeyboard } from '@/features/full-text-search/useSearchResultsKeyboard'
@@ -55,6 +56,7 @@ const paneNavigation = usePaneNavigation()
 const hostWindow = useHostWindow()
 const inSidePanel = useIsInNavSidePanel()
 const tabId = paneNavigation.activeTabId
+const stateId = searchPageStateId('us', tabId, navigatesDestinationsInPlace)
 const settings = useSettingsStore()
 const { ROOT, ensureLoaded, unload, load, pathOf, folderNode } = useUserSpace()
 /** The folder the folder button picked, shown on top of the filter tree; null = none. */
@@ -110,8 +112,8 @@ watch(sortOrder, async (order) => {
   folderSearch.setOrder(order === 'relevance' ? 'relevance' : 'arrival')
   if (sortFromSavedState) { sortFromSavedState = false; return }
   forgetScroll()   // the rows are in another order: the saved place no longer points at the same hit
-  const existing = (await tabStore.getTabViewState(tabId)) ?? {}
-  tabStore.setTabViewState(tabId, { ...existing, searchSortOrder: order })
+  const existing = (await tabStore.getTabViewState(stateId)) ?? {}
+  tabStore.setTabViewState(stateId, { ...existing, searchSortOrder: order })
 })
 const searched = ref(false)
 const isFilterOpen = ref(false)
@@ -447,7 +449,7 @@ function applyFilter(f: SavedFilter) {
   resolveSavedFolders(filterRoots.value)
 }
 async function restoreFilter() {
-  const own = (await tabStore.getTabViewState(tabId))?.userSpaceSearchFilter
+  const own = (await tabStore.getTabViewState(stateId))?.userSpaceSearchFilter
   const saved = own ?? lsGet<SavedFilter>(LAST_FILTER_KEY)
   if (saved) applyFilter(saved)
   filterReady = true
@@ -460,8 +462,8 @@ watchDebounced([uncheckedFilePaths, uncheckedFolderIds, uncheckedCatalogIds, che
   lsSet(LAST_FILTER_KEY, f)
   // chained: two saves never land out of order
   saving = saving.then(async () => {
-    const existing = (await tabStore.getTabViewState(tabId)) ?? {}
-    await tabStore.setTabViewState(tabId, { ...existing, userSpaceSearchFilter: f })
+    const existing = (await tabStore.getTabViewState(stateId)) ?? {}
+    await tabStore.setTabViewState(stateId, { ...existing, userSpaceSearchFilter: f })
   }).catch((e) => logError('user-space search: save filter', e))
 }, { debounce: 300 })
 
@@ -709,8 +711,8 @@ function forgetScroll() {
 async function saveScroll(pos: { scrollIndex: number; scrollOffset: number }) {
   // synchronous mirror first: it lands even when this runs during teardown and the async write below never commits
   lsSet(scrollMirrorKey, { i: pos.scrollIndex, o: pos.scrollOffset })
-  const existing = (await tabStore.getTabViewState(tabId)) ?? {}
-  tabStore.setTabViewState(tabId, { ...existing, searchScrollIndex: pos.scrollIndex, searchScrollOffset: pos.scrollOffset })
+  const existing = (await tabStore.getTabViewState(stateId)) ?? {}
+  tabStore.setTabViewState(stateId, { ...existing, searchScrollIndex: pos.scrollIndex, searchScrollOffset: pos.scrollOffset })
 }
 
 // A fresh navigation to this page (not Back/Forward, not a tab switch) starts blank.
@@ -720,7 +722,7 @@ restoring.value = !startFresh && !tabStore.tabs.find((t) => t.id === tabId)?.use
 if (restoring.value) searchQuery.value = lsGet<string>(queryMirrorKey) ?? ''
 // Text typed but not searched before a tab switch comes back too (issue #416); a fresh navigation starts blank.
 // Always registered: its unmount save also replaces a draft left from before a fresh navigation.
-const savedDraft = useTabText('folder-search', searchQuery, { restore: false, tabId })
+const savedDraft = useTabText('folder-search', searchQuery, { restore: false, tabId, persist: true })
 const typedDraft = startFresh ? undefined : savedDraft
 if (typedDraft) searchQuery.value = typedDraft
 
@@ -734,7 +736,7 @@ async function restoreResults() {
 
 async function restoreSavedResults() {
   if (startFresh || tabStore.tabs.find((t) => t.id === tabId)?.userSpaceSearchBlank) return
-  const saved = await tabStore.getTabViewState(tabId)
+  const saved = await tabStore.getTabViewState(stateId)
   const mirror = lsGet<{ i: number; o: number }>(scrollMirrorKey)
   if (saved?.searchSortOrder === 'relevance') {
     sortFromSavedState = true

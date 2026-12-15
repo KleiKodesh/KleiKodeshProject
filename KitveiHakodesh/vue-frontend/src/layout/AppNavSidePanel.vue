@@ -5,20 +5,19 @@
  * (useNavSidePanel).
  *
  * The pages were written as tab pages: they read "their" tab and write its title and saved
- * state. Here each gets a private stand-in tab, like a widget window's (WidgetWindow), so it
- * never touches the reader's real tabs. Anything that opens somewhere else - a book from the
+ * state. Here each gets a lasting stand-in tab of its own (navSidePanelTabs), so it comes back
+ * as it was left and never touches the reader's real tabs (AppNavSidePanelPage). Anything that opens somewhere else - a book from the
  * catalog, a search hit - goes to the real tabs, so it lands in the main area beside the panel.
  */
-import { computed, provide, reactive, ref, watch } from 'vue'
+import { computed, provide, ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
-import { PANE_NAVIGATION_KEY, type PaneNavigation } from '@/composables/usePaneNavigation'
 import { useAppShellPane } from '@/composables/useAppShellPane'
 import { useAppWindowKey } from '@/composables/appWindow'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useSettingsStore } from '@/stores/settingsStore'
-import type { Tab } from '@/stores/tabStore'
-import { APP_PAGES } from './appPages'
-import { IN_NAV_SIDE_PANEL_KEY, nextPanelTabSerial, useNavSidePanel } from './useNavSidePanel'
+import { navSidePanelTab } from '@/stores/navSidePanelTabs'
+import AppNavSidePanelPage from './AppNavSidePanelPage.vue'
+import { IN_NAV_SIDE_PANEL_KEY, useNavSidePanel } from './useNavSidePanel'
 import { provideCompactPage } from '@/composables/usePageDensity'
 import { pageZoomForWidth } from '@/composables/usePageWidthZoom'
 
@@ -27,55 +26,15 @@ const settings = useSettingsStore()
 const panel = useNavSidePanel()
 const pane = useAppShellPane()
 
-// ── The stand-in tab ──────────────────────────────────────────────────────────
-// A fresh one for every page the panel switches to, so one page's saved state (a search
-// query, a catalog folder) never leaks into the next.
-function newPanelTab(): Tab {
-  return { id: `nav-side-panel:${nextPanelTabSerial()}`, title: '', route: panel.route.value }
-}
-const panelTab = reactive<Tab>(newPanelTab())
-watch(panel.route, () => {
-  for (const key of Object.keys(panelTab)) delete (panelTab as Record<string, unknown>)[key]
-  Object.assign(panelTab, newPanelTab())
-})
+// The page's own stand-in tab, the same one every time the panel returns to the page.
+const windowKey = useAppWindowKey()
+const panelTab = computed(() => navSidePanelTab(windowKey, panel.route.value))
 
-// Desktop app: anything opened from the panel (a search hit, a catalog book, a user-space
-// file, a website...) gets its own tab, never replaces the tab the reader is on. The VSTO
-// pane and the dev browser keep their one-tab, in-place behaviour.
-const opensNewTabs = !!window.__khsPageHost
-
-const navigation: PaneNavigation = {
-  // A patch that keeps the page is the page saving its own state: the stand-in takes it.
-  // One that changes the route opens something else (home's search box opening a book),
-  // and that belongs in the main area.
-  updateActiveTab: (patch) => {
-    if (patch.route && patch.route !== panelTab.route) {
-      if (opensNewTabs) pane.openTab(patch as Omit<Tab, 'id'>)
-      else pane.updateActiveTab(patch)
-    } else Object.assign(panelTab, patch, { route: panelTab.route })
-  },
-  openTab: pane.openTab,
-  openOrUpdateActiveTab: (patch, openInNewTab) => pane.openOrUpdateActiveTab(patch, opensNewTabs || openInNewTab),
-  openBookTarget: (patch) => (opensNewTabs ? pane.openTab(patch) : pane.openBookTarget(patch)),
-  navigateToDestination: (route, openInNewTab) => pane.navigateToDestination(route, opensNewTabs || openInNewTab),
-  switchTab: pane.switchTab,
-  get activeTabId() { return panelTab.id },
-  get openTargetTabId() { return pane.activeTabId.value },
-  opensNewTabs,
-  get activeTab() { return panelTab },
-  // The stand-in is listed too: pages look their own tab up in this list (the search page
-  // reads its saved query that way) - a tab missing from it reads as closed.
-  get tabs() { return [...pane.tabs.value, panelTab] },
-}
-provide(PANE_NAVIGATION_KEY, navigation)
 provide(IN_NAV_SIDE_PANEL_KEY, true)
 provideCompactPage()
 
-const page = computed(() => APP_PAGES[panelTab.route])
-
 // The desktop app's own window only hosts the page and is never shown (AppPageView draws
 // nothing there for the same reason): a panel page there would be a second, hidden copy.
-const windowKey = useAppWindowKey()
 const drawsNothing = computed(() => windowKey === '' && !!window.__khsPageHost && pane.tabs.value.length === 0)
 
 // ── Width ─────────────────────────────────────────────────────────────────────
@@ -138,7 +97,7 @@ function onSashDoubleClick() {
       @dblclick="onSashDoubleClick"
     />
     <section class="nav-side-panel-body" :style="bodyStyle">
-      <component :is="page" v-if="!drawsNothing" :key="panelTab.id" />
+      <AppNavSidePanelPage v-if="!drawsNothing" :key="panelTab.id" :tab="panelTab" />
     </section>
   </aside>
 </template>

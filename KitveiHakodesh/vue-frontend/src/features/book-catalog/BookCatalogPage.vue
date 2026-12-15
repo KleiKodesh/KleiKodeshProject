@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import SearchPageLayout from '@/components/SearchPageLayout.vue'
-import { ref, computed, onMounted, onBeforeUnmount, watch, provide } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, onScopeDispose, watch, provide } from 'vue'
+import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useTabStore } from '@/stores/tabStore'
@@ -52,6 +53,9 @@ const props = defineProps<{
 const paneNavigation = usePaneNavigation()
 // '/books', or the route of the page that reuses this one.
 const pageRoute = paneNavigation.activeTab.route
+// The catalog and the notebooks page (this catalog too) each keep their own query and folder: one tab can show both.
+const queryField = pageRoute === '/notebooks' ? 'notebooksSearchQuery' : 'booksSearchQuery'
+const folderField = pageRoute === '/notebooks' ? 'notebooksBrowseCategoryId' : 'catalogBrowseCategoryId'
 // While the catalog index builds, the search spinner says so (with progress); when the
 // index is unavailable, the search area says why instead of spinning.
 const { statusText: catalogIndexStatusText, isUnavailable: isCatalogIndexUnavailable } =
@@ -117,13 +121,13 @@ const {
 // when searchQuery is still empty.
 onMounted(() => {
   if (!searchQuery.value && !props.embedded) {
-    const saved = paneNavigation.activeTab.booksSearchQuery
+    const saved = paneNavigation.activeTab[queryField]
     if (saved) searchQuery.value = saved
   }
 })
 
 // Saved on the tab on unmount, cleared when a result opened in place (useTabSearchQuery).
-if (!props.embedded) useTabSearchQuery({ route: pageRoute, field: 'booksSearchQuery', query: () => searchQuery.value })
+if (!props.embedded) useTabSearchQuery({ route: pageRoute, field: queryField, query: () => searchQuery.value })
 
 // Query pushed from the VSTO host ("חיפוש ספר בכתבי הקודש" context menu) arrives on
 // the tab as catalogQuery. Watch it (immediate) so it works both on first mount and
@@ -197,22 +201,27 @@ watch(
 // The folder the page was left in (tab switch, Back/Forward, session reload) comes back; a fresh
 // navigation or a new tab has none saved (tabStore.applyTabPatch). A home folder card's stamp wins.
 const tabId = paneNavigation.activeTabId
-const savedCategoryId = paneNavigation.activeTab.catalogBrowseCategoryId
+const savedCategoryId = paneNavigation.activeTab[folderField]
 const restoringFolder = !props.embedded && savedCategoryId !== undefined && paneNavigation.activeTab.catalogCategoryId === undefined
 const openingFolder = ref(restoringFolder)
 if (restoringFolder) {
-  void openCategory(savedCategoryId!).catch(() => false).then((opened) => {
+  void openCategory(savedCategoryId!, true).catch(() => false).then((opened) => {
     openingFolder.value = false
-    if (!opened) return openSearch()
+    if (!opened || searchQuery.value) return openSearch()
     editingSearch.value = false
     focusSearchInput()
   })
 }
-onBeforeUnmount(() => {
-  if (props.embedded) return
+function saveFolder() {
+  // Still walking to the saved folder: the path is not where the reader is.
+  if (openingFolder.value) return
   const here = path.value[path.value.length - 1]!
-  useTabStore().updateTab(tabId, { catalogBrowseCategoryId: path.value.length > 1 ? here.id : undefined })
-})
+  useTabStore().updateTab(tabId, { [folderField]: path.value.length > 1 ? here.id : undefined })
+}
+if (!props.embedded) {
+  onScopeDispose(registerPositionCapture(saveFolder, tabId))   // a restart returns to it too
+  onBeforeUnmount(saveFolder)
+}
 
 onMounted(() => {
   load()

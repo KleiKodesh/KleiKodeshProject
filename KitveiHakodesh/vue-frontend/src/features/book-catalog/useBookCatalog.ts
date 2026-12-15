@@ -145,9 +145,9 @@ export function useBookCatalog(booksOnly = false) {
   }
   /**
    * Jumps straight to a category by id: its chain comes from Core, each folder along it loads,
-   * and the path ends at it. Returns false when the category does not exist or is not browsable.
+   * and the path ends at it. `keepQuery`: returning to a page as it was left, its search text stays. Returns false when the category does not exist or is not browsable.
    */
-  async function openCategory(categoryId: number): Promise<boolean> {
+  async function openCategory(categoryId: number, keepQuery = false): Promise<boolean> {
     const chain = await getCategoryChain(categoryId)
     if (!chain.length) return false
     if (!(await loadFolder(rootNode))) return false
@@ -161,7 +161,7 @@ export function useBookCatalog(booksOnly = false) {
       parent = node
     }
     path.value = [rootNode, ...nodes]
-    searchQuery.value = ''
+    if (!keepQuery) searchQuery.value = ''
     trackCurrentCategoryVisit()
     return true
   }

@@ -165,6 +165,12 @@ export interface Tab {
   // Text typed into the FTS box but not searched, saved when the page unmounts on a tab switch so the
   // box shows it again on return (issue #416). Persisted; dropped by a fresh navigation to /search.
   searchDraft?: string
+  // What the search page and the notebooks page showed when the tab last left them. Where every page
+  // opens in the one tab (Word, dev), the nav button brings it back (applyTabPatch). Persisted.
+  lastSearchQuery?: string
+  lastNotebook?: { bookId: number; title: string }
+  // Text left in a page's search box, by box (useTabText `persist`). Persisted.
+  boxTexts?: Record<string, string>
   // Seed query for the book-catalog page (route '/books'), pushed from the VSTO
   // host's "חיפוש ספר בכתבי הקודש" context menu. BookCatalogPage reads this on mount
   // into its reactive searchQuery. Kept separate from searchQuery, which the FTS page owns.
@@ -179,6 +185,9 @@ export interface Tab {
   // switch, Back/Forward or a session reload returns to it. Persisted. A fresh navigation to the page
   // (nav button, home tile) clears it (applyTabPatch), and a new tab never has it.
   catalogBrowseCategoryId?: number
+  // The same two for the notebooks page (route '/notebooks', the catalog too): one tab can show both.
+  notebooksBrowseCategoryId?: number
+  notebooksSearchQuery?: string
   // The commentary panels around a PDF or a document (useDocumentCommentaryPanels): open, linked
   // book, commentator, place. Persisted with the tab (session restore, tab switch); cleared when
   // the tab shows another file or page.
@@ -351,11 +360,16 @@ const WATCHED_FIELDS = [
   'bookId',
   'searchQuery',
   'searchDraft',
+  'lastSearchQuery',
+  'lastNotebook',
+  'boxTexts',
   'catalogQuery',
   'booksSearchQuery',
   'hebrewBooksSearchQuery',
   'fileSearchQuery',
   'catalogBrowseCategoryId',
+  'notebooksBrowseCategoryId',
+  'notebooksSearchQuery',
   'documentCommentaryPanels',
   'userSpaceBrowsePath',
   'userSpaceSearchBlank',
@@ -368,7 +382,7 @@ const WATCHED_FIELDS = [
 ] as const satisfies readonly (keyof Tab)[]
 
 /** Drops every field that must not outlive the process. */
-function withoutTransientFields(tab: Tab): Tab {
+export function withoutTransientFields(tab: Tab): Tab {
   const copy = { ...tab }
   for (const field of TRANSIENT_FIELDS) delete copy[field]
   return copy
@@ -785,6 +799,10 @@ export const useTabStore = defineStore('tabs', () => {
     return key
   }
 
+  // The number the waiting tabs' window had when they were saved: it gets it back, and with it what is kept by
+  // window number (the side panel's pages, the window's place).
+  let waitingTabsWindowKey = ''
+
   /**
    * A window for the tabs waiting in '' (a page host's own window never shows): they all move
    * into one new window, or it gets a home tab when none wait. Returns its key.
@@ -792,7 +810,8 @@ export const useTabStore = defineStore('tabs', () => {
   function openWindowForWaitingTabs(): string {
     const waiting = tabsIn('')
     if (waiting.length === 0) return openNewWindow()
-    const key = freeWindowKey()
+    const key = waitingTabsWindowKey && !(waitingTabsWindowKey in activeByWindow.value) ? waitingTabsWindowKey : freeWindowKey()
+    waitingTabsWindowKey = ''
     const active = activeIdIn('')
     tabs.value = tabs.value.map((tab) => ((tab.windowKey ?? '') === '' ? { ...tab, windowKey: key } : tab))
     activeByWindow.value = { ...activeByWindow.value, '': '', [key]: active }
@@ -885,6 +904,7 @@ export const useTabStore = defineStore('tabs', () => {
       // A host without a tab strip shows one window only; a launch that starts with the main
       // window hidden (the calendar on its own, window.__khsStartHidden) opens no other window -
       // their tabs wait in the main window for when it is shown.
+      if (window.__khsStartHidden) waitingTabsWindowKey = tabs.value.map((tab) => tab.windowKey ?? '').filter(Boolean).sort((a, b) => Number(a) - Number(b))[0] ?? ''
       if (!hasNativeChromeTabs || window.__khsStartHidden) for (const tab of tabs.value) delete tab.windowKey
       const windows: Record<string, string> = { '': '' }
       for (const tab of tabs.value) {
@@ -899,6 +919,7 @@ export const useTabStore = defineStore('tabs', () => {
         for (const tab of tabs.value) if (tab.windowKey === first) delete tab.windowKey
         windows[''] = windows[first]!
         delete windows[first]
+        waitingTabsWindowKey = first
       }
       activeByWindow.value = windows
       // A second pane whose host did not come back (or was saved in another window) is settled now, before the first render.
@@ -1140,6 +1161,8 @@ export const useTabStore = defineStore('tabs', () => {
   function showLocationWithoutRecording(tab: Tab, location: NavLocation) {
     const patch = tabPatchForLocation(location)
     applyLocationPosition(patch, location)
+    rememberLeftPage(tab)
+    dropDraftOfOtherSearch(tab, patch)
     // Same rule as applyTabPatch: the outgoing document's pending jump must not
     // survive into the location we step to. Without this, Back from a book opened
     // at a line (commentary header, word link) applied THAT book's line index to
@@ -1169,6 +1192,7 @@ export const useTabStore = defineStore('tabs', () => {
 
   /** Sends a tab home without recording a frame — the "nothing left to show" fallback. */
   function showHomeWithoutRecording(tab: Tab) {
+    rememberLeftPage(tab)
     Object.assign(tab, HOME_PATCH)
   }
 
@@ -1779,6 +1803,29 @@ export const useTabStore = defineStore('tabs', () => {
     return freshSearchTabs.delete(tabId)
   }
 
+  /** The tab is about to show something else: keep what its search or notebooks page showed. */
+  function rememberLeftPage(tab: Tab) {
+    if (tab.route === '/search') tab.lastSearchQuery = tab.searchQuery
+    else if (tab.route === '/notebooks')
+      tab.lastNotebook = tab.bookId === undefined ? undefined : { bookId: tab.bookId, title: tab.title }
+  }
+
+  /** Unsearched text belongs to the search it was typed over: arriving at another search drops it. */
+  function dropDraftOfOtherSearch(tab: Tab, patch: Partial<Omit<Tab, 'id'>>) {
+    if (patch.route === '/search' && tab.route !== '/search' && patch.searchQuery !== tab.lastSearchQuery) delete tab.searchDraft
+  }
+
+  /**
+   * Word and dev: every page opens in the one tab, so a nav button returns to a page as a tab switch
+   * does elsewhere - as it was left. The pages restore the rest from the tab's saved fields.
+   */
+  function returnToLeftPage(tab: Tab, patch: Partial<Omit<Tab, 'id'>>): Partial<Omit<Tab, 'id'>> {
+    delete tab.userSpaceSearchBlank
+    if (patch.route === '/search' && !patch.searchQuery) return { ...patch, searchQuery: tab.lastSearchQuery }
+    if (patch.route === '/notebooks' && patch.bookId === undefined && tab.lastNotebook) return { ...patch, ...tab.lastNotebook }
+    return patch
+  }
+
   function applyTabPatch(tab: Tab, patch: Partial<Omit<Tab, 'id'>>) {
     // A PDF tab moving to another document or page type: its unsaved edits ask first.
     const leavingPdf =
@@ -1786,6 +1833,12 @@ export const useTabStore = defineStore('tabs', () => {
     if (leavingPdf && guardPdfLeave(tab.id, () => applyTabPatch(tab, patch))) return
     const navigating = isNavigationPatch(patch)
     if (navigating) leaveLocation(tab.id)
+    const changesPage = patch.route !== undefined && patch.route !== tab.route
+    if (changesPage) {
+      rememberLeftPage(tab)
+      if (navigatesDestinationsInPlace && !restoringLocation) patch = returnToLeftPage(tab, patch)
+      dropDraftOfOtherSearch(tab, patch)
+    }
 
     // Identity changed, so the outgoing document's position state is stale by
     // definition (see IDENTITY_FIELDS / POSITION_FIELDS). Clear it before the merge
@@ -1799,7 +1852,8 @@ export const useTabStore = defineStore('tabs', () => {
 
     // Entering a search page by a fresh navigation (nav menu, home tile, address bar) shows it
     // blank; Back/Forward and tab switches never come through here, so they restore the last search.
-    if (!restoringLocation && patch.route !== undefined && patch.route !== tab.route && !patch.searchQuery
+    // Not where pages open in place (returnToLeftPage).
+    if (!navigatesDestinationsInPlace && !restoringLocation && patch.route !== undefined && patch.route !== tab.route && !patch.searchQuery
         && (patch.route === '/search' || patch.route === '/user-space-search' || patch.route === '/hebrewbooks-search')) {
       freshSearchTabs.add(tab.id)
       // The old query would keep the page out of its blank (options card) state.
@@ -1816,10 +1870,17 @@ export const useTabStore = defineStore('tabs', () => {
     if ((patch.route !== undefined && patch.route !== tab.route) || (patch.localFilePath !== undefined && patch.localFilePath !== tab.localFilePath)) {
       delete tab.documentCommentaryPanels
     }
-    if (patch.route !== undefined && patch.route !== tab.route) {
-      if (patch.route === '/books' || patch.route === '/notebooks') delete tab.catalogBrowseCategoryId
-      if (patch.route === '/user-space') delete tab.userSpaceBrowsePath
+    if (changesPage && !navigatesDestinationsInPlace) {
+      if (patch.route === '/books') delete tab.catalogBrowseCategoryId
+      if (patch.route === '/notebooks') delete tab.notebooksBrowseCategoryId
+      if (patch.route === '/user-space') {
+        delete tab.userSpaceBrowsePath
+        // A new object: a duplicated or closed tab's copy shares this one.
+        if (tab.boxTexts) tab.boxTexts = { ...tab.boxTexts, 'user-space': '' }
+      }
     }
+    // A folder to open the catalog at: the query left in the catalog's box would cover it.
+    if (patch.catalogCategoryId !== undefined) delete tab.booksSearchQuery
     // The notebooks page shows a notebook when the tab has a bookId: arriving without one (nav button, home tile, the
     // notebook's back button - also from a notebook on the same route) opens the notebooks' catalog.
     if (patch.route === '/notebooks' && patch.bookId === undefined) delete tab.bookId
@@ -1842,9 +1903,21 @@ export const useTabStore = defineStore('tabs', () => {
     if (tab) applyTabPatch(tab, patch)
   }
 
+  // Tabs a page is drawn on outside the tab list (the rail's side panel, navSidePanelTabs): what the
+  // page saves on its tab by id reaches them, and nothing else here ever sees them.
+  const standInTabs = new Map<string, Tab>()
+  function addStandInTab(tab: Tab) {
+    standInTabs.set(tab.id, tab)
+  }
+  /** The tab a page is drawn on: an open tab or a side panel stand-in; undefined once closed. */
+  function tabOrStandIn(tabId: string): Tab | undefined {
+    return tabs.value.find((t) => t.id === tabId) ?? standInTabs.get(tabId)
+  }
+
   function updateTab(tabId: string, patch: Partial<Omit<Tab, 'id'>>) {
     const tab = tabs.value.find((t) => t.id === tabId)
     if (tab) applyTabPatch(tab, patch)
+    else if (standInTabs.has(tabId)) Object.assign(standInTabs.get(tabId)!, patch)
   }
 
   /**
@@ -2044,6 +2117,8 @@ export const useTabStore = defineStore('tabs', () => {
     captureCurrentPosition,
     updateActiveTab,
     updateTab,
+    addStandInTab,
+    tabOrStandIn,
     updateTabWithoutHistory,
     stampPlaceholderFile,
     openNewHomeTab,

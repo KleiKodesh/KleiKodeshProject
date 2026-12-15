@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import SearchPageLayout from '@/components/SearchPageLayout.vue'
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, onScopeDispose, watch } from 'vue'
+import { registerPositionCapture } from '@/webview-host/persistenceFlush'
+import { useTabText } from '@/composables/useTabText'
 import { storeToRefs } from 'pinia'
 import FilterPills from '@/components/FilterPills.vue'
 import { IconFolderAdd20Regular, IconLibrary20Regular, IconDelete20Regular } from '@iconify-prerendered/vue-fluent'
@@ -43,6 +45,7 @@ const isEmpty = computed(() => rootsLoaded.value && !ROOT.value.children.length)
 const contentRef = ref<HTMLElement | null>(null)
 
 const searchQuery = ref('')
+useTabText('user-space', searchQuery, { persist: true })
 
 // Root pills under the bar: narrow the search to some roots. None chosen = every root. The
 // choice goes to the service, so the narrowing happens inside the indexes like the rest.
@@ -98,6 +101,7 @@ watch(
     if (folderPath === undefined) return
     paneNavigation.updateActiveTab({ userSpaceFolderPath: undefined })
     openingFolder.value = true
+    searchQuery.value = ''   // the text left in the box would cover the folder
     editingSearch.value = false
     try {
       if (!(await openFolderPath(folderPath))) openSearch()
@@ -119,14 +123,18 @@ if (restoringFolder) {
   void restorePathKeys(savedPath!).then((whole) => {
     openingFolder.value = false
     editingSearch.value = false
-    if (!whole && path.value.length === 1) openSearch()
+    if (searchQuery.value || (!whole && path.value.length === 1)) openSearch()
     else focusSearchInput()
   })
 }
-onBeforeUnmount(() => {
+function saveFolder() {
+  // Still walking to the saved folder: the path is not where the reader is.
+  if (openingFolder.value) return
   const keys = pathKeys()
   tabStore.updateTab(tabId, { userSpaceBrowsePath: keys.length ? keys : undefined })
-})
+}
+onScopeDispose(registerPositionCapture(saveFolder, tabId))   // a restart returns to it too
+onBeforeUnmount(saveFolder)
 
 onMounted(() => {
   void userSpaceStore.claimDefaultFolders().then((rejected) => {

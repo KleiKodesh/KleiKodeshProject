@@ -104,10 +104,11 @@ const STALE_DATABASES = [
  * localStorage keys holding book ids, or positions into results derived from them.
  *
  * `tabs:` — the open tab list per workspace; every /book-view tab carries a bookId.
+ * `nav-side-panel.tabs:` — the side panel's pages, which hold the catalog folder they were left in.
  * `search.scroll:` — a scroll index into a search result set that no longer exists.
- * Both are matched by prefix because they are per-workspace / per-tab.
+ * All are matched by prefix because they are per-workspace / per-tab.
  */
-const STALE_LS_PREFIXES = ['tabs:', 'search.scroll:'] as const
+const STALE_LS_PREFIXES = ['tabs:', 'nav-side-panel.tabs:', 'search.scroll:'] as const
 
 /**
  * The one setting that is book-id-keyed: the commentary book ids whose word-link

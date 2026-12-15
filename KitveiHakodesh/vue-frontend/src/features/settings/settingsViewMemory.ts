@@ -11,10 +11,9 @@
  * query every time, so the query is the whole state and the hidden set is a
  * derivation of it. Storing both would be storing the same fact twice.
  *
- * Plain module variables, not a per-tab map: settings is unique per pane
- * (SINGLE_TAB_ROUTES in tabStore), so at most one settings tab exists and there is
- * nothing to key by. Closing that tab clears both, so a freshly opened settings
- * page starts clean.
+ * One memory per PLACE, not per tab: settings is unique across tabs (SINGLE_TAB_ROUTES in
+ * tabStore), and the rail's side panel shows its own copy of the page. Closing the tab
+ * clears the tab's memory, so a freshly opened settings page starts clean; the panel's stays.
  *
  * Persisted to localStorage so a settings tab restored on the next launch reopens
  * at the same query and offset. Settings VALUES live in the settings store; this is
@@ -22,53 +21,31 @@
  */
 import { lsGet, lsSet } from '@/utils/persistence'
 
-const STORAGE_KEY = 'settings-view-state'
-interface SettingsViewState { scrollTop: number; searchQuery: string; activeSection?: string }
+interface SettingsViewState { scrollTop: number; searchQuery: string; activeSection: string }
 
-const saved = lsGet<SettingsViewState>(STORAGE_KEY)
-let scrollTop = saved?.scrollTop ?? 0
-let searchQuery = saved?.searchQuery ?? ''
-let activeSection = saved?.activeSection ?? ''
+export type SettingsViewPlace = 'tab' | 'panel'
+const STORAGE_KEYS: Record<SettingsViewPlace, string> = { tab: 'settings-view-state', panel: 'settings-view-state-panel' }
+
+function load(place: SettingsViewPlace): SettingsViewState {
+  return { scrollTop: 0, searchQuery: '', activeSection: '', ...lsGet<Partial<SettingsViewState>>(STORAGE_KEYS[place]) }
+}
+const states: Record<SettingsViewPlace, SettingsViewState> = { tab: load('tab'), panel: load('panel') }
 
 // Coalesced: scroll fires every frame, and a localStorage write per frame is waste.
-let saveTimer: ReturnType<typeof setTimeout> | undefined
-function save(): void {
-  clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => lsSet<SettingsViewState>(STORAGE_KEY, { scrollTop, searchQuery, activeSection }), 200)
+const saveTimers: Partial<Record<SettingsViewPlace, ReturnType<typeof setTimeout>>> = {}
+
+/** The state as last left; `activeSection` is the category page shown (Edge-style: one at a time). */
+export function getSettingsViewState(place: SettingsViewPlace): Readonly<SettingsViewState> {
+  return states[place]
 }
 
-export function getSettingsScrollTop(): number {
-  return scrollTop
-}
-
-export function setSettingsScrollTop(value: number): void {
-  scrollTop = value
-  save()
-}
-
-export function getSettingsSearchQuery(): string {
-  return searchQuery
-}
-
-export function setSettingsSearchQuery(value: string): void {
-  searchQuery = value
-  save()
-}
-
-/** The category page shown (Edge-style: one category at a time). */
-export function getSettingsActiveSection(): string {
-  return activeSection
-}
-
-export function setSettingsActiveSection(value: string): void {
-  activeSection = value
-  save()
+export function setSettingsViewState(place: SettingsViewPlace, patch: Partial<SettingsViewState>): void {
+  Object.assign(states[place], patch)
+  clearTimeout(saveTimers[place])
+  saveTimers[place] = setTimeout(() => lsSet<SettingsViewState>(STORAGE_KEYS[place], states[place]), 200)
 }
 
 /** Called when a settings tab closes, so the next one opens clean. */
 export function clearSettingsViewState(): void {
-  scrollTop = 0
-  searchQuery = ''
-  activeSection = ''
-  save()
+  setSettingsViewState('tab', { scrollTop: 0, searchQuery: '', activeSection: '' })
 }

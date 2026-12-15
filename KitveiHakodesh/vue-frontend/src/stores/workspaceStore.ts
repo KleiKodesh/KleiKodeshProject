@@ -44,7 +44,7 @@ export interface WorkspaceList {
 }
 
 /** localStorage keys shaped `<prefix>:<storageId>:...` besides the tab list: per-tab search mirrors and per-workspace display state. */
-const STORAGE_ID_KEY_PREFIXES = ['search.scroll', 'folder-search.scroll', 'folder-search.query', 'ws-display']
+const STORAGE_ID_KEY_PREFIXES = ['search.scroll', 'folder-search.scroll', 'folder-search.query', 'hb-search.scroll', 'hb-search.query', 'nav-side-panel.tabs', 'ws-display']
 
 /**
  * Forget everything persisted under one storage id (a workspace in one window, see

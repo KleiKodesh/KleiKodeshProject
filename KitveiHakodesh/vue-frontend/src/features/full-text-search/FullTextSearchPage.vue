@@ -12,6 +12,7 @@ import { useFullTextSearchIndexingStatus, watchFullTextSearchIndexStatus, type I
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import { searchCachePinOwner } from '@/stores/tabStatePersistence'
+import { navigatesDestinationsInPlace } from '@/webview-host/bridge'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { lsGet, lsSet, lsDelete } from '@/utils/persistence'
@@ -50,7 +51,8 @@ const scrollMirrorKey = `search.scroll:${useWorkspaceStore().storageId}:${tabId}
 // In the rail's side panel the results start smaller: a narrow companion column beside the
 // book. Still the reader's to change (Ctrl+wheel / Ctrl+±).
 const SIDE_PANEL_RESULTS_ZOOM = 85
-const zoom = ref<number>(useIsInNavSidePanel() ? SIDE_PANEL_RESULTS_ZOOM : ZOOM_CONFIG.DEFAULT)
+const defaultZoom = useIsInNavSidePanel() ? SIDE_PANEL_RESULTS_ZOOM : ZOOM_CONFIG.DEFAULT
+const zoom = ref<number>(defaultZoom)
 const isSearchActive = computed(() => paneNavigation.activeTab?.route === '/search')
 
 const { state: indexingState } = useFullTextSearchIndexingStatus()
@@ -170,6 +172,7 @@ const resultsListRef = ref<InstanceType<typeof FullTextSearchResultsList> | null
 // copy would only arrive after mount. There is deliberately no IndexedDB fallback.
 // A fresh navigation to this page (not Back/Forward, not a tab switch) starts blank.
 const startFresh = tabStore.consumeFreshSearch(tabId)
+let restoringSavedState = !startFresh
 // A returning tab shows its saved query in the box from the first frame (the results follow in onMounted).
 // Text typed but not searched before a tab switch (issue #416) wins over the last searched query.
 const savedDraft = startFresh ? undefined : paneNavigation.tabs.find((t) => t.id === tabId)?.searchDraft
@@ -387,6 +390,8 @@ function onNavigateToBook(bookId: number) {
 // purpose, and recapturing the live position here would write the OUTGOING search's index
 // straight back into both the mirror and IDB.
 async function saveFilterState(keepScrollCleared = false) {
+  // The saved state is still being read back: what the page holds now would overwrite it.
+  if (restoringSavedState) return
   // A blank page that never searched must not overwrite the last search Back would return to.
   if (startFresh && !held.value) return
   const captured = keepScrollCleared ? null : resultsListRef.value?.captureScrollPos()
@@ -402,7 +407,7 @@ async function saveFilterState(keepScrollCleared = false) {
     searchHeld: held.value ?? undefined,
     searchScrollIndex: lastScrollIndex,
     searchScrollOffset: lastScrollOffset,
-    searchZoom: zoom.value !== ZOOM_CONFIG.DEFAULT ? zoom.value : undefined,
+    searchZoom: zoom.value !== defaultZoom ? zoom.value : undefined,
     // Persist the sort only when it's not the default — the index's own order (the streamed
     // order) is the reset-on-new-search default, so there's nothing to remember for it.
     searchSortOrder: sortOrder.value !== indexBookOrder.value ? sortOrder.value : undefined,
@@ -444,6 +449,21 @@ async function restoreFromTab(heldBefore?: HeldSearch) {
 onMounted(async () => {
   // A fresh page is focused by the layout's barInCard (the bar is moved into the card after mount).
   if (startFresh) return
+  try {
+    await restoreSavedState()
+  } finally {
+    restoringSavedState = false
+  }
+  // Silent focus: place the cursor in the search field on restore without popping the
+  // recent-searches popup. The restored query is often a prefix of a longer recent search, so a
+  // non-silent focus would open the suggestion dropdown unbidden the moment the tab restores.
+  // selectAll: the restored term is one the user has already searched, so the likely next
+  // move is a NEW search — pre-selecting it means typing replaces it instead of appending.
+  // Editing the old term is still one click or arrow key away.
+  searchBarRef.value?.focus({ silent: true, selectAll: true })
+})
+
+async function restoreSavedState() {
   const saved = await tabStore.getTabViewState(tabId)
 
   // A tab saved with the old book-id list restores as "all" (no migration of persisted data).
@@ -475,21 +495,23 @@ onMounted(async () => {
   // results the sortOrder watch re-sorts immediately; for a live re-search the value is
   // read by finalizeSort() when that search completes.
   if (saved?.searchSortOrder) sortOrder.value = saved.searchSortOrder
-
-  // Silent focus: place the cursor in the search field on restore without popping the
-  // recent-searches popup. The restored query is often a prefix of a longer recent search, so a
-  // non-silent focus would open the suggestion dropdown unbidden the moment the tab restores.
-  // selectAll: the restored term is one the user has already searched, so the likely next
-  // move is a NEW search — pre-selecting it means typing replaces it instead of appending.
-  // Editing the old term is still one click or arrow key away.
-  searchBarRef.value?.focus({ silent: true, selectAll: true })
-})
+}
 
 // Save filter state whenever the page goes hidden, the host closes, or the page unmounts.
 // The shared flush (persistenceFlush) covers browser hide/unload AND the WebView2 host's
 // close, which fires no browser event; unmount is handled below.
 // /search is keyed by tabId so unmount = this tab's search instance is gone (tab switched or closed).
-onScopeDispose(registerPositionCapture(() => saveFilterState(), tabId))
+onScopeDispose(registerPositionCapture(() => { saveDraft(); return saveFilterState() }, tabId))
+/** Keeps unsearched text in the box across a tab switch (issue #416) and a restart; close drops it, and so does
+ *  in-place navigation - except where every page opens in the one tab (Word, dev) and the nav button returns here. */
+function saveDraft() {
+  const tabNow = tabStore.tabOrStandIn(tabId)
+  if (!tabNow) return
+  const here = tabNow.route === '/search'
+  const searchedText = (here ? tabNow.searchQuery : tabNow.lastSearchQuery) ?? ''
+  const draft = (here || navigatesDestinationsInPlace) && searchQuery.value !== searchedText ? searchQuery.value : undefined
+  if (draft !== tabNow.searchDraft) tabStore.updateTab(tabId, { searchDraft: draft })
+}
 onBeforeUnmount(() => {
   // Stop the backend search. This page is NOT kept alive — it unmounts on a tab switch,
   // on a same-tab navigation to another route, and on tab close. Without this, the C#
@@ -502,18 +524,13 @@ onBeforeUnmount(() => {
   // If the tab no longer exists in the store, it was closed — clear its cache entry
   // since the results are no longer needed for session restore or tab switching.
   // If the tab still exists, the user just switched away — keep the cache for restore.
-  const tabStillExists = tabStore.tabs.some((t) => t.id === tabId)
+  const tabStillExists = !!tabStore.tabOrStandIn(tabId)
   if (!tabStillExists && executedQuery.value) {
     clearCachedResults(executedQuery.value)
     lsDelete(scrollMirrorKey) // tab closed — drop its scroll mirror too
   }
   saveFilterState()
-  // Keep unsearched text in the box across a tab switch (issue #416); in-place navigation or close drops it.
-  const tabNow = tabStore.tabs.find((t) => t.id === tabId)
-  if (tabNow) {
-    const draft = tabNow.route === '/search' && searchQuery.value !== (tabNow.searchQuery ?? '') ? searchQuery.value : undefined
-    if (draft !== tabNow.searchDraft) tabStore.updateTab(tabId, { searchDraft: draft })
-  }
+  saveDraft()
   if (overlayHideTimer) clearTimeout(overlayHideTimer)
 })
 </script>
