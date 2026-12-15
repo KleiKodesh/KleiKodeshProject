@@ -9,7 +9,7 @@ The page draws every window: the main one, extra app windows, widget and comment
 - Menus and dialogs: `<Teleport :to="hostWindow.document.body">`, never `to="body"`.
 - Helpers use the element's `ownerDocument` / `defaultView`; app-wide actions `activeHostWindow()` /
   `allHostWindows()`. A frame's `postMessage` reaches its own parent window.
-- New window types go through the same page and `FluentChromeTabs.ScreenDocking` (dock, tile, never overlap).
+- New window types go through the same page and `AppWindow/ScreenDocking` (Windows Snap itself, plus only larger drop zones, a guide and previews; no layout of our own).
 - The page's own window (the main window, `AppViewer.IsPageHost`) never shows in the desktop app: the form is
   hidden, and the page draws every visible window. It is hidden ONLY AFTER its WebView2 exists
   (`Program.Docking.cs` MakePageHost, `AppViewer.CoreInitialized`): the WebView2 control hands its visibility to

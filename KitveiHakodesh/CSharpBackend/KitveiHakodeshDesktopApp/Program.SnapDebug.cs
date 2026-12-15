@@ -121,7 +121,6 @@ namespace KitveiHakodeshDesktopApp
                 sb.AppendLine("  " + name + " visible=" + w.Visible + " state=" + w.WindowState + " seen=" + ScreenDocking.VisibleBoundsOf(w)
                     + " " + ScreenDocking.Describe(w));
             }
-            sb.AppendLine("  groups=" + ScreenDocking.GroupCount);
             return sb.ToString();
         }
     }

@@ -633,7 +633,7 @@ namespace KitveiHakodeshLib.AppWindow
             {
                 if (h == ignore || !NativeMethods.IsWindowVisible(h)) continue;
                 // A window the mouse passes through (a host's drop preview, an overlay) hides nothing.
-                if ((NativeMethods.GetWindowLongInt(h, NativeMethods.GWL_EXSTYLE_INDEX) & NativeMethods.WS_EX_TRANSPARENT) != 0) continue;
+                if (NativeMethods.IsSeeThrough(h)) continue;
                 NativeMethods.RECT r;
                 if (!NativeMethods.GetWindowRect(h, out r)) continue;
                 if (screenPoint.X < r.left || screenPoint.X >= r.right || screenPoint.Y < r.top || screenPoint.Y >= r.bottom) continue;
@@ -667,7 +667,6 @@ namespace KitveiHakodeshLib.AppWindow
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            if (ScreenDockingAttached) ScreenDocking.OnDockedWindowResized(this);
             UpdateContentRegions();
         }
 

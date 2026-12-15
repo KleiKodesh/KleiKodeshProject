@@ -186,5 +186,16 @@ namespace KitveiHakodeshLib.AppWindow
 
         [DllImport("user32.dll")]
         internal static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+        /// <summary>A window that hides nothing: the mouse passes through it (an overlay), or it is cloaked (another virtual desktop, a suspended app).</summary>
+        public static bool IsSeeThrough(IntPtr hwnd)
+        {
+            const int DWMWA_CLOAKED = 14;
+            if ((GetWindowLongInt(hwnd, GWL_EXSTYLE_INDEX) & WS_EX_TRANSPARENT) != 0) return true;
+            return DwmGetWindowAttributeInt(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0;
+        }
+
+        [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
+        private static extern int DwmGetWindowAttributeInt(IntPtr hwnd, int attribute, out int value, int size);
     }
 }

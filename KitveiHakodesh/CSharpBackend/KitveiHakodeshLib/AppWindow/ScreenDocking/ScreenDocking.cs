@@ -16,8 +16,9 @@ namespace KitveiHakodeshLib.AppWindow
     //   ScreenDocking.cs            attaching windows, the host, the window messages
     //   ScreenDocking.TabDrag.cs    a tab dragged out of a strip: where it goes, the drop
     //   ScreenDocking.WindowMoves.cs a whole window moved by its title bar
-    //   ScreenDocking.Layout.cs     the Snap layout: halves, quarters, lines, shadows
-    //   ScreenDocking.Tiling.cs     our windows never cover each other
+    //   ScreenDocking.DockGuide.cs  the buttons in the center of the window dragged over
+    //   ScreenDocking.Zones.cs      which rectangle a drop means
+    //   ScreenDocking.Placement.cs  handing it to Windows Snap (.WindowsSnap.cs, .SnapMimic.cs)
     //   ScreenDocking.Api.cs        docking without a drag (hosts, tests)
     //   ScreenDocking.TabDragGhost.cs, .DropPreview.cs, .Native.cs
     // UI thread only.
@@ -30,7 +31,7 @@ namespace KitveiHakodeshLib.AppWindow
 
         /// <summary>
         /// Lets a window take part in screen docking: its tabs can be dragged out to dock on the
-        /// screen, and it is docked, tiled and resized with the others. <paramref name="host"/>
+        /// screen, and it snaps like any window. <paramref name="host"/>
         /// moves tabs and opens windows for them (one host per process). A tab dragged off the
         /// page's strip reaches it through the window's TabDragOutside (RaisePageTabDrag).
         /// </summary>
@@ -46,9 +47,9 @@ namespace KitveiHakodeshLib.AppWindow
         }
 
         /// <summary>
-        /// Lets a window without a tab strip (a tool window) take part in screen docking: it docks,
-        /// tiles and never covers the others like any attached window; let go on a tab strip it
-        /// becomes a tab there (IScreenDockingHost.MergeIntoTabs). Loose, it keeps its own size.
+        /// Lets a window without a tab strip (a tool window) take part in screen docking: it docks
+        /// like any attached window; let go on a tab strip it
+        /// becomes a tab there (IScreenDockingHost.MergeIntoTabs).
         /// </summary>
         public static void AttachWindow(Form window, IScreenDockingHost host)
         {
@@ -60,21 +61,17 @@ namespace KitveiHakodeshLib.AppWindow
             // Hooked now and again whenever Windows recreates the handle (the hook ends with it).
             if (window.IsHandleCreated) new MessageHook(window);
             window.HandleCreated += (s, e) => new MessageHook(window);
-            window.Resize += (s, e) => OnDockedWindowResized(window);
             Join(window);
         }
 
         private static void Join(Form window)
         {
-            window.Activated += (s, e) => KeepUpperBelowLower(window);
-            // Its taskbar button stays while docked: Windows pairs snapped windows (the shared
-            // resize handle between them) only when each has its own button.
             window.FormClosed += (s, e) =>
             {
                 Forget(window);
                 Placer.Forget(window);
                 Windows.Remove(window);
-                LastRelayoutCell.Remove(window);
+                UpdateCompactCaptions();
             };
         }
 
@@ -106,20 +103,12 @@ namespace KitveiHakodeshLib.AppWindow
             }
         }
 
-        /// <summary>Takes a window out of its place (it is hidden, say): its neighbours take its space.</summary>
-        public static void Forget(Form window)
+        // A window closed: a drag of it, or onto it, is over.
+        private static void Forget(Form window)
         {
-            Undock(window, restoreSize: false);
-            // A minimized window closed: the place kept for it is gone, and a neighbour left alone is let go.
-            if (MinimizedPlaces.TryGetValue(window, out var waitingPlace))
-            {
-                MinimizedPlaces.Remove(window);
-                Screen placeScreen = waitingPlace.Key;
-                if (placeScreen != null) ReleaseIfLone(SnapGroups.Find(g => g.ScreenName == placeScreen.DeviceName));
-            }
-            if (_dropWindow == window) EndTabDragVisuals();
-            if (_mergingWindow == window) { _mergingWindow = null; SetStripTarget(null); }
-            if (_stripTarget == window) SetStripTarget(null);
+            if (window == _movingWindow) _movingWindow = null;
+            else if (window != _dropWindow && window != _dragSource) return;
+            EndTabDragVisuals();
         }
 
         /// <summary>The floating tab's look: dark or light, and its accent mark. Set by the host.</summary>
@@ -161,51 +150,24 @@ namespace KitveiHakodeshLib.AppWindow
 
         // ── Window messages of attached windows (FluentChromeTabsForm.WndProc, or a hook for a tool window) ─────────
 
-        // Before the window handles the message: edge resizes move the lines, a title-bar move
-        // takes a docked window out, and the window order keeps shadows hidden.
+        // Before the window handles the message: only for windows Windows could not snap (SnapMimic).
         internal static void BeforeWindowMessage(Form window, ref Message m)
         {
-            const int WM_SIZING = 0x0214, WM_MOVING = 0x0216, WM_WINDOWPOSCHANGING = 0x0046;
-            if (m.LParam == IntPtr.Zero) return;
-            if (m.Msg == WM_WINDOWPOSCHANGING)
-            {
-                var pos = (WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(WINDOWPOS));
-                IntPtr before = pos.hwndInsertAfter;
-                OnWindowPosChanging(window, ref pos);
-                if (pos.hwndInsertAfter != before) Marshal.StructureToPtr(pos, m.LParam, false);
-            }
-            else if (m.Msg == WM_SIZING)
-            {
-                var proposed = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
-                OnWindowSizing(window, m.WParam.ToInt32(), ref proposed);
-                Marshal.StructureToPtr(proposed, m.LParam, false);
-            }
-            else if (m.Msg == WM_MOVING)
-            {
-                var moving = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
-                OnWindowMovingRect(window, ref moving);
-                Marshal.StructureToPtr(moving, m.LParam, false);
-            }
+            const int WM_SIZING = 0x0214, WM_MOVING = 0x0216;
+            if (m.LParam == IntPtr.Zero || (m.Msg != WM_SIZING && m.Msg != WM_MOVING)) return;
+            var proposed = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
+            if (m.Msg == WM_SIZING) Placer.OnSizing(window, m.WParam.ToInt32(), ref proposed);
+            else Placer.OnMoving(window, ref proposed);
+            Marshal.StructureToPtr(proposed, m.LParam, false);
         }
 
-        // After it: a title-bar move over a strip, and the end of a move.
+        // After it: a title-bar move over the drop zones, and its end.
         internal static void AfterWindowMessage(Form window, ref Message m)
         {
             const int WM_MOVING = 0x0216, WM_EXITSIZEMOVE = 0x0232, WM_WINDOWPOSCHANGED = 0x0047;
-            const uint SWP_NOZORDER = 0x4;
             if (m.Msg == WM_MOVING) OnWindowMoving(window);
-            else if (m.Msg == WM_EXITSIZEMOVE)
-            {
-                OnWindowMoveEnded(window);
-                EndLineDrag();
-            }
-            else if (m.Msg == WM_WINDOWPOSCHANGED && m.LParam != IntPtr.Zero)
-            {
-                // Raised or lowered: its group's fillers go back beneath it (ScreenDocking.GapFiller.cs).
-                var pos = (WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(WINDOWPOS));
-                if ((pos.flags & SWP_NOZORDER) == 0) OnMemberWindowOrderChanged(window);
-                Placer.OnWindowPosChanged(window); // the placer's own follow-up (ScreenDocking.Placement.cs)
-            }
+            else if (m.Msg == WM_EXITSIZEMOVE) OnWindowMoveEnded(window);
+            else if (m.Msg == WM_WINDOWPOSCHANGED) UpdateCompactCaptionsSoon(window);
         }
     }
 }

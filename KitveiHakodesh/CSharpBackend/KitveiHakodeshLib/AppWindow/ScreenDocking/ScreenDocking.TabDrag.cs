@@ -14,12 +14,14 @@ namespace KitveiHakodeshLib.AppWindow
     // until the button is released, and Windows' own Snap never fights the drag:
     //   the very corner / edge of a screen -> that quarter / half, even over a docked window
     //   over a tab strip           -> the tab goes into that strip at that spot
+    //   on a button of the guide in
+    //     a window's center        -> beside (above, below) it, or into its tabs (ScreenDocking.DockGuide.cs)
     //   at the edge of one of our
     //     windows                  -> it docks beside (or above/below) that one
     //   over the middle of another
     //     window with a tab strip  -> it joins that window's tabs, as on its strip
     //   near a screen's edge/corner -> that half / quarter of the screen
-    //   anywhere else              -> a window there, tiled near the cursor if others are shown
+    //   anywhere else              -> a window there
     //   Escape                     -> nothing happens
     // A window's only tab moves the window itself instead of opening a new one.
     public static partial class ScreenDocking
@@ -31,7 +33,7 @@ namespace KitveiHakodeshLib.AppWindow
         private const double ScreenZoneShare = 0.12;
 
         // IntoWindow: the middle of a window - the tab joins its tabs, at the end, as on its strip.
-        // ScreenCell: a screen's half or quarter (ScreenDocking.Layout.cs).
+        // ScreenCell: a screen's half or quarter, or all of it (ScreenDocking.Zones.cs).
         private enum DropKind { None, Strip, IntoWindow, BesideWindow, ScreenCell, Free }
 
         // The tab drag in progress (one at a time: there is one mouse).
@@ -46,10 +48,8 @@ namespace KitveiHakodeshLib.AppWindow
         private static Screen _dropScreen;         // ScreenCell: on which screen
         private static DropZonePreview _dropPreview;
 
-        // A window whose tab strip a window being MOVED (title bar) is over: on release the
-        // moved window's tabs go in there.
-        private static FluentChromeTabsForm _stripTarget;
-        private static Form _mergingWindow;
+        // The window a tab is dragged out of now.
+        private static Form _dragSource;
 
         /// <summary>A side of a window (where a tab dropped at its edge goes).</summary>
         public enum DropSide { Left, Right, Top, Bottom }
@@ -62,7 +62,7 @@ namespace KitveiHakodeshLib.AppWindow
             {
                 case FluentTabDragPhase.Started:
                     EndTabDragVisuals();
-                    // A window's only tab moves its own window: nothing to start.
+                    _dragSource = source;
                     _ghost = new TabDragGhost(e.Tab.Title, e.Tab.Icon, source.DeviceDpi);
                     _ghost.MoveTo(e.ScreenPoint);
                     _ghost.Show();
@@ -94,8 +94,13 @@ namespace KitveiHakodeshLib.AppWindow
         {
             Image image = null;
             try { image = await picture; } catch (Exception swallowed) { ChromeTabsHandledErrors.Report("ScreenDocking.TabDrag.ShowPicture", swallowed); }
-            if (image != null && !ghost.IsDisposed) ghost.SetPicture(image);
+            if (image == null) return;
+            if (ghost.IsDisposed) image.Dispose();
+            else ghost.SetPicture(image);
         }
+
+        // The window that itself moves (its place is free then): a window dragged, or its only tab. Else null.
+        private static Form MovingWindow(Form source) => source == _movingWindow || TabCountOf(source) <= 1 ? source : null;
 
         private static void UpdateTabDropTarget(FluentChromeTabsForm source, Point cursor)
             => UpdateDropTarget(source, cursor, _ghost != null && _ghost.IsHandleCreated ? _ghost.Handle : IntPtr.Zero);
@@ -106,14 +111,14 @@ namespace KitveiHakodeshLib.AppWindow
         {
             IntPtr ghost = ignore;
 
-            // Shift held (as with Windows Snap): no zones - the tab goes exactly where it is let go.
+            // Shift held: no zones - the tab goes exactly where it is let go.
             if ((Control.ModifierKeys & Keys.Shift) != 0)
             {
                 SetDropTarget(DropKind.Free, null, DropSide.Left, Rectangle.Empty);
                 return;
             }
 
-            if (TryScreenEdgeTarget(cursor)) return;
+            if (TryScreenEdgeTarget(cursor, MovingWindow(source))) return;
 
             // Over a strip: the tab goes in there. Its own strip is where the drag came from.
             FluentChromeTabsForm strip = FluentChromeTabsForm.FormWithStripAt(cursor, ghost);
@@ -132,11 +137,11 @@ namespace KitveiHakodeshLib.AppWindow
             // window reaches into the corner; its own edge zones would win there otherwise).
             Screen cornerScreen = Screen.FromPoint(cursor);
             SnapCell? corner = ScreenZone(cornerScreen.WorkingArea, cursor);
-            if (corner.HasValue && !IsHalf(corner.Value))
+            if (corner.HasValue && IsQuarter(corner.Value))
             {
                 _dropCell = corner.Value;
                 _dropScreen = cornerScreen;
-                SetDropTarget(DropKind.ScreenCell, null, DropSide.Left, ScreenCellRect(cornerScreen, corner.Value));
+                SetDropTarget(DropKind.ScreenCell, null, DropSide.Left, ScreenCellRect(cornerScreen, corner.Value, MovingWindow(source)));
                 return;
             }
 
@@ -145,21 +150,22 @@ namespace KitveiHakodeshLib.AppWindow
             Form under = OurWindowAt(cursor, ghost);
             if (under != null)
             {
+                if (TryDockGuideTarget(source, under, cursor)) return;
                 Rectangle visible = VisibleBounds(under);
                 DropSide? side = EdgeZone(visible, cursor);
                 // A window's only tab dropped on its own window has nothing to be beside.
                 bool alone = under == source && TabCountOf(source) <= 1;
-                // Only where two windows fit (SplitArea): otherwise the middle's rule applies.
-                if (side.HasValue && !alone && DockBesidePreview(under, side.Value).HasValue)
-                    SetDropTarget(DropKind.BesideWindow, under, side.Value, Rectangle.Empty);
+                // Only where there is a place for it: otherwise the middle's rule applies.
+                if (side.HasValue && !alone && DockBesidePreview(under, side.Value, MovingWindow(source)).HasValue)
+                    SetDropTarget(DropKind.BesideWindow, under, side.Value, Rectangle.Empty, keepGuide: true, moving: MovingWindow(source));
                 // A tab joins only a window with a tab strip (a tool window has none).
                 else if (under != source && under is FluentChromeTabsForm && IsDropTarget(under))
-                    SetDropTarget(DropKind.IntoWindow, under, DropSide.Left, Rectangle.Empty);
+                    SetDropTarget(DropKind.IntoWindow, under, DropSide.Left, Rectangle.Empty, keepGuide: true);
                 // Its own window away from the edges: it pops out as a window of its own, there.
                 else if (under == source && !alone)
-                    SetDropTarget(DropKind.Free, null, DropSide.Left, Rectangle.Empty);
+                    SetDropTarget(DropKind.Free, null, DropSide.Left, Rectangle.Empty, keepGuide: true);
                 else
-                    SetDropTarget(DropKind.None, null, DropSide.Left, Rectangle.Empty);
+                    SetDropTarget(DropKind.None, null, DropSide.Left, Rectangle.Empty, keepGuide: true);
                 return;
             }
 
@@ -178,7 +184,7 @@ namespace KitveiHakodeshLib.AppWindow
             {
                 _dropCell = cell.Value;
                 _dropScreen = screen;
-                SetDropTarget(DropKind.ScreenCell, null, DropSide.Left, ScreenCellRect(screen, cell.Value));
+                SetDropTarget(DropKind.ScreenCell, null, DropSide.Left, ScreenCellRect(screen, cell.Value, MovingWindow(source)));
                 return;
             }
 
@@ -197,11 +203,12 @@ namespace KitveiHakodeshLib.AppWindow
 
         private static bool NearOurWindow(Point cursor, IntPtr ignore)
         {
-            int pad = (int)(Screen.FromPoint(cursor).WorkingArea.Width * WindowPaddingShare);
+            Screen screen = Screen.FromPoint(cursor);
+            int pad = (int)(screen.WorkingArea.Width * WindowPaddingShare);
             foreach (Form window in AllAppWindows())
             {
                 if (window.IsDisposed || !window.Visible || window.WindowState == FormWindowState.Minimized) continue;
-                if (window.IsHandleCreated && window.Handle == ignore) continue;
+                if (!window.IsHandleCreated || window.Handle == ignore || Screen.FromHandle(window.Handle).DeviceName != screen.DeviceName) continue;
                 Rectangle around = VisibleBounds(window);
                 around.Inflate(pad, pad);
                 if (around.Contains(cursor)) return true;
@@ -214,7 +221,7 @@ namespace KitveiHakodeshLib.AppWindow
         /// even over a docked window's strip or edge there, and for a window moved by its title bar
         /// too: the band is wider than where Windows Snap starts, so ours comes first.
         /// </summary>
-        private static bool TryScreenEdgeTarget(Point cursor)
+        private static bool TryScreenEdgeTarget(Point cursor, Form moving)
         {
             Screen s = Screen.FromPoint(cursor);
             Rectangle wa = s.WorkingArea;
@@ -226,13 +233,12 @@ namespace KitveiHakodeshLib.AppWindow
             {
                 if (cx <= ScreenEdgeTightShare) tight = SnapCell.Left;
                 else if (cx >= 1 - ScreenEdgeTightShare) tight = SnapCell.Right;
-                else if (cy <= ScreenEdgeTightShare) tight = SnapCell.Top;
-                else if (cy >= 1 - ScreenEdgeTightShare) tight = SnapCell.Bottom;
+                else if (cy <= ScreenEdgeTightShare) tight = SnapCell.Maximized; // as in Windows Snap; the bottom edge is nothing
             }
             if (!tight.HasValue) return false;
             _dropCell = tight.Value;
             _dropScreen = s;
-            SetDropTarget(DropKind.ScreenCell, null, DropSide.Left, ScreenCellRect(s, tight.Value));
+            SetDropTarget(DropKind.ScreenCell, null, DropSide.Left, ScreenCellRect(s, tight.Value, moving));
             return true;
         }
 
@@ -252,8 +258,9 @@ namespace KitveiHakodeshLib.AppWindow
             {
                 case DropSide.Left: return SnapCell.Left;
                 case DropSide.Right: return SnapCell.Right;
-                case DropSide.Top: return SnapCell.Top;
-                default: return SnapCell.Bottom;
+                // As in Windows Snap: the top edge maximizes, the bottom edge is nothing.
+                case DropSide.Top: return SnapCell.Maximized;
+                default: return null;
             }
         }
 
@@ -271,20 +278,20 @@ namespace KitveiHakodeshLib.AppWindow
             return nearest == toTop ? DropSide.Top : DropSide.Bottom;
         }
 
-        private static void SetDropTarget(DropKind kind, Form window, DropSide side, Rectangle area)
+        // `keepGuide`: the cursor is over a window showing the docking guide; every other target hides it.
+        private static void SetDropTarget(DropKind kind, Form window, DropSide side, Rectangle area, bool keepGuide = false, Form moving = null)
         {
+            if (!keepGuide) HideDockGuide();
             _dropKind = kind;
             _dropWindow = window;
             _dropSide = side;
             _dropArea = area;
 
-            // Strip and window drops mark the strip too: that is where the tab will appear.
-            // The window-wide zone already shows where the tab goes: the strip lights up only for a strip drop.
-            SetStripTarget(kind == DropKind.Strip ? window as FluentChromeTabsForm : null);
             if (kind == DropKind.IntoWindow) ShowDropPreview(VisibleBounds(window));
-            else if (kind == DropKind.BesideWindow) ShowDropPreview(DockBesidePreview(window, side).Value);
+            else if (kind == DropKind.BesideWindow) ShowDropPreview(DockBesidePreview(window, side, moving) ?? VisibleBounds(window));
             else if (kind == DropKind.ScreenCell) ShowDropPreview(area);
             else HideDropPreview();
+            if (keepGuide) HighlightDockGuide(kind, side);
         }
 
         private static void EndTabDragVisuals()
@@ -293,7 +300,8 @@ namespace KitveiHakodeshLib.AppWindow
             _ghost = null;
             _dropKind = DropKind.None;
             _dropWindow = null;
-            SetStripTarget(null);
+            _dragSource = null;
+            HideDockGuide();
             HideDropPreview();
         }
 
@@ -314,26 +322,24 @@ namespace KitveiHakodeshLib.AppWindow
                     return;
 
                 case DropKind.BesideWindow:
-                    if (target == null || target.IsDisposed || !DockBesidePreview(target, side).HasValue) return;
-                    if (onlyTab) { DockBeside(source, target, side); TidyScreen(Screen.FromHandle(target.Handle)); }
-                    else OpenWindowForTab(source, tab, window => { DockBeside(window, target, side); TidyScreen(Screen.FromHandle(target.Handle)); });
+                    if (target == null || target.IsDisposed || !DockBesidePreview(target, side, onlyTab ? source : null).HasValue) return;
+                    if (onlyTab) { DockBeside(source, target, side); }
+                    else OpenWindowForTab(source, tab, window => { DockBeside(window, target, side); });
                     return;
 
                 case DropKind.ScreenCell:
                     Screen screen = _dropScreenAtDrop;
                     SnapCell cell = _dropCellAtDrop;
-                    if (onlyTab) { DockToScreen(source, screen, cell); TidyScreen(screen); }
-                    else OpenWindowForTab(source, tab, window => { DockToScreen(window, screen, cell); TidyScreen(screen); });
+                    if (onlyTab) { DockToScreen(source, screen, cell); }
+                    else OpenWindowForTab(source, tab, window => { DockToScreen(window, screen, cell); });
                     return;
 
                 case DropKind.Free:
                     // A free window where the tab was let go: the cursor on its strip, as it held the tab.
-                    Rectangle normal = PreDockBounds.TryGetValue(source, out Rectangle before) ? before
-                        : source.WindowState == FormWindowState.Normal ? source.Bounds : source.RestoreBounds;
+                    Rectangle normal = Placer.FreeBounds(source);
                     Rectangle free = KeepOnScreen(new Rectangle(cursor.X - normal.Width / 2, cursor.Y - 16, normal.Width, normal.Height), cursor);
                     if (onlyTab)
                     {
-                        Undock(source, restoreSize: false);
                         if (source.WindowState != FormWindowState.Normal) source.WindowState = FormWindowState.Normal;
                         Placer.PlaceFree(source, free);
                         source.Activate();
@@ -342,7 +348,7 @@ namespace KitveiHakodeshLib.AppWindow
                     return;
 
                 default:
-                    // Over another program's window, or one of ours that takes no drops: cancelled, like Escape.
+                    // Its own strip, or a window of ours that takes no drops: cancelled, like Escape.
                     return;
             }
         }
@@ -369,25 +375,13 @@ namespace KitveiHakodeshLib.AppWindow
             }
         }
 
-        private static DropSide Opposite(DropSide side)
-        {
-            switch (side)
-            {
-                case DropSide.Left: return DropSide.Right;
-                case DropSide.Right: return DropSide.Left;
-                case DropSide.Top: return DropSide.Bottom;
-                default: return DropSide.Top;
-            }
-        }
-
-        // The topmost of our windows at the point, looking past `ignore` (the drag ghost);
+        // The topmost of our windows at the point, looking past `ignore` (a window being moved);
         // null when another program's window covers the point.
         private static Form OurWindowAt(Point cursor, IntPtr ignore)
         {
-            IntPtr preview = _dropPreview != null && _dropPreview.IsHandleCreated ? _dropPreview.Handle : IntPtr.Zero;
             for (IntPtr h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, GW_HWNDNEXT))
             {
-                if (h == ignore || h == preview || !IsWindowVisible(h)) continue;
+                if (h == ignore || !IsWindowVisible(h) || NativeMethods.IsSeeThrough(h)) continue;
                 RECT r;
                 if (!GetWindowRect(h, out r)) continue;
                 if (cursor.X < r.Left || cursor.X >= r.Right || cursor.Y < r.Top || cursor.Y >= r.Bottom) continue;

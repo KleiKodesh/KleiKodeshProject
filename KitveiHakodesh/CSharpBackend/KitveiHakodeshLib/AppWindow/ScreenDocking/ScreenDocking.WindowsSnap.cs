@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using WinSnap;
+using WinSnapApi = WinSnap.Snap;
 
 namespace KitveiHakodeshLib.AppWindow
 {
@@ -15,76 +16,93 @@ namespace KitveiHakodeshLib.AppWindow
     {
         private sealed class WindowsSnapPlacer : IWindowPlacer
         {
-            // Asked of the shell, its move or arranged mark not landed yet: confirmed by the window's WM_WINDOWPOSCHANGED.
-            private readonly Dictionary<Form, Rectangle> _pending = new Dictionary<Form, Rectangle>();
-
-            /// <summary>A placer when WinSnap has a snap route on this Windows (any zone, or halves); else null.</summary>
-            public static WindowsSnapPlacer TryCreate()
+            /// <summary>
+            /// The placer, or null where this Windows has no snap route (any zone, or halves). False when
+            /// the shell did not answer now: worth asking again.
+            /// </summary>
+            public static bool TryCreate(out WindowsSnapPlacer placer)
             {
+                placer = null;
                 try
                 {
-                    uint caps = Snap.Capabilities(out _);
-                    if ((caps & (Snap.CapAnyZone | Snap.CapHalves)) != 0) return new WindowsSnapPlacer();
-                    ReportWinSnapFailure("ScreenDocking.WindowsSnapPlacer", Snap.NoRoute);
+                    int result = WinSnapApi.Init();
+                    if (result == WinSnapApi.Ok) placer = new WindowsSnapPlacer();
+                    else ReportWinSnapFailure("ScreenDocking.WindowsSnapPlacer", result);
+                    return result == WinSnapApi.Ok || result == WinSnapApi.NoRoute;
                 }
-                catch (Exception ex) { ReportSnapFailure("ScreenDocking.WindowsSnapPlacer", ex.GetType().Name, ex); }
-                return null;
+                catch (Exception ex)
+                {
+                    ReportSnapFailure("ScreenDocking.WindowsSnapPlacer", ex.GetType().Name, ex);
+                    return true;
+                }
             }
 
-            public void Place(Form window, Rectangle zone)
+            public void Snap(Form window, Rectangle zone)
             {
                 if (window == null || window.IsDisposed || !window.IsHandleCreated) return;
                 ReleaseSnapProxiesOnThreadExit();
                 int result;
-                try { result = Snap.SnapToRect(window.Handle, new WsRect(zone.Left, zone.Top, zone.Right, zone.Bottom), Snap.KeepZOrder, 0); }
+                try { result = SnapByWindows(window.Handle, zone); }
                 catch (Exception ex)
                 {
-                    ReportSnapFailure("ScreenDocking.WindowsSnapPlacer.Place", ex.GetType().Name + "|" + ex.HResult.ToString("X8"), ex);
-                    result = Snap.Failed;
+                    ReportSnapFailure("ScreenDocking.WindowsSnapPlacer.Snap", ex.GetType().Name + "|" + ex.HResult.ToString("X8"), ex);
+                    result = WinSnapApi.Failed;
                 }
-                _pending.Remove(window);
-                if (result == Snap.Ok) return;
-                if (result == Snap.Pending) { _pending[window] = zone; return; }
-                // Windows said no (no route for this zone on this build, or a shell error): placed directly.
-                if (result != Snap.NoRoute) ReportWinSnapFailure("ScreenDocking.WindowsSnapPlacer.Place", result);
-                SetVisibleBounds(window, zone);
+                // Windows took it. Pending: it finishes in its own time. OffZone: it is still on its way, or
+                // Windows chose another size (the window's smallest, say) - its answer, never corrected here.
+                if (result == WinSnapApi.Ok || result == WinSnapApi.Pending || result == WinSnapApi.OffZone) { Mimic.Forget(window); return; }
+                // Windows said no (no route for this zone on this build, or a shell error).
+                if (result != WinSnapApi.NoRoute) ReportWinSnapFailure("ScreenDocking.WindowsSnapPlacer.Snap", result);
+                Rectangle free = FreeBounds(window);
+                if (IsArranged(window.Handle)) WinSnapApi.Unsnap(window.Handle);
+                Mimic.Snap(window, zone, free);
             }
+
+            // The shell takes physical pixels; this thread's coordinates are not, on a monitor with another scale.
+            private static int SnapByWindows(IntPtr hwnd, Rectangle zone)
+            {
+                Rectangle physical = ToPhysical(zone);
+                var frame = new WsRect(physical.Left, physical.Top, physical.Right, physical.Bottom);
+                if (physical == zone) return WinSnapApi.SnapToRect(hwnd, frame, WinSnapApi.KeepZOrder, 0);
+                IntPtr before = EnterPhysicalPixels();
+                try { return WinSnapApi.SnapToRect(hwnd, frame, WinSnapApi.KeepZOrder, 0); }
+                finally { LeavePhysicalPixels(before); }
+            }
+
+            public bool IsSnapped(Form window) => Mimic.IsSnapped(window);
+            public Rectangle FreeBounds(Form window) => Mimic.FreeBounds(window);
+
+            // Windows does its own; these are for the windows it could not snap.
+            public void OnSizing(Form window, int edge, ref RECT proposed) => Mimic.OnSizing(window, edge, ref proposed);
+            public void OnMoving(Form window, ref RECT proposed) => Mimic.OnMoving(window, ref proposed);
+            public void Forget(Form window) => Mimic.Forget(window);
+
+            public string Describe(Form window)
+                => Mimic.Describe(window);
 
             // Out of its zone where our code chose (a tab dropped in free space): moved, then Windows is told
             // it is a plain window there (no longer snapped), so its state matches where it is.
             public void PlaceFree(Form window, Rectangle bounds)
             {
-                _pending.Remove(window);
-                window.Bounds = bounds;
+                Mimic.PlaceFree(window, bounds);
                 if (!window.IsHandleCreated) return;
-                int result = Snap.Unsnap(window.Handle);
+                int result = WinSnapApi.Unsnap(window.Handle);
                 if (result < 0) ReportWinSnapFailure("ScreenDocking.WindowsSnapPlacer.PlaceFree", result);
             }
-
-            // Windows' own answer to a pending snap: arranged in the zone = done; arranged elsewhere = it failed.
-            public void OnWindowPosChanged(Form window)
-            {
-                if (!_pending.TryGetValue(window, out Rectangle zone)) return;
-                if (window.IsDisposed || !window.IsHandleCreated || !IsArranged(window.Handle)) return;
-                _pending.Remove(window);
-                if (VisibleBounds(window) == zone) return;
-                ReportSnapFailure("ScreenDocking.WindowsSnapPlacer.OnWindowPosChanged", "off zone", new InvalidOperationException(
-                    "Windows snapped the window off its zone: zone " + zone + ", frame " + VisibleBounds(window)));
-                SetVisibleBounds(window, zone);
-            }
-
-            public void Forget(Form window) => _pending.Remove(window);
-
-            // Snapped by Windows: its edge resize and drag-away are Windows'. Placed directly (no route for that zone): ours.
-            public bool WindowsOwnsResize(Form window)
-                => window != null && !window.IsDisposed && window.IsHandleCreated && IsArranged(window.Handle);
-
-            public string Describe(Form window)
-                => window == null || !window.IsHandleCreated ? "none"
-                    : (IsArranged(window.Handle) ? "snapped" : "not-arranged") + (_pending.ContainsKey(window) ? " pending" : "");
         }
 
-        // Each kind of failure is reported once per process (a layout runs often; one report says it all).
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WINDOWPLACEMENT
+        {
+            public int length, flags, showCmd;
+            public Point minPosition, maxPosition;
+            public RECT normalPosition;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowPlacement(IntPtr hwnd, ref WINDOWPLACEMENT placement);
+
+        // Each kind of failure is reported once per process (windows snap often; one report says it all).
         private static readonly HashSet<string> ReportedSnapFailures = new HashSet<string>();
 
         private static void ReportSnapFailure(string where, string kind, Exception ex)
@@ -95,10 +113,10 @@ namespace KitveiHakodeshLib.AppWindow
         // A WinSnap result other than snapped: its text is "step: 0xHRESULT: detail"; step + HRESULT name the kind.
         private static void ReportWinSnapFailure(string where, int result)
         {
-            int hr = Snap.LastError(out string message);
+            int hr = WinSnapApi.LastError(out string message);
             int second = message.IndexOf(':', message.IndexOf(':') + 1);
             string kind = "result " + result + "|" + (second > 0 ? message.Substring(0, second) : message);
-            Exception ex = result == Snap.NoRoute
+            Exception ex = result == WinSnapApi.NoRoute
                 ? (Exception)new NotSupportedException("No Windows snap on Windows " + Environment.OSVersion.Version + "; placing windows directly. " + message)
                 : new COMException("WinSnap result " + result + ": " + message, hr);
             ReportSnapFailure(where, kind, ex);
@@ -118,19 +136,44 @@ namespace KitveiHakodeshLib.AppWindow
             {
                 if (System.Threading.Thread.CurrentThread.ManagedThreadId != thread) return;
                 Application.ThreadExit -= onExit;
-                Snap.Shutdown();
+                WinSnapApi.Shutdown();
             };
             Application.ThreadExit += onExit;
         }
 
-        // Straight to user32 (no WinSnap error record), false where Windows lacks it.
+        // Windows 7 and 8, early Windows 10: no IsWindowArranged.
         private static bool _noIsWindowArranged;
 
+        /// <summary>Windows resizes the neighbours of this window itself when its shared edge is dragged.</summary>
+        private static bool WindowsResizesNeighbours(IntPtr hwnd) => IsArranged(hwnd) && !_noIsWindowArranged;
+
+        /// <summary>Snapped by Windows (our drop, Win+arrow, the Snap Layouts flyout, a drag to the screen's edge).</summary>
         private static bool IsArranged(IntPtr hwnd)
         {
-            if (_noIsWindowArranged) return false;
-            try { return IsWindowArranged(hwnd); }
-            catch (EntryPointNotFoundException) { _noIsWindowArranged = true; return false; }
+            if (!_noIsWindowArranged)
+                try { return IsWindowArranged(hwnd); }
+                catch (EntryPointNotFoundException) { _noIsWindowArranged = true; }
+            // Windows keeps a snapped window's place from before as its normal one, so it is not where the window is.
+            if (!GetWindowRect(hwnd, out RECT now) || !TryGetNormalBounds(hwnd, out Rectangle normal)) return false;
+            return normal != Rectangle.FromLTRB(now.Left, now.Top, now.Right, now.Bottom);
+        }
+
+        /// <summary>The place Windows gives back to a window shown normally (screen coordinates); false when minimized or maximized.</summary>
+        private static bool TryGetNormalBounds(IntPtr hwnd, out Rectangle normal)
+        {
+            const int SW_SHOWNORMAL = 1;
+            normal = Rectangle.Empty;
+            var placement = new WINDOWPLACEMENT { length = Marshal.SizeOf(typeof(WINDOWPLACEMENT)) };
+            if (!GetWindowPlacement(hwnd, ref placement) || placement.showCmd != SW_SHOWNORMAL) return false;
+            RECT r = placement.normalPosition;
+            normal = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+            // Counted from the work area's corner, except for tool windows.
+            if ((NativeMethods.GetWindowLongInt(hwnd, NativeMethods.GWL_EXSTYLE_INDEX) & WS_EX_TOOLWINDOW) == 0)
+            {
+                Screen screen = Screen.FromHandle(hwnd);
+                normal.Offset(screen.WorkingArea.Left - screen.Bounds.Left, screen.WorkingArea.Top - screen.Bounds.Top);
+            }
+            return true;
         }
 
         [DllImport("user32.dll")]

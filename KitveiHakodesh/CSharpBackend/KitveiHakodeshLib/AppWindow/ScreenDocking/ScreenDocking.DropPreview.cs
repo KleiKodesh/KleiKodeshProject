@@ -18,6 +18,7 @@ namespace KitveiHakodeshLib.AppWindow
             if (_dropPreview == null || _dropPreview.IsDisposed) _dropPreview = new DropZonePreview();
             if (_dropPreview.Bounds != bounds) _dropPreview.Bounds = bounds;
             if (!_dropPreview.Visible) _dropPreview.Show();
+            RaiseDockGuide();
         }
 
         private static void HideDropPreview()

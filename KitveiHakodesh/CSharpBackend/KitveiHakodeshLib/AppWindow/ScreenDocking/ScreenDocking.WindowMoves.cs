@@ -10,7 +10,7 @@ using System.Windows.Forms;
 namespace KitveiHakodeshLib.AppWindow
 {
     // A whole window moved by its title bar: over another window's strip its tabs go in there
-    // (a tool window becomes a tab); let go anywhere else it takes the place nearest the cursor.
+    // (a tool window becomes a tab); on a drop zone it snaps there; anywhere else it stays where it is put.
     public static partial class ScreenDocking
     {
         // ── A whole window moved by its title bar ───────────────────
@@ -19,22 +19,28 @@ namespace KitveiHakodeshLib.AppWindow
         // has moved since the move began (a resize ends the same way).
         private static Form _movingWindow;
 
-        // A window moved by its title bar reacts only over another of our windows: its strip takes
-        // the moved window's tabs, a thin band along its edge docks the moved window beside it (with
-        // the same preview as a tab). Nothing else - no screen zones, no window middles, a band far
-        // thinner than a tab's - so an ordinary move stays an ordinary move. Let go elsewhere, the
-        // window stays exactly where it was put, even over another: a deliberate move wins.
+        // A window moved by its title bar is Windows' to move and snap; ours adds the screen-edge bands
+        // (wider than where Windows Snap starts) and, over another of our windows, its tab strip, a thin
+        // band along its edges and the guide in its center (ScreenDocking.DockGuide.cs). The band is far
+        // thinner than a tab's, so an ordinary move stays an ordinary move.
         private const double WindowMoveEdgeShare = 0.08;
 
         private static void OnWindowMoving(Form window)
         {
             _movingWindow = window;
-            _mergingWindow = window;
             Point cursor = Cursor.Position;
             IntPtr self = window.IsHandleCreated ? window.Handle : IntPtr.Zero;
 
-            // The screen's edge band, ahead of Windows Snap: that half or quarter, as for a tab.
-            if (TryScreenEdgeTarget(cursor)) return;
+            // Shift held: no zones and no guide, as for a tab.
+            if ((Control.ModifierKeys & Keys.Shift) != 0)
+            {
+                SetDropTarget(DropKind.None, null, DropSide.Left, Rectangle.Empty);
+                return;
+            }
+
+            // The screen's edge band, ahead of Windows Snap: that half or quarter, as for a tab. Also
+            // when snapping is turned off in Windows' settings (user, 2026-12-15).
+            if (TryScreenEdgeTarget(cursor, window)) return;
 
             // Only right over its tabs: a window passes other strips on its way.
             FluentChromeTabsForm strip = FluentChromeTabsForm.FormWithTabsAt(cursor, self);
@@ -46,12 +52,15 @@ namespace KitveiHakodeshLib.AppWindow
             Form under = OurWindowAt(cursor, self);
             if (under != null && under != window)
             {
+                if (TryDockGuideTarget(window, under, cursor)) return;
                 DropSide? side = EdgeZone(VisibleBounds(under), cursor, WindowMoveEdgeShare);
-                if (side.HasValue && DockBesidePreview(under, side.Value).HasValue)
+                if (side.HasValue && DockBesidePreview(under, side.Value, window).HasValue)
                 {
-                    SetDropTarget(DropKind.BesideWindow, under, side.Value, Rectangle.Empty);
+                    SetDropTarget(DropKind.BesideWindow, under, side.Value, Rectangle.Empty, keepGuide: true, moving: window);
                     return;
                 }
+                SetDropTarget(DropKind.None, null, DropSide.Left, Rectangle.Empty, keepGuide: true);
+                return;
             }
             SetDropTarget(DropKind.None, null, DropSide.Left, Rectangle.Empty);
         }
@@ -60,15 +69,16 @@ namespace KitveiHakodeshLib.AppWindow
         {
             if (_movingWindow != window) return; // a resize
             _movingWindow = null;
-            _mergingWindow = null;
             DropKind kind = _dropKind;
             Form target = _dropWindow;
             DropSide side = _dropSide;
             SnapCell cell = _dropCell;
             Screen screen = _dropScreen;
             EndTabDragVisuals();
-            // Windows Snap may have maximized it at the top edge: our own screen place still wins.
-            if (window.IsDisposed || (window.WindowState != FormWindowState.Normal && kind != DropKind.ScreenCell)) return;
+            // Escape cancelled the move (the button still held, or the key): nothing is docked.
+            const int VK_ESCAPE = 0x1B;
+            if ((Control.MouseButtons & MouseButtons.Left) != 0 || GetAsyncKeyState(VK_ESCAPE) < 0) return;
+            if (SnappedByWindows(window)) return;
             Point cursor = Cursor.Position;
 
             switch (kind)
@@ -92,9 +102,8 @@ namespace KitveiHakodeshLib.AppWindow
                     if (target == null || target.IsDisposed) return;
                     window.BeginInvoke(new Action(() =>
                     {
-                        if (window.IsDisposed || target.IsDisposed) return;
+                        if (target.IsDisposed || SnappedByWindows(window)) return;
                         DockBeside(window, target, side);
-                        TidyScreen(Screen.FromHandle(target.Handle));
                     }));
                     return;
 
@@ -102,9 +111,8 @@ namespace KitveiHakodeshLib.AppWindow
                     if (screen == null) return;
                     window.BeginInvoke(new Action(() =>
                     {
-                        if (window.IsDisposed) return;
+                        if (SnappedByWindows(window)) return;
                         DockToScreen(window, screen, cell);
-                        TidyScreen(screen);
                     }));
                     return;
 
@@ -114,74 +122,10 @@ namespace KitveiHakodeshLib.AppWindow
             }
         }
 
-        private static void SetStripTarget(FluentChromeTabsForm strip)
-        {
-            _stripTarget = strip;
-        }
+        // Windows has snapped or maximized the moved window itself (its own edge, its Snap Layouts bar):
+        // that stands, ours does nothing more. Also true for a window that is gone.
+        private static bool SnappedByWindows(Form window)
+            => window.IsDisposed || !window.IsHandleCreated || window.WindowState != FormWindowState.Normal || IsArranged(window.Handle);
 
-        /// <summary>
-        /// A window is being resized by an edge: a docked one moves the lines it is on (ScreenDocking.Layout.cs).
-        /// Where Windows owns that (a snapped window: it resizes the snapped neighbours itself), ScreenDocking
-        /// only follows the new lines afterwards (OnDockedWindowResized).
-        /// </summary>
-        private static void OnWindowSizing(Form window, int edge, ref RECT proposed)
-        {
-            if (GroupHasWindowsOwnedMember(window))
-            {
-                // A window placed directly beside snapped ones (no snap route for its zone, Windows 10
-                // quarters): Windows moves none of them for it, so it keeps its cell.
-                SnapGroup group = GroupOf(window, out int slot, out int part);
-                if (group == null || Placer.WindowsOwnsResize(window)) return;
-                Rectangle cell = RectOf(group, slot, part < 0 ? 0 : part), outer = window.Bounds, seen = VisibleBounds(window);
-                proposed.Left = cell.Left - (seen.Left - outer.Left);
-                proposed.Top = cell.Top - (seen.Top - outer.Top);
-                proposed.Right = cell.Right + (outer.Right - seen.Right);
-                proposed.Bottom = cell.Bottom + (outer.Bottom - seen.Bottom);
-                return;
-            }
-            OnDockedWindowSizing(window, edge, ref proposed);
-        }
-
-
-        // Any window of its group snapped by Windows: the edge drag is Windows' (never ours over a snapped window).
-        private static bool GroupHasWindowsOwnedMember(Form window)
-        {
-            SnapGroup group = GroupOf(window, out _, out _);
-            if (group == null) return Placer.WindowsOwnsResize(window);
-            foreach (SnapSlot slot in group.Slots)
-                if (Placer.WindowsOwnsResize(slot.A) || Placer.WindowsOwnsResize(slot.B)) return true;
-            return false;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct WINDOWPOS
-        {
-            public IntPtr hwnd, hwndInsertAfter;
-            public int x, y, cx, cy;
-            public uint flags;
-        }
-
-        /// <summary>
-        /// A window is about to change its place in the window order (WM_WINDOWPOSCHANGING) -
-        /// a click inside it, activation, anything. The upper window of a stacked pair never goes
-        /// above the lower one: it lands directly beneath it, and when it is coming to the front
-        /// the lower window comes too (without the focus), so the pair stays in front together.
-        /// </summary>
-        private static void OnWindowPosChanging(Form window, ref WINDOWPOS pos)
-        {
-            const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10;
-            if ((pos.flags & SWP_NOZORDER) != 0) return;
-            if (window == _movingWindow) return; // being dragged: it stays in front
-            Form below = WindowBelow(window);
-            if (below == null || below.IsDisposed || !below.IsHandleCreated) return;
-            if (below.WindowState == FormWindowState.Minimized) return;
-            IntPtr lower = below.Handle;
-            if (pos.hwndInsertAfter == lower) return;
-
-            // To the front (HWND_TOP / HWND_TOPMOST): the window below first.
-            if (pos.hwndInsertAfter == IntPtr.Zero || pos.hwndInsertAfter == new IntPtr(-1))
-                SetWindowPos(lower, IntPtr.Zero, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
-            pos.hwndInsertAfter = lower;
-        }
     }
 }
