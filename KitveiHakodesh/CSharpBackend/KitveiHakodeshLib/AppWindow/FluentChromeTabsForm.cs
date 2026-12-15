@@ -694,9 +694,15 @@ namespace KitveiHakodeshLib.AppWindow
 
             ApplyDwmDarkMode();
 
-            // A 1px top extension keeps DWM's subtle frame line above the title bar
-            NativeMethods.MARGINS margins = new NativeMethods.MARGINS { top = 1 };
-            NativeMethods.DwmExtendFrameIntoClientArea(Handle, ref margins);
+            // Windows 10: a 1px top extension keeps DWM's subtle frame line above the title bar.
+            // Not on Windows 11: there DWM draws the window's border itself, and any frame
+            // extension stops the Snap Layouts flyout over the maximize button (measured: the
+            // shell never even asks for WM_GETTITLEBARINFOEX).
+            if (Environment.OSVersion.Version.Build < 22000)
+            {
+                NativeMethods.MARGINS margins = new NativeMethods.MARGINS { top = 1 };
+                NativeMethods.DwmExtendFrameIntoClientArea(Handle, ref margins);
+            }
 
             // Re-run WM_NCCALCSIZE now that the caption is being reclaimed
             NativeMethods.SetWindowPos(
