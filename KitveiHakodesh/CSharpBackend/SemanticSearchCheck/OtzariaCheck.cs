@@ -87,7 +87,12 @@ static class OtzariaCheck
             Console.WriteLine($"  query {times.Count}: {r.Results.Count} hits, embed {r.EmbedMs:F0} ms, search {r.SearchMs:F0} ms, total {t.Elapsed.TotalMilliseconds:F0} ms; {FtsLib.Index.FtsSeforimIndex.LastOtzariaSearchStats}");
         }
         if (empty > 0) Fail($"{empty} queries with no hits");
-        if (times.Count > 1) Console.WriteLine($"median after the first: {times.Skip(1).OrderBy(x => x).ElementAt((times.Count - 1) / 2):F0} ms");
+        // Every query is asked twice: a new one must be fast too, not only its repeat.
+        foreach (var (name, first) in new[] { ("new queries", 0), ("repeated queries", 1) })
+        {
+            var own = times.Where((_, i) => i % 2 == first).OrderBy(x => x).ToList();
+            if (own.Count > 0) Console.WriteLine($"{name}: median {own[own.Count / 2]:F0} ms, slowest {own[^1]:F0} ms");
+        }
         SelfCheck(lib, dbPath, Fail);
         fts.Shutdown();
         Console.WriteLine(failures == 0 ? "ALL OK" : $"{failures} FAILED");
