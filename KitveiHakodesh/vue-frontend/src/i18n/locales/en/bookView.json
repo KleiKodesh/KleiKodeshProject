@@ -400,5 +400,11 @@
   "edit": {
     "cut": "Cut",
     "paste": "Paste"
+  },
+  "paragraphLinks": {
+    "commentators": "Commentaries on this paragraph",
+    "links": "Links",
+    "showAll": "Show all in panel",
+    "loading": "Loading…"
   }
 }

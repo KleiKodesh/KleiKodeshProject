@@ -94,6 +94,9 @@ const emit = defineEmits<{
   pageInfo: [info: { page: number; total: number; laidOut: number }]
   'ctrl-f': []
   createBookmark: []
+  showCommentator: [lineId: number, commentaryBookId: number]
+  showAllCommentaries: [lineId: number]
+  openLink: [bookId: number, lineIndex: number | undefined, title: string]
   'update:noteToolArmed': [armed: boolean]
 }>()
 
@@ -194,6 +197,9 @@ const interactions = useBookViewTextInteractions({
   getTocPath: props.getTocPath,
   onCtrlF: () => emit('ctrl-f'),
   onCreateBookmark: () => emit('createBookmark'),
+  onShowCommentator: (lineId, commentaryBookId) => emit('showCommentator', lineId, commentaryBookId),
+  onShowAllCommentaries: (lineId) => emit('showAllCommentaries', lineId),
+  onOpenLink: (bookId, lineIndex, title) => emit('openLink', bookId, lineIndex, title),
   onAnnotationsChanged: () => { annotationsRevision.value++ },
 })
 

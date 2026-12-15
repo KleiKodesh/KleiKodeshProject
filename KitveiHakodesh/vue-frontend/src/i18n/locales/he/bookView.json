@@ -400,5 +400,11 @@
   "edit": {
     "cut": "גזור",
     "paste": "הדבק"
+  },
+  "paragraphLinks": {
+    "commentators": "מפרשים על פסקה זו",
+    "links": "קישורים",
+    "showAll": "הצג הכל בחלונית",
+    "loading": "טוען…"
   }
 }

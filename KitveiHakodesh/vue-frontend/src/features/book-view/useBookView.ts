@@ -695,6 +695,26 @@ export function useBookView(
     })
   }
 
+  /**
+   * The text's context menu, "commentaries on this paragraph": the commentary panel on this line
+   * (the open one, else the bottom one), at the commentator picked; none picked = the line's list.
+   */
+  function showCommentatorOnLine(lineId: number, commentaryBookId?: number) {
+    const slot = COMMENTARY_SLOTS.find((s) => panels[s].visible.value) ?? 'bottom'
+    const sameLine = panels[slot].visible.value && commentaryLineId.value === lineId
+    panels[slot].visible.value = true
+    if (commentaryBookId != null) panels[slot].pinExplicitly(commentaryBookId)
+    // A new line reloads the list at the pinned commentator; the same line only needs the jump.
+    onLineSelected(lineId, false)
+    if (commentaryBookId != null && sameLine)
+      commentaryViewRefs[slot]()?.scrollToGroup(commentaryBookId, undefined, undefined, 'context-menu')
+  }
+
+  /** The text's context menu, "links": the linked book, at the linked line. */
+  function openLinkedBook(targetBookId: number, lineIndex: number | undefined, title: string) {
+    paneNavigation.openBookTarget({ title, route: '/book-view', bookId: targetBookId, openTocLineIndex: lineIndex })
+  }
+
   // ── Persistence ───────────────────────────────────────────────────────────
 
   /**
@@ -978,6 +998,8 @@ export function useBookView(
     onLinesScrolled, onLinesMoveEnd, onTocSelect, onAltTocSelect,
     onLineSelected, onNavigateSection, navigateToAdjacentTocSection, stepLine,
     openBookTarget,
+    showCommentatorOnLine,
+    openLinkedBook,
     openContentSearch: searchPanel.openContentSearch,
     openCommentarySearch: searchPanel.openCommentarySearch,
     toggleSearch: searchPanel.toggleSearch,

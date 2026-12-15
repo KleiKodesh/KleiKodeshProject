@@ -82,6 +82,8 @@ export interface ContextMenuSubmenuItem {
   /** The submenu is opening: fetch its list here (its items may be rebuilt as the list arrives). */
   onOpen?: () => void
   items: ContextMenuLeafItem[]
+  /** A long list of short rows: a narrower, shorter panel that scrolls. */
+  compact?: boolean
   /** Drill-in menus only: a component shown under the back row in place of `items` (a form, e.g. display settings). */
   component?: import('vue').Component
 }
@@ -194,7 +196,10 @@ const submenuLeftPx = ref(0)
 const submenuTopPx = ref(0)
 // Hidden for the one frame between mounting and measuring, so it never flashes at 0,0.
 const submenuPlaced = ref(false)
+/** A compact submenu is as wide as the menu it opens from; null = its own width. */
+const submenuWidthPx = ref<number | null>(null)
 const submenuStyle = computed(() => ({
+  ...(submenuWidthPx.value != null ? { width: `${submenuWidthPx.value}px` } : {}),
   left: `${submenuLeftPx.value}px`,
   top: `${submenuTopPx.value}px`,
   visibility: submenuPlaced.value ? ('visible' as const) : ('hidden' as const),
@@ -270,6 +275,7 @@ async function openSubmenu(item: ContextMenuSubmenuItem | ContextMenuComponentIt
   }
   openSubmenuIndex.value = index
   submenuPlaced.value = false
+  submenuWidthPx.value = item.type === 'submenu' && item.compact ? (menuRef.value?.getBoundingClientRect().width ?? null) : null
   await nextTick()
   if (item.type === 'component') {
     // It unfolds inside the menu, under the icons: the menu moves up only when it no longer fits.
@@ -560,6 +566,7 @@ defineExpose({ show, showAtPosition, hide, isOpen: () => visible.value })
           :key="openSubmenuIndex!"
           :ref="setSubmenuElement"
           class="context-menu submenu-panel"
+          :class="{ compact: openPanelItem.compact }"
           :style="submenuStyle"
           @pointerenter="cancelLeave"
           @pointerleave="startLeave"
@@ -793,6 +800,10 @@ defineExpose({ show, showAtPosition, hide, isOpen: () => visible.value })
   z-index: 10000;
   /* A long list (related books) scrolls; a long title is cut with an ellipsis. */
   max-width: 360px;
+}
+.submenu-panel.compact {
+  max-width: none;
+  max-height: min(360px, calc(100vh - 8px));
 }
 .checkbox-mark {
   display: inline-block;
