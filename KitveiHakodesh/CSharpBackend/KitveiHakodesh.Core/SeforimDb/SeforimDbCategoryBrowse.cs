@@ -57,6 +57,23 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>The merged folder tree of the main library and every extra library that opens (cached while the files stay).</summary>
         internal SeforimDbCategoryGraph MergedCategoryGraph() => CategoryGraphFor(SeforimDbAdditionalLibraries.GetAll());
 
+        /// <summary>Whether a library file has Otzaria's personal-books folder at its top level. A file that is
+        /// locked right now throws <see cref="SeforimDbUnreadableException"/> ("cannot tell": an index stamp
+        /// must not change over it); one that does not open, or is not a library, answers false: it adds no folders.</summary>
+        internal static bool HasPersonalBooksRoot(string libraryPath)
+        {
+            try
+            {
+                return ForAdditionalLibrary(libraryPath).ReadTopLevelCategories()
+                    .Exists(c => SeforimDbCategoryGraph.IsPersonalBooksRoot(c.Title));
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode is 5 or 6)   // busy, locked
+            {
+                throw new SeforimDbUnreadableException(libraryPath);
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException) { return false; }
+        }
+
         private readonly object _categoryGraphLock = new();
         private string? _categoryGraphSignature;
         private SeforimDbCategoryGraph? _categoryGraph;

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using KitveiHakodesh.Core.SeforimDb;
 using KitveiHakodesh.Core.Settings;
 
 namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
@@ -36,7 +37,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <summary>
         /// What the index stamp adds for the extra libraries: empty for none (so an index built
         /// without extra libraries keeps its stamp), else each library's slot, path, file size and
-        /// modification time - any change to the set or to a library's file rebuilds the index.
+        /// modification time - any change to the set or to a library's file rebuilds the index. A library
+        /// with Otzaria's personal-books folder adds ":lifted" (its folders join the main ones, see
+        /// <see cref="SeforimDbCategoryGraph"/>), so only an index holding such a library rebuilds for it.
         /// </summary>
         public static string StampSuffix(IReadOnlyList<SeforimDbAdditionalLibrary> libraries)
         {
@@ -51,7 +54,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                   .Append(library.Path.ToLowerInvariant()).Append(':');
                 if (file.Exists)
                     sb.Append(file.Length.ToString(CultureInfo.InvariantCulture)).Append(':')
-                      .Append(file.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture));
+                      .Append(file.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture))
+                      .Append(SeforimDbQueries.HasPersonalBooksRoot(library.Path) ? ":lifted" : "");
                 else sb.Append("missing");
             }
             return sb.ToString();
