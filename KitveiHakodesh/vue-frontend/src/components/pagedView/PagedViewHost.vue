@@ -13,6 +13,7 @@ import TopProgressBar from '@/components/TopProgressBar.vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
 import { logged } from '@/utils/errorLog'
+import { editTrail } from '@/features/fast-doc-view/editTrail'
 import { SEARCH_MATCH_CONTINUED_CLASS } from '@/utils/searchMatchHighlight'
 import { readAloudWordRange, type ReadAloudWordMark } from '@/composables/readAloud/readAloudWordMark'
 import { useSelectAllInContainer } from '@/composables/useSelectAllInContainer'
@@ -191,10 +192,13 @@ const viewport: PagedViewport = {
     void nextTick(applyAcross)
   },
   rowsChanged(change) {
+    // rows taken out with what they hold (the caret): told in the live test's log, with the layout that did it
+    if (change.removed > 0) editTrail('page rows replaced', () => ({ ...change, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
     if (change.removed > 0 || change.inserted > 0) scroller.value?.replaceRows(change.at, change.removed, change.inserted)
     readRows()
   },
   rowsReplaced(start) {
+    editTrail('page rows all replaced', () => ({ start, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
     readRows()
     if (!opening.value) return                                   // not open yet: it opens where the reading position is then
     const next = view.value!.arrangement()
@@ -518,6 +522,7 @@ defineExpose({
   blocksChanged: async (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string) => {
     layoutSaved = false                                           // laid out again: saved again once complete
     dropThumbnails(await view.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml))
+    editTrail('pages laid out', () => ({ first, oldLast, newLast, ...view.value?.regionsTrail() }))
   },
   /**
    * Blocks [first, last] read again, their count unchanged: only the shown pages are laid out again now (and their

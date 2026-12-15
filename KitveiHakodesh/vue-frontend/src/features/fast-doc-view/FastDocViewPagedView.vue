@@ -178,6 +178,7 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
     renumber(first: number, oldLast: number, newLast: number) {
       const delta = newLast - oldLast
       if (delta === 0) return
+      renumbered++
       const move = (block: number) => block > oldLast ? block + delta : Math.min(block, Math.max(first, newLast))
       source.sections = source.sections.map(section => section.firstBlockIndex > first ? { ...section, firstBlockIndex: move(section.firstBlockIndex) } : section)
       source.anchors = source.anchors.map(anchor => anchor.blockIndex > first ? { ...anchor, blockIndex: move(anchor.blockIndex) } : anchor)
@@ -195,7 +196,8 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
         settled: indexState.complete ? known : indexState.settled > oldLast ? indexState.settled + delta : Math.min(indexState.settled, known) }
     },
     /** Index data that grows with the index: weights, sections, saved page breaks. */
-    async refresh() {
+    async refresh(): Promise<void> {
+      const before = renumbered
       const state = { known: props.summary.knownBlockCount, complete: props.summary.isIndexComplete,
         settled: props.summary.settledBlockCount ?? props.summary.knownBlockCount }
       const [weights, sections, anchors] = await reopenOnFailure(() => Promise.all([
@@ -203,12 +205,16 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
         props.api.pageSections ? props.api.pageSections(documentId) : Promise.resolve([]),
         props.api.pageAnchors ? props.api.pageAnchors(documentId) : Promise.resolve([]),
       ]))
+      // an edit renumbered the blocks meanwhile: this is the index from before it, with the old count - asked again
+      if (before !== renumbered) return source.refresh()
       source.weights = weights as Int32Array
       source.sections = sections as PagedSection[]
       source.anchors = anchors
       indexState = state
     },
   }
+  /** Edits that changed the block count (renumber). */
+  let renumbered = 0
   let indexState = { known: 0, complete: false, settled: 0 }
   return source
 }
