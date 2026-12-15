@@ -361,8 +361,10 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await caretToEnd()
     await page.keyboard.press('Enter')
     await settle()
-    const html = '<meta charset="utf-8"><div style="font-weight: 700; color: rgb(0, 0, 0);">אינטרנט מודגש</div><div>שורה<br>שבורה</div><ul><li>פריט ברשימה</li></ul>'
-    await dispatchPaste(html, 'אינטרנט מודגש\nשורה\nשבורה\nפריט ברשימה')
+    const html = '<meta charset="utf-8"><div style="font-weight: 700; color: rgb(0, 0, 0);">אינטרנט מודגש</div><div>שורה<br>שבורה</div><ul><li>פריט ברשימה</li></ul><p>אחרי הרשימה</p>'
+    // the paste ends on a plain paragraph: the checks after this one type after it, not in a list item (Word's Enter at a
+    // list item's end makes the next item, so the next paste would land in the list)
+    await dispatchPaste(html, 'אינטרנט מודגש\nשורה\nשבורה\nפריט ברשימה\nאחרי הרשימה')
     await pasteDone('web HTML')
     const shown = await pageParagraphs(page)
     // the page draws a line break as <br> (no text of its own): the row holds both halves and a <br> between them
@@ -370,10 +372,11 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       .some((root) => root.textContent.replace(/\u200b/g, '') === 'שורהשבורה' && !!root.querySelector('br')))
     if (!shown.includes('אינטרנט מודגש') || !brDrawn || !shown.includes('פריט ברשימה'))
       throw new Error(`page: ${JSON.stringify(shown.slice(-5))}; <br> drawn: ${brDrawn}`)
-    const d = await saveAndRead((x) => x.paragraphs.includes('פריט ברשימה'), 'web paste')
+    const d = await saveAndRead((x) => x.paragraphs.includes('אחרי הרשימה'), 'web paste')
     if (!toggleOn(runPropertiesOf(d.documentXml, 'אינטרנט מודגש') ?? '', 'b')) throw new Error('the CSS bold was not pasted')
     if (!/<w:br\/>/.test(paragraphOf(d.documentXml, 'שבורה'))) throw new Error(`the <br> is not a line break: ${paragraphOf(d.documentXml, 'שבורה').slice(0, 300)}`)
     if (!/<w:numId w:val="\d+"/.test(paragraphOf(d.documentXml, 'פריט ברשימה'))) throw new Error('the pasted <li> is not a list item')
+    if (/<w:numId w:val="\d+"/.test(paragraphOf(d.documentXml, 'אחרי הרשימה'))) throw new Error('the paragraph after the <li> became a list item')
     return 'CSS bold, a <br> as a line break, a list item as a docx list item'
   })
 
