@@ -60,6 +60,7 @@ export function useFastDocViewFormatting(options: {
     // a caret format (a size or colour set with nothing selected): shown as the text typed next will look
     const pending = editor.caretFormatHere()?.format
     runLooks.value = !pending ? drawn : {
+      ...drawn,
       sizePt: pending.fontSizeHalfPoints ? pending.fontSizeHalfPoints / 2 : drawn.sizePt,
       color: pending.color === undefined ? drawn.color : pending.color && pending.color !== 'auto' ? pending.color.toUpperCase() : null,
       highlight: pending.highlight === undefined ? drawn.highlight

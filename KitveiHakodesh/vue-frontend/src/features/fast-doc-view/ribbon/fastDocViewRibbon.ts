@@ -36,7 +36,8 @@ export interface RibbonGroupEntry extends RibbonGroupMeta { component: Component
 
 /** The formatting the ribbon uses (a notebook not made yet hands a stand-in that makes it first: NotebookFastDocView). */
 export type RibbonFormatting = Pick<FastDocViewFormatting, 'runLooks' | 'captureTarget' | 'looks' | 'paragraphStyle' | 'lastColor' | 'lastHighlight'
-  | 'toggle' | 'applyColor' | 'applyHighlight' | 'applyFontSize' | 'applyStyle' | 'clearFormatting' | 'withKeys'>
+  | 'toggle' | 'applyColor' | 'applyHighlight' | 'applyFontSize' | 'applyStyle' | 'clearFormatting' | 'withKeys'
+  | 'toggleStrike' | 'toggleVertAlign' | 'applyUnderlineStyle' | 'applyFontName' | 'growFont' | 'changeCase' | 'openFontDialog'>
 /** The clipboard actions the ribbon uses. */
 export type RibbonClipboard = Pick<FastDocViewClipboard, 'pasteFromClipboard' | 'cut' | 'copy' | 'painter' | 'togglePainter' | 'withKeys'>
 
