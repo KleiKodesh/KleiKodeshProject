@@ -961,7 +961,7 @@ const ribbonNotes = editor ? {
   insert: (kind: FastDocViewNoteKind) => insertNoteAtCaret(kind),
 } : null
 /** Insert > Table on the ribbon. */
-const ribbonTable = editor ? { insert: editor.insertTable, command: editor.applyTableCommand, isInTable: editor.isInTable } : null
+const ribbonTable = editor ? { insert: editor.insertTable, command: editor.applyTableCommand, insertColumn: editor.insertColumnAt, isInTable: editor.isInTable } : null
 const notebookDelete = useNotebookDelete()
 // a notebook just made: the ribbon presses made on its draft run on these once the editor is up
 if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing, notes: ribbonNotes, paragraph, styles, table: ribbonTable })
@@ -1935,7 +1935,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
         <FastDocViewPagedView
           v-else-if="pagesView && fastDocument.summary.value"
           ref="pagedView"
-          :key="`${fastDocument.summary.value.documentId}|${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`"
+          :key="`${pagedEditing ? fastDocument.openedTimes.value : fastDocument.summary.value.documentId}|${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`"
           :api="fastDocViewApi"
           :read-blocks="fastDocument.readBlocks"
           :read-notes="fastNotes.readNotes"

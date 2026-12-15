@@ -190,6 +190,12 @@
     "title": "Table",
     "insert": "Insert table",
     "size": "{columns} x {rows} table",
+    "rowAbove": "Insert row above",
+    "rowBelow": "Insert row below",
+    "columnRight": "Insert column right",
+    "columnLeft": "Insert column left",
+    "deleteRow": "Delete row",
+    "deleteColumn": "Delete column",
     "delete": "Delete table"
   },
   "textGroup": {

@@ -119,6 +119,7 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
     table: {
       insert: (rows, columns) => press((ribbon) => ribbon.table?.insert(rows, columns)),
       command: (command) => press((ribbon) => ribbon.table?.command(command)),
+      insertColumn: (side) => press((ribbon) => ribbon.table?.insertColumn(side)),
       isInTable: ref(false),
     },
   }

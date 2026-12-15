@@ -347,7 +347,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const count = copy?.summary.blockCount ?? 0
     switch (action.action) {
       case 'text': case 'split': case 'insertTable': return action.block
-      case 'table': return action.command === 'deleteTable' ? Math.min(action.block + 1, count - 1) : action.block
+      case 'table': return action.command.startsWith('delete') ? Math.min(action.block + 1, count - 1) : action.block
       case 'replace': case 'format': case 'style': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': return action.endBlock
       case 'join': return Math.max(action.block, Math.min(action.block + 1, count - 1))
       default: return -1

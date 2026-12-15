@@ -190,6 +190,12 @@
     "title": "טבלה",
     "insert": "הוספת טבלה",
     "size": "טבלה: {columns} עמודות, {rows} שורות",
+    "rowAbove": "הוספת שורה מעל",
+    "rowBelow": "הוספת שורה מתחת",
+    "columnRight": "הוספת עמודה מימין",
+    "columnLeft": "הוספת עמודה משמאל",
+    "deleteRow": "מחיקת השורה",
+    "deleteColumn": "מחיקת העמודה",
     "delete": "מחיקת הטבלה"
   },
   "textGroup": {

@@ -107,6 +107,10 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   let copy: SharedOpenHandle | null = null
   let stopFollowingCopy: (() => void) | null = null
   let openGeneration = 0
+  /** Counts the documents opened or reopened; a save the view follows (a new id for the same blocks) is not one: what is drawn stays. */
+  const openedTimes = ref(0)
+  let followedId: string | undefined
+  watch(() => summary.value?.documentId, (id) => { if (id !== followedId) openedTimes.value++ }, { flush: 'sync' })
   let reopening: Promise<void> | null = null
   /** Block fetches in flight: the index scan waits while any is pending, so the screen comes first. */
   let pendingFetches = 0
@@ -235,6 +239,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     // the save ran in the edit queue: the blocks this view drew since and the file has not acknowledged yet (an Enter
     // drawn while the save was out) are not in its count - kept, not dropped (a lost row otherwise)
     const count = saved.blockCount + localDelta
+    followedId = saved.documentId
     editTrail('saved copy followed', () => ({ saved: saved.blockCount, localDelta, shown: blockCount.value }))
     summary.value = count === saved.blockCount ? saved : { ...saved, blockCount: count, knownBlockCount: Math.max(saved.knownBlockCount, count) }
     if (count > blockCount.value || saved.isIndexComplete) blockCount.value = count
@@ -909,6 +914,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
 
   return {
     summary,
+    openedTimes,
     blockCount,
     isIndexComplete,
     indexBuildFailed,

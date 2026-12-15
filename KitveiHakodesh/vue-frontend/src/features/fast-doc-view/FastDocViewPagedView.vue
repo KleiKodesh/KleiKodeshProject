@@ -4,7 +4,7 @@ import { fastDocViewPaperColors } from './fastDocViewPaperColors'
 // service calls as the continuous view. This file adds what Word / LibreOffice files bring: the service as the paginator's
 // source, pictures, footnotes at each page's foot, endnotes after the text, headers and footers, tab stops, equations,
 // Fontwork and shape text, and the document's own colour variables.
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { withEndnotes, type PagedAnchor, type PagedDocumentSource, type PagedSection, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode } from '@fast-doc-view-paged'
 import PagedViewHost, { type PagedLayoutStore } from '@/components/pagedView/PagedViewHost.vue'
 import type { FastDocViewApi, FastDocViewBlock, FastDocViewNote, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
@@ -69,7 +69,8 @@ const emit = defineEmits<{
   selectAll: [on: boolean]
 }>()
 
-const documentId = props.summary.documentId
+/** The document's id now: a save gives it a new one and this view goes on (FastDocViewPage keys it by the open). */
+const documentId = () => props.summary.documentId
 
 const customPaperExtras = fastDocViewPaperColors
 
@@ -85,7 +86,7 @@ const settingsStore = useSettingsStore()
 const textKey = (key: string) => `${key}|${settingsStore.cleanTextFlags}|${settingsStore.censorCacheKey}`
 // editing: the pages change with the text, so no page index is saved or loaded
 const layoutStore: PagedLayoutStore | undefined = !props.editable && props.api.pagedLayout && props.api.savePagedLayout
-  ? { load: key => props.api.pagedLayout!(documentId, textKey(key)), save: (key, data) => props.api.savePagedLayout!(documentId, textKey(key), data) }
+  ? { load: key => props.api.pagedLayout!(documentId(), textKey(key)), save: (key, data) => props.api.savePagedLayout!(documentId(), textKey(key), data) }
   : undefined
 
 // ── Pictures: the pages keep their HTML (measured once), so each picture keeps its source while the view is open ──
@@ -104,6 +105,14 @@ function shownHtmlOf(item: { html: string }): Promise<string> {
   return html
 }
 
+/** A picture's source. A document closed meanwhile (a save) answers none, not an error: a call that does fail then has it asked again. */
+const pictureSourceOf = (id: string) => reopenOnFailure(async () => {
+  const asked = documentId()
+  const picture = await props.api.pictureSource(asked, id)
+  if (picture === null) await props.api.sections(asked)
+  return picture
+})
+
 /** The HTML with every picture's source in it, loaded first: a page is measured with its pictures at their size. */
 async function withPictures(raw: string): Promise<string> {
   // the clean-text options and divine-name settings first, as in the continuous view (the page remounts this view when they change)
@@ -111,7 +120,7 @@ async function withPictures(raw: string): Promise<string> {
   if (!html.includes(FAST_DOC_VIEW_PICTURE_ATTRIBUTE)) return html
   const ids = [...html.matchAll(PICTURE_PATTERN)].map(match => decodeAttribute(match[1]!))
   for (const id of ids) {
-    if (!pictureSources.has(id)) pictureSources.set(id, props.api.pictureSource(documentId, id).catch(() => null))
+    if (!pictureSources.has(id)) pictureSources.set(id, pictureSourceOf(id).catch(() => null))
   }
   const sources = new Map<string, string | null>()
   for (const id of ids) sources.set(id, await pictureSources.get(id)!)
@@ -127,9 +136,20 @@ async function withPictures(raw: string): Promise<string> {
 let indexChanged: (() => void) | null = null
 const indexChange = () => new Promise<void>(resolve => { indexChanged = resolve })
 
-/** A failed service call: a closed or changed document is reopened by the page; the error still reaches the caller. */
+/**
+ * A failed service call: a closed or changed document is reopened by the page; the error still reaches the caller. A save
+ * closes the old id before the new one is known here: the page's answer comes after it, and the call is asked again under the new id.
+ */
 function reopenOnFailure<T>(call: () => Promise<T>): Promise<T> {
-  return call().catch((caught: unknown) => { void props.reopenIfSourceChanged?.(caught, documentId); throw caught })
+  const asked = documentId()
+  return call().catch(async (caught: unknown) => {
+    if (documentId() === asked) {
+      await props.reopenIfSourceChanged?.(caught, asked).catch(logged('FastDocViewPagedView: reopen'))
+      await nextTick()      // the page's new id reaches this view with its next draw
+    }
+    if (documentId() !== asked) return reopenOnFailure(call)
+    throw caught
+  })
 }
 
 function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renumber(first: number, oldLast: number, newLast: number): void } {
@@ -167,10 +187,10 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
         }))),
       })))
     },
-    renderHeaderFooter: props.api.headerFooter ? async (story: number) => withPictures(await props.api.headerFooter!(documentId, story)) : undefined,
+    renderHeaderFooter: props.api.headerFooter ? async (story: number) => withPictures(await reopenOnFailure(() => props.api.headerFooter!(documentId(), story))) : undefined,
     // story -1: the document's own footnote separator (FastDocViewOpenDocuments.FootnoteSeparatorStory); '' when it has none
-    renderFootnoteSeparator: props.api.headerFooter ? async () => (await props.api.headerFooter!(documentId, -1)) || null : undefined,
-    findBookmark: (name: string) => props.api.bookmark(documentId, name),
+    renderFootnoteSeparator: props.api.headerFooter ? async () => (await reopenOnFailure(() => props.api.headerFooter!(documentId(), -1))) || null : undefined,
+    findBookmark: (name: string) => reopenOnFailure(() => props.api.bookmark(documentId(), name)),
     /**
      * An edit replaced blocks [first, oldLast] by [first, newLast]: the index data after them moves with the numbering at
      * once (the next refresh brings the service's own), so the pages laid out now start sections where they start.
@@ -201,9 +221,9 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
       const state = { known: props.summary.knownBlockCount, complete: props.summary.isIndexComplete,
         settled: props.summary.settledBlockCount ?? props.summary.knownBlockCount }
       const [weights, sections, anchors] = await reopenOnFailure(() => Promise.all([
-        props.api.weights(documentId),
-        props.api.pageSections ? props.api.pageSections(documentId) : Promise.resolve([]),
-        props.api.pageAnchors ? props.api.pageAnchors(documentId) : Promise.resolve([]),
+        props.api.weights(documentId()),
+        props.api.pageSections ? props.api.pageSections(documentId()) : Promise.resolve([]),
+        props.api.pageAnchors ? props.api.pageAnchors(documentId()) : Promise.resolve([]),
       ]))
       // an edit renumbered the blocks meanwhile: this is the index from before it, with the old count - asked again
       if (before !== renumbered) return source.refresh()
@@ -226,7 +246,7 @@ function createEndnotes() {
     /** Reads which notes are endnotes (again once the index is complete: it lists every note then). */
     async load() {
       if (!props.api.noteKinds) return
-      const kinds = await reopenOnFailure(() => props.api.noteKinds!(documentId))
+      const kinds = await reopenOnFailure(() => props.api.noteKinds!(documentId()))
       positions = [...kinds].map((kind, index) => kind === 1 ? index : -1).filter(index => index >= 0)
     },
     count: () => positions.length,
@@ -319,7 +339,7 @@ defineExpose({
     :read-aloud-word="readAloudWord"
     :editable="editable"
     :page-filled="pageFilled"
-    :on-open-error="(caught: unknown) => void reopenIfSourceChanged?.(caught, documentId)"
+    :on-open-error="(caught: unknown) => void reopenIfSourceChanged?.(caught, documentId())"
     @top-block="emit('topBlock', $event)"
     @position="emit('position', $event)"
     @zoom-change="emit('zoomChange', $event)"

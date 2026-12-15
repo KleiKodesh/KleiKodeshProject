@@ -4,16 +4,28 @@ export const ribbonGroup: RibbonGroupMeta = { id: 'table', tab: 'insert', order:
 </script>
 
 <script setup lang="ts">
-/** Insert > Table, as Word's: the size grid (a table at the caret), and Delete Table for the table the caret is in. */
+/** Insert > Table, as Word's: the size grid (a table at the caret) over Delete Table; for the table the caret is in, its rows over its columns. */
 import { markRaw } from 'vue'
 import { IconChevronDown12Regular } from '@iconify-prerendered/vue-fluent'
 import ContextMenu from '@/components/ContextMenu.vue'
-import IconWord from '../IconWord.vue'
+import IconWord, { type WordIconName } from '../IconWord.vue'
 import TableSizeGrid from '../TableSizeGrid.vue'
 import { useRibbonContext, useRibbonMenu } from '../fastDocViewRibbon'
 
 const table = useRibbonContext().table
 const { menuRef, menuItems, openMenu } = useRibbonMenu()
+
+type TableEdit = { id: string; icon: WordIconName; label: string; run: () => void }
+const rowEdits: TableEdit[] = table ? [
+  { id: 'row-above', icon: 'rowAbove', label: 'fastDocView.tableGroup.rowAbove', run: () => table.command('insertRowsAbove') },
+  { id: 'row-below', icon: 'rowBelow', label: 'fastDocView.tableGroup.rowBelow', run: () => table.command('insertRowsBelow') },
+  { id: 'delete-row', icon: 'deleteRow', label: 'fastDocView.tableGroup.deleteRow', run: () => table.command('deleteRows') },
+] : []
+const columnEdits: TableEdit[] = table ? [
+  { id: 'column-right', icon: 'columnRight', label: 'fastDocView.tableGroup.columnRight', run: () => table.insertColumn('right') },
+  { id: 'column-left', icon: 'columnLeft', label: 'fastDocView.tableGroup.columnLeft', run: () => table.insertColumn('left') },
+  { id: 'delete-column', icon: 'deleteColumn', label: 'fastDocView.tableGroup.deleteColumn', run: () => table.command('deleteColumns') },
+] : []
 
 function openGrid(event: MouseEvent) {
   if (!table) return
@@ -26,13 +38,24 @@ function openGrid(event: MouseEvent) {
     <button class="ribbon-button insert-table" data-test="ribbon-insert-table" :title="$t('fastDocView.tableGroup.insert')" aria-haspopup="menu" @click="openGrid">
       <IconWord name="table" /><IconChevronDown12Regular class="arrow" />
     </button>
+    <span class="group-line" />
+    <button
+      v-for="one in rowEdits" :key="one.id" class="ribbon-button" :data-test="`ribbon-table-${one.id}`" :title="$t(one.label)"
+      :disabled="!table.isInTable.value" @click="one.run()"
+    ><IconWord :name="one.icon" /></button>
     <button class="ribbon-button" data-test="ribbon-delete-table" :title="$t('fastDocView.tableGroup.delete')" :disabled="!table.isInTable.value" @click="table.command('deleteTable')"><IconWord name="deleteTable" /></button>
+    <span class="group-line" />
+    <button
+      v-for="one in columnEdits" :key="one.id" class="ribbon-button" :data-test="`ribbon-table-${one.id}`" :title="$t(one.label)"
+      :disabled="!table.isInTable.value" @click="one.run()"
+    ><IconWord :name="one.icon" /></button>
     <ContextMenu ref="menuRef" :items="menuItems" />
   </div>
 </template>
 
 <style scoped>
-.table-group { display: flex; align-items: center; gap: 2px; }
+/* the ribbon's two rows (FastDocViewRibbon.vue .two-rows) */
+.table-group { display: grid; grid-template: repeat(2, 26px) / repeat(5, auto); align-items: center; justify-items: start; }
 .fdv-ribbon .insert-table { width: auto; padding: 0 4px; gap: 2px; }
 .fdv-ribbon .insert-table .arrow { width: 10px; height: 10px; opacity: 0.75; }
 .ribbon-button:disabled { opacity: 0.4; pointer-events: none; }

@@ -88,6 +88,8 @@ export interface FastDocViewRibbonContext {
 export interface FastDocViewRibbonTable {
   insert(rows: number, columns: number): void
   command(command: FastDocViewTableCommand): void
+  /** Word's Insert Left / Right: a column at that side as seen, whatever the table's direction. */
+  insertColumn(side: 'left' | 'right'): void
   /** The selection is inside one table. */
   isInTable: Readonly<Ref<boolean>>
 }

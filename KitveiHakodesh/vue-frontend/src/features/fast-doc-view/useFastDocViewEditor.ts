@@ -33,6 +33,7 @@ import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fa
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
+import { caretBox, edgeRowParagraph, isOnBlockEdgeLine, offsetAt, paragraphAt, tableLineStep } from './fastDocViewTableLines'
 import { FastDocViewTypingInFlight, characterStep, drawnTextMatch, moveOverDrawnRows } from './fastDocViewTypingInFlight'
 import { FastDocViewStaleFetchError, type useFastDocViewDocument } from './useFastDocViewDocument'
 
@@ -53,6 +54,7 @@ type CapturedSelection = { selected: VirtualSelection | null; places: [Place, Pl
 
 class RefusedEdit extends Error {}
 
+const elementOfNode = (node: Node) => node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
 /** Line breaks in pasted text: CR LF, CR, vertical tab, form feed, line / paragraph separators. */
 const PASTED_LINE_BREAK = new RegExp('\\r\\n?|[\\v\\f' + String.fromCharCode(0x2028, 0x2029) + ']', 'g')
@@ -253,8 +255,8 @@ export function useFastDocViewEditor(options: {
     const before = count()
     switch (action.action) {
       case 'text': case 'split': case 'insertTable': return { before, last: action.block }
-      // a table deleted: the block after takes its place
-      case 'table': return { before, last: action.command === 'deleteTable' ? Math.min(action.block + 1, before - 1) : action.block }
+      // a table deleted (its last rows or columns too): the block after takes its place
+      case 'table': return { before, last: action.command.startsWith('delete') ? Math.min(action.block + 1, before - 1) : action.block }
       case 'replace': case 'format': case 'style': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': return { before, last: action.endBlock }
       case 'join': {
         const last = joinLast ?? nextParagraph(action.block)
@@ -1248,6 +1250,8 @@ export function useFastDocViewEditor(options: {
    * leaves the caret where the user put it (VS Code sets the cursor from the mouse explicitly), not where the edit ends.
    */
   let caretMoves = 0
+  /** The user's clicks, touches and Ctrl+A in the text. */
+  let selectionActs = 0
   function userMovedCaret(): void {
     caretMoves++
     typedCaret = null
@@ -1650,20 +1654,123 @@ export function useFastDocViewEditor(options: {
     return null
   }
 
-  async function editTable(start: Place, end: Place, command: FastDocViewTableCommand): Promise<Place | null> {
-    const from = await placeInFile(start), to = await placeInFile(end)
+  /** The place across that Up / Down keeps over short lines and cells (VS Code cursor.ts leftoverVisibleColumns), while the caret stays where they left it. */
+  let lineGoal: { x: number; node: Node | null; offset: number } | null = null
+  /**
+   * Up / Down where a table has a say (fastDocViewTableLines.ts): in a cell, and into a table from the paragraph beside it.
+   * False: the browser's own move does it. 'waiting': a page of the table (or the row beside it) is not drawn now, the caret
+   * lands once it is; keys wait for it and go after it, the user's own move meanwhile wins (as caretToDocumentEdge).
+   */
+  function lineMoveHere(down: boolean, extend: boolean): 'moved' | 'waiting' | false {
+    const selection = hostWindow.getSelection()
+    const node = selection?.focusNode
+    const at = node && placeOf(node, selection.focusOffset)
+    const row = node && elementOfNode(node)?.closest<HTMLElement>(BLOCK_ROW)
+    const root = row && rowTextRoot(row)
+    if (!selection || !node || !at || !root) return false
+    const isTable = kindAt(at.block) === 'table'
+    // the text beside (bookmarks and the like between are blocks of their own)
+    let beside = at.block + (down ? 1 : -1)
+    while (beside >= 0 && beside < count() && kindAt(beside) === 'other') beside += down ? 1 : -1
+    if (!isTable && kindAt(beside) !== 'table') return false
+    const box = caretBox(node, selection.focusOffset)
+    if (!box) return false
+    const x = lineGoal && lineGoal.node === node && lineGoal.offset === selection.focusOffset ? lineGoal.x : box.left
+    // pages side by side: the place across is taken from each page's own edge
+    const edgeOf = (element: Element) => (element.closest('.paged-page-body') ?? host.value!).getBoundingClientRect().left
+    const across = x - edgeOf(root)
+    let target: { block: number; start: number | null }
+    if (isTable) {
+      const step = tableLineStep(root, node, selection.focusOffset, down, x)
+      if (step.to === 'native') return false
+      target = step.to === 'paragraph' ? { block: at.block, start: step.start } : { block: beside, start: null }
+    } else {
+      if (!isOnBlockEdgeLine(root, node, selection.focusOffset, down)) return false
+      target = { block: beside, start: null }
+    }
+    if (target.block < 0 || target.block >= count()) return 'moved'      // nothing there: the caret stays
+    const land = (): Place | null => {
+      let drawn = target.start === null ? blockElement(target.block) : elementShowing({ block: target.block, offset: target.start })
+      if (!drawn) return null
+      let paragraph: Element | null
+      if (target.start !== null) paragraph = paragraphAt(drawn, target.start)
+      else {
+        const table = kindAt(target.block) === 'table' ? drawn.querySelector<HTMLTableElement>('table:not(.paged-repeated-header)') : null
+        paragraph = table ? edgeRowParagraph(table, edgeOf(drawn) + across, !down) : drawn.querySelector(PARAGRAPH_SELECTOR) ?? drawn
+        if (table && paragraph) {
+          // (the first / last row may be on another page's copy)
+          const start = domOffset(drawn, paragraph, 0)
+          drawn = elementShowing({ block: target.block, offset: start }) ?? drawn
+          paragraph = paragraphAt(drawn, start)
+        }
+      }
+      if (!paragraph) return null
+      const place = { block: target.block, offset: offsetAt(drawn, paragraph, edgeOf(drawn) + across, !down) }
+      const [anchorNode, anchorOffset] = [selection.anchorNode, selection.anchorOffset]
+      placeCaret(drawn, place.offset)
+      if (extend && anchorNode?.isConnected) selection.setBaseAndExtent(anchorNode, anchorOffset, selection.focusNode!, selection.focusOffset)
+      lineGoal = { x: edgeOf(drawn) + across, node: selection.focusNode, offset: selection.focusOffset }
+      revealCaretInTable()
+      return place
+    }
+    const isDrawn = () => target.start === null || kindAt(target.block) !== 'table'
+      ? !!blockElement(target.block) : options.copyShowing?.(target.block, target.start) !== null
+    if (isDrawn() && land()) return 'moved'
+    const moves = caretMoves
+    awaitingCaret++
+    void (async () => {
+      try {
+        if (target.start === null) options.revealIndex(target.block)
+        for (let frame = 0; frame < 40 && host.value && caretMoves === moves; frame++) {
+          if (isDrawn()) break
+          if (target.start !== null) host.value.scrollTop += (down ? 1 : -1) * host.value.clientHeight / 2
+          await nextFrame()
+        }
+        if (caretMoves !== moves) return
+        const place = land()
+        if (!place) console.warn('[FastDocView] the caret was not moved: the line beside the table was not drawn', { at, target })
+        else if (extend) userMovedCaret()      // a selection made: the drawing's
+        else { modelCaret = place; modelCaretMoves = moves; lastCaret = place }
+      } catch (error) {
+        console.error('[FastDocView] moving the caret by a line failed', { at, target, error })
+      } finally { awaitingCaret-- }
+    })()
+    return 'waiting'
+  }
+
+  async function editTable(start: Place, end: Place, command: FastDocViewTableCommand, fromModel = false): Promise<Place | null> {
+    const from = fromModel ? start : await placeInFile(start), to = fromModel ? end : await placeInFile(end)
     const result = await editHere({ action: 'table', block: from.block, offset: from.offset, endOffset: to.offset, command })
     return result.caretBlock < 0 ? null : { block: result.caretBlock, offset: result.caretOffset ?? 0 }
   }
 
   /** `edit` at the selection as it is now, in its turn after the keys typed before it; refusals told as a format's. */
-  function runTableEdit(edit: (start: Place, end: Place) => Promise<Place | null>): void {
+  function runTableEdit(edit: (start: Place, end: Place, fromModel: boolean) => Promise<Place | null>): void {
     const target = captureFormatTarget()
     if (!target) { showToast(t('fastDocView.formatBar.noSelection')); return }
+    const moves = caretMoves, acts = selectionActs
+    const isBehind = !target.selected && (pendingInputs > 0 || awaitingCaret > 0 || replay.pending)
+    // (captureFormatTarget took the model's caret, an offset in the file's text, when it knew one)
+    const capturedModel = isBehind && modelCaretFor(moves) !== null && samePlace(target.places![0], target.places![1])
     inTurn(() => run(async () => {
-      const places = target.places ?? await rangeOf(target.selected)
-      if (!places) return null
-      try { return await edit(places[0], places[1]) } catch (error) {
+      try {
+        let places = target.places ?? await rangeOf(target.selected)
+        if (!places) return null
+        let fromModel = capturedModel
+        // keys were queued before the command: the caret or selection is what they left, not what was drawn at the click
+        // (a selection or click made since is for what comes after the command)
+        if (isBehind) {
+          const isUntouched = selectionActs === acts
+          const typedTo = modelCaretFor(moves) ?? (isUntouched ? modelCaretFor(caretMoves) : null)
+          const drawn = typedTo && kindAt(typedTo.block) === 'table' ? blockElement(typedTo.block) : null
+          // a table drawn with text the file's does not count (a link): no key is typed there, the drawing's caret is the caret
+          const isLonger = !!typedTo && !!drawn && domText(drawn) !== await session.paragraphText(typedTo.block) && isDrawnAsFetched(typedTo.block, domText(drawn))
+          const shown = isUntouched ? selectionPlaces() : null
+          if (typedTo && !isLonger) { places = [typedTo, typedTo]; fromModel = true }
+          else if (shown) { places = shown; fromModel = false }
+        }
+        return await edit(places[0], places[1], fromModel)
+      } catch (error) {
         const refusal = formatRefusal(error)
         if (!refusal) throw error
         showToast(refusal, { variant: 'error', duration: 6000 })
@@ -1682,9 +1789,18 @@ export function useFastDocViewEditor(options: {
     })
   }
 
+  /** Word's Insert Left / Right: the side as seen - a right-to-left table's columns run from the right. */
+  function insertColumnAt(side: 'left' | 'right'): void {
+    const anchor = hostWindow.getSelection()?.anchorNode ?? null
+    const table = (anchor?.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor?.parentElement)?.closest('table')
+      ?? (lastCaret && cellsAround(elementShowing(lastCaret) ?? hostWindow.document.body, lastCaret.offset)?.cells[0]?.closest('table'))
+    const isRightToLeft = !!table && hostWindow.getComputedStyle(table).direction === 'rtl'
+    applyTableCommand((side === 'left') === isRightToLeft ? 'insertColumnsAfter' : 'insertColumnsBefore')
+  }
+
   /** A command on the table the selection is in (not in one: nothing). */
   function applyTableCommand(command: FastDocViewTableCommand): void {
-    runTableEdit(async (start, end) => start.block === end.block && kindAt(start.block) === 'table' ? editTable(start, end, command) : null)
+    runTableEdit(async (start, end, fromModel) => start.block === end.block && kindAt(start.block) === 'table' ? editTable(start, end, command, fromModel) : null)
   }
 
   /**
@@ -2097,7 +2213,10 @@ export function useFastDocViewEditor(options: {
     }
     const domMove = () => {
       const selection = hostWindow.getSelection()
-      for (let i = 0; i < move.times; i++) selection?.modify(move.alter, move.direction, move.granularity)
+      const line = move.granularity === 'line' && move.times === 1 && lineMoveHere(move.direction === 'forward', move.alter === 'extend')
+      if (line === 'waiting') { virtual = null; return }      // the model's caret is set where it lands
+      if (!line)
+        for (let i = 0; i < move.times; i++) selection?.modify(move.alter, move.direction, move.granularity)
       caretOutOfLabel()
       let places = selectionPlaces()
       if (!places) { userMovedCaret(); virtual = null; return }
@@ -2156,6 +2275,7 @@ export function useFastDocViewEditor(options: {
     } else if (control && !event.altKey && !event.shiftKey && event.code === 'KeyA') {
       event.preventDefault()
       event.stopPropagation()
+      selectionActs++
       userMovedCaret()
       inTurn(selectAll)
     } else if (event.key === 'Tab' && !control && !event.altKey) {
@@ -2197,6 +2317,10 @@ export function useFastDocViewEditor(options: {
           return replace(places[0], places[1], '\t')
         })
       })
+    } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !control && !event.altKey && !composing.value
+               && lineMoveHere(event.key === 'ArrowDown', event.shiftKey)) {
+      event.preventDefault()
+      event.stopPropagation()
     } else if ((event.key === 'Home' || event.key === 'End') && control) {
       event.preventDefault()
       event.stopPropagation()
@@ -2239,7 +2363,7 @@ export function useFastDocViewEditor(options: {
   // a left click selects anew; a right click (the context menu) keeps the selection
   useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; if (event.button === 0) virtual = null })
   // VS Code sets the cursor from the mouse explicitly: a click or touch puts the caret where it lands, queued keys follow it
-  useEventListener(host, 'pointerdown', () => { userMovedCaret() })
+  useEventListener(host, 'pointerdown', () => { selectionActs++; userMovedCaret() })
   useEventListener(host, 'beforeinput', onBeforeInput as (event: Event) => void)
   useEventListener(host, 'input', onInput)
   useEventListener(host, 'compositionstart', onCompositionStart)
@@ -2919,6 +3043,7 @@ export function useFastDocViewEditor(options: {
     insertNote,
     insertTable,
     applyTableCommand,
+    insertColumnAt,
     isInTable,
     setNoteText,
     setNoteProperties,

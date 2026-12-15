@@ -141,7 +141,8 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     await page.keyboard.press('Control+End')
     await sleep(100)
   }
-  const settle = async () => { await sleep(700) }   // the typing run is sent (100-500 ms) and drawn back
+  // the typing run is sent (100-500 ms) and drawn back; on a busy machine the keys may still be queued after that
+  const settle = async () => { await sleep(700); await waitFor('the keys typed taken in', async () => (await fdv())?.editorIdle !== false, 30_000) }
 
   async function saveAndRead(expectFn, what) {
     await page.keyboard.press('Control+s')
@@ -1501,6 +1502,73 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return t0
   }
 
+  const tableButton = (id) => page.locator(`[data-test="ribbon-table-${id}"]:not([disabled])`).click({ timeout: 10_000 })
+
+  /** A click in a cell of the last drawn table, the caret in it. */
+  async function clickCell(row, column, columns, rows) {
+    const cells = page.locator('[data-fast-doc-view-text-root] table:not(.paged-repeated-header) td:visible')
+    await cells.nth((await cells.count()) - rows * columns + row * columns + column).click()
+    await waitFor(`the caret in row ${row} column ${column}`, async () => { const at = await cellOfCaret(); return at?.row === row && at.column === column }, 10_000)
+  }
+
+  /** The row and column buttons from the middle cell of a right-to-left 3 x 3 table: each drawn, the caret where it belongs, one undo step. */
+  async function rowsAndColumns(view, filled) {
+    const none = ['', '', ''], [r0, r1, r2] = filled
+    const addedAt = (column) => filled.map((r) => [...r.slice(0, column), '', ...r.slice(column)])
+    const steps = [
+      ['row-above', [r0, none, r1, r2], 1, 0],
+      ['row-below', [r0, r1, none, r2], 2, 0],
+      ['column-right', addedAt(1), 1, 1],      // right to left: the column before stands to the right
+      ['column-left', addedAt(2), 1, 2],
+      ['delete-row', [r0, r2], 1, 1],
+      ['delete-column', filled.map((r) => [r[0], r[2]]), 1, 1],
+    ]
+    // Up / Down keep the column (the browser's own move goes to the next cell of the row); out of the table and back into it
+    const inRow = (row, column, what) => waitFor(`${view}: ${what}`, async () => { const at = await cellOfCaret(); return row === null ? at === null : at?.row === row && at.column === column }, 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await cellOfCaret())}`) })
+    await clickCell(1, 1, 3, 3)
+    await settle()
+    await page.keyboard.press('ArrowDown'); await inRow(2, 1, 'Down: the cell below')
+    await page.keyboard.press('ArrowUp'); await inRow(1, 1, 'Up: the cell above')
+    await page.keyboard.press('ArrowUp'); await inRow(0, 1, 'Up again')
+    await page.keyboard.press('Shift+ArrowDown'); await inRow(1, 1, 'Shift+Down: the selection in the cell below')
+    await page.keyboard.press('ArrowDown'); await inRow(2, 1, 'Down from the selection')
+    await page.keyboard.press('ArrowDown'); await inRow(null, 0, 'Down out of the table')
+    await page.keyboard.press('ArrowUp'); await waitFor(`${view}: Up into the last row`, async () => (await cellOfCaret())?.row === 2, 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await page.evaluate(() => { const { focusNode: n, focusOffset } = getSelection(); const row = (n?.nodeType === 1 ? n : n?.parentElement)?.closest('[data-index], .paged-block'); return { node: n?.nodeName, focusOffset, row: row?.outerHTML.slice(0, 600) } }))}`) })
+    // the table's last cell, empty: the place its text ends
+    await clickCell(1, 2, 3, 3)
+    await page.keyboard.press('ArrowDown'); await inRow(2, 2, 'Down into the last cell')
+    const times = {}
+    for (const [id, want, row, column] of steps) {
+      await clickCell(1, 1, 3, 3)
+      await settle()
+      const t0 = Date.now()
+      await tableButton(id)
+      await tableIs(want, `${view}: ${id}`)
+      times[id] = Date.now() - t0
+      await caretIn(row, column, '', `${view}: the caret after ${id}`)
+      // a key right after it goes into that cell
+      await page.keyboard.type('z')
+      const typed = want.map((r) => [...r]); typed[row][column] = row === 1 && column === 1 && id.startsWith('delete') ? `z${typed[row][column]}` : 'z'
+      await tableIs(typed, `${view}: a key after ${id}`)
+      await page.keyboard.press('Control+z')
+      await page.keyboard.press('Control+z')
+      await tableIs(filled, `${view}: ${id} undone`)
+      await editorIdle(`${id} undone`)
+    }
+    // two rows selected: both go
+    await clickCell(1, 1, 3, 3)
+    await page.keyboard.press('Shift+ArrowDown')
+    await waitFor('the selection in the last row', async () => (await cellOfCaret())?.row === 2, 10_000)
+    await tableButton('delete-row')
+    await tableIs([r0], `${view}: two selected rows deleted`)
+    await page.keyboard.press('Control+z')
+    await tableIs(filled, `${view}: the two rows back`)
+    await editorIdle('the two rows back')
+    for (const [id, ms] of Object.entries(times)) result(`table.${view}.${id}-to-drawn.ms`, ms)
+  }
+
   async function tableRoundTrip(view) {
     await caretToEnd()
     await settle()
@@ -1564,6 +1632,8 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await settle()
     const filled = [['אחד', 'שתיים', ''], ['ארבעabcd', '', ''], ['חדש', '', '']]
     await tableIs(filled, `${view}: typed in the new row`)
+    await rowsAndColumns(view, filled)
+    await clickCell(1, 1, 3, 3)
     const d = await saveAndRead((x) => x.paragraphs.includes('ארבעabcd') && x.paragraphs.includes('חדש'), 'the table')
     const xml = /<w:tbl>[\s\S]*<\/w:tbl>/.exec(d.documentXml)?.[0] ?? ''
     if ((xml.match(/<w:tr[ >]/g) ?? []).length !== 3 || (xml.match(/<w:tc>/g) ?? []).length !== 9 || (xml.match(/<w:gridCol /g) ?? []).length !== 3)
@@ -1571,8 +1641,9 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     if (!/<w:bidiVisual\s*\/>/.test(xml)) throw new Error(`the saved table is not right to left: ${xml.slice(0, 600)}`)
     if (!/<w:style [^>]*w:type="table"[^>]*>(?:(?!<\/w:style>)[\s\S])*<w:name w:val="Table Grid"/.test(d.stylesXml)) throw new Error('styles.xml has no Table Grid style')
     await shot(`04c-table-${view}`)
-    // (a save draws the Pages view anew, its focus gone: FastDocViewPage keys it by the document id - the text clicked again)
-    if (view === 'pages') { await settle(); await page.locator('.paged-block[data-block][data-fast-doc-view-text-root] td:visible').last().click() }
+    // the save keeps the page drawn and the caret in its cell (the Pages view goes on under the saved copy's id)
+    await caretIn(1, 1, '', `${view}: the caret in its cell after the save`)
+    if (!(await page.evaluate(() => document.activeElement?.isContentEditable))) throw new Error(`${view}: the save took the focus out of the text`)
     // undo to before the row, redo it, then the table deleted by its button: one undo step each
     await page.keyboard.press('Control+z')
     await page.keyboard.press('Control+z')
@@ -1651,7 +1722,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return `a table of ${rows} rows over two pages`
   }
 
-  await check('notebook: Insert > Table (size grid, typing, Tab / Shift+Tab, a new row, delete), page and docx, both views', async () => {
+  await check('notebook: Insert > Table (size grid, typing, Tab / Shift+Tab, rows and columns in and out, delete), page and docx, both views', async () => {
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {
       const told = [await tableRoundTrip('continuous')]
@@ -2405,7 +2476,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return out.join('; ')
   }, 660_000)   // up to 2 x (120 s paste + 120 s undo + 60 s settle)
 
-  await check('notebook: a table on 50k paragraphs (insert, type, new row, delete: edits local, undone)', async () => {
+  await check('notebook: a table on 50k paragraphs (insert, type, rows and columns, delete: edits local, undone)', async () => {
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {
       await caretToEnd()
@@ -2429,15 +2500,24 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       await waitFor('the new row', async () => (await drawnTable())?.length === 9, 30_000)
       const row = Date.now() - t1
       await editorIdle('the row added')
+      const structure = {}
+      for (const [id, done] of [['row-above', (t) => t.length === 10], ['column-left', (t) => t[0].length === 11], ['delete-column', (t) => t[0].length === 10], ['delete-row', (t) => t.length === 9]]) {
+        const t = Date.now()
+        await tableButton(id)
+        await waitFor(id, async () => { const drawn = await drawnTable(); return !!drawn && done(drawn) }, 30_000)
+        structure[id] = Date.now() - t
+        result(`table.50k.${id}.ms`, structure[id])
+        await editorIdle(id)
+      }
       const t2 = Date.now()
       await page.locator('[data-test="ribbon-delete-table"]').click()
       await waitFor('the table gone', async () => (await drawnTable()) === null, 30_000)
       const deleted = Date.now() - t2
       result('table.50k.insert.ms', insert); result('table.50k.keydown-to-paint.char.median.ms', fmt(median(keys))); result('table.50k.new-row.ms', row); result('table.50k.delete.ms', deleted)
-      for (let i = 0; i < 4; i++) { await page.keyboard.press('Control+z'); await editorIdle('undone') }
+      for (let i = 0; i < 8; i++) { await page.keyboard.press('Control+z'); await editorIdle('undone') }
       await waitFor('the document as before', async () => (await fdv()).blockCount === blocks && (await drawnTable()) === null, 30_000)
         .catch(async (e) => { throw new Error(`${e.message}: ${blocks} -> ${(await fdv()).blockCount} blocks, table ${JSON.stringify(await drawnTable())}`) })
-      return `insert 8x10 ${insert} ms, key ${fmt(median(keys))} ms, new row ${row} ms, delete ${deleted} ms`
+      return `insert 8x10 ${insert} ms, key ${fmt(median(keys))} ms, new row ${row} ms, ${Object.entries(structure).map(([id, ms]) => `${id} ${ms} ms`).join(', ')}, delete ${deleted} ms`
     } finally {
       await removeTableLeft().catch((e) => log(`a table was left in the document: ${e.message}`))
       await ribbonTab('home').catch(() => {})

@@ -119,7 +119,7 @@ public sealed class FastDocViewEditArgs
     /// <summary>"insertTable": the new table's size.</summary>
     public int Rows { get; set; }
     public int Columns { get; set; }
-    /// <summary>"table": "deleteTable" or "insertRowBelow" (<see cref="DocxTableCommand"/>).</summary>
+    /// <summary>"table": "deleteTable", "insertRowBelow", "insertRowsAbove" / "insertRowsBelow", "insertColumnsBefore" / "insertColumnsAfter", "deleteRows" / "deleteColumns" (<see cref="DocxTableCommand"/>).</summary>
     public string? Command { get; set; }
 }
 
@@ -550,6 +550,12 @@ public sealed partial class FastDocViewOpenDocuments
                     {
                         "deleteTable" => DocxTableCommand.DeleteTable,
                         "insertRowBelow" => DocxTableCommand.InsertRowBelow,
+                        "insertRowsAbove" => DocxTableCommand.InsertRowsAbove,
+                        "insertRowsBelow" => DocxTableCommand.InsertRowsBelow,
+                        "insertColumnsBefore" => DocxTableCommand.InsertColumnsBefore,
+                        "insertColumnsAfter" => DocxTableCommand.InsertColumnsAfter,
+                        "deleteRows" => DocxTableCommand.DeleteRows,
+                        "deleteColumns" => DocxTableCommand.DeleteColumns,
                         _ => throw new ArgumentException($"Unknown table command '{args.Command}'.", nameof(args)),
                     };
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxTableEdit(args.Offset, args.EndOffset, command)));
