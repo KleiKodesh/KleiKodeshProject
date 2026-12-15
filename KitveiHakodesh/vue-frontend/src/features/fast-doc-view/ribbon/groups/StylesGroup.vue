@@ -1,0 +1,134 @@
+<script lang="ts">
+import type { RibbonGroupMeta } from '../fastDocViewRibbon'
+export const ribbonGroup: RibbonGroupMeta = { id: 'styles', tab: 'home', order: 40, labelKey: 'fastDocView.stylesGroup.title' }
+</script>
+
+<script setup lang="ts">
+/**
+ * Home > Styles, as Word's: the Quick Style gallery (the document's primary paragraph styles, each a tile drawn in its look) with
+ * the paragraph's style lit; a press puts the style on every paragraph the selection touches (one edit, one undo step). The
+ * arrow opens the whole gallery. Clear Formatting stays in the Font group, as Word's.
+ */
+import { computed, markRaw } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { IconChevronDown12Regular } from '@iconify-prerendered/vue-fluent'
+import ContextMenu from '@/components/ContextMenu.vue'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
+import type { FastDocViewQuickStyle } from '@/webview-host/notebooksApi'
+import { useRibbonContext, useRibbonMenu } from '../fastDocViewRibbon'
+import { quickStyleLabel, quickStyleLook } from '../../useFastDocViewStyles'
+import StyleGalleryMenu from '../StyleGalleryMenu.vue'
+
+/** Tiles shown in the ribbon row; the rest behind the arrow (Word shows as many as the window's width allows). */
+const SHOWN = 5
+/** The keys of the notebook's own styles (Ctrl+Shift+N, Ctrl+Alt+1-3), shown in the tile's tooltip. */
+const STYLE_KEYS: Record<string, string> = {
+  Normal: 'doc.format.normal', Heading1: 'doc.format.heading1', Heading2: 'doc.format.heading2', Heading3: 'doc.format.heading3',
+  'heading 1': 'doc.format.heading1', 'heading 2': 'doc.format.heading2', 'heading 3': 'doc.format.heading3',
+}
+
+const styles = useRibbonContext().styles
+const shortcuts = useShortcutsStore()
+const { t } = useI18n()
+const { menuRef, menuItems, openMenu } = useRibbonMenu()
+
+/** The row's tiles: the first ones, and the paragraph's style in place of the last when it is further down (as Word scrolls to it). */
+const shownTiles = computed<FastDocViewQuickStyle[]>(() => {
+  const gallery = styles?.gallery.value ?? []
+  const first = gallery.slice(0, SHOWN)
+  const current = styles?.current.value
+  return current && !first.includes(current) && first.length === SHOWN ? [...first.slice(0, SHOWN - 1), current] : first
+})
+
+function title(style: FastDocViewQuickStyle): string {
+  const label = quickStyleLabel(t, style)
+  const id = STYLE_KEYS[style.apply] ?? (style.name.toLowerCase() === 'normal' ? 'doc.format.normal' : undefined)
+  const keys = id ? shortcuts.textFor(id) : ''
+  return keys ? `${label} (${keys})` : label
+}
+
+function openGallery(event: MouseEvent) {
+  if (!styles) return
+  openMenu(event, [{
+    type: 'component', component: markRaw(StyleGalleryMenu),
+    props: { gallery: styles.gallery.value, current: styles.current.value, onPick: (style: FastDocViewQuickStyle) => styles.apply(style) },
+  }])
+}
+</script>
+
+<template>
+  <div v-if="styles" class="styles-group">
+    <div class="ribbon-field style-gallery" role="listbox" :aria-label="$t('fastDocView.stylesGroup.gallery')" data-test="ribbon-style-gallery">
+      <button
+        v-for="style in shownTiles"
+        :key="style.apply"
+        class="style-tile"
+        role="option"
+        :class="{ active: styles.current.value === style }"
+        :aria-selected="styles.current.value === style"
+        :title="title(style)"
+        :data-style="style.apply"
+        data-test="ribbon-style"
+        @click="styles.apply(style)"
+      >
+        <span class="style-sample" :style="quickStyleLook(style, 13)">{{ $t('fastDocView.stylesGroup.sample') }}</span>
+        <span class="style-name">{{ quickStyleLabel(t, style) }}</span>
+      </button>
+      <button class="style-more" :title="$t('fastDocView.stylesGroup.more')" aria-haspopup="listbox" data-test="ribbon-style-more" @click="openGallery">
+        <IconChevronDown12Regular />
+      </button>
+    </div>
+    <ContextMenu ref="menuRef" :items="menuItems" />
+  </div>
+</template>
+
+<style scoped>
+.styles-group { display: flex; align-items: center; }
+.style-gallery.ribbon-field {
+  display: flex;
+  align-items: stretch;
+  height: 60px;
+  padding: 2px;
+  gap: 2px;
+}
+.style-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--text-primary);
+  overflow: hidden;
+}
+.style-tile:hover { background: color-mix(in srgb, var(--text-primary) 7%, transparent); }
+.style-tile.active {
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent-color) 55%, transparent);
+}
+.style-sample {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  line-height: 1.25;
+}
+.style-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.style-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  border-inline-start: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+.style-more:hover { background: color-mix(in srgb, var(--text-primary) 7%, transparent); }
+</style>

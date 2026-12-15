@@ -788,6 +788,88 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     }
   })
 
+  await check('notebook: ribbon Home > Styles (gallery, the paragraph\'s style lit, one undo step, the whole gallery, back to Normal), page and docx', async () => {
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    try {
+      const ribbon = (id) => page.locator(`[data-test="ribbon-${id}"]`).first()
+      await ribbon('group-styles').waitFor({ timeout: 10_000 })
+      const idle = () => waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
+      const steps = []
+      const step = async (name, act) => { const t0 = Date.now(); await act(); await sleep(400); await idle(); steps.push(`${name} ${Date.now() - t0} ms`) }
+      const words = ['סגנוןאחד', 'סגנוןשני']
+      await caretToEnd()
+      for (const word of words) { await page.keyboard.press('Enter'); await page.keyboard.type(word, { delay: 10 }) }
+      await settle()
+      await idle()
+      // the tag each word's paragraph is drawn as (a heading style draws an h1-h6)
+      const tags = () => page.evaluate((ws) => ws.map((w) => {
+        const el = [...document.querySelectorAll('[data-fast-doc-view-text-root] p, [data-fast-doc-view-text-root] h1, [data-fast-doc-view-text-root] h2, [data-fast-doc-view-text-root] h3')]
+          .find((e) => e.textContent.trim() === w)
+        return el ? el.tagName : null
+      }), words)
+      const lit = () => page.evaluate(() => document.querySelector('[data-test="ribbon-style"].active')?.getAttribute('data-style') ?? null)
+      const tile = (re) => page.evaluate((source) => {
+        const pattern = new RegExp(source, 'i')
+        return [...document.querySelectorAll('[data-test="ribbon-style"]')].findIndex((e) => pattern.test(e.getAttribute('data-style') ?? ''))
+      }, re.source)
+      const gallery = await page.evaluate(() => [...document.querySelectorAll('[data-test="ribbon-style"]')].map((e) => e.getAttribute('data-style')))
+      if (!gallery.some((g) => /^normal$/i.test(g ?? ''))) throw new Error(`the gallery has no Normal: ${JSON.stringify(gallery)}`)
+      const heading2 = await tile(/^(heading 2|Heading2)$/)
+      if (heading2 < 0) throw new Error(`the gallery has no Heading 2: ${JSON.stringify(gallery)}`)
+      // both paragraphs selected: Heading 2 on both, one edit
+      await page.keyboard.press('End')
+      await page.keyboard.press('Shift+ArrowUp')
+      await page.keyboard.press('Shift+Home')
+      await sleep(200)
+      await step('heading 2 on two paragraphs', () => page.locator('[data-test="ribbon-style"]').nth(heading2).click())
+      await waitFor('both paragraphs drawn as Heading 2', async () => (await tags()).every((t) => t === 'H2'), 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tags())}`) })
+      await waitFor('Heading 2 lit in the gallery', async () => /^(heading 2|Heading2)$/i.test((await lit()) ?? ''), 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: lit ${await lit()}`) })
+      // one undo step takes both back; redo makes both headings again
+      await step('undo', () => page.keyboard.press('Control+z'))
+      await waitFor('one undo: both paragraphs plain', async () => (await tags()).every((t) => t === 'P'), 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tags())}`) })
+      await step('redo', () => page.keyboard.press('Control+y'))
+      await waitFor('redo: both Heading 2 again', async () => (await tags()).every((t) => t === 'H2'), 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tags())}`) })
+      const styleOf = (d, word) => {
+        const p = d.documentXml.split('</w:p>').find((x) => x.includes(word)) ?? ''
+        const id = p.match(/<w:pStyle w:val="([^"]+)"/)?.[1] ?? null
+        const name = id && d.stylesXml.split('</w:style>').find((x) => x.includes(`w:styleId="${id}"`))?.match(/<w:name w:val="([^"]+)"/)?.[1]
+        return { id, name: name ?? null }
+      }
+      const d = await saveAndRead((x) => words.every((w) => /^heading 2$/i.test(styleOf(x, w).name ?? '')), 'both paragraphs Heading 2')
+      // the whole gallery (the arrow): Normal picked there, on the same two paragraphs (the caret kept the selection's paragraphs)
+      await caretToEnd()
+      await page.keyboard.press('Shift+ArrowUp')
+      await page.keyboard.press('Shift+Home')
+      await sleep(200)
+      await ribbon('style-more').click()
+      await page.locator('[data-test="ribbon-style-gallery-menu"]').waitFor({ timeout: 10_000 })
+      const menuLit = await page.evaluate(() => document.querySelector('[data-test="ribbon-style-gallery-menu"] [aria-selected="true"]')?.getAttribute('data-style') ?? null)
+      if (!/^(heading 2|Heading2)$/i.test(menuLit ?? '')) throw new Error(`the whole gallery does not light Heading 2: ${menuLit}`)
+      await step('Normal from the whole gallery', () => page.locator('[data-test="ribbon-style-gallery-menu"] [data-style]').evaluateAll((els) => {
+        const normal = els.find((e) => /^normal$/i.test(e.getAttribute('data-style') ?? ''))
+        if (!normal) throw new Error('no Normal in the whole gallery')
+        normal.click()
+      }))
+      await waitFor('both paragraphs Normal again', async () => (await tags()).every((t) => t === 'P'), 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tags())}`) })
+      const n = await saveAndRead((x) => words.every((w) => { const s = styleOf(x, w); return s.id === null || /^normal$/i.test(s.name ?? '') }), 'both paragraphs Normal')
+      if (!words.every((w) => n.paragraphs.includes(w))) throw new Error('the styled paragraphs lost their text')
+      // later checks type at the end: a plain Normal paragraph
+      await caretToEnd()
+      await page.keyboard.press('Enter')
+      await settle()
+      await idle()
+      await shot('05-styles')
+      return `Heading 2 (${styleOf(d, words[0]).id}) on two paragraphs lit, one undo / redo, Normal from the whole gallery - page and docx; ${steps.join('; ')}`
+    } finally {
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+    }
+  })
+
   await check('notebook: caret formatting (Ctrl+B at a caret: shown pressed, the next text bold in the same edit, one undo step)', async () => {
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {

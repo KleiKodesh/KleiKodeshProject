@@ -78,7 +78,7 @@ public sealed class FastDocViewEditArgs
     public bool ClearFormat { get; set; }
     /// <summary>"format": Word's "Clear All Formatting" - every paragraph the range touches reset to Normal too (<see cref="DocxParagraphFormatRange.ResetParagraphs"/>).</summary>
     public bool ResetParagraphs { get; set; }
-    /// <summary>"style": "Normal" or "Heading1".."Heading3" (the notebook's styles, found in the document by their Word names); null = Normal.</summary>
+    /// <summary>"style": "Normal" or "Heading1".."Heading6" (the notebook's styles, found in the document by their Word names, added when missing), or a document style's Word name (Home > Styles' gallery); null = Normal.</summary>
     public string? StyleId { get; set; }
     /// <summary>
     /// "paragraph" (Home > Paragraph, the Paragraph dialog): paragraph properties on paragraphs <see cref="Block"/>..<see cref="EndBlock"/>,
@@ -199,6 +199,36 @@ public sealed class FastDocViewParagraphLooks
     public string? ListFormat { get; set; }
     public string? ListText { get; set; }
     public int ListLevel { get; set; }
+    /// <summary>The paragraph's style id (w:pStyle; the default paragraph style when it has none): Home > Styles' lit entry.</summary>
+    public string? StyleId { get; set; }
+}
+
+/// <summary>fastDocViewQuickStyles: Home > Styles' gallery of the document.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewQuickStylesArgs
+{
+    public string DocumentId { get; set; } = "";
+}
+
+/// <summary>
+/// A gallery entry: <see cref="Apply"/> is what the "style" edit takes (the Word name; HeadingN for a notebook heading the document
+/// does not define yet - the edit adds it); <see cref="Id"/> the style id a paragraph's look names (null until the style exists).
+/// Look: size in half-points (0 = the default), color RRGGBB or null, font or null.
+/// </summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewQuickStyle
+{
+    public string? Id { get; set; }
+    public string Name { get; set; } = "";
+    public string Apply { get; set; } = "";
+    public bool IsDefault { get; set; }
+    public int SizeHalfPoints { get; set; }
+    public bool Bold { get; set; }
+    public bool Italic { get; set; }
+    public bool Underline { get; set; }
+    public bool AllCaps { get; set; }
+    public string? Color { get; set; }
+    public string? FontName { get; set; }
 }
 
 /// <summary>fastDocViewNoteText: the plain text of the note referenced <see cref="Ordinal"/>-th in paragraph <see cref="Block"/>.</summary>
@@ -553,8 +583,35 @@ public sealed partial class FastDocViewOpenDocuments
                 Alignment = looks.Alignment, RightToLeft = looks.RightToLeft, IndentStart = looks.IndentStart, IndentEnd = looks.IndentEnd,
                 FirstLine = looks.FirstLine, SpaceBefore = looks.SpaceBefore, SpaceAfter = looks.SpaceAfter, Line = looks.Line, LineRule = looks.LineRule,
                 Shading = looks.Shading, Borders = looks.Borders, ListKind = looks.ListKind, ListFormat = looks.ListFormat, ListText = looks.ListText,
-                ListLevel = looks.ListLevel,
+                ListLevel = looks.ListLevel, StyleId = looks.StyleId,
             };
+        });
+
+    /// <summary>
+    /// Home > Styles' gallery: the document's Quick Styles (styles.xml only), then the notebook's Heading 1-3 the document lacks (Word's
+    /// gallery offers them from its built-in styles; applying one adds its definition, as the formatting bar's heading keys do).
+    /// </summary>
+    public FastDocViewQuickStyle[] QuickStyles(FastDocViewQuickStylesArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            var styles = new List<FastDocViewQuickStyle>();
+            foreach (DocxQuickStyle style in Editable(document).QuickStyles())
+                styles.Add(new FastDocViewQuickStyle
+                {
+                    Id = style.Id, Name = style.Name, Apply = style.Name, IsDefault = style.IsDefault, SizeHalfPoints = style.SizeHalfPoints,
+                    Bold = style.Bold, Italic = style.Italic, Underline = style.Underline, AllCaps = style.AllCaps, Color = style.Color, FontName = style.FontName,
+                });
+            // each after the heading above it (else after Normal), as Word's gallery has them: Normal, Heading 1, Heading 2...
+            int at = styles.FindIndex(style => style.IsDefault) + 1;
+            for (int level = 1; level <= 3; level++)
+            {
+                string name = Notebooks.NotebookTemplate.StyleName($"Heading{level}")!;
+                int found = styles.FindIndex(style => string.Equals(style.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (found >= 0) { at = found + 1; continue; }
+                // the look NotebookTemplate.HeadingStyle gives it: bold, 18 / 16 / 14 pt
+                styles.Insert(at++, new FastDocViewQuickStyle { Name = name, Apply = $"Heading{level}", Bold = true, SizeHalfPoints = level switch { 1 => 36, 2 => 32, _ => 28 } });
+            }
+            return styles.ToArray();
         });
 
     /// <summary>The paragraph's text as the edit offsets count it; the page edits a paragraph only when it shows this text.</summary>

@@ -357,7 +357,7 @@ function saveNow(event: KeyboardEvent) {
     <!-- the editor's ribbon over a notebook not made yet (same component and actions; a press makes the notebook) -->
     <FastDocViewRibbon
       v-if="!session && !notebook.isLoading.value && !props.location.filePath && settingsStore.fastDocViewFormatBar"
-      :formatting="draftRibbon.formatting" :clipboard="draftRibbon.clipboard" :editing="draftRibbon.editing" :notes="draftRibbon.notes" :paragraph="draftRibbon.paragraph"
+      :formatting="draftRibbon.formatting" :clipboard="draftRibbon.clipboard" :editing="draftRibbon.editing" :notes="draftRibbon.notes" :paragraph="draftRibbon.paragraph" :styles="draftRibbon.styles"
     />
     <div
       v-if="(!session && !notebook.isLoading.value && !props.location.filePath) || handingOver"

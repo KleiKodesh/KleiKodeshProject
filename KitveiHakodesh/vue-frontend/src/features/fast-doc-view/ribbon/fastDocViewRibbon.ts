@@ -19,6 +19,7 @@ import type ContextMenu from '@/components/ContextMenu.vue'
 import type { FastDocViewFormatting } from '../useFastDocViewFormatting'
 import type { FastDocViewClipboard } from '../useFastDocViewClipboard'
 import type { FastDocViewParagraph } from '../useFastDocViewParagraph'
+import type { FastDocViewStyles } from '../useFastDocViewStyles'
 
 /** Word's tabs, in Word's order; a tab shows once a group is on it (Home first). */
 export const RIBBON_TABS = ['home', 'insert', 'layout', 'references', 'review', 'view'] as const
@@ -56,6 +57,8 @@ export interface FastDocViewRibbonContext {
   notes: FastDocViewRibbonNotes | null
   /** Home > Paragraph: lists, indent, sort, marks, alignment, direction, spacing, shading, borders, the Paragraph dialog. */
   paragraph: RibbonParagraph | null
+  /** Home > Styles: the Quick Style gallery, the paragraph's style lit, a pick applied over the selection. */
+  styles: FastDocViewStyles | null
 }
 
 export interface FastDocViewRibbonNotes {

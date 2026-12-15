@@ -75,7 +75,8 @@ export type FastDocViewEditAction =
    */
   | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean } & FastDocViewRunFormat)
   /** paragraph style on paragraphs block..endBlock; styleId null = Normal */
-  | { action: 'style'; block: number; endBlock: number; styleId: FastDocViewParagraphStyleId | null }
+  /** styleId: a notebook style id (Normal, Heading1-6: added when missing) or a document style's Word name (Home > Styles' gallery) */
+  | { action: 'style'; block: number; endBlock: number; styleId: FastDocViewParagraphStyleId | string | null }
   /** Home > Paragraph / the Paragraph dialog: paragraph properties on paragraphs block..endBlock (a field left out is not touched), one undo step */
   | ({ action: 'paragraph'; block: number; endBlock: number } & FastDocViewParagraphFormat)
   /** Home > Paragraph > Sort: paragraphs block..endBlock in order of their text, one undo step */
@@ -200,10 +201,35 @@ export interface FastDocViewParagraphLooks {
   listFormat: string | null
   listText: string | null
   listLevel: number
+  /** the paragraph's style id (its w:pStyle; the default paragraph style when it has none) */
+  styleId?: string | null
 }
 
 export async function fastDocViewParagraphLooks(documentId: string, block: number): Promise<FastDocViewParagraphLooks> {
   return (await serviceCall<FastDocViewParagraphLooks>('fastDocViewParagraphLooks', { documentId, block }))!
+}
+
+/**
+ * Home > Styles' gallery entry (the document's Quick Styles, then the notebook's Heading 1-3 it lacks). `apply`: the style edit's
+ * styleId; `id`: the style id a paragraph's look names (null until the style is in the document). The look: size in half-points
+ * (0 = default), color RRGGBB or null, font or null.
+ */
+export interface FastDocViewQuickStyle {
+  id: string | null
+  name: string
+  apply: string
+  isDefault: boolean
+  sizeHalfPoints: number
+  bold: boolean
+  italic: boolean
+  underline: boolean
+  allCaps: boolean
+  color: string | null
+  fontName: string | null
+}
+
+export async function fastDocViewQuickStyles(documentId: string): Promise<FastDocViewQuickStyle[]> {
+  return (await serviceCall<FastDocViewQuickStyle[]>('fastDocViewQuickStyles', { documentId })) ?? []
 }
 
 /** Word's highlight colors (ECMA-376 ST_HighlightColor); 'none' removes the highlight. */

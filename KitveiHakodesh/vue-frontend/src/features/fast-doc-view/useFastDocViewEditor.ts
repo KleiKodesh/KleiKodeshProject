@@ -2189,7 +2189,7 @@ export function useFastDocViewEditor(options: {
   }
 
   /** A paragraph style on every paragraph the selection touches (the caret's paragraph alone too). */
-  function applyParagraphStyle(target: CapturedSelection | null, styleId: FastDocViewParagraphStyleId | null): void {
+  function applyParagraphStyle(target: CapturedSelection | null, styleId: FastDocViewParagraphStyleId | string | null): void {
     applyFormatEdit(target, (start, end) => ({ action: 'style', block: start.block, endBlock: end.block, styleId }))
   }
 
