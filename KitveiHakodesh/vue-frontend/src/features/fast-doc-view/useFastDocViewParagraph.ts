@@ -230,6 +230,11 @@ export function useFastDocViewParagraph(options: {
     event.stopPropagation()
     ACTIONS[id]()
   }, { capture: true })
+  // any other key forgets the Shift, seen on the window first: a handler that stops a key there (Ctrl+Shift+V pastes
+  // the copied format) would otherwise hide it from the host, and the Shift's release would turn the paragraph
+  useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
+    if (event.code !== 'ShiftRight' && event.code !== 'ShiftLeft') directionShift = null
+  }, { capture: true })
   useEventListener(host, 'keyup', (event: KeyboardEvent) => {
     if (event.code !== directionShift) return
     directionShift = null
