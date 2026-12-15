@@ -7,7 +7,7 @@ using KitveiHakodesh.Core.SemanticSearch;
 /// </summary>
 static class OtzariaCheck
 {
-    public static async Task<int> Run(string dbPath, string indexDir, string queriesFile, string? extraLibrary = null)
+    public static async Task<int> Run(OtzariaSemanticModel model, string dbPath, string indexDir, string queriesFile, string? extraLibrary = null)
     {
         // An extra library makes the index a merged one (the path users with added libraries take).
         if (extraLibrary != null) Console.WriteLine($"extra library slot {KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibraries.Add(extraLibrary, "extra").Slot}");
@@ -34,26 +34,44 @@ static class OtzariaCheck
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh-check");
         var lib = new SemanticSearchLibrary(http, () => fts);
-        await lib.CheckForUpdatesAsync(default, dbPath);
-        var status = lib.Status(dbPath);
-        Console.WriteLine($"available {status.AvailableTag}, {status.AvailableBytes >> 20} MB; unsupported {status.Unsupported ?? "-"}");
-        if (status.AvailableTag == null) { Fail("no Otzaria vectors release found"); return 1; }
-
-        sw.Restart();
-        var done = new TaskCompletionSource<SemanticPackProgress>();
-        string last = "";
-        lib.ProgressChanged += p =>
+        if (model == OtzariaSemanticModel.Meivin)
         {
-            if (p.Phase != last) Console.WriteLine($"  {p.Phase} ({sw.Elapsed.TotalMinutes:F1} min) {p.Error}");
-            last = p.Phase;
-            if (p.Phase is "installed" or "uptodate" or "failed" or "none" or "cancelled") done.TrySetResult(p);
-        };
-        lib.StartInstall(dbPath);
-        var end = await done.Task;
-        if (end.Phase is not ("installed" or "uptodate")) { Fail("install: " + end.Phase + " " + end.Error); return 1; }
+            // As the app does it: the fresh install's first choice.
+            await lib.CheckForUpdatesAsync(default, dbPath);
+            var before = lib.Status(dbPath);
+            Console.WriteLine($"available {before.AvailableTag}, {before.AvailableBytes >> 20} MB; unsupported {before.Unsupported ?? "-"}");
+            if (before.AvailableTag.Length == 0) { Fail("no Otzaria vectors release found"); return 1; }
+            sw.Restart();
+            var done = new TaskCompletionSource<SemanticPackProgress>();
+            string last = "";
+            lib.ProgressChanged += p =>
+            {
+                if (p.Phase != last) Console.WriteLine($"  {p.Phase} ({sw.Elapsed.TotalMinutes:F1} min) {p.Error}");
+                last = p.Phase;
+                if (p.Phase is "installed" or "uptodate" or "failed" or "none" or "cancelled") done.TrySetResult(p);
+            };
+            lib.StartInstall(dbPath);
+            var end = await done.Task;
+            if (end.Phase is not ("installed" or "uptodate")) { Fail("install: " + end.Phase + " " + end.Error); return 1; }
+        }
+        else
+        {
+            // As Otzaria leaves it: a set of its newer model is in the folder, and the app searches with it.
+            var release = await OtzariaSemanticPack.FindAsync(http, OtzariaSemanticPack.LibraryVersion(dbPath), [model], default);
+            if (release == null) { Fail($"no {model.Name} vectors release for this library"); return 1; }
+            Console.WriteLine($"available {release.Tag}, {release.Segment.Size >> 20} MB in {release.Parts.Length} file(s)");
+            sw.Restart();
+            string last = "";
+            await OtzariaSemanticPack.InstallAsync(http, dbPath, release, () => { }, p =>
+            {
+                if (p.Phase != last) Console.WriteLine($"  {p.Phase} ({sw.Elapsed.TotalMinutes:F1} min)");
+                last = p.Phase;
+            }, default);
+        }
         await Task.Delay(1000);
-        status = lib.Status(dbPath);
-        Console.WriteLine($"pack fits {status.Pack.Fits}, version {status.Pack.Pack}");
+        var status = lib.Status(dbPath);
+        Console.WriteLine($"pack fits {status.Pack.Fits}, version {status.Pack.Pack}, model {status.Pack.ModelId}");
+        if (status.Pack.ModelId != model.FamilyId) Fail("the installed set is taken for another model");
         if (!status.Pack.Fits) Fail("pack does not fit after install");
 
         int empty = 0;
@@ -70,8 +88,66 @@ static class OtzariaCheck
         }
         if (empty > 0) Fail($"{empty} queries with no hits");
         if (times.Count > 1) Console.WriteLine($"median after the first: {times.Skip(1).OrderBy(x => x).ElementAt((times.Count - 1) / 2):F0} ms");
+        SelfCheck(lib, dbPath, Fail);
         fts.Shutdown();
         Console.WriteLine(failures == 0 ? "ALL OK" : $"{failures} FAILED");
         return failures == 0 ? 0 : 1;
+    }
+
+    public static OtzariaSemanticModel Model(string name) =>
+        OtzariaSemanticModel.All.First(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Lines of the library as queries: a line must find itself, so model, vectors and line ids belong together.</summary>
+    static void SelfCheck(SemanticSearchLibrary lib, string dbPath, Action<string> fail)
+    {
+        long max;
+        using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Mode=ReadOnly"))
+        {
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = "SELECT MAX(id) FROM line";
+            max = Convert.ToInt64(command.ExecuteScalar());
+        }
+        var random = new Random(7);
+        int asked = 0, first = 0, top10 = 0;
+        for (int tries = 0; asked < 40 && tries < 4000; tries++)
+        {
+            long id = random.NextInt64(1, max);
+            string plain;
+            using (var corpus = new SeforimDbFtsCorpus(dbPath, includeNotes: false))
+                plain = corpus.FetchSnippetTexts([id], Array.Empty<long>()).FirstOrDefault()?.Text ?? "";
+            if (plain.Length is < 60 or > 250) continue;
+            asked++;
+            var r = lib.Search(dbPath, new SemanticSearchRequest { Query = plain, Count = 50 });
+            // The same words may stand in several books: a hit with the same text counts.
+            var texts = r.SnippetTexts.ToDictionary(t => t.LineId, t => t.Text);
+            int rank = r.Results.FindIndex(h => h.LineId == id || (texts.TryGetValue(h.LineId, out var t) && t == plain));
+            if (rank == 0) first++;
+            if (rank is >= 0 and < 10) top10++;
+        }
+        Console.WriteLine($"own line: first {first}/{asked}, top 10 {top10}/{asked}");
+        if (asked < 40 || top10 < asked * 8 / 10) fail("lines do not find themselves");
+    }
+
+    /// <summary>Token ids and query vectors against Otzaria's own encoder (ref.json: [{query, ids, vector}]).</summary>
+    public static int Embed(string modelDir, string reference)
+    {
+        using var embedder = MeivinQueryEmbedder.Open(modelDir, OtzariaSemanticModel.Daas.GraphFileName);
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(reference));
+        int failures = 0, n = 0;
+        double worst = 1;
+        foreach (var e in doc.RootElement.EnumerateArray())
+        {
+            n++;
+            string query = e.GetProperty("query").GetString()!;
+            var ids = e.GetProperty("ids").EnumerateArray().Select(x => x.GetInt64()).ToArray();
+            if (!embedder.QueryTokens(query).SequenceEqual(ids)) { failures++; Console.WriteLine("FAIL token ids: " + query); continue; }
+            var want = e.GetProperty("vector").EnumerateArray().Select(x => x.GetSingle()).ToArray();
+            double cos = embedder.Embed(query).Zip(want, (a, b) => (double)a * b).Sum();
+            worst = Math.Min(worst, cos);
+            if (cos < 0.999) { failures++; Console.WriteLine($"FAIL cosine {cos:F5}: {query}"); }
+        }
+        Console.WriteLine($"{n} queries, worst cosine {worst:F6}, {failures} failed");
+        return failures == 0 && n > 0 ? 0 : 1;
     }
 }

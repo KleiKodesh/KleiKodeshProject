@@ -107,11 +107,7 @@ public sealed class MeivinTokenizer
         }
     }
 
-    public static MeivinTokenizer FromFile(string path)
-    {
-        using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
-        return new MeivinTokenizer(doc.RootElement);
-    }
+    public static MeivinTokenizer FromJson(JsonElement root) => new(root);
 
     /// <summary>Token ids with the template's specials; <paramref name="maxTokens"/> truncates on
     /// the right keeping the specials (the total counts them).</summary>

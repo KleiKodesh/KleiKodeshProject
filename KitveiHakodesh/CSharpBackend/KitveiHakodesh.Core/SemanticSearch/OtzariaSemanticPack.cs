@@ -10,60 +10,22 @@ namespace KitveiHakodesh.Core.SemanticSearch;
 
 /// <summary>
 /// Otzaria's semantic search files for an Otzaria library (Otzaria's own install, or the copy of Otzaria's
-/// library this app downloads), where Otzaria keeps them: the query model in <c>&lt;books&gt;\meivin-qa491-onnx</c>
-/// beside seforim.db, the vector set in <c>vectors</c> one folder up (<c>%APPDATA%\otzaria\vectors</c> for
+/// library this app downloads), where Otzaria keeps them: the query model in its folder
+/// (<see cref="OtzariaSemanticModel.FolderName"/>) beside seforim.db, the vector set in <c>vectors</c> one folder up (<c>%APPDATA%\otzaria\vectors</c> for
 /// Otzaria). The model and vectors are the Otzaria Project's (otzaria.org), used with their permission, not for profit.
 /// </summary>
 public static class OtzariaSemanticPack
 {
     public const string Kind = "otzaria";
-    public const string ModelFolderName = "meivin-qa491-onnx";
     public const string VectorsFolderName = "vectors";
     public const string DownloadFolderName = "vectors-download";
-    public const string Attribution = "Otzaria Project (otzaria.org): the Meivin model and the library's vectors";
+    public const string Attribution = "Otzaria Project (otzaria.org): the Meivin and Daas models (Daas is based on BEREL 3.0 by Dicta) and the library's vectors";
 
-    /// <summary>The identity Otzaria's vectors for this model are built with (Otzaria's asset
-    /// <c>meivin-qa491-windows-onnx/model.json</c>): an install refuses a release of another.</summary>
-    public const string VectorsIdentityJson = """
-{
-  "family_id": "otzaria/Meivin-Embed-QA491-native256",
-  "tokenizer_checksum": "0664287976ecb078bdfd8f5e5515dc87d8cb7f985a79a481aa1cdf7a7321c0e9",
-  "embedding_dim": 256,
-  "pooling": "in-graph",
-  "max_tokens": 256,
-  "query_max_tokens": 128,
-  "embedding_text_version": 2,
-  "normalization_version": 1,
-  "chunking_identity": 320260894818558297,
-  "query_packages": [
-    {
-      "checksum": "e90a67be02c077990c7bc2a6485f6872769ac2a71eb9779d25ceb1fcd97ac9b3",
-      "quantization": "int8"
-    },
-    {
-      "checksum": "5f80c47d3310a21fcc0c2f541fbb5732ba254555ef45afc2712cab63c8a33059",
-      "quantization": "fp32"
-    }
-  ]
-}
-""";
-    private const long VectorsChunkingIdentity = 320260894818558297;
     /// <summary><see cref="SemanticPackStatus.ProblemCode"/>: the installed set is of a model this app does not search with.</summary>
     public const string OtherModelCode = "otzariaOtherModel";
-    private const string VectorsTagPrefix = "vectors-qa491-windows-";
-
-    /// <summary>The model release Otzaria installs (name, size, sha256).</summary>
-    private const string ModelBaseUrl = "https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-meivin-qa491-int8-v1/";
-    private static readonly (string Name, long Size, string Sha256)[] ModelFiles =
-    [
-        ("query.int8.onnx", 42625431, "82b87180616cee55357b90858f327f4d98b86b2e5589f6771d50b788ad383597"),
-        ("tokenizer.json", 2191362, "0664287976ecb078bdfd8f5e5515dc87d8cb7f985a79a481aa1cdf7a7321c0e9"),
-        ("model.json", 634, "58227b5df294a2c20a706482de5d431875941f22ee5007cf20ddc84536801fad"),
-        ("LICENSE", 3992, "92267258dabd9077849cc5ab63a5b0b0b3ca9849e1112fd0d13d9691df7e0739"),
-    ];
     private const string ReleasesApi = "https://api.github.com/repos/Otzaria/SeforimLibrary/releases";
 
-    public static string ModelDir(string dbPath) => Path.Combine(DbDir(dbPath), ModelFolderName);
+    public static string ModelDir(string dbPath, OtzariaSemanticModel model) => Path.Combine(DbDir(dbPath), model.FolderName);
     public static string Root(string dbPath) => Path.GetDirectoryName(DbDir(dbPath)) is { Length: > 0 } r ? r : DbDir(dbPath);
     public static string VectorsDir(string dbPath) => Path.Combine(Root(dbPath), VectorsFolderName);
     public static string DownloadDir(string dbPath) => Path.Combine(Root(dbPath), DownloadFolderName);
@@ -80,29 +42,48 @@ public static class OtzariaSemanticPack
         catch (Exception e) when (e is IOException or InvalidOperationException or Microsoft.Data.Sqlite.SqliteException) { return 0; }
     }
 
-    public static bool ModelInstalled(string dbPath) =>
-        ModelFiles.Take(3).All(f => File.Exists(Path.Combine(ModelDir(dbPath), f.Name)));
+    public static bool ModelInstalled(string dbPath, OtzariaSemanticModel model) =>
+        new[] { model.GraphFileName, "tokenizer.json", "model.json" }.All(f => File.Exists(Path.Combine(ModelDir(dbPath, model), f)));
 
-    /// <summary>The installed vector set's library version and whether it is of this model's identity; (0, false) when none.</summary>
-    public static (int Version, bool OfModel) InstalledVectors(string dbPath)
+    /// <summary>The models a release is looked up for, first found wins: the installed set's own model; with none
+    /// installed (or a replaceable set in this app's own folder) every supported one.</summary>
+    public static OtzariaSemanticModel[] WantedModels(string dbPath)
+    {
+        var installed = InstalledVectors(dbPath).Model;
+        if (installed == null) return OtzariaSemanticModel.All;
+        return SemanticSearchLibrary.LibraryKind(dbPath) == "own"
+            ? [installed, .. OtzariaSemanticModel.All.Where(m => m != installed)]
+            : [installed];
+    }
+
+    /// <summary>Which vector set is in place (the text of its CURRENT pointer); "" when none can be read.</summary>
+    public static string SetStamp(string dbPath)
+    {
+        try { return File.ReadAllText(Path.Combine(VectorsDir(dbPath), "CURRENT")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
+    /// <summary>The installed vector set's library version and which supported model it is of (null: another); (0, null) when none.</summary>
+    public static (int Version, OtzariaSemanticModel? Model) InstalledVectors(string dbPath)
     {
         try
         {
             string dir = VectorsDir(dbPath);
             string current = Path.Combine(dir, "CURRENT");
-            if (!File.Exists(current)) return (0, false);
+            if (!File.Exists(current)) return (0, null);
             using var pointer = JsonDocument.Parse(File.ReadAllBytes(current));
             string set = pointer.RootElement.GetProperty("set").GetString() ?? "";
             using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dir, set)));
             var root = doc.RootElement;
             int version = root.GetProperty("library_version").GetInt32();
-            bool ofModel = root.TryGetProperty("identity", out var id) && id.TryGetProperty("model", out var m)
-                && IsOfModel(m, VectorsIdentityJson);
-            return (version, ofModel);
+            var model = root.TryGetProperty("identity", out var id) && id.TryGetProperty("model", out var m)
+                ? OtzariaSemanticModel.All.FirstOrDefault(known => IsOfModel(m, known.IdentityJson))
+                : null;
+            return (version, model);
         }
         catch (Exception e) when (e is IOException or JsonException or KeyNotFoundException or InvalidOperationException or UnauthorizedAccessException or FormatException)
         {
-            return (0, false);
+            return (0, null);
         }
     }
 
@@ -129,18 +110,20 @@ public static class OtzariaSemanticPack
     }
 
     /// <summary>
-    /// True when the folder holds a vector set that is not of this app's model (or cannot be read) and the folder is
+    /// True when the folder holds a vector set that is of no model this app supports (or cannot be read) and the folder is
     /// another app's: installing there would take that app off its own model, so nothing is ever installed over it.
     /// </summary>
     public static bool HoldsAnotherAppsSet(string dbPath) =>
         SemanticSearchLibrary.LibraryKind(dbPath) != "own"
         && (File.Exists(Path.Combine(VectorsDir(dbPath), "CURRENT")) || File.Exists(Path.Combine(VectorsDir(dbPath), "PREVIOUS")))
-        && !InstalledVectors(dbPath).OfModel;
+        && InstalledVectors(dbPath).Model == null;
 
-    /// <summary>Throws when <see cref="HoldsAnotherAppsSet"/>: asked before the download and again right before the install.</summary>
-    public static void RefuseAnotherAppsSet(string dbPath)
+    /// <summary>Throws when <see cref="HoldsAnotherAppsSet"/>, or when another app's set is of a model other than
+    /// <paramref name="installing"/>: asked before the download and again right before the install.</summary>
+    public static void RefuseAnotherAppsSet(string dbPath, OtzariaSemanticModel? installing = null)
     {
-        if (HoldsAnotherAppsSet(dbPath))
+        if (HoldsAnotherAppsSet(dbPath) || (installing != null && SemanticSearchLibrary.LibraryKind(dbPath) != "own"
+                && InstalledVectors(dbPath).Model is { } held && held != installing))
             throw new InvalidOperationException("Otzaria's own vectors of another model are installed here; they are not replaced");
     }
 
@@ -149,15 +132,16 @@ public static class OtzariaSemanticPack
     {
         int library = LibraryVersion(dbPath);
         var (version, ofModel) = InstalledVectors(dbPath);
-        bool model = ModelInstalled(dbPath);
+        var shown = ofModel ?? OtzariaSemanticModel.Meivin;
+        bool model = ModelInstalled(dbPath, shown);
         var s = new SemanticPackStatus
         {
-            Kind = Kind, Source = "library", IndexDir = VectorsDir(dbPath), ModelDir = ModelDir(dbPath),
-            Installed = version > 0 && model, Pack = version, ModelId = "otzaria/Meivin-Embed-QA491-native256",
+            Kind = Kind, Source = "library", IndexDir = VectorsDir(dbPath), ModelDir = ModelDir(dbPath, shown),
+            Installed = version > 0 && model, Pack = version, ModelId = shown.FamilyId,
             PackLibrary = version > 0 ? "v" + version.ToString(CultureInfo.InvariantCulture) : "",
             DbLibrary = library > 0 ? "v" + library.ToString(CultureInfo.InvariantCulture) : "",
         };
-        s.Fits = s.Installed && ofModel && version == library;
+        s.Fits = s.Installed && ofModel != null && version == library;
         if (HoldsAnotherAppsSet(dbPath))
         {
             s.Problem = "The installed vectors are of another Otzaria model";
@@ -168,42 +152,47 @@ public static class OtzariaSemanticPack
         return s;
     }
 
-    /// <summary>One vector release for a library version.</summary>
-    public sealed record Release(string Tag, int LibraryVersion, string ManifestUrl, string? ManifestSha256, SeforimLibraryReleaseAsset Segment);
+    /// <summary>One vector release for a library version. <paramref name="Parts"/>: the files that, one after the other,
+    /// are <paramref name="Segment"/> (GitHub takes no file over 2 GB); one file = the segment itself.</summary>
+    public sealed record Release(OtzariaSemanticModel Model, string Tag, int LibraryVersion, string ManifestUrl, string? ManifestSha256,
+        SeforimLibraryReleaseAsset Segment, SeforimLibraryReleaseAsset[] Parts);
 
     /// <summary>
     /// Finds the vector release for <paramref name="libraryVersion"/> (network); null when Otzaria published none.
     /// First the release feed + the manifest by its fixed name (plain github.com files, no API rate limit, which
     /// behind a shared filter address is often used up); the GitHub API only when the feed cannot say.
     /// </summary>
-    public static async Task<Release?> FindAsync(HttpClient http, int libraryVersion, CancellationToken ct)
+    public static async Task<Release?> FindAsync(HttpClient http, int libraryVersion, OtzariaSemanticModel[] models, CancellationToken ct)
     {
         if (libraryVersion <= 0) return null;
-        try
+        Exception? failed = null;
+        foreach (var model in models)
         {
-            if (await FindFromFeedAsync(http, libraryVersion, ct).ConfigureAwait(false) is { } fromFeed) return fromFeed;
+            Release? found = null;
+            try { found = await FindFromFeedAsync(http, libraryVersion, model, ct).ConfigureAwait(false); }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                // Feed unreachable or not as expected: the API below decides.
+            }
+            try { found ??= await FindFromApiAsync(http, libraryVersion, model, ct).ConfigureAwait(false); }
+            catch (Exception e) when (!ct.IsCancellationRequested) { failed ??= e; } // the next model may still be found
+            if (found != null) return found;
         }
-        catch (Exception) when (!ct.IsCancellationRequested)
-        {
-            // Feed unreachable or not as expected: the API below decides.
-        }
-        return await FindFromApiAsync(http, libraryVersion, ct).ConfigureAwait(false);
+        if (failed != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failed);
+        return null;
     }
 
     private const string ReleasesFeed = "https://github.com/Otzaria/SeforimLibrary/releases.atom";
     private const string DownloadBase = "https://github.com/Otzaria/SeforimLibrary/releases/download/";
-    /// <summary>The manifest identity of this model's vectors; its first 8 hex digits are in the file names.</summary>
-    private const string VectorsIdentityDigest = "a31f76271e9979e11f72685b9ced3287a6ddb2013f3c666f090ea71802d692cc";
-
     /// <summary>
     /// The release from the Atom feed (exactly one vectors tag for this version, else null) and its manifest, which
     /// must match in every field we rely on. The manifest's sha256 is taken of the bytes checked here, so the install
     /// (which downloads it again) refuses any other file; the segment is checked against the manifest's sha256 and size.
     /// </summary>
-    public static async Task<Release?> FindFromFeedAsync(HttpClient http, int libraryVersion, CancellationToken ct)
+    public static async Task<Release?> FindFromFeedAsync(HttpClient http, int libraryVersion, OtzariaSemanticModel model, CancellationToken ct)
     {
         string v = libraryVersion.ToString(CultureInfo.InvariantCulture);
-        var tagRe = new Regex("^" + Regex.Escape(VectorsTagPrefix) + "(v" + v + @"-\d{14})$", RegexOptions.CultureInvariant);
+        var tagRe = new Regex("^" + Regex.Escape(model.VectorsTagPrefix) + "(v" + v + @"-\d{14})$", RegexOptions.CultureInvariant);
         System.Xml.Linq.XDocument feed;
         using (var response = await http.GetAsync(ReleasesFeed, ct).ConfigureAwait(false))
         {
@@ -219,9 +208,15 @@ public static class OtzariaSemanticPack
             .Where(t => tagRe.IsMatch(t)).Distinct(StringComparer.Ordinal).ToList() ?? [];
         if (tags.Count != 1) return null;
         string releaseTag = tags[0];
-        string libraryTag = tagRe.Match(releaseTag).Groups[1].Value;
+        return await ReadReleaseAsync(http, releaseTag, tagRe.Match(releaseTag).Groups[1].Value, libraryVersion, model, ct).ConfigureAwait(false);
+    }
 
-        string manifestName = $"otzaria-vectors-{VectorsIdentityDigest[..8]}-v{v}-base.manifest.json";
+    /// <summary>A release whose tag is known, from its manifest; null when the release lacks a file.</summary>
+    private static async Task<Release?> ReadReleaseAsync(HttpClient http, string releaseTag, string libraryTag, int libraryVersion,
+        OtzariaSemanticModel model, CancellationToken ct)
+    {
+        string v = libraryVersion.ToString(CultureInfo.InvariantCulture);
+        string manifestName = $"otzaria-vectors-{model.IdentityDigest[..8]}-v{v}-base.manifest.json";
         string manifestUrl = DownloadBase + Uri.EscapeDataString(releaseTag) + "/" + manifestName;
         byte[] bytes;
         using (var response = await http.GetAsync(manifestUrl, ct).ConfigureAwait(false))
@@ -234,12 +229,12 @@ public static class OtzariaSemanticPack
         var m = doc.RootElement;
         static string Str(JsonElement e, string name) => e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString()! : "";
         static long Num(JsonElement e, string name) => e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt64(out long n) ? n : -1;
-        long chunking = m.TryGetProperty("identity", out var id) && id.TryGetProperty("model", out var model) ? Num(model, "chunking_identity") : -1;
+        bool ofModel = m.TryGetProperty("identity", out var id) && id.TryGetProperty("model", out var setModel) && IsOfModel(setModel, model.IdentityJson);
         var seg = m.TryGetProperty("segment", out var sg) && sg.ValueKind == JsonValueKind.Object ? sg : default;
         string segSha = seg.ValueKind == JsonValueKind.Object ? Str(seg, "sha256").ToLowerInvariant() : "";
         long segSize = seg.ValueKind == JsonValueKind.Object ? Num(seg, "size") : -1;
         if (Str(m, "format") != "otzaria-vectors-release" || Num(m, "formatVersion") != 1 || Str(m, "kind") != "base"
-            || Str(m, "identityDigest") != VectorsIdentityDigest || chunking != VectorsChunkingIdentity
+            || Str(m, "identityDigest") != model.IdentityDigest || !ofModel
             || Num(m, "toLibraryVersion") != libraryVersion || Str(m, "libraryReleaseTag") != libraryTag
             || !Regex.IsMatch(segSha, "^[0-9a-f]{64}$", RegexOptions.CultureInvariant) || segSize <= 0)
             throw new InvalidDataException($"{manifestName} of {releaseTag} is not the manifest expected for library v{v}");
@@ -247,8 +242,11 @@ public static class OtzariaSemanticPack
         // The manifest's segment sha256 / size are of the UNPACKED .oxv: the engine's install checks them after
         // unpacking (seforim-vectors install.rs install_locked). The packed .zst we download has no published
         // sha256 here, so none is passed; its size (progress, free space) comes from the file itself.
-        string segName = $"otzaria-vectors-{VectorsIdentityDigest[..8]}-v{v}-base.oxv.zst";
+        string segName = $"otzaria-vectors-{model.IdentityDigest[..8]}-v{v}-base.oxv.zst";
         string segUrl = DownloadBase + Uri.EscapeDataString(releaseTag) + "/" + segName;
+        if (PartsOf(m, segName, segUrl) is { } parts)
+            return new Release(model, releaseTag, libraryVersion, manifestUrl, manifestSha,
+                new SeforimLibraryReleaseAsset(segName, parts.Sum(p => p.Size), segUrl, null), parts);
         long packed;
         using (var head = new HttpRequestMessage(HttpMethod.Head, segUrl))
         using (var response = await http.SendAsync(head, ct).ConfigureAwait(false))
@@ -259,12 +257,34 @@ public static class OtzariaSemanticPack
                 ?? throw new InvalidDataException($"{segName} of {releaseTag}: no size");
         }
         if (packed <= 0) throw new InvalidDataException($"{segName} of {releaseTag}: size {packed}");
-        return new Release(releaseTag, libraryVersion, manifestUrl, manifestSha,
-            new SeforimLibraryReleaseAsset(segName, packed, segUrl, null));
+        var segment = new SeforimLibraryReleaseAsset(segName, packed, segUrl, null);
+        return new Release(model, releaseTag, libraryVersion, manifestUrl, manifestSha, segment, [segment]);
+    }
+
+    /// <summary>The manifest's <c>files</c> when the segment is published in parts (<c>.part-000</c>, ...), in order, each with
+    /// its size and sha256; null when it is one file.</summary>
+    private static SeforimLibraryReleaseAsset[]? PartsOf(JsonElement manifest, string segName, string segUrl)
+    {
+        if (!manifest.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array || files.GetArrayLength() < 2) return null;
+        var parts = new List<SeforimLibraryReleaseAsset>();
+        foreach (var f in files.EnumerateArray())
+        {
+            string suffix = ".part-" + parts.Count.ToString("D3", CultureInfo.InvariantCulture);
+            string Text(string name) => f.ValueKind == JsonValueKind.Object && f.TryGetProperty(name, out var t)
+                && t.ValueKind == JsonValueKind.String ? t.GetString()! : "";
+            string sha = Text("sha256").ToLowerInvariant();
+            long size = f.ValueKind == JsonValueKind.Object && f.TryGetProperty("size", out var sz)
+                && sz.ValueKind == JsonValueKind.Number && sz.TryGetInt64(out long n) ? n : 0;
+            if (Text("file") != segName + suffix || size <= 0
+                || !Regex.IsMatch(sha, "^[0-9a-f]{64}$", RegexOptions.CultureInvariant))
+                throw new InvalidDataException($"{segName}: its manifest lists parts this app does not read");
+            parts.Add(new SeforimLibraryReleaseAsset(segName + suffix, size, segUrl + suffix, sha));
+        }
+        return parts.ToArray();
     }
 
     /// <summary>The GitHub API path (rate-limited): used only when the feed cannot name the release.</summary>
-    public static async Task<Release?> FindFromApiAsync(HttpClient http, int libraryVersion, CancellationToken ct)
+    public static async Task<Release?> FindFromApiAsync(HttpClient http, int libraryVersion, OtzariaSemanticModel model, CancellationToken ct)
     {
         var tagOf = new Regex(@"^v(\d+)-", RegexOptions.CultureInvariant);
         string? libraryTag = null;
@@ -280,7 +300,7 @@ public static class OtzariaSemanticPack
             }
         }
         if (libraryTag == null) return null;
-        string releaseTag = VectorsTagPrefix + libraryTag;
+        string releaseTag = model.VectorsTagPrefix + libraryTag;
         using var release = await GetJsonAsync(http, $"{ReleasesApi}/tags/{Uri.EscapeDataString(releaseTag)}", ct).ConfigureAwait(false);
         if (release == null) return null;
         string suffix = $"-v{libraryVersion}-base";
@@ -292,14 +312,17 @@ public static class OtzariaSemanticPack
             if (name.EndsWith(suffix + ".manifest.json", StringComparison.Ordinal)) manifest = a.Clone();
             else if (name.EndsWith(suffix + ".oxv.zst", StringComparison.Ordinal)) segment = a.Clone();
         }
+        // In parts: the manifest lists them.
+        if (manifest != null && segment == null)
+            return await ReadReleaseAsync(http, releaseTag, libraryTag, libraryVersion, model, ct).ConfigureAwait(false);
         if (manifest == null || segment == null) return null;
         string manifestName = manifest.Value.GetProperty("name").GetString()!;
         string? published = DigestOf(manifest.Value)
             ?? (release.RootElement.TryGetProperty("body", out var body) ? ShaAfter(body.GetString(), manifestName) : null);
         var seg = segment.Value;
-        return new Release(releaseTag, libraryVersion, manifest.Value.GetProperty("browser_download_url").GetString()!, published,
-            new SeforimLibraryReleaseAsset(seg.GetProperty("name").GetString()!, seg.GetProperty("size").GetInt64(),
-                seg.GetProperty("browser_download_url").GetString()!, DigestOf(seg)));
+        var whole = new SeforimLibraryReleaseAsset(seg.GetProperty("name").GetString()!, seg.GetProperty("size").GetInt64(),
+            seg.GetProperty("browser_download_url").GetString()!, DigestOf(seg));
+        return new Release(model, releaseTag, libraryVersion, manifest.Value.GetProperty("browser_download_url").GetString()!, published, whole, [whole]);
     }
 
     private static async Task<JsonDocument?> GetJsonAsync(HttpClient http, string url, CancellationToken ct)
@@ -337,13 +360,17 @@ public static class OtzariaSemanticPack
     public static async Task InstallAsync(HttpClient http, string dbPath, Release release, Action closeVectors,
         Action<SemanticPackProgress> report, CancellationToken ct)
     {
-        string modelDir = ModelDir(dbPath);
+        var model = release.Model;
+        string modelDir = ModelDir(dbPath, model);
         Directory.CreateDirectory(modelDir);
         // One bar for the whole install: the model files still missing, then the vectors.
-        var missing = ModelFiles.Where(f => !(File.Exists(Path.Combine(modelDir, f.Name))
+        var missing = model.Files.Where(f => !(File.Exists(Path.Combine(modelDir, f.Name))
             && new FileInfo(Path.Combine(modelDir, f.Name)).Length == f.Size)).ToList();
         long modelBytes = missing.Sum(f => f.Size);
-        var p = new SemanticPackProgress { Tag = release.Tag, Phase = "downloading", Total = modelBytes + release.Segment.Size };
+        // The vectors are here already (only the model was missing): not downloaded again.
+        var held = InstalledVectors(dbPath);
+        bool vectorsHere = held.Model == model && held.Version == release.LibraryVersion;
+        var p = new SemanticPackProgress { Tag = release.Tag, Phase = "downloading", Total = modelBytes + (vectorsHere ? 0 : release.Segment.Size) };
         report(p);
         long lastReport = 0;
         void Progress(long done)
@@ -363,7 +390,7 @@ public static class OtzariaSemanticPack
                 string part = target + ".part";
                 created.Add(part);
                 created.Add(target);
-                using (var response = await http.GetAsync(ModelBaseUrl + name, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+                using (var response = await http.GetAsync(model.BaseUrl + name, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
                 {
                     response.EnsureSuccessStatusCode();
                     await using var from = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
@@ -388,6 +415,7 @@ public static class OtzariaSemanticPack
                 File.Move(part, target, overwrite: true);
             }
 
+            if (vectorsHere) { p.Phase = "installed"; report(p); return; }
             Directory.CreateDirectory(downloadsDir);
             long free = SemanticPackInstaller.FreeBytes(downloadsDir);
             if (free > 0 && free < release.Segment.Size * 3)
@@ -402,30 +430,49 @@ public static class OtzariaSemanticPack
             }
             string manifestJson = new System.Text.UTF8Encoding(false, true).GetString(manifestBytes);
             string segment = Path.Combine(downloadsDir, release.Segment.Name);
-            string part2 = segment + ".part";
-            await new SeforimLibraryResumableFileDownload(http).DownloadAsync(release.Tag, release.Segment, part2, part2 + ".resume.json",
-                (done, total) => Progress(modelBytes + done), ct).ConfigureAwait(false);
-            if (release.Segment.Sha256 != null)
+            // Every file is downloaded (resumable) and checked before they are joined, so a stop never leaves a half-joined one.
+            long doneBefore = modelBytes;
+            foreach (var asset in release.Parts)
             {
-                p.Phase = "verifying"; report(p);
-                string got = await SeforimLibraryFileChecksum.Sha256Async(part2, (d, t) => { }, ct).ConfigureAwait(false);
-                if (!string.Equals(got, release.Segment.Sha256, StringComparison.OrdinalIgnoreCase))
+                string part = Path.Combine(downloadsDir, asset.Name + ".part");
+                long from = doneBefore;
+                await new SeforimLibraryResumableFileDownload(http).DownloadAsync(release.Tag, asset, part, part + ".resume.json",
+                    (done, total) => Progress(from + done), ct).ConfigureAwait(false);
+                doneBefore += asset.Size;
+            }
+            p.Phase = "verifying"; report(p);
+            foreach (var asset in release.Parts)
+            {
+                if (asset.Sha256 == null) continue;
+                string part = Path.Combine(downloadsDir, asset.Name + ".part");
+                string got = await SeforimLibraryFileChecksum.Sha256Async(part, (d, t) => { }, ct).ConfigureAwait(false);
+                if (!string.Equals(got, asset.Sha256, StringComparison.OrdinalIgnoreCase))
                 {
-                    File.Delete(part2);
-                    throw new InvalidDataException($"{release.Segment.Name}: sha256 {got}, the release says {release.Segment.Sha256}");
+                    File.Delete(part);
+                    throw new InvalidDataException($"{asset.Name}: sha256 {got}, the release says {asset.Sha256}");
                 }
             }
-            File.Move(part2, segment, overwrite: true);
+            downloaded = release.Parts.Length > 1; // a failed join clears the download folder: a half-joined file is never resumed
+            string first = Path.Combine(downloadsDir, release.Parts[0].Name + ".part");
+            foreach (var asset in release.Parts.Skip(1))
+            {
+                string part = Path.Combine(downloadsDir, asset.Name + ".part");
+                await using (var to = new FileStream(first, FileMode.Append, FileAccess.Write))
+                await using (var from = File.OpenRead(part))
+                    await from.CopyToAsync(to, 1 << 20, ct).ConfigureAwait(false);
+                File.Delete(part);
+            }
+            File.Move(first, segment, overwrite: true);
             downloaded = true;
-            File.Delete(part2 + ".resume.json");
+            foreach (var asset in release.Parts) File.Delete(Path.Combine(downloadsDir, asset.Name + ".part.resume.json"));
 
             p.Phase = "unpacking"; report(p);
-            RefuseAnotherAppsSet(dbPath); // the other app may have switched its model during the download
+            RefuseAnotherAppsSet(dbPath, model); // the other app may have switched its model during the download
             closeVectors();
             string vectors = VectorsDir(dbPath);
             Directory.CreateDirectory(vectors);
             // Otzaria's sidecar install: checks the manifest, the blocks and the model identity, writes a new generation.
-            SeforimIndex.InstallVectors(vectors, segment, manifestJson, release.ManifestSha256, VectorsIdentityJson, ct);
+            SeforimIndex.InstallVectors(vectors, segment, manifestJson, release.ManifestSha256, model.IdentityJson, ct);
             try { File.Delete(segment); } catch (IOException) { }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

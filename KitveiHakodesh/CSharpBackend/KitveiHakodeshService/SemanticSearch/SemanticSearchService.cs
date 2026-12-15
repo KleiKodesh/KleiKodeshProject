@@ -53,7 +53,7 @@ public sealed class SemanticSearchService(HttpClient http, FullTextSearchService
                         && status.UpdateAvailable)
                         _library.StartInstall(db);
                 }
-                catch (HttpRequestException ex) { logger.LogInformation("Semantic pack check failed: {Message}", ex.Message); }
+                catch (Exception ex) when (IsCheckFailure(ex)) { logger.LogInformation("Semantic pack check failed: {Message}", ex.Message); }
                 await Task.Delay(UpdatePoll, stoppingToken);
             }
         }
@@ -65,9 +65,12 @@ public sealed class SemanticSearchService(HttpClient http, FullTextSearchService
     public async Task<SemanticSearchStatus> CheckNowAsync()
     {
         try { await _library.CheckForUpdatesAsync(_stopping, DbPath); }
-        catch (HttpRequestException ex) { logger.LogInformation("Semantic pack check failed: {Message}", ex.Message); }
+        catch (Exception ex) when (IsCheckFailure(ex)) { logger.LogInformation("Semantic pack check failed: {Message}", ex.Message); }
         return Status();
     }
+
+    /// <summary>The network, or a release this version does not read.</summary>
+    private static bool IsCheckFailure(Exception ex) => ex is HttpRequestException or InvalidDataException or System.Text.Json.JsonException;
 
     public SemanticSearchResult Search(SemanticSearchRequest request) => _library.Search(DbPath, request);
 
