@@ -39,6 +39,8 @@ import { useFastDocViewEmbeddedFonts, withoutEmbeddedFonts } from './useFastDocV
 import { buildFastDocViewOutline, type FastDocViewOutlineNode } from './fastDocViewOutline'
 import FastDocViewToolbar from './FastDocViewToolbar.vue'
 import FastDocViewRibbon from './ribbon/FastDocViewRibbon.vue'
+import FastDocViewFontDialog from './FastDocViewFontDialog.vue'
+import { UNDERLINE_STYLES } from './fastDocViewFontChoices'
 import { useFastDocViewFormatting } from './useFastDocViewFormatting'
 import { useFastDocViewClipboard } from './useFastDocViewClipboard'
 import FastDocViewPasteOptions from './FastDocViewPasteOptions.vue'
@@ -1749,6 +1751,11 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
         <!-- editing mode: the formatting bar, shown / hidden by the toolbar's toggle -->
         <FastDocViewRibbon v-if="formatting && formatBarVisible" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" />
         <FastDocViewPasteOptions v-if="clipboard" :clipboard="clipboard" />
+        <!-- the Font dialog (Ctrl+D, the ribbon's launcher): drawn here so it opens with the ribbon hidden too -->
+        <FastDocViewFontDialog
+          v-if="formatting?.fontDialogTarget.value" :looks="formatting.runLooks.value" :bold="formatting.looks.value.bold"
+          :italic="formatting.looks.value.italic" :underline-styles="UNDERLINE_STYLES" @apply="formatting.applyFontDialog" @close="formatting.closeFontDialog"
+        />
         <!-- the text's context menu: both views (the Pages view shows it while editing) -->
         <ContextMenu ref="contextMenuRef" :items="contextMenuItems" />
         <!-- the book view's floating search bar (same component, same behaviour) -->

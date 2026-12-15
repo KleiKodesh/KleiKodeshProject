@@ -637,7 +637,11 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       await idle()
       await selectLine()
       await step('change case again', () => page.keyboard.press('Shift+F3'))
-      await step('font dialog Ctrl+D', async () => {
+      await waitFor('Shift+F3 again: lower -> UPPER', async () => (await pageParagraphs(page)).includes('גופן ABC DEF'), 10_000)
+      // Ctrl+D with the ribbon hidden: the page draws the dialog, not the ribbon
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+      await ribbon('group-font').waitFor({ state: 'detached', timeout: 5_000 })
+      await step('font dialog Ctrl+D (ribbon hidden)', async () => {
         await page.keyboard.press('Control+KeyD')
         const dialog = page.locator('[data-test="font-dialog"]')
         await dialog.waitFor({ timeout: 5_000 })
@@ -645,6 +649,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
         await page.locator('[data-test="font-dialog-ok"]').click()
         await dialog.waitFor({ state: 'detached', timeout: 5_000 })
       })
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+      await ribbon('group-font').waitFor({ timeout: 10_000 })
       const d = await saveAndRead((x) => x.paragraphs.includes('גופן ABC DEF') && /<w:strike\/>/.test(x.documentXml), 'font group')
       const rPr = runPropertiesOf(d.documentXml, 'ABC DEF') ?? ''
       const want = [

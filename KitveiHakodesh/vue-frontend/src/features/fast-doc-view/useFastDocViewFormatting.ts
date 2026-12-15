@@ -167,21 +167,32 @@ export function useFastDocViewFormatting(options: {
     format({ changeCase: mode })
   }
   /**
-   * Word's Shift+F3: UPPERCASE, then lowercase, then Capitalize Each Word, from what the selection's text is now
-   * (its drawn start, at most a few thousand characters, is read).
+   * Word's Shift+F3: lowercase -> UPPERCASE -> Capitalize Each Word -> lowercase, from what the selection's text is now
+   * (its drawn start, at most a few thousand characters, is read). Mixed text goes to lowercase.
    */
   function cycleCase() {
     const text = (hostWindow.getSelection()?.toString() ?? '').slice(0, 4000)
     const letters = text.replace(/[^\p{L}]/gu, '')
-    const mode: FastDocViewCaseChange = letters && letters === letters.toUpperCase() && letters !== letters.toLowerCase() ? 'lower'
-      : letters && letters === letters.toLowerCase() ? 'title' : 'upper'
+    // all lowercase (or no cased letters) -> upper; all uppercase -> Capitalize Each Word; anything else -> lower
+    const mode: FastDocViewCaseChange = letters === letters.toLowerCase() ? 'upper' : letters === letters.toUpperCase() ? 'title' : 'lower'
     changeCase(mode)
   }
-  /** Ctrl+D: the Font dialog (the ribbon's Font group opens it; it counts the requests). */
-  const fontDialogRequests = ref(0)
-  /** One format edit of the Font dialog's choices (one undo step). */
-  function applyFontDialog(value: FastDocViewRunFormat, target: ReturnType<typeof editor.captureFormatTarget>) {
-    if (Object.keys(value).length) editor.applyRunFormat(target, value)
+  /**
+   * The Font dialog (Ctrl+D, the ribbon's launcher): the selection taken when it opens, null while closed. The page draws it,
+   * so Ctrl+D works with the ribbon hidden or another tab shown.
+   */
+  const fontDialogTarget = shallowRef<{ target: ReturnType<typeof editor.captureFormatTarget> } | null>(null)
+  function openFontDialog() {
+    fontDialogTarget.value = { target: editor.captureFormatTarget() }
+  }
+  function closeFontDialog() {
+    fontDialogTarget.value = null
+  }
+  /** The Font dialog's choices as one format edit (one undo step) on the selection taken when it opened. */
+  function applyFontDialog(value: FastDocViewRunFormat) {
+    const open = fontDialogTarget.value
+    fontDialogTarget.value = null
+    if (open && Object.keys(value).length) editor.applyRunFormat(open.target, value)
   }
 
   /** `target`: the selection taken before a field took the focus (the size box). */
@@ -219,7 +230,7 @@ export function useFastDocViewFormatting(options: {
     'doc.format.changeCase': cycleCase,
     'doc.format.subscript': () => toggleVertAlign('subscript'),
     'doc.format.superscript': () => toggleVertAlign('superscript'),
-    'doc.format.fontDialog': () => { fontDialogRequests.value++ },
+    'doc.format.fontDialog': openFontDialog,
   }
   // On the editing host, before the window's app keys (Ctrl+B toolbar, Ctrl+U user space) and the browser's own
   // contenteditable bold / italic / underline.
@@ -240,7 +251,7 @@ export function useFastDocViewFormatting(options: {
   return {
     runLooks, captureTarget: () => editor.captureFormatTarget(), looks, paragraphStyle, lastColor, lastHighlight, toggle, applyColor, applyHighlight,
     applyFontSize, applyStyle, clearFormatting, withKeys, toggleStrike, toggleVertAlign, applyUnderlineStyle, applyFontName, growFont, changeCase,
-    cycleCase, fontDialogRequests, applyFontDialog,
+    cycleCase, fontDialogTarget, openFontDialog, closeFontDialog, applyFontDialog,
   }
 }
 

@@ -37,9 +37,8 @@ import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { detectAvailableFonts } from '@/webview-host/fontsApi'
 import { logged } from '@/utils/errorLog'
-import type { FastDocViewCaseChange, FastDocViewHighlight, FastDocViewUnderlineStyle } from '@/webview-host/notebooksApi'
+import type { FastDocViewCaseChange, FastDocViewHighlight } from '@/webview-host/notebooksApi'
 import FastDocViewSwatchGrid from '../../FastDocViewSwatchGrid.vue'
-import FastDocViewFontDialog from '../../FastDocViewFontDialog.vue'
 import { FONT_SIZES, HIGHLIGHT_CSS, UNDERLINE_STYLES, colorChoices, highlightChoices } from '../../fastDocViewFontChoices'
 import { useRibbonContext, useRibbonMenu } from '../fastDocViewRibbon'
 
@@ -116,19 +115,6 @@ function openHighlights(event: MouseEvent) {
 }
 const lastHighlightCss = computed(() => HIGHLIGHT_CSS[f.lastHighlight.value] ?? '#FFFF00')
 
-// ── Font dialog (the launcher, Ctrl+D) ──
-const dialogTarget = ref<Target>(null)
-const dialogOpen = ref(false)
-function openDialog() {
-  dialogTarget.value = f.captureTarget()
-  dialogOpen.value = true
-}
-watch(f.fontDialogRequests, openDialog)
-function onDialogApply(value: Parameters<typeof f.applyFontDialog>[0]) {
-  dialogOpen.value = false
-  f.applyFontDialog(value, dialogTarget.value)
-}
-const underlineStyles: readonly FastDocViewUnderlineStyle[] = UNDERLINE_STYLES
 </script>
 
 <template>
@@ -198,13 +184,9 @@ const underlineStyles: readonly FastDocViewUnderlineStyle[] = UNDERLINE_STYLES
         </button>
         <button class="ribbon-split-arrow" data-test="ribbon-font-color-menu" :title="$t('fastDocView.formatBar.moreColors')" aria-haspopup="listbox" @click="openColors"><IconChevronDown12Regular /></button>
       </div>
-      <button class="ribbon-button launcher" data-test="ribbon-font-dialog" :title="formatting.withKeys($t('fastDocView.font.dialog'), 'doc.format.fontDialog')" @click="openDialog"><IconArrowExpand20Regular /></button>
+      <button class="ribbon-button launcher" data-test="ribbon-font-dialog" :title="formatting.withKeys($t('fastDocView.font.dialog'), 'doc.format.fontDialog')" @click="f.openFontDialog()"><IconArrowExpand20Regular /></button>
     </div>
     <ContextMenu ref="menuRef" :items="menuItems" />
-    <FastDocViewFontDialog
-      v-if="dialogOpen" :looks="formatting.runLooks.value" :bold="formatting.looks.value.bold" :italic="formatting.looks.value.italic"
-      :underline-styles="underlineStyles" @apply="onDialogApply" @close="dialogOpen = false"
-    />
   </div>
 </template>
 

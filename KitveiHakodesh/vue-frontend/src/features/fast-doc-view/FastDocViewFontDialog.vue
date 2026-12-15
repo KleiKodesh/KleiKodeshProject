@@ -68,7 +68,7 @@ const previewStyle = computed(() => ({
 <template>
   <DialogShell width="420px" :aria-label="t('fastDocView.font.dialog')" @close="emit('close')">
     <template #title><div class="dlg-title">{{ t('fastDocView.font.dialog') }}</div></template>
-    <div class="font-dialog" data-test="font-dialog" dir="rtl">
+    <div class="font-dialog" data-test="font-dialog">
       <label class="field wide">
         <span>{{ t('fastDocView.font.name') }}</span>
         <input v-model="form.font" data-test="font-dialog-name" />
