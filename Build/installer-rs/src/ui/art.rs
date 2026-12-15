@@ -45,7 +45,7 @@ pub static ADDIN_SLIDES: [Slide; 8] = [
 
 /// Kitvei Hakodesh's gallery.
 pub static KITVEI_SLIDES: [Slide; 9] = [
-    Slide { title: Text::new("כתבי הקודש", "Kitvei Hakodesh"), shot: shot!("kitvei-home") },
+    Slide { title: Text::new("מבית אוצריא", "By Otzaria"), shot: shot!("kitvei-home") },
     Slide { title: Text::new("עיון בספר", "Reading a book"), shot: shot!("kitvei-book") },
     Slide { title: Text::new("חיפוש בכל הספרייה", "Search the whole library"), shot: shot!("kitvei-search") },
     Slide { title: Text::new("חיפוש קבצים במחשב", "Find files on this computer"), shot: shot!("kitvei-filesearch") },
