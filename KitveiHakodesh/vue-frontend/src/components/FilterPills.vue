@@ -38,7 +38,9 @@ const MORE_PILL_WIDTH = computed(() => (props.size === 'small' ? 42 : 52))
 const rootRef = ref<HTMLElement | null>(null)
 const measureRef = ref<HTMLElement | null>(null)
 const { width: rootWidth } = useHostElementSize(rootRef)
-const isNarrow = computed(() => rootWidth.value > 0 && (props.oneRow || rootWidth.value < NARROW_WIDTH))
+// `oneRow` is one row from the first render, before any width is known: wrapping first and collapsing once measured
+// changes this element's height inside its own observer ("ResizeObserver loop completed with undelivered notifications").
+const isNarrow = computed(() => props.oneRow || (rootWidth.value > 0 && rootWidth.value < NARROW_WIDTH))
 
 // Widths of every pill ("all" first), read from an invisible copy of the full row.
 const pillWidths = ref<number[]>([])
@@ -57,7 +59,7 @@ watch(() => props.items, () => nextTick(measure), { deep: true })
  */
 const visibleKeys = computed<Set<string>>(() => {
   const all = new Set(props.items.map((item) => item.key))
-  if (!isNarrow.value) return all
+  if (!isNarrow.value || rootWidth.value <= 0) return all
   const GAP = props.size === 'small' ? 4 : 6
   const widths = pillWidths.value
   if (widths.length !== props.items.length + 1) return all
