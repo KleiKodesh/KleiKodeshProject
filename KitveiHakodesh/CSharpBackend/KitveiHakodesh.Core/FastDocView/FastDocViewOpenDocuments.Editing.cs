@@ -83,6 +83,8 @@ public sealed class FastDocViewEditArgs
     public bool ResetParagraphs { get; set; }
     /// <summary>"style": "Normal" or "Heading1".."Heading6" (the notebook's styles, found in the document by their Word names, added when missing), or a document style's Word name (Home > Styles' gallery); null = Normal.</summary>
     public string? StyleId { get; set; }
+    /// <summary>"createStyle": the new style's name (made from the look of the text at Offset).</summary>
+    public string? StyleName { get; set; }
     /// <summary>
     /// "paragraph" (Home > Paragraph, the Paragraph dialog): paragraph properties on paragraphs <see cref="Block"/>..<see cref="EndBlock"/>,
     /// each null field not touched (see FastDocView's <see cref="DocxParagraphFormat"/>); one undo step. "sortParagraphs": Word's Sort
@@ -404,6 +406,22 @@ public sealed partial class FastDocViewOpenDocuments
     /// <summary>Crash journals of unsaved edits, beside the app (AppFileLocator), one per edited document.</summary>
     public static string EditJournalDirectory => Path.Combine(AppFileLocator.DataRoot, "FastDocViewEditJournals");
 
+    /// <summary>The run properties a caret format set (null: none).</summary>
+    private static DocxRunFormat? CaretFormatOf(FastDocViewEditArgs args) =>
+        args.Bold is not null || args.Italic is not null || args.Underline is not null || args.Color is not null
+                                     || args.Highlight is not null || args.FontSizeHalfPoints is not null || args.Strike is not null
+                                     || args.VertAlign is not null || args.UnderlineStyle is not null || args.FontName is not null
+            ? new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints)
+            {
+                UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
+            }
+            : null;
+
+    /// <summary>A new style's name; refused when it is an id the page names a notebook style by ("Heading1"): picking it would give that one.</summary>
+    private static string NewStyleNameOf(FastDocViewEditArgs args) =>
+        string.Equals(Notebooks.NotebookTemplate.StyleName(args.StyleName), args.StyleName, StringComparison.Ordinal) ? args.StyleName!
+            : throw new DocxEditRefusedException($"\"{args.StyleName}\" names a style of the notebook.", DocxEditRefusal.StyleName);
+
     /// <summary>A format or style edit; a refusal goes to the page as <see cref="FastDocViewEditRefusedException"/> (its reason readable).</summary>
     private static DocxEditOutcome Refusable(Func<DocxEditOutcome> edit)
     {
@@ -476,14 +494,7 @@ public sealed partial class FastDocViewOpenDocuments
                 case "text":
                     // a caret format (Word: Bold pressed at a caret): the typed text gets it in the same edit
                     // (the Font group's run properties too: strike, sub/superscript, underline style, font)
-                    DocxRunFormat? typedFormat = args.Bold is not null || args.Italic is not null || args.Underline is not null || args.Color is not null
-                                                 || args.Highlight is not null || args.FontSizeHalfPoints is not null || args.Strike is not null
-                                                 || args.VertAlign is not null || args.UnderlineStyle is not null || args.FontName is not null
-                        ? new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints)
-                        {
-                            UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
-                        }
-                        : null;
+                    DocxRunFormat? typedFormat = CaretFormatOf(args);
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat));
                     caret = args.Block;
                     break;
@@ -527,6 +538,11 @@ public sealed partial class FastDocViewOpenDocuments
                     string? styleName = Notebooks.NotebookTemplate.StyleName(args.StyleId);
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName,
                         Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), args.Offset, args.EndOffset)));
+                    caret = outcome.Changed ? args.Block : -1;
+                    break;
+                case "createStyle":
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphCreateStyle(args.EndBlock, NewStyleNameOf(args), args.Offset, args.EndOffset,
+                        (CaretFormatOf(args) ?? (args.ClearFormat ? new DocxRunFormat() : null)) is { } look ? look with { Clear = args.ClearFormat } : null)));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "paragraph":

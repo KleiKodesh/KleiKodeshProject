@@ -100,6 +100,9 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
     gallery: shallowRef(NOTEBOOK_QUICK_STYLES),
     current: computed(() => NOTEBOOK_QUICK_STYLES[0] ?? null),
     apply: (style) => press((ribbon) => ribbon.styles?.apply(style)),
+    captureTarget: () => null,
+    restore: () => {},
+    create: (name) => press((ribbon) => ribbon.styles?.create(name, ribbon.styles.captureTarget())),
   }
   // Show / Hide ¶ pressed on the draft: the editor's marks shown once it is up
   watch(paragraph.showMarks, (shown) => press((ribbon) => { if (ribbon.paragraph) ribbon.paragraph.showMarks.value = shown }))

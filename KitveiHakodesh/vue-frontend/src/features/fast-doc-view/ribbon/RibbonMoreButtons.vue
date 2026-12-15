@@ -69,7 +69,7 @@ function openBorders(event: MouseEvent) {
 </template>
 
 <style scoped>
-.more-buttons { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 26px); justify-items: start; gap: 1px; }
+.more-buttons { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 26px); justify-items: start; gap: 4px 1px; }
 .color-main { flex-direction: column; gap: 1px; }
 .color-main svg { height: 14px !important; }
 .color-bar {

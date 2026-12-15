@@ -346,7 +346,7 @@ const alignment = computed(() => (looks.value && paragraph?.visualAlignment()) ?
 
 <style scoped>
 .text-group { display: flex; align-items: center; gap: 1px; }
-.text-rows { display: flex; flex-direction: column; gap: 1px; }
+.text-rows { display: flex; flex-direction: column; gap: 4px; }
 /* Paragraph after Font, a line between them */
 .next-group { margin-inline-start: 4px; padding-inline-start: 4px; border-inline-start: 1px solid var(--border-color); }
 /* the main rows reach the same two edges */

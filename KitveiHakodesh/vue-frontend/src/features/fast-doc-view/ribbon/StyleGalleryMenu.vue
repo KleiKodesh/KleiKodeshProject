@@ -11,26 +11,30 @@ defineProps<{
   gallery: FastDocViewQuickStyle[]
   current: FastDocViewQuickStyle | null
   onPick: (style: FastDocViewQuickStyle) => void
+  onCreate: () => void
 }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 </script>
 
 <template>
-  <div class="style-gallery-menu" role="listbox" data-test="ribbon-style-gallery-menu" @mousedown.prevent>
-    <button
-      v-for="style in gallery"
-      :key="style.apply"
-      class="style-gallery-tile"
-      role="option"
-      :class="{ current: current === style }"
-      :aria-selected="current === style"
-      :data-style="style.apply"
-      @click="onPick(style); emit('close')"
-    >
-      <span class="style-gallery-sample" :style="quickStyleLook(style, 14)">{{ t('fastDocView.stylesGroup.sample') }}</span>
-      <span class="style-gallery-name">{{ quickStyleLabel(t, style) }}</span>
-    </button>
+  <div @mousedown.prevent>
+    <div class="style-gallery-menu" role="listbox" data-test="ribbon-style-gallery-menu">
+      <button
+        v-for="style in gallery"
+        :key="style.apply"
+        class="style-gallery-tile"
+        role="option"
+        :class="{ current: current === style }"
+        :aria-selected="current === style"
+        :data-style="style.apply"
+        @click="onPick(style); emit('close')"
+      >
+        <span class="style-gallery-sample" :style="quickStyleLook(style, 14)">{{ t('fastDocView.stylesGroup.sample') }}</span>
+        <span class="style-gallery-name">{{ quickStyleLabel(t, style) }}</span>
+      </button>
+    </div>
+    <button class="style-gallery-create" data-test="ribbon-style-create" @click="onCreate(); emit('close')">{{ t('fastDocView.stylesGroup.create') }}</button>
   </div>
 </template>
 
@@ -75,4 +79,15 @@ const { t } = useI18n()
   font-size: 11px;
   color: var(--text-secondary);
 }
+.style-gallery-create {
+  display: block;
+  width: calc(100% - 8px);
+  margin: 0 4px 4px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  text-align: start;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.style-gallery-create:hover { background: color-mix(in srgb, var(--text-primary) 7%, transparent); }
 </style>

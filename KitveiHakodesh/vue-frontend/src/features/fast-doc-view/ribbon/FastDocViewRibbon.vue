@@ -1,22 +1,33 @@
 <script setup lang="ts">
 /**
- * The notebook editor's ribbon, as Word's: a row of tabs (Home first), under it the open tab's controls in one
- * strip of two rows, never more and with no captions (a line between groups): what does not fit goes behind a "more" button (ribbonOverflow.ts). Groups are files in ./groups (fastDocViewRibbon.ts says how to add one). Presses keep the
- * focus in the text (only fields take it). The More tab ends with the page's reading toolbar (`navigateHost`: the page
- * teleports it there). The arrow at the strip's end leaves only the tabs (kept, a setting); a press on a tab opens it again.
+ * The notebook editor's ribbon, as Word's: a row of tabs (File, then Home), under it the open tab's controls in one
+ * strip of two rows (Word's classic ribbon) or one (its single-line ribbon: the same controls in one row, the same less used ones
+ * giving up their place first), with no captions (a line between groups): what does not fit goes behind a "more" button
+ * (ribbonOverflow.ts). Groups are files in ./groups (fastDocViewRibbon.ts says how to add one). Presses keep the focus in the
+ * text (only fields take it). File opens a menu (`fileItems`), as Word's File in a narrow window. The More tab ends with the
+ * page's reading toolbar (`navigateHost`: the page teleports it there). The arrow at the strip's end opens Word's Ribbon
+ * Layout menu: classic or single line, the ribbon always shown or its tabs only (both kept, settings). The side panel's
+ * button is first in the tab strip.
  */
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
-import { IconChevronDown12Regular, IconChevronUp12Regular } from '@iconify-prerendered/vue-fluent'
+import { useI18n } from 'vue-i18n'
+import { IconChevronDown12Regular } from '@iconify-prerendered/vue-fluent'
+import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import FastDocViewRibbonGroup from './FastDocViewRibbonGroup.vue'
-import { provideRibbonContext, ribbonGroups, RIBBON_TABS, useRibbonTab, type FastDocViewRibbonEditing, type FastDocViewRibbonNotes, type FastDocViewRibbonTable, type RibbonClipboard, type RibbonParagraph, type RibbonFormatting, type RibbonTabId } from './fastDocViewRibbon'
+import { provideRibbonContext, provideRibbonSingleRow, ribbonGroups, RIBBON_TABS, useRibbonMenu, useRibbonTab, type FastDocViewRibbonEditing, type FastDocViewRibbonNotes, type FastDocViewRibbonTable, type RibbonClipboard, type RibbonParagraph, type RibbonFormatting, type RibbonTabId } from './fastDocViewRibbon'
 import type { FastDocViewStyles } from '../useFastDocViewStyles'
 import { provideRibbonOverflow } from './ribbonOverflow'
 import IconWord from './IconWord.vue'
 import './ribbon.css'
 
-const props = defineProps<{ /** The side panel is open: its button, first in the tab strip, is lit. */ sideOpen?: boolean; /** The page has its reading toolbar for the More tab (a notebook not made yet has none). */ navigate?: boolean; formatting: RibbonFormatting; clipboard: RibbonClipboard | null; editing: FastDocViewRibbonEditing | null; notes?: FastDocViewRibbonNotes | null; paragraph?: RibbonParagraph | null; styles?: FastDocViewStyles | null; table?: FastDocViewRibbonTable | null }>()
+const props = defineProps<{
+  /** The side panel is open: its button, first in the tab strip, is lit. */ sideOpen?: boolean
+  /** The page has its reading toolbar for the More tab (a notebook not made yet has none). */ navigate?: boolean
+  /** File's menu, read when it opens; no File tab without it. */ fileItems?: () => ContextMenuItem[]
+  formatting: RibbonFormatting; clipboard: RibbonClipboard | null; editing: FastDocViewRibbonEditing | null; notes?: FastDocViewRibbonNotes | null; paragraph?: RibbonParagraph | null; styles?: FastDocViewStyles | null; table?: FastDocViewRibbonTable | null
+}>()
 const emit = defineEmits<{ toggleSide: [button: HTMLElement] }>()
 provideRibbonContext({ formatting: props.formatting, clipboard: props.clipboard, editing: props.editing, notes: props.notes ?? null, paragraph: props.paragraph ?? null, styles: props.styles ?? null, table: props.table ?? null })
 
@@ -26,18 +37,36 @@ const keptTab = useRibbonTab()
 const activeTab = computed(() => tabs.value.includes(keptTab.value) ? keptTab.value : 'home')
 const shown = computed(() => groups.filter((g) => g.tab === activeTab.value))
 
-const { fastDocViewFormatBar: open } = storeToRefs(useSettingsStore())
+const { t } = useI18n()
+const { fastDocViewFormatBar: open, fastDocViewRibbonLayout: layout } = storeToRefs(useSettingsStore())
+const singleRow = computed(() => layout.value === 'single')
+provideRibbonSingleRow(singleRow)
 function openTab(tab: RibbonTabId) {
   keptTab.value = tab
   open.value = true
 }
 const navigateHost = ref<HTMLElement | null>(null)
-/** At the strip's end: the toolbar's "more" (the toolbar teleports it there). */
-const navigateEndHost = ref<HTMLElement | null>(null)
-defineExpose({ navigateHost, navigateEndHost })
+defineExpose({ navigateHost })
 
 const row = ref<HTMLElement | null>(null)
-provideRibbonOverflow(row, () => `${activeTab.value} ${props.styles?.gallery.value.length ?? 0}`)
+provideRibbonOverflow(row, () => `${activeTab.value} ${layout.value} ${props.styles?.gallery.value.length ?? 0}`)
+
+const { menuRef, menuItems, openMenu } = useRibbonMenu()
+function openFile(event: MouseEvent) {
+  if (props.fileItems) openMenu(event, props.fileItems())
+}
+/** Word's Ribbon Layout menu. */
+function openLayout(event: MouseEvent) {
+  openMenu(event, [
+    { type: 'heading', label: t('fastDocView.ribbon.layout.title') },
+    { type: 'checkbox', label: t('fastDocView.ribbon.layout.classic'), checked: !singleRow.value, onChange: () => { layout.value = 'classic' } },
+    { type: 'checkbox', label: t('fastDocView.ribbon.layout.single'), checked: singleRow.value, onChange: () => { layout.value = 'single' } },
+    { type: 'separator' },
+    { type: 'heading', label: t('fastDocView.ribbon.layout.show') },
+    { type: 'checkbox', label: t('fastDocView.ribbon.layout.always'), checked: open.value, onChange: () => { open.value = true } },
+    { type: 'checkbox', label: t('fastDocView.ribbon.layout.tabsOnly'), checked: !open.value, onChange: () => { open.value = false } },
+  ])
+}
 
 function keepFocusInText(event: MouseEvent) {
   if (!(event.target as HTMLElement).closest('input, select, textarea')) event.preventDefault()
@@ -45,9 +74,10 @@ function keepFocusInText(event: MouseEvent) {
 </script>
 
 <template>
-  <div class="fdv-ribbon" dir="rtl" data-test="ribbon" @mousedown="keepFocusInText">
+  <div class="fdv-ribbon" :class="{ 'single-row': singleRow }" dir="rtl" data-test="ribbon" @mousedown="keepFocusInText">
     <div class="fdv-ribbon-tabs" role="tablist" :aria-label="$t('fastDocView.ribbon.title')">
       <button v-if="navigate" class="fdv-ribbon-side" :class="{ active: sideOpen }" :aria-pressed="!!sideOpen" :title="$t('fastDocView.toc')" data-test="ribbon-toc" @click="emit('toggleSide', $event.currentTarget as HTMLElement)"><IconWord class="dir-icon-ltr" name="sideBar" /></button>
+      <button v-if="fileItems" class="fdv-ribbon-tab" aria-haspopup="menu" data-test="ribbon-tab-file" @click="openFile">{{ $t('fastDocView.ribbon.tabs.file') }}</button>
       <button
         v-for="tab in tabs"
         :key="tab"
@@ -59,8 +89,8 @@ function keepFocusInText(event: MouseEvent) {
         :data-test="`ribbon-tab-${tab}`"
         @click="openTab(tab)"
       >{{ $t(`fastDocView.ribbon.tabs.${tab}`) }}</button>
-      <button class="fdv-ribbon-fold" data-test="ribbon-fold" :title="$t('fastDocView.formatBar.toggle')" :aria-expanded="open" @click="open = !open">
-        <IconChevronUp12Regular v-if="open" /><IconChevronDown12Regular v-else />
+      <button class="fdv-ribbon-fold" data-test="ribbon-fold" :title="$t('fastDocView.ribbon.layout.title')" aria-haspopup="menu" @click="openLayout">
+        <IconChevronDown12Regular />
       </button>
     </div>
     <div v-if="open" ref="row" :id="`fdv-ribbon-panel-${activeTab}`" class="fdv-ribbon-groups" role="tabpanel" :aria-label="$t(`fastDocView.ribbon.tabs.${activeTab}`)">
@@ -70,8 +100,8 @@ function keepFocusInText(event: MouseEvent) {
       <FastDocViewRibbonGroup v-if="navigate && activeTab === 'more'" class="navigate-group" :label="$t('fastDocView.ribbon.tabs.navigate')" data-test="ribbon-group-navigate">
         <div ref="navigateHost" class="navigate-host" />
       </FastDocViewRibbonGroup>
-      <div v-if="navigate && activeTab === 'more'" ref="navigateEndHost" class="navigate-end" />
     </div>
+    <ContextMenu ref="menuRef" :items="menuItems" />
   </div>
 </template>
 
@@ -109,17 +139,17 @@ function keepFocusInText(event: MouseEvent) {
 .fdv-ribbon-side.active { background: color-mix(in srgb, var(--text-primary) 8%, transparent); }
 .fdv-ribbon-fold { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; margin-inline-start: auto; border-radius: 4px; color: var(--text-primary); }
 .fdv-ribbon-fold:hover { background: color-mix(in srgb, var(--text-primary) 7%, transparent); }
-.two-rows { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 26px); justify-items: start; }
+.two-rows { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 26px); row-gap: 4px; justify-items: start; }
+.single-row .two-rows { grid-template-rows: 26px; }
+.single-row .fdv-ribbon-groups { height: 30px; padding: 1px 6px; }
 .two-rows + .two-rows, .two-rows + .navigate-group { margin-inline-start: 4px; padding-inline-start: 5px; border-inline-start: 1px solid var(--border-color); }
 .navigate-group { flex: 0 1 auto; min-width: 0; } /* as wide as the toolbar asks (its whole length), less when the window is narrow */
-.navigate-end { display: flex; flex-shrink: 0; align-self: stretch; margin-inline-start: 4px; padding-inline-start: 3px; border-inline-start: 1px solid var(--border-color); }
-.navigate-end:not(:has(button)) { visibility: hidden; } /* its place kept: the toolbar's room does not change when "more" appears */
 .navigate-host { display: flex; flex: 0 1 auto; min-width: 0; }
 .fdv-ribbon-groups {
   display: flex;
   align-items: center;
   gap: 1px;
-  height: 57px; /* two rows of 26px buttons, their gap and this padding (Font, Paragraph): every tab as high */
+  height: 60px; /* two rows of 26px buttons, their gap and this padding (Font, Paragraph): every tab as high */
   padding: 2px 6px;
 }
 </style>

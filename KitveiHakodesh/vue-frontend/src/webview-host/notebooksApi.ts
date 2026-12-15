@@ -81,6 +81,9 @@ export type FastDocViewEditAction =
   /** paragraph style on paragraphs block..endBlock (in a table: its cell paragraphs from offset to endOffset); styleId null = Normal */
   /** styleId: a notebook style id (Normal, Heading1-6: added when missing) or a document style's Word name (Home > Styles' gallery) */
   | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; styleId: FastDocViewParagraphStyleId | string | null }
+  /** Home > Styles > Create a Style: a paragraph style `styleName` with the look of the text at `offset`, put on paragraphs block..endBlock, one undo step */
+  /** the run format fields: a format pending at the caret, part of the look */
+  | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat)
   /** Home > Paragraph / the Paragraph dialog: paragraph properties on paragraphs block..endBlock (a field left out is not touched), one undo step */
   | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number } & FastDocViewParagraphFormat)
   /** Home > Sort: paragraphs block..endBlock in order of their text, one undo step */

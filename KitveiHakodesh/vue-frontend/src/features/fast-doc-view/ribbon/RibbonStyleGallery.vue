@@ -4,16 +4,17 @@
  * the paragraph's style lit; a press puts the style on every paragraph the selection touches (one edit, one undo step). The
  * arrow opens the whole gallery. Clear Formatting is TextGroup's.
  */
-import { computed, markRaw } from 'vue'
+import { computed, markRaw, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { IconChevronDown12Regular } from '@iconify-prerendered/vue-fluent'
 import ContextMenu from '@/components/ContextMenu.vue'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import type { FastDocViewQuickStyle } from '@/webview-host/notebooksApi'
-import { useRibbonContext, useRibbonMenu } from './fastDocViewRibbon'
+import { useRibbonContext, useRibbonMenu, useRibbonSingleRow } from './fastDocViewRibbon'
 import { useRibbonStep } from './ribbonOverflow'
-import { quickStyleLabel, quickStyleLook } from '../useFastDocViewStyles'
+import { quickStyleLabel, quickStyleLook, type FastDocViewStyleTarget } from '../useFastDocViewStyles'
 import StyleGalleryMenu from './StyleGalleryMenu.vue'
+import StyleNameDialog from './StyleNameDialog.vue'
 
 /** Tiles shown in the ribbon row; the rest behind the arrow (Word shows as many as the window's width allows). */
 const SHOWN = 6
@@ -27,6 +28,7 @@ const STYLE_KEYS: Record<string, string> = {
 }
 
 const styles = useRibbonContext().styles
+const singleRow = useRibbonSingleRow()
 const shortcuts = useShortcutsStore()
 const { t } = useI18n()
 const { menuRef, menuItems, openMenu } = useRibbonMenu()
@@ -50,14 +52,36 @@ function openGallery(event: MouseEvent) {
   if (!styles) return
   openMenu(event, [{
     type: 'component', component: markRaw(StyleGalleryMenu),
-    props: { gallery: styles.gallery.value, current: styles.current.value, onPick: (style: FastDocViewQuickStyle) => styles.apply(style) },
+    props: { gallery: styles.gallery.value, current: styles.current.value, onPick: (style: FastDocViewQuickStyle) => styles.apply(style), onCreate: openCreate },
   }])
+}
+
+// Create a Style: the selection taken before the name's dialog gets the focus
+let createTarget: FastDocViewStyleTarget | null = null
+const naming = ref(false)
+const takenNames = computed(() => (styles?.gallery.value ?? []).flatMap((style) => [style.name, style.apply, quickStyleLabel(t, style)]))
+function openCreate() {
+  createTarget = styles?.captureTarget() ?? null
+  naming.value = true
+}
+async function cancelCreate() {
+  naming.value = false
+  await nextTick()      // the dialog gives the focus back first
+  styles?.restore(createTarget)
+}
+function create(name: string) {
+  naming.value = false
+  styles?.create(name, createTarget)
 }
 </script>
 
 <template>
   <div v-if="styles" class="styles-group">
-    <div class="ribbon-field style-gallery" role="listbox" :aria-label="$t('fastDocView.stylesGroup.gallery')" data-test="ribbon-style-gallery">
+    <div v-if="singleRow" class="ribbon-field style-combo" :title="$t('fastDocView.stylesGroup.more')" data-test="ribbon-style-combo">
+      <button class="style-combo-name" aria-haspopup="listbox" @click="openGallery">{{ styles.current.value ? quickStyleLabel(t, styles.current.value) : '' }}</button>
+      <button class="ribbon-split-arrow style-combo-arrow" :title="$t('fastDocView.stylesGroup.more')" aria-haspopup="listbox" data-test="ribbon-style-more" @click="openGallery"><IconChevronDown12Regular /></button>
+    </div>
+    <div v-else class="ribbon-field style-gallery" role="listbox" :aria-label="$t('fastDocView.stylesGroup.gallery')" data-test="ribbon-style-gallery">
       <button
         v-for="style in shownTiles"
         :key="style.apply"
@@ -78,16 +102,29 @@ function openGallery(event: MouseEvent) {
       </button>
     </div>
     <ContextMenu ref="menuRef" :items="menuItems" />
+    <StyleNameDialog v-if="naming" :taken="takenNames" @create="create" @close="cancelCreate" />
   </div>
 </template>
 
 <style scoped>
 /* a line before and after the styles, as between the other tabs' groups */
 .styles-group { display: flex; align-items: center; margin-inline: 4px; padding-inline: 4px; border-inline: 1px solid var(--border-color); }
+.style-combo.ribbon-field { display: flex; align-items: stretch; height: 24px; }
+.style-combo-name {
+  width: 110px;
+  padding: 0 6px;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.style-combo-arrow { height: 100%; border-inline-start: 1px solid var(--border-color); }
 .style-gallery.ribbon-field {
   display: flex;
   align-items: stretch;
-  height: 53px;
+  height: 56px;
   padding: 1px;
   gap: 1px;
 }

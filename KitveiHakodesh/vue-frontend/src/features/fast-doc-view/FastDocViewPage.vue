@@ -40,6 +40,9 @@ import { buildFastDocViewOutline, type FastDocViewOutlineNode } from './fastDocV
 import FastDocViewToolbar from './FastDocViewToolbar.vue'
 import { useNotebookDelete } from './ribbon/fastDocViewRibbon'
 import FastDocViewRibbon from './ribbon/FastDocViewRibbon.vue'
+import { revealFileInFolder } from '@/webview-host/bridge'
+import { wordIcon } from './ribbon/wordIcon'
+import type { ContextMenuItem } from '@/components/ContextMenu.vue'
 import FastDocViewTextDialog from './FastDocViewTextDialog.vue'
 import { useFastDocViewStyles } from './useFastDocViewStyles'
 import { useFastDocViewParagraph } from './useFastDocViewParagraph'
@@ -196,6 +199,7 @@ const paragraph = editor ? useFastDocViewParagraph({
 const styles = editor && paragraph ? useFastDocViewStyles({
   editor,
   paragraph,
+  host: editingHost,
   quickStyles: props.editing?.quickStyles ? () => props.editing!.quickStyles!() : undefined,
 }) : null
 // More > Clipboard: paste (intercepted, rich HTML as docx runs), the paste options, the Format Painter
@@ -1236,6 +1240,17 @@ async function openConvertedPdf() {
   })
 }
 /** Shell-opens the file with the program registered for its type (hosted: in the app's own process). */
+/** The ribbon's File menu (Word's File in a narrow window): the file in Word, in its folder, its details, Delete Notebook. */
+function fileMenuItems(): ContextMenuItem[] {
+  const items: ContextMenuItem[] = [{ label: t('fastDocView.openInDefaultApp'), icon: wordIcon('wordDocument'), action: () => { void openInDefaultApp() } }]
+  if (filePath) items.push({ label: t('components.openFileLocation'), icon: wordIcon('folder'), action: () => { void revealFileInFolder(filePath) } })
+  items.push({ type: 'separator' }, { label: t('fastDocView.details'), icon: wordIcon('details'), action: () => { detailsOpen.value = true } })
+  if (notebookDelete) {
+    const notebook = notebookDelete
+    items.push({ type: 'separator' }, { label: t('notebooks.delete.button'), icon: wordIcon('delete'), disabled: !notebook.available.value, action: () => notebook.ask(ribbonEditing?.keepCaret()) })
+  }
+  return items
+}
 async function openInDefaultApp() {
   if (!filePath) return
   if (!(await openFileInDefaultApp(filePath))) showToast(t('fastDocView.openInDefaultAppFailed'), { variant: 'error', duration: 6000 })
@@ -1736,12 +1751,11 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
     <template #default="{ toggle, open, canUseSidePanel }">
     <div class="fast-doc-view-frame reading-frame" :class="`toolbar-at-${toolbarPosition}`">
     <!-- a notebook's ribbon is its toolbar: the reading toolbar is drawn in its More tab -->
-    <FastDocViewRibbon v-if="formatting" ref="ribbonRef" navigate :side-open="tocVisible" @toggle-side="toggleToc" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" :paragraph="paragraph" :styles="styles" :table="ribbonTable" />
+    <FastDocViewRibbon v-if="formatting" ref="ribbonRef" navigate :file-items="fileMenuItems" :side-open="tocVisible" @toggle-side="toggleToc" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" :paragraph="paragraph" :styles="styles" :table="ribbonTable" />
     <Teleport v-if="!formatting || ribbonRef?.navigateHost" :to="ribbonRef?.navigateHost" :disabled="!formatting">
     <FastDocViewToolbar
       v-if="formatting || toolbarVisible"
       :embedded="!!formatting"
-      :more-host="ribbonRef?.navigateEndHost"
       :commentary-panels="editor ? null : { canUseSidePanel, open }"
       @toggle-commentary="toggle"
       ref="toolbarRef"

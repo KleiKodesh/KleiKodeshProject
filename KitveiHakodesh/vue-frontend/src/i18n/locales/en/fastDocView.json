@@ -160,6 +160,7 @@
       "Field": "the selection is inside a field.",
       "TrackedChange": "the selection has a tracked deletion.",
       "Style": "the notebook has no such style.",
+      "StyleName": "the name is taken or is not a style name.",
       "ChangedOutside": "the file changed on disk while it was being edited.",
       "Other": "the content there is not supported yet."
     }
@@ -175,7 +176,16 @@
   "ribbon": {
     "more": "More commands",
     "title": "Ribbon",
+    "layout": {
+      "title": "Ribbon layout",
+      "classic": "Classic ribbon",
+      "single": "Single-line ribbon",
+      "show": "Show ribbon",
+      "always": "Always show",
+      "tabsOnly": "Show tabs only"
+    },
     "tabs": {
+      "file": "File",
       "home": "Home",
       "insert": "Insert",
       "layout": "Layout",
@@ -399,6 +409,11 @@
     "gallery": "Style gallery",
     "more": "All styles",
     "sample": "AaBbCc",
+    "create": "Create a style",
+    "createName": "Style name",
+    "createOk": "Create",
+    "createTaken": "A style already has this name.",
+    "createBad": "A name cannot have a comma, semicolon, backslash or curly brackets.",
     "names": {
       "normal": "Normal",
       "heading": "Heading {level}",
