@@ -15,7 +15,7 @@ public static partial class DaasQueryCleaner
 
     public static string Clean(string text)
     {
-        string s = Tag().Replace(text, " ").Normalize(NormalizationForm.FormKC);
+        string s = UnicodeNormalizer.Normalize(Tag().Replace(text, " "), NormalizationForm.FormKC);
         var output = new StringBuilder(s.Length);
         bool space = false;
         foreach (char ch in s)
