@@ -206,12 +206,28 @@ await page.waitForTimeout(7000)
 // --- zoom ---
 for (const s of [3, 1.5, 4, 1.5]) {
   await page.waitForTimeout(300)
+  // Every viewer event of this zoom step, with its time from the scale change (printed below).
+  await page.evaluate(() => {
+    const v = window.__khPdfViewer
+    const log = (window.__zoomLog = [])
+    const t = () => Math.round(performance.now() - (window.__zoomT0 ?? performance.now()))
+    if (!window.__zoomHooked) {
+      window.__zoomHooked = true
+      const on = (name, f) => v.eventBus.on(name, (e) => window.__zoomLog?.push(`${t()} ms ${name} ${f(e)}`))
+      on('scalechanging', (e) => `scale ${e.scale}`)
+      on('pagerender', (e) => `page ${e.pageNumber} state ${e.source?.renderingState}`)
+      on('pagerendered', (e) => `page ${e.pageNumber}${e.isDetailView ? ' detail' : ''}${e.error ? ` error ${e.error.name}: ${e.error.message}` : ''}`)
+    }
+    log.push(`current page ${v.currentPageNumber}, state ${v.getPageView(v.currentPageNumber - 1).renderingState}`)
+  })
   const a = await now()
-  await page.evaluate((s) => { window.__khPdfViewer.currentScale = s }, s)
+  await page.evaluate((s) => { window.__zoomT0 = performance.now(); window.__khPdfViewer.currentScale = s }, s)
   // The current page redraws at the new scale: wait until its draw has started, then until all are drawn.
-  await page.waitForFunction(() => { const v = window.__khPdfViewer; return v.getPageView(v.currentPageNumber - 1).renderingState !== 3 }, null, { timeout: 5_000, polling: 'raf' }).catch(() => {})
+  await page.waitForFunction(() => { const v = window.__khPdfViewer; return v.getPageView(v.currentPageNumber - 1).renderingState !== 3 }, null, { timeout: 5_000, polling: 'raf' })
+    .catch(() => page.evaluate(() => window.__zoomLog.push(`${Math.round(performance.now() - window.__zoomT0)} ms rig: no redraw start seen in 5 s`)))
   await waitIdle()
   const l = await longTasksSince(a)
+  for (const e of await page.evaluate(() => window.__zoomLog.splice(0))) out(`  zoom ${s} event: ${e}`)
   out(`zoom to ${s}: visible pages drawn in ${Math.round((await now()) - a)} ms; long tasks ${l.count} (total ${l.total} ms, max ${l.max} ms)`)
 }
 
