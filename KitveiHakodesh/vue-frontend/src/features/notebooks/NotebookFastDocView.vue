@@ -177,7 +177,9 @@ function caretToDraftEnd() {
   if (!element || !selection || hostWindow.document.activeElement !== element) return
   const range = selection.rangeCount ? selection.getRangeAt(0) : null
   const last = element.lastElementChild ?? element
-  if (range?.collapsed && last.contains(range.endContainer) && range.endOffset === (range.endContainer.textContent ?? '').length) return
+  // the end of the last line's last run (the end of an earlier run of that line is not the draft's end)
+  const endNode = last.lastChild?.lastChild ?? last.lastChild ?? last
+  if (range?.collapsed && (range.endContainer === endNode || range.endContainer === endNode.parentNode) && range.endOffset === (range.endContainer === endNode ? (endNode.textContent ?? '').length : range.endContainer.childNodes.length)) return
   selection.selectAllChildren(last)
   selection.collapseToEnd()
 }
