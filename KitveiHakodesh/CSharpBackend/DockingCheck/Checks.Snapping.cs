@@ -85,14 +85,16 @@ namespace DockingCheck
         private TabWindow OpenSource() => OpenTabs(Share(0.03, 0.06, 0.41, 0.6), "S1", "S2");
 
         // The app quits with its windows snapped, one of them minimized, and starts again.
-        private void NextStart()
+        private void NextStart(int count)
         {
-            Scenario("E next start", () =>
+            string set = count == 2 ? "E pair: " : "E three: ";
+            Scenario(set + "next start", () =>
             {
-                List<Form> w = OpenSet(3);
+                List<Form> w = OpenSet(count);
+                List<Size> sizes = w.ConvertAll(form => UI(() => form.Size));
                 SnapTo(w[0], "left");
-                SnapTo(w[1], "topright");
-                SnapTo(w[2], "bottomright");
+                SnapTo(w[1], count == 2 ? "right" : "topright");
+                if (count == 3) SnapTo(w[2], "bottomright");
                 List<Rectangle> frames = w.ConvertAll(Frame);
                 Command(w[1], Win.SC_MINIMIZE);
                 var left = new List<(Rectangle Snapped, Rectangle Free)>();
@@ -100,7 +102,7 @@ namespace DockingCheck
                     UI(() =>
                     {
                         bool snapped = ScreenDocking.TryGetSnap(form, out Rectangle at, out Rectangle free);
-                        Report.Check("E: window " + (left.Count + 1) + " is known as snapped", snapped, Text(at) + ", free " + Text(free));
+                        Report.Check(set + "window " + (left.Count + 1) + " is known as snapped, with its free size", snapped && free.Size == sizes[left.Count], Text(at) + ", free " + Text(free));
                         left.Add((at, free));
                     });
                 foreach (Form form in w) Close(form);
@@ -120,18 +122,21 @@ namespace DockingCheck
                 for (int i = 0; i < again.Count; i++)
                 {
                     Form form = again[i];
-                    CheckPlace("E: window " + (i + 1) + " is snapped again", form, frames[i]);
+                    CheckPlace(set + "window " + (i + 1) + " is snapped again", form, frames[i]);
                     Rectangle free = left[i].Free;
                     UI(() =>
                     {
                         ScreenDocking.TryGetSnap(form, out _, out Rectangle now);
-                        Report.Check("E: window " + (i + 1) + " keeps its free place, and is seen", now == free && form.Opacity == 1, Text(now) + ", was " + Text(free) + ", opacity " + form.Opacity);
+                        Report.Check(set + "window " + (i + 1) + " keeps its free place, and is seen", now == free && form.Opacity == 1, Text(now) + ", was " + Text(free) + ", opacity " + form.Opacity);
                     });
                 }
                 DragEdge(again[0], 'r', -_work.Width / 10, 0.25);
                 Rectangle first = Frame(again[0]);
-                for (int i = 1; i < 3; i++)
-                    Report.Check("E: window " + (i + 1) + " follows the shared edge", first.Right < frames[0].Right && System.Math.Abs(Frame(again[i]).Left - first.Right) <= 1, Place(again[i]) + ", window 1 " + Place(again[0]));
+                // Windows 10 itself moves only the other one of a pair (the control's "three: 1's edge" row).
+                bool follow = count == 2 || _mode == "mimic" || System.Environment.OSVersion.Version.Build >= 22000;
+                for (int i = 1; i < count; i++)
+                    Report.Check(set + "window " + (i + 1) + (follow ? " follows the shared edge" : " stays, as Windows 10 does"),
+                        first.Right < frames[0].Right && System.Math.Abs(Frame(again[i]).Left - (follow ? first.Right : frames[i].Left)) <= 1, Place(again[i]) + ", window 1 " + Place(again[0]));
             });
         }
 
