@@ -53,21 +53,18 @@ namespace KitveiHakodeshLib.AppWindow
 
         // Handling WM_WINDOWPOSCHANGED: Windows has just placed the window.
         private bool _placedByWindows;
+        // The client size when last neither minimized nor maximized: what WinForms remembers too.
+        private Size _normalClientSize;
 
         /// <summary>
-        /// A window back from minimized or maximized is where Windows put it. WinForms then sets its size
-        /// again from the client size it remembers, adding a standard title bar this window does not have:
-        /// a title bar taller each time. That one size is kept as Windows set it.
+        /// A window back from minimized or maximized is where Windows put it. WinForms then places it again
+        /// from the client size it remembers, adding a standard title bar this window does not have: a title
+        /// bar taller, and no longer snapped. That one call is left out; bounds our own code set meanwhile
+        /// are another size and go through.
         /// </summary>
         protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified)
         {
-            if (_placedByWindows && IsHandleCreated && NativeMethods.GetWindowRect(Handle, out NativeMethods.RECT now)
-                && NativeMethods.GetClientRect(Handle, out NativeMethods.RECT client)
-                && new Size(width, height) == SizeFromClientSize(new Size(client.right, client.bottom)))
-            {
-                width = now.right - now.left;
-                height = now.bottom - now.top;
-            }
+            if (_placedByWindows && !_normalClientSize.IsEmpty && new Size(width, height) == SizeFromClientSize(_normalClientSize)) return;
             base.SetBoundsCore(x, y, width, height, specified);
         }
 
@@ -81,6 +78,9 @@ namespace KitveiHakodeshLib.AppWindow
                 _placedByWindows = true;
                 try { base.WndProc(ref m); }
                 finally { _placedByWindows = outer; }
+                if (IsHandleCreated && !NativeMethods.IsIconic(Handle) && !NativeMethods.IsZoomed(Handle)
+                    && NativeMethods.GetClientRect(Handle, out NativeMethods.RECT client))
+                    _normalClientSize = new Size(client.right, client.bottom);
                 return;
             }
 

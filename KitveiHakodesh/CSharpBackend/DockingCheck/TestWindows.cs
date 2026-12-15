@@ -106,6 +106,19 @@ namespace DockingCheck
         }
     }
 
+    /// <summary>
+    /// The comparison: what Windows does with a window nobody interferes with. WinForms would place it
+    /// again after a restore, which takes it out of its snap.
+    /// </summary>
+    internal sealed class PlainWindow : Form
+    {
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x47) DefWndProc(ref m); // WM_WINDOWPOSCHANGED
+            else base.WndProc(ref m);
+        }
+    }
+
     /// <summary>The least a host does: moves tabs, opens a window for one.</summary>
     internal sealed class Host : IScreenDockingHost
     {

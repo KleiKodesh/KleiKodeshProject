@@ -171,7 +171,11 @@ namespace KitveiHakodeshLib.AppWindow
                 Placer.OnSized(window);
                 OnWindowMoveEnded(window);
             }
-            else if (m.Msg == WM_WINDOWPOSCHANGED) UpdateCompactCaptionsSoon(window);
+            else if (m.Msg == WM_WINDOWPOSCHANGED)
+            {
+                if (NativeMethods.IsZoomed(m.HWnd)) Mimic.OnMaximized(window);
+                UpdateCompactCaptionsSoon(window);
+            }
         }
     }
 }
