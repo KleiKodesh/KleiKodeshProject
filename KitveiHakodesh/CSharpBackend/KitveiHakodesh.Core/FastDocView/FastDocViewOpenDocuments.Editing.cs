@@ -294,9 +294,15 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "text":
                     // a caret format (Word: Bold pressed at a caret): the typed text gets it in the same edit
+                    // (the Font group's run properties too: strike, sub/superscript, underline style, font)
                     DocxRunFormat? typedFormat = args.Bold is not null || args.Italic is not null || args.Underline is not null || args.Color is not null
-                                                 || args.Highlight is not null || args.FontSizeHalfPoints is not null
-                        ? new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints) : null;
+                                                 || args.Highlight is not null || args.FontSizeHalfPoints is not null || args.Strike is not null
+                                                 || args.VertAlign is not null || args.UnderlineStyle is not null || args.FontName is not null
+                        ? new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints)
+                        {
+                            UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
+                        }
+                        : null;
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat));
                     caret = args.Block;
                     break;

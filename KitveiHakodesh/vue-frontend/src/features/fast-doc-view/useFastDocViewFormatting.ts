@@ -11,6 +11,7 @@ import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import type { FastDocViewCaseChange, FastDocViewHighlight, FastDocViewParagraphStyleId, FastDocViewRunFormat, FastDocViewUnderlineStyle } from '@/webview-host/notebooksApi'
 import type { FastDocViewHeading } from '@/webview-host/fastDocViewApi'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
+import { grownFontSize } from './fastDocViewFontChoices'
 
 export type FastDocViewFormatEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
   'captureFormatTarget' | 'caretFormatHere' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
@@ -65,6 +66,11 @@ export function useFastDocViewFormatting(options: {
       color: pending.color === undefined ? drawn.color : pending.color && pending.color !== 'auto' ? pending.color.toUpperCase() : null,
       highlight: pending.highlight === undefined ? drawn.highlight
         : pending.highlight === 'none' ? null : HIGHLIGHT_CSS[pending.highlight]?.slice(1).toUpperCase() ?? drawn.highlight,
+      // the Font group's: pressed / shown as pending, so a second press turns it off
+      fontName: pending.fontName === undefined ? drawn.fontName : pending.fontName || null,
+      strike: pending.strike ?? drawn.strike,
+      superscript: pending.vertAlign === undefined ? drawn.superscript : pending.vertAlign === 'superscript',
+      subscript: pending.vertAlign === undefined ? drawn.subscript : pending.vertAlign === 'subscript',
     }
   }
 
@@ -175,9 +181,12 @@ export function useFastDocViewFormatting(options: {
   }
   function applyFontName(name: string, target = editor.captureFormatTarget()) {
     editor.applyRunFormat(target, { fontName: name })
+    refreshLooks()
   }
   /** Word's Grow / Shrink Font (Ctrl+Shift+> / <): each run a step on Word's size list; runs without their own size from the size shown. */
   function growFont(steps: number) {
+    // a caret: the size the text typed next gets (Word's step from the size shown, a pending one included)
+    if (hostWindow.getSelection()?.isCollapsed) { applyFontSize(grownFontSize(runLooks.value.sizePt ?? 11, steps)); return }
     format({ growSteps: steps, growBaseHalfPoints: Math.round((runLooks.value.sizePt ?? 11) * 2) })
   }
   /** Word's Change Case (the Aa menu, Shift+F3); at a caret, the word around it. */
