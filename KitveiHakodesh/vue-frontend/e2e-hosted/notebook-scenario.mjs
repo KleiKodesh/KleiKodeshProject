@@ -91,6 +91,16 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
   // NB_ONLY=<regular expression>: while working on one check, only those it matches (a notebook is always opened first)
   const only = process.env.NB_ONLY ? new RegExp(`^notebook: a new notebook|no console errors|${process.env.NB_ONLY}`) : null
   const check = (name, run) => only && !only.test(name) ? Promise.resolve() : runCheck(name, run)
+  /** A ribbon tab clicked. The banner of a machine with no library (as the runner) hangs over the tabs: closed first, as a user would. */
+  async function ribbonTab(name) {
+    const banner = page.locator('.service-banner')
+    if (await banner.count()) {
+      log(`banner closed: ${(await banner.first().innerText()).replace(/\s+/g, ' ')}`)
+      await banner.first().locator('.service-banner-close').click()
+      await banner.first().waitFor({ state: 'detached', timeout: 5_000 })
+    }
+    await page.locator(`[data-test="ribbon-tab-${name}"]`).click()
+  }
   const call = (op, args) => page.evaluate(([o, a]) => window.__khTest.serviceCall(o, a), [op, args])
   const fdv = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   // the ribbon shows by default; checks before the Format Painter one ran without it (they find their inputs in the page)
@@ -1203,7 +1213,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     if (footnotesBefore.length === 0 || footnotesBefore[0] === 'א') throw new Error(`no decimal footnote before the dialog (the footnote check comes first): ${JSON.stringify(footnotesBefore)}`)
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {
-      await page.locator('[data-test="ribbon-tab-references"]').click()
+      await ribbonTab('references')
       await page.locator('[data-test="ribbon-group-footnotes"]').waitFor({ timeout: 10_000 })
       await page.locator('[data-test="ribbon-note-dialog"]').click()
       await page.locator('[data-test="note-dialog"]').waitFor({ timeout: 10_000 })
@@ -1244,7 +1254,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       await waitFor('redo: Hebrew again', async () => (await references('footnote'))[0] === 'א', 10_000)
       return `endnote "i" in page; footnotes ${JSON.stringify(footnotesBefore)} -> Hebrew; endnotes.xml ${d.endnotesXml.length} chars; settings footnotePr ${/<w:footnotePr>.*?<\/w:footnotePr>/s.exec(d.settingsXml)?.[0] ?? 'none (no settings part)'}`
     } finally {
-      await page.locator('[data-test="ribbon-tab-home"]').click().catch(() => {})
+      await ribbonTab('home').catch(() => {})
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
     }
   })
@@ -1271,7 +1281,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
   const editorIdle = (what) => waitFor(what, async () => (await fdv()).editorIdle === true, 15_000)
 
   async function insertTableByRibbon(rows, columns) {
-    await page.locator('[data-test="ribbon-tab-insert"]').click()
+    await ribbonTab('insert')
     await page.locator('[data-test="ribbon-insert-table"]').click()
     const cell = page.locator(`[data-test="ribbon-table-${rows}x${columns}"]`)
     await cell.waitFor({ timeout: 10_000 })
@@ -1382,7 +1392,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
   async function removeTableLeft() {
     if ((await drawnTable()) === null) return
     await page.locator('[data-fast-doc-view-text-root] td:visible').last().click()
-    await page.locator('[data-test="ribbon-tab-insert"]').click()
+    await ribbonTab('insert')
     await page.locator('[data-test="ribbon-delete-table"]:not([disabled])').click({ timeout: 10_000 })
     await editorIdle('the table left taken out')
   }
@@ -1443,7 +1453,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     } finally {
       await removeTableLeft().catch((e) => log(`a table was left in the document: ${e.message}`))
       await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
-      await page.locator('[data-test="ribbon-tab-home"]').click().catch(() => {})
+      await ribbonTab('home').catch(() => {})
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
       await waitFor('the continuous view', async () => !(await page.evaluate(() => !!document.querySelector('.paged-block[data-block]'))), 15_000)
     }
@@ -2241,7 +2251,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       return `insert 8x10 ${insert} ms, key ${fmt(median(keys))} ms, new row ${row} ms, delete ${deleted} ms`
     } finally {
       await removeTableLeft().catch((e) => log(`a table was left in the document: ${e.message}`))
-      await page.locator('[data-test="ribbon-tab-home"]').click().catch(() => {})
+      await ribbonTab('home').catch(() => {})
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
     }
   })
