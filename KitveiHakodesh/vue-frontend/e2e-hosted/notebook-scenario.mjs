@@ -1087,12 +1087,20 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     if (!before?.endsWith(' גרירה')) throw new Error(`the typed word: last paragraph ${JSON.stringify(before)}`)
     // from inside the word (after its first letter) to the endnote's middle, with the mouse
     const points = await page.evaluate(() => {
-      const roots = [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')]
-      const root = roots.at(-1)
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-      let node = null, last = null
-      while ((node = walker.nextNode())) if (node.data.includes('גרירה')) last = node
-      if (!last) return null
+      // the endnotes follow the last paragraph (same page or the next): both brought into the view
+      document.querySelector('.paged-block[data-block] > .paged-endnote').scrollIntoView({ block: 'end' })
+      // the word's drawn copy that is shown (a block cut by a page edge has a copy per page; hidden columns are not shown)
+      let last = null
+      for (const root of document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+        for (let node; (node = walker.nextNode());) {
+          if (!node.data.includes('גרירה')) continue
+          const probe = document.createRange(); probe.selectNodeContents(node)
+          const box = probe.getBoundingClientRect()
+          if (box.width > 0 && box.top >= 0 && box.bottom <= innerHeight) last = node
+        }
+      }
+      if (!last) return { missing: [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].slice(-3).map((r) => r.textContent.slice(-20)) }
       const range = document.createRange()
       const at = last.data.lastIndexOf('גרירה') + 1
       range.setStart(last, at); range.setEnd(last, at + 1)
@@ -1100,7 +1108,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       const note = document.querySelector('.paged-block[data-block] > .paged-endnote').getBoundingClientRect()
       return { from: { x: letter.left + letter.width / 2, y: letter.top + letter.height / 2 }, to: { x: note.left + note.width / 2, y: note.top + Math.min(note.height / 2, 8) } }
     })
-    if (!points) throw new Error('the typed word is not drawn on the pages')
+    if (!points || points.missing) throw new Error(`the typed word is not shown on the pages: last roots ${JSON.stringify(points?.missing)}`)
     await page.mouse.move(points.from.x, points.from.y)
     await page.mouse.down()
     await page.mouse.move(points.to.x, points.to.y, { steps: 8 })
