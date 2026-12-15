@@ -1,6 +1,6 @@
 import { SourceAtStartIcon, SourceAtEndIcon } from '@/components/textGlyphIcon'
 import { IconLink20Regular, IconSlideTextCursor20Regular, IconFlag20Regular, IconOptions20Regular, IconTextWrapOff20Regular, IconTextQuote20Regular, IconTextFootnote20Regular } from '@iconify-prerendered/vue-fluent'
-import { IconCopy20Regular, IconDocumentArrowRight20Regular, IconSearch20Regular, IconHighlight20Regular, IconComment20Regular, IconBookmarkAdd20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconCopy20Regular, IconDocumentArrowRight20Regular, IconSearch20Regular, IconHighlight20Regular, IconComment20Regular, IconBookmarkAdd20Regular, IconBookOpen20Regular } from '@iconify-prerendered/vue-fluent'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { t } from '@/i18n'
 import { nextTick, watch } from 'vue'
@@ -123,6 +123,8 @@ export function useCommentaryCopy(
   onCopyLineLink?: () => void,
   /** Bookmarks the commentary passage pressed or selected, in the commentary's own book. */
   onCreateBookmark?: () => void,
+  /** Opens the pressed commentary's book, as a click on its header does. */
+  onOpenCommentaryBook?: () => void,
 ) {
   const hostWindow = useHostWindow()
   const resolveWordLinkTarget = exportData?.resolveWordLinkTarget
@@ -700,6 +702,7 @@ export function useCommentaryCopy(
     // No Ctrl+Shift+D label: that key bookmarks the base book, not the commentary.
     ...(onCreateBookmark ? [{ label: t('bookView.bookmarks.add'), icon: IconBookmarkAdd20Regular, iconRow: true, action: onCreateBookmark }] : []),
     addNoteRow,
+    ...(onOpenCommentaryBook ? [{ label: t('bookView.commentary.openThisBook'), icon: IconBookOpen20Regular, action: onOpenCommentaryBook }] : []),
     ...(onCopyLineLink ? [{ label: t('bookView.copy.link'), icon: IconLink20Regular, iconRow: true, action: onCopyLineLink }] : []),
     { label: t('bookView.report.title'), icon: IconFlag20Regular, iconRow: true, action: onReportError ?? (() => {}) },
     {

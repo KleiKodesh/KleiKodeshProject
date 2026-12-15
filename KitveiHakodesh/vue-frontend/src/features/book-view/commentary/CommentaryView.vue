@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ensureMultiBookCopyAllowed } from '../bookProtection'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { useEventListener } from '@vueuse/core'
+import { useElementSize, useEventListener } from '@vueuse/core'
 import { useHostResizeObserver } from '@/composables/useHostResizeObserver'
 import { t } from '@/i18n'
 import { showToast } from '@/composables/useToast'
@@ -460,6 +460,7 @@ function rowSearchQuery(flatIndex: number): string | undefined {
 // ── Scroll ────────────────────────────────────────────────────────────────────
 
 const {
+  scrollTop,
   activeHeader,
   activePinnedGroup,
   isScrollerOpen,
@@ -480,6 +481,26 @@ const {
   scroller,
   (group) => emit('commentator', group),
 )
+
+// ── Sticky group header ───────────────────────────────────────────────────────
+// A copy of the current group's header pinned over the list's top once its own row
+// scrolled above it; the next group's header pushes it up as it arrives.
+const stickyHeaderRef = ref<HTMLElement | null>(null)
+const { height: stickyHeaderHeight } = useElementSize(stickyHeaderRef, undefined, { box: 'border-box' })
+const stickyHeader = computed(() => {
+  const header = activeHeader.value as Extract<FlatItem, { type: 'header' }> | null
+  const api = scroller()
+  if (!header || !api) return null
+  const top = scrollTop.value
+  const headers = headerIndexes.value
+  const at = headers.findIndex((index) => itemAt(index) === header)
+  if (at < 0) return null
+  const ownRow = api.rowElement(headers[at]!)
+  if (ownRow && ownRow.offsetTop >= top) return null
+  const nextRow = at + 1 < headers.length ? api.rowElement(headers[at + 1]!) : null
+  const shift = nextRow ? Math.min(0, nextRow.offsetTop - top - stickyHeaderHeight.value) : 0
+  return { header, shift, width: api.scrollerElement?.clientWidth ?? 0 }
+})
 
 
 // ── The scroller: one per loaded list, created at its start row ───────────────
@@ -660,6 +681,22 @@ function copyCommentaryLineLink(): void {
   })
 }
 
+// "Open this book": the same as clicking the header of the commentary the menu was opened on
+// (or where the selection starts): its group's book, at the group's first line.
+function openPressedCommentaryBook(): void {
+  const selection = hostWindow.getSelection()
+  const selectionStart = selection && selection.rangeCount > 0 && !selection.isCollapsed && scrollerEl.value?.contains(selection.anchorNode)
+    ? selection.getRangeAt(0).startContainer
+    : null
+  const node = selectionStart ?? pressedLinkNode
+  const element = node instanceof Element ? node : (node?.parentElement ?? null)
+  const row = element?.closest('[data-index]') as HTMLElement | null
+  const index = row?.dataset['index'] == null ? -1 : parseInt(row.dataset['index'], 10)
+  const item = itemAt(index)
+  const header = item?.type === 'header' ? item : headerAt(index)
+  if (header && header.bookId > 0 && header.firstLineIndex != null) emit('open-book', header.bookId, header.firstLineIndex)
+}
+
 // "Create bookmark": a bookmark in the COMMENTARY's own book (not the base book this pane is
 // attached to), at the selection where it starts, else at the start of the pressed line. It
 // shows in that book's bookmarks list when the book is opened.
@@ -762,6 +799,7 @@ const { contextMenuItems, buildFormattedHtml: buildCommentaryFormattedHtml, onCo
   () => openCommentaryErrorReport(),
   copyCommentaryLineLink,
   createCommentaryBookmark,
+  openPressedCommentaryBook,
 )
 // A commentary line belongs to the commentary book its group came from, never to the
 // base book this pane is attached to — so the report's identity is looked up from the
@@ -1077,6 +1115,23 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
               />
             </template>
           </WindowedScroller>
+          <div
+            v-if="stickyHeader"
+            ref="stickyHeaderRef"
+            class="sticky-group-header"
+            :style="{ width: `${stickyHeader.width}px`, transform: `translateY(${stickyHeader.shift}px)` }"
+          >
+            <CommentaryHeader
+              :book-id="stickyHeader.header.bookId"
+              :book-title="stickyHeader.header.bookTitle"
+              :first-line-index="stickyHeader.header.firstLineIndex"
+              :section-label="stickyHeader.header.sectionLabel"
+              :sub-section-label="stickyHeader.header.subSectionLabel"
+              :own-toc-path="tocPathOf(stickyHeader.header)"
+              @navigate-section="(d, id) => emit('navigate-section', d, id)"
+              @open-book="(bookId, lineIndex) => emit('open-book', bookId, lineIndex)"
+            />
+          </div>
         </div>
       </div>
     </div>
@@ -1180,6 +1235,14 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
 .scroller-host {
   flex: 1;
   min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+.sticky-group-header {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 2;
 }
 .line {
   padding-inline: var(--commentary-pad-inline, 12px);
