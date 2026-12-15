@@ -7,7 +7,8 @@
  * to the same copy once the notebook opened it and follows its saves and changes.
  *
  * A notebook not made yet shows an empty line to type in: the first key makes the file (the edits typed meanwhile go
- * in order), then the page shows it with the caret where the typing ended.
+ * in order), then the page shows it with the caret where the typing ended. The editor's ribbon shows over it at once
+ * (useNotebookDraftRibbon): a press makes the notebook as the first key does and runs on the editor once it is up.
  */
 import { nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
@@ -15,6 +16,10 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import FastDocViewPage from '@/features/fast-doc-view/FastDocViewPage.vue'
+import FastDocViewRibbon from '@/features/fast-doc-view/ribbon/FastDocViewRibbon.vue'
+import type { FastDocViewRibbonContext } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { useNotebookDraftRibbon, type NotebookRibbonCommand } from './useNotebookDraftRibbon'
 import type { FastDocViewEditingSession, FastDocViewEditorHooks } from '@/features/fast-doc-view/fastDocViewEditing'
 import { useNotebookDocument, type NotebookLocation } from './useNotebookDocument'
 import { useNotebookNotices } from './useNotebookNotices'
@@ -50,6 +55,36 @@ const HIGH_SURROGATE_START = /^[\uD800-\uDBFF]/
 let stopHandOverKeys: (() => void) | null = null
 let draftComposing = false
 
+// ---- The ribbon over the draft: its presses make the notebook, then run on the editor's ribbon once it is up ----
+
+const settingsStore = useSettingsStore()
+const draftRibbon = useNotebookDraftRibbon(pressRibbon)
+const pressedMeanwhile: NotebookRibbonCommand[] = []
+/** The page's ribbon actions (set by the page) and whether its editor took the notebook over: presses run then. */
+let pageRibbon: FastDocViewRibbonContext | null = null
+let handedOver = false
+
+function pressRibbon(command: NotebookRibbonCommand) {
+  if (pageRibbon && handedOver) {
+    runPressed([command])
+    return
+  }
+  pressedMeanwhile.push(command)
+  if (session.value || pendingDraftEdits > 0) return          // being made / handed over: run when the editor is up
+  // nothing typed yet: the notebook made as the first key makes it (an empty edit), then handed over the same way
+  if (!notebook.summary.value) sendDraftEdit({ action: 'text', block: 0, offset: 0, length: 0, text: '' })
+  else showMadeNotebook()
+}
+function runPressed(commands: NotebookRibbonCommand[]) {
+  if (!pageRibbon) {
+    if (commands.length) console.warn(`[notebooks] ${commands.length} ribbon press(es) dropped: the page has no ribbon actions`)
+    return
+  }
+  for (const command of commands) {
+    try { command(pageRibbon) } catch (error) { console.error('[notebooks] a ribbon press made before the editor was up failed', error) }
+  }
+}
+
 /** The page's editor, once it is up: its typing not sent goes to the notebook before it closes or saves on leaving. */
 let editorHooks: FastDocViewEditorHooks | null = null
 
@@ -79,6 +114,11 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
       console.debug(`[notebooks] the editor took ${typed.length} key(s) typed while the notebook was made`)
       return typed
     },
+    ribbonReady: (ribbon) => { pageRibbon = ribbon },
+    handedOver: () => {
+      handedOver = true
+      runPressed(pressedMeanwhile.splice(0))
+    },
   }
 }
 
@@ -98,6 +138,9 @@ watch(() => [props.location.folder, props.location.title, props.location.categor
   draft.value = ['']
   endHandOver()
   typedMeanwhile.length = 0
+  pressedMeanwhile.length = 0
+  pageRibbon = null
+  handedOver = false
   const where = props.location
   // the last notebook's keys queued before it is let go (a select-all cut reads its range first)
   await flushed.catch((error) => console.error('[notebooks] the last notebook\'s typing was not saved', error))
@@ -192,11 +235,15 @@ function sendDraftEdit(action: Parameters<typeof notebook.edit>[0]) {
   }).finally(() => {
     // every input is in the file (and no IME composing): the page shows it, the caret where the typing ended
     if (--pendingDraftEdits > 0 || draftComposing || session.value) return
-    const path = notebook.filePath()
-    if (!path || !notebook.summary.value) return
-    beginHandOver()
-    session.value = sessionFor(path, { block: draft.value.length - 1, offset: draft.value.at(-1)!.length })
+    showMadeNotebook()
   })
+}
+/** The notebook just made shown in the page, the caret where the draft's typing ended (the keys typed meanwhile kept). */
+function showMadeNotebook() {
+  const path = notebook.filePath()
+  if (!path || !notebook.summary.value || session.value) return
+  beginHandOver()
+  session.value = sessionFor(path, { block: draft.value.length - 1, offset: draft.value.at(-1)!.length })
 }
 
 // Keys typed while the page comes up (the draft is gone, the editor not focused yet): kept for the editor to replay.
@@ -249,6 +296,11 @@ function saveNow(event: KeyboardEvent) {
   <div class="notebook-fast-doc-view" ref="rootElement" @keydown="saveNow">
     <!-- keyed by the file: FastDocViewPage reads its file once -->
     <FastDocViewPage v-if="session" :key="session.filePath" :editing="session" />
+    <!-- the editor's ribbon over a notebook not made yet (same component and actions; a press makes the notebook) -->
+    <FastDocViewRibbon
+      v-if="!session && !notebook.isLoading.value && !props.location.filePath && settingsStore.fastDocViewFormatBar"
+      :formatting="draftRibbon.formatting" :clipboard="draftRibbon.clipboard" :editing="draftRibbon.editing"
+    />
     <div
       v-if="(!session && !notebook.isLoading.value && !props.location.filePath) || handingOver"
       ref="draftElement"
@@ -268,6 +320,8 @@ function saveNow(event: KeyboardEvent) {
 <style scoped>
 .notebook-fast-doc-view {
   position: relative;
+  display: flex;
+  flex-direction: column;
   height: 100%;
   min-height: 0;
 }
@@ -280,7 +334,8 @@ function saveNow(event: KeyboardEvent) {
 }
 .notebook-draft {
   position: relative;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   padding: 32px var(--page-gutter, 48px);
   outline: none;
   overflow: auto;

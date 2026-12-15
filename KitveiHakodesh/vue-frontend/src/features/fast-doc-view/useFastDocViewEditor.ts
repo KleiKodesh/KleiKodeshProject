@@ -2089,6 +2089,7 @@ export function useFastDocViewEditor(options: {
       await placeCaretWhenDrawn(at, text)
     } finally {
       startPending = false
+      try { session.handedOver?.() } catch (error) { console.error('[FastDocView] the end of a hand-over could not be told', error) }
     }
   }
 

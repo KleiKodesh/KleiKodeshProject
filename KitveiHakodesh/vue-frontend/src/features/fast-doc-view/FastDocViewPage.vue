@@ -929,6 +929,8 @@ const ribbonEditing = editor && findReplace ? {
   replace: () => openReplace(),
   selectAll: () => editor.selectAll(),
 } : null
+// a notebook just made: the ribbon presses made on its draft run on these once the editor is up
+if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing })
 function onReplaceKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') { closeSearch(); return }
   if (event.key !== 'Enter' || !findReplace) return
