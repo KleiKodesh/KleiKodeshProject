@@ -208,6 +208,30 @@ internal static class UserSpaceSearchCheck
                 var excl = index.SearchUnderFolders("berachot", null, lib, [@"C:\Lib\zzz"], 0, out int exclTotal);
                 Check(exclTotal == fillers && excl.All(e => !e.Path.StartsWith(@"c:\lib\zzz\")), $"excluded folder dropped in the query ({exclTotal})");
 
+                // A typed file type, with or without the dot: its files first, then files that only hold the word.
+                index.AddOrUpdate(@"C:\Types\pdf\alef.docx");
+                index.AddOrUpdate(@"C:\Types\pdf\alef.txt");
+                index.AddOrUpdate(@"C:\Types\alef.pdf");
+                index.AddOrUpdate(@"C:\Types\bet.pdf.txt");
+                void ExpectTypes(string query, params string[] want)
+                {
+                    var got = index.Search(query, null, [@"C:\Types"], 0, out int count).Select(e => e.Path).ToList();
+                    Check(count == want.Length && got.SequenceEqual(want), $"file type '{query}': " + string.Join(" | ", got));
+                }
+                ExpectTypes("pdf", @"c:\types\alef.pdf", @"c:\types\bet.pdf.txt", @"c:\types\pdf\alef.docx", @"c:\types\pdf\alef.txt");
+                ExpectTypes(".PDF", @"c:\types\alef.pdf", @"c:\types\bet.pdf.txt");
+                ExpectTypes("alef pdf", @"c:\types\alef.pdf", @"c:\types\pdf\alef.docx", @"c:\types\pdf\alef.txt");
+                ExpectTypes("doc alef", @"c:\types\pdf\alef.docx");
+                ExpectTypes("alef html docx", @"c:\types\pdf\alef.docx");
+                var within = index.SearchWithin("alef pdf", [@"c:\types\alef.pdf", @"c:\types\pdf\alef.txt"], 0, out int withinTotal);
+                Check(withinTotal == 2 && within[0].Path == @"c:\types\alef.pdf", "file type while typing on: that type first");
+                using (var typing = new LocalFileSearchTypingSession())
+                {
+                    typing.Remember(index, "alef pdf", within);
+                    Check(typing.CandidatesFor(index, "alefb pdf") != null && typing.CandidatesFor(index, "alef pdfs") != null
+                          && typing.CandidatesFor(index, "alef pdf docx") == null, "typing on narrows, adding a second file type searches afresh");
+                }
+
                 // A live update (AddOrUpdate) writes the ordering fields too.
                 index.AddOrUpdate(@"C:\Lib\zzzz\berachot.txt");
                 var upd = index.Search("berachot", null, lib, 0, out int updTotal);
@@ -392,10 +416,10 @@ internal static class UserSpaceSearchCheck
             [@"C:\Lib\bavakamma.pdf", @"C:\Lib\bava\kamma\x.pdf"],
             @"C:\Lib\bava\kamma\x.pdf", @"C:\Lib\bavakamma.pdf");
 
-        // The extension is part of the name: typing "pdf" puts .pdf files above files that only
-        // sit in a folder named pdf; a name with the whole word stays first.
-        Order("extension match before folder-only match", "pdf", lib,
-            [@"C:\Lib\pdf guide.docx", @"C:\Lib\a.pdf", @"C:\Lib\pdf\x.docx"],
+        // Typing "pdf" puts the real .pdf files first (LocalFileTypeWords), then a name with the
+        // word, then files that only sit in a folder named so.
+        Order("files of the typed type first", "pdf", lib,
+            [@"C:\Lib\a.pdf", @"C:\Lib\pdf guide.docx", @"C:\Lib\pdf\x.docx"],
             @"C:\Lib\pdf\x.docx", @"C:\Lib\a.pdf", @"C:\Lib\pdf guide.docx");
         Order("name typed with its extension", "berachot.pdf", lib,
             [@"C:\Lib\berachot.pdf", @"C:\Lib\berachot.pdf.bak\x.txt"],

@@ -9,6 +9,9 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog;
 /// </summary>
 internal struct RankKeys
 {
+    /// <summary>Local files only: the file is of a type the query names ("pdf"). Above every other
+    /// key: the real PDFs before files that only hold the word. False for every file when no type is typed.</summary>
+    public bool FileTypeMatch;
     /// <summary>Every query word matched LITERALLY (no כתיב/ה-prefix variant, no fuzzy edit).
     /// The PRIMARY key: accuracy first.</summary>
     public bool IsLiteral;
@@ -107,6 +110,7 @@ internal static class SeforimDbCatalogRankingKeys
     /// </summary>
     internal static int Compare(in RankKeys a, in RankKeys b, bool proximity)
     {
+        if (a.FileTypeMatch != b.FileTypeMatch) return a.FileTypeMatch ? -1 : 1;
         if (a.IsLiteral != b.IsLiteral) return a.IsLiteral ? -1 : 1;
         // Every typed word in the hit's own title / TOC path or author first: a book that needed
         // its category for a word ("perek 2" -> a book titled "Perek ...") never beats the TOC

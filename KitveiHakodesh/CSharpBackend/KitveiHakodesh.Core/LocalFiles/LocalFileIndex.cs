@@ -762,7 +762,7 @@ namespace KitveiHakodesh.Core.LocalFiles
         // ── Search ────────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// Files whose path holds EVERY word of <paramref name="input"/> as a substring —
+        /// Files whose path holds EVERY word of <paramref name="input"/> as a substring (typed file types: any of them, see <see cref="LocalFileTypeWords"/>) —
         /// equivalent to paths.Where(p => p.Contains(word1) &amp;&amp; p.Contains(word2) &amp;&amp; ...) — or
         /// matches it through the add-in name / alias terms, optionally on one drive. Ordered by
         /// the catalog's ranking keys (<see cref="EngineFolderRanker"/>), then the path.
@@ -785,7 +785,7 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         /// <summary>
         /// The search: files under any of <paramref name="folders"/> (null = unscoped; an empty
-        /// list matches nothing) whose path holds every word of <paramref name="input"/> as a
+        /// list matches nothing) whose path holds every word (of several file types, any) of <paramref name="input"/> as a
         /// substring, minus files under <paramref name="excludedFolders"/> (applied in the query,
         /// so the total and the window below are already exclusion-free).
         ///

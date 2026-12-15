@@ -8,7 +8,8 @@ namespace KitveiHakodesh.Core.LocalFiles
     /// HebrewBooks): the last query's words and ALL its matched paths. Every word matches as a
     /// substring (of the path, the add-in name or an alias term), so when each previous word is
     /// inside some new word, every new match is among the previous matches, and only those are
-    /// searched. More letters or more words narrow; anything else searches the whole index.
+    /// searched. Typed file types are alternatives (<see cref="LocalFileTypeWords.Conditions"/>): adding a
+    /// second one widens, so it searches the whole index. More letters or more words narrow; anything else searches the whole index.
     ///
     /// Lives only while the user types: <see cref="TypingPause"/> after the last search it is
     /// dropped. Tied to one index: a reopened or rebuilt index never uses it.
@@ -47,11 +48,12 @@ namespace KitveiHakodesh.Core.LocalFiles
                 // a longer one anywhere: narrowing holds only between words of 3+ letters.
                 foreach (var w in words) if (Common.ShortSearchWordRule.IsWordStartOnly(w)) return null;
                 foreach (var w in _words) if (Common.ShortSearchWordRule.IsWordStartOnly(w)) return null;
-                foreach (var previous in _words)
+                var nextConditions = LocalFileTypeWords.Conditions(words);
+                foreach (var previous in LocalFileTypeWords.Conditions(_words))
                 {
-                    bool inside = false;
-                    foreach (var next in words)
-                        if (next.Contains(previous, StringComparison.Ordinal)) { inside = true; break; }
+                    // Some new condition implies it: each of its alternatives holds one of the previous ones.
+                    bool inside = nextConditions.Exists(next => Array.TrueForAll(next,
+                        n => Array.Exists(previous, p => n.Contains(p, StringComparison.Ordinal))));
                     if (!inside) return null;
                 }
                 return _paths;

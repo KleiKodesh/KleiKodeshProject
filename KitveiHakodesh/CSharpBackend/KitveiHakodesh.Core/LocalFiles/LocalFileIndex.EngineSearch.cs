@@ -91,6 +91,8 @@ namespace KitveiHakodesh.Core.LocalFiles
                 // instead (path substring, add-in name, alias terms: the word clause below, exactly).
                 must.Add("{\"type\":\"terms\",\"field\":\"" + FLD_PATH + "\",\"values\":[" + string.Join(",", candidatePaths.Select(JsonString)) + "]}");
             }
+            // Typed file types ("pdf docx"): one required clause, a file holding any of them.
+            var typeClauses = new List<string>();
             foreach (var word in candidatePaths != null ? Array.Empty<string>() : words)
             {
                 string lower = word.ToLowerInvariant();
@@ -101,14 +103,21 @@ namespace KitveiHakodesh.Core.LocalFiles
                 }
                 var wordPattern = "*" + EscapeWildcard(lower) + "*";
                 // Each word must appear somewhere in the path, the addin_name OR an alias term.
-                must.Add(Bool(should: new[]
+                string holdsWord = Bool(should: new[]
                 {
                     EnginePathSubstringQuery(lower),
                     Wildcard(FLD_ADDIN_NAME, wordPattern),
                     Wildcard(FLD_ALIAS_TERMS, wordPattern),
-                }));
+                });
+                if (LocalFileTypeWords.ExtensionOf(lower) != null)
+                {
+                    typeClauses.Add(holdsWord);   // checked by the ranker (HoldsFileType)
+                    continue;
+                }
+                must.Add(holdsWord);
                 if (lower.Length > 3) checkWords.Add(lower);
             }
+            if (typeClauses.Count > 0) must.Add(Bool(should: typeClauses));
 
             var prefixes = new List<string>();
             if (folders != null)
@@ -145,7 +154,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             if (candidatePaths != null)
             {
                 checkWords.Clear();
-                checkWords.AddRange(lowerWords);
+                checkWords.AddRange(lowerWords.Where(w => LocalFileTypeWords.ExtensionOf(w) == null));
             }
             var ranker = new EngineFolderRanker(input, SeforimDbCatalogTextNormalizer.TokenizeQuery(input), prefixes,
                 checkWords, lowerWords, wordsCheckedHere: candidatePaths != null);
@@ -272,6 +281,8 @@ namespace KitveiHakodesh.Core.LocalFiles
             private readonly string[] _upperCheckWords;
             private readonly int[] _checkWordOf;              // check word -> its typed word (flags)
             private readonly string[] _lowerSearchWords;
+            private readonly List<int> _typeWords = new List<int>();        // the typed words that are file types
+            private readonly List<string> _extensions = new List<string>(); // their extensions
             private readonly byte[][] _upperSearchWords;
             private readonly ulong[] _searchWordBit;
             // Flags of the doc being collected: typed word w is bit 2w (own name), 2w + 1 (alias).
@@ -301,11 +312,13 @@ namespace KitveiHakodesh.Core.LocalFiles
                 _checkWords = checkWords;
                 _upperCheckWords = checkWords.Select(w => w.ToUpperInvariant()).ToArray();
                 _lowerSearchWords = lowerSearchWords;
-                // checkWords are the typed words longer than 3, in order (every typed word when
+                for (int w = 0; w < lowerSearchWords.Length; w++)
+                    if (LocalFileTypeWords.ExtensionOf(lowerSearchWords[w]) is { } extension) { _typeWords.Add(w); _extensions.Add(extension); }
+                // checkWords are the typed words longer than 3 but file types, in order (any length when
                 // wordsCheckedHere: the search was narrowed to the previous hits).
                 _checkWordOf = new int[checkWords.Count];
                 for (int w = 0, cw = 0; w < lowerSearchWords.Length && cw < _checkWordOf.Length; w++)
-                    if (wordsCheckedHere || lowerSearchWords[w].Length > 3) _checkWordOf[cw++] = w;
+                    if (!_typeWords.Contains(w) && (wordsCheckedHere || lowerSearchWords[w].Length > 3)) _checkWordOf[cw++] = w;
                 _upperSearchWords = new byte[_lowerSearchWords.Length][];
                 _searchWordBit = new ulong[_lowerSearchWords.Length];
                 for (int i = 0; i < _lowerSearchWords.Length; i++)
@@ -438,6 +451,8 @@ namespace KitveiHakodesh.Core.LocalFiles
                     // Built only when a step reads it: most matches never need it.
                     string upperPath = fromSortKey && _checkWords.Count > 0 ? path.ToUpperInvariant() : "";
                     if (!PathContains(address, path, upperPath, fromSortKey)) continue;
+                    bool isOfType = LocalFileTypeWords.IsOfType(path, _extensions);
+                    if (!isOfType && !HoldsFileType(path)) continue;
                     byte[]? sortKey = null;
 
                     ulong inName = 0, inFolders = 0;
@@ -468,6 +483,7 @@ namespace KitveiHakodesh.Core.LocalFiles
 
                     var keys = new RankKeys
                     {
+                        FileTypeMatch = isOfType,
                         IsLiteral = nameHoldsEveryWord || everyWordPlaced || EveryToken(inName | inFolders),
                         MatchesTitleOrAuthor = nameHoldsEveryWord,
                         WordsPartlyMatched = partlyMatched,
@@ -513,6 +529,16 @@ namespace KitveiHakodesh.Core.LocalFiles
                     if (path.IndexOf(_checkWords[i], StringComparison.Ordinal) < 0) return false;
                 }
                 return true;
+            }
+
+            /// <summary>A file not of a typed type still matches when it holds one of the type words
+            /// as any word is held: in its path, add-in name or alias (no types typed: true).</summary>
+            private bool HoldsFileType(string path)
+            {
+                if (_typeWords.Count == 0) return true;
+                foreach (int w in _typeWords)
+                    if (OwnName(w) || Alias(w) || path.Contains(_lowerSearchWords[w], StringComparison.OrdinalIgnoreCase)) return true;
+                return false;
             }
 
             /// <summary>FolderRankCollector.MeasureWordsInsideName: which typed words the file's
