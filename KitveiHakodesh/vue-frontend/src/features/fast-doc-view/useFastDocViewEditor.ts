@@ -1169,7 +1169,7 @@ export function useFastDocViewEditor(options: {
         && !(lastTyping.endsWithSpace && !/^\s/.test(text))
       run(async () => {
         await checkEditable(at.block)
-        await editHere({ action: 'text', block: at.block, offset: at.offset, length: 0, text, continuesUndoStep: continues || undefined, ...caretFormatFields(pending) })
+        await editHere({ action: 'text', block: at.block, offset: at.offset, length: 0, text, continuesUndoStep: continues, ...caretFormatFields(pending) })
         const after = { block: at.block, offset: at.offset + text.length }
         typedInModel(after, text)
         return after
