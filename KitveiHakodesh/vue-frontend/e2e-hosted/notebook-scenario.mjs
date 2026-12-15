@@ -1211,16 +1211,20 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
           range.setStart(node, skip); range.setEnd(node, skip + 1)
           const box = range.getBoundingClientRect()
           seen.push({ top: Math.round(box.top), left: Math.round(box.left), width: Math.round(box.width) })
-          if (box.width > 0 && box.top >= 0 && box.bottom <= innerHeight) letter = box
+          if (box.width > 0 && box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth) letter = box
           break
         }
       }
       if (!letter) return { missing: { seen, innerHeight } }
-      const note = [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => n.getBoundingClientRect()).find((r) => r.top > letter.top && r.bottom <= innerHeight)
+      const note = [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => n.getBoundingClientRect()).find((r) => r.top > letter.top && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth)
       if (!note) return { missing: { seen, innerHeight, endnotes: [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => Math.round(n.getBoundingClientRect().top)) } }
       return { from: { x: letter.left + letter.width / 2, y: letter.top + letter.height / 2 }, to: { x: note.left + note.width / 2, y: note.top + Math.min(note.height / 2, 8) } }
     })
     if (points.missing) throw new Error(`the typed word is not shown on the pages: ${JSON.stringify(points.missing)}`)
+    const hit = await page.evaluate((p) => {
+      const at = (x, y) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName}.${e.className}[${e.closest('[data-block]')?.dataset.block ?? '-'}]` : null }
+      return { from: at(p.from.x, p.from.y), to: at(p.to.x, p.to.y) }
+    }, points)
     await page.mouse.move(points.from.x, points.from.y)
     await page.mouse.down()
     await page.mouse.move(points.to.x, points.to.y, { steps: 8 })
@@ -1235,7 +1239,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await waitFor('the key replaced the selection up to the text\'s end', async () => {
       const last = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
       return last === before.slice(0, -4) + 'ש' || last === before.slice(0, -5) + 'ש' || last === before.slice(0, -3) + 'ש'
-    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: before ${JSON.stringify(before)}, now ${JSON.stringify((await pageParagraphs(page)).slice(-2))}; the drag ${JSON.stringify(points)} selected ${JSON.stringify(dragged)}`) })
+    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: before ${JSON.stringify(before)}, now ${JSON.stringify((await pageParagraphs(page)).slice(-2))}; the drag ${JSON.stringify(points)} over ${JSON.stringify(hit)} selected ${JSON.stringify(dragged)}`) })
     if ((await pageParagraphs(page)).some((p) => p.includes('הערת סיום'))) throw new Error('endnote text drawn as a body paragraph')
     // the test's own edits undone (Ctrl+Z, one undo step at a time, until the paragraph is as before it): the stack as it was
     const original = before.slice(0, -' גרירה'.length)
