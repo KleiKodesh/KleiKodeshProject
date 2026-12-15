@@ -195,6 +195,8 @@ export interface Tab {
   // The same for the UserSpace page (route '/user-space'): one step key per folder on the path
   // (useUserSpace.pathKeys).
   userSpaceBrowsePath?: string[]
+  // And the root pills its search was narrowed to (userSpaceRootKey).
+  userSpaceRootKeys?: string[]
   // The User Space search page (or the HebrewBooks search page, the same model) was opened fresh and has not searched since: a reload shows it blank, not with the tab's stored search. Persisted; cleared by a search, Back/Forward and a recent entry.
   userSpaceSearchBlank?: boolean
   // Query for the local-file-search page (route '/file-search'), saved so the input
@@ -372,6 +374,7 @@ const WATCHED_FIELDS = [
   'notebooksSearchQuery',
   'documentCommentaryPanels',
   'userSpaceBrowsePath',
+  'userSpaceRootKeys',
   'userSpaceSearchBlank',
   'tocPath',
   'splitOf',
@@ -436,7 +439,13 @@ export const useTabStore = defineStore('tabs', () => {
   const focusedWindow = ref('')
   // A new extra window takes the lowest number not in use: a closed window's number is free
   // again (each number keeps its window's size and place in the saved settings).
+  // First a number held for the window to come: the last window's that closed, or the one the waiting tabs
+  // were saved in. It gets back what is kept by window number (the side panel's pages, the window's place).
+  let heldWindowKey = ''
   function freeWindowKey(): string {
+    const held = heldWindowKey
+    heldWindowKey = ''
+    if (held && !(held in activeByWindow.value)) return held
     let n = 1
     while (String(n) in activeByWindow.value) n++
     return String(n)
@@ -775,7 +784,10 @@ export const useTabStore = defineStore('tabs', () => {
     const next = { ...activeByWindow.value }
     if (left.length === 0) {
       if (windowKey !== '' || mainWindowClosed) {
-        if (windowKey !== '') delete next[windowKey]
+        if (windowKey !== '') {
+          delete next[windowKey]
+          if (Object.keys(next).every((k) => k === '')) heldWindowKey = windowKey
+        }
         else next[''] = ''
         activeByWindow.value = next
         // The reader carries on in another window still open.
@@ -799,10 +811,6 @@ export const useTabStore = defineStore('tabs', () => {
     return key
   }
 
-  // The number the waiting tabs' window had when they were saved: it gets it back, and with it what is kept by
-  // window number (the side panel's pages, the window's place).
-  let waitingTabsWindowKey = ''
-
   /**
    * A window for the tabs waiting in '' (a page host's own window never shows): they all move
    * into one new window, or it gets a home tab when none wait. Returns its key.
@@ -810,8 +818,7 @@ export const useTabStore = defineStore('tabs', () => {
   function openWindowForWaitingTabs(): string {
     const waiting = tabsIn('')
     if (waiting.length === 0) return openNewWindow()
-    const key = waitingTabsWindowKey && !(waitingTabsWindowKey in activeByWindow.value) ? waitingTabsWindowKey : freeWindowKey()
-    waitingTabsWindowKey = ''
+    const key = freeWindowKey()
     const active = activeIdIn('')
     tabs.value = tabs.value.map((tab) => ((tab.windowKey ?? '') === '' ? { ...tab, windowKey: key } : tab))
     activeByWindow.value = { ...activeByWindow.value, '': '', [key]: active }
@@ -904,7 +911,7 @@ export const useTabStore = defineStore('tabs', () => {
       // A host without a tab strip shows one window only; a launch that starts with the main
       // window hidden (the calendar on its own, window.__khsStartHidden) opens no other window -
       // their tabs wait in the main window for when it is shown.
-      if (window.__khsStartHidden) waitingTabsWindowKey = tabs.value.map((tab) => tab.windowKey ?? '').filter(Boolean).sort((a, b) => Number(a) - Number(b))[0] ?? ''
+      if (window.__khsStartHidden) heldWindowKey = tabs.value.map((tab) => tab.windowKey ?? '').filter(Boolean).sort((a, b) => Number(a) - Number(b))[0] ?? ''
       if (!hasNativeChromeTabs || window.__khsStartHidden) for (const tab of tabs.value) delete tab.windowKey
       const windows: Record<string, string> = { '': '' }
       for (const tab of tabs.value) {
@@ -919,7 +926,7 @@ export const useTabStore = defineStore('tabs', () => {
         for (const tab of tabs.value) if (tab.windowKey === first) delete tab.windowKey
         windows[''] = windows[first]!
         delete windows[first]
-        waitingTabsWindowKey = first
+        heldWindowKey = first
       }
       activeByWindow.value = windows
       // A second pane whose host did not come back (or was saved in another window) is settled now, before the first render.
@@ -1875,6 +1882,7 @@ export const useTabStore = defineStore('tabs', () => {
       if (patch.route === '/notebooks') delete tab.notebooksBrowseCategoryId
       if (patch.route === '/user-space') {
         delete tab.userSpaceBrowsePath
+        delete tab.userSpaceRootKeys
         // A new object: a duplicated or closed tab's copy shares this one.
         if (tab.boxTexts) tab.boxTexts = { ...tab.boxTexts, 'user-space': '' }
       }
@@ -1908,6 +1916,9 @@ export const useTabStore = defineStore('tabs', () => {
   const standInTabs = new Map<string, Tab>()
   function addStandInTab(tab: Tab) {
     standInTabs.set(tab.id, tab)
+  }
+  function removeStandInTab(tabId: string) {
+    standInTabs.delete(tabId)
   }
   /** The tab a page is drawn on: an open tab or a side panel stand-in; undefined once closed. */
   function tabOrStandIn(tabId: string): Tab | undefined {
@@ -2118,6 +2129,7 @@ export const useTabStore = defineStore('tabs', () => {
     updateActiveTab,
     updateTab,
     addStandInTab,
+    removeStandInTab,
     tabOrStandIn,
     updateTabWithoutHistory,
     stampPlaceholderFile,

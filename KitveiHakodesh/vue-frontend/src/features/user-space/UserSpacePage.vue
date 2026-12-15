@@ -49,12 +49,12 @@ useTabText('user-space', searchQuery, { persist: true })
 
 // Root pills under the bar: narrow the search to some roots. None chosen = every root. The
 // choice goes to the service, so the narrowing happens inside the indexes like the rest.
-const selectedRootKeys = ref<string[]>([])
-const searchRoots = computed(() =>
-  selectedRootKeys.value.length
-    ? roots.value.filter((r) => selectedRootKeys.value.includes(userSpaceRootKey(r)))
-    : roots.value,
-)
+const selectedRootKeys = ref<string[]>([...(paneNavigation.activeTab.userSpaceRootKeys ?? [])])
+const searchRoots = computed(() => {
+  const chosen = roots.value.filter((r) => selectedRootKeys.value.includes(userSpaceRootKey(r)))
+  // None found: a saved choice whose root was removed while the page was away narrows nothing.
+  return chosen.length ? chosen : roots.value
+})
 const rootPillItems = computed(() =>
   roots.value.map((root) => ({
     key: userSpaceRootKey(root),
@@ -128,6 +128,7 @@ if (restoringFolder) {
   })
 }
 function saveFolder() {
+  tabStore.updateTab(tabId, { userSpaceRootKeys: selectedRootKeys.value.length ? [...selectedRootKeys.value] : undefined })
   // Still walking to the saved folder: the path is not where the reader is.
   if (openingFolder.value) return
   const keys = pathKeys()
