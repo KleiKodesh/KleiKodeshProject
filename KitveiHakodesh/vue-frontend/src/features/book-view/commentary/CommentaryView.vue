@@ -460,7 +460,6 @@ function rowSearchQuery(flatIndex: number): string | undefined {
 // ── Scroll ────────────────────────────────────────────────────────────────────
 
 const {
-  scrollTop,
   activeHeader,
   activePinnedGroup,
   isScrollerOpen,
@@ -483,24 +482,13 @@ const {
 )
 
 // ── Sticky group header ───────────────────────────────────────────────────────
-// A copy of the current group's header pinned over the list's top once its own row
-// scrolled above it; the next group's header pushes it up as it arrives.
+// The current group's header pinned in a strip the list's viewport leaves free at its
+// top (it never covers lines); its own row in the list is hidden meanwhile.
+const stickyHeader = computed(() => activeHeader.value as Extract<FlatItem, { type: 'header' }> | null)
 const stickyHeaderRef = ref<HTMLElement | null>(null)
 const { height: stickyHeaderHeight } = useElementSize(stickyHeaderRef, undefined, { box: 'border-box' })
-const stickyHeader = computed(() => {
-  const header = activeHeader.value as Extract<FlatItem, { type: 'header' }> | null
-  const api = scroller()
-  if (!header || !api) return null
-  const top = scrollTop.value
-  const headers = headerIndexes.value
-  const at = headers.findIndex((index) => itemAt(index) === header)
-  if (at < 0) return null
-  const ownRow = api.rowElement(headers[at]!)
-  if (ownRow && ownRow.offsetTop >= top) return null
-  const nextRow = at + 1 < headers.length ? api.rowElement(headers[at + 1]!) : null
-  const shift = nextRow ? Math.min(0, nextRow.offsetTop - top - stickyHeaderHeight.value) : 0
-  return { header, shift, width: api.scrollerElement?.clientWidth ?? 0 }
-})
+// The header spans the list's viewport only, beside the scroller's bar.
+const { width: viewportWidth } = useElementSize(() => scroller()?.scrollerElement ?? null)
 
 
 // ── The scroller: one per loaded list, created at its start row ───────────────
@@ -1070,7 +1058,27 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
             </div>
           </div>
         </div>
-        <div v-else class="scroller-host" dir="rtl">
+        <div
+          v-if="rowCount"
+          class="scroller-host"
+          dir="rtl"
+          :style="{
+            '--sticky-header-h': `${stickyHeader ? stickyHeaderHeight : 0}px`,
+            '--sticky-header-w': viewportWidth ? `${viewportWidth}px` : undefined,
+          }"
+        >
+          <div v-if="stickyHeader" ref="stickyHeaderRef" class="sticky-group-header">
+            <CommentaryHeader
+              :book-id="stickyHeader.bookId"
+              :book-title="stickyHeader.bookTitle"
+              :first-line-index="stickyHeader.firstLineIndex"
+              :section-label="stickyHeader.sectionLabel"
+              :sub-section-label="stickyHeader.subSectionLabel"
+              :own-toc-path="tocPathOf(stickyHeader)"
+              @navigate-section="(d, id) => emit('navigate-section', d, id)"
+              @open-book="(bookId, lineIndex) => emit('open-book', bookId, lineIndex)"
+            />
+          </div>
           <WindowedScroller
             v-if="scrollerStart"
             :key="scrollerGeneration"
@@ -1095,6 +1103,7 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
             <template #row="{ index }">
               <CommentaryHeader
                 v-if="itemAt(index)?.type === 'header'"
+                :style="itemAt(index) === stickyHeader ? { visibility: 'hidden' } : undefined"
                 :book-id="(itemAt(index) as any).bookId"
                 :book-title="(itemAt(index) as any).bookTitle"
                 :first-line-index="(itemAt(index) as any).firstLineIndex"
@@ -1115,23 +1124,6 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
               />
             </template>
           </WindowedScroller>
-          <div
-            v-if="stickyHeader"
-            ref="stickyHeaderRef"
-            class="sticky-group-header"
-            :style="{ width: `${stickyHeader.width}px`, transform: `translateY(${stickyHeader.shift}px)` }"
-          >
-            <CommentaryHeader
-              :book-id="stickyHeader.header.bookId"
-              :book-title="stickyHeader.header.bookTitle"
-              :first-line-index="stickyHeader.header.firstLineIndex"
-              :section-label="stickyHeader.header.sectionLabel"
-              :sub-section-label="stickyHeader.header.subSectionLabel"
-              :own-toc-path="tocPathOf(stickyHeader.header)"
-              @navigate-section="(d, id) => emit('navigate-section', d, id)"
-              @open-book="(bookId, lineIndex) => emit('open-book', bookId, lineIndex)"
-            />
-          </div>
         </div>
       </div>
     </div>
@@ -1236,13 +1228,24 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
   flex: 1;
   min-height: 0;
   position: relative;
-  overflow: hidden;
 }
+/* The pinned header lies over a strip the list's viewport leaves free at its top; the
+   scroller's own bar (its grid's second column) still runs the full height. */
 .sticky-group-header {
   position: absolute;
   top: 0;
-  right: 0;
+  inset-inline-start: 0;
+  width: var(--sticky-header-w, 100%);
   z-index: 2;
+  user-select: none;
+}
+/* The bar always stays above the pinned header. */
+.scroller-host :deep(.windowed-scroller-main-bar) {
+  position: relative;
+  z-index: 3;
+}
+.scroller-host :deep(.windowed-scroller-viewport) {
+  margin-top: var(--sticky-header-h, 0px);
 }
 .line {
   padding-inline: var(--commentary-pad-inline, 12px);
