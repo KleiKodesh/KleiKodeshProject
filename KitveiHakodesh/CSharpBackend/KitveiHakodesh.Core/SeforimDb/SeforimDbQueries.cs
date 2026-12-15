@@ -3942,6 +3942,16 @@ namespace KitveiHakodesh.Core.SeforimDb
                 return cmd.ExecuteScalar() is long id ? (int)id : null;
             }
 
+            /// <summary>The first heading line after @lineIndex at @level or above; null: none.</summary>
+            internal int? ReadTocSectionEnd(int bookId, int lineIndex, int level)
+            {
+                var cmd = Command(SeforimDbSqlStrings.ParallelTocSectionEnd);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                cmd.Parameters.AddWithValue("@lineIndex", lineIndex);
+                cmd.Parameters.AddWithValue("@level", level);
+                return cmd.ExecuteScalar() is long v ? (int)v : null;
+            }
+
             /// <summary>One TOC entry with its line; null when it has no line.</summary>
             internal ParallelSection? ReadTocSection(int id)
             {
