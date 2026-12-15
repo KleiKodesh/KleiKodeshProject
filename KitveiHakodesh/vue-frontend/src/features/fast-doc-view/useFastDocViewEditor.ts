@@ -2337,6 +2337,8 @@ export function useFastDocViewEditor(options: {
     setNoteProperties,
     caretToNoteReferenceInRow,
     caretToNoteReference,
+    /** The caret put at `place` once its row is drawn (a dialog closed: the caret back where it was). */
+    caretTo: (place: Place) => caretSoon(place),
     /** The caret (a selection's end), else where it last was: where Next Footnote counts from. */
     caretOrLast: (): Place | null => (virtual ? null : selectionPlaces()?.[1]) ?? caretPlace.value ?? lastCaret,
     /** Select all (the context menu's too): the whole document, as a virtual selection. */

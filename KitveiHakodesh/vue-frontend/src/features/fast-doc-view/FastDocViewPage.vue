@@ -1442,8 +1442,11 @@ async function noteBlockOf(kind: FastDocViewNoteKind, fromBlock: number, forward
 
 /** The Footnote and Endnote dialog, open on the document's values (the ribbon's launcher). */
 const noteDialog = ref<FastDocViewNoteProperties | null>(null)
+/** The caret when the dialog opened: put back when it closes (focusing the text alone would put it at the start). */
+let noteDialogCaret: { block: number; offset: number } | null = null
 async function openNoteDialog() {
   if (!props.editing?.noteProperties) return
+  noteDialogCaret = editor?.caretOrLast() ?? null
   try {
     noteDialog.value = await props.editing.noteProperties()
   } catch (error) {
@@ -1453,11 +1456,16 @@ async function openNoteDialog() {
 function applyNoteDialog(kind: FastDocViewNoteKind, value: FastDocViewNoteKindProperties) {
   noteDialog.value = null
   editor?.setNoteProperties(kind, value)
-  editingHost.value?.focus()
+  backToText()
 }
 function closeNoteDialog() {
   noteDialog.value = null
-  editingHost.value?.focus()
+  backToText()
+}
+function backToText() {
+  editingHost.value?.focus({ preventScroll: true })
+  if (noteDialogCaret) editor?.caretTo(noteDialogCaret)
+  noteDialogCaret = null
 }
 
 /** A note whose number jumped the text to its reference: sync keeps it (not the block's first note) until the reader moves the text. */
