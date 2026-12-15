@@ -181,7 +181,14 @@ const formatting = editor ? useFastDocViewFormatting({
 const paragraph = editor ? useFastDocViewParagraph({
   editor,
   host: editingHost,
-  looksOf: props.editing?.paragraphLooks ? (block) => props.editing!.paragraphLooks!(block) : undefined,
+  // a block gone (an undo, a join) or known as no paragraph (a table, an endnote row's number past the body): no look, not
+  // asked (the service answers null for one it refuses, as a race between the caret and an edit may still ask)
+  looksOf: props.editing?.paragraphLooks ? (block) => {
+    if (block < 0 || block >= fastDocument.blockCount.value) return Promise.resolve(null)
+    const kind = fastDocument.isBlockFresh(block) ? fastDocument.blockAt(block)?.kind : undefined
+    if (kind !== undefined && kind !== 'paragraph') return Promise.resolve(null)
+    return props.editing!.paragraphLooks!(block)
+  } : undefined,
   contentVersion: () => fastDocument.contentVersion.value + fastDocument.refetchVersion.value,
 }) : null
 // Home > Styles: the document's Quick Style gallery, the paragraph's style lit, a pick over the selection
