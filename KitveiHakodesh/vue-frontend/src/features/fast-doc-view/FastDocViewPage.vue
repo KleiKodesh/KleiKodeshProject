@@ -961,7 +961,7 @@ const ribbonNotes = editor ? {
   insert: (kind: FastDocViewNoteKind) => insertNoteAtCaret(kind),
 } : null
 /** Insert > Table on the ribbon. */
-const ribbonTable = editor ? { insert: editor.insertTable, command: editor.applyTableCommand, insertColumn: editor.insertColumnAt, isInTable: editor.isInTable } : null
+const ribbonTable = editor ? { insert: editor.insertTable, command: editor.applyTableCommand, insertColumn: editor.insertColumnAt, split: editor.splitCell, isInTable: editor.isInTable, isOverCells: editor.isOverCells } : null
 const notebookDelete = useNotebookDelete()
 // a notebook just made: the ribbon presses made on its draft run on these once the editor is up
 if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing, notes: ribbonNotes, paragraph, styles, table: ribbonTable })

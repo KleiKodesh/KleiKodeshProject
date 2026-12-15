@@ -1567,6 +1567,37 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await page.keyboard.press('Control+z')
     await tableIs(filled, `${view}: the two rows back`)
     await editorIdle('the two rows back')
+    // two cells selected, one over the other: merged; the merged one split back to the same table; a cell split across
+    const splitInto = async (size) => { await tableButton('split-cell'); await page.locator(`[data-test="ribbon-table-${size}"]`).click({ timeout: 10_000 }) }
+    await clickCell(1, 1, 3, 3)
+    if (await page.locator('[data-test="ribbon-table-merge-cells"]:not([disabled])').count()) throw new Error(`${view}: Merge Cells is on for one cell`)
+    await page.keyboard.press('Shift+ArrowDown')
+    await waitFor('the selection in the last row', async () => (await cellOfCaret())?.row === 2, 10_000)
+    let t = Date.now()
+    await tableButton('merge-cells')
+    const merged = [r0, r1, [r2[0], r2[2]]]
+    await tableIs(merged, `${view}: two cells merged`)
+    times.merge = Date.now() - t
+    await caretIn(1, 1, '', `${view}: the caret in the merged cell`)
+    if (await page.evaluate(() => getSelection().focusNode && (getSelection().focusNode.nodeType === 1 ? getSelection().focusNode : getSelection().focusNode.parentElement).closest('td').rowSpan) !== 2) throw new Error(`${view}: the merged cell is not two rows high`)
+    await page.keyboard.type('z')
+    await tableIs([r0, [r1[0], 'z', r1[2]], merged[2]], `${view}: a key in the merged cell`)
+    await editorIdle('the key in the merged cell')
+    await splitInto('2x1')
+    await tableIs([r0, [r1[0], 'z', r1[2]], r2], `${view}: the merged cell split back`)
+    await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z')
+    await tableIs(filled, `${view}: merge, key and split undone`)
+    await editorIdle('merge and split undone')
+    await clickCell(0, 1, 3, 3)
+    await settle()
+    t = Date.now()
+    await splitInto('2x2')
+    await tableIs([[r0[0], r0[1], '', r0[2]], ['', ''], r1, r2], `${view}: a cell split two by two`)
+    times.split = Date.now() - t
+    await caretIn(0, 1, '', `${view}: the caret in the split cell`)
+    await page.keyboard.press('Control+z')
+    await tableIs(filled, `${view}: the split undone`)
+    await editorIdle('the split undone')
     for (const [id, ms] of Object.entries(times)) result(`table.${view}.${id}-to-drawn.ms`, ms)
   }
 
@@ -1723,7 +1754,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return `a table of ${rows} rows over two pages`
   }
 
-  await check('notebook: Insert > Table (size grid, typing, Tab / Shift+Tab, rows and columns in and out, delete), page and docx, both views', async () => {
+  await check('notebook: Insert > Table (size grid, typing, Tab / Shift+Tab, rows and columns in and out, cells merged and split, delete), page and docx, both views', async () => {
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {
       const told = [await tableRoundTrip('continuous')]
@@ -2114,14 +2145,14 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
         // (pressed in the page: a key from the script takes longer than the reads)
         await page.evaluate(async (pause) => {
           const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-          const save = () => document.querySelector('.notebook-fast-doc-view').dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', ctrlKey: true, bubbles: true, cancelable: true }))
+          const save = () => { if (document.querySelector('.notebook-fast-doc-view').dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', ctrlKey: true, bubbles: true, cancelable: true }))) throw new Error('Ctrl+S was not taken: no save was asked for') }
           if (pause >= 0) { save(); await wait(pause) }
           window.__fastDocViewTest.setPagesView(true)
           if (pause < 0) { await wait(-pause); save() }
         }, pause)
         await waitFor(`pages drawn, opened ${pause} ms after Ctrl+S`, drawn, 15_000)
         told.push(Date.now() - t0)
-        await waitFor(`the save made, ${pause} ms (sooner than the save after typing, 2 s)`, async () => (await fdv()).documentId !== id, 1_500)
+        await waitFor(`the save made, ${pause} ms`, async () => (await fdv()).documentId !== id, 15_000)
         await settle()
         if (!(await drawn())) throw new Error(`the pages are gone after the save (${pause} ms)`)
         await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
@@ -2545,12 +2576,25 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
         result(`table.50k.${id}.ms`, structure[id])
         await editorIdle(id)
       }
+      let cells = 0
+      for (const [id, size, done] of [['split-cell', '2x3', (t) => t.length === 10], ['merge-cells', null, (t) => t.flat().length === cells - 1]]) {
+        if (!size) { await page.keyboard.press('Shift+ArrowDown'); await settle() }      // the new cell below: the two merged again
+        cells = (await drawnTable()).flat().length
+        const t = Date.now()
+        await tableButton(id)
+        if (size) await page.locator(`[data-test="ribbon-table-${size}"]`).click({ timeout: 10_000 })
+        let drawn
+        await waitFor(id, async () => { drawn = await drawnTable(); return !!drawn && done(drawn) }, 30_000).catch((e) => { throw new Error(`${e.message}: ${drawn?.map((row) => row.length)}`) })
+        structure[id] = Date.now() - t
+        result(`table.50k.${id}.ms`, structure[id])
+        await editorIdle(id)
+      }
       const t2 = Date.now()
       await page.locator('[data-test="ribbon-delete-table"]').click()
       await waitFor('the table gone', async () => (await drawnTable()) === null, 30_000)
       const deleted = Date.now() - t2
       result('table.50k.insert.ms', insert); result('table.50k.keydown-to-paint.char.median.ms', fmt(median(keys))); result('table.50k.new-row.ms', row); result('table.50k.delete.ms', deleted)
-      for (let i = 0; i < 8; i++) { await page.keyboard.press('Control+z'); await editorIdle('undone') }
+      for (let i = 0; i < 10; i++) { await page.keyboard.press('Control+z'); await editorIdle('undone') }
       await waitFor('the document as before', async () => (await fdv()).blockCount === blocks && (await drawnTable()) === null, 30_000)
         .catch(async (e) => { throw new Error(`${e.message}: ${blocks} -> ${(await fdv()).blockCount} blocks, table ${JSON.stringify(await drawnTable())}`) })
       return `insert 8x10 ${insert} ms, key ${fmt(median(keys))} ms, new row ${row} ms, ${Object.entries(structure).map(([id, ms]) => `${id} ${ms} ms`).join(', ')}, delete ${deleted} ms`

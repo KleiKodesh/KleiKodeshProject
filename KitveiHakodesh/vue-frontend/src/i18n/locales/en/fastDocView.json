@@ -194,6 +194,9 @@
     "rowBelow": "Insert row below",
     "columnRight": "Insert column right",
     "columnLeft": "Insert column left",
+    "merge": "Merge cells",
+    "split": "Split cell",
+    "splitSize": "Split into {columns} x {rows}",
     "deleteRow": "Delete row",
     "deleteColumn": "Delete column",
     "delete": "Delete table"

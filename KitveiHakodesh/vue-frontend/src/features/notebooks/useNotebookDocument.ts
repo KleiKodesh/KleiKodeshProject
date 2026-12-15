@@ -346,7 +346,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   function lastBlockOf(_view: NotebookView, action: FastDocViewEditAction): number {
     const count = copy?.summary.blockCount ?? 0
     switch (action.action) {
-      case 'text': case 'split': case 'insertTable': return action.block
+      case 'text': case 'split': case 'insertTable': case 'splitCell': return action.block
       case 'table': return action.command.startsWith('delete') ? Math.min(action.block + 1, count - 1) : action.block
       case 'replace': case 'format': case 'style': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': return action.endBlock
       case 'join': return Math.max(action.block, Math.min(action.block + 1, count - 1))

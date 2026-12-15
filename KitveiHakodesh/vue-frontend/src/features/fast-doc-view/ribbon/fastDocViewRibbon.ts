@@ -92,6 +92,10 @@ export interface FastDocViewRibbonTable {
   insertColumn(side: 'left' | 'right'): void
   /** The selection is inside one table. */
   isInTable: Readonly<Ref<boolean>>
+  /** The cell of the caret made rows x columns cells; several selected cells are merged first. */
+  split(rows: number, columns: number): void
+  /** The selection reaches over more than one cell (Merge Cells). */
+  isOverCells: Readonly<Ref<boolean>>
 }
 
 export interface FastDocViewRibbonNotes {

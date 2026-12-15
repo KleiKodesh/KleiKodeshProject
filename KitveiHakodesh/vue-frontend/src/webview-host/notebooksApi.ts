@@ -14,7 +14,7 @@ export interface NotebookFile {
 export interface FastDocViewEditResult {
   blockCount: number
   caretBlock: number
-  /** 'insertTable' / 'table': the caret's place in `caretBlock` */
+  /** 'insertTable' / 'table' / 'splitCell': the caret's place in `caretBlock` */
   caretOffset?: number
   hasEdits: boolean
   canUndo: boolean
@@ -102,11 +102,13 @@ export type FastDocViewEditAction =
   | { action: 'insertTable'; block: number; offset: number; rows: number; columns: number }
   /** a command on the innermost table at [offset, endOffset) of table `block`, one undo step */
   | { action: 'table'; block: number; offset: number; endOffset: number; command: FastDocViewTableCommand }
+  /** the cell at [offset, endOffset) of table `block` made rows x columns cells, its text in the first; several cells are merged first (one undo step) */
+  | { action: 'splitCell'; block: number; offset: number; endOffset: number; rows: number; columns: number }
 
 /** insertRowBelow: an empty row like the selection's last one, below it. */
 /** Columns go in the table's own order: in a right-to-left table "before" is at the right. */
 export type FastDocViewTableCommand = 'deleteTable' | 'insertRowBelow' | 'insertRowsAbove' | 'insertRowsBelow'
-  | 'insertColumnsBefore' | 'insertColumnsAfter' | 'deleteRows' | 'deleteColumns'
+  | 'insertColumnsBefore' | 'insertColumnsAfter' | 'deleteRows' | 'deleteColumns' | 'mergeCells'
 
 export type FastDocViewNoteKind = 'footnote' | 'endnote'
 /** Where a note kind's notes go (ST_FtnPos / ST_EdnPos): a footnote's page bottom or below the text, an endnote's section or document end. */

@@ -254,7 +254,7 @@ export function useFastDocViewEditor(options: {
   function shapeOf(action: FastDocViewEditAction): { before: number; last: number } {
     const before = count()
     switch (action.action) {
-      case 'text': case 'split': case 'insertTable': return { before, last: action.block }
+      case 'text': case 'split': case 'insertTable': case 'splitCell': return { before, last: action.block }
       // a table deleted (its last rows or columns too): the block after takes its place
       case 'table': return { before, last: action.command.startsWith('delete') ? Math.min(action.block + 1, before - 1) : action.block }
       case 'replace': case 'format': case 'style': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': return { before, last: action.endBlock }
@@ -1110,6 +1110,24 @@ export function useFastDocViewEditor(options: {
   const cellSelection = shallowRef<[Place, Place] | null>(null)
   /** The selection is inside one table (the ribbon's table commands). */
   const isInTable = ref(false)
+  /** The selection reaches over more than one of its cells (Merge Cells). */
+  const isOverCells = ref(false)
+  function selectionIsOverCells(): boolean {
+    const selection = hostWindow.getSelection()
+    if (!selection || selection.isCollapsed) return false
+    // the cells around an end, the outermost first, by their place in the block (a table over two pages is drawn on each): the table's, the cell's
+    const cellsOf = (node: Node | null | undefined) => {
+      const cells: [number, number][] = []
+      let cell = node && elementOfNode(node)?.closest('td')
+      const root = cell?.closest(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
+      const all = root ? [...root.querySelectorAll('table:not(.paged-repeated-header) td')] : []
+      for (; cell && root?.contains(cell); cell = cell.parentElement?.closest('td')) cells.unshift([all.indexOf(cell.closest('table')!.querySelector('td')!), all.indexOf(cell)])
+      return cells
+    }
+    const from = cellsOf(selection.anchorNode), to = cellsOf(selection.focusNode)
+    const apart = from.findIndex((cell, depth) => cell[1] !== to[depth]?.[1])
+    return apart >= 0 && from[apart]![0] === to[apart]?.[0]      // two cells of one table (not two tables in one cell)
+  }
   // A caret right after a note's reference mark stands before it (VS Code injected text, cursor stops Left): where the
   // model types. Tried once per place: a browser that puts it back is left alone (typeInPage then types via the model).
   let markStopTried: Node | null = null
@@ -1189,7 +1207,10 @@ export function useFastDocViewEditor(options: {
     caretPlace.value = places && places[0].block === places[1].block && places[0].offset === places[1].offset ? places[0] : null
     if (caretPlace.value) lastCaret = caretPlace.value
     // (the selection gone to a field of the ribbon leaves it as it was)
-    if (places) isInTable.value = places[0].block === places[1].block && kindAt(places[0].block) === 'table'
+    if (places) {
+      isInTable.value = places[0].block === places[1].block && kindAt(places[0].block) === 'table'
+      isOverCells.value = isInTable.value && selectionIsOverCells()
+    }
     // the caret's paragraph text fetched ahead, so the first key typed there is drawn by the page too
     if (places && places[0].block === places[1].block && session.knownText(places[0].block) === undefined
         && fastDocument.isBlockFresh(places[0].block) && isTextKind(kindAt(places[0].block)))
@@ -1777,9 +1798,10 @@ export function useFastDocViewEditor(options: {
     return 'waiting'
   }
 
-  async function editTable(start: Place, end: Place, command: FastDocViewTableCommand, fromModel = false): Promise<Place | null> {
+  async function editTable(start: Place, end: Place, command: FastDocViewTableCommand | { rows: number; columns: number }, fromModel = false): Promise<Place | null> {
     const from = fromModel ? start : await placeInFile(start), to = fromModel ? end : await placeInFile(end)
-    const result = await editHere({ action: 'table', block: from.block, offset: from.offset, endOffset: to.offset, command })
+    const range = { block: from.block, offset: from.offset, endOffset: to.offset }
+    const result = await editHere(typeof command === 'string' ? { action: 'table', ...range, command } : { action: 'splitCell', ...range, ...command })
     return result.caretBlock < 0 ? null : { block: result.caretBlock, offset: result.caretOffset ?? 0 }
   }
 
@@ -1837,8 +1859,11 @@ export function useFastDocViewEditor(options: {
     applyTableCommand((side === 'left') === isRightToLeft ? 'insertColumnsAfter' : 'insertColumnsBefore')
   }
 
+  /** Split Cells: the caret's cell into rows x columns. */
+  const splitCell = (rows: number, columns: number) => applyTableCommand({ rows, columns })
+
   /** A command on the table the selection is in (not in one: nothing). */
-  function applyTableCommand(command: FastDocViewTableCommand): void {
+  function applyTableCommand(command: FastDocViewTableCommand | { rows: number; columns: number }): void {
     runTableEdit(async (start, end, fromModel) => start.block === end.block && kindAt(start.block) === 'table' ? editTable(start, end, command, fromModel) : null)
   }
 
@@ -3084,7 +3109,9 @@ export function useFastDocViewEditor(options: {
     insertTable,
     applyTableCommand,
     insertColumnAt,
+    splitCell,
     isInTable,
+    isOverCells,
     setNoteText,
     setNoteProperties,
     caretToNoteReferenceInRow,

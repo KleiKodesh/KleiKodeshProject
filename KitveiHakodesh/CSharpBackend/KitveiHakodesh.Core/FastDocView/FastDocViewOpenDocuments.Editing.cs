@@ -21,7 +21,7 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// (Word's "Footnote and Endnote" dialog: the <see cref="NoteKind"/> notes of every section get <see cref="NotePosition"/>,
 /// <see cref="NoteFormat"/>, <see cref="NoteStart"/>, <see cref="NoteRestart"/>; one undo step), "noteText" (note reference <see cref="Ordinal"/> of <see cref="Block"/>
 /// gets the plain text <see cref="Lines"/>), "deleteNote" (that reference and its note deleted), "insertTable" (<see cref="Rows"/> x
-/// <see cref="Columns"/> empty cells at <see cref="Offset"/> of <see cref="Block"/>), "table" (<see cref="Command"/> on the innermost
+/// <see cref="Columns"/> empty cells at <see cref="Offset"/> of <see cref="Block"/>), "splitCell" (the cell made <see cref="Rows"/> x <see cref="Columns"/> cells), "table" (<see cref="Command"/> on the innermost
 /// table at <see cref="Offset"/>..<see cref="EndOffset"/> of table <see cref="Block"/>; one undo step each). A table block's text is its
 /// cells' paragraphs (FastDocView DocxTableText): every place above may be in a cell.
 /// </summary>
@@ -116,10 +116,10 @@ public sealed class FastDocViewEditArgs
     public int Ordinal { get; set; }
     /// <summary>"noteText": the note the editor was opened on (<see cref="FastDocViewNoteText.NoteId"/>); refused when the reference now points elsewhere. -1: not checked.</summary>
     public int NoteId { get; set; } = -1;
-    /// <summary>"insertTable": the new table's size.</summary>
+    /// <summary>"insertTable": the new table's size; "splitCell": the cells to make of the one at [Offset, EndOffset).</summary>
     public int Rows { get; set; }
     public int Columns { get; set; }
-    /// <summary>"table": "deleteTable", "insertRowBelow", "insertRowsAbove" / "insertRowsBelow", "insertColumnsBefore" / "insertColumnsAfter", "deleteRows" / "deleteColumns" (<see cref="DocxTableCommand"/>).</summary>
+    /// <summary>"table": "deleteTable", "insertRowBelow", "insertRowsAbove" / "insertRowsBelow", "insertColumnsBefore" / "insertColumnsAfter", "deleteRows" / "deleteColumns", "mergeCells" (<see cref="DocxTableCommand"/>).</summary>
     public string? Command { get; set; }
 }
 
@@ -293,7 +293,7 @@ public sealed class FastDocViewEditResult
     public int BlockCount { get; set; }
     /// <summary>The block the change is in (undo / redo: where it was undone), -1 when nothing changed.</summary>
     public int CaretBlock { get; set; } = -1;
-    /// <summary>"insertTable" / "table": the caret's place in <see cref="CaretBlock"/>'s text.</summary>
+    /// <summary>"insertTable" / "table" / "splitCell": the caret's place in <see cref="CaretBlock"/>'s text.</summary>
     public int CaretOffset { get; set; }
     public bool HasEdits { get; set; }
     public bool CanUndo { get; set; }
@@ -544,6 +544,10 @@ public sealed partial class FastDocViewOpenDocuments
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxInsertTable(args.Offset, args.Rows, args.Columns)));
                     caret = outcome.CaretBlock;
                     break;
+                case "splitCell":
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxSplitCell(args.Offset, args.EndOffset, args.Rows, args.Columns)));
+                    caret = outcome.Changed ? outcome.CaretBlock : -1;
+                    break;
                 case "table":
                 {
                     DocxTableCommand command = args.Command switch
@@ -556,6 +560,7 @@ public sealed partial class FastDocViewOpenDocuments
                         "insertColumnsAfter" => DocxTableCommand.InsertColumnsAfter,
                         "deleteRows" => DocxTableCommand.DeleteRows,
                         "deleteColumns" => DocxTableCommand.DeleteColumns,
+                        "mergeCells" => DocxTableCommand.MergeCells,
                         _ => throw new ArgumentException($"Unknown table command '{args.Command}'.", nameof(args)),
                     };
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxTableEdit(args.Offset, args.EndOffset, command)));

@@ -194,6 +194,9 @@
     "rowBelow": "הוספת שורה מתחת",
     "columnRight": "הוספת עמודה מימין",
     "columnLeft": "הוספת עמודה משמאל",
+    "merge": "מיזוג תאים",
+    "split": "פיצול תא",
+    "splitSize": "פיצול: {columns} עמודות, {rows} שורות",
     "deleteRow": "מחיקת השורה",
     "deleteColumn": "מחיקת העמודה",
     "delete": "מחיקת הטבלה"
