@@ -653,7 +653,6 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       })
       const after = await inText()
       if (!atOnce.focus || !after.focus || after.selected.trim() !== 'גופן abc def') throw new Error(`the font name field kept the focus after Enter, or the line is not selected: at once ${JSON.stringify(atOnce)}, after ${JSON.stringify(after)}`)
-      if (process.env.NB_STOP_FONT_CHECK) throw new Error('stopped here on purpose (NB_STOP_FONT_CHECK): the line stays formatted')
       await step('change case Shift+F3', () => page.keyboard.press('Shift+F3'))
       await waitFor('lower -> UPPER case in the page', async () => (await pageParagraphs(page)).includes('גופן ABC DEF'), 10_000)
       await page.keyboard.press('Control+z')
@@ -856,7 +855,11 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       const element = (anchor?.nodeType === Node.ELEMENT_NODE ? anchor : anchor?.parentElement)?.closest('[data-index]')
       const root = element?.querySelector('[data-fast-doc-view-text-root]')
       if (!root) return null
-      const label = root.querySelector('.list-marker')?.textContent.trim() ?? null
+      const marker = root.querySelector('.list-marker')
+      const before = document.createRange()
+      if (marker) { before.setStart(root, 0); before.setEndBefore(marker) }
+      // text drawn before the label shows in the label, so it never passes
+      const label = marker ? `${before.toString().replace(/\u200b/g, '').trim()}${marker.textContent.trim()}` : null
       const copy = root.cloneNode(true)
       for (const locked of copy.querySelectorAll('[contenteditable="false"]')) locked.remove()
       return { block: Number(element.dataset.index), text: copy.textContent.replace(/\u200b/g, ''), label }
@@ -893,6 +896,21 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       await want('Enter on an empty item ends the list', '', null, 1)
       await page.keyboard.type('1. אב')      // no delay: the keys after the Space wait for the list
       await want('"1. " a number, the keys after it in the item', 'אב', '1.', 1)
+      // Home: the browser puts the caret in the locked label; it goes to the item's start, and stays there
+      await page.keyboard.press('Home')
+      await sleep(150)
+      await page.keyboard.type('ג')
+      await want('a key after Home: in the item, after its label', 'גאב', '1.', 1)
+      await page.keyboard.press('Home')
+      await page.keyboard.press('ArrowLeft')      // right to left: one letter on
+      await page.keyboard.press('Backspace')
+      await want('Home, one letter on, Backspace: that letter', 'אב', '1.', 1)
+      await page.keyboard.press('Home')
+      await page.keyboard.press('ArrowRight')      // the browser stops once before the label
+      await page.keyboard.type('ד')
+      await want('a key typed at the stop before the label: after it', 'דאב', '1.', 1)
+      await page.keyboard.press('Backspace')
+      await want('that letter gone', 'אב', '1.', 1)
       await page.keyboard.press('Home')
       await page.keyboard.press('Backspace')
       await want('Backspace at the item\'s start: the marker alone goes', 'אב', null, 1)
@@ -1922,9 +1940,8 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       const view = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
       const first = [...view.querySelectorAll('[data-index]')].filter((row) => Number(row.dataset.index) < 46)
       if (!first.length) return { rows: 0, px: 0, viewport: view.clientHeight, scroll: Math.round(view.scrollTop) }
-      return { rows: first.length, px: Math.round(first.at(-1).getBoundingClientRect().bottom - first[0].getBoundingClientRect().top), viewport: view.clientHeight, scroll: Math.round(view.scrollTop), tall: first.map((row) => [Number(row.dataset.index), Math.round(row.getBoundingClientRect().height)]).filter(([, px]) => px > 40) }
+      return { rows: first.length, px: Math.round(first.at(-1).getBoundingClientRect().bottom - first[0].getBoundingClientRect().top), viewport: view.clientHeight, scroll: Math.round(view.scrollTop) }
     })
-    log(`Ctrl+A check: rows over 40 px among the first 46 (block, px): ${JSON.stringify(heights.tall)}`)
     await caretToEnd()
     await waitFor('the pasted row back at the end', async () => { const rows = await drawnRows(page); return rows.get(pasted) === `${before.get(pasted)}זמני` && asBefore(rows) }, 15_000).catch(told)
     return `the key replaced the selection; undo restored it (${blocksBefore} blocks, ${atStart.size} drawn at the start; the first ${heights.rows} rows ${heights.px} px, viewport ${heights.viewport} px, scrolled ${heights.scroll})`

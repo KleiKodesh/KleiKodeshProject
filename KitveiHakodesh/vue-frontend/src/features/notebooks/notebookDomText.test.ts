@@ -33,4 +33,10 @@ describe('positionBeforeEmptyDrawnPart', () => {
     expect(positionBeforeEmptyDrawnPart(block, p, 2)).toEqual({ node: p.firstChild, offset: 3 })
     expect(positionBeforeEmptyDrawnPart(block, p.firstChild!, 2)).toBeNull()
   })
+  it('leaves a caret at a list item\'s start after its label', () => {
+    const block = root('<p><span class="list-marker" contenteditable="false">1.</span><span>אב</span></p>')
+    const text = block.querySelector('p')!.lastChild!.firstChild!
+    expect(positionBeforeEmptyDrawnPart(block, text, 0)).toBeNull()
+    expect(afterEmptyDrawnPart(block, text, 0)).toBe(false)
+  })
 })

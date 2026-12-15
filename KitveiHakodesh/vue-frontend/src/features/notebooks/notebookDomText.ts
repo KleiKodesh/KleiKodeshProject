@@ -215,6 +215,8 @@ function emptyDrawnPartBefore(root: Node, node: Node, offset: number): Element |
     while (!previous && at && at !== root) { at = at.parentNode; previous = at && at !== root ? at.previousSibling : null }
     if (!previous) return null
     const locked = lockedText(previous)
+    // a list label is not in the text: the item's start is after it, never before
+    if (locked !== null && (previous as Element).classList.contains('list-marker')) return null
     if (locked !== null) return locked.length === 0 ? previous as Element : null
     if (previous.nodeType === Node.TEXT_NODE) {
       if ((previous as Text).data.length > 0) return null

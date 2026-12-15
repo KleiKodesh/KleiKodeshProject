@@ -24,6 +24,7 @@ import {
   FAST_DOC_VIEW_EDIT_REFUSED,
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
+import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { afterEmptyDrawnPart, cutDrawnParagraphs, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
@@ -966,8 +967,27 @@ export function useFastDocViewEditor(options: {
     return place
   }
 
+  /**
+   * A caret in a list label goes to the item's start: the browser's Home (and a click on the label) puts it inside the
+   * label, which is locked - no key reaches the text from there, not even an arrow. True when it was moved.
+   * `before`: a caret right before the label too (an arrow stops there): on any key but a navigation key, or an arrow would never get past.
+   */
+  function caretOutOfLabel(before = false): boolean {
+    const selection = hostWindow.getSelection()
+    const anchor = selection?.anchorNode
+    if (!selection?.isCollapsed || !anchor || composing.value || !host.value?.contains(anchor)) return false
+    const next = before ? anchor.childNodes[selection.anchorOffset] : undefined
+    const label = next?.nodeType === Node.ELEMENT_NODE && (next as Element).matches('.list-marker') ? next as Element
+      : (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)?.closest('.list-marker')
+    // the label's own paragraph: a table's cells are one block, an offset in it would be the cell before's end
+    const paragraph = label?.closest<HTMLElement>(PARAGRAPH_SELECTOR) ?? label?.parentElement
+    if (!paragraph) return false
+    placeCaret(paragraph, 0)
+    return true
+  }
+
   useEventListener(hostWindow.document, 'selectionchange', () => {
-    if (caretBeforeMark()) return       // the selection moved: this runs again for the new place
+    if (caretOutOfLabel() || caretBeforeMark()) return       // the selection moved: this runs again for the new place
     // a click or an arrow into the section mark: the caret goes to the text before it (this runs again for the new place)
     const caret = hostWindow.getSelection()?.isCollapsed ? selectionPlaces() : null
     if (caret && caretOutOfBodyMarkup(caret[0])) return
@@ -1795,6 +1815,7 @@ export function useFastDocViewEditor(options: {
     const domMove = () => {
       const selection = hostWindow.getSelection()
       for (let i = 0; i < move.times; i++) selection?.modify(move.alter, move.direction, move.granularity)
+      caretOutOfLabel()
       let places = selectionPlaces()
       if (!places) { userMovedCaret(); virtual = null; return }
       // a move landing in body-level markup (the final section break): the caret goes to the paragraph before's end, where
@@ -1818,6 +1839,7 @@ export function useFastDocViewEditor(options: {
   }
 
   function onKeyDown(event: KeyboardEvent) {
+    caretOutOfLabel(!NAVIGATION_KEYS.has(event.key))      // (a key may come before the last move's selectionchange ran)
     // the keys that move the caret or the selection, or edit without a beforeinput (typing counts in onBeforeInput): Ctrl+S,
     // Ctrl+C, Escape or a modifier alone leave a selection waiting to be put back after a format
     if (NAVIGATION_KEYS.has(event.key) || event.key === 'Tab'
