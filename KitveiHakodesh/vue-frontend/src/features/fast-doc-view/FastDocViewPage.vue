@@ -2121,7 +2121,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
    view's reading column (readingColumn.css padding, --lines-content-max-width from its settings).
    On the page, so the notes pane's entries take the same column as the document. */
 .fast-doc-view {
-  --fast-doc-view-column-padding: 12px;
+  --fast-doc-view-column-padding: calc(12px / var(--app-zoom, 1)); /* not scaled by the app zoom, as the book view */
   /* The library stylesheet's own colours (var(--fdv-*, Word's value)) follow the app theme. The document's
      explicit colours come as light-dark(original, dark variant) and follow the root's color-scheme. */
   --fdv-text: var(--text-primary);
