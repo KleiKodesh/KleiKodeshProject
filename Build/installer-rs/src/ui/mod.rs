@@ -93,6 +93,8 @@ pub enum Act {
     AddinCancel,
     WhatsNewBack,
     CloseApps(bool),
+    /// The missing Visual C++ runtime: download it, or go on.
+    VcRuntime(bool),
     Launch(usize),
     Quit,
     BackToManage,
@@ -189,6 +191,7 @@ pub struct App {
     pub progress_title: String,
     pub step_text: String,
     pub apps_to_close: String,
+    pub vc_runtime_missing: bool,
     pub notes: Vec<(LineKind, String)>,
     pub has_notes: bool,
     pub whats_new_back: Page,
@@ -608,7 +611,7 @@ fn app_act(app: &mut App, a: Act) {
             app.set_page(app.addin_options_back);
         }
         Act::WhatsNewBack => app.set_page(app.whats_new_back),
-        Act::CloseApps(ok) => {
+        Act::CloseApps(ok) | Act::VcRuntime(ok) => {
             if let Some(tx) = app.answer.lock().unwrap().take() {
                 let _ = tx.send(ok);
             }
@@ -680,6 +683,7 @@ fn start_engine(app: &mut App, action: Action) {
     app.last_run = Some((action, from_manage));
     app.confirm_uninstall = false;
     app.apps_to_close.clear();
+    app.vc_runtime_missing = false;
     app.progress = 0.0;
     app.bar = 0.0;
     app.step_text.clear();
@@ -835,6 +839,24 @@ impl install::Reporter for UiReporter {
         });
         ok
     }
+
+    fn offer_vc_runtime(&self) -> bool {
+        let (tx, rx) = mpsc::channel();
+        *self.answer.lock().unwrap() = Some(tx);
+        self.post(|app| {
+            app.vc_runtime_missing = true;
+            app.invalidate();
+        });
+        let download = rx.recv().unwrap_or(false);
+        // After "download" the question stays up, for when the runtime's own setup is done.
+        if !download {
+            self.post(|app| {
+                app.vc_runtime_missing = false;
+                app.invalidate();
+            });
+        }
+        download
+    }
 }
 
 // ── --shot: every screen in each look ──────────────────────────────────────────────────────
@@ -875,6 +897,7 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
     app.progress_title = progress_title(Action::Apply, false).get(english).into();
     app.step_text = Text::new("מעתיק קבצים", "Copying files").get(english).into();
     app.apps_to_close = if scene == "progress-close" { RunningApp::Word.name().get(english).into() } else { String::new() };
+    app.vc_runtime_missing = scene == "progress-runtime";
     let failed = scene == "done-failed";
     app.failed = failed;
     app.back_to_manage = false;
@@ -894,7 +917,7 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
         "options" => Page::Options,
         "addin-options" => Page::AddinOptions,
         "whats-new" => Page::WhatsNew,
-        "progress" | "progress-close" => Page::Progress,
+        "progress" | "progress-close" | "progress-runtime" => Page::Progress,
         "done" | "done-failed" => Page::Done,
         "manage" | "manage-remove" => Page::Manage,
         _ => Page::Welcome,
@@ -1094,6 +1117,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                                     | Act::AddinCancel
                                     | Act::WhatsNewBack
                                     | Act::CloseApps(_)
+                                    | Act::VcRuntime(_)
                                     | Act::Quit
                                     | Act::BackToManage
                                     | Act::Change
@@ -1291,6 +1315,7 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             progress_title: String::new(),
             step_text: String::new(),
             apps_to_close: String::new(),
+            vc_runtime_missing: false,
             notes: Vec::new(),
             has_notes: crate::release_notes::any(),
             whats_new_back: Page::Welcome,

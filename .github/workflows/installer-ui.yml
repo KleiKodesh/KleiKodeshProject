@@ -45,7 +45,7 @@ jobs:
           timeout 300 target/release/kleikodesh-setup.exe --sandbox "$(cygpath -w "$RUNNER_TEMP/sandbox")" --shot "$(cygpath -w "$RUNNER_TEMP/shots")" || true
           echo "setup exe: $SETUP_SIZE bytes" | tee "$RUNNER_TEMP/shots/size.txt"
           cat "$RUNNER_TEMP/shots/perf.txt" || true
-          test "$(ls "$RUNNER_TEMP/shots"/*.bmp | wc -l)" -eq 48
+          test "$(ls "$RUNNER_TEMP/shots"/*.bmp | wc -l)" -eq 52
       - name: BMP to PNG
         shell: pwsh
         working-directory: ${{ runner.temp }}/shots

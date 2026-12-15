@@ -6,6 +6,8 @@
 //!    Microsoft's download page (it has no stable direct link).
 //!  * WebView2 runtime    - the add-in and the app. Built into Windows 11; otherwise the
 //!    Evergreen bootstrapper installs it silently, per user.
+//!  * Visual C++ runtime  - Kitvei Hakodesh's search engine. Not part of Windows; its setup needs
+//!    an administrator, so the user is told and given Microsoft's download link.
 
 use std::path::Path;
 
@@ -13,6 +15,8 @@ use crate::system::{download, launch, registry};
 
 pub const DOTNET_PAGE: &str = "https://dotnet.microsoft.com/download/dotnet-framework/net48";
 pub const VSTO_PAGE: &str = "https://www.microsoft.com/download/details.aspx?id=105890";
+/// Microsoft's permanent link to the newest x64 setup.
+pub const VC_RUNTIME_DOWNLOAD: &str = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
 const WEBVIEW2_BOOTSTRAPPER: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 const WEBVIEW2_CLIENT: &str = r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 const DOTNET_48_RELEASE: u32 = 528_040;
@@ -27,6 +31,12 @@ pub fn vsto_runtime_installed() -> bool {
         .any(|key| registry::hklm_str(key, "Version").is_some_and(|v| !v.is_empty()));
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
     by_registry || Path::new(&windir).join(r"Microsoft.NET\assembly\GAC_MSIL\Microsoft.Office.Tools.v4.0.Framework").exists()
+}
+
+/// The file itself: that is what the search engine loads, whoever put it there.
+pub fn vc_runtime_installed() -> bool {
+    let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+    Path::new(&windir).join(r"System32\vcruntime140.dll").exists()
 }
 
 pub fn webview2_installed() -> bool {
