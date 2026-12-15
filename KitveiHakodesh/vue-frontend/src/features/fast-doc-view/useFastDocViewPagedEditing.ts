@@ -11,7 +11,7 @@
  * After an edit only the pages from the edited one on are laid out again (PagedView.blocksChanged); the page typed into
  * stays as the browser drew it while its start and size stay, and a page drawn again gets the caret back.
  */
-import { onScopeDispose, type Ref } from 'vue'
+import { onScopeDispose, watch, type Ref } from 'vue'
 import { useEventListener, useThrottleFn } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { domOffset, domPosition, domText } from '@/features/notebooks/notebookDomText'
@@ -94,6 +94,61 @@ export function useFastDocViewPagedEditing(options: {
     }
   }
   useEventListener(hostWindow.document, 'selectionchange', showCaret)
+  // A page typed into taken out of the document (its replacement drawn, the old one let go): the DOM collapses the caret to
+  // the scroller's content, outside every block - put back on the typed row at once, before the next key looks for it
+  // (else that key finds no caret and goes through the model: run 49468951366, 'caret lost' at windowed-scroller-content)
+  // Only that collapse: a collapsed caret on the scroller's content itself, no mouse button down (a click or drag of the
+  // user's own, select all on the host root and the virtual selections are left alone).
+  let buttonsDown = 0
+  // A drag from the text into the endnotes drawn after it (locked, not text): the browser cannot end the selection there
+  // and leaves it collapsed in the endnote - Word selects from where the drag began to the text's end
+  let dragFrom: { node: Node; offset: number } | null = null
+  const endnoteOf = (element: Element | null) => element?.closest<HTMLElement>(PAGE_BLOCK)?.querySelector(':scope > .paged-endnote') ? element.closest<HTMLElement>(PAGE_BLOCK) : null
+  useEventListener(hostWindow.document, 'pointerdown', (event: PointerEvent) => {
+    buttonsDown = event.buttons
+    dragFrom = null
+    if (event.button !== 0 || event.shiftKey || !options.host.value?.contains(event.target as Node)) return
+    const at = hostWindow.document.caretRangeFromPoint?.(event.clientX, event.clientY)
+    const block = elementOf(at?.startContainer)?.closest<HTMLElement>(PAGE_BLOCK)
+    if (at && block && block.hasAttribute(FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE)) dragFrom = { node: at.startContainer, offset: at.startOffset }
+  }, { capture: true })
+  // a touch or pen gesture taken over (a scroll): no pointerup comes
+  useEventListener(hostWindow.document, 'pointercancel', () => { buttonsDown = 0; dragFrom = null }, { capture: true })
+  useEventListener(hostWindow.document, 'pointerup', (event: PointerEvent) => {
+    buttonsDown = event.buttons
+    const from = dragFrom
+    dragFrom = null
+    const endnote = endnoteOf(hostWindow.document.elementFromPoint(event.clientX, event.clientY))
+    if (!from || !endnote || !from.node.isConnected) return
+    // the last text root drawn before the endnote: the text's end
+    const roots = [...options.host.value?.querySelectorAll<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ?? []]
+    const last = roots.filter((root) => root.compareDocumentPosition(endnote) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1)
+    if (!last) return
+    hostWindow.requestAnimationFrame(() => {
+      if (!from.node.isConnected || !last.isConnected) return
+      options.host.value?.focus({ preventScroll: true })
+      hostWindow.getSelection()?.setBaseAndExtent(from.node, from.offset, last, last.childNodes.length)
+    })
+  }, { capture: true })
+  function caretBackFromRemovedPage(): void {
+    const selection = hostWindow.getSelection()
+    const anchor = selection?.anchorNode
+    const root = options.host.value
+    if (buttonsDown || !selection?.isCollapsed || !anchor || anchor === root || !root?.contains(anchor)) return
+    if (!(anchor as Element).classList?.contains('windowed-scroller-content')) return
+    options.editor()?.keepCaret()
+  }
+  useEventListener(hostWindow.document, 'selectionchange', caretBackFromRemovedPage)
+  // selectionchange is a task of its own and may come after the next key: the page's removal is seen at once too (a
+  // mutation record is delivered in the same task, before any input event)
+  const removals = new MutationObserver((records) => {
+    if (records.some((record) => record.removedNodes.length > 0)) caretBackFromRemovedPage()
+  })
+  watch(options.host, (element) => {
+    removals.disconnect()
+    if (element) removals.observe(element, { childList: true, subtree: true })
+  }, { immediate: true })
+  onScopeDispose(() => removals.disconnect())
 
   /** A page drawn: its blocks are text roots, the rest locked; the caret put back if its page was the one drawn again. */
   function pageFilled(page: HTMLElement): void {

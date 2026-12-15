@@ -388,5 +388,21 @@
       "ok": "אישור",
       "cancel": "ביטול"
     }
+  },
+  "stylesGroup": {
+    "title": "סגנונות",
+    "gallery": "גלריית סגנונות",
+    "more": "כל הסגנונות",
+    "sample": "אבגדה",
+    "names": {
+      "normal": "רגיל",
+      "heading": "כותרת {level}",
+      "title": "כותרת ראשית",
+      "subtitle": "כותרת משנה",
+      "quote": "ציטוט",
+      "intenseQuote": "ציטוט מודגש",
+      "listParagraph": "פסקת רשימה",
+      "noSpacing": "ללא מרווח"
+    }
   }
 }

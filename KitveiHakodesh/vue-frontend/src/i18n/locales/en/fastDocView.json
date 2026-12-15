@@ -388,5 +388,21 @@
       "ok": "OK",
       "cancel": "Cancel"
     }
+  },
+  "stylesGroup": {
+    "title": "Styles",
+    "gallery": "Style gallery",
+    "more": "All styles",
+    "sample": "AaBbCc",
+    "names": {
+      "normal": "Normal",
+      "heading": "Heading {level}",
+      "title": "Title",
+      "subtitle": "Subtitle",
+      "quote": "Quote",
+      "intenseQuote": "Intense Quote",
+      "listParagraph": "List Paragraph",
+      "noSpacing": "No Spacing"
+    }
   }
 }

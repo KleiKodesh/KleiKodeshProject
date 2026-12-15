@@ -788,6 +788,89 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     }
   })
 
+  await check('notebook: ribbon Home > Styles (gallery, the paragraph\'s style lit, one undo step, the whole gallery, back to Normal), page and docx', async () => {
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    try {
+      const ribbon = (id) => page.locator(`[data-test="ribbon-${id}"]`).first()
+      await ribbon('group-styles').waitFor({ timeout: 10_000 })
+      const idle = () => waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
+      const steps = []
+      const step = async (name, act) => { const t0 = Date.now(); await act(); await sleep(400); await idle(); steps.push(`${name} ${Date.now() - t0} ms`) }
+      const words = ['סגנוןאחד', 'סגנוןשני']
+      await caretToEnd()
+      for (const word of words) { await page.keyboard.press('Enter'); await page.keyboard.type(word, { delay: 10 }) }
+      await settle()
+      await idle()
+      // the tag each word's paragraph is drawn as (a heading style draws an h1-h6)
+      const tags = () => page.evaluate((ws) => ws.map((w) => {
+        const el = [...document.querySelectorAll('[data-fast-doc-view-text-root] p, [data-fast-doc-view-text-root] h1, [data-fast-doc-view-text-root] h2, [data-fast-doc-view-text-root] h3')]
+          .find((e) => e.textContent.trim() === w)
+        return el ? el.tagName : null
+      }), words)
+      const lit = () => page.evaluate(() => document.querySelector('[data-test="ribbon-style"].active')?.getAttribute('data-style') ?? null)
+      const tile = (re) => page.evaluate((source) => {
+        const pattern = new RegExp(source, 'i')
+        return [...document.querySelectorAll('[data-test="ribbon-style"]')].findIndex((e) => pattern.test(e.getAttribute('data-style') ?? ''))
+      }, re.source)
+      await waitFor('the style gallery filled', async () => (await page.locator('[data-test="ribbon-style"]').count()) > 0, 10_000)
+      const gallery = await page.evaluate(() => [...document.querySelectorAll('[data-test="ribbon-style"]')].map((e) => e.getAttribute('data-style')))
+      if (!gallery.some((g) => /^normal$/i.test(g ?? ''))) throw new Error(`the gallery has no Normal: ${JSON.stringify(gallery)}`)
+      const heading2 = await tile(/^(heading 2|Heading2)$/)
+      if (heading2 < 0) throw new Error(`the gallery has no Heading 2: ${JSON.stringify(gallery)}`)
+      // both paragraphs selected: Heading 2 on both, one edit
+      await page.keyboard.press('End')
+      await page.keyboard.press('Shift+ArrowUp')
+      await page.keyboard.press('Shift+Home')
+      await sleep(200)
+      await step('heading 2 on two paragraphs', () => page.locator('[data-test="ribbon-style"]').nth(heading2).click())
+      await waitFor('both paragraphs drawn as Heading 2', async () => (await tags()).every((t) => t === 'H2'), 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tags())}`) })
+      await waitFor('Heading 2 lit in the gallery', async () => /^(heading 2|Heading2)$/i.test((await lit()) ?? ''), 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: lit ${await lit()}`) })
+      // one undo step takes both back; redo makes both headings again
+      await step('undo', () => page.keyboard.press('Control+z'))
+      await waitFor('one undo: both paragraphs plain', async () => (await tags()).every((t) => t === 'P'), 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tags())}`) })
+      await step('redo', () => page.keyboard.press('Control+y'))
+      await waitFor('redo: both Heading 2 again', async () => (await tags()).every((t) => t === 'H2'), 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tags())}`) })
+      const styleOf = (d, word) => {
+        const p = d.documentXml.split('</w:p>').find((x) => x.includes(word)) ?? ''
+        const id = p.match(/<w:pStyle w:val="([^"]+)"/)?.[1] ?? null
+        const name = id && d.stylesXml.split('</w:style>').find((x) => x.includes(`w:styleId="${id}"`))?.match(/<w:name w:val="([^"]+)"/)?.[1]
+        return { id, name: name ?? null }
+      }
+      const d = await saveAndRead((x) => words.every((w) => /^heading 2$/i.test(styleOf(x, w).name ?? '')), 'both paragraphs Heading 2')
+      // the whole gallery (the arrow): Normal picked there, on the same two paragraphs (the caret kept the selection's paragraphs)
+      await caretToEnd()
+      await page.keyboard.press('Shift+ArrowUp')
+      await page.keyboard.press('Shift+Home')
+      await sleep(200)
+      await ribbon('style-more').click()
+      await page.locator('[data-test="ribbon-style-gallery-menu"]').waitFor({ timeout: 10_000 })
+      const menuLit = await page.evaluate(() => document.querySelector('[data-test="ribbon-style-gallery-menu"] [aria-selected="true"]')?.getAttribute('data-style') ?? null)
+      if (!/^(heading 2|Heading2)$/i.test(menuLit ?? '')) throw new Error(`the whole gallery does not light Heading 2: ${menuLit}`)
+      await step('Normal from the whole gallery', () => page.locator('[data-test="ribbon-style-gallery-menu"] [data-style]').evaluateAll((els) => {
+        const normal = els.find((e) => /^normal$/i.test(e.getAttribute('data-style') ?? ''))
+        if (!normal) throw new Error('no Normal in the whole gallery')
+        normal.click()
+      }))
+      await waitFor('both paragraphs Normal again', async () => (await tags()).every((t) => t === 'P'), 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tags())}`) })
+      const n = await saveAndRead((x) => words.every((w) => { const s = styleOf(x, w); return s.id === null || /^normal$/i.test(s.name ?? '') }), 'both paragraphs Normal')
+      if (!words.every((w) => n.paragraphs.includes(w))) throw new Error('the styled paragraphs lost their text')
+      // later checks type at the end: a plain Normal paragraph
+      await caretToEnd()
+      await page.keyboard.press('Enter')
+      await settle()
+      await idle()
+      await shot('05-styles')
+      return `Heading 2 (${styleOf(d, words[0]).id}) on two paragraphs lit, one undo / redo, Normal from the whole gallery - page and docx; ${steps.join('; ')}`
+    } finally {
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+    }
+  })
+
   await check('notebook: caret formatting (Ctrl+B at a caret: shown pressed, the next text bold in the same edit, one undo step)', async () => {
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {
@@ -1093,7 +1176,6 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
 
   await check('notebook: Pages view - a drag from the text into the endnotes selects up to the text\'s end (Word), and a key replaces it', async () => {
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
-    let viewportBefore = null
     try {
     await waitFor('the endnotes drawn after the text', () => page.evaluate(() => !!document.querySelector('.paged-block[data-block] > .paged-endnote')), 30_000)
     await page.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible').last().click()
@@ -1102,17 +1184,17 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await settle()
     const before = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
     if (!before?.endsWith(' גרירה')) throw new Error(`the typed word: last paragraph ${JSON.stringify(before)}`)
-    // a view tall enough for the word and the endnotes after it (the next page's top) at once; put back in the finally
-    // (the page is the app's WebView2 over CDP: no Playwright viewport, so the device metrics are emulated)
-    viewportBefore = await page.context().newCDPSession(page)
-    const width = await page.evaluate(() => innerWidth)
-    await viewportBefore.send('Emulation.setDeviceMetricsOverride', { width, height: 2600, deviceScaleFactor: 0, mobile: false })
+    // the word's paragraph scrolled near the view's top through the Pages view's own scroller (scrollIntoView does not move
+    // it); the endnotes follow right after it
+    await page.evaluate(() => {
+      const root = [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].filter((r) => (r.textContent ?? '').includes('גרירה')).at(-1)
+      const scroller = root?.closest('.paged-view-scroll')
+      if (root && scroller) scroller.scrollTop += root.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 120
+    })
     await settle()
     // from inside the word (after its first letter) to the endnote's middle, with the mouse
     const points = await page.evaluate(() => {
       // the word's paragraph at the view's top: the endnotes after it (same page or the next) in the tall view below it
-      const roots = [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].filter((r) => (r.textContent ?? '').includes('גרירה'))
-      roots.at(-1)?.scrollIntoView({ block: 'start' })
       // the word's second letter in a shown copy (the typed text may be split over several text nodes; a block cut by a
       // page edge has a copy per page; hidden columns are not shown)
       let letter = null
@@ -1129,39 +1211,50 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
           range.setStart(node, skip); range.setEnd(node, skip + 1)
           const box = range.getBoundingClientRect()
           seen.push({ top: Math.round(box.top), left: Math.round(box.left), width: Math.round(box.width) })
-          if (box.width > 0 && box.top >= 0 && box.bottom <= innerHeight) letter = box
+          if (box.width > 0 && box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth) letter = box
           break
         }
       }
       if (!letter) return { missing: { seen, innerHeight } }
-      const note = [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => n.getBoundingClientRect()).find((r) => r.top > letter.top && r.bottom <= innerHeight)
+      const note = [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => n.getBoundingClientRect()).find((r) => r.top > letter.top && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth)
       if (!note) return { missing: { seen, innerHeight, endnotes: [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => Math.round(n.getBoundingClientRect().top)) } }
       return { from: { x: letter.left + letter.width / 2, y: letter.top + letter.height / 2 }, to: { x: note.left + note.width / 2, y: note.top + Math.min(note.height / 2, 8) } }
     })
     if (points.missing) throw new Error(`the typed word is not shown on the pages: ${JSON.stringify(points.missing)}`)
+    const hit = await page.evaluate((p) => {
+      const at = (x, y) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName}.${e.className}[${e.closest('[data-block]')?.dataset.block ?? '-'}]` : null }
+      return { from: at(p.from.x, p.from.y), to: at(p.to.x, p.to.y) }
+    }, points)
     await page.mouse.move(points.from.x, points.from.y)
     await page.mouse.down()
     await page.mouse.move(points.to.x, points.to.y, { steps: 8 })
     await page.mouse.up()
+    const dragged = await page.evaluate(() => {
+      const selection = getSelection()
+      const where = (node) => { const element = node?.nodeType === 1 ? node : node?.parentElement; return element ? `${element.tagName}.${element.className}[${element.closest('[data-block]')?.dataset.block ?? '-'}]` : null }
+      return { text: selection?.toString().slice(0, 40), collapsed: selection?.isCollapsed, anchor: where(selection?.anchorNode), focus: where(selection?.focusNode), active: document.activeElement?.className }
+    })
     await page.keyboard.type('ש', { delay: 15 })
     // the selection ran from inside the word (after its first or second letter, as the click fell) to the text's end
     await waitFor('the key replaced the selection up to the text\'s end', async () => {
       const last = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
       return last === before.slice(0, -4) + 'ש' || last === before.slice(0, -5) + 'ש' || last === before.slice(0, -3) + 'ש'
-    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: before ${JSON.stringify(before)}, now ${JSON.stringify((await pageParagraphs(page)).slice(-2))}`) })
+    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: before ${JSON.stringify(before)}, now ${JSON.stringify((await pageParagraphs(page)).slice(-2))}; the drag ${JSON.stringify(points)} over ${JSON.stringify(hit)} selected ${JSON.stringify(dragged)}`) })
     if ((await pageParagraphs(page)).some((p) => p.includes('הערת סיום'))) throw new Error('endnote text drawn as a body paragraph')
     // the test's own edits undone (Ctrl+Z, one undo step at a time, until the paragraph is as before it): the stack as it was
     const original = before.slice(0, -' גרירה'.length)
     const lastNow = async () => (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
-    for (let undo = 0; undo < 12 && (await lastNow()) !== original; undo++) {
-      const was = await lastNow()
+    // never past the test's own steps: the paragraphs before it stay (an undo that takes one away went too far)
+    const countBefore = (await pageParagraphs(page)).filter((p) => p.trim()).length
+    for (let undo = 0; undo < 12 && (await lastNow()) !== original && (await pageParagraphs(page)).filter((p) => p.trim()).length >= countBefore; undo++) {
+      // an undo step may change only what the last paragraph does not show (a selection's other part): any page change
+      const was = JSON.stringify(await pageParagraphs(page))
       await page.keyboard.press('Control+z')
-      await waitFor('an undo step drawn', async () => (await lastNow()) !== was, 10_000)
+      await waitFor('an undo step drawn', async () => JSON.stringify(await pageParagraphs(page)) !== was, 3_000).catch(() => {})
     }
     if ((await lastNow()) !== original) throw new Error(`undo did not bring the paragraph back: ${JSON.stringify(await lastNow())}, want ${JSON.stringify(original)}`)
     return `last paragraph ${JSON.stringify(before.slice(-12))} -> replaced to the end`
     } finally {
-      if (viewportBefore) await viewportBefore.send('Emulation.clearDeviceMetricsOverride').catch(() => {})
       // the continuous view back whatever happened: the checks after this one start there
       await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     }

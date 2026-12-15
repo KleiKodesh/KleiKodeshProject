@@ -13,6 +13,7 @@ import { lastColor, lastHighlight, type RunLooks } from '@/features/fast-doc-vie
 import { readClipboardContent } from '@/features/fast-doc-view/useFastDocViewClipboard'
 import type { FastDocViewRibbonContext, RibbonClipboard, RibbonFormatting, RibbonParagraph } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
 import { BULLET_LIBRARY, NUMBER_LIBRARY } from '@/features/fast-doc-view/useFastDocViewParagraph'
+import { NOTEBOOK_QUICK_STYLES, type FastDocViewStyles } from '@/features/fast-doc-view/useFastDocViewStyles'
 import type { FastDocViewParagraphStyleId } from '@/webview-host/notebooksApi'
 
 /** A ribbon press, run on the editor's ribbon actions once it is up. */
@@ -93,12 +94,19 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
     openDialog: async () => press((ribbon) => { void ribbon.paragraph?.openDialog() }),
     withKeys: (label, id) => withKeys(label, id),
   }
+  // Home > Styles: the notebook's own styles (Normal lit), a pick made in the editor once the notebook is up
+  const styles: FastDocViewStyles = {
+    gallery: shallowRef(NOTEBOOK_QUICK_STYLES),
+    current: computed(() => NOTEBOOK_QUICK_STYLES[0] ?? null),
+    apply: (style) => press((ribbon) => ribbon.styles?.apply(style)),
+  }
   // Show / Hide ¶ pressed on the draft: the editor's marks shown once it is up
   watch(paragraph.showMarks, (shown) => press((ribbon) => { if (ribbon.paragraph) ribbon.paragraph.showMarks.value = shown }))
   return {
     formatting,
     clipboard,
     paragraph,
+    styles,
     editing: {
       find: () => press((ribbon) => ribbon.editing?.find()),
       replace: () => press((ribbon) => ribbon.editing?.replace()),

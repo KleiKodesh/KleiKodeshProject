@@ -80,7 +80,7 @@ export function useFastDocViewParagraph(options: {
       const read = await options.looksOf(block)
       if (ask === asked) looks.value = read
     } catch (error) {
-      // a block that is no paragraph (a table) has no paragraph look
+      // a failed read: no look shown (a block that is no paragraph reads as null)
       if (ask === asked) looks.value = null
       logged('fast doc view: paragraph look')(error)
     }
