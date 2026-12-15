@@ -33,7 +33,7 @@ export function useFastDocViewPagedEditing(options: {
 }) {
   const hostWindow = useHostWindow()
 
-  const copiesOf = (index: number) => [...options.host.value?.querySelectorAll<HTMLElement>(`.paged-block[data-block="${index}"]`) ?? []]
+  const copiesOf = (index: number) => [...options.host.value?.querySelectorAll<HTMLElement>(`.paged-block[data-block="${index}"]:not(:has(> .paged-endnote))`) ?? []]
   const elementOf = (node: Node | null | undefined) => node ? (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement) : null
 
   /** The part of the page's text area a rectangle is in, or false (the hidden columns beside it, or another page). */
@@ -99,6 +99,8 @@ export function useFastDocViewPagedEditing(options: {
   function pageFilled(page: HTMLElement): void {
     for (const child of page.children) if (!child.classList.contains('paged-page-body')) child.setAttribute('contenteditable', 'false')
     for (const block of page.querySelectorAll<HTMLElement>(PAGE_BLOCK)) {
+      // an endnote drawn after the text (withEndnotes: block bodyBlocks + k) is not a body paragraph: never a text root
+      if (block.querySelector(':scope > .paged-endnote')) { block.setAttribute('contenteditable', 'false'); continue }
       block.setAttribute(FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, '')
       lockDrawnPartsIfEditable(block, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)
     }

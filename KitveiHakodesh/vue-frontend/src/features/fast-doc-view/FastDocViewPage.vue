@@ -507,7 +507,7 @@ function readingStartAt(): { block: number; char: number } {
   if (!viewport) return fallback
   const doc = viewport.ownerDocument
   const v = viewport.getBoundingClientRect()
-  const rowSelector = pagesView.value ? '.paged-block[data-block]' : '[data-index]'
+  const rowSelector = pagesView.value ? '.paged-block[data-block]:not(:has(> .paged-endnote))' : '[data-index]'
   for (let y = v.top + 6; y < v.top + v.height / 2; y += 10) {
     for (const fx of [0.5, 0.3, 0.7]) {
       const caret = caretAt(doc, v.left + v.width * fx, y)
@@ -766,7 +766,7 @@ const isPagedSelectAll = ref(false)
 const isSelectAllShown = computed(() => pagesView.value ? isPagedSelectAll.value : isContinuousSelectAll.value)
 useFastDocViewCopy({
   viewport: () => pagesView.value ? pagedView.value?.hostElement() ?? null : scrollerElement.value,
-  rowSelector: () => pagesView.value ? '.paged-block[data-block]' : '[data-index]',
+  rowSelector: () => pagesView.value ? '.paged-block[data-block]:not(:has(> .paged-endnote))' : '[data-index]',
   rowIndex: (row) => Number(pagesView.value ? row.dataset.block : row.dataset.index),
   isSelectAll: isSelectAllShown,
   blockCount: () => fastDocument.blockCount.value,
