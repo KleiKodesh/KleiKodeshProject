@@ -70,8 +70,10 @@ namespace KitveiHakodeshLib.AppWindow
 
             Rectangle zone = plain;
             List<Rectangle> frames = SnappedFramesOn(screen, moving);
+            // Windows 10 gives a quarter half the screen's width whatever stands across from it (measured).
+            bool windows10Quarter = hasSide && hasRow && Placer is WindowsSnapPlacer && Environment.OSVersion.Version.Build < 22000;
             // The nearest window that does not itself stand on this side sets the line.
-            if (hasSide)
+            if (hasSide && !windows10Quarter)
             {
                 int line = left ? int.MaxValue : int.MinValue;
                 foreach (Rectangle f in frames)
