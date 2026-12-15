@@ -48,7 +48,14 @@ function withKey(label: string, id: string): string {
 const tabs = computed(() => tabStore.tabsIn(windowKey))
 const activeId = computed(() => tabStore.activeIdIn(windowKey))
 
-/** "title · toc path": the tab's tooltip (the strip itself shows the plain title). */
+/** The title on the tab itself: a search tab shows only what was searched (its icon already says "search"). */
+function stripTitle(tab: Tab): string {
+  const title = catalogBookTitle(tab)
+  const prefix = t('fullTextSearch.tabTitleQuery', { q: '' })
+  return tab.route === '/search' && title.startsWith(prefix) ? title.slice(prefix.length) || title : title
+}
+
+/** "title · toc path": the tab's tooltip (the strip itself shows stripTitle). */
 function tooltipFor(tab: Tab): string {
   const title = catalogBookTitle(tab)
   return tab.tocPath ? `${title} · ${tab.tocPath}` : title
@@ -281,7 +288,7 @@ const stripStyle = computed(() => ({
         @contextmenu.prevent="onTabContextMenu($event, tab)"
       >
         <AppTabIcon :tab="tab" />
-        <span v-if="!tab.pinned" class="app-tab-strip-title">{{ catalogBookTitle(tab) }}</span>
+        <span v-if="!tab.pinned" class="app-tab-strip-title">{{ stripTitle(tab) }}</span>
         <button
           v-if="!tab.pinned"
           type="button"
