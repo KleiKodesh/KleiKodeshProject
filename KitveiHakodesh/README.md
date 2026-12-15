@@ -1,6 +1,6 @@
 # KitveiHakodesh
 
-A Hebrew seforim reader. Mobile-first, strictly RTL, tabbed navigation. Features: book catalog browser, full-text search, book reader with linked commentary, PDF viewer, Hebrew/Aramaic dictionary, Hebrew calendar with zmanim, and a halachic unit converter.
+A Hebrew seforim reader, by [Otzaria](https://www.otzaria.org) (מבית אוצריא). Mobile-first, strictly RTL, tabbed navigation. Features: book catalog browser, full-text search, book reader with linked commentary, PDF viewer, Hebrew/Aramaic dictionary, Hebrew calendar with zmanim, and a halachic unit converter.
 
 ## Two Parts
 
