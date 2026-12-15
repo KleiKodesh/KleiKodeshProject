@@ -1169,7 +1169,9 @@ export function useFastDocViewEditor(options: {
         && !(lastTyping.endsWithSpace && !/^\s/.test(text))
       run(async () => {
         await checkEditable(at.block)
-        await editHere({ action: 'text', block: at.block, offset: at.offset, length: 0, text, continuesUndoStep: continues, ...caretFormatFields(pending) })
+        // the typing before it went through the model (queued keys): its step goes on too (modelTypedTo)
+        const continuesModel = continuingTyping(at, text).continuesUndoStep === true
+        await editHere({ action: 'text', block: at.block, offset: at.offset, length: 0, text, continuesUndoStep: continues || continuesModel, ...caretFormatFields(pending) })
         const after = { block: at.block, offset: at.offset + text.length }
         typedInModel(after, text)
         return after
@@ -1222,7 +1224,10 @@ export function useFastDocViewEditor(options: {
             modelTypedTo = null
             return replace(start, end, text)
           }
-          const after = await replace(start, end, text, undefined, continuingTyping(start, text))
+          // a caret format set here meanwhile (Ctrl+B right after the keys before): this text takes it, in the same edit
+          const pendingFormat = caretFormatAt(start)
+          if (pendingFormat) caretFormat = null
+          const after = await replace(start, end, text, undefined, { ...continuingTyping(start, text), ...(pendingFormat ? caretFormatFields(pendingFormat) : {}) })
           typedInModel(after, text)
           return after
         }
@@ -1871,7 +1876,7 @@ export function useFastDocViewEditor(options: {
     let places = selectionPlaces() ?? (lastCaret ? [lastCaret, lastCaret] as [Place, Place] : null)
     // a caret while keys still wait in the model (Ctrl+B right after typing): the caret is where they end (the model's
     // caret, VS Code), not where the drawing has it now
-    const queuedCaret = modelCaretFor(caretMoves)
+    const queuedCaret = pendingInputs > 0 || awaitingCaret > 0 || replay.pending ? modelCaretFor(caretMoves) : null
     if (queuedCaret && places && samePlace(places[0], places[1])) places = [queuedCaret, queuedCaret]
     return places ? { selected: null, places } : null
   }
@@ -2084,14 +2089,20 @@ export function useFastDocViewEditor(options: {
     // command on the model's cursor once the edits before it are in)
     if (pendingInputs > 0 || awaitingCaret > 0 || replay.pending) {
       const moves = caretMoves
+      // counted as a queued input: the keys typed meanwhile queue behind it and take it (the model-path run below)
+      pendingInputs++
       inTurn(() => {
         inputs = inputs.then(() => {
-          if (caretMoves !== moves) return      // the user moved the caret since: dropped, as Word drops it
-          const now = captureFormatTarget()?.places
-          if (!now || !samePlace(now[0], now[1])) return
-          placeCaretFormat(now[0], format, clear)
-          caretFormatVersion.value++
-        })
+          try {
+            if (caretMoves !== moves) return      // the user moved the caret since: dropped, as Word drops it
+            const now = captureFormatTarget()?.places
+            if (!now || !samePlace(now[0], now[1])) return
+            placeCaretFormat(now[0], format, clear)
+            caretFormatVersion.value++
+          } catch (error) {
+            console.error('[FastDocView] setting the caret format after the queued keys failed', error)
+          }
+        }).finally(() => { pendingInputs-- })
       })
       return true
     }
@@ -2117,7 +2128,7 @@ export function useFastDocViewEditor(options: {
    * is typed next at it comes plain.
    */
   function clearFormatting(target: CapturedSelection | null, resetParagraphs: boolean): void {
-    // set now, not in the queued edit: a key typed right after Ctrl+Space comes plain
+    // set now (or in turn after the keys still queued), before the edit: a key typed right after Ctrl+Space comes plain
     setCaretFormat(target, {}, true)
     applyFormatEdit(target, (start, end) => {
       const collapsed = start.block === end.block && start.offset === end.offset
