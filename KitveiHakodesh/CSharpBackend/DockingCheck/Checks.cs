@@ -37,7 +37,7 @@ namespace DockingCheck
             else
             {
                 Snapping();
-                if (Ours) Zones();
+                if (Ours) { Zones(); NextStart(); }
             }
             return 0;
         }

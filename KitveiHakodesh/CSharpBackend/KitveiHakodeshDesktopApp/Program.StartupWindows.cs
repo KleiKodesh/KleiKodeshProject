@@ -38,13 +38,8 @@ namespace KitveiHakodeshDesktopApp
                 var window = new PageWindowForm(main, null) { StartPosition = FormStartPosition.Manual, Bounds = bounds };
                 if (maximized) window.WindowState = FormWindowState.Maximized;
                 if (snapZone.IsEmpty) { ShowWaitingWindow(main, name, window); continue; }
-                // Snapped when the app quit: Windows snaps only a window on screen, so it shows unseen first.
                 ScreenDocking.Attach(window, Docking);
-                window.Opacity = 0;
-                ShowWaitingWindow(main, name, window);
-                try { ScreenDocking.RestoreSnap(window, snapZone, bounds); }
-                catch (Exception ex) { ChromeTabsHandledErrors.Report("Program.ShowStartupWindows", ex); } // a plain window then
-                finally { window.BeginInvoke(new Action(() => { if (!window.IsDisposed) window.Opacity = 1; })); }
+                ScreenDocking.ShowSnapped(window, snapZone, bounds, () => ShowWaitingWindow(main, name, window));
             }
             if (!main.WaitingWindows.Keys.Any(k => k.StartsWith(AppWindowName, StringComparison.Ordinal)))
                 ShowAnyAppWindow(main);
@@ -75,7 +70,9 @@ namespace KitveiHakodeshDesktopApp
             };
             if (x != -1) window.Location = new Point(x, y);
             window.Controls.Add(AppViewer.CreateStartupSplash(AppSettingsRegistry.GetDarkMode()));
-            ShowWaitingWindow(main, CalendarShortcutWindowName, window);
+            if (x != -1 && AppViewer.TryGetPopupSnap(CalendarShortcutWindowName, out Rectangle snapped, out Rectangle free))
+                ScreenDocking.ShowSnapped(window, snapped, free, () => ShowWaitingWindow(main, CalendarShortcutWindowName, window));
+            else ShowWaitingWindow(main, CalendarShortcutWindowName, window);
         }
 
         private static void ShowWaitingWindow(MainForm main, string name, Form window)
@@ -129,16 +126,17 @@ namespace KitveiHakodeshDesktopApp
                 // A window the reader just closed is hidden for a moment (PageWindowForm.CloseWhenAnotherWindowStays): when the app quits it still comes back.
                 if (window.PageOwner != main || window.IsDisposed || (!window.Visible && !PageWindowsClosing.Contains(window)) || window.WindowKey == null) continue;
                 Rectangle normal = window.WindowState == FormWindowState.Normal ? window.Bounds : window.RestoreBounds;
-                // Snapped: its free place, and after it the zone it is snapped to.
+                int state = window.WindowState == FormWindowState.Maximized ? 1 : 0;
+                // Snapped: its free place, and after it the place it is snapped to.
                 string snap = "";
-                if (ScreenDocking.TryGetSnap(window, out Rectangle zone, out Rectangle free))
+                if (ScreenDocking.TryGetSnap(window, out Rectangle snapped, out Rectangle free))
                 {
                     normal = free;
-                    snap = string.Format(CultureInfo.InvariantCulture, ",{0},{1},{2},{3}", zone.X, zone.Y, zone.Width, zone.Height);
+                    state = 2;
+                    snap = string.Format(CultureInfo.InvariantCulture, ",{0},{1},{2},{3}", snapped.X, snapped.Y, snapped.Width, snapped.Height);
                 }
                 entries.Add(string.Format(CultureInfo.InvariantCulture, "{0}@{1},{2},{3},{4},{5}",
-                    AppWindowName + window.WindowKey, normal.X, normal.Y, normal.Width, normal.Height,
-                    window.WindowState == FormWindowState.Maximized ? 1 : 0) + snap);
+                    AppWindowName + window.WindowKey, normal.X, normal.Y, normal.Width, normal.Height, state) + snap);
             }
             try { AppSettingsRegistry.SetStartupWindows(main.WindowId, string.Join("|", entries)); }
             catch (Exception) { /* registry unwritable: the next start shows one window */ }
@@ -158,7 +156,7 @@ namespace KitveiHakodeshDesktopApp
             name = entry.Substring(0, at);
             bounds = new Rectangle(n[0], n[1], n[2], n[3]);
             maximized = n[4] == 1;
-            if (n.Length == 9 && n[7] > 0 && n[8] > 0) snapZone = new Rectangle(n[5], n[6], n[7], n[8]);
+            if (n.Length == 9 && n[4] == 2 && n[7] > 0 && n[8] > 0) snapZone = new Rectangle(n[5], n[6], n[7], n[8]);
             // A place on a screen no longer there: centred on the main screen instead.
             Rectangle place = bounds;
             if (!Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(place)))

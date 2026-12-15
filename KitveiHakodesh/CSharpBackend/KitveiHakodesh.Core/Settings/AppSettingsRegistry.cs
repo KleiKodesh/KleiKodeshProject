@@ -129,8 +129,9 @@ namespace KitveiHakodesh.Core.Settings
             Set(AppKitveiHakodesh, "MainWindow", "OpenWindows", string.Join("|", System.Linq.Enumerable.Select(ids, id => "w" + id)));
 
         /// <summary>
-        /// The windows a page host had on screen when the app last quit ("name@x,y,w,h,max" joined
-        /// by '|'; a snapped one has its zone after that, ",x,y,w,h"): shown at once with the startup picture on the next start, until the page opens them.
+        /// The windows a page host had on screen when the app last quit ("name@x,y,w,h,state" joined
+        /// by '|'; state 1 maximized, 2 snapped, with the snapped place after it: ",x,y,w,h"): shown at once
+        /// with the startup picture on the next start, until the page opens them.
         /// </summary>
         public static string GetStartupWindows(string windowId) =>
             Get(AppKitveiHakodesh, "MainWindow", "StartupWindows-w" + (windowId ?? ""), "");
@@ -168,6 +169,11 @@ namespace KitveiHakodesh.Core.Settings
             WriteInt("Popup_" + name, "W", width);
             WriteInt("Popup_" + name, "H", height);
         }
+
+        /// <summary>A popup left snapped: its free place and its snapped one ("x,y,w,h,x,y,w,h"), else empty.</summary>
+        public static string GetPopupSnap(string name) => Get(AppKitveiHakodesh, "Popup_" + name, "Snap", "");
+
+        public static void SetPopupSnap(string name, string snap) => Set(AppKitveiHakodesh, "Popup_" + name, "Snap", snap ?? "");
 
         // ── Appearance ────────────────────────────────────────────────────────────────
         //
