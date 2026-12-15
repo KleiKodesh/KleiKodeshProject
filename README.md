@@ -17,6 +17,13 @@
 - **קורא קיוויקס** - קורא קבצי זים (אתרי ויקי ללא חיבור לאינטרנט)
 - **דרך האתרים** — גישה נוחה לאתרים תורניים (נקדנית, דיקטה, אוצר החכמה ועוד) ישירות מוורד
 
+## System requirements
+
+**Windows 10 or later**, with .NET Framework 4.8 (the installer checks for it and opens the download page).
+
+Windows 7, 8 and 8.1 are not supported. Tested in December 2026: on a fresh 8.1 the app does not start up fully,
+and on 7 the installer itself does not open.
+
 ## מבנה המאגר
 
 | תיקייה | סוג | מטרה |
