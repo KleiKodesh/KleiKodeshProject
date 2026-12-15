@@ -127,7 +127,8 @@ namespace KitveiHakodesh.Core.SeforimDb
             {
                 if (titlePath is not { Count: > 0 }) return None();
                 // A host that knows its library book (a document opened from it) gives its main part as the hint.
-                string? hint = readerBookId > 0 && readerBookId != targetBookId ? Profile(reads, readerBookId, 0).DefaultPart : null;
+                // Read only when the walk needs it (a level of parts the path does not name).
+                Func<string?> hint = () => readerBookId > 0 && readerBookId != targetBookId ? Profile(reads, readerBookId, 0).DefaultPart : null;
                 return TocWalk(reads, targetBookId, titlePath.ToList(), null, hint);
             }
 
@@ -218,7 +219,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             int readerLast = reads.ReadLastIndex(readerBook);
             double? position = readerLast > 0 ? (double)readerIndex / readerLast : null;
             string partHint = key is { } pk && pk.Part.Length > 0 ? pk.Part : readerProfile.DefaultPart;
-            return TocWalk(reads, targetBookId, path, position, partHint);
+            return TocWalk(reads, targetBookId, path, position, () => partHint);
         }
 
         /// <summary>How far past a mapped number the next numbered line of the part may be (a small gap only).</summary>
@@ -449,16 +450,19 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// title; a part or level the target does not have). Several matches: the same text first, then
         /// the one nearest the reader's relative position, else the one whose children hold the next
         /// title; still several: the walk stops at the last sure level (never the first of a tie).</summary>
-        /// <param name="partHint">The reader's part (its citation's, else its book's main part), or null: when a
+        /// <param name="partHintOf">Gives the reader's part, asked at most once (its citation's, else its book's main part), or null: when a
         /// title matches nothing at a level of parts, the one part named like it is entered, once.</param>
-        private static ParallelPlaceResult TocWalk(ParallelReads reads, int targetBookId, List<string> titles, double? position, string? partHint)
+        private static ParallelPlaceResult TocWalk(ParallelReads reads, int targetBookId, List<string> titles, double? position, Func<string?> partHintOf)
         {
             var nodes = reads.ReadTocRoots(targetBookId);
             if (nodes.Count == 1 && !TitleMatches(nodes[0].Text, titles[0])) nodes = reads.ReadTocChildren(nodes[0].Id);
             int last = position.HasValue ? reads.ReadLastIndex(targetBookId) : 0;
             ParallelTocRow? best = null;
-            bool skipped = false, matchedAny = false, hintUsed = string.IsNullOrEmpty(partHint);
+            bool skipped = false, matchedAny = false, hintUsed = false;
+            string? partHint = null;
             List<ParallelTocRow>? chosenChildren = null;
+            List<ParallelTocRow>? hintLevel = null, hintChildren = null;
+            ParallelTocRow? hintPart = null;
             for (int i = 0; i < titles.Count && nodes.Count > 0; i++)
             {
                 string title = titles[i];
@@ -471,11 +475,20 @@ namespace KitveiHakodesh.Core.SeforimDb
                 {
                     // The path names no part where the target has several: the reader's part, when exactly one
                     // node is named like it and holds the title.
-                    if (!hintUsed)
+                    // Only where the level has several entries; the one part's children are read once per walk.
+                    if (!hintUsed && nodes.Count > 1)
                     {
-                        var named = nodes.Where(n => PartNamed(n.Text, partHint!)).ToList();
-                        if (named.Count == 1 && reads.ReadTocChildren(named[0].Id) is var inside && inside.Any(n => TitleMatches(n.Text, title)))
+                        if (!ReferenceEquals(hintLevel, nodes))
                         {
+                            hintLevel = nodes;
+                            partHint ??= partHintOf() ?? "";
+                            var named = nodes.Where(n => PartNamed(n.Text, partHint!)).Take(2).ToList();
+                            hintPart = named.Count == 1 ? named[0] : null;
+                            hintChildren = hintPart is null ? null : reads.ReadTocChildren(hintPart.Value.Id);
+                        }
+                        if (hintPart is not null && hintChildren is { } inside && inside.Any(n => TitleMatches(n.Text, title)))
+                        {
+                            var named = new[] { hintPart.Value };
                             hintUsed = true;
                             matchedAny = true;
                             skipped = false;
