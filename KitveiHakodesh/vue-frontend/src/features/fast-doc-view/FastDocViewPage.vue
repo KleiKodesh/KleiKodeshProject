@@ -1114,6 +1114,10 @@ const notesSync = ref(true)
 type NotesPlace = 'bottom' | 'right' | 'left'
 const notesPlace = ref<NotesPlace>('bottom')
 const { width: pageWidth } = useHostElementSize(pageElement)
+/** The ribbon's live height (it wraps with the window): the find bar floats below it, never over its buttons. */
+const ribbonRef = ref<{ $el: HTMLElement } | null>(null)
+const ribbonElement = computed(() => ribbonRef.value?.$el ?? null)
+const { height: ribbonHeight } = useHostElementSize(ribbonElement, undefined, { box: 'border-box' })
 const canPlaceNotesBeside = computed(() => pageWidth.value >= 650)
 const effectiveNotesPlace = computed<NotesPlace>(() => (canPlaceNotesBeside.value ? notesPlace.value : 'bottom'))
 // The notes pane moving (the page widens or narrows, or the reader moves it) moves the bar's notes mode with it.
@@ -1820,9 +1824,9 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           />
         </template>
       </ReaderSideBar>
-      <div class="fast-doc-view-main">
+      <div class="fast-doc-view-main" :style="{ '--reading-search-bar-top-offset': `${ribbonHeight}px` }">
         <!-- editing mode: the formatting bar, shown / hidden by the toolbar's toggle -->
-        <FastDocViewRibbon v-if="formatting && formatBarVisible" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" />
+        <FastDocViewRibbon v-if="formatting && formatBarVisible" ref="ribbonRef" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" />
         <FastDocViewPasteOptions v-if="clipboard" :clipboard="clipboard" />
         <!-- the Font dialog (Ctrl+D, the ribbon's launcher): drawn here so it opens with the ribbon hidden too -->
         <FastDocViewFontDialog

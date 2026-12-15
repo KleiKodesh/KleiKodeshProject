@@ -391,7 +391,8 @@ defineExpose({ focus: focusInput })
 .search-bar {
   position: absolute;
   z-index: 9999;
-  top: 4px;
+  /* a host with a bar of its own at its top (the notebook's ribbon) sets the offset: the find bar never covers it */
+  top: calc(4px + var(--reading-search-bar-top-offset, 0px));
   inset-inline-end: 0;
   inset-inline-start: 0;
   margin: 0 auto;
