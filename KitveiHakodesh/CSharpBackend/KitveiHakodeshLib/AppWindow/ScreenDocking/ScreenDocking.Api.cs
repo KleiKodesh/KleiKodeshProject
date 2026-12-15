@@ -28,6 +28,32 @@ namespace KitveiHakodeshLib.AppWindow
         /// <summary>How the window is placed: snapped by Windows, by the mimic, or free.</summary>
         public static string Describe(Form window) => Placer.Describe(window);
 
+        /// <summary>
+        /// A snapped window's zone (its visible frame) and the free place it has apart from it (as
+        /// Form.Bounds), to snap it again in a later run (<see cref="RestoreSnap"/>). False when it is
+        /// not snapped, or is minimized or maximized.
+        /// </summary>
+        public static bool TryGetSnap(Form window, out Rectangle zone, out Rectangle free)
+        {
+            zone = free = Rectangle.Empty;
+            if (window.WindowState != FormWindowState.Normal || !Placer.IsSnapped(window)) return false;
+            zone = VisibleBounds(window);
+            free = Placer.FreeBounds(window);
+            return true;
+        }
+
+        /// <summary>
+        /// Snaps a shown window into the zone it had in an earlier run. It is put on its free place first:
+        /// Windows remembers that as the size it gives back when dragged away. With the zone no longer
+        /// inside a screen's work area, the window stays on its free place.
+        /// </summary>
+        public static void RestoreSnap(Form window, Rectangle zone, Rectangle free)
+        {
+            window.Bounds = free;
+            if (Screen.AllScreens.Any(s => Rectangle.Inflate(s.WorkingArea, EdgeTolerance, EdgeTolerance).Contains(zone)))
+                Placer.Snap(window, zone);
+        }
+
         /// <summary>Minimizes every window of the app.</summary>
         public static void MinimizeAll()
         {
