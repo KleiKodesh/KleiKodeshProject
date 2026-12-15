@@ -221,10 +221,23 @@ for (const s of [3, 1.5, 4, 1.5]) {
     log.push(`current page ${v.currentPageNumber}, state ${v.getPageView(v.currentPageNumber - 1).renderingState}`)
   })
   const a = await now()
-  await page.evaluate((s) => { window.__zoomT0 = performance.now(); window.__khPdfViewer.currentScale = s }, s)
-  // The current page redraws at the new scale: wait until its draw has started, then until all are drawn.
-  await page.waitForFunction(() => { const v = window.__khPdfViewer; return v.getPageView(v.currentPageNumber - 1).renderingState !== 3 }, null, { timeout: 5_000, polling: 'raf' })
-    .catch(() => page.evaluate(() => window.__zoomLog.push(`${Math.round(performance.now() - window.__zoomT0)} ms rig: no redraw start seen in 5 s`)))
+  // The current page redraws at the new scale: wait for its (non-detail) `pagerendered` event, then until all are drawn.
+  // An event, not a poll of `renderingState`: a poll can miss the short time the page is not drawn.
+  await page.evaluate((s) => {
+    const v = window.__khPdfViewer
+    const n = v.currentPageNumber
+    window.__zoomDrawn = new Promise((done) => {
+      const f = (e) => { if (e.pageNumber === n && !e.isDetailView) { v.eventBus.off('pagerendered', f); done() } }
+      v.eventBus.on('pagerendered', f)
+    })
+    window.__zoomT0 = performance.now()
+    v.currentScale = s
+  }, s)
+  await page.evaluate(() => Promise.race([window.__zoomDrawn, new Promise((_, no) => setTimeout(() => no(new Error('zoom: the current page was not redrawn within 30 s')), 30_000))]))
+    .catch(async (e) => {
+      for (const l of await page.evaluate(() => window.__zoomLog)) out(`  zoom ${s} event: ${l}`)
+      throw e
+    })
   await waitIdle()
   const l = await longTasksSince(a)
   for (const e of await page.evaluate(() => window.__zoomLog.splice(0))) out(`  zoom ${s} event: ${e}`)
