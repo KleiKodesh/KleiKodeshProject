@@ -94,11 +94,10 @@ export function useFastDocViewPagedEditing(options: {
     }
   }
   useEventListener(hostWindow.document, 'selectionchange', showCaret)
-  // A page typed into taken out of the document (its replacement drawn, the old one let go): the DOM collapses the caret to
-  // the scroller's content, outside every block - put back on the typed row at once, before the next key looks for it
-  // (else that key finds no caret and goes through the model: run 49468951366, 'caret lost' at windowed-scroller-content)
-  // Only that collapse: a collapsed caret on the scroller's content itself, no mouse button down (a click or drag of the
-  // user's own, select all on the host root and the virtual selections are left alone).
+  // A page typed into taken out of the document: the DOM collapses the caret to the page's layer (the page replaced) or to
+  // the scroller's content (its whole row gone) - put back on the typed row's drawn copy, if there is one, before the next
+  // key looks for it. Only that collapse, no mouse button down (a click or drag of the user's own, select all on the host
+  // root and the virtual selections are left alone).
   let buttonsDown = 0
   // A drag from the text into the endnotes drawn after it (locked, not text): the browser cannot end the selection there
   // and leaves it collapsed in the endnote - Word selects from where the drag began to the text's end
@@ -135,7 +134,8 @@ export function useFastDocViewPagedEditing(options: {
     const anchor = selection?.anchorNode
     const root = options.host.value
     if (buttonsDown || !selection?.isCollapsed || !anchor || anchor === root || !root?.contains(anchor)) return
-    if (!(anchor as Element).classList?.contains('windowed-scroller-content')) return
+    const holder = (anchor as Element).classList
+    if (!holder?.contains('windowed-scroller-content') && !holder?.contains('paged-view-layer')) return
     options.editor()?.keepCaret()
   }
   useEventListener(hostWindow.document, 'selectionchange', caretBackFromRemovedPage)

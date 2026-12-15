@@ -404,7 +404,8 @@ export function useFastDocViewEditor(options: {
       console.warn('[FastDocView] an IME composition was cut short with its row gone; its last shown text is sent', { block, text })
     }
     typing = null
-    // typed and taken back (nothing to send): let go as releaseSent lets go - a redraw skipped while it was held comes now
+    // ended with no net change (a cancelled composition, a character typed over itself): let go as releaseSent lets go - a
+    // redraw skipped while it was held comes now
     if (text === sentText) { if (!isBlockHeld(block)) fastDocument.refetchBlocks([block]); return }
     let start = 0
     while (start < text.length && start < sentText.length && text[start] === sentText[start]) start++

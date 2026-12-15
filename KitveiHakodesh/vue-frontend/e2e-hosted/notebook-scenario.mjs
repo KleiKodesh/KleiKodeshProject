@@ -1176,84 +1176,101 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
 
   await check('notebook: Pages view - a drag from the text into the endnotes selects up to the text\'s end (Word), and a key replaces it', async () => {
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
-    try {
-    await waitFor('the endnotes drawn after the text', () => page.evaluate(() => !!document.querySelector('.paged-block[data-block] > .paged-endnote')), 30_000)
-    await page.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible').last().click()
-    await page.keyboard.press('Control+End')
-    await page.keyboard.type(' גרירה', { delay: 15 })
-    await settle()
-    const before = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
-    if (!before?.endsWith(' גרירה')) throw new Error(`the typed word: last paragraph ${JSON.stringify(before)}`)
-    // the word's paragraph scrolled near the view's top through the Pages view's own scroller (scrollIntoView does not move
-    // it); the endnotes follow right after it
-    await page.evaluate(() => {
-      const root = [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].filter((r) => (r.textContent ?? '').includes('גרירה')).at(-1)
-      const scroller = root?.closest('.paged-view-scroll')
-      if (root && scroller) scroller.scrollTop += root.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 120
-    })
-    await settle()
-    // from inside the word (after its first letter) to the endnote's middle, with the mouse
-    const points = await page.evaluate(() => {
-      // the word's paragraph at the view's top: the endnotes after it (same page or the next) in the tall view below it
-      // the word's second letter in a shown copy (the typed text may be split over several text nodes; a block cut by a
-      // page edge has a copy per page; hidden columns are not shown)
-      let letter = null
-      const seen = []
-      for (const root of document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')) {
-        const text = root.textContent ?? ''
-        const word = text.lastIndexOf('גרירה')
-        if (word < 0) continue
-        let skip = word + 1
-        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-        for (let node; (node = walker.nextNode());) {
-          if (skip >= node.data.length) { skip -= node.data.length; continue }
-          const range = document.createRange()
-          range.setStart(node, skip); range.setEnd(node, skip + 1)
-          const box = range.getBoundingClientRect()
-          seen.push({ top: Math.round(box.top), left: Math.round(box.left), width: Math.round(box.width) })
-          if (box.width > 0 && box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth) letter = box
-          break
-        }
-      }
-      if (!letter) return { missing: { seen, innerHeight } }
-      const note = [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => n.getBoundingClientRect()).find((r) => r.top > letter.top && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth)
-      if (!note) return { missing: { seen, innerHeight, endnotes: [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => Math.round(n.getBoundingClientRect().top)) } }
-      return { from: { x: letter.left + letter.width / 2, y: letter.top + letter.height / 2 }, to: { x: note.left + note.width / 2, y: note.top + Math.min(note.height / 2, 8) } }
-    })
-    if (points.missing) throw new Error(`the typed word is not shown on the pages: ${JSON.stringify(points.missing)}`)
-    const hit = await page.evaluate((p) => {
-      const at = (x, y) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName}.${e.className}[${e.closest('[data-block]')?.dataset.block ?? '-'}]` : null }
-      return { from: at(p.from.x, p.from.y), to: at(p.to.x, p.to.y) }
-    }, points)
-    await page.mouse.move(points.from.x, points.from.y)
-    await page.mouse.down()
-    await page.mouse.move(points.to.x, points.to.y, { steps: 8 })
-    await page.mouse.up()
-    const dragged = await page.evaluate(() => {
-      const selection = getSelection()
-      const where = (node) => { const element = node?.nodeType === 1 ? node : node?.parentElement; return element ? `${element.tagName}.${element.className}[${element.closest('[data-block]')?.dataset.block ?? '-'}]` : null }
-      return { text: selection?.toString().slice(0, 40), collapsed: selection?.isCollapsed, anchor: where(selection?.anchorNode), focus: where(selection?.focusNode), active: document.activeElement?.className }
-    })
-    await page.keyboard.type('ש', { delay: 15 })
-    // the selection ran from inside the word (after its first or second letter, as the click fell) to the text's end
-    await waitFor('the key replaced the selection up to the text\'s end', async () => {
-      const last = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
-      return last === before.slice(0, -4) + 'ש' || last === before.slice(0, -5) + 'ש' || last === before.slice(0, -3) + 'ש'
-    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: before ${JSON.stringify(before)}, now ${JSON.stringify((await pageParagraphs(page)).slice(-2))}; the drag ${JSON.stringify(points)} over ${JSON.stringify(hit)} selected ${JSON.stringify(dragged)}`) })
-    if ((await pageParagraphs(page)).some((p) => p.includes('הערת סיום'))) throw new Error('endnote text drawn as a body paragraph')
-    // the test's own edits undone (Ctrl+Z, one undo step at a time, until the paragraph is as before it): the stack as it was
-    const original = before.slice(0, -' גרירה'.length)
     const lastNow = async () => (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
-    // never past the test's own steps: the paragraphs before it stay (an undo that takes one away went too far)
-    const countBefore = (await pageParagraphs(page)).filter((p) => p.trim()).length
-    for (let undo = 0; undo < 12 && (await lastNow()) !== original && (await pageParagraphs(page)).filter((p) => p.trim()).length >= countBefore; undo++) {
-      // an undo step may change only what the last paragraph does not show (a selection's other part): any page change
-      const was = JSON.stringify(await pageParagraphs(page))
-      await page.keyboard.press('Control+z')
-      await waitFor('an undo step drawn', async () => JSON.stringify(await pageParagraphs(page)) !== was, 3_000).catch(() => {})
+    // the document's own count, not the drawn blocks' (the last page may not be drawn)
+    const blockCount = async () => (await fdv()).blockCount
+    let original = null, blocksBefore = -1
+    /** The test's own edits undone, a step at a time: its paragraph's Enter is the first of them, so never a step past it. */
+    const undoOwnEdits = async () => {
+      for (let undo = 0; undo < 12 && (await blockCount()) > blocksBefore; undo++) {
+        const state = async () => `${await blockCount()} ${await lastNow()}`
+        const was = await state()
+        await page.keyboard.press('Control+z')
+        await waitFor('an undo step drawn', async () => (await state()) !== was, 10_000)
+        await settle()      // the text can change on the page before the count does
+      }
+      await waitFor('the document as before the check', async () => (await blockCount()) === blocksBefore && (await lastNow()) === original, 10_000)
     }
-    if ((await lastNow()) !== original) throw new Error(`undo did not bring the paragraph back: ${JSON.stringify(await lastNow())}, want ${JSON.stringify(original)}`)
-    return `last paragraph ${JSON.stringify(before.slice(-12))} -> replaced to the end`
+    try {
+      await waitFor('the endnotes drawn after the text', () => page.evaluate(() => !!document.querySelector('.paged-block[data-block] > .paged-endnote')), 30_000)
+      await page.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible').last().click()
+      await page.keyboard.press('Control+End')
+      await settle()
+      original = await lastNow()
+      blocksBefore = await blockCount()
+      // a paragraph of the test's own (an Enter ends the typing step before it)
+      await page.keyboard.press('Enter')
+      await waitFor('the new paragraph', async () => (await blockCount()) > blocksBefore, 10_000)
+      await settle()
+      await page.keyboard.type('קטע גרירה', { delay: 15 })
+      await settle()
+      const before = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
+      if (before !== 'קטע גרירה') throw new Error(`the typed word: last paragraph ${JSON.stringify(before)}`)
+      // the word's paragraph scrolled near the view's top through the Pages view's own scroller (scrollIntoView does not move
+      // it); the endnotes follow right after it
+      await page.evaluate(() => {
+        const root = [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].filter((r) => (r.textContent ?? '').includes('גרירה')).at(-1)
+        const scroller = root?.closest('.paged-view-scroll')
+        if (root && scroller) scroller.scrollTop += root.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 120
+      })
+      await settle()
+      // from inside the word (after its first letter) to the endnote's middle, with the mouse
+      const points = await page.evaluate(() => {
+        // the word's second letter in a shown copy (the typed text may be split over several text nodes; a block cut by a
+        // page edge has a copy per page; hidden columns are not shown)
+        let letter = null
+        const seen = []
+        for (const root of document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')) {
+          const text = root.textContent ?? ''
+          const word = text.lastIndexOf('גרירה')
+          if (word < 0) continue
+          let skip = word + 1
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+          for (let node; (node = walker.nextNode());) {
+            if (skip >= node.data.length) { skip -= node.data.length; continue }
+            const range = document.createRange()
+            range.setStart(node, skip); range.setEnd(node, skip + 1)
+            const box = range.getBoundingClientRect()
+            seen.push({ top: Math.round(box.top), left: Math.round(box.left), width: Math.round(box.width) })
+            if (box.width > 0 && box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth) letter = box
+            break
+          }
+        }
+        if (!letter) return { missing: { seen, innerHeight } }
+        const note = [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => n.getBoundingClientRect()).find((r) => r.top > letter.top && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth)
+        if (!note) return { missing: { seen, innerHeight, endnotes: [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => Math.round(n.getBoundingClientRect().top)) } }
+        return { from: { x: letter.left + letter.width / 2, y: letter.top + letter.height / 2 }, to: { x: note.left + note.width / 2, y: note.top + Math.min(note.height / 2, 8) } }
+      })
+      if (points.missing) throw new Error(`the typed word or the endnote after it is not shown on the pages: ${JSON.stringify(points.missing)}`)
+      const hit = await page.evaluate((p) => {
+        const at = (x, y) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName}.${e.className}[${e.closest('[data-block]')?.dataset.block ?? '-'}]` : null }
+        return { from: at(p.from.x, p.from.y), to: at(p.to.x, p.to.y), onEndnote: !!document.elementFromPoint(p.to.x, p.to.y)?.closest('.paged-endnote') }
+      }, points)
+      if (!hit.onEndnote) throw new Error(`the drag would not end on an endnote: ${JSON.stringify({ points, hit })}`)
+      await page.mouse.move(points.from.x, points.from.y)
+      await page.mouse.down()
+      await page.mouse.move(points.to.x, points.to.y, { steps: 8 })
+      await page.mouse.up()
+      const dragged = await page.evaluate(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))      // the selection is set a frame after the button is up
+        const selection = getSelection()
+        const where = (node) => { const element = node?.nodeType === 1 ? node : node?.parentElement; return element ? `${element.tagName}.${element.className}[${element.closest('[data-block]')?.dataset.block ?? '-'}]` : null }
+        return { text: selection?.toString().slice(0, 40), collapsed: selection?.isCollapsed, anchor: where(selection?.anchorNode), focus: where(selection?.focusNode), active: document.activeElement?.className }
+      })
+      await page.keyboard.type('ש', { delay: 15 })
+      // the selection ran from inside the word (after its first or second letter, as the click fell) to the text's end
+      await waitFor('the key replaced the selection up to the text\'s end', async () => {
+        const last = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
+        return last === before.slice(0, -4) + 'ש' || last === before.slice(0, -3) + 'ש'
+      }, 15_000).catch(async (e) => { throw new Error(`${e.message}: before ${JSON.stringify(before)}, now ${JSON.stringify((await pageParagraphs(page)).slice(-2))}; the drag ${JSON.stringify(points)} over ${JSON.stringify(hit)} selected ${JSON.stringify(dragged)}`) })
+      if ((await pageParagraphs(page)).some((p) => p.includes('הערת סיום'))) throw new Error('endnote text drawn as a body paragraph')
+      await waitFor('the endnotes still there after the key', () => page.evaluate(() => !!document.querySelector('.paged-block[data-block] > .paged-endnote')), 10_000)
+      await undoOwnEdits()
+      return `last paragraph ${JSON.stringify(before.slice(-12))} -> replaced to the end`
+    } catch (error) {
+      // the checks after this one read the document: its edits taken back here too
+      if (blocksBefore >= 0) await undoOwnEdits().catch((e) => log(`drag check clean-up: ${e.message}`))
+      throw error
     } finally {
       // the continuous view back whatever happened: the checks after this one start there
       await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
