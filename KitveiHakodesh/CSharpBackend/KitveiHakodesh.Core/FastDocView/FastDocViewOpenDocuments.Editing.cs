@@ -98,6 +98,8 @@ public sealed class FastDocViewEditArgs
     public string? Shading { get; set; }
     public string? Borders { get; set; }
     public string? List { get; set; }
+    /// <summary>"paragraph": this many characters at the first paragraph's start deleted in the same edit (a list marker typed as text, "1. ").</summary>
+    public int DeleteTextStart { get; set; }
     public bool Descending { get; set; }
     /// <summary>"replaceMatches" (find / replace): what is found - <see cref="Query"/> as typed, or a .NET regex when <see cref="IsRegex"/>.</summary>
     public string? Query { get; set; }
@@ -460,6 +462,7 @@ public sealed partial class FastDocViewOpenDocuments
                         Alignment = args.Alignment, RightToLeft = args.RightToLeft, IndentStart = args.IndentStart, IndentEnd = args.IndentEnd,
                         FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
                         Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
+                        DeleteTextStart = args.DeleteTextStart,
                     })));
                     caret = outcome.Changed ? args.Block : -1;
                     break;

@@ -182,6 +182,8 @@ export interface FastDocViewParagraphFormat {
   shading?: string
   borders?: string
   list?: string
+  /** This many characters at the first paragraph's start deleted in the same edit (a list marker typed as text). */
+  deleteTextStart?: number
 }
 
 /** A paragraph's resolved look (style + its own properties), twips; alignment logical as FastDocViewParagraphFormat's. */

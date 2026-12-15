@@ -11,6 +11,10 @@ on:
         description: 'Diagnostics: turn off moving a caret after a note mark to before it'
         type: boolean
         default: false
+      stop_font_check:
+        description: 'Diagnostics: the Home > Font check fails after the font name, its line left formatted (as run 49490747033)'
+        type: boolean
+        default: false
 
 jobs:
   notebook:
@@ -57,6 +61,7 @@ jobs:
         env:
           NOTEBOOK_ARTIFACTS: ${{ github.workspace }}\notebook-artifacts
           NB_NO_MARK_STOP: ${{ inputs.no_mark_stop && '1' || '' }}
+          NB_STOP_FONT_CHECK: ${{ inputs.stop_font_check && '1' || '' }}
           VITE_KH_EDIT_TRAIL: '1'
         shell: pwsh
         run: |

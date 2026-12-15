@@ -653,6 +653,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       })
       const after = await inText()
       if (!atOnce.focus || !after.focus || after.selected.trim() !== 'גופן abc def') throw new Error(`the font name field kept the focus after Enter, or the line is not selected: at once ${JSON.stringify(atOnce)}, after ${JSON.stringify(after)}`)
+      if (process.env.NB_STOP_FONT_CHECK) throw new Error('stopped here on purpose (NB_STOP_FONT_CHECK): the line stays formatted')
       await step('change case Shift+F3', () => page.keyboard.press('Shift+F3'))
       await waitFor('lower -> UPPER case in the page', async () => (await pageParagraphs(page)).includes('גופן ABC DEF'), 10_000)
       await page.keyboard.press('Control+z')
@@ -839,6 +840,80 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       return `sort, Hebrew numbering (${numId}), Ctrl+E/caret only, ¶ marks, Ctrl+Left/Right Shift, shading, border, 1.5, dialog, bullets + undo - in page and docx; select-all center ${selectAllCenter} ms; ${steps.join('; ')}`
     } finally {
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+    }
+  })
+
+  await check('notebook: lists while typing (- / * / 1. / 1) / a Hebrew letter, one undo back to the text, Tab, Shift+Tab, Enter and Backspace on an item)', async () => {
+    const idle = () => waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
+    await caretToEnd()
+    await idle()
+    const rowsBefore = await drawnRows(page)
+    const blocksBefore = (await fdv()).blockCount
+    const stillBefore = async () => (await fdv()).blockCount === blocksBefore && [...await drawnRows(page)].every(([block, text]) => !rowsBefore.has(block) || rowsBefore.get(block) === text)
+    /** The caret's row: its block, text and list label. */
+    const row = () => page.evaluate(() => {
+      const anchor = getSelection().anchorNode
+      const element = (anchor?.nodeType === Node.ELEMENT_NODE ? anchor : anchor?.parentElement)?.closest('[data-index]')
+      const root = element?.querySelector('[data-fast-doc-view-text-root]')
+      if (!root) return null
+      const label = root.querySelector('.list-marker')?.textContent.trim() ?? null
+      const copy = root.cloneNode(true)
+      for (const locked of copy.querySelectorAll('[contenteditable="false"]')) locked.remove()
+      return { block: Number(element.dataset.index), text: copy.textContent.replace(/\u200b/g, ''), label }
+    })
+    let first = null
+    const want = async (what, text, label, at = 0) => {
+      let last = null
+      await waitFor(what, async () => { last = await row(); return (await fdv()).editorIdle === true && last?.text === text && last.label === label && (first === null || last.block === first + at) }, 10_000)
+        .catch((e) => { throw new Error(`${e.message}: the caret's row ${JSON.stringify(last)}, wanted ${JSON.stringify({ text, label, at })} (first ${first})`) })
+    }
+    try {
+      await page.keyboard.press('Enter')
+      await idle()
+      await want('a plain new paragraph', '', null)
+      first = (await row()).block
+      // "- " becomes a bullet; one undo gives the typed text back, redo the bullet
+      await page.keyboard.type('- ', { delay: 30 })
+      await want('"- " a bullet', '', '•')
+      await page.keyboard.press('Control+z')
+      await want('one undo: the typed text', '- ', null)
+      await page.keyboard.press('Control+y')
+      await want('redo: the bullet', '', '•')
+      // a key typed at once after the Space goes into the item; Enter makes an item, Tab / Shift+Tab its level
+      await page.keyboard.type('אחד', { delay: 15 })
+      await want('text in the item', 'אחד', '•')
+      await page.keyboard.press('Enter')
+      await want('the next item', '', '•', 1)
+      await page.keyboard.press('Tab')
+      await want('Tab: a level down', '', 'o', 1)
+      await page.keyboard.press('Shift+Tab')
+      await want('Shift+Tab: back', '', '•', 1)
+      // Enter on the empty item ends the list in place
+      await page.keyboard.press('Enter')
+      await want('Enter on an empty item ends the list', '', null, 1)
+      await page.keyboard.type('1. אב')      // no delay: the keys after the Space wait for the list
+      await want('"1. " a number, the keys after it in the item', 'אב', '1.', 1)
+      await page.keyboard.press('Home')
+      await page.keyboard.press('Backspace')
+      await want('Backspace at the item\'s start: the marker alone goes', 'אב', null, 1)
+      await page.keyboard.press('End')
+      await page.keyboard.press('Enter')
+      await want('a plain paragraph after it', '', null, 2)
+      for (const [typed, label] of [['ב. ', 'ב.'], ['3) ', '3)'], ['* ', '•']]) {
+        await page.keyboard.type(typed, { delay: 15 })
+        await want(`"${typed}" a list`, '', label, 2)
+        await page.keyboard.press('Backspace')
+        await want(`Backspace on the empty item of "${typed}"`, '', null, 2)
+      }
+      const d = await saveAndRead((x) => x.paragraphs.includes('אחד') && x.paragraphs.includes('אב'), 'lists while typing')
+      const item = d.documentXml.match(/<w:p[ >](?:(?!<\/w:p>)[\s\S])*?אחד/)?.[0] ?? ''
+      if (!/<w:numPr>/.test(item)) throw new Error(`the bullet item has no w:numPr in the docx: ${item}`)
+      return '"- ", "* ", "1. ", "ב. ", "3) " make lists; undo / redo; Tab, Shift+Tab, Enter, Backspace on items; in page and docx'
+    } finally {
+      for (let i = 0; i < 60 && !(await stillBefore()); i++) { await page.keyboard.press('Control+z'); await sleep(80); await idle() }
+      if (!(await stillBefore())) log(`lists while typing: the document was not put back: ${(await fdv()).blockCount} blocks of ${blocksBefore}`)
+      await caretToEnd()
+      await idle()
     }
   })
 
@@ -1847,8 +1922,9 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       const view = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
       const first = [...view.querySelectorAll('[data-index]')].filter((row) => Number(row.dataset.index) < 46)
       if (!first.length) return { rows: 0, px: 0, viewport: view.clientHeight, scroll: Math.round(view.scrollTop) }
-      return { rows: first.length, px: Math.round(first.at(-1).getBoundingClientRect().bottom - first[0].getBoundingClientRect().top), viewport: view.clientHeight, scroll: Math.round(view.scrollTop) }
+      return { rows: first.length, px: Math.round(first.at(-1).getBoundingClientRect().bottom - first[0].getBoundingClientRect().top), viewport: view.clientHeight, scroll: Math.round(view.scrollTop), tall: first.map((row) => [Number(row.dataset.index), Math.round(row.getBoundingClientRect().height)]).filter(([, px]) => px > 40) }
     })
+    log(`Ctrl+A check: rows over 40 px among the first 46 (block, px): ${JSON.stringify(heights.tall)}`)
     await caretToEnd()
     await waitFor('the pasted row back at the end', async () => { const rows = await drawnRows(page); return rows.get(pasted) === `${before.get(pasted)}זמני` && asBefore(rows) }, 15_000).catch(told)
     return `the key replaced the selection; undo restored it (${blocksBefore} blocks, ${atStart.size} drawn at the start; the first ${heights.rows} rows ${heights.px} px, viewport ${heights.viewport} px, scrolled ${heights.scroll})`

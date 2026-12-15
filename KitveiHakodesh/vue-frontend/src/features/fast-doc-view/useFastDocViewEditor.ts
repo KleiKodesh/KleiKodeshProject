@@ -25,11 +25,12 @@ import {
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { afterEmptyDrawnPart, cutDrawnParagraphs, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
-import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
+import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { typedServiceError } from '@/webview-host/serviceClient'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, type FastDocViewEditingSession } from './fastDocViewEditing'
+import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { FastDocViewTypingInFlight, characterStep, drawnTextMatch, moveOverDrawnRows } from './fastDocViewTypingInFlight'
 import { FastDocViewStaleFetchError, type useFastDocViewDocument } from './useFastDocViewDocument'
@@ -328,12 +329,90 @@ export function useFastDocViewEditor(options: {
     return replaceLines(start, end, text.replace(PASTED_LINE_BREAK, '\n').replace(PASTED_CONTROL, '').split('\n'))
   }
 
+  // ---- Lists while typing (the keys of a list item; a marker typed as text) ----
+
+  /** Paragraph `block` is a list item (asked from the service: only on a key that may act on the item). */
+  async function isListItem(block: number): Promise<boolean> {
+    const kind = kindAt(block)
+    if (kind !== undefined && kind !== 'paragraph') return false
+    return !!(await session.paragraphLooks?.(block))?.listKind
+  }
+
+  /** Paragraph `block` leaves its list (its text stays): one edit, one undo step. */
+  async function leaveList(block: number): Promise<Place> {
+    await editHere({ action: 'paragraph', block, endBlock: block, list: 'none' })
+    return { block, offset: 0 }
+  }
+
+  /** The item shows nothing but its label: no text, and no part the text does not count (a picture, a note's mark, a field, a link). */
+  function showsOnlyItsLabel(root: Element): boolean {
+    const copy = root.cloneNode(true) as Element
+    for (const label of copy.querySelectorAll('.list-marker')) label.remove()
+    return !copy.querySelector(FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR) && (copy.textContent ?? '').replace(/[\s\u200b]/g, '') === ''
+  }
+  /** Paragraph `block` is an empty list item (its drawing from the file read when its text is empty: one block). */
+  async function isEmptyListItem(block: number): Promise<boolean> {
+    if ((await session.paragraphText(block)) !== '' || !(await isListItem(block))) return false
+    let html: string | undefined
+    for (let tries = 0; html === undefined && tries < 2; tries++) {
+      try {
+        html = (await fastDocument.readBlocks(block, 1))[0]?.html
+      } catch (error) {
+        // the copy changed meanwhile (a save replaced it): once more when that is done; failing again, an ordinary Enter - never a lost key
+        if (tries > 0) console.warn('[FastDocView] an empty list item could not be read: Enter makes a paragraph', { block, error })
+        else await session.settled()
+      }
+    }
+    if (html === undefined) return false
+    const drawn = hostWindow.document.createElement('template')      // inert: no picture in it loads
+    drawn.innerHTML = `<div>${html}</div>`
+    return showsOnlyItsLabel(drawn.content.firstElementChild!)
+  }
+
+  /** Enter at a caret: on an empty list item the list ends there (LibreOffice edtwin.cxx KEY_RETURN -> NumOff), else a new paragraph. */
+  async function enterAt(at: Place): Promise<Place> {
+    if (at.offset === 0 && await isEmptyListItem(at.block)) return leaveList(at.block)
+    return replaceLines(at, at, ['', ''])
+  }
+
+  /**
+   * A Space just typed, the caret at `at`: a list marker before it, in a paragraph that is no list item, becomes the list
+   * (fastDocViewTypedLists.ts) - an edit of its own, so one undo gives the typed text back. The caret after it.
+   */
+  async function listFromMarker(at: Place): Promise<Place> {
+    if (at.offset > LONGEST_TYPED_LIST_MARKER || !session.paragraphLooks) return at
+    const list = typedListMarker((await session.paragraphText(at.block)).slice(0, at.offset))
+    if (!list || await isListItem(at.block)) return at
+    try {
+      await editHere({ action: 'paragraph', block: at.block, endBlock: at.block, list, deleteTextStart: at.offset })
+    } catch (error) {
+      if (!formatRefusal(error)) throw error
+      console.warn('[FastDocView] a typed list marker stays text: the list was refused', { at, error })
+      return at
+    }
+    lastTyping = null      // typing after it is a new undo step
+    modelTypedTo = null
+    return { block: at.block, offset: 0 }
+  }
+
+  /** The drawn caret is in a list item and `type` acts on the item: Backspace at its start, Enter when it is empty. */
+  function isListItemKey(type: string, at: Place): boolean {
+    if (at.offset !== 0 || (type !== 'insertParagraph' && type !== 'deleteContentBackward' && type !== 'deleteWordBackward')) return false
+    const element = blockElement(at.block)
+    if (!element?.querySelector('.list-marker')) return false
+    return type !== 'insertParagraph' || ((typing?.block === at.block ? typing.text : textKnownHere(at.block) ?? domText(element)) === '' && showsOnlyItsLabel(element))
+  }
+  /** A marker the page's last key completed, made a list once the browser drew the key (onInput). */
+  let typedMarkerAt: Place | null = null
+
   async function deleteBackward(at: Place): Promise<Place> {
     if (at.offset > 0) {
       const text = await session.paragraphText(at.block)
       const length = at.offset >= 2 && /[\uDC00-\uDFFF]/.test(text[at.offset - 1]!) && /[\uD800-\uDBFF]/.test(text[at.offset - 2]!) ? 2 : 1
       return replace({ block: at.block, offset: at.offset - length }, at, '')
     }
+    // at a list item's start the marker goes first (LibreOffice edtwin.cxx KEY_BACKSPACE), the next Backspace joins
+    if (await isListItem(at.block)) return leaveList(at.block)
     const previous = previousParagraph(at.block)
     if (previous < 0) return at
     const previousLength = await checkEditable(previous)
@@ -684,11 +763,11 @@ export function useFastDocViewEditor(options: {
           if (pendingFormat) caretFormat = null
           const after = await replace(start, end, data, undefined, { ...continuingTyping(start, data), ...(pendingFormat ? caretFormatFields(pendingFormat) : {}) })
           typedInModel(after, data)
-          return after
+          return data === ' ' ? listFromMarker(after) : after
         }
         case 'insertFromPaste': case 'insertFromDrop': return insertLines(start, end, data)
         case 'insertLineBreak': return replace(start, end, '\n')
-        case 'insertParagraph': return replaceLines(start, end, ['', ''])
+        case 'insertParagraph': return collapsed ? enterAt(start) : replaceLines(start, end, ['', ''])
         case 'deleteContentBackward': return deleteBackward(start)
         case 'deleteContentForward': return deleteForward(start)
         case 'deleteWordBackward': case 'deleteWordForward': return deleteWordAt(start, type === 'deleteWordBackward')
@@ -831,6 +910,12 @@ export function useFastDocViewEditor(options: {
   }
 
   function onInput() {
+    const marker = typedMarkerAt
+    typedMarkerAt = null
+    if (marker && pendingInputs === 0 && !composing.value) {
+      run(() => listFromMarker(marker))      // the typing goes first (run)
+      return
+    }
     if (!typing) return
     const element = blockElement(typing.block)
     if (element && typing.compositionAt) typing.shownText = domText(element)
@@ -1167,6 +1252,17 @@ export function useFastDocViewEditor(options: {
       else console.warn('[FastDocView] formatting is not supported here yet', type)
       return
     }
+    // a list item's own keys: never the browser's target range (the label alone, or the paragraph before)
+    // (a real caret - a note's mark selected at the item's start has no length - in a drawing that shows the page's typing)
+    if (pendingInputs === 0 && !virtual && hostWindow.getSelection()?.isCollapsed && !lostTypingCaret()) {
+      const places = selectionPlaces()
+      if (places && samePlace(places[0], places[1]) && isListItemKey(type, places[0])) {
+        event.preventDefault()
+        const at = places[0]
+        run(() => type === 'insertParagraph' ? enterAt(at) : deleteBackward(at))
+        return
+      }
+    }
     // A word delete at a caret takes VS Code's word (cursorWordOperations.ts deleteWordLeft / deleteWordRight: punctuation
     // is a word of its own), from the model's text - not the browser's word range, which it would draw itself.
     const caretWordDelete = (type === 'deleteWordBackward' || type === 'deleteWordForward') && !virtual
@@ -1210,7 +1306,7 @@ export function useFastDocViewEditor(options: {
         await editHere({ action: 'text', block: at.block, offset: at.offset, length: 0, text, continuesUndoStep: continues || continuesModel, ...caretFormatFields(pending) })
         const after = { block: at.block, offset: at.offset + text.length }
         typedInModel(after, text)
-        return after
+        return text === ' ' ? listFromMarker(after) : after
       }, true)
       // the keys typed next in the page continue this step (set after run, which ends the page's typing)
       lastTyping = { block: at.block, kind: 'insert', caret: at.offset + text.length, endsWithSpace: /\s$/.test(text) }
@@ -1220,6 +1316,8 @@ export function useFastDocViewEditor(options: {
       // the browser draws it; its drawing is read back (O(paragraph)) only where it may differ from the key's model edit:
       // no target range told where it goes, or a delete (a grapheme Backspace may take more than the range)
       if (typing) typing.checkDrawn = !targetPlaces || type.startsWith('delete')
+      if (text === ' ' && type === 'insertText' && typing && typedCaret && typedListMarker(typing.text.slice(0, Math.min(typedCaret.offset, LONGEST_TYPED_LIST_MARKER + 1))))
+        typedMarkerAt = typedCaret
       return
     }
     keysViaModel++
@@ -1265,12 +1363,12 @@ export function useFastDocViewEditor(options: {
           if (pendingFormat) caretFormat = null
           const after = await replace(start, end, text, undefined, { ...continuingTyping(start, text), ...(pendingFormat ? caretFormatFields(pendingFormat) : {}) })
           typedInModel(after, text)
-          return after
+          return text === ' ' ? listFromMarker(after) : after
         }
         case 'insertLineBreak':
           return replace(start, end, '\n')
         case 'insertParagraph':
-          return replaceLines(start, end, ['', ''])
+          return collapsed ? enterAt(start) : replaceLines(start, end, ['', ''])
         case 'insertFromPaste':
         case 'insertFromDrop':
           return insertLines(start, end, text)
@@ -1757,12 +1855,21 @@ export function useFastDocViewEditor(options: {
       inTurn(selectAll)
     } else if (event.key === 'Tab' && !control && !event.altKey) {
       event.preventDefault()
+      const steps = event.shiftKey ? -1 : 1
       inTurn(() => {
         const selected = virtual
         virtual = null
+        const queuedMoves = caretMoves
         run(async () => {
-          const places = await rangeOf(selected)
-          return places ? replace(places[0], places[1], '\t') : null
+          const model = selected ? null : modelCaretFor(queuedMoves)
+          const places = model ? [model, model] as const : await rangeOf(selected)
+          if (!places) return null
+          // at a list item's start: the item's level (LibreOffice edtwin.cxx KEY_TAB -> NumDown / NumUp), not a tab
+          if (samePlace(places[0], places[1]) && places[0].offset === 0 && await isListItem(places[0].block)) {
+            await editHere({ action: 'paragraph', block: places[0].block, endBlock: places[0].block, indentSteps: steps })
+            return places[0]
+          }
+          return replace(places[0], places[1], '\t')
         })
       })
     } else if ((event.key === 'Home' || event.key === 'End') && control) {
@@ -2302,6 +2409,7 @@ export function useFastDocViewEditor(options: {
         await editHere({ action: 'text', block: at.block, offset: from, length: at.offset - from, text: '' })
         return { block: at.block, offset: from }
       }
+      if (await isListItem(at.block)) return leaveList(at.block)
       if (at.block === 0) return at
       if (kindAt(at.block - 1) !== 'paragraph') {
         console.warn('[FastDocView] a Backspace typed while the notebook was made was not typed: the block before is not a paragraph', at)
@@ -2331,6 +2439,9 @@ export function useFastDocViewEditor(options: {
       return at
     }
     const text = type === 'insertParagraph' || type === 'insertLineBreak' ? '\n' : input.data ?? ''
+    if (type === 'insertParagraph') {
+      if (at.offset === 0 && await isEmptyListItem(at.block)) return leaveList(at.block)
+    }
     let place = at
     const lines = text.split(/\r\n?|\n/)
     // a caret format at this place (the draft's Bold carried over): every line typed with it; after an Enter it moves to
@@ -2348,6 +2459,7 @@ export function useFastDocViewEditor(options: {
       await editHere({ action: 'text', block: place.block, offset: place.offset, length: 0, text: line, ...(pending ? caretFormatFields(pending) : {}) })
       place = { block: place.block, offset: place.offset + line.length }
     }
+    if (text === ' ') return listFromMarker(place)
     return place
   }
 
