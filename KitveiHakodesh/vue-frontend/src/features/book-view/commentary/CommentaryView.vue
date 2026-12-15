@@ -336,10 +336,15 @@ const { isSelectAll, selectAllInContainer } = useScopedKeys(scrollerEl, {
 })
 
 const contextMenuRef = ref<InstanceType<typeof ContextMenu> | null>(null)
+/** The pinned group header (see "Sticky group header"). */
+const stickyHeaderRef = ref<HTMLElement | null>(null)
 
 // The scrollbar is the scroller's own element beside its viewport, so a press on it
 // never reaches the viewport's listeners: nothing to filter out here.
 useContextMenuLongPress(scrollerEl, (event) => {
+  contextMenuRef.value?.showAtPosition(event.clientX, event.clientY)
+})
+useContextMenuLongPress(stickyHeaderRef, (event) => {
   contextMenuRef.value?.showAtPosition(event.clientX, event.clientY)
 })
 
@@ -460,6 +465,7 @@ function rowSearchQuery(flatIndex: number): string | undefined {
 // ── Scroll ────────────────────────────────────────────────────────────────────
 
 const {
+  scrollTop,
   activeHeader,
   activePinnedGroup,
   isScrollerOpen,
@@ -484,8 +490,44 @@ const {
 // ── Sticky group header ───────────────────────────────────────────────────────
 // The current group's header pinned in a strip the list's viewport leaves free at its
 // top (it never covers lines); its own row in the list is hidden meanwhile.
-const stickyHeader = computed(() => activeHeader.value as Extract<FlatItem, { type: 'header' }> | null)
-const stickyHeaderRef = ref<HTMLElement | null>(null)
+// The pin moves to a group only once that group's own header row has scrolled fully under
+// the strip (until then the row itself shows, so the hidden row never leaves a gap). While
+// the next group's header row is passing under the strip, the strip shows it as far as it
+// has gone under, pushing the current one out by as much: it moves with the scroll.
+const stickyState = computed(() => {
+  const api = scroller()
+  const headers = headerIndexes.value
+  if (!api) return null
+  const top = scrollTop.value
+  const { start, end } = api.renderedRange
+  let found = -1
+  for (let h = 0; h < headers.length && headers[h]! < end; h++) {
+    const index = headers[h]!
+    if (index < start) { found = h; continue }
+    const row = api.rowElement(index)
+    if (row && row.offsetTop + row.offsetHeight <= top) found = h
+    else if (row) break
+  }
+  const at = Math.max(found, 0)
+  // The next header's top against the viewport's top: negative while it passes under the strip.
+  const nextIndex = headers[at + 1]
+  const nextRow = nextIndex != null && found >= 0 ? api.rowElement(nextIndex) : null
+  const nextTop = nextRow ? nextRow.offsetTop - top : 0
+  return { index: headers[at], nextIndex: nextTop < 0 ? nextIndex : undefined, push: nextTop < 0 ? nextTop : 0 }
+})
+const stickyHeader = computed(() => {
+  const state = stickyState.value
+  const item = state ? itemAt(state.index ?? -1) : (activeHeader.value as FlatItem | null)
+  return item?.type === 'header' ? item : null
+})
+const stickyIncoming = computed(() => {
+  const index = stickyState.value?.nextIndex
+  const item = index == null ? null : itemAt(index)
+  return item?.type === 'header' ? item : null
+})
+const stickyPushPx = computed(() => (stickyIncoming.value ? stickyState.value?.push ?? 0 : 0))
+// Its row index, as data-index: the context menu finds its row through it.
+const stickyHeaderIndex = computed(() => stickyState.value?.index ?? headerIndexes.value.find((index) => itemAt(index) === stickyHeader.value))
 const { height: stickyHeaderHeight } = useElementSize(stickyHeaderRef, undefined, { box: 'border-box' })
 // The header spans the list's viewport only, beside the scroller's bar.
 const { width: viewportWidth } = useElementSize(() => scroller()?.scrollerElement ?? null)
@@ -640,6 +682,8 @@ function buildCommentaryContentHtmlForRange(firstIndex: number, lastIndex: numbe
 // opened on, or where the selection starts; it links into the commentary book itself.
 let pressedLinkNode: Node | null = null
 useEventListener(scrollerEl, 'pointerdown', (event: PointerEvent) => { pressedLinkNode = event.target as Node | null })
+// The pinned header lies outside the scroller: a press on it names its group's header row too.
+useEventListener(stickyHeaderRef, 'pointerdown', (event: PointerEvent) => { pressedLinkNode = event.target as Node | null })
 
 function commentaryLinkTarget(node: Node | null): { bookId: number; lineIndex: number } | null {
   const element = node instanceof Element ? node : (node?.parentElement ?? null)
@@ -715,7 +759,9 @@ function createCommentaryBookmark(): void {
     }
   }
   if (!target && scrollerElement && pressedLinkNode) {
+    const pressed = pressedLinkNode instanceof Element ? pressedLinkNode : pressedLinkNode.parentElement
     const row = rowOf(pressedLinkNode, scrollerElement)
+      ?? (stickyHeaderRef.value?.contains(pressedLinkNode) ? pressed?.closest<HTMLElement>('[data-index]') ?? null : null)
     if (row) target = commentaryBookmarkAt(Number(row.dataset['index']), null)
   }
   if (!target) {
@@ -1063,18 +1109,40 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
           class="scroller-host"
           dir="rtl"
           :style="{
-            '--sticky-header-h': `${stickyHeader ? stickyHeaderHeight : 0}px`,
+            // Before the header is measured: its fixed 36px (CommentaryHeader.vue), so no frame covers lines.
+            '--sticky-header-h': `${stickyHeader ? stickyHeaderHeight || 36 : 0}px`,
             '--sticky-header-w': viewportWidth ? `${viewportWidth}px` : undefined,
           }"
         >
-          <div v-if="stickyHeader" ref="stickyHeaderRef" class="sticky-group-header">
+          <div
+            v-if="stickyHeader"
+            ref="stickyHeaderRef"
+            class="sticky-group-header"
+            :data-index="stickyHeaderIndex"
+            @contextmenu="contextMenuRef?.show($event)"
+          >
             <CommentaryHeader
+              :style="stickyPushPx ? { transform: `translateY(${stickyPushPx}px)` } : undefined"
               :book-id="stickyHeader.bookId"
               :book-title="stickyHeader.bookTitle"
               :first-line-index="stickyHeader.firstLineIndex"
               :section-label="stickyHeader.sectionLabel"
               :sub-section-label="stickyHeader.subSectionLabel"
               :own-toc-path="tocPathOf(stickyHeader)"
+              @navigate-section="(d, id) => emit('navigate-section', d, id)"
+              @open-book="(bookId, lineIndex) => emit('open-book', bookId, lineIndex)"
+            />
+            <!-- The next group's header coming in under the current one as its row passes under the strip. -->
+            <CommentaryHeader
+              v-if="stickyIncoming"
+              class="sticky-incoming"
+              :style="{ transform: `translateY(calc(100% + ${stickyPushPx}px))` }"
+              :book-id="stickyIncoming.bookId"
+              :book-title="stickyIncoming.bookTitle"
+              :first-line-index="stickyIncoming.firstLineIndex"
+              :section-label="stickyIncoming.sectionLabel"
+              :sub-section-label="stickyIncoming.subSectionLabel"
+              :own-toc-path="tocPathOf(stickyIncoming)"
               @navigate-section="(d, id) => emit('navigate-section', d, id)"
               @open-book="(bookId, lineIndex) => emit('open-book', bookId, lineIndex)"
             />
@@ -1228,10 +1296,17 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
   flex: 1;
   min-height: 0;
   position: relative;
+  overflow: hidden;
 }
 /* The pinned header lies over a strip the list's viewport leaves free at its top; the
    scroller's own bar (its grid's second column) still runs the full height. */
+.sticky-incoming {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+}
 .sticky-group-header {
+  overflow: hidden;
   position: absolute;
   top: 0;
   inset-inline-start: 0;

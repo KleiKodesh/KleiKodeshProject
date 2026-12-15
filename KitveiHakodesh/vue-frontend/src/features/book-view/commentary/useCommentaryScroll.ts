@@ -170,14 +170,26 @@ export function useCommentaryScroll<Item extends { type: string }>(
     return findHeader((item) => item?.bookId === bookId)
   }
 
+  /**
+   * Landing on a group: its first line at the viewport's top, just under the pinned header
+   * (CommentaryView), which stands for the group's own header row (hidden while pinned).
+   */
+  function groupLanding(header: number, list: ListRows): CommentaryRow {
+    const first = header + 1
+    // A next row that is not a line (a group without rows) would land on the next group.
+    return first < list.rowCount() && (list.itemAt(first) as any)?.type !== 'header'
+      ? { index: first, offsetPx: 0 }
+      : { index: header, offsetPx: 0 }
+  }
+
   /** The row a request names in `list` (the current one by default), or null when it is not in it. */
   function rowOf(request: Request, list: ListRows = shownRows): CommentaryRow | null {
     if (request.kind === 'groupAt') {
       // The group at that place when it is still the same book; else the book wherever it is.
       const header = list.headerIndexes()[request.groupIndex]
-      if (header != null && (list.itemAt(header) as any)?.bookId === request.bookId) return { index: header, offsetPx: -LANDING_GAP_PX }
+      if (header != null && (list.itemAt(header) as any)?.bookId === request.bookId) return groupLanding(header, list)
       const index = resolveGroupIndex(request.bookId, undefined, undefined, list)
-      return index < 0 ? null : { index, offsetPx: -LANDING_GAP_PX }
+      return index < 0 ? null : groupLanding(index, list)
     }
     if (request.kind === 'flatIndex') {
       return request.flatIndex < list.rowCount()
@@ -185,7 +197,7 @@ export function useCommentaryScroll<Item extends { type: string }>(
         : null
     }
     const index = resolveGroupIndex(request.bookId, request.sectionLabel, request.subSectionLabel, list)
-    return index < 0 ? null : { index, offsetPx: -LANDING_GAP_PX }
+    return index < 0 ? null : groupLanding(index, list)
   }
 
   // ── Where a new scroller is created ─────────────────────────────────────────
@@ -210,8 +222,8 @@ export function useCommentaryScroll<Item extends { type: string }>(
     const count = list.rowCount()
     const index = Math.max(0, Math.min(opening.row, count - 1))
     if (opening.reason === 'saved') return { index, offsetPx: index === opening.row ? opening.savedOffsetPx : 0 }
-    if (opening.reason === 'pinned') return { index, offsetPx: -LANDING_GAP_PX }
-    return { index: 0, offsetPx: 0 }
+    if (opening.reason === 'pinned') return groupLanding(index, list)
+    return count > 0 ? groupLanding(0, list) : { index: 0, offsetPx: 0 }
   }
 
   /** The scroller's first window is on screen (its `opened` event): rows can be measured and navigated. */
