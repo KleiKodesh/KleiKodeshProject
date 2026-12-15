@@ -2,13 +2,15 @@ using KitveiHakodesh.Core.SemanticSearch;
 using SeforimSearch.Engine;
 
 // Usage: SemanticSearchCheck <work folder> <testdata folder>
-//        SemanticSearchCheck otzaria <seforim.db> <index folder> <queries.txt> [extra library db]
-//        SemanticSearchCheck otzaria-find <version>... (GH_TOKEN for the API reference)
+//        SemanticSearchCheck otzaria <model> <seforim.db> <index folder> <queries.txt> [extra library db]
+//        SemanticSearchCheck otzaria-embed <model folder> <ref.json> (Daas: token ids and vectors of Otzaria's own query_encoder.py)
+//        SemanticSearchCheck otzaria-find <model> <version>... (GH_TOKEN for the API reference)
 if (args.Length > 0 && args[0] == "otzaria-find")
-    return await OtzariaFindCheck.Run(args.Skip(1).Select(int.Parse), Environment.GetEnvironmentVariable("GH_TOKEN"));
+    return await OtzariaFindCheck.Run(args.Skip(2).Select(int.Parse), Environment.GetEnvironmentVariable("GH_TOKEN"), OtzariaCheck.Model(args[1]));
+if (args.Length > 0 && args[0] == "otzaria-embed") return OtzariaCheck.Embed(args[1], args[2]);
 if (args.Length > 0 && args[0] == "otzaria-feed-install")
     return await OtzariaFindCheck.Install(int.Parse(args[1]), Path.GetFullPath(args[2]));
-if (args.Length > 0 && args[0] == "otzaria") return await OtzariaCheck.Run(args[1], args[2], args[3], args.Length > 4 ? args[4] : null);
+if (args.Length > 0 && args[0] == "otzaria") return await OtzariaCheck.Run(OtzariaCheck.Model(args[1]), args[2], args[3], args[4], args.Length > 5 ? args[5] : null);
 string work = Path.GetFullPath(args[0]);
 string data = Path.GetFullPath(args[1]);
 const string Library = "v3-20261012193827";

@@ -113,7 +113,8 @@ public sealed class SemanticSearcher : IDisposable
     {
         if (!pack.Installed || !pack.Fits)
             throw new InvalidOperationException(pack.Problem ?? "Otzaria's vectors for this library are not installed");
-        return new SemanticSearcher(pack, dbPath, MeivinQueryEmbedder.Open(pack.ModelDir), search);
+        var model = OtzariaSemanticModel.All.First(m => m.FamilyId == pack.ModelId);
+        return new SemanticSearcher(pack, dbPath, MeivinQueryEmbedder.Open(pack.ModelDir, model.GraphFileName), search);
     }
 
     /// <summary>Opens the pack's index and model for <paramref name="dbPath"/>. Throws when the pack does not fit.</summary>
@@ -148,7 +149,9 @@ public sealed class SemanticSearcher : IDisposable
         string query = request.Query.Trim();
         if (query.Length == 0) return result;
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        float[] vector = _meivin != null ? _meivin.Embed(query) : _embedder!.Embed(query);
+        float[] vector;
+        try { vector = _meivin != null ? _meivin.Embed(query) : _embedder!.Embed(query); }
+        catch (ArgumentException) { return result; } // nothing is left of the query once cleaned (a lone maqaf)
         result.EmbedMs = sw.Elapsed.TotalMilliseconds;
         sw.Restart();
         int k = request.Count > 0 ? request.Count : 150;

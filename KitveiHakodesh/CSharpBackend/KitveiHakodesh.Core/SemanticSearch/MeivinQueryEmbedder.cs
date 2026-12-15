@@ -5,18 +5,17 @@ using Microsoft.ML.OnnxRuntime.Tensors;
 namespace KitveiHakodesh.Core.SemanticSearch;
 
 /// <summary>
-/// Embeds a query with Otzaria's own model (its folder <c>meivin-qa491-onnx</c>: <c>model.json</c>,
-/// <c>tokenizer.json</c>, <c>query.int8.onnx</c>), as Otzaria does (recipe.rs + onnx_backend.rs):
+/// Embeds a query with one of Otzaria's own models (<see cref="OtzariaSemanticModel"/>; its folder holds
+/// <c>model.json</c>, <c>tokenizer.json</c> and the graph), as Otzaria does (recipe.rs + onnx_backend.rs):
 /// the text normalization and role prefix of model.json, truncated to <c>query_max_tokens</c>,
 /// the first output L2-normalized in f32. Port of the search engine's Dart <c>meivin_embedder.dart</c>.
 /// </summary>
 public sealed class MeivinQueryEmbedder : IDisposable
 {
     public const string IdentityFileName = "model.json";
-    public const string GraphFileName = "query.int8.onnx";
 
     private readonly InferenceSession _session;
-    private readonly MeivinTokenizer _tokenizer;
+    private readonly Func<string, int, long[]> _tokenize; // Meivin: Unigram; Daas (BEREL): WordPiece
     private readonly string[] _inputs;
     private readonly string _output;
     private readonly int _textVersion, _normalizationVersion;
@@ -41,10 +40,10 @@ public sealed class MeivinQueryEmbedder : IDisposable
         _textVersion = m.TryGetProperty("embedding_text_version", out var t) ? t.GetInt32() : 1;
         _normalizationVersion = m.TryGetProperty("normalization_version", out var n) ? n.GetInt32() : 1;
         if (_textVersion is < 1 or > 3) throw new InvalidDataException($"model.json: embedding_text_version {_textVersion} is not supported");
-        if (_normalizationVersion is < 1 or > 2) throw new InvalidDataException($"model.json: normalization_version {_normalizationVersion} is not supported");
+        if (_normalizationVersion is not (1 or 2 or 4)) throw new InvalidDataException($"model.json: normalization_version {_normalizationVersion} is not supported");
         string onnx = Path.Combine(dir, graph);
         if (!File.Exists(onnx)) throw new FileNotFoundException("Otzaria model file missing", onnx);
-        _tokenizer = MeivinTokenizer.FromFile(Path.Combine(dir, "tokenizer.json"));
+        _tokenize = Tokenizer(Path.Combine(dir, "tokenizer.json"));
         var options = new SessionOptions
         {
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
@@ -56,13 +55,25 @@ public sealed class MeivinQueryEmbedder : IDisposable
         _output = _session.OutputMetadata.Keys.First();
     }
 
+    private static Func<string, int, long[]> Tokenizer(string path)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
+        string? type = doc.RootElement.GetProperty("model").GetProperty("type").GetString();
+        return type == "WordPiece" ? SemanticTokenizer.FromJson(doc.RootElement).Encode : MeivinTokenizer.FromJson(doc.RootElement).Encode;
+    }
+
     /// <summary>Opens an Otzaria model folder; throws when a file is missing or of another kind.</summary>
-    public static MeivinQueryEmbedder Open(string modelDir, string graph = GraphFileName) => new(modelDir, graph);
+    public static MeivinQueryEmbedder Open(string modelDir, string graph) => new(modelDir, graph);
 
     /// <summary>The query text Otzaria feeds the tokenizer (normalized, then the role recipe).</summary>
     public string QueryText(string query)
     {
-        string normalized = _normalizationVersion == 2 ? SemanticQueryCleaner.Clean(query) : query;
+        string normalized = _normalizationVersion switch
+        {
+            2 => SemanticQueryCleaner.Clean(query),
+            4 => DaasQueryCleaner.Clean(query),
+            _ => query,
+        };
         if (RustTrim(normalized).Length == 0) throw new ArgumentException("The query holds no text", nameof(query));
         return _textVersion switch
         {
@@ -72,7 +83,7 @@ public sealed class MeivinQueryEmbedder : IDisposable
         };
     }
 
-    public long[] QueryTokens(string query) => _tokenizer.Encode(QueryText(query), QueryMaxTokens);
+    public long[] QueryTokens(string query) => _tokenize(QueryText(query), QueryMaxTokens);
 
     /// <summary>The query's embedding, L2-normalized (Otzaria's query vector). The last query is cached.</summary>
     public float[] Embed(string query)
