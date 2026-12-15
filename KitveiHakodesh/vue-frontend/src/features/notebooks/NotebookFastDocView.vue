@@ -72,7 +72,7 @@ function pressRibbon(command: NotebookRibbonCommand) {
   pressedMeanwhile.push(command)
   if (session.value || pendingDraftEdits > 0) return          // being made / handed over: run when the editor is up
   // nothing typed yet: the notebook made as the first key makes it (an empty edit), then handed over the same way
-  if (!notebook.summary.value) sendDraftEdit({ action: 'text', block: 0, offset: 0, length: 0, text: '' })
+  if (!notebook.summary.value || !notebook.filePath()) sendDraftEdit({ action: 'text', block: 0, offset: 0, length: 0, text: '' })
   else showMadeNotebook()
 }
 function runPressed(commands: NotebookRibbonCommand[]) {
@@ -114,9 +114,12 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
       return typed
     },
     ribbonReady: (ribbon) => { pageRibbon = ribbon },
-    handedOver: () => {
+    handedOver: (caretPlaced) => {
       handedOver = true
-      runPressed(pressedMeanwhile.splice(0))
+      const pressed = pressedMeanwhile.splice(0)
+      // no caret to act at: the presses are dropped (never run at an unknown place)
+      if (caretPlaced) runPressed(pressed)
+      else if (pressed.length) console.warn(`[notebooks] ${pressed.length} ribbon press(es) dropped: the editor placed no caret`)
     },
   }
 }
@@ -231,6 +234,8 @@ function sendDraftEdit(action: Parameters<typeof notebook.edit>[0]) {
   draftEdits = draftEdits.then(() => notebook.edit(action)).catch((error) => {
     console.error('[notebooks] typing in a new notebook failed', error)
     showToast(messageOf(error), { variant: 'error', duration: 6000 })
+    // the notebook was not made: the ribbon presses waiting for it go (never run long after, on a later key)
+    if (!notebook.summary.value) pressedMeanwhile.length = 0
   }).finally(() => {
     // every input is in the file (and no IME composing): the page shows it, the caret where the typing ended
     if (--pendingDraftEdits > 0 || draftComposing || session.value) return
