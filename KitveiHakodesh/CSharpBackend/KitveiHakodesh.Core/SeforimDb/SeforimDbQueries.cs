@@ -3720,7 +3720,7 @@ namespace KitveiHakodesh.Core.SeforimDb
     internal readonly record struct ParallelLinkRow(int ReaderLineId, int OtherLineId, int OtherLineIndex, int TypeId);
 
     /// <summary>A TOC entry with its title and line.</summary>
-    internal readonly record struct ParallelTocRow(int Id, string Text, int? LineId, int? LineIndex);
+    internal readonly record struct ParallelTocRow(int Id, string Text, int? LineId, int? LineIndex, int Level);
 
     public sealed partial class SeforimDbQueries
     {
@@ -3960,11 +3960,39 @@ namespace KitveiHakodesh.Core.SeforimDb
                 };
             }
 
+            /// <summary>Diagnostics: whole-level TOC reads and the rows they returned since start (the parity
+            /// rig counts them per resolve).</summary>
+            internal static int TocChildrenReads, TocChildrenRows;
+
             internal List<ParallelTocRow> ReadTocChildren(int parentId)
             {
+                System.Threading.Interlocked.Increment(ref TocChildrenReads);
                 var cmd = Command(SeforimDbSqlStrings.ParallelTocChildren);
                 cmd.Parameters.AddWithValue("@parentId", parentId);
+                var rows = ReadToc(cmd);
+                System.Threading.Interlocked.Add(ref TocChildrenRows, rows.Count);
+                return rows;
+            }
+
+            internal List<ParallelTocRow> ReadTocChildByText(int parentId, int level, (int Min, int Max) ids, string text, string clean)
+            {
+                var cmd = Command(SeforimDbSqlStrings.ParallelTocChildByText);
+                cmd.Parameters.AddWithValue("@parentId", parentId);
+                cmd.Parameters.AddWithValue("@level", level);
+                cmd.Parameters.AddWithValue("@minId", ids.Min);
+                cmd.Parameters.AddWithValue("@maxId", ids.Max);
+                cmd.Parameters.AddWithValue("@text", text);
+                cmd.Parameters.AddWithValue("@clean", clean);
                 return ReadToc(cmd);
+            }
+
+            /// <summary>The book's first and last TOC entry id; (0, -1) when it has none.</summary>
+            internal (int Min, int Max) ReadTocIdBounds(int bookId)
+            {
+                var cmd = Command(SeforimDbSqlStrings.ParallelTocIdBounds);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                using var r = cmd.ExecuteReader();
+                return r.Read() && !r.IsDBNull(0) && !r.IsDBNull(1) ? (r.GetInt32(0), r.GetInt32(1)) : (0, -1);
             }
 
             internal List<ParallelTocRow> ReadTocRoots(int bookId)
@@ -3980,7 +4008,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                     rows.Add(new ParallelTocRow(r.GetInt32(0), r.IsDBNull(1) ? "" : r.GetString(1),
-                        r.IsDBNull(2) ? null : r.GetInt32(2), r.IsDBNull(3) ? null : r.GetInt32(3)));
+                        r.IsDBNull(2) ? null : r.GetInt32(2), r.IsDBNull(3) ? null : r.GetInt32(3), r.GetInt32(4)));
                 return rows;
             }
         }
