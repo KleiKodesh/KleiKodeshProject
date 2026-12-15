@@ -107,6 +107,9 @@
   },
   "semantic": {
     "tab": "Search by meaning",
+    "problem": {
+      "otzariaOtherModel": "Otzaria has a model for search by meaning that this app does not support yet. Otzaria's files are left as they are."
+    },
     "unsupported": {
       "otzariaLibrary": "Semantic search needs a Zayit or Pardes library (Otzaria's vectors are not supported yet).",
       "noLibraryRelease": "This library has no release stamp, so no vectors can be matched to it.",

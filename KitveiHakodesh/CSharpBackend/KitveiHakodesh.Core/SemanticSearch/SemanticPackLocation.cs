@@ -27,6 +27,8 @@ public sealed class SemanticPackStatus
     public long Vectors { get; set; }
     public long Bytes { get; set; }
     public string? Problem { get; set; }
+    /// <summary>A problem the tab words itself (i18n key); <see cref="Problem"/> is then the log text.</summary>
+    public string? ProblemCode { get; set; }
 }
 
 /// <summary>

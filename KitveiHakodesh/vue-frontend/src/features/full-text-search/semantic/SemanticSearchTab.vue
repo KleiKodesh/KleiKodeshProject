@@ -113,7 +113,7 @@ async function deleteSent() {
     <div v-if="checking && !busy" class="dim">{{ t('fullTextSearch.semantic.checking') }}</div>
     <template v-if="status">
       <div v-if="status.unsupported" class="warn">{{ t(`fullTextSearch.semantic.unsupported.${status.unsupported}`) }}</div>
-      <div v-else-if="status.pack.problem" class="warn">{{ status.pack.problem }}</div>
+      <div v-else-if="status.pack.problem" class="warn">{{ status.pack.problemCode ? t(`fullTextSearch.semantic.problem.${status.pack.problemCode}`) : status.pack.problem }}</div>
       <div v-if="hasExtraLibraries && !status.unsupported" class="warn">{{ t('fullTextSearch.semantic.extraLibrariesNote') }}</div>
 
       <!-- Downloading: centered like the HebrewBooks download (PdfReaderPage): status, bar, cancel. -->
