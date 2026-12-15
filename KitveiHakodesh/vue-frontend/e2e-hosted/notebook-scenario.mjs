@@ -781,9 +781,10 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     if (footnotesBefore.length === 0 || footnotesBefore[0] === 'א') throw new Error(`no decimal footnote before the dialog (the footnote check comes first): ${JSON.stringify(footnotesBefore)}`)
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {
-      await page.locator('[data-test="ribbon-tab-references"]').click()
+      // the find bar an earlier check left open lies over the ribbon: presses go to the buttons themselves
+      await page.locator('[data-test="ribbon-tab-references"]').dispatchEvent('click')
       await page.locator('[data-test="ribbon-group-footnotes"]').waitFor({ timeout: 10_000 })
-      await page.locator('[data-test="ribbon-note-dialog"]').click()
+      await page.locator('[data-test="ribbon-note-dialog"]').dispatchEvent('click')
       await page.locator('[data-test="note-dialog"]').waitFor({ timeout: 10_000 })
       await page.locator('[data-test="note-dialog-format"]').selectOption('hebrew1')
       await page.locator('[data-test="note-dialog-apply"]').click()
@@ -793,7 +794,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
         && /<w:footnotePr>(?:(?!<\/w:footnotePr>).)*<w:numFmt w:val="hebrew1"\/>/.test(x.documentXml), 'endnote + hebrew1 footnotes')
       await shot('04b-endnote-hebrew-footnotes')
       // Next Footnote's menu: Previous Endnote lands on the endnote's reference
-      await page.locator('[data-test="ribbon-next-footnote-menu"]').click()
+      await page.locator('[data-test="ribbon-next-footnote-menu"]').dispatchEvent('click')
       await page.locator('.context-menu-item, [role="menuitem"]').filter({ hasText: /Previous Endnote|הערת הסיום הקודמת/ }).first().click()
       await waitFor('Previous Endnote: the caret just before the endnote mark', () => page.evaluate(() => {
         const selection = getSelection()
