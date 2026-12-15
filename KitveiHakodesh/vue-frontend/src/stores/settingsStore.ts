@@ -55,7 +55,8 @@ const KEYS = {
   SETTINGS_FAST_DOC_VIEW_IGNORE_MARGINS: 'fastDocView.ignoreMargins',
   SETTINGS_PDF_FLAT_PAGES: 'pdf.flatPages',
   SETTINGS_FAST_DOC_VIEW_FLAT_PAGES: 'fastDocView.flatPages',
-  SETTINGS_FAST_DOC_VIEW_FORMAT_BAR: 'fastDocView.formatBar',
+  // the ribbon (was the formatting bar, off by default): a new key so an old saved "off" does not hide it
+  SETTINGS_FAST_DOC_VIEW_FORMAT_BAR: 'fastDocView.ribbon',
   SETTINGS_BOOK_FLAT_PAGES: 'text.pagesFlat',
   SETTINGS_COPY_JOIN_LINES: 'copy.joinLines',
   SETTINGS_COPY_SOURCE_POSITION: 'copy.sourcePosition',
@@ -300,7 +301,7 @@ const DEFAULTS = {
   pdfFlatPages: false,
   fastDocViewFlatPages: false,
   /** Editing mode (notebooks): the formatting bar under the toolbar is shown. */
-  fastDocViewFormatBar: false,
+  fastDocViewFormatBar: true,
   bookFlatPages: false,
   // Join the selected lines into one continuous run of text with NO line break
   // between them (default off = keep one line break per source line on paste).

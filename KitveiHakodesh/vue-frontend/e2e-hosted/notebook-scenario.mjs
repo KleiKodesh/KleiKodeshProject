@@ -77,6 +77,8 @@ const toggleOn = (rPr, name) => new RegExp(`<w:${name}(?:\\s+w:val="(?:1|true|on
 export async function runNotebookChecks({ page, check, waitFor, root, consoleErrors, log }) {
   const call = (op, args) => page.evaluate(([o, a]) => window.__khTest.serviceCall(o, a), [op, args])
   const fdv = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
+  // the ribbon shows by default; checks before the Format Painter one ran without it (they find their inputs in the page)
+  await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
   const result = (name, value) => console.log(`RESULT ${name} ${value}`)
   const shot = async (name) => { try { await page.screenshot({ path: path.join(shots, `${name}.png`) }) } catch (e) { log(`screenshot ${name} failed: ${e.message}`) } }
   const shots = path.resolve(process.env.NOTEBOOK_ARTIFACTS ?? path.join(root, 'notebook-artifacts'))
