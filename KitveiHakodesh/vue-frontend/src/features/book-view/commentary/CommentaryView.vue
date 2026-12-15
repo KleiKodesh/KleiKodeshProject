@@ -1171,7 +1171,7 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
             <template #row="{ index }">
               <CommentaryHeader
                 v-if="itemAt(index)?.type === 'header'"
-                :style="itemAt(index) === stickyHeader ? { visibility: 'hidden' } : undefined"
+                :style="index === 0 ? { display: 'none' } : itemAt(index) === stickyHeader ? { visibility: 'hidden' } : undefined"
                 :book-id="(itemAt(index) as any).bookId"
                 :book-title="(itemAt(index) as any).bookTitle"
                 :first-line-index="(itemAt(index) as any).firstLineIndex"
