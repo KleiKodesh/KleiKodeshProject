@@ -205,8 +205,9 @@ export interface FastDocViewParagraphLooks {
   styleId?: string | null
 }
 
-export async function fastDocViewParagraphLooks(documentId: string, block: number): Promise<FastDocViewParagraphLooks> {
-  return (await serviceCall<FastDocViewParagraphLooks>('fastDocViewParagraphLooks', { documentId, block }))!
+/** null: the block is no body paragraph (a table, a note drawn after the text). */
+export async function fastDocViewParagraphLooks(documentId: string, block: number): Promise<FastDocViewParagraphLooks | null> {
+  return (await serviceCall<FastDocViewParagraphLooks>('fastDocViewParagraphLooks', { documentId, block })) ?? null
 }
 
 /**

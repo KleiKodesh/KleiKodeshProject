@@ -573,11 +573,16 @@ public sealed partial class FastDocViewOpenDocuments
             return new FastDocViewNoteText { Lines = docx.NoteText(args.Block, args.Ordinal), NoteId = docx.NoteIdAt(args.Block, args.Ordinal) };
         });
 
-    /// <summary>A paragraph's resolved look (Home > Paragraph's lit buttons, the Paragraph dialog's values).</summary>
-    public FastDocViewParagraphLooks ParagraphLooks(FastDocViewParagraphLooksArgs args) =>
+    /// <summary>
+    /// A paragraph's resolved look (Home > Paragraph's lit buttons, Home > Styles' lit style, the Paragraph dialog's values); null
+    /// for a block that is no body paragraph (a table, a note drawn after the text): the caret's row may be one, no error.
+    /// </summary>
+    public FastDocViewParagraphLooks? ParagraphLooks(FastDocViewParagraphLooksArgs args) =>
         Use(args.DocumentId, document =>
         {
-            DocxParagraphLooks looks = Editable(document).ParagraphLooks(args.Block);
+            DocxParagraphLooks looks;
+            try { looks = Editable(document).ParagraphLooks(args.Block); }
+            catch (DocxEditRefusedException) { return null; }
             return new FastDocViewParagraphLooks
             {
                 Alignment = looks.Alignment, RightToLeft = looks.RightToLeft, IndentStart = looks.IndentStart, IndentEnd = looks.IndentEnd,
