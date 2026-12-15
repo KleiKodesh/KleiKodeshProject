@@ -10,6 +10,8 @@ import type { HomeSuggestionCard as CardData } from '@/features/home/homeSuggest
 import type { FsItem } from './useBookCatalog'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import { fileIcon, fileTitle } from './fsItemFileIcon'
+import { fileActions } from './fileActions'
+import { formatHebrewDay } from '@/utils/hebrewDateTime'
 import { documentIcon } from '@/utils/documentIcons'
 import type { BookRow } from '@/webview-host/queries.types'
 import { useInputListNavigation, countGridColumns } from '@/composables/useInputListNavigation'
@@ -66,8 +68,9 @@ function getTitle(item: FsItem): string {
   return stripCommentaryTarget(item.book.title)
 }
 
-/** A book's second line: its author (not in the title). The extra library it comes from is in the tooltip only. */
+/** A file's second line: its modified date. A book's: its author (not in the title). The extra library it comes from is in the tooltip only. */
 function getInfo(item: FsItem): string {
+  if (item.kind === 'file') return formatHebrewDay(item.file.modifiedDate)
   return item.kind === 'book' ? item.book.authors?.trim() ?? '' : ''
 }
 
@@ -82,11 +85,12 @@ const cards = computed((): CardData[] =>
     title: getTitle(item),
     path: getSecondaryLine(item),
     info: getInfo(item) || undefined,
-    tooltipExtra: item.kind === 'book' ? item.book.library?.trim() || undefined : undefined,
+    tooltipExtra: item.kind === 'file' ? item.file.path : item.kind === 'book' ? item.book.library?.trim() || undefined : undefined,
     icon: item.kind === 'folder' ? FOLDER_ICON : item.kind === 'file' ? markRaw(fileIcon(item.file).icon20)
       : asNotebooks ? NOTEBOOK_ICON : isExtensionLibraryId(item.book.id) ? extensionLibraryIcon(item.book.id) : BOOK_ICON,
     color: item.kind === 'folder' ? documentIcon('folder').color : item.kind === 'file' ? fileIcon(item.file).color
       : asNotebooks ? NOTEBOOK.color : '#B5451B',
+    extraActions: item.kind === 'file' ? fileActions(item.file.path) : undefined,
     ...(item.kind === 'folder' && props.canRemove?.(item.node)
       ? { remove: () => emit('removeFolder', item.node), removeTitle: t('userSpace.removeRoot') }
       : {}),

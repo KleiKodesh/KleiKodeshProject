@@ -11,7 +11,8 @@ import { wantsNewTab, withNewTabHint, OPEN_IN_NEW_TAB_HINT_HE } from '@/composab
 import type { BooksView } from '@/stores/settingsStore'
 import { dotPath } from './dotPath'
 import { bookTagsLine } from './bookTagsLine'
-import { fileIcon, fileTitle, fileFolder } from './fsItemFileIcon'
+import { fileIcon, fileTitle, fileFolder, fileTooltip } from './fsItemFileIcon'
+import FileRowSide from './FileRowSide.vue'
 import type { LocalFileItem } from './bookCatalogTree'
 
 const props = defineProps<{
@@ -76,7 +77,7 @@ const itemTitle = (item: SearchFsItem) =>
 const itemToc = (item: SearchFsItem) => (item.kind === 'toc' ? dotPath(item.tocPath) : '')
 
 function itemTooltip(item: SearchFsItem): string {
-  if (item.kind === 'file') return withNewTabHint(item.file.path, OPEN_IN_NEW_TAB_HINT_HE)
+  if (item.kind === 'file') return fileTooltip(item.file)
   // The row as shown, in full, one thing per line: title, the matched section, author, categories.
   const parts = [itemTitle(item), itemToc(item), item.book.authors?.trim(), dotPath(item.book.parentPath), itemLibrary(item)].filter(Boolean)
   return withNewTabHint(parts.join('\n'), OPEN_IN_NEW_TAB_HINT_HE)
@@ -119,7 +120,7 @@ function selectListItem(i: number, event?: MouseEvent) {
         <div v-if="source.itemAt(index)" class="row" data-nav-item :title="itemTooltip(source.itemAt(index)!)">
           <div
             class="fs-item"
-            :class="{ 'is-focused': listActiveIndex === index }"
+            :class="{ 'file-row': source.itemAt(index)!.kind === 'file', 'is-focused': listActiveIndex === index }"
             @mousedown.prevent
             @click="selectListItem(index, $event)"
             @auxclick.middle="selectListItem(index, $event)"
@@ -132,6 +133,7 @@ function selectListItem(i: number, event?: MouseEvent) {
               <span class="item-title">{{ itemTitle(source.itemAt(index)!) }}<span v-if="itemToc(source.itemAt(index)!)" class="item-toc"> · {{ itemToc(source.itemAt(index)!) }}</span></span>
               <span v-if="itemPath(source.itemAt(index)!)" class="item-path">{{ itemPath(source.itemAt(index)!) }}</span>
             </span>
+            <FileRowSide v-if="source.itemAt(index)!.kind === 'file'" :file="(source.itemAt(index) as FileSearchFsItem).file" :active="listActiveIndex === index" />
           </div>
         </div>
       </template>

@@ -6,7 +6,8 @@ import { useFolderReorder } from './useFolderReorder'
 import BookGlyph from '@/components/BookGlyph.vue'
 import type { FsItem } from './useBookCatalog'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
-import { fileIcon, fileTitle } from './fsItemFileIcon'
+import { fileIcon, fileTitle, fileTooltip } from './fsItemFileIcon'
+import FileTileActions from './FileTileActions.vue'
 import type { BookRow } from '@/webview-host/queries.types'
 import { useInputListNavigation, countGridColumns } from '@/composables/useInputListNavigation'
 import { wantsNewTab, withNewTabHint, OPEN_IN_NEW_TAB_HINT_HE } from '@/composables/useOpenInNewTab'
@@ -45,7 +46,7 @@ function getTitle(item: FsItem) {
 
 // Books open in a tab (so they get the new-tab hint); folders just navigate in.
 function getTooltip(item: FsItem) {
-  if (item.kind === 'file') return withNewTabHint(item.file.path, OPEN_IN_NEW_TAB_HINT_HE)
+  if (item.kind === 'file') return fileTooltip(item.file)
   if (item.kind === 'folder') return item.node.title
   // As the list row: title, author, categories, library - one per line.
   const lines = [item.book.title, item.book.authors?.trim(), dotPath(item.book.parentPath), item.book.library?.trim()].filter(Boolean)
@@ -100,7 +101,7 @@ function selectItem(i: number, event?: MouseEvent) {
       class="tile"
       data-nav-item
       tabindex="-1"
-      :class="{ 'is-focused': focusedIndex === i, 'is-drop-target': item.kind === 'folder' && reorder.over.value === item.node, 'is-offline': item.kind === 'folder' && item.node.offline }"
+      :class="{ 'file-row': item.kind === 'file', 'is-focused': focusedIndex === i, 'is-drop-target': item.kind === 'folder' && reorder.over.value === item.node, 'is-offline': item.kind === 'folder' && item.node.offline }"
       :title="getTooltip(item)"
       v-bind="item.kind === 'folder' ? reorder.targetAttrs(item.node) : {}"
       @mousedown.prevent
@@ -133,6 +134,7 @@ function selectItem(i: number, event?: MouseEvent) {
       >
         <IconArrowMove20Regular />
       </span>
+      <FileTileActions v-if="item.kind === 'file'" :file="item.file" :active="focusedIndex === i" />
       <span v-if="focusedIndex === i" class="tile-expanded" aria-hidden="true">
         <div v-if="item.kind === 'file'" class="tile-icon file-icon" :style="{ color: fileIcon(item.file).color }">
           <component :is="fileIcon(item.file).icon20" />

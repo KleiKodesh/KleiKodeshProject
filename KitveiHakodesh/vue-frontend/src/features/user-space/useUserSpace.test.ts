@@ -40,7 +40,7 @@ vi.mock('@/webview-host/bridge', () => ({
     const file = drive.file
     if (drive.hold) await new Promise<void>((resolve) => drive.held.push(resolve))
     const folders = /\\docs$/i.test(path) ? ['sub'] : /\\sub$/i.test(path) && drive.deep ? ['deep'] : []
-    return { folders, folderTitles: folders.map(() => ''), files: [file], fileTitles: [''] }
+    return { folders, folderTitles: folders.map(() => ''), files: [file], fileTitles: [''], fileDates: [0] }
   },
 }))
 vi.mock('@/webview-host/seforimApi', () => ({ getCategoryContents: async () => ({ folders: [], books: [] }), getCategoryChain: async () => [] }))

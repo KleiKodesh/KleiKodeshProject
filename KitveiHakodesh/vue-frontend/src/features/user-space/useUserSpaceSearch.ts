@@ -64,7 +64,7 @@ export function useUserSpaceSearch(searchQuery: Ref<string>, roots: Ref<UserSpac
     hits.forEach((hit, i) => {
       if (hit.filePath) {
         const cut = Math.max(hit.filePath.lastIndexOf('\\'), hit.filePath.lastIndexOf('/'))
-        items.push({ uid: `p-${hit.filePath}`, kind: 'file', file: { path: hit.filePath, name: hit.filePath.substring(cut + 1), title: hit.title || undefined, folderTitle: hit.displayFolder || undefined } })
+        items.push({ uid: `p-${hit.filePath}`, kind: 'file', file: { path: hit.filePath, name: hit.filePath.substring(cut + 1), title: hit.title || undefined, folderTitle: hit.displayFolder || undefined, modifiedDate: hit.modifiedDate } })
         return
       }
       // The hit stays thin; the row's book details are asked for when the row renders.

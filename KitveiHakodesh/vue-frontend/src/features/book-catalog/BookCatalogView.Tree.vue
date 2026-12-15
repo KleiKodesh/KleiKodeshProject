@@ -12,7 +12,8 @@ import { useResizeObserver } from '@vueuse/core'
 import { useFolderReorder } from './useFolderReorder'
 import BookGlyph from '@/components/BookGlyph.vue'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
-import { fileIcon, fileTitle } from './fsItemFileIcon'
+import { fileIcon, fileTitle, fileTooltip } from './fsItemFileIcon'
+import FileRowSide from './FileRowSide.vue'
 import type { BookRow } from '@/webview-host/queries.types'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import { wantsNewTab, withNewTabHint, OPEN_IN_NEW_TAB_HINT_HE } from '@/composables/useOpenInNewTab'
@@ -163,7 +164,7 @@ function getTitle(row: TreeRow) {
   return row.kind === 'folder' ? row.node.title : titleWithAuthor(row.book.title, row.book.authors)
 }
 function getTooltip(row: TreeRow) {
-  if (row.kind === 'file') return withNewTabHint(row.file.path, OPEN_IN_NEW_TAB_HINT_HE)
+  if (row.kind === 'file') return fileTooltip(row.file)
   return row.kind === 'folder' ? row.node.title : withNewTabHint(row.book.title, OPEN_IN_NEW_TAB_HINT_HE)
 }
 
@@ -265,7 +266,7 @@ function selectRow(index: number, event?: MouseEvent) {
         class="fs-item"
         data-nav-item
         :data-testid="`tree-${row.kind}`"
-        :class="{ 'is-focused': focusedIndex === index, 'is-drop-target': row.kind === 'folder' && reorder.over.value === row.node, 'is-offline': row.kind === 'folder' && row.node.offline }"
+        :class="{ 'file-row': row.kind === 'file', 'is-focused': focusedIndex === index, 'is-drop-target': row.kind === 'folder' && reorder.over.value === row.node, 'is-offline': row.kind === 'folder' && row.node.offline }"
         :style="{ '--level': row.level }"
         :title="getTooltip(row)"
         v-bind="row.kind === 'folder' ? reorder.targetAttrs(row.node) : {}"
@@ -292,6 +293,7 @@ function selectRow(index: number, event?: MouseEvent) {
           <BookGlyph v-else :book-id="row.book.id" />
         </span>
         <span class="title" data-testid="tree-title">{{ getTitle(row) }}</span>
+        <FileRowSide v-if="row.kind === 'file'" :file="row.file" :active="focusedIndex === index" />
         <span
           v-if="row.kind === 'folder' && canRemove?.(row.node)"
           class="row-move"

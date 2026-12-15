@@ -19,6 +19,8 @@ public static class LocalFolderListing
         /// <summary>Hebrew names parallel to <see cref="Folders"/> / <see cref="Files"/> ("" = show the name itself): Torat Emet folders under an install's Books folder.</summary>
         public List<string> FolderTitles { get; } = new();
         public List<string> FileTitles { get; } = new();
+        /// <summary>Last modified times parallel to <see cref="Files"/>, Unix milliseconds.</summary>
+        public List<long> FileDates { get; } = new();
         /// <summary>Set when the folder itself could not be read (missing, no access).</summary>
         public string? Error { get; set; }
     }
@@ -26,6 +28,7 @@ public static class LocalFolderListing
     public static Listing List(string folder)
     {
         var result = new Listing();
+        var dates = new Dictionary<string, long>();
         try
         {
             var dir = new DirectoryInfo(folder);
@@ -39,7 +42,11 @@ public static class LocalFolderListing
                 // Hidden and system entries ($Recycle.Bin, desktop.ini...) are not the user's books.
                 if ((entry.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
                 if (entry is DirectoryInfo) result.Folders.Add(entry.Name);
-                else if (LocalFileOpenRules.IsSupported(entry.FullName, out _)) result.Files.Add(entry.Name);   // full path: .xml is told apart by content
+                else if (LocalFileOpenRules.IsSupported(entry.FullName, out _))   // full path: .xml is told apart by content
+                {
+                    result.Files.Add(entry.Name);
+                    dates[entry.Name] = new DateTimeOffset(entry.LastWriteTimeUtc).ToUnixTimeMilliseconds();   // came with the enumeration, no extra read
+                }
             }
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
@@ -48,6 +55,7 @@ public static class LocalFolderListing
         }
         FillTitlesAndSort(folder, result.Folders, result.FolderTitles, isFolder: true);
         FillTitlesAndSort(folder, result.Files, result.FileTitles, isFolder: false);
+        foreach (var name in result.Files) result.FileDates.Add(dates[name]);
         return result;
     }
 

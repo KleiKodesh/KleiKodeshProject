@@ -2,7 +2,8 @@
 import { ref, watch } from 'vue'
 import BookGlyph from '@/components/BookGlyph.vue'
 import type { BookCatalogSearchSource, FileSearchFsItem, SearchFsItem } from './useBookCatalogSearch'
-import { fileIcon, fileTitle } from './fsItemFileIcon'
+import { fileIcon, fileTitle, fileTooltip } from './fsItemFileIcon'
+import FileTileActions from './FileTileActions.vue'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import WindowedCardGrid from '@/components/WindowedCardGrid.vue'
 import { wantsNewTab, withNewTabHint, OPEN_IN_NEW_TAB_HINT_HE } from '@/composables/useOpenInNewTab'
@@ -38,7 +39,7 @@ const itemTitle = (item: SearchFsItem) => {
 }
 
 function itemTooltip(item: SearchFsItem): string {
-  if (item.kind === 'file') return withNewTabHint(item.file.path, OPEN_IN_NEW_TAB_HINT_HE)
+  if (item.kind === 'file') return fileTooltip(item.file)
   const title = item.kind === 'toc' ? `${item.book.title} / ${item.tocPath}` : item.book.title
   const parts = [title]
   if (item.book.authors) parts.push(item.book.authors)
@@ -71,7 +72,7 @@ defineExpose({
       class="tile"
       data-nav-item
       tabindex="-1"
-      :class="{ 'is-focused': focusedIndex === i }"
+      :class="{ 'file-row': isFile(i), 'is-focused': focusedIndex === i }"
       :title="itemTooltip(source.itemAt(i)!)"
       @mousedown.prevent
       @click="selectItem(i, $event)"
@@ -80,6 +81,7 @@ defineExpose({
       <div v-if="isFile(i)" class="tile-icon file-icon" :style="{ color: fileIcon(fileOf(i)).color }"><component :is="fileIcon(fileOf(i)).icon20" /></div>
         <div v-else class="tile-icon"><BookGlyph :book-id="(source.itemAt(i) as Exclude<SearchFsItem, { kind: 'file' }>).book.id" /></div>
       <span class="tile-label"><span class="tile-label-text">{{ itemTitle(source.itemAt(i)!) }}</span></span>
+      <FileTileActions v-if="isFile(i)" :file="fileOf(i)" :active="focusedIndex === i" />
       <span v-if="focusedIndex === i" class="tile-expanded" aria-hidden="true">
         <div v-if="isFile(i)" class="tile-icon file-icon" :style="{ color: fileIcon(fileOf(i)).color }"><component :is="fileIcon(fileOf(i)).icon20" /></div>
         <div v-else class="tile-icon"><BookGlyph :book-id="(source.itemAt(i) as Exclude<SearchFsItem, { kind: 'file' }>).book.id" /></div>

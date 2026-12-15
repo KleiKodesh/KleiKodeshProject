@@ -840,7 +840,7 @@ export function userSpaceVolumesStream(signal?: AbortSignal): AsyncGenerator<{ v
 }
 
 /** One `userSpaceSearch` hit: a catalog hit (bookId > 0, tocPath "" for a book title) or a file (filePath). */
-export type UserSpaceSearchHit = { bookId: number; lineIndex: number; tocPath: string; filePath: string; title?: string; displayFolder?: string }
+export type UserSpaceSearchHit = { bookId: number; lineIndex: number; tocPath: string; filePath: string; title?: string; displayFolder?: string; /** A file hit: last modified, Unix ms; 0 = unknown. */ modifiedDate?: number }
 
 /** Result of `userSpaceSearch`. The not-ready fields mean what they mean on CatalogTocSearchResult. */
 export type UserSpaceSearchResult = Omit<CatalogTocSearchResult, 'results'> & { hits: UserSpaceSearchHit[] }
@@ -1704,6 +1704,8 @@ export interface LocalFolderListing {
   /** Hebrew names parallel to folders / files ("" = show the name): Torat Emet folders (Core ToratEmetNames). */
   folderTitles: string[]
   fileTitles: string[]
+  /** Last modified times parallel to files, Unix ms. */
+  fileDates: number[]
   /** Set when the folder could not be read (missing, no access). */
   error?: string
 }
@@ -1715,9 +1717,9 @@ export interface LocalFolderListing {
 export async function listLocalFolder(folderPath: string): Promise<LocalFolderListing> {
   try {
     const r = await serviceCall<Partial<LocalFolderListing>>('listLocalFolder', { value: folderPath })
-    return { folders: r?.folders ?? [], files: r?.files ?? [], folderTitles: r?.folderTitles ?? [], fileTitles: r?.fileTitles ?? [], error: r?.error ?? undefined }
+    return { folders: r?.folders ?? [], files: r?.files ?? [], folderTitles: r?.folderTitles ?? [], fileTitles: r?.fileTitles ?? [], fileDates: r?.fileDates ?? [], error: r?.error ?? undefined }
   } catch (err) {
-    return { folders: [], files: [], folderTitles: [], fileTitles: [], error: err instanceof Error ? err.message : String(err) }
+    return { folders: [], files: [], folderTitles: [], fileTitles: [], fileDates: [], error: err instanceof Error ? err.message : String(err) }
   }
 }
 

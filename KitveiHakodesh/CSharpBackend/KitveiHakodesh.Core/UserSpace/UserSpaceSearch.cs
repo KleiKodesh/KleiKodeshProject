@@ -23,6 +23,8 @@ public sealed class UserSpaceSearchHit
     public string Title { get; set; } = "";
     /// <summary>A file hit: the folder line with the Hebrew folder names (Torat Emet under an install's Books); empty = the folder as it is.</summary>
     public string DisplayFolder { get; set; } = "";
+    /// <summary>A file hit: last modified, Unix milliseconds, as the file index stores it; 0 = unknown.</summary>
+    public long ModifiedDate { get; set; }
 }
 
 /// <summary>Result of a UserSpace search (userSpaceSearch wire shape). The not-ready fields
@@ -126,7 +128,7 @@ public static class UserSpaceSearch
         var ranked = new List<Ranked>();
         if (catalogHits is not null)
             foreach (var hit in catalogHits)
-                ranked.Add(new Ranked(hit.Keys, hit.Level, hit.TreeOrder, CatalogRootIndex(hit, roots), hit, ""));
+                ranked.Add(new Ranked(hit.Keys, hit.Level, hit.TreeOrder, CatalogRootIndex(hit, roots), hit, "", 0));
 
         foreach (var entry in fileEntries)
         {
@@ -136,7 +138,7 @@ public static class UserSpaceSearch
             int rootIndex = FolderRootIndex(path, roots);
             if (rootIndex < 0) continue;   // cannot happen: the index filter matched a root
             // A file is a book-title hit: level 0.
-            ranked.Add(new Ranked(entry.Keys, 0, 0, rootIndex, null, path));
+            ranked.Add(new Ranked(entry.Keys, 0, 0, rootIndex, null, path, long.TryParse(entry.DateMs, out long modified) ? modified : 0));
         }
 
         var tokens = SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
@@ -168,7 +170,7 @@ public static class UserSpaceSearch
             var r = ranked[i];
             hits.Add(r.Hit is not null
                 ? new UserSpaceSearchHit { BookId = r.Hit.BookId, LineIndex = r.Hit.LineIndex, TocPath = r.Hit.TocPath }
-                : new UserSpaceSearchHit { BookId = 0, LineIndex = -1, FilePath = r.FilePath, Title = LocalFiles.ToratEmet.ToratEmetNames.FileTitle(r.FilePath) ?? "", DisplayFolder = LocalFiles.ToratEmet.ToratEmetNames.DisplayFolder(System.IO.Path.GetDirectoryName(r.FilePath)) });
+                : new UserSpaceSearchHit { BookId = 0, LineIndex = -1, FilePath = r.FilePath, Title = LocalFiles.ToratEmet.ToratEmetNames.FileTitle(r.FilePath) ?? "", DisplayFolder = LocalFiles.ToratEmet.ToratEmetNames.DisplayFolder(System.IO.Path.GetDirectoryName(r.FilePath)), ModifiedDate = r.ModifiedDate });
         }
         return hits;
     }
@@ -206,7 +208,7 @@ public static class UserSpaceSearch
         return resolved;
     }
 
-    private readonly record struct Ranked(RankKeys Keys, int Level, long TreeOrder, int RootIndex, CatalogTocHit? Hit, string FilePath);
+    private readonly record struct Ranked(RankKeys Keys, int Level, long TreeOrder, int RootIndex, CatalogTocHit? Hit, string FilePath, long ModifiedDate);
 
     /// <summary>The first root, in the user's order, that is a category above the hit's book.</summary>
     private static int CatalogRootIndex(CatalogTocHit hit, IReadOnlyList<UserSpaceRoot> roots)

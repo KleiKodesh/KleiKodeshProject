@@ -49,7 +49,7 @@ const shownTitle = computed(() =>
   isLongTitle.value ? props.card.title.replace(/\s+על\s+/g, ' ') : props.card.title,
 )
 
-const actions = computed(() => !!props.card.pinning || !!props.card.remove)
+const actions = computed(() => !!props.card.pinning || !!props.card.remove || !!props.card.extraActions?.length)
 
 const isRemoving = ref(false)
 
@@ -210,6 +210,18 @@ function onRemove() {
 
     <div v-if="actions" class="card-actions">
       <button
+        v-for="action in card.extraActions"
+        :key="action.key"
+        type="button"
+        class="card-action card-action--extra"
+        tabindex="-1"
+        :title="action.title"
+        :aria-label="action.title"
+        @click.stop="action.run()"
+      >
+        <component :is="action.icon" />
+      </button>
+      <button
         v-if="card.pinning"
         type="button"
         class="card-action card-action--pin"
@@ -231,6 +243,7 @@ function onRemove() {
         <IconArrowMove20Regular />
       </span>
       <button
+        v-if="card.pinning || card.remove"
         type="button"
         class="card-action card-action--remove"
         tabindex="-1"
@@ -394,6 +407,7 @@ function onRemove() {
     transform: scale(1.2);
   }
 }
+.card-action--extra,
 .card-action--remove {
   color: var(--text-secondary);
 }
