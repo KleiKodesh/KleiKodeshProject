@@ -41,7 +41,19 @@ const hostWindow = useHostWindow()
 const notebook = useNotebookDocument()
 /** A file of the user's own opened with edits an earlier session did not save (a crash): restored or dropped, as the PDF page asks. */
 const askingRecovered = ref(false)
-const { reportSaveFailed, messageOf } = useNotebookNotices(notebook, () => !!props.location.filePath, () => { askingRecovered.value = true })
+/** Edits an earlier session did not save, kept as this separate file: the file itself was changed in another program since. */
+const rescuedPath = ref<string | null>(null)
+function rescuedTold() {
+  rescuedPath.value = null
+  notebook.rescuedTold()
+}
+function openRescued() {
+  const localFilePath = rescuedPath.value!
+  rescuedTold()
+  const localFileName = localFilePath.replace(/^.*[\\/]/, '')
+  useTabStore().openTab({ route: '/fast-doc-view', title: localFileName.replace(/\.docx$/i, ''), localFileName, localFilePath })
+}
+const { reportSaveFailed, messageOf } = useNotebookNotices(notebook, () => !!props.location.filePath, () => { askingRecovered.value = true }, (path) => { rescuedPath.value = path })
 function keepRecovered() {
   askingRecovered.value = false
   notebook.keepRecovered()
@@ -494,6 +506,11 @@ function saveNow(event: KeyboardEvent) {
       v-if="askingRecovered" :title="$t('fastDocView.saveFile.recoveredTitle')" :desc="$t('fastDocView.saveFile.recoveredText', { name: props.location.title })"
       :extra-label="$t('fastDocView.saveFile.recoveredRestore')" :confirm-label="$t('fastDocView.saveFile.recoveredDiscard')" enter-action="extra" take-focus
       @extra="keepRecovered" @confirm="dropRecovered" @cancel="keepRecovered"
+    />
+    <ConfirmDialog
+      v-if="rescuedPath" :title="$t('notebooks.rescued.title')" :desc="$t('notebooks.rescued.text', { name: props.location.title, path: rescuedPath })"
+      :extra-label="$t('notebooks.rescued.open')" :cancel-label="$t('components.close')" no-confirm enter-action="cancel" take-focus
+      @extra="openRescued" @cancel="rescuedTold"
     />
     <!-- keyed by the file: FastDocViewPage reads its file once -->
     <FastDocViewPage v-if="session" :key="session.filePath" :editing="session" />
