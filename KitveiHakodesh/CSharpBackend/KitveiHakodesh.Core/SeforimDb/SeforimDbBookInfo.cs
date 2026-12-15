@@ -20,6 +20,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 string banner = ExpandBannerTitle(data.BannerText, data.BannerBookTitle ?? "");
                 if (banner.Trim().Length > 0) book.PublisherBanner = banner;
             }
+            SetBackLinkFlags(book, id);
             return book;
         }
     }

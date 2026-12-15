@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using KitveiHakodesh.Core.SeforimDbFullTextSearch;
+using KitveiHakodesh.Core.Settings;
 
 namespace KitveiHakodesh.Core.SeforimDb
 {
@@ -24,7 +25,9 @@ namespace KitveiHakodesh.Core.SeforimDb
     /// Extra library (external_link, targets named by title): counts per (target, title, type) are
     /// aggregated in SQL (ExternalLinkGroupCounts), only those distinct titles are resolved to
     /// books, and a window reads its positions by LIMIT/OFFSET over the group's ordered target
-    /// lines (ExternalLinkGroupWindow). Facts (title, folder, tree order) are read for the books
+    /// lines (ExternalLinkGroupWindow). A main book's lines also get the extra libraries' books that
+    /// link to them, read the same way from each library's back-link index (SeforimDbLibraryBackLinks.cs).
+    /// Facts (title, folder, tree order) are read for the books
     /// of the list - small metadata the order and the filter need.
     ///
     /// THINKING (Core/CLAUDE.md 5): no SQL; every read goes through the calls layer
@@ -83,6 +86,10 @@ namespace KitveiHakodesh.Core.SeforimDb
             public LibrarySelection? Library;
             /// <summary>The selection names an extra library that is not there (or has no external links).</summary>
             public bool Nothing;
+            /// <summary>Main-library selection: its lines, for the extra libraries' links to them (SeforimDbLibraryBackLinks.cs).</summary>
+            public BackLinkTarget? BackTarget;
+            /// <summary>The extra libraries whose back-link index is ready: (slot, index file).</summary>
+            public List<(int Slot, string Path)> BackIndexes = new();
         }
 
         /// <summary>A line change: the panel's list as metadata, its start row, and the window there.</summary>
@@ -240,6 +247,12 @@ namespace KitveiHakodesh.Core.SeforimDb
                          context.TypeMap, context.Catalog, context.DependantTypeIds))
                 if (groupOf.TryGetValue((row.BookId, row.Canon), out int g))
                     runs.Add(new GroupRun(g, row.FirstLineIndex, row.LastLineIndex, row.Position));
+            for (int i = 0; i < groups.Count; i++)
+            {
+                if (groups[i].Placeholder || groups[i].BookId < SeforimDbLibraryId.SmallIdBand) continue;
+                foreach (var (first, last, position) in BackLinkGroupRuns(context, groups[i].BookId, groups[i].Type))
+                    runs.Add(new GroupRun(i, first, last, position));
+            }
             return runs;
         }
 
@@ -288,6 +301,12 @@ namespace KitveiHakodesh.Core.SeforimDb
                     RememberCatalogCommentaryBookIds(selection.BookId, catalog);
                 }
                 context.Catalog = catalog;
+            }
+            if (SeforimDbAdditionalLibraries.GetAll().Count > 0)
+            {
+                context.BackIndexes = ReadyBackLinkIndexes();
+                if (context.BackIndexes.Count > 0)
+                    context.BackTarget = BackLinkTargetOf(context.LineIds, selection.BookId, selection.FromIndex, selection.ToIndex);
             }
             return context;
         }
@@ -417,6 +436,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             ReadCommentaryGroupCounts(context.LineIds, context.BookId, context.FromIndex, context.ToIndex,
                     context.TypeMap, context.Catalog, context.DependantTypeIds)
                 .Select(c => new CountedGroup(c.BookId, c.Canon, c.LineCount, c.FirstDir, new List<ExternalLinkGroupKey>()))
+                .Concat(BackLinkGroupCounts(context))
                 .ToList();
 
         /// <summary>
@@ -555,7 +575,27 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
             else
             {
-                var wants = ranges.Where(r => !r.Placeholder && !string.IsNullOrEmpty(r.Type))
+                // An extra library's book linking to these lines: its rows from that library's back-link index.
+                foreach (var range in ranges.Where(r => !r.Placeholder && r.BookId >= SeforimDbLibraryId.SmallIdBand))
+                {
+                    int from = Math.Max(0, range.FromPos);
+                    var indexes = BackLinkGroupWindow(context, range.BookId, range.Type, from, Math.Max(0, range.ToPos - from));
+                    int firstIndex = from == 0 && indexes.Count > 0 ? indexes[0]
+                        : BackLinkGroupWindow(context, range.BookId, range.Type, 0, 1).FirstOrDefault(-1);
+                    var ids = LineIdsByIndexesAcrossLibraries(range.BookId, firstIndex >= 0 ? indexes.Append(firstIndex).ToList() : indexes);
+                    for (int k = 0; k < indexes.Count; k++)
+                        answer.Rows.Add(new CommentaryWindowRow
+                        {
+                            GroupIndex = range.GroupIndex, Position = from + k,
+                            LineId = ids.TryGetValue(indexes[k], out long id) ? id : 0, LineIndex = indexes[k],
+                        });
+                    if (firstIndex >= 0)
+                    {
+                        long firstId = ids.TryGetValue(firstIndex, out long f) ? f : 0;
+                        spans[range.GroupIndex] = (firstId, firstIndex, firstId, firstId, 1);
+                    }
+                }
+                var wants = ranges.Where(r => !r.Placeholder && !string.IsNullOrEmpty(r.Type) && r.BookId < SeforimDbLibraryId.SmallIdBand)
                     .Select(r => new CommentaryGroupWant(r.BookId, r.Type, Math.Max(0, r.FromPos), Math.Max(0, r.ToPos))).ToList();
                 var rows = ReadCommentaryGroupRows(context.LineIds, context.BookId, context.FromIndex, context.ToIndex,
                     context.TypeMap, context.Catalog, context.DependantTypeIds, wants);
