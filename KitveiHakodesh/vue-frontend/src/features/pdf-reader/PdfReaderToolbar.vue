@@ -32,7 +32,7 @@ import {
   IconTextT20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import type { CommentarySlot } from '@/features/book-view/bookViewTypes'
-import { ownBookNameCandidates } from '@/features/book-view/commentary/useDocumentCommentaryPanels'
+import { ownBookNameCandidates, ownBookTitleCandidates } from '@/features/book-view/commentary/useDocumentCommentaryPanels'
 import { commentaryPanelButtons, type CommentaryPanelsControls } from '@/features/book-view/commentary/commentaryPanelButtons'
 import { revealFileInFolder } from '@/webview-host/bridge'
 import { usePressRepeat } from '@/composables/usePressRepeat'
@@ -180,15 +180,17 @@ watch(
     sourceBookId,
     () => paneNavigation.activeTab.localFileHbBookId,
     () => props.filePath,
-    () => paneNavigation.activeTab.localFileHbBookTitle ?? paneNavigation.activeTab.localFileName,
+    () => paneNavigation.activeTab.localFileHbBookTitle,
+    () => paneNavigation.activeTab.localFileName,
   ] as const,
-  async ([sourceId, hbId, filePath, name], _previous, onCleanup) => {
+  async ([sourceId, hbId, filePath, hbTitle, fileName], _previous, onCleanup) => {
     let stale = false
     onCleanup(() => { stale = true })
     foundTextBooks.value = []
-    if (sourceId != null || (!hbId && !filePath && !name)) return
+    if (sourceId != null || (!hbId && !filePath && !fileName)) return
+    const names = hbTitle ? ownBookTitleCandidates(hbTitle) : fileName ? ownBookNameCandidates(fileName) : []
     try {
-      const books = await getScannedEditionTextBooks({ hbId, filePath, names: name ? ownBookNameCandidates(name) : [] })
+      const books = await getScannedEditionTextBooks({ hbId, filePath, names })
       if (!stale) foundTextBooks.value = books
     } catch (error) {
       console.error('[pdf-reader] finding the text book of the PDF failed', { hbId, filePath, error })

@@ -92,9 +92,19 @@ public sealed class HebrewBooksService : IDisposable
     }
 
     /// <summary>The ids of the library's text books the map links this HebrewBooks scan to; empty when none or no map.</summary>
-    public List<int> TextBooksOf(string? hbId) =>
-        int.TryParse(hbId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int id)
-            ? CurrentMap()?.TextBooksOf(id) ?? [] : [];
+    public List<int> TextBooksOf(string? hbId)
+    {
+        if (!int.TryParse(hbId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int id)) return [];
+        try
+        {
+            return CurrentMap()?.TextBooksOf(id) ?? [];
+        }
+        catch (Exception ex)   // an unreadable map must not hide the reader's own attachments or the name match
+        {
+            _logger.LogError(ex, "Reading the text books of HebrewBooks {Id} failed", id);
+            return [];
+        }
+    }
 
     /// <summary>The HebrewBooks id of a {id}.pdf directly in the user's HebrewBooks folder or the app's cache; else null.</summary>
     public static string? BookIdOfFile(string path, string? localFolder)

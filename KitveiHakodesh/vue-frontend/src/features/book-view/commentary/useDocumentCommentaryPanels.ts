@@ -27,21 +27,25 @@ type ViewRef = () => CommentaryViewInstance | null
 
 /** The library titles a file's name may stand for, best first: the part after "על", the name without it, the name. */
 export function bookNameCandidates(fileName: string): string[] {
-  const { name, words } = fileNameWords(fileName)
+  const words = fileTitle(fileName).split(' ')
   const at = words.indexOf('על')
   return [...new Set([at >= 0 ? words.slice(at + 1).join(' ') : '', ...ownBookNameCandidates(fileName).reverse()].filter(Boolean))]
 }
 
 /** The titles of the book the file itself is (a commentary "X על Y" is X's book, never Y): the name, then without "על". */
 export function ownBookNameCandidates(fileName: string): string[] {
-  const { name, words } = fileNameWords(fileName)
-  return [...new Set([name, words.filter((word) => word !== 'על').join(' ')].filter(Boolean))]
+  return ownBookTitleCandidates(fileTitle(fileName))
 }
 
-function fileNameWords(fileName: string): { name: string; words: string[] } {
+/** The same for a book's title (a catalog's, not a file name: its dots and slashes are its own). */
+export function ownBookTitleCandidates(title: string): string[] {
+  return [...new Set([title, title.split(' ').filter((word) => word !== 'על').join(' ')].filter(Boolean))]
+}
+
+/** A file's name without its folder and extension, its underscores as spaces. */
+function fileTitle(fileName: string): string {
   const base = fileName.substring(Math.max(fileName.lastIndexOf('\\'), fileName.lastIndexOf('/')) + 1)
-  const name = base.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim()
-  return { name, words: name.split(' ') }
+  return base.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim()
 }
 
 export function useDocumentCommentaryPanels(options: {
