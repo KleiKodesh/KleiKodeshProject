@@ -90,7 +90,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             var ownLinked = new HashSet<int>(ownForward.Select(f => f.Item1));
             foreach (int extra in bases.BooksBasedOn(new[] { bookId }))
                 if (extra != bookId && ownLinked.Add(extra)) ownForward.Add((extra, commentaryTypeId));
-            var ownGroups = BuildStaticGroups(ownForward, bases.BasesOf(new[] { bookId })[bookId], typeNames, facts);
+            var ownGroups = BuildStaticGroups(ownForward, bases.BasesOfOpenBook(bookId), typeNames, facts);
 
             // Its base texts, once each, in list order.
             var sourceIds = new List<int>();

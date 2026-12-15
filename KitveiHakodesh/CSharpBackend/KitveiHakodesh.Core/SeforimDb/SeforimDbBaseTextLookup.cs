@@ -9,7 +9,8 @@ namespace KitveiHakodesh.Core.SeforimDb
     /// A book's bases are its rows in the library's <c>book_base_text</c> table; a book with no
     /// row there (and every book on a library without the table - Zayit) takes the books that
     /// link to it with a DECLARED base link (schema.DeclaredBaseColumn &gt; 0). Bases inferred
-    /// from undeclared links are not used. Several bases rank as GetReverseBooks ranked them:
+    /// from undeclared links are used only for the open book, when it has no other
+    /// (<see cref="BasesOfOpenBook"/>). Several bases rank as GetReverseBooks ranked them:
     /// declared flag (declared links only), a base-text book first, catalogue order, then how
     /// much of the book the base covers - counted only when the order still needs it.
     ///
@@ -87,6 +88,28 @@ namespace KitveiHakodesh.Core.SeforimDb
                              .ThenBy(x => x.Order).ThenByDescending(x => x.Count).ThenBy(x => x.Source))
                     result[x.Target].Add(x.Source);
             return result;
+        }
+
+        /// <summary>Fewer links than this are citations, not a base text.</summary>
+        private const int InferredBaseMinLinks = 20;
+
+        /// <summary>The open book's base texts: <see cref="BasesOf"/>, and when the library names
+        /// none, the one book that holds more than half of the dependant-type links into it (Gittin
+        /// for the Ritva on Gittin). Never for a book that is itself a base text.</summary>
+        public List<int> BasesOfOpenBook(int bookId)
+        {
+            var bases = BasesOf(new[] { bookId })[bookId];
+            if (bases.Count > 0 || _typeIds.Count == 0) return bases;
+            LoadFacts(new[] { bookId });
+            if (!_facts.TryGetValue(bookId, out var own) || own.IsBaseBook != 0) return bases;
+
+            var counts = _db.ReadDependantLinkCountsInto(bookId, _typeIds);
+            if (counts.Count == 0) return bases;
+            var top = counts.OrderByDescending(c => c.Count).First();
+            if (top.Count < InferredBaseMinLinks || top.Count * 2 <= counts.Sum(c => c.Count)) return bases;
+            LoadFacts(new[] { top.SourceBookId });
+            if (_facts.ContainsKey(top.SourceBookId)) bases.Add(top.SourceBookId);
+            return bases;
         }
 
         /// <summary>The books whose table row names <paramref name="baseBookIds"/> as a base

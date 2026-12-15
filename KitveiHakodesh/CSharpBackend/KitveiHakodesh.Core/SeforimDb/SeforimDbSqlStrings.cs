@@ -1903,6 +1903,15 @@ namespace KitveiHakodesh.Core.SeforimDb
                     GROUP BY l.targetBookId, l.sourceBookId";
         }
 
+        /// <summary>How many dependant-type links each other book has into @bookId, declared or not.</summary>
+        internal static string DependantLinkCountsInto(int typeCount) => $@"
+                    SELECT l.sourceBookId, COUNT(*)
+                    FROM link l
+                    WHERE l.targetBookId = @bookId
+                      AND l.connectionTypeId IN ({InPlaceholders("c", typeCount)})
+                      AND l.sourceBookId != l.targetBookId
+                    GROUP BY l.sourceBookId";
+
         internal static string BooksBasedOn(string baseBookIdList) =>
             $"SELECT DISTINCT bookId FROM book_base_text WHERE baseBookId IN ({baseBookIdList}) ORDER BY bookId";
 
