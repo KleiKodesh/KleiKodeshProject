@@ -144,8 +144,12 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
   const keptForRecovery = () => fs.existsSync(journals) ? fs.readdirSync(journals) : []
   const crash = { file: path.join(folder, 'קריסה.docx'), first: 'לפניקריסה', second: 'שני' }
 
+  /** The rig has no library: the banner that says so covers the ribbon, and is closed whenever it is in the way. */
+  const closeLibraryBanner = (page) => page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
+
   async function beforeCrash(page, consoleErrors) {
     const d = driver(page)
+    await closeLibraryBanner(page)
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     const autoSave = page.locator('[data-test="ribbon-autosave"]:visible')
     const file = makeDocx('עריכה.docx')
@@ -394,6 +398,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
 
   async function afterCrash(page) {
     const d = driver(page)
+    await closeLibraryBanner(page)
     await check('own file: changed in another program after the crash: the unsaved version is a separate file, the file stays as changed', async () => {
       const kept = keptForRecovery().length
       writeDocxParts(changed.file, { ...PARTS, 'word/document.xml': PARTS['word/document.xml'].replace(BASE, `${BASE} ${changed.outside}`) }, scratch)
@@ -426,7 +431,8 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await page.keyboard.press('Control+s')
       await d.onDisk(crash.file, crash.first, 'saved after the restore')
       await d.type(crash.second)
-      // AutoSave is on at the next start, with this edit not written yet
+      // AutoSave is on at the next start, with this edit not written yet: turned on past the save the edit itself set off
+      await sleep(PAST_AUTO_SAVE_MS)
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewAutoSave = true })
       await sleep(STORAGE_ON_DISK_MS)
       must(!savedText(crash.file).includes(crash.second), 'written')
@@ -437,6 +443,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
   /** `closeApp` asks the app's windows to close, as their X does; `appGone` says whether it ended. */
   async function afterSecondCrash(page, consoleErrors, { closeApp, appGone }) {
     const d = driver(page)
+    await closeLibraryBanner(page)
     await check('own file: the app alone died, AutoSave on: nothing is written while it asks; deleted, the file stays as saved', async () => {
       await askedAgain(page, d)
       await sleep(PAST_AUTO_SAVE_MS)
