@@ -100,8 +100,36 @@ export function useFastDocViewPagedEditing(options: {
   // Only that collapse: a collapsed caret on the scroller's content itself, no mouse button down (a click or drag of the
   // user's own, select all on the host root and the virtual selections are left alone).
   let buttonsDown = 0
-  useEventListener(hostWindow.document, 'pointerdown', (event: PointerEvent) => { buttonsDown = event.buttons }, { capture: true })
-  useEventListener(hostWindow.document, 'pointerup', (event: PointerEvent) => { buttonsDown = event.buttons }, { capture: true })
+  // A drag from the text into the endnotes drawn after it (locked, not text): the browser cannot end the selection there
+  // and leaves it collapsed in the endnote - Word selects from where the drag began to the text's end
+  let dragFrom: { node: Node; offset: number } | null = null
+  const endnoteOf = (element: Element | null) => element?.closest<HTMLElement>(PAGE_BLOCK)?.querySelector(':scope > .paged-endnote') ? element.closest<HTMLElement>(PAGE_BLOCK) : null
+  useEventListener(hostWindow.document, 'pointerdown', (event: PointerEvent) => {
+    buttonsDown = event.buttons
+    dragFrom = null
+    if (event.button !== 0 || event.shiftKey || !options.host.value?.contains(event.target as Node)) return
+    const at = hostWindow.document.caretRangeFromPoint?.(event.clientX, event.clientY)
+    const block = elementOf(at?.startContainer)?.closest<HTMLElement>(PAGE_BLOCK)
+    if (at && block && block.hasAttribute(FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE)) dragFrom = { node: at.startContainer, offset: at.startOffset }
+  }, { capture: true })
+  // a touch or pen gesture taken over (a scroll): no pointerup comes
+  useEventListener(hostWindow.document, 'pointercancel', () => { buttonsDown = 0; dragFrom = null }, { capture: true })
+  useEventListener(hostWindow.document, 'pointerup', (event: PointerEvent) => {
+    buttonsDown = event.buttons
+    const from = dragFrom
+    dragFrom = null
+    const endnote = endnoteOf(hostWindow.document.elementFromPoint(event.clientX, event.clientY))
+    if (!from || !endnote || !from.node.isConnected) return
+    // the last text root drawn before the endnote: the text's end
+    const roots = [...options.host.value?.querySelectorAll<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ?? []]
+    const last = roots.filter((root) => root.compareDocumentPosition(endnote) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1)
+    if (!last) return
+    hostWindow.requestAnimationFrame(() => {
+      if (!from.node.isConnected || !last.isConnected) return
+      options.host.value?.focus({ preventScroll: true })
+      hostWindow.getSelection()?.setBaseAndExtent(from.node, from.offset, last, last.childNodes.length)
+    })
+  }, { capture: true })
   useEventListener(hostWindow.document, 'selectionchange', () => {
     const selection = hostWindow.getSelection()
     const anchor = selection?.anchorNode
