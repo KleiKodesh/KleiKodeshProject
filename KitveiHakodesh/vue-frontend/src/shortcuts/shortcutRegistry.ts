@@ -181,6 +181,17 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'doc.insertFootnote', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+KeyF'], label: L + 'insertFootnote' },
   // Insert endnote at the caret, Word's key (References > Footnotes; the note editor opens on the new note).
   { id: 'doc.insertEndnote', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+KeyD'], label: L + 'insertEndnote' },
+  // Home > Paragraph (useFastDocViewParagraph), Word's keys: alignment (visual, as Word's buttons), indent, show / hide marks
+  { id: 'doc.para.alignLeft', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyL'], label: L + 'paraAlignLeft' },
+  { id: 'doc.para.alignCenter', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyE'], label: L + 'paraAlignCenter' },
+  { id: 'doc.para.alignRight', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyR'], label: L + 'paraAlignRight' },
+  { id: 'doc.para.justify', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyJ'], label: L + 'paraJustify' },
+  { id: 'doc.para.indent', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyM'], label: L + 'paraIndent' },
+  { id: 'doc.para.outdent', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Shift+KeyM'], label: L + 'paraOutdent' },
+  { id: 'doc.para.showMarks', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Shift+Digit8'], label: L + 'paraShowMarks' },
+  // paragraph direction: Ctrl with one Shift key, released (Word's) - a modifier alone, so fixed (matched in useFastDocViewParagraph)
+  { id: 'doc.para.rtl', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+ShiftRight'], label: L + 'paraRtl', fixed: true },
+  { id: 'doc.para.ltr', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+ShiftLeft'], label: L + 'paraLtr', fixed: true },
 
   // ── PDF files: PDF.js's own keys plus the app's copy keys (usePdfReaderShortcuts) - fixed ──
   { id: 'pdf.find', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyF'], label: L + 'searchInDocument', fixed: true },

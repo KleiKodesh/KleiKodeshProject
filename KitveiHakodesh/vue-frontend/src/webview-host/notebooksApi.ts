@@ -76,6 +76,10 @@ export type FastDocViewEditAction =
   | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean } & FastDocViewRunFormat)
   /** paragraph style on paragraphs block..endBlock; styleId null = Normal */
   | { action: 'style'; block: number; endBlock: number; styleId: FastDocViewParagraphStyleId | null }
+  /** Home > Paragraph / the Paragraph dialog: paragraph properties on paragraphs block..endBlock (a field left out is not touched), one undo step */
+  | ({ action: 'paragraph'; block: number; endBlock: number } & FastDocViewParagraphFormat)
+  /** Home > Paragraph > Sort: paragraphs block..endBlock in order of their text, one undo step */
+  | { action: 'sortParagraphs'; block: number; endBlock: number; descending?: boolean }
   /**
    * find / replace: every match (FastDocViewFindOptions) in paragraphs block..endBlock becomes `text` (a regex's $1...
    * expanded), or with `occurrence` >= 0 only that match of paragraph `block`; one undo step
@@ -156,6 +160,51 @@ export interface FastDocViewFindOptions {
 
 /** Paragraph styles the notebook template defines (NotebookTemplate.cs). */
 export type FastDocViewParagraphStyleId = 'Normal' | 'Heading1' | 'Heading2' | 'Heading3'
+
+/**
+ * Paragraph properties (w:pPr), twips. alignment: ST_Jc 'left' | 'center' | 'right' | 'both', logical (left = the paragraph's start,
+ * as the renderer reads w:jc), '' removes it. indentSteps: Increase (+1) / Decrease (-1) Indent (a list item changes level).
+ * firstLine: negative = hanging. shading: RRGGBB, '' removes. borders: 'none' or sides with + / -, e.g. 'bottom+,top-' (left = start).
+ * list: 'none', 'bullet:<char>', 'number:<ST_NumberFormat>:<lvlText>', 'multilevel:decimal|outline|hebrew'.
+ */
+export interface FastDocViewParagraphFormat {
+  alignment?: 'left' | 'center' | 'right' | 'both' | ''
+  rightToLeft?: boolean
+  indentStart?: number
+  indentEnd?: number
+  firstLine?: number
+  indentSteps?: number
+  spaceBefore?: number
+  spaceAfter?: number
+  line?: number
+  lineRule?: 'auto' | 'exact' | 'atLeast'
+  shading?: string
+  borders?: string
+  list?: string
+}
+
+/** A paragraph's resolved look (style + its own properties), twips; alignment logical as FastDocViewParagraphFormat's. */
+export interface FastDocViewParagraphLooks {
+  alignment: 'left' | 'center' | 'right' | 'both'
+  rightToLeft: boolean
+  indentStart: number
+  indentEnd: number
+  firstLine: number
+  spaceBefore: number
+  spaceAfter: number
+  line: number
+  lineRule: 'auto' | 'exact' | 'atLeast'
+  shading: string | null
+  borders: string[]
+  listKind: 'bullet' | 'number' | null
+  listFormat: string | null
+  listText: string | null
+  listLevel: number
+}
+
+export async function fastDocViewParagraphLooks(documentId: string, block: number): Promise<FastDocViewParagraphLooks> {
+  return (await serviceCall<FastDocViewParagraphLooks>('fastDocViewParagraphLooks', { documentId, block }))!
+}
 
 /** Word's highlight colors (ECMA-376 ST_HighlightColor); 'none' removes the highlight. */
 export type FastDocViewHighlight =

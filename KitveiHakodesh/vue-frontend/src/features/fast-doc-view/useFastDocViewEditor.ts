@@ -22,7 +22,7 @@ import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import {
   FAST_DOC_VIEW_EDIT_REFUSED,
-  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
+  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { afterEmptyDrawnPart, cutDrawnParagraphs, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
@@ -237,7 +237,7 @@ export function useFastDocViewEditor(options: {
     const before = count()
     switch (action.action) {
       case 'text': case 'split': return { before, last: action.block }
-      case 'replace': case 'format': case 'style': case 'replaceMatches': return { before, last: action.endBlock }
+      case 'replace': case 'format': case 'style': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': return { before, last: action.endBlock }
       case 'join': {
         const last = joinLast ?? nextParagraph(action.block)
         joinLast = null
@@ -2188,6 +2188,16 @@ export function useFastDocViewEditor(options: {
     applyFormatEdit(target, (start, end) => ({ action: 'style', block: start.block, endBlock: end.block, styleId }))
   }
 
+  /** Home > Paragraph: paragraph properties on the paragraphs the selection touches (a caret: its paragraph, as Word). */
+  function applyParagraphFormat(target: CapturedSelection | null, format: FastDocViewParagraphFormat): void {
+    applyFormatEdit(target, (start, end) => ({ action: 'paragraph', block: start.block, endBlock: end.block, ...format }))
+  }
+
+  /** Home > Paragraph > Sort: the selected paragraphs in order of their text. */
+  function sortParagraphs(target: CapturedSelection | null, descending: boolean): void {
+    applyFormatEdit(target, (start, end) => end.block > start.block ? { action: 'sortParagraphs', block: start.block, endBlock: end.block, descending } : null)
+  }
+
   session.attachEditor({ shapeOf, beforeRedraw: () => sendTyping(true), redrawn: () => {
     // every block drawn from the file again: a flight still out is not in that drawing - unknown until it lands
     // (never dropped: its key would then be typed on the stale drawing)
@@ -2401,6 +2411,8 @@ export function useFastDocViewEditor(options: {
     applyRunFormat,
     clearFormatting,
     applyParagraphStyle,
+    applyParagraphFormat,
+    sortParagraphs,
     /** The context menu's cut: the selection to the clipboard and removed, as one edit, in its turn after the keys before it. */
     cutSelection: () => {
       const captured = captureSelection()

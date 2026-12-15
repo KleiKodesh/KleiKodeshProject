@@ -508,7 +508,16 @@
     "showSearchResultsPanel": "Side panel: search results",
     "closeCurrentPage": "Close the current page",
     "closeAllPages": "Close all pages",
-    "hebrewBooksSearch": "Search HebrewBooks books"
+    "hebrewBooksSearch": "Search HebrewBooks books",
+    "paraAlignLeft": "Align left",
+    "paraAlignCenter": "Center",
+    "paraAlignRight": "Align right",
+    "paraJustify": "Justify",
+    "paraIndent": "Increase indent",
+    "paraOutdent": "Decrease indent",
+    "paraShowMarks": "Show/hide paragraph marks",
+    "paraRtl": "Right-to-left paragraph",
+    "paraLtr": "Left-to-right paragraph"
   },
   "keepScreenOn": {
     "label": "Keep screen on",

@@ -40,6 +40,8 @@ import { buildFastDocViewOutline, type FastDocViewOutlineNode } from './fastDocV
 import FastDocViewToolbar from './FastDocViewToolbar.vue'
 import FastDocViewRibbon from './ribbon/FastDocViewRibbon.vue'
 import FastDocViewFontDialog from './FastDocViewFontDialog.vue'
+import FastDocViewParagraphDialog from './FastDocViewParagraphDialog.vue'
+import { useFastDocViewParagraph } from './useFastDocViewParagraph'
 import { UNDERLINE_STYLES } from './fastDocViewFontChoices'
 import { useFastDocViewFormatting } from './useFastDocViewFormatting'
 import { useFastDocViewClipboard } from './useFastDocViewClipboard'
@@ -173,6 +175,13 @@ const formatting = editor ? useFastDocViewFormatting({
   headings: fastDocument.headings,
   contentVersion: () => fastDocument.contentVersion.value + fastDocument.refetchVersion.value,
   barShown: () => formatBarVisible.value,
+}) : null
+// Home > Paragraph: the paragraph's look at the selection, lists, alignment, direction, spacing, shading, borders, the dialog
+const paragraph = editor ? useFastDocViewParagraph({
+  editor,
+  host: editingHost,
+  looksOf: props.editing?.paragraphLooks ? (block) => props.editing!.paragraphLooks!(block) : undefined,
+  contentVersion: () => fastDocument.contentVersion.value + fastDocument.refetchVersion.value,
 }) : null
 // Home > Clipboard: paste (intercepted, rich HTML as docx runs), the paste options, the Format Painter
 const clipboard = editor && formatting ? useFastDocViewClipboard({ editor, formatting, host: editingHost }) : null
@@ -939,7 +948,7 @@ const ribbonNotes = editor ? {
   openDialog: () => { void openNoteDialog() },
 } : null
 // a notebook just made: the ribbon presses made on its draft run on these once the editor is up
-if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing, notes: ribbonNotes })
+if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing, notes: ribbonNotes, paragraph })
 function onReplaceKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') { closeSearch(); return }
   if (event.key !== 'Enter' || !findReplace) return
@@ -1837,13 +1846,15 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       </ReaderSideBar>
       <div class="fast-doc-view-main" :style="{ '--reading-search-bar-top-offset': `${ribbonHeight}px` }">
         <!-- editing mode: the formatting bar, shown / hidden by the toolbar's toggle -->
-        <FastDocViewRibbon v-if="formatting && formatBarVisible" ref="ribbonRef" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" />
+        <FastDocViewRibbon v-if="formatting && formatBarVisible" ref="ribbonRef" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" :paragraph="paragraph" />
         <FastDocViewPasteOptions v-if="clipboard" :clipboard="clipboard" />
         <!-- the Font dialog (Ctrl+D, the ribbon's launcher): drawn here so it opens with the ribbon hidden too -->
         <FastDocViewFontDialog
           v-if="formatting?.fontDialogTarget.value" :looks="formatting.runLooks.value" :bold="formatting.looks.value.bold"
           :italic="formatting.looks.value.italic" :underline-styles="UNDERLINE_STYLES" @apply="formatting.applyFontDialog" @close="formatting.closeFontDialog"
         />
+        <!-- the Paragraph dialog (Home > Paragraph launcher) -->
+        <FastDocViewParagraphDialog v-if="paragraph?.dialog.value" :looks="paragraph.dialog.value.looks" @apply="paragraph.applyDialog" @close="paragraph.closeDialog" />
         <!-- the Footnote and Endnote dialog (References > Footnotes launcher) -->
         <FastDocViewNoteOptionsDialog v-if="noteDialog" :properties="noteDialog" @apply="applyNoteDialog" @close="closeNoteDialog" />
         <!-- the text's context menu: both views (the Pages view shows it while editing) -->

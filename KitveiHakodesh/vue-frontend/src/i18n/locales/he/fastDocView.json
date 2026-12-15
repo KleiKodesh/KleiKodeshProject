@@ -298,5 +298,95 @@
       "words": "מילים בלבד",
       "none": "ללא"
     }
+  },
+  "paragraphGroup": {
+    "title": "פסקה",
+    "bullets": "תבליטים",
+    "bulletLibrary": "ספריית תבליטים",
+    "numbering": "מספור",
+    "numberLibrary": "ספריית מספור",
+    "multilevelList": "רשימה מרובת רמות",
+    "none": "ללא",
+    "decreaseIndent": "הקטן כניסה",
+    "increaseIndent": "הגדל כניסה",
+    "sort": "מיון",
+    "sortAscending": "מיון בסדר עולה",
+    "sortDescending": "מיון בסדר יורד",
+    "showMarks": "הצג/הסתר ¶",
+    "align": {
+      "left": "יישור לשמאל",
+      "center": "מרכז",
+      "right": "יישור לימין",
+      "justify": "יישור לשני הצדדים"
+    },
+    "rtl": "כיוון טקסט מימין לשמאל",
+    "ltr": "כיוון טקסט משמאל לימין",
+    "lineSpacing": "מרווח בין שורות ופסקאות",
+    "lineOptions": "אפשרויות מרווח בין שורות...",
+    "addSpaceBefore": "הוסף רווח לפני פסקה",
+    "removeSpaceBefore": "הסר רווח לפני פסקה",
+    "addSpaceAfter": "הוסף רווח אחרי פסקה",
+    "removeSpaceAfter": "הסר רווח אחרי פסקה",
+    "shading": "הצללה",
+    "shadingColors": "צבעי הצללה",
+    "noColor": "ללא צבע",
+    "bordersMenu": "גבולות",
+    "borders": {
+      "bottom": "גבול תחתון",
+      "top": "גבול עליון",
+      "left": "גבול שמאלי",
+      "right": "גבול ימני",
+      "none": "ללא גבול",
+      "all": "כל הגבולות",
+      "outside": "גבולות חיצוניים",
+      "inside": "גבול אופקי פנימי"
+    },
+    "numberFormats": {
+      "hebrew1": "מספרים עבריים",
+      "hebrew2": "אותיות עבריות",
+      "decimal": "מספרים",
+      "upperRoman": "ספרות רומיות",
+      "upperLetter": "אותיות לועזיות גדולות",
+      "lowerLetter": "אותיות לועזיות קטנות",
+      "lowerRoman": "ספרות רומיות קטנות"
+    },
+    "multilevel": {
+      "decimal": "1. / 1.1. / 1.1.1.",
+      "outline": "1) / a) / i)",
+      "hebrew": "א. / 1. / i."
+    },
+    "dialog": {
+      "title": "פסקה",
+      "general": "כללי",
+      "alignment": "יישור:",
+      "direction": "כיוון:",
+      "indentation": "כניסה",
+      "beforeText": "לפני טקסט:",
+      "afterText": "אחרי טקסט:",
+      "special": "מיוחד:",
+      "by": "לפי:",
+      "specials": {
+        "none": "(ללא)",
+        "firstLine": "שורה ראשונה",
+        "hanging": "תלויה"
+      },
+      "spacing": "מרווח",
+      "before": "לפני:",
+      "after": "אחרי:",
+      "lineSpacing": "מרווח בין שורות:",
+      "at": "ב:",
+      "lines": {
+        "single": "יחיד",
+        "oneHalf": "1.5 שורות",
+        "double": "כפול",
+        "atLeast": "לפחות",
+        "exactly": "בדיוק",
+        "multiple": "מרובה"
+      },
+      "cm": "ס\"מ",
+      "points": "נק'",
+      "ok": "אישור",
+      "cancel": "ביטול"
+    }
   }
 }
