@@ -12,6 +12,7 @@ A|pair: edge -5% after minimize|0,0-864,1032 A ; 864,0-1920,1032 A
 A|pair: 2 maximized|0,0-960,1032 A ; MAX 0,0-1920,1032
 A|pair: 2 back from maximized|0,0-960,1032 A ; 314,154-1202,756
 A|pair: edge -5% after maximize|0,0-864,1032 A ; 314,154-1202,756
+A|pair: 2 dragged away after maximize|0,0-864,1032 A ; size 888x602
 A|pair: 2 closed|0,0-960,1032 A ; closed
 A|pair: 2 dragged away|0,0-768,1032 A ; size 888x602
 A|pair: 2 snapped again|0,0-768,1032 A ; 768,0-1920,1032 A
@@ -30,6 +31,7 @@ A|three: edge -5% after minimize|0,0-864,1032 A ; 864,0-1920,516 A ; 864,516-192
 A|three: 2 maximized|0,0-960,1032 A ; MAX 0,0-1920,1032 ; 960,516-1920,1032 A
 A|three: 2 back from maximized|0,0-960,1032 A ; 314,154-1202,756 ; 960,516-1920,1032 A
 A|three: edge -5% after maximize|0,0-864,1032 A ; 314,154-1202,756 ; 864,516-1920,1032 A
+A|three: 2 dragged away after maximize|0,0-864,1032 A ; size 888x602 ; 864,516-1920,1032 A
 A|three: 2 closed|0,0-960,1032 A ; closed ; 960,516-1920,1032 A
 A|three: 1 closed too|closed ; closed ; 960,516-1920,1032 A
 A|three: 2 dragged away|0,0-768,1032 A ; size 888x602 ; 768,516-1920,1032 A
