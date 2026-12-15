@@ -132,15 +132,14 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir }) {
     const file = makeDocx('עריכה.docx')
     let id = null
 
-    await check('own file: opens for reading; edit shows the editor and a message, AutoSave off', async () => {
+    await check('own file: opens for reading; edit shows the editor, AutoSave off', async () => {
       id = await d.open(file)
       await d.drawn(false, 'opened')
       await d.pressEdit()
-      await page.getByText(textOf((l) => l.editFile.started)).first().waitFor({ timeout: 10_000 })
       await d.drawn(true, 'edit pressed')
       await autoSave.waitFor({ timeout: 15_000 })
       must(!(await autoSave.isChecked()), 'AutoSave is on')
-      return 'message shown'
+      return 'editing'
     })
     if (!id) return
 
@@ -242,10 +241,11 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir }) {
       // both tabs closed together: asked once, and the edit given up is gone
       await d.show(id)
       await d.type('יחד')
-      await page.evaluate((ids) => window.__khTest.tabStore.closeTabs(ids), [reading, id]).catch(() => {})
-      const both = async () => !(await d.tab(reading)) && !(await d.tab(id))
-      for (let i = 0; i < 2 && !(await both()); i++) if (await page.locator('.dlg-btn:visible').count()) await d.answer('confirm')
-      await waitFor('both tabs closed', both, 15_000)
+      await page.evaluate(() => window.__khTest.tabStore.closeAllTabs())
+      await d.answer('confirm')
+      await d.closed(reading)
+      await d.closed(id)
+      await d.noDialog('both tabs closed')
       must((await d.unsaved()).length === 0 && !savedText(file).includes('יחד'), 'the edit given up is kept')
       id = await d.open(file)
       await d.drawn(true, 'opened again')

@@ -7,11 +7,8 @@
  */
 import { computed, ref } from 'vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
-import { showToast } from '@/composables/useToast'
-import { t } from '@/i18n'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { useBookViewStore } from '@/stores/bookViewStore'
-import { useSettingsStore } from '@/stores/settingsStore'
 import FastDocViewPage from './FastDocViewPage.vue'
 import { isEditingFile, isFileModeKnown, keepFileMode, provideFileEditing, setEditingFile, wasLastEdited } from './fastDocViewFileEditing'
 import { useFastDocViewDocxConversion } from './useFastDocViewDocxConversion'
@@ -39,7 +36,6 @@ if (!ready.value) {
 // Edits not saved stay held when the tab shows another page or goes back to reading; closing the tab or the app asks about them.
 if (location) useBookViewStore().registerDocumentGuard(tabId, { key: filePath!, title, ...heldFile(location) })
 
-const settings = useSettingsStore()
 const conversion = canToggle && !location ? useFastDocViewDocxConversion(tabId, filePath!) : null
 const askingConvert = ref(false)
 if (canToggle) provideFileEditing({
@@ -47,7 +43,6 @@ if (canToggle) provideFileEditing({
   start: () => {
     if (!location) { askingConvert.value = true; return }
     setEditingFile(tabId, filePath!, true)
-    showToast(t(settings.fastDocViewAutoSave ? 'fastDocView.editFile.startedAutoSave' : 'fastDocView.editFile.started'), { duration: 5000 })
   },
   stop: () => setEditingFile(tabId, filePath!, false),
   cancel: () => conversion?.cancel(),

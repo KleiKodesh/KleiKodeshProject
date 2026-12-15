@@ -2,8 +2,6 @@
   "editFile": {
     "enable": "Edit",
     "stop": "Stop editing",
-    "started": "Changes go into the file only when you save (Ctrl+S), or with AutoSave on",
-    "startedAutoSave": "Changes are saved straight into this file",
     "convertTitle": "Convert to .docx",
     "convertText": "Only a .docx file can be edited.\nSome formatting may change or be lost in the conversion.\nThe original file will not change.",
     "convert": "Convert...",
