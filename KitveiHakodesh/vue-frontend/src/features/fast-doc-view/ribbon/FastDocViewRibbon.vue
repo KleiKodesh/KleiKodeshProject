@@ -7,11 +7,11 @@
 import { computed, ref } from 'vue'
 import FastDocViewFormatBar from '../FastDocViewFormatBar.vue'
 import FastDocViewRibbonGroup from './FastDocViewRibbonGroup.vue'
-import { provideRibbonContext, ribbonGroups, RIBBON_TABS, type FastDocViewRibbonEditing, type RibbonClipboard, type RibbonFormatting, type RibbonTabId } from './fastDocViewRibbon'
+import { provideRibbonContext, ribbonGroups, RIBBON_TABS, type FastDocViewRibbonEditing, type FastDocViewRibbonNotes, type RibbonClipboard, type RibbonFormatting, type RibbonTabId } from './fastDocViewRibbon'
 import './ribbon.css'
 
-const props = defineProps<{ formatting: RibbonFormatting; clipboard: RibbonClipboard | null; editing: FastDocViewRibbonEditing | null }>()
-provideRibbonContext({ formatting: props.formatting, clipboard: props.clipboard, editing: props.editing })
+const props = defineProps<{ formatting: RibbonFormatting; clipboard: RibbonClipboard | null; editing: FastDocViewRibbonEditing | null; notes?: FastDocViewRibbonNotes | null }>()
+provideRibbonContext({ formatting: props.formatting, clipboard: props.clipboard, editing: props.editing, notes: props.notes ?? null })
 
 const groups = ribbonGroups()
 const tabs = computed(() => RIBBON_TABS.filter((tab) => tab === 'home' || groups.some((g) => g.tab === tab)))

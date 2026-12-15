@@ -179,6 +179,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'doc.pasteFormat', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Shift+KeyV'], label: L + 'pasteFormatting' },
   // Insert footnote at the caret, Word's key (FastDocViewPage: the note editor opens on the new note).
   { id: 'doc.insertFootnote', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+KeyF'], label: L + 'insertFootnote' },
+  // Insert endnote at the caret, Word's key (References > Footnotes; the note editor opens on the new note).
+  { id: 'doc.insertEndnote', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+KeyD'], label: L + 'insertEndnote' },
 
   // ── PDF files: PDF.js's own keys plus the app's copy keys (usePdfReaderShortcuts) - fixed ──
   { id: 'pdf.find', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyF'], label: L + 'searchInDocument', fixed: true },

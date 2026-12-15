@@ -486,6 +486,7 @@
     "copyFormatting": "Copy formatting (Format Painter)",
     "pasteFormatting": "Paste formatting",
     "insertFootnote": "Insert footnote",
+    "insertEndnote": "Insert endnote",
     "replaceInNotebook": "Replace in the notebook",
     "searchResults": "Search results",
     "moveBetweenResults": "Move between results",

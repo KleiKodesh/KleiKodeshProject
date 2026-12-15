@@ -1,4 +1,4 @@
-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewNoteText } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewNoteText, FastDocViewNoteProperties } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
 
@@ -34,6 +34,8 @@ export interface FastDocViewEditingSession {
   selectionHtml?(block: number, offset: number, endBlock: number, endOffset: number): Promise<string>
   /** The plain text of the note referenced `ordinal`-th in paragraph `block`, after the edits queued before (the note editor). */
   noteText(block: number, ordinal: number): Promise<FastDocViewNoteText>
+  /** The footnote and endnote properties (Word's "Footnote and Endnote" dialog), after the edits queued before. */
+  noteProperties?(): Promise<FastDocViewNoteProperties>
   /** A find step on the edited copy, queued after the edits and saves before it (never on a copy a save replaced). */
   find?(options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep>
   /** Resolves once every edit queued before is made and its change told to the page. */

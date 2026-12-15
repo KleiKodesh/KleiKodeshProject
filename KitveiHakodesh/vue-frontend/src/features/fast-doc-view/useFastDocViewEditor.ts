@@ -22,7 +22,7 @@ import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import {
   FAST_DOC_VIEW_EDIT_REFUSED,
-  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewParagraphStyleId, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
+  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { afterEmptyDrawnPart, cutDrawnParagraphs, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
@@ -1264,20 +1264,81 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * Insert footnote (doc.insertFootnote, Ctrl+Alt+F, as Word's): a reference at the caret - a selection's end - and an
-   * empty note; `inserted` gets the new note (its paragraph and place among the paragraph's references) for its editor.
+   * Insert footnote / endnote (doc.insertFootnote Ctrl+Alt+F, doc.insertEndnote Ctrl+Alt+D, as Word's): a reference at the
+   * caret - a selection's end - and an empty note; `inserted` gets the new note (its paragraph and place among the
+   * paragraph's references) for its editor.
    */
-  function insertNote(inserted: (block: number, ordinal: number) => void): void {
+  function insertNote(inserted: (block: number, ordinal: number) => void, kind: FastDocViewNoteKind = 'footnote'): void {
     const places = virtual ? null : selectionPlaces()
     const at = places?.[1] ?? caretPlace.value ?? lastCaret
     if (!at) return
     run(async () => {
       if (kindAt(at.block) !== 'paragraph') throw new RefusedEdit()
       await checkEditable(at.block)
-      const result = await editHere({ action: 'insertNote', block: at.block, offset: at.offset })
+      const result = await editHere({ action: 'insertNote', block: at.block, offset: at.offset, noteKind: kind })
       if (result.noteOrdinal !== undefined && result.noteOrdinal >= 0) inserted(at.block, result.noteOrdinal)
       return at
     })
+  }
+
+  /** Word's "Footnote and Endnote" dialog applied: the notes of `kind` in every section get `value` - one undo step, in its turn. */
+  function setNoteProperties(kind: FastDocViewNoteKind, value: FastDocViewNoteKindProperties): void {
+    run(async () => {
+      await editHere({ action: 'noteProperties', noteKind: kind, notePosition: value.position, noteFormat: value.format, noteStart: value.start, noteRestart: value.restart })
+      return null
+    })
+  }
+
+  /**
+   * Word's Next / Previous Footnote (Endnote) inside the caret's row: the caret put just before the first reference mark
+   * of `kind` after the caret (forward) or the last one before it - compared as DOM positions, so a mark the caret stands
+   * right after counts as before it (the mark has no text length). False when the row has none there.
+   */
+  function caretToNoteReferenceInRow(from: Place, kind: FastDocViewNoteKind, forward: boolean): boolean {
+    const element = blockElement(from.block)
+    const row = element?.closest(BLOCK_ROW)
+    if (!element || !row) return false
+    let selection = hostWindow.getSelection()
+    // the DOM caret went elsewhere (a menu was pressed): put back where the editor knows it was
+    if (!selection || selection.rangeCount === 0 || !element.contains(selection.focusNode)) {
+      placeCaret(element, Math.min(from.offset, domText(element).length))
+      selection = hostWindow.getSelection()
+      if (!selection || selection.rangeCount === 0 || !element.contains(selection.focusNode)) return false
+    }
+    const caret = hostWindow.document.createRange()
+    caret.setStart(selection.focusNode!, selection.focusOffset)
+    const references = blockNoteReferences(row, kind)
+    const before = (reference: HTMLElement) => caret.comparePoint(reference.parentNode!, Array.prototype.indexOf.call(reference.parentNode!.childNodes, reference) as number)
+    const target = forward ? references.find((reference) => before(reference) > 0) : [...references].reverse().find((reference) => before(reference) < 0)
+    if (!target) return false
+    caretBeforeReference(target)
+    return true
+  }
+
+  /** The caret just before a reference mark (the place Word's Next Footnote lands on). */
+  function caretBeforeReference(reference: HTMLElement): void {
+    const parent = reference.parentNode!
+    hostWindow.getSelection()?.collapse(parent, Array.prototype.indexOf.call(parent.childNodes, reference) as number)
+  }
+
+  /**
+   * Word's Next / Previous Footnote (Endnote) into block `block`: its first (forward) or last reference mark of `kind`, the
+   * row brought into view and waited for (a row mounts a frame later). False when it has none or was not drawn in 60 frames.
+   */
+  async function caretToNoteReference(block: number, kind: FastDocViewNoteKind, forward: boolean): Promise<boolean> {
+    options.revealIndex(block)
+    for (let tries = 0; tries < 60; tries++) {
+      const row = blockElement(block)?.closest(BLOCK_ROW)
+      if (row) {
+        const references = blockNoteReferences(row, kind)
+        const target = forward ? references[0] : references[references.length - 1]
+        if (!target) return false
+        caretBeforeReference(target)
+        return true
+      }
+      await nextFrame()
+    }
+    return false
   }
 
   /** The note referenced `ordinal`-th in paragraph `block` gets `lines` as its text (the note editor's save): one undo step, in its turn. */
@@ -2225,6 +2286,11 @@ export function useFastDocViewEditor(options: {
     flush,
     insertNote,
     setNoteText,
+    setNoteProperties,
+    caretToNoteReferenceInRow,
+    caretToNoteReference,
+    /** The caret (a selection's end), else where it last was: where Next Footnote counts from. */
+    caretOrLast: (): Place | null => (virtual ? null : selectionPlaces()?.[1]) ?? caretPlace.value ?? lastCaret,
     /** Select all (the context menu's too): the whole document, as a virtual selection. */
     selectAll,
     /** The selection's text to the clipboard when the rows are not all drawn (select all, paragraphs): awaited before "into Word". */

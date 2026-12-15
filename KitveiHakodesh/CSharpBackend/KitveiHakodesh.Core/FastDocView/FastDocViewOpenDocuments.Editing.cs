@@ -16,8 +16,10 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// forced to the disk: the page asks a moment after the last edit, as VS Code writes its backups 1 s after a change),
 /// "format" (run formatting over <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/>:
 /// each of <see cref="Bold"/> ... <see cref="FontSizeHalfPoints"/> that is set; one undo step), "style" (paragraph style
-/// <see cref="StyleId"/> on paragraphs <see cref="Block"/>..<see cref="EndBlock"/>; null = Normal), "insertNote" (a footnote
-/// at <see cref="Offset"/> of <see cref="Block"/>), "noteText" (note reference <see cref="Ordinal"/> of <see cref="Block"/>
+/// <see cref="StyleId"/> on paragraphs <see cref="Block"/>..<see cref="EndBlock"/>; null = Normal), "insertNote" (a footnote,
+/// or an endnote when <see cref="NoteKind"/> is "endnote", at <see cref="Offset"/> of <see cref="Block"/>), "noteProperties"
+/// (Word's "Footnote and Endnote" dialog: the <see cref="NoteKind"/> notes of every section get <see cref="NotePosition"/>,
+/// <see cref="NoteFormat"/>, <see cref="NoteStart"/>, <see cref="NoteRestart"/>; one undo step), "noteText" (note reference <see cref="Ordinal"/> of <see cref="Block"/>
 /// gets the plain text <see cref="Lines"/>), "deleteNote" (that reference and its note deleted).
 /// </summary>
 [MessagePackObject(keyAsPropertyName: true)]
@@ -25,6 +27,15 @@ public sealed class FastDocViewEditArgs
 {
     public string DocumentId { get; set; } = "";
     public string Action { get; set; } = "";
+    /// <summary>"insertNote" / "noteProperties": "footnote" (default) or "endnote".</summary>
+    public string? NoteKind { get; set; }
+    /// <summary>"noteProperties": a footnote's "pageBottom" / "beneathText", an endnote's "sectEnd" / "docEnd" (ST_FtnPos / ST_EdnPos).</summary>
+    public string? NotePosition { get; set; }
+    /// <summary>"noteProperties": an ST_NumberFormat name ("decimal", "lowerRoman", "hebrew1", ...).</summary>
+    public string? NoteFormat { get; set; }
+    public int NoteStart { get; set; } = 1;
+    /// <summary>"noteProperties": "continuous", "eachSect" or "eachPage".</summary>
+    public string? NoteRestart { get; set; }
     public int Block { get; set; }
     public int Offset { get; set; }
     public int Length { get; set; }
@@ -115,6 +126,31 @@ public sealed class FastDocViewNoteText
 {
     public string[] Lines { get; set; } = [];
     public int NoteId { get; set; }
+}
+
+/// <summary>One note kind's properties as the document's last section has them (Word's "Footnote and Endnote" dialog).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewNoteKindProperties
+{
+    public string Position { get; set; } = "";
+    public string Format { get; set; } = "";
+    public int Start { get; set; } = 1;
+    /// <summary>"continuous", "eachSect" or "eachPage".</summary>
+    public string Restart { get; set; } = "continuous";
+}
+
+/// <summary>fastDocViewNoteProperties: the footnote and endnote properties the dialog shows.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewNoteProperties
+{
+    public FastDocViewNoteKindProperties Footnote { get; set; } = new();
+    public FastDocViewNoteKindProperties Endnote { get; set; } = new();
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewNotePropertiesArgs
+{
+    public string DocumentId { get; set; } = "";
 }
 
 /// <summary>fastDocViewNoteText: the plain text of the note referenced <see cref="Ordinal"/>-th in paragraph <see cref="Block"/>.</summary>
@@ -349,9 +385,24 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 }
                 case "insertNote":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphInsertNote(args.Offset)));
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphInsertNote(args.Offset, NoteKindOf(args.NoteKind))));
                     caret = args.Block;
                     break;
+                case "noteProperties":
+                {
+                    WordDocumentNoteRestart restart = args.NoteRestart switch
+                    {
+                        "eachSect" => WordDocumentNoteRestart.EachSection, "eachPage" => WordDocumentNoteRestart.EachPage,
+                        "continuous" or null => WordDocumentNoteRestart.Continuous,
+                        _ => throw new ArgumentException($"Unknown note restart '{args.NoteRestart}'.", nameof(args)),
+                    };
+                    WordDocumentNoteKind kind = NoteKindOf(args.NoteKind);
+                    var properties = new DocxSetNoteProperties(kind, args.NotePosition ?? DocxSetNoteProperties.DefaultPosition(kind),
+                                                               args.NoteFormat ?? "decimal", args.NoteStart, restart);
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(0, properties));
+                    caret = -1;
+                    break;
+                }
                 case "noteText":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetNoteText(args.Ordinal, args.Lines is { Length: > 0 } noteLines ? noteLines : [""], args.NoteId)));
                     caret = outcome.Changed ? args.Block : -1;
@@ -401,6 +452,26 @@ public sealed partial class FastDocViewOpenDocuments
                 new DocxFindOptions(args.Query, args.MatchCase, args.WholeWord, args.IsRegex));
             return new FastDocViewSearchResult { HitBlocks = step.HitBlocks, HitCounts = step.HitCounts, NextBlock = step.NextBlock, ReachedEnd = step.ReachedEnd,
                                                  ProvisionalBlocks = [], Words = [], Language = false };
+        });
+
+    private static WordDocumentNoteKind NoteKindOf(string? kind) => kind switch
+    {
+        null or "footnote" => WordDocumentNoteKind.Footnote,
+        "endnote" => WordDocumentNoteKind.Endnote,
+        _ => throw new ArgumentException($"Unknown note kind '{kind}'."),
+    };
+
+    /// <summary>The footnote and endnote properties of the document's last section (Word's "Footnote and Endnote" dialog opens on them).</summary>
+    public FastDocViewNoteProperties NoteProperties(FastDocViewNotePropertiesArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            DocxWindowedDocument docx = Editable(document);
+            static FastDocViewNoteKindProperties Of(DocxNoteProperties properties) => new()
+            {
+                Position = properties.Position, Format = properties.Format, Start = properties.Start,
+                Restart = properties.Restart switch { WordDocumentNoteRestart.EachSection => "eachSect", WordDocumentNoteRestart.EachPage => "eachPage", _ => "continuous" },
+            };
+            return new FastDocViewNoteProperties { Footnote = Of(docx.NoteProperties(WordDocumentNoteKind.Footnote)), Endnote = Of(docx.NoteProperties(WordDocumentNoteKind.Endnote)) };
         });
 
     /// <summary>The plain text of a note (one line per note paragraph), for the page's note editor.</summary>

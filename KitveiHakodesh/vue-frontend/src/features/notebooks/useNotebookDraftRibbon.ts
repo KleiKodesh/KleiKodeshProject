@@ -73,5 +73,12 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
       replace: () => press((ribbon) => ribbon.editing?.replace()),
       selectAll: () => press((ribbon) => ribbon.editing?.selectAll()),
     },
+    // References > Footnotes: made in the editor once the notebook is up (a note at its caret, the dialog on its file)
+    notes: {
+      insert: (kind) => press((ribbon) => ribbon.notes?.insert(kind)),
+      goTo: (kind, forward) => press((ribbon) => ribbon.notes?.goTo(kind, forward)),
+      toggleNotes: () => press((ribbon) => ribbon.notes?.toggleNotes()),
+      openDialog: () => press((ribbon) => ribbon.notes?.openDialog()),
+    },
   }
 }

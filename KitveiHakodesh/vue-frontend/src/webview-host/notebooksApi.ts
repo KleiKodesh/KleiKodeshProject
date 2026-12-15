@@ -81,12 +81,50 @@ export type FastDocViewEditAction =
    * expanded), or with `occurrence` >= 0 only that match of paragraph `block`; one undo step
    */
   | ({ action: 'replaceMatches'; block: number; endBlock: number; text: string; occurrence: number } & FastDocViewFindOptions)
-  /** a footnote at `offset` of paragraph `block` (Ctrl+Alt+F): its reference and a new empty note, one undo step */
-  | { action: 'insertNote'; block: number; offset: number }
+  /** a footnote (Ctrl+Alt+F) or an endnote (Ctrl+Alt+D) at `offset` of paragraph `block`: its reference and a new empty note, one undo step */
+  | { action: 'insertNote'; block: number; offset: number; noteKind?: FastDocViewNoteKind }
+  /** Word's "Footnote and Endnote" dialog, whole document: every section's notes of `noteKind` get these properties, one undo step */
+  | ({ action: 'noteProperties'; noteKind: FastDocViewNoteKind } & FastDocViewNoteKindPropertiesFields)
   /** the note referenced `ordinal`-th in paragraph `block` (body order, both kinds) gets the plain text `lines`, one note paragraph each */
   | { action: 'noteText'; block: number; ordinal: number; lines: string[]; noteId: number }
   /** that reference deleted, and its note with it */
   | { action: 'deleteNote'; block: number; ordinal: number }
+
+export type FastDocViewNoteKind = 'footnote' | 'endnote'
+/** Where a note kind's notes go (ST_FtnPos / ST_EdnPos): a footnote's page bottom or below the text, an endnote's section or document end. */
+export type FastDocViewNotePosition = 'pageBottom' | 'beneathText' | 'sectEnd' | 'docEnd'
+/** When a note kind's numbering starts again (ST_RestartNumber). */
+export type FastDocViewNoteRestart = 'continuous' | 'eachSect' | 'eachPage'
+
+/** One note kind's properties: Word's "Footnote and Endnote" dialog (numFormat: an ST_NumberFormat name, e.g. 'decimal', 'hebrew1'). */
+export interface FastDocViewNoteKindProperties {
+  position: FastDocViewNotePosition
+  format: string
+  start: number
+  restart: FastDocViewNoteRestart
+}
+/** The same, as the 'noteProperties' edit sends them. */
+export interface FastDocViewNoteKindPropertiesFields {
+  notePosition: FastDocViewNotePosition
+  noteFormat: string
+  noteStart: number
+  noteRestart: FastDocViewNoteRestart
+}
+/** The footnote and endnote properties of the document's last section (the dialog opens on them). */
+export interface FastDocViewNoteProperties {
+  footnote: FastDocViewNoteKindProperties
+  endnote: FastDocViewNoteKindProperties
+}
+
+/** Word's defaults (a section without w:footnotePr / w:endnotePr): footnotes 1, 2, 3 at the page's bottom, endnotes i, ii, iii at the document's end. */
+export const DEFAULT_NOTE_PROPERTIES: FastDocViewNoteProperties = {
+  footnote: { position: 'pageBottom', format: 'decimal', start: 1, restart: 'continuous' },
+  endnote: { position: 'docEnd', format: 'lowerRoman', start: 1, restart: 'continuous' },
+}
+
+export async function fastDocViewNoteProperties(documentId: string): Promise<FastDocViewNoteProperties> {
+  return (await serviceCall<FastDocViewNoteProperties>('fastDocViewNoteProperties', { documentId }))!
+}
 
 /** A rich paste's run: its text and formatting (clearFormat: the formatting of the text it joins dropped first). */
 export interface FastDocViewPastedRun extends FastDocViewRunFormat {

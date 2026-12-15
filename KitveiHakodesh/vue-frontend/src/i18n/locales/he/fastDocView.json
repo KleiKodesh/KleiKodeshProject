@@ -187,6 +187,54 @@
       "view": "תצוגה"
     }
   },
+  "footnotesGroup": {
+    "title": "הערות שוליים",
+    "insertFootnote": "הוסף הערת שוליים",
+    "insertEndnote": "הוסף הערת סיום",
+    "nextFootnote": "הערת השוליים הבאה",
+    "nextMenu": "אפשרויות מעבר בין הערות",
+    "goTo": {
+      "nextFootnote": "הערת השוליים הבאה",
+      "previousFootnote": "הערת השוליים הקודמת",
+      "nextEndnote": "הערת הסיום הבאה",
+      "previousEndnote": "הערת הסיום הקודמת"
+    },
+    "showNotes": "הצג הערות",
+    "dialog": "הערות שוליים והערות סיום",
+    "location": "מיקום",
+    "footnotes": "הערות שוליים",
+    "endnotes": "הערות סיום",
+    "positions": {
+      "pageBottom": "תחתית העמוד",
+      "beneathText": "מתחת לטקסט",
+      "sectEnd": "סוף המקטע",
+      "docEnd": "סוף המסמך"
+    },
+    "format": "תבנית",
+    "numberFormat": "תבנית מספר",
+    "startAt": "התחל ב",
+    "numbering": "מספור",
+    "restart": {
+      "continuous": "רציף",
+      "eachSect": "התחל מחדש בכל מקטע",
+      "eachPage": "התחל מחדש בכל עמוד"
+    },
+    "formats": {
+      "decimal": "1, 2, 3, ...",
+      "lowerLetter": "a, b, c, ...",
+      "upperLetter": "A, B, C, ...",
+      "lowerRoman": "i, ii, iii, ...",
+      "upperRoman": "I, II, III, ...",
+      "chicago": "*, †, ‡, §, ...",
+      "hebrew1": "א, ב, ג, ... יא, יב (גימטריה)",
+      "hebrew2": "א, ב, ג, ... ת, תא (אותיות)"
+    },
+    "applyTo": "החל שינויים על: כל המסמך",
+    "apply": "החל",
+    "cancel": "ביטול",
+    "notChanged": "הגדרות ההערות לא שונו",
+    "noMore": "אין עוד הערות מסוג זה בכיוון זה"
+  },
   "editingGroup": {
     "title": "עריכה",
     "find": "חיפוש",

@@ -37,7 +37,7 @@ const pageParagraphs = (page) => page.evaluate(() => {
   return [...byBlock.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1])
 })
 
-/** The saved .docx: its body paragraphs' text, the raw document.xml and footnotes.xml. */
+/** The saved .docx: its body paragraphs' text, the raw document.xml, footnotes.xml, endnotes.xml and settings.xml. */
 function readDocx(file, scratch) {
   const out = path.join(scratch, `docx-${Date.now()}.json`)
   const ps = `$ErrorActionPreference = 'Stop'
@@ -45,7 +45,7 @@ Add-Type -AssemblyName System.IO.Compression
 $fs = [IO.File]::Open('${file}', 'Open', 'Read', 'ReadWrite, Delete')
 $z = New-Object IO.Compression.ZipArchive($fs)
 $r = @{}
-foreach ($n in 'word/document.xml', 'word/footnotes.xml', 'word/styles.xml', 'word/numbering.xml') {
+foreach ($n in 'word/document.xml', 'word/footnotes.xml', 'word/endnotes.xml', 'word/settings.xml', 'word/styles.xml', 'word/numbering.xml') {
   $e = $z.GetEntry($n)
   if ($e) { $s = New-Object IO.StreamReader($e.Open(), [Text.Encoding]::UTF8); $r[$n] = $s.ReadToEnd(); $s.Dispose() } else { $r[$n] = '' }
 }
@@ -57,7 +57,7 @@ $z.Dispose(); $fs.Dispose()
   const documentXml = json['word/document.xml'], footnotesXml = json['word/footnotes.xml'], stylesXml = json['word/styles.xml'] ?? '', numberingXml = json['word/numbering.xml'] ?? ''
   const body = documentXml.split(/<w:body>/)[1] ?? ''
   const paragraphs = body.split('</w:p>').slice(0, -1).map((p) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join(''))
-  return { paragraphs, documentXml, footnotesXml, stylesXml, numberingXml }
+  return { paragraphs, documentXml, footnotesXml, stylesXml, numberingXml, endnotesXml: json['word/endnotes.xml'] ?? '', settingsXml: json['word/settings.xml'] ?? '' }
 }
 
 /** The run properties (<w:rPr>) of the run (<w:r>) whose text holds `text`, or null. */
@@ -765,6 +765,52 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const d = await saveAndRead((x) => x.footnotesXml.includes('הערה ראשונה לבדיקה') && x.documentXml.includes('w:footnoteReference'), 'footnote')
     await shot('04-footnote')
     return `reference in page; footnotes.xml ${d.footnotesXml.length} chars`
+  })
+
+  await check('notebook: endnote (Ctrl+Alt+D) and Hebrew footnote numbers (References > Footnotes dialog), page and docx', async () => {
+    const references = (kind) => page.evaluate((k) => [...document.querySelectorAll(`[data-fast-doc-view-text-root] .note-reference[data-note-kind="${k}"]`)].map((e) => e.textContent), kind)
+    await caretToEnd()
+    await page.keyboard.press('Control+Alt+d')
+    const editor = page.locator('textarea.note-editor-text')
+    await editor.waitFor({ timeout: 10_000 })
+    await editor.fill('הערת סיום לבדיקה')
+    await page.locator('.dlg-btn.primary').click()
+    await waitFor('an endnote reference "i" in the text', async () => (await references('endnote')).includes('i'), 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: endnotes ${JSON.stringify(await references('endnote'))}`) })
+    const footnotesBefore = await references('footnote')
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    try {
+      await page.locator('[data-test="ribbon-tab-references"]').click()
+      await page.locator('[data-test="ribbon-group-footnotes"]').waitFor({ timeout: 10_000 })
+      await page.locator('[data-test="ribbon-note-dialog"]').click()
+      await page.locator('[data-test="note-dialog"]').waitFor({ timeout: 10_000 })
+      await page.locator('[data-test="note-dialog-format"]').selectOption('hebrew1')
+      await page.locator('[data-test="note-dialog-apply"]').click()
+      await waitFor('the footnote references drawn in Hebrew letters', async () => { const now = await references('footnote'); return now.length > 0 && now[0] === 'א' }, 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: footnotes ${JSON.stringify(await references('footnote'))} (before ${JSON.stringify(footnotesBefore)})`) })
+      const d = await saveAndRead((x) => x.endnotesXml.includes('הערת סיום לבדיקה') && x.documentXml.includes('w:endnoteReference')
+        && /<w:footnotePr>(?:(?!<\/w:footnotePr>).)*<w:numFmt w:val="hebrew1"\/>/.test(x.documentXml), 'endnote + hebrew1 footnotes')
+      await shot('04b-endnote-hebrew-footnotes')
+      // Next Footnote's menu: Previous Endnote lands on the endnote's reference
+      await page.locator('[data-test="ribbon-next-footnote-menu"]').click()
+      await page.locator('.context-menu-item, [role="menuitem"]').filter({ hasText: /Previous Endnote|הערת הסיום הקודמת/ }).first().click()
+      await waitFor('Previous Endnote: the caret just before the endnote mark', () => page.evaluate(() => {
+        const selection = getSelection()
+        const node = selection?.focusNode
+        const next = node && node.childNodes[selection.focusOffset]
+        return !!next && next.nodeType === 1 && next.matches('.note-reference[data-note-kind="endnote"]')
+      }), 10_000)
+      // one Ctrl+Z takes the dialog's change back
+      await page.keyboard.press('Control+z')
+      await waitFor('undo: the footnote numbers back to 1', async () => (await references('footnote'))[0] === '1', 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: footnotes ${JSON.stringify(await references('footnote'))}`) })
+      await page.keyboard.press('Control+y')
+      await waitFor('redo: Hebrew again', async () => (await references('footnote'))[0] === 'א', 10_000)
+      return `endnote "i" in page; footnotes ${JSON.stringify(footnotesBefore)} -> Hebrew; endnotes.xml ${d.endnotesXml.length} chars; settings footnotePr ${/<w:footnotePr>.*?<\/w:footnotePr>/.exec(d.settingsXml)?.[0] ?? 'none (no settings part)'}`
+    } finally {
+      await page.locator('[data-test="ribbon-tab-home"]').click().catch(() => {})
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+    }
   })
 
   await check('notebook: spelling', async () => {

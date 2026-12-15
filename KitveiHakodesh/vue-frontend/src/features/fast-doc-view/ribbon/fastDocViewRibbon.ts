@@ -47,6 +47,19 @@ export interface FastDocViewRibbonContext {
   clipboard: RibbonClipboard | null
   /** Home > Editing: the page's find bar (Ctrl+F / Ctrl+H) and the editor's select all. */
   editing: FastDocViewRibbonEditing | null
+  /** References > Footnotes: insert, go to, show the notes pane, the Footnote and Endnote dialog. */
+  notes: FastDocViewRibbonNotes | null
+}
+
+export interface FastDocViewRibbonNotes {
+  /** A note of `kind` at the caret (Ctrl+Alt+F / Ctrl+Alt+D), its editor opened on it. */
+  insert(kind: 'footnote' | 'endnote'): void
+  /** Word's Next Footnote menu: the caret to the next / previous reference of `kind`. */
+  goTo(kind: 'footnote' | 'endnote', forward: boolean): void
+  /** Word's Show Notes: the notes pane shown / hidden. */
+  toggleNotes(): void
+  /** The group's launcher: Word's "Footnote and Endnote" dialog. */
+  openDialog(): void
 }
 
 export interface FastDocViewRibbonEditing {
