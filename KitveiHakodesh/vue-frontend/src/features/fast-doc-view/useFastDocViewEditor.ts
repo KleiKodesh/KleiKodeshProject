@@ -612,6 +612,14 @@ export function useFastDocViewEditor(options: {
       else console.warn('[FastDocView] a queued format key was dropped: formatting is not supported here yet', input.type)
       return
     }
+    // select all (or Ctrl+Shift+Home / End) made while keys waited: the key replaces all of it, as onBeforeInput does, not
+    // its drawn rows
+    if (virtual && input.type !== 'deleteByCut') {
+      const selected = virtual
+      virtual = null
+      typeReplayedIntoModel(input, null, selected)
+      return
+    }
     // Typed at the drawn caret only when the editing host has the focus and the caret is in its text (the focus in the
     // find box or the note editor: not that box's caret). Otherwise the key goes to the model at the caret's last place (VS Code types into the model, whatever the DOM does); none known: dropped, told.
     // A key that waited for an edit goes where that edit left the model's caret (VS Code: the model's cursor, not the
@@ -654,13 +662,13 @@ export function useFastDocViewEditor(options: {
   }
 
   /** A replayed key typed as a model edit over [start, end) (no page typing): text, Enter, the deletes, word deletes too. */
-  function typeReplayedIntoModel(input: FastDocViewReplayedInput, at: [Place, Place] | null): void {
+  function typeReplayedIntoModel(input: FastDocViewReplayedInput, at: [Place, Place] | null, selected: VirtualSelection | null = null): void {
     const data = input.data ?? ''
     const type = input.type
     const queuedMoves = caretMoves
     run(async () => {
       const caret = modelCaretFor(queuedMoves) ?? lastCaret
-      const [start, end] = at ?? (caret ? [caret, caret] : [null, null])
+      const [start, end] = at ?? (selected ? await rangeOf(selected) : null) ?? (caret ? [caret, caret] : [null, null])
       if (!start || !end) {
         console.warn('[FastDocView] a queued key was dropped: no caret place is known', type)
         return null
@@ -1125,6 +1133,7 @@ export function useFastDocViewEditor(options: {
   }
 
   function onBeforeInput(event: InputEvent) {
+    userActs++
     if (event.isComposing || event.inputType === 'insertCompositionText') return
     const type = event.inputType
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
@@ -1386,6 +1395,7 @@ export function useFastDocViewEditor(options: {
   // began), and the DOM it changed is drawn from the file again.
   let compositionStart: { places: [Place, Place] | null; selected: VirtualSelection | null; shown?: string; format?: NonNullable<typeof caretFormat> } | null = null
   function onCompositionStart() {
+    userActs++
     // the caret's row lost the page's typing (a relayout drew the copy): the IME is not composed into that stale row's
     // offsets - the typing goes first, and the finished text is one model edit at the typing's caret (below), the row
     // then drawn from the file (VS Code: the composition ends in a model edit at the model's cursor, cursor.ts
@@ -1468,7 +1478,10 @@ export function useFastDocViewEditor(options: {
    * edits at once (synchronously): keys queued after it run after it.
    */
   function copyCaptured({ selected, places }: CapturedSelection, cut: boolean): Promise<boolean> {
-    if (cut) virtual = null
+    if (cut) {
+      virtual = null
+      userActs++
+    }
     return new Promise<boolean>((resolve) => {
       let written = false
       run(async () => {
@@ -1573,6 +1586,7 @@ export function useFastDocViewEditor(options: {
    * where the pasted text starts and ends (the paste options' place), null when nothing was pasted.
    */
   function pasteContent(lines: string[], paragraphs?: FastDocViewPastedParagraph[], at?: Place): Promise<[Place, Place] | null> {
+    userActs++
     return new Promise((resolve) => inTurn(() => {
       const selected = at ? null : virtual
       if (!at) virtual = null
@@ -1706,7 +1720,10 @@ export function useFastDocViewEditor(options: {
   }
 
   function onKeyDown(event: KeyboardEvent) {
-    userActs++
+    // the keys that move the caret or the selection, or edit without a beforeinput (typing counts in onBeforeInput): Ctrl+S,
+    // Ctrl+C, Escape or a modifier alone leave a selection waiting to be put back after a format
+    if (NAVIGATION_KEYS.has(event.key) || event.key === 'Tab'
+        || ((event.ctrlKey || event.metaKey) && ['KeyA', 'KeyZ', 'KeyY'].includes(event.code))) userActs++
     const movesBefore = caretMoves
     // input still pending: the drawing is behind the model - the move waits its turn and starts from the model's caret
     const move = NAVIGATION_KEYS.has(event.key) && (startPending || pendingInputs > 0 || replay.pending || awaitingCaret > 0) ? caretMoveOf(event) : null
@@ -1956,7 +1973,7 @@ export function useFastDocViewEditor(options: {
     return t('fastDocView.formatBar.refused', { reason: t(`fastDocView.formatBar.refusedReason.${reason}`) })
   }
 
-  /** Counts the user's keys and clicks in the text: a selection put back after formatting never overrides one. */
+  /** Counts the user's edits, caret moves and clicks in the text: a selection put back after formatting never overrides one. */
   let userActs = 0
 
   /** The drawing of the rows `blocks` (to see when an edit's redraw has replaced it). */
@@ -1984,10 +2001,10 @@ export function useFastDocViewEditor(options: {
    * edit's rows are drawn anew (`before`: their drawing before it; null when nothing was changed, as a refusal).
    * A virtual selection (select all) is drawn again from its ends.
    */
-  async function restoreSelection(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null): Promise<void> {
+  async function restoreSelection(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number): Promise<void> {
     // Keys are not held while the redraw is awaited (a format that changes nothing would hold them for nothing): a key
-    // or a click meanwhile is the user's own move, and the selection is then left as they made it.
-    const actsBefore = userActs
+    // or a click since the format was asked for (`actsBefore`: userActs then) is the user's own move, and the selection is
+    // then left as they made it - never put back over a key typed while the edit ran.
     await nextTick()
     const blocks = [range[0].block, range[1].block]
     // a virtual selection (select all, Ctrl+Shift+Home / End): no jump to its ends, only its mounted ends awaited
@@ -1999,12 +2016,21 @@ export function useFastDocViewEditor(options: {
       await nextFrame()
     }
     if (userActs !== actsBefore) return
-    // another control took the focus meanwhile (an input): it keeps it - except the format bar and the ribbon (their fields, keyboard use)
+    // another control took the focus meanwhile (an input): it keeps it
     const active = hostWindow.document.activeElement
-    if (active && active !== hostWindow.document.body && !host.value?.contains(active)
-      && !active.closest('.fast-doc-view-format-bar, .fdv-ribbon')) return
+    if (active && !host.value?.contains(active) && !givesFocusBack(active)) return
     host.value?.focus({ preventScroll: true })
-    lastCaret = range[1]
+    selectTarget(target, range)
+  }
+
+  /** The focus goes back to the text from here after a format edit: the format bar and the ribbon (their fields, keyboard use), or nothing focused. */
+  function givesFocusBack(active: Element): boolean {
+    return active === hostWindow.document.body || !!active.closest('.fast-doc-view-format-bar, .fdv-ribbon')
+  }
+
+  /** Selects what a format edit acted on (`range`: its places, null: not known yet), a virtual selection drawn again from its ends. */
+  function selectTarget(target: CapturedSelection, range: [Place, Place] | null): void {
+    if (range) lastCaret = range[1]
     if (target.selected) {
       const { start, end } = target.selected
       if (start === 'documentStart' && end === 'documentEnd') {
@@ -2021,8 +2047,29 @@ export function useFastDocViewEditor(options: {
       })
       return
     }
-    if (!selectPlaces(range[0], range[1]))
+    if (range && !selectPlaces(range[0], range[1]))
       console.warn('[FastDocView] the selection was not put back after formatting: its rows are not drawn', range)
+  }
+
+  /**
+   * A format applied from a ribbon field or a dialog: the focus and the selection go back to the text at once, not when
+   * the edit is drawn - a key typed right after goes to the text however slow the edit is, never into the field. Only with
+   * the selection's rows drawn: else restoreSelection brings them into view first.
+   */
+  function focusBackToText(target: CapturedSelection): void {
+    const root = host.value
+    const active = hostWindow.document.activeElement
+    if (!root || !active || root.contains(active) || !givesFocusBack(active)) return
+    const ends: Edge[] = target.places ?? (target.selected ? [target.selected.start, target.selected.end] : [])
+    if (ends.length === 0 || !ends.every((edge) => typeof edge === 'string' || blockElement(edge.block))) return
+    root.focus({ preventScroll: true })
+    selectTarget(target, target.places)
+  }
+  /** focusBackToText now (a ribbon field), and once the page is drawn again (a dialog that closes with this action). */
+  function focusBackSoon(target: CapturedSelection): void {
+    focusBackToText(target)
+    const acts = userActs
+    void nextTick(() => { if (userActs === acts) focusBackToText(target) })
   }
 
   /**
@@ -2058,8 +2105,8 @@ export function useFastDocViewEditor(options: {
   }
 
   /** restoreSelection, not awaited: a failure logged. */
-  function reselect(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null): void {
-    restoreSelection(target, range, before)
+  function reselect(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number): void {
+    restoreSelection(target, range, before, actsBefore)
       .catch((error) => console.error('[FastDocView] putting the selection back after formatting failed', { range, error }))
   }
 
@@ -2072,8 +2119,10 @@ export function useFastDocViewEditor(options: {
       showToast(t('fastDocView.formatBar.noSelection'))
       return
     }
+    focusBackSoon(target)
+    const acts = userActs
     inTurn(() => {
-      if (target.selected) virtual = null
+      // a virtual selection stays one while the edit runs: a key typed meanwhile replaces all of it, not its drawn rows
       run(async () => {
         let range: [Place, Place] | null = target.places
         let before: (string | null)[] | null = null
@@ -2104,8 +2153,7 @@ export function useFastDocViewEditor(options: {
         } finally {
           // every exit (refused, failed, nothing to do): the selection goes back. Not awaited: the edit's work ends
           // here (a flush never waits for frames)
-          if (range) reselect(target, range, before)
-          else if (target.selected) virtual = target.selected
+          if (range) reselect(target, range, before, acts)
         }
       })
     })
@@ -2114,7 +2162,10 @@ export function useFastDocViewEditor(options: {
   /** Run formatting over the selection (a caret alone: nothing to format, told so). */
   function applyRunFormat(target: CapturedSelection | null, format: FastDocViewRunFormat): void {
     // a caret: the text typed next gets it (Word); nothing is edited now
-    if (setCaretFormat(target, format, false)) return
+    if (setCaretFormat(target, format, false)) {
+      focusBackSoon(target!)
+      return
+    }
     applyFormatEdit(target, (start, end) => {
       if (start.block === end.block && start.offset === end.offset) return null
       return { action: 'format', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...format }

@@ -37,6 +37,19 @@ const pageParagraphs = (page) => page.evaluate(() => {
   return [...byBlock.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1])
 })
 
+/** The drawn rows' text by block (pageParagraphs, each with its block number: the page draws only the rows near the viewport). */
+const drawnRows = (page) => page.evaluate(() => {
+  const rows = []
+  for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
+    const row = root.closest('[data-index], .paged-block[data-block]')
+    if (!row || row.offsetParent === null) continue
+    const copy = root.cloneNode(true)
+    for (const locked of copy.querySelectorAll('[contenteditable="false"]')) locked.remove()
+    rows.push([Number(row.dataset.index ?? row.dataset.block), copy.textContent.replace(/\u200b/g, '')])
+  }
+  return rows
+}).then((rows) => new Map(rows))
+
 /** The saved .docx: its body paragraphs' text, the raw document.xml, footnotes.xml, endnotes.xml and settings.xml. */
 function readDocx(file, scratch) {
   const out = path.join(scratch, `docx-${Date.now()}.json`)
@@ -631,10 +644,15 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       await step('shrink Ctrl+Shift+<', () => page.keyboard.press('Control+Shift+Comma'))
       await step('highlight', () => ribbon('highlight').click())
       await step('font color', () => ribbon('font-color').click())
-      await step('font name', async () => { await ribbon('font-name').click(); await ribbon('font-name').fill('Arial'); await page.keyboard.press('Enter') })
-      // the focus back in the text with the line still selected (Word's field Enter)
-      const backInText = await page.evaluate(() => !!document.activeElement?.closest('[contenteditable="true"]'))
-      if (!backInText) throw new Error('the font name field kept the focus after Enter')
+      // the focus back in the text with the line still selected (Word's field Enter) - at once, not when the edit is drawn
+      const inText = () => page.evaluate(() => ({ focus: !!document.activeElement?.closest('[contenteditable="true"]'), selected: getSelection().toString() }))
+      let atOnce
+      await step('font name', async () => {
+        await ribbon('font-name').click(); await ribbon('font-name').fill('Arial'); await page.keyboard.press('Enter')
+        atOnce = await inText()
+      })
+      const after = await inText()
+      if (!atOnce.focus || !after.focus || after.selected.trim() !== 'גופן abc def') throw new Error(`the font name field kept the focus after Enter, or the line is not selected: at once ${JSON.stringify(atOnce)}, after ${JSON.stringify(after)}`)
       await step('change case Shift+F3', () => page.keyboard.press('Shift+F3'))
       await waitFor('lower -> UPPER case in the page', async () => (await pageParagraphs(page)).includes('גופן ABC DEF'), 10_000)
       await page.keyboard.press('Control+z')
@@ -671,6 +689,24 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       const c = await saveAndRead((x) => !/<w:strike\/>[\s\S]{0,400}ABC DEF/.test(x.documentXml), 'cleared')
       const cleared = runPropertiesOf(c.documentXml, 'ABC DEF') ?? ''
       if (/strike|vertAlign|highlight|rFonts|<w:u /.test(cleared)) throw new Error(`clear all formatting left <w:rPr>${cleared}</w:rPr>`)
+      // a font set at a caret (nothing selected): back in the text at once, the next key typed there in that font
+      await page.keyboard.press('End')
+      await sleep(200)
+      await ribbon('font-name').click(); await ribbon('font-name').fill('Arial'); await page.keyboard.press('Enter')
+      await page.keyboard.type('ב')
+      await waitFor('the key after a font set at a caret, in the text', async () => (await pageParagraphs(page)).includes('גופן ABC DEFב'), 10_000)
+      await idle()
+      const caretFont = await page.evaluate(() => {
+        const root = [...document.querySelectorAll('[data-fast-doc-view-text-root]')].find((r) => r.textContent.includes('ABC DEFב'))
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+        let last = null
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.data.includes('ב')) last = node
+        return last && getComputedStyle(last.parentElement).fontFamily
+      })
+      if (!/^"?Arial/.test(caretFont ?? '')) throw new Error(`the key after a font set at a caret is drawn in ${caretFont}`)
+      await page.keyboard.press('Control+z')
+      await waitFor('its undo', async () => (await pageParagraphs(page)).includes('גופן ABC DEF'), 10_000)
+      await idle()
       await shot('02b-font-group')
       return `strike, sub/sup, grow/shrink (sz ${sizes.join(',')}), highlight, color, font, case (one undo), dialog underline, clear - in page and docx; ${steps.join('; ')}`
     } finally {
@@ -1782,7 +1818,9 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
 
   await check('notebook: Ctrl+A right after a queued edit, then a key, replaces the selection', async () => {
     await caretToEnd()
-    const before = await pageParagraphs(page)
+    const before = await drawnRows(page)
+    const blocksBefore = (await fdv()).blockCount
+    const pasted = Math.max(...[...before].filter(([, text]) => text !== '').map(([block]) => block))
     // a paste goes through the model (queued); Ctrl+A and a key right after it wait for it, then go where the user put them
     await page.evaluate(() => {
       const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
@@ -1797,12 +1835,23 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       return p.length === 1 && p[0] === 'ט'
     }, 15_000).catch(async (e) => { const f = await fdv(); throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}; editorIdle ${f?.editorIdle}, pending ${f?.editorPendingInputs}, focus ${await page.evaluate(() => document.activeElement?.className)}`) })
     await page.keyboard.press('Control+z')
-    await waitFor('one undo brings the text back with the paste', async () => {
-      const p = (await pageParagraphs(page)).filter((x) => x !== '')
-      const was = before.filter((x) => x !== '')
-      return p.length >= was.length && p[0] === was[0] && p.some((x) => x.endsWith('זמני')) && !p.includes('ט')
-    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))} before ${JSON.stringify(before)}`) })
-    return 'the key replaced the selection; undo restored it'
+    // every block back (the count), each row drawn as it was: the page draws only the rows near the viewport (the document's
+    // start here), as many as its row heights ask for - the pasted row at the end is looked at there
+    const asBefore = (rows) => rows.size > 0 && [...rows].every(([block, text]) => block === pasted ? text === `${before.get(block)}זמני` : before.has(block) ? text === before.get(block) : text !== 'ט')
+    const told = async (e) => { throw new Error(`${e.message}: blocks ${(await fdv())?.blockCount} of ${blocksBefore}; page ${JSON.stringify([...await drawnRows(page)])} before ${JSON.stringify([...before])}`) }
+    await waitFor('one undo brings every block back', async () => (await fdv()).blockCount === blocksBefore && asBefore(await drawnRows(page)), 15_000).catch(told)
+    await waitFor('the editor idle after the undo', async () => (await fdv()).editorIdle === true, 10_000)
+    await sleep(500)
+    const atStart = await drawnRows(page)
+    const heights = await page.evaluate(() => {
+      const view = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+      const first = [...view.querySelectorAll('[data-index]')].filter((row) => Number(row.dataset.index) < 46)
+      if (!first.length) return { rows: 0, px: 0, viewport: view.clientHeight, scroll: Math.round(view.scrollTop) }
+      return { rows: first.length, px: Math.round(first.at(-1).getBoundingClientRect().bottom - first[0].getBoundingClientRect().top), viewport: view.clientHeight, scroll: Math.round(view.scrollTop) }
+    })
+    await caretToEnd()
+    await waitFor('the pasted row back at the end', async () => { const rows = await drawnRows(page); return rows.get(pasted) === `${before.get(pasted)}זמני` && asBefore(rows) }, 15_000).catch(told)
+    return `the key replaced the selection; undo restored it (${blocksBefore} blocks, ${atStart.size} drawn at the start; the first ${heights.rows} rows ${heights.px} px, viewport ${heights.viewport} px, scrolled ${heights.scroll})`
   })
 
   await check('notebook: a typed service error round-trips the pipe (code + data through the AOT MessagePack envelope)', async () => {
