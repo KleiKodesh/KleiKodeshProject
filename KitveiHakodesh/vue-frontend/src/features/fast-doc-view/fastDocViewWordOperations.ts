@@ -17,10 +17,11 @@
  * (unicodeWordBreak.ts). LibreOffice's rule for other letters (an apostrophe inside "don't") is intentionally not
  * ported: outside Hebrew the words stay exactly VS Code's.
  */
+import { lineAround } from '@/features/notebooks/notebookDomText'
 import { EXTEND_FORMAT, HEBREW_LETTER } from './unicodeWordBreak'
 
 /** VS Code's default editor.wordSeparators (core/wordHelper.ts USUAL_WORD_SEPARATORS). */
-export const USUAL_WORD_SEPARATORS = '`~!@#$%^&*()-=+[{]}\\|;:\'",.<>/?'
+const USUAL_WORD_SEPARATORS = '`~!@#$%^&*()-=+[{]}\\|;:\'",.<>/?'
 
 const enum CharClass { Regular, Whitespace, WordSeparator }
 const enum WordType { None, Regular, Separator }
@@ -135,7 +136,7 @@ export function deleteWordRightTo(text: string, offset: number): number {
   return word ? word.end : text.length
 }
 
-/** A place in the document: a paragraph (our line) and an offset in its text. */
+/** A place in the document: a paragraph (our line; in a table's text each cell paragraph is one) and an offset in its text. */
 export interface WordPlace { block: number; offset: number }
 
 /**
@@ -149,16 +150,20 @@ export function wordLeft(from: WordPlace, textOf: (block: number) => string | un
   let text = textOf(block)
   if (text === undefined) return null
   let offset = Math.min(from.offset, text.length)
-  if (offset === 0 && block > 0) {
+  let line = lineAround(text, offset)
+  if (offset === line.start && offset > 0) line = lineAround(text, --offset)      // a table: the cell paragraph before
+  else if (offset === 0 && block > 0) {
     block--
     text = textOf(block)
     if (text === undefined) return null
     offset = text.length
+    line = lineAround(text, offset)
   }
-  let word = previousWord(text, offset)
+  text = text.slice(line.start, line.end)
+  let word = previousWord(text, offset - line.start)
   if (word && word.wordType === WordType.Separator && word.end - word.start === 1 && word.nextCharClass === CharClass.Regular)
     word = previousWord(text, word.start)
-  return { block, offset: word ? word.start : 0 }
+  return { block, offset: line.start + (word ? word.start : 0) }
 }
 
 /**
@@ -171,14 +176,18 @@ export function wordRight(from: WordPlace, textOf: (block: number) => string | u
   let text = textOf(block)
   if (text === undefined) return null
   let offset = Math.min(from.offset, text.length)
-  if (offset === text.length && block + 1 < blockCount) {
+  let line = lineAround(text, offset)
+  if (offset === line.end && offset < text.length) line = lineAround(text, ++offset)      // a table: the next cell paragraph
+  else if (offset === text.length && block + 1 < blockCount) {
     block++
     text = textOf(block)
     if (text === undefined) return null
     offset = 0
+    line = lineAround(text, offset)
   }
-  let word = nextWord(text, offset)
+  text = text.slice(line.start, line.end)
+  let word = nextWord(text, offset - line.start)
   if (word && word.wordType === WordType.Separator && word.end - word.start === 1 && word.nextCharClass === CharClass.Regular)
     word = nextWord(text, word.end)
-  return { block, offset: word ? word.end : text.length }
+  return { block, offset: line.start + (word ? word.end : text.length) }
 }

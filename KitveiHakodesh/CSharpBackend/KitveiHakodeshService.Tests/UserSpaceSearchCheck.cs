@@ -57,6 +57,20 @@ internal static class UserSpaceSearchCheck
         return 0;
     }
 
+    /// <summary>The real query language's places for find / replace: start,length, '-' = shown but not replaced.</summary>
+    private static void MatchPlaces()
+    {
+        static string Places(string query, string text) => string.Join(" ",
+            UserSpaceFolderSearchQuery.TryCompile(query, int.MaxValue, false)!.MatchSpans(text).Select(s => $"{s.Start},{s.Length}{(s.IsReplaceable ? "" : "-")}"));
+        void Same(string query, string text, string want, string name) { string got = Places(query, text); Check(got == want, $"{name}: {got}"); }
+        Same($"{Bava} {Kamma}", $"{Notes} {Bava} {Kamma}, {Notes}", "6,7", "words together are one replaceable place");
+        Same($"{Bava} {Kamma}", $"{Kamma} {Bava} {Notes} {Kamma}", "0,3- 4,3- 14,3-", "words apart or in another order are only shown");
+        Same($"{Bava} {Kamma}", $"{Bava} {Notes}", "", "a missing word: no match");
+        Same($"{Bava} \u05E8'", $"{Bava} \u05E8' {Kamma}", "0,6", "a closing geresh typed in the query is part of the place");
+        Same($"{Bava} {Kamma}", $"'{Bava} {Kamma}' {Notes}", "1,7", "a closing quotation mark is not");
+        Same("\u05D1\u05D1*", $"{Bava}. {Kamma} {Bava}", "0,3 9,3", "a pattern: each word it matches");
+    }
+
     public static int Run()
     {
         _failures = 0;
@@ -68,6 +82,8 @@ internal static class UserSpaceSearchCheck
         Ranking();
         Console.WriteLine("== LocalFileIndex pre-cap window");
         Window();
+        Console.WriteLine("== UserSpaceFolderSearchQuery match places (find / replace)");
+        MatchPlaces();
         Console.WriteLine(_failures == 0 ? "USERSPACE: PASS" : $"USERSPACE: FAIL ({_failures})");
         return _failures;
     }

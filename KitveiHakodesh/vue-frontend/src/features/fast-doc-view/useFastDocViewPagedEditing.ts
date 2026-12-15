@@ -70,6 +70,20 @@ export function useFastDocViewPagedEditing(options: {
     return copies.find((copy) => isShown(copy.getClientRects()[0], copy)) ?? copies[0]!
   }
 
+  /** The copy of table `index` whose page shows the text at `offset` (each page holds a whole copy: the rows of other pages hidden or cut off), or null. */
+  function copyShowing(index: number, offset: number): HTMLElement | null {
+    for (const pending of renumbering.values()) if (index >= pending) return null
+    return copiesOf(index).find((copy) => {
+      const at = domPosition(copy, offset)
+      if (!at) return false
+      const range = hostWindow.document.createRange()
+      range.setStart(at.node, at.offset)
+      let rects = [...range.getClientRects()]
+      if (rects.length === 0) rects = [...elementOf(at.node)?.closest('p, h1, h2, h3, h4, h5, h6')?.getClientRects() ?? []]      // an empty cell
+      return rects.some((rect) => isShown(rect, copy))
+    }) ?? null
+  }
+
   /** A caret in a hidden part of a block's copy goes to the same place in a copy a page shows. */
   let moving = false
   function showCaret(): void {
@@ -197,6 +211,11 @@ export function useFastDocViewPagedEditing(options: {
    */
   function drawnHtmlOf(block: HTMLElement): string {
     const copy = block.cloneNode(true) as HTMLElement
+    // a table cut by the page before: the repeated header rows (a copy) and the marks of the rows shown before are the page's
+    for (const repeated of copy.querySelectorAll('.paged-repeated-header')) repeated.remove()
+    const cutRest = copy.querySelector(':scope > .paged-cut-rest')
+    if (cutRest?.firstElementChild) cutRest.replaceWith(...cutRest.firstElementChild.childNodes)
+    for (const row of copy.querySelectorAll('.paged-row-shown-before')) row.classList.remove('paged-row-shown-before')
     for (const locked of copy.querySelectorAll('[contenteditable]')) locked.removeAttribute('contenteditable')
     for (const mark of copy.querySelectorAll('mark.search-match, mark.search-match-continued')) mark.replaceWith(...mark.childNodes)
     return copy.innerHTML
@@ -261,5 +280,5 @@ export function useFastDocViewPagedEditing(options: {
   })
   onScopeDispose(stop)
 
-  return { blockElement, pageFilled }
+  return { blockElement, copyShowing, pageFilled }
 }

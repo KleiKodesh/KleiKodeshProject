@@ -6,12 +6,12 @@
  */
 import { computed, ref } from 'vue'
 import FastDocViewRibbonGroup from './FastDocViewRibbonGroup.vue'
-import { provideRibbonContext, ribbonGroups, RIBBON_TABS, type FastDocViewRibbonEditing, type FastDocViewRibbonNotes, type RibbonClipboard, type RibbonParagraph, type RibbonFormatting, type RibbonTabId } from './fastDocViewRibbon'
+import { provideRibbonContext, ribbonGroups, RIBBON_TABS, type FastDocViewRibbonEditing, type FastDocViewRibbonNotes, type FastDocViewRibbonTable, type RibbonClipboard, type RibbonParagraph, type RibbonFormatting, type RibbonTabId } from './fastDocViewRibbon'
 import type { FastDocViewStyles } from '../useFastDocViewStyles'
 import './ribbon.css'
 
-const props = defineProps<{ formatting: RibbonFormatting; clipboard: RibbonClipboard | null; editing: FastDocViewRibbonEditing | null; notes?: FastDocViewRibbonNotes | null; paragraph?: RibbonParagraph | null; styles?: FastDocViewStyles | null }>()
-provideRibbonContext({ formatting: props.formatting, clipboard: props.clipboard, editing: props.editing, notes: props.notes ?? null, paragraph: props.paragraph ?? null, styles: props.styles ?? null })
+const props = defineProps<{ formatting: RibbonFormatting; clipboard: RibbonClipboard | null; editing: FastDocViewRibbonEditing | null; notes?: FastDocViewRibbonNotes | null; paragraph?: RibbonParagraph | null; styles?: FastDocViewStyles | null; table?: FastDocViewRibbonTable | null }>()
+provideRibbonContext({ formatting: props.formatting, clipboard: props.clipboard, editing: props.editing, notes: props.notes ?? null, paragraph: props.paragraph ?? null, styles: props.styles ?? null, table: props.table ?? null })
 
 const groups = ribbonGroups()
 const tabs = computed(() => RIBBON_TABS.filter((tab) => tab === 'home' || groups.some((g) => g.tab === tab)))

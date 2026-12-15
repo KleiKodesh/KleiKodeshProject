@@ -18,6 +18,8 @@ export const FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR = [
   'img', 'svg', '.word-picture', '.word-shape', '.word-chart', '.word-art', '[data-fontwork]', '[data-autogrow]',
   '.omath', '.odf-formula', '.form-checkbox', '.image-placeholder', '.unsupported',
   '.page-break', '.column-break', '.section-break',
+  // the header rows a page repeats over a table cut by the page before: a copy (pagedFlow.ts repeatHeaderOverCut)
+  '.paged-repeated-header',
 ].join(',')
 
 /** Marks every `selector` match inside `root` contenteditable="false" when `root` is an editable block's text root. */

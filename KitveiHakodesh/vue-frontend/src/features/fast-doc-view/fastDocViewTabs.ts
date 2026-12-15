@@ -34,7 +34,7 @@ type Data = { interval: number; start: number; firstLine: number; fromIndent: bo
 type Tab = { span: HTMLElement; ptab: string[] | null }
 type Paragraph = { element: HTMLElement; data: Data; tabs: Tab[]; rightToLeft: boolean }
 
-const PARAGRAPH_SELECTOR = 'p, h1, h2, h3, h4, h5, h6, .word-paragraph-block, .text-box-paragraph'
+export const PARAGRAPH_SELECTOR = 'p, h1, h2, h3, h4, h5, h6, .word-paragraph-block, .text-box-paragraph'
 const OWNER_SELECTOR = `${PARAGRAPH_SELECTOR}, td, .list-marker, .text-box, .word-shape`
 const DEFAULT_DATA: Data = { interval: 36, start: 0, firstLine: 0, fromIndent: false, stops: [] }
 

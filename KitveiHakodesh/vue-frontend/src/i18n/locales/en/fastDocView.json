@@ -102,16 +102,13 @@
   "pageNumberRight": "Right",
   "pageNumberHebrew": "Hebrew numerals (א, ב, ג)",
   "findReplace": {
-    "matchCase": "Match case",
-    "wholeWord": "Match whole word",
-    "regex": "Use regular expression",
-    "invalidRegex": "Invalid (or too slow) regular expression",
     "toggleReplace": "Replace",
     "replacePlaceholder": "Replace",
     "replace": "Replace (Enter)",
     "replaceAll": "Replace all",
     "replaceAllTitle": "Replace all (Ctrl+Enter)",
     "replacedAll": "Replaced {count}",
+    "notTogether": "The words are not next to each other: not replaced",
     "failed": "Replace failed"
   },
   "formatBar": {
@@ -186,6 +183,12 @@
       "review": "Review",
       "view": "View"
     }
+  },
+  "tableGroup": {
+    "title": "Table",
+    "insert": "Insert table",
+    "size": "{columns} x {rows} table",
+    "delete": "Delete table"
   },
   "footnotesGroup": {
     "title": "Footnotes",

@@ -11,7 +11,7 @@
  * ribbon-field, active), Fluent (MS Office) icons from @iconify-prerendered/vue-fluent, menus by useRibbonMenu, the window
  * by useHostWindow. Strings in both locales (he + en); keys in shortcutRegistry.ts, scope docEditing.
  */
-import { inject, markRaw, provide, ref, type Component, type InjectionKey } from 'vue'
+import { inject, markRaw, provide, ref, type Component, type InjectionKey, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import type { ContextMenuItem } from '@/components/ContextMenu.vue'
@@ -20,6 +20,7 @@ import type { FastDocViewFormatting } from '../useFastDocViewFormatting'
 import type { FastDocViewClipboard } from '../useFastDocViewClipboard'
 import type { FastDocViewParagraph } from '../useFastDocViewParagraph'
 import type { FastDocViewStyles } from '../useFastDocViewStyles'
+import type { FastDocViewTableCommand } from '@/webview-host/notebooksApi'
 
 /** Word's tabs, in Word's order; a tab shows once a group is on it (Home first). */
 export const RIBBON_TABS = ['home', 'insert', 'layout', 'references', 'review', 'view'] as const
@@ -59,6 +60,15 @@ export interface FastDocViewRibbonContext {
   paragraph: RibbonParagraph | null
   /** Home > Styles: the Quick Style gallery, the paragraph's style lit, a pick applied over the selection. */
   styles: FastDocViewStyles | null
+  /** Insert > Table: a table at the caret, commands on the table the selection is in. */
+  table: FastDocViewRibbonTable | null
+}
+
+export interface FastDocViewRibbonTable {
+  insert(rows: number, columns: number): void
+  command(command: FastDocViewTableCommand): void
+  /** The selection is inside one table. */
+  isInTable: Readonly<Ref<boolean>>
 }
 
 export interface FastDocViewRibbonNotes {

@@ -1,4 +1,4 @@
-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
 
@@ -36,12 +36,14 @@ export interface FastDocViewEditingSession {
   noteText(block: number, ordinal: number): Promise<FastDocViewNoteText>
   /** The footnote and endnote properties (Word's "Footnote and Endnote" dialog), after the edits queued before. */
   noteProperties?(): Promise<FastDocViewNoteProperties>
-  /** Paragraph `block`'s resolved look (Home > Paragraph's lit buttons, the Paragraph dialog), after the edits queued before. */
-  paragraphLooks?(block: number): Promise<FastDocViewParagraphLooks | null>
+  /** Paragraph `block`'s resolved look (in a table: its cell paragraph at `offset`; Home > Paragraph's lit buttons, the Paragraph dialog), after the edits queued before. */
+  paragraphLooks?(block: number, offset?: number): Promise<FastDocViewParagraphLooks | null>
   /** Home > Styles' gallery (the document's Quick Styles), after the edits queued before; null before the notebook is made. */
   quickStyles?(): Promise<FastDocViewQuickStyle[] | null>
   /** A find step on the edited copy, queued after the edits and saves before it (never on a copy a save replaced). */
   find?(options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep>
+  /** Where the find's matches are in the paragraphs `blocks` (the shown ones), queued as `find`. */
+  findPlaces?(options: FastDocViewFindOptions, blocks: readonly number[]): Promise<FastDocViewFoundPlaces[]>
   /** Resolves once every edit queued before is made and its change told to the page. */
   settled(): Promise<void>
   /** The copy `documentId` failed a read (gone, changed on disk): the owner brings it back. */

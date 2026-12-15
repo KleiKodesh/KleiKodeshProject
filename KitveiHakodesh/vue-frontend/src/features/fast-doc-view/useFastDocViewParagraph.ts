@@ -20,7 +20,7 @@ import { useFastDocViewSpaceMarks } from './useFastDocViewSpaceMarks'
 import './fastDocViewMarks.css'
 
 export type FastDocViewParagraphEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
-  'captureFormatTarget' | 'caretBlock' | 'applyParagraphFormat' | 'sortParagraphs'>
+  'captureFormatTarget' | 'placeToLookAt' | 'caretBlock' | 'applyParagraphFormat' | 'sortParagraphs'>
 
 export type VisualAlignment = 'left' | 'center' | 'right' | 'justify'
 export type BorderChoice = 'bottom' | 'top' | 'left' | 'right' | 'none' | 'all' | 'outside' | 'inside'
@@ -57,8 +57,8 @@ export const LINE_SPACINGS = [1, 1.15, 1.5, 2, 2.5, 3] as const
 export function useFastDocViewParagraph(options: {
   editor: FastDocViewParagraphEditor
   host: Ref<HTMLElement | null>
-  /** The look of paragraph `block` (the session's), null when unknown. */
-  looksOf: ((block: number) => Promise<FastDocViewParagraphLooks | null>) | undefined
+  /** The look of paragraph `block` (the session's; in a table its cell paragraph at `offset`), null when unknown. */
+  looksOf: ((block: number, offset: number) => Promise<FastDocViewParagraphLooks | null>) | undefined
   /** Changes when the drawn content changes (an edit redrawn): the look is read again. */
   contentVersion: () => number
 }) {
@@ -76,11 +76,12 @@ export function useFastDocViewParagraph(options: {
   let asked = 0
   const refresh = useDebounceFn(async () => {
     if (!options.looksOf) return
-    const block = editor.captureFormatTarget()?.places?.[0].block ?? editor.caretBlock.value
+    const at = editor.captureFormatTarget()?.places?.[0]
+    const block = at?.block ?? editor.caretBlock.value
     if (block == null) return
     const ask = ++asked
     try {
-      const read = await options.looksOf(block)
+      const read = await options.looksOf(block, at ? (await editor.placeToLookAt(at)).offset : 0)
       if (ask === asked) looks.value = read
     } catch (error) {
       // a failed read: no look shown (a block that is no paragraph reads as null)
@@ -193,7 +194,8 @@ export function useFastDocViewParagraph(options: {
   async function openDialog() {
     const target = editor.captureFormatTarget()
     const block = target?.places?.[0].block ?? editor.caretBlock.value
-    const read = block != null && options.looksOf ? await options.looksOf(block).catch(() => null) : null
+    const at = target?.places?.[0]
+    const read = block != null && options.looksOf ? await options.looksOf(block, at ? (await editor.placeToLookAt(at)).offset : 0).catch(() => null) : null
     dialog.value = { looks: read ?? looks.value ?? DEFAULT_LOOKS, target }
   }
   function applyDialog(format: FastDocViewParagraphFormat) {

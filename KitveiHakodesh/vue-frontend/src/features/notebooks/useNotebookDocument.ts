@@ -29,7 +29,7 @@ import { typedServiceError } from '@/webview-host/serviceClient'
 import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
-  fastDocViewEdit, fastDocViewFind, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
+  fastDocViewEdit, fastDocViewFind, fastDocViewFindPlaces, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewNoteText, type FastDocViewSaveResult,
   type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES,
 } from '@/webview-host/notebooksApi'
@@ -338,7 +338,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   function lastBlockOf(_view: NotebookView, action: FastDocViewEditAction): number {
     const count = copy?.summary.blockCount ?? 0
     switch (action.action) {
-      case 'text': case 'split': return action.block
+      case 'text': case 'split': case 'insertTable': return action.block
+      case 'table': return action.command === 'deleteTable' ? Math.min(action.block + 1, count - 1) : action.block
       case 'replace': case 'format': case 'style': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': return action.endBlock
       case 'join': return Math.max(action.block, Math.min(action.block + 1, count - 1))
       default: return -1
@@ -486,10 +487,10 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   }
 
   /** Paragraph `block`'s resolved look (Home > Paragraph, the Paragraph dialog), after the edits queued before; null before the notebook is made. */
-  function paragraphLooks(block: number): Promise<FastDocViewParagraphLooks | null> {
+  function paragraphLooks(block: number, offset = 0): Promise<FastDocViewParagraphLooks | null> {
     return enqueue(async () => {
       if (!summary.value) return null
-      return (await onOpenCopy((id) => fastDocViewParagraphLooks(id, block))).value
+      return (await onOpenCopy((id) => fastDocViewParagraphLooks(id, block, offset))).value
     })
   }
 
@@ -596,6 +597,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     })
   }
 
+  /** Where a find's matches are in the paragraphs `blocks`, as the edits queued before left them (in the same queue as `find`). */
+  function findPlaces(options: FastDocViewFindOptions, blocks: readonly number[]) {
+    return enqueue(async () => summary.value ? (await onOpenCopy((id) => fastDocViewFindPlaces(id, options, blocks))).value : [])
+  }
+
   /** Resolves once every edit queued before has been made (and told to the copy's holders). */
   function settled(): Promise<void> {
     return enqueue(async () => {})
@@ -611,7 +617,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   return {
     summary, hasUnsavedEdits, isLoading,
-    attach, detach, edit, drawLocally, save, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, find, settled,
+    attach, detach, edit, drawLocally, save, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, find, findPlaces, settled,
     filePath: () => path,
   }
 }
@@ -702,11 +708,12 @@ export function useNotebookDocument() {
       shared.value?.selectionHtml(block, offset, endBlock, endOffset) ?? Promise.resolve(''),
     noteText: (block: number, ordinal: number) => shared.value?.noteText(block, ordinal) ?? Promise.resolve({ lines: [''], noteId: -1 }),
     noteProperties: () => shared.value?.noteProperties() ?? Promise.resolve(DEFAULT_NOTE_PROPERTIES),
-    paragraphLooks: (block: number) => shared.value?.paragraphLooks(block) ?? Promise.resolve(null),
+    paragraphLooks: (block: number, offset?: number) => shared.value?.paragraphLooks(block, offset) ?? Promise.resolve(null),
     quickStyles: () => shared.value?.quickStyles() ?? Promise.resolve(null),
     settled: () => shared.value?.settled() ?? Promise.resolve(),
     find: (options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number) =>
       shared.value?.find(options, fromBlock, maxBlocks) ?? Promise.resolve({ hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true }),
+    findPlaces: (options: FastDocViewFindOptions, blocks: readonly number[]) => shared.value?.findPlaces(options, blocks) ?? Promise.resolve([]),
     /** A view drawing no blocks (FastDocViewPage's editor): how it counts its edits' shapes, and its redraw from the file. */
     attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; beforeRedraw: () => void; redrawn: () => void }) => {
       view.shapeOf = hooks.shapeOf

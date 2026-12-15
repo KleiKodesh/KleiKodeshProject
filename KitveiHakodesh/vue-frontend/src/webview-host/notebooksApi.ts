@@ -14,6 +14,8 @@ export interface NotebookFile {
 export interface FastDocViewEditResult {
   blockCount: number
   caretBlock: number
+  /** 'insertTable' / 'table': the caret's place in `caretBlock` */
+  caretOffset?: number
   hasEdits: boolean
   canUndo: boolean
   canRedo: boolean
@@ -74,16 +76,16 @@ export type FastDocViewEditAction =
    * Formatting" (the paragraphs the range touches reset to Normal too)
    */
   | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean } & FastDocViewRunFormat)
-  /** paragraph style on paragraphs block..endBlock; styleId null = Normal */
+  /** paragraph style on paragraphs block..endBlock (in a table: its cell paragraphs from offset to endOffset); styleId null = Normal */
   /** styleId: a notebook style id (Normal, Heading1-6: added when missing) or a document style's Word name (Home > Styles' gallery) */
-  | { action: 'style'; block: number; endBlock: number; styleId: FastDocViewParagraphStyleId | string | null }
+  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; styleId: FastDocViewParagraphStyleId | string | null }
   /** Home > Paragraph / the Paragraph dialog: paragraph properties on paragraphs block..endBlock (a field left out is not touched), one undo step */
-  | ({ action: 'paragraph'; block: number; endBlock: number } & FastDocViewParagraphFormat)
+  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number } & FastDocViewParagraphFormat)
   /** Home > Paragraph > Sort: paragraphs block..endBlock in order of their text, one undo step */
   | { action: 'sortParagraphs'; block: number; endBlock: number; descending?: boolean }
   /**
-   * find / replace: every match (FastDocViewFindOptions) in paragraphs block..endBlock becomes `text` (a regex's $1...
-   * expanded), or with `occurrence` >= 0 only that match of paragraph `block`; one undo step
+   * find / replace: every match (FastDocViewFindOptions) in paragraphs block..endBlock that can be replaced (words standing
+   * together in the typed order; one word always) becomes `text`, or with `occurrence` >= 0 only that match of paragraph `block`; one undo step
    */
   | ({ action: 'replaceMatches'; block: number; endBlock: number; text: string; occurrence: number } & FastDocViewFindOptions)
   /** a footnote (Ctrl+Alt+F) or an endnote (Ctrl+Alt+D) at `offset` of paragraph `block`: its reference and a new empty note, one undo step */
@@ -94,6 +96,13 @@ export type FastDocViewEditAction =
   | { action: 'noteText'; block: number; ordinal: number; lines: string[]; noteId: number }
   /** that reference deleted, and its note with it */
   | { action: 'deleteNote'; block: number; ordinal: number }
+  /** Insert > Table: rows x columns empty cells at `offset` (a paragraph is split there; in a cell: a table in it); caretBlock / caretOffset: its first cell */
+  | { action: 'insertTable'; block: number; offset: number; rows: number; columns: number }
+  /** a command on the innermost table at [offset, endOffset) of table `block`, one undo step */
+  | { action: 'table'; block: number; offset: number; endOffset: number; command: FastDocViewTableCommand }
+
+/** insertRowBelow: an empty row like the selection's last one, below it. */
+export type FastDocViewTableCommand = 'deleteTable' | 'insertRowBelow'
 
 export type FastDocViewNoteKind = 'footnote' | 'endnote'
 /** Where a note kind's notes go (ST_FtnPos / ST_EdnPos): a footnote's page bottom or below the text, an endnote's section or document end. */
@@ -151,12 +160,21 @@ export interface FastDocViewPastedParagraph {
 /** The styles a rich paste brings: the notebook's own, and Word's heading 4-6 (an HTML h4-h6; the service adds the style when missing). */
 export type FastDocViewPastedStyleId = FastDocViewParagraphStyleId | 'Heading4' | 'Heading5' | 'Heading6'
 
-/** What find / replace looks for: `query` as typed, or a .NET regular expression (`isRegex`). */
+/**
+ * What find / replace looks for, read as the in-document search reads it: one plain word a substring (niqqud ignored), several
+ * words or operator signs the library search's query language, with its word distance and order when given.
+ */
 export interface FastDocViewFindOptions {
   query: string
-  matchCase: boolean
-  wholeWord: boolean
-  isRegex: boolean
+  maxWordDistance?: number
+  requireOrdered?: boolean
+}
+
+/** A paragraph's matches: [start, length, ...] as offsets in `text`, its text as the edit offsets count it. */
+export interface FastDocViewFoundPlaces {
+  block: number
+  text: string
+  startsAndLengths: number[]
 }
 
 /** Paragraph styles the notebook template defines (NotebookTemplate.cs). */
@@ -182,6 +200,8 @@ export interface FastDocViewParagraphFormat {
   shading?: string
   borders?: string
   list?: string
+  /** This many characters at the first paragraph's start deleted in the same edit (a list marker typed as text). */
+  deleteTextStart?: number
 }
 
 /** A paragraph's resolved look (style + its own properties), twips; alignment logical as FastDocViewParagraphFormat's. */
@@ -205,9 +225,9 @@ export interface FastDocViewParagraphLooks {
   styleId?: string | null
 }
 
-/** null: the block is no body paragraph (a table, a note drawn after the text). */
-export async function fastDocViewParagraphLooks(documentId: string, block: number): Promise<FastDocViewParagraphLooks | null> {
-  return (await serviceCall<FastDocViewParagraphLooks>('fastDocViewParagraphLooks', { documentId, block })) ?? null
+/** In a table: its cell paragraph at `offset`. null: the block has no paragraph to edit (a note drawn after the text). */
+export async function fastDocViewParagraphLooks(documentId: string, block: number, offset = 0): Promise<FastDocViewParagraphLooks | null> {
+  return (await serviceCall<FastDocViewParagraphLooks>('fastDocViewParagraphLooks', { documentId, block, offset })) ?? null
 }
 
 /**
@@ -282,6 +302,11 @@ export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditA
 export async function fastDocViewFind(documentId: string, options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep> {
   return (await serviceCall<FastDocViewSearchStep>('fastDocViewFind', { documentId, ...options, fromBlock, maxBlocks }))
     ?? { hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true }
+}
+
+/** Where a find's matches are in the paragraphs `blocks` (the shown rows, 500 at most): the matches fastDocViewFind counts. */
+export async function fastDocViewFindPlaces(documentId: string, options: FastDocViewFindOptions, blocks: readonly number[]): Promise<FastDocViewFoundPlaces[]> {
+  return (await serviceCall<FastDocViewFoundPlaces[]>('fastDocViewFindPlaces', { documentId, ...options, blocks: [...blocks] })) ?? []
 }
 
 /** The plain text of the note referenced `ordinal`-th in paragraph `block`, one line per note paragraph (the note editor's text). */

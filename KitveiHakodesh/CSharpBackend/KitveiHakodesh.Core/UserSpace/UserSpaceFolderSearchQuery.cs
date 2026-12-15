@@ -13,7 +13,7 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// raw substring pass over the file's bytes - nothing is buffered or tokenized. Only a query that needs the language pays
 /// for it, and FtsTextQuery looks for each group's letters in the paragraph (one vectorised search) before it tokenizes.
 /// </summary>
-internal sealed class UserSpaceFolderSearchQuery : IWordSearchQuery
+internal sealed class UserSpaceFolderSearchQuery : IWordSearchSpanQuery
 {
     private const string OperatorSigns = "*%~?^+=|";
 
@@ -54,6 +54,16 @@ internal sealed class UserSpaceFolderSearchQuery : IWordSearchQuery
             for (int i = 0; i + 1 < ranges.Length; i += 2) _words.TryAdd(paragraph.Substring(ranges[i], ranges[i + 1]), 0);
         }
         return 1;
+    }
+
+    /// <summary>Find / replace: the matches' places, and which of them a replace takes (the rule: <see cref="FtsTextQuery.MatchSpans"/>).</summary>
+    public IReadOnlyList<WordSearchSpan> MatchSpans(string paragraph)
+    {
+        if (CountMatches(paragraph) == 0) return [];      // notes the matched words
+        int[] triples = _query.MatchSpans(paragraph);
+        var spans = new WordSearchSpan[triples.Length / 3];
+        for (int i = 0; i < spans.Length; i++) spans[i] = new WordSearchSpan(triples[3 * i], triples[3 * i + 1], triples[3 * i + 2] == 1);
+        return spans;
     }
 
     /// <summary>The words matched since the last call (collected only when asked for).</summary>

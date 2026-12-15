@@ -119,5 +119,11 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
       toggleNotes: () => press((ribbon) => ribbon.notes?.toggleNotes()),
       openDialog: () => press((ribbon) => ribbon.notes?.openDialog()),
     },
+    // Insert > Table: in the editor once the notebook is up, at its caret
+    table: {
+      insert: (rows, columns) => press((ribbon) => ribbon.table?.insert(rows, columns)),
+      command: (command) => press((ribbon) => ribbon.table?.command(command)),
+      isInTable: ref(false),
+    },
   }
 }

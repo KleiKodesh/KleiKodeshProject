@@ -32,6 +32,7 @@ namespace FtsLib.Search
         private readonly int _denominator;          // group count, skipped slots included (the word distance's slot count)
         private readonly int _maxWordDistance;
         private readonly bool _ordered;
+        private bool _endsWithGeresh;               // the query as typed ends with one (the terms hold no quotes)
         private readonly int[][] _phrases;          // each: the slot indexes that must be adjacent and in order
 
         [ThreadStatic] private static TokenStream _tokenStream;
@@ -69,7 +70,10 @@ namespace FtsLib.Search
                 foreach (int g in phrase) if (slotOfGroup[g] >= 0) members.Add(slotOfGroup[g]);
                 if (members.Count == phrase.Count) phrases.Add(members.ToArray());
             }
-            return new FtsTextQuery(slots.ToArray(), parsed.Groups.Count, maxWordDistance, requireOrdered, phrases.ToArray());
+            return new FtsTextQuery(slots.ToArray(), parsed.Groups.Count, maxWordDistance, requireOrdered, phrases.ToArray())
+            {
+                _endsWithGeresh = query.TrimEnd() is { Length: > 0 } typed && HebrewChars.IsGeresh(typed[typed.Length - 1]),
+            };
         }
 
         /// <summary>True when the text holds a char the tokenizer removes or rewrites INSIDE a word (a transparent char - quote, dot, sign,
@@ -134,6 +138,40 @@ namespace FtsLib.Search
                 ranges.Add(start); ranges.Add(end - start);
             }
             return ranges.ToArray();
+        }
+
+        /// <summary>
+        /// The matches of the text as (start, length, 1 or 0) triples, ascending; empty when the text does not match. THE rule of
+        /// find / replace for a query of several words: words standing next to each other in the typed order are ONE match
+        /// (1: it can be replaced whole, from the first word to the last); any other matching word is a match of its own that is
+        /// only shown (0). A query of one word: each matching word, replaceable. A word the engine skips (a pattern of one letter) leaves nothing replaceable.
+        /// </summary>
+        public int[] MatchSpans(string text)
+        {
+            if (!Matches(text)) return Array.Empty<int>();
+            var tokens = (_tokenStream ??= new TokenStream()).Tokenize(text);
+            bool noneSkipped = _slots.Length == _denominator;
+            var spans = new List<int>();
+            for (int t = 0; t < tokens.Count;)
+            {
+                int together = 0;
+                while (together < _slots.Length && t + together < tokens.Count && tokens[t + together].Position == tokens[t].Position + together
+                       && _slots[together].Matches(tokens[t + together].NormSpan)) together++;
+                bool isWhole = together == _slots.Length;
+                if (!isWhole)
+                {
+                    bool matched = false;
+                    for (int s = 0; s < _slots.Length && !matched; s++) matched = _slots[s].Matches(tokens[t].NormSpan);
+                    if (!matched) { t++; continue; }
+                    together = 1;
+                }
+                int start = tokens[t].RawStart, end = tokens[t + together - 1].RawEnd;
+                // the tokenizer keeps any ' that closes a word: a closing quotation mark, unless the query has it too
+                if (!_endsWithGeresh && end > start + 1 && HebrewChars.IsGeresh(text[end - 1])) end--;
+                spans.Add(start); spans.Add(end - start); spans.Add(isWhole && noneSkipped ? 1 : 0);
+                t += together;
+            }
+            return spans.ToArray();
         }
 
         /// <summary>Whether the text (one paragraph) matches the query.</summary>
