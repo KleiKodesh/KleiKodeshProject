@@ -147,7 +147,7 @@ List<(int A, int B)> Truth(int a, int b) =>
     .Select(r => r[0] == a ? (r[1], r[2]) : (r[2], r[1])).ToList();
 
 var rnd = new Random(7);
-var timesRefs = new List<double>(); var timesFull = new List<double>(); var timesPath = new List<double>();
+var timesRefs = new List<double>(); var timesFull = new List<double>(); var timesPath = new List<double>(); var tocChildrenPath = new List<int>(); var tocChildrenRowsPath = new List<int>();
 // Reader line, target book: the statement timings below rerun the resolver's statements on these.
 var stmtSamples = new List<(int Line, int Target)>();
 // The part's index in the book's stored profile (-1 = not there, -2 = no profile).
@@ -215,11 +215,17 @@ void Score(string name, int A, int B, List<(int A, int B)> truth)
             if (links && stmtSamples.Count < 4000) stmtSamples.Add((ra, B));
             // The host's path is built before the clock starts (only the resolve is timed).
             var hp = byPath ? HostTitlePath(ra) : null;
+            int reads0 = SeforimDbQueries.ParallelReads.TocChildrenReads, rows0 = SeforimDbQueries.ParallelReads.TocChildrenRows;
             var t0 = Stopwatch.GetTimestamp();
             var res = byPath
                 ? (hp is { Count: > 0 } ? db.ResolveParallelPlace(A, null, B, hp, false) : new ParallelPlaceResult())
                 : db.ResolveParallelPlace(A, ra, B, null, links);
             (byPath ? timesPath : links ? timesFull : timesRefs).Add(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+            if (byPath)
+            {
+                tocChildrenPath.Add(SeforimDbQueries.ParallelReads.TocChildrenReads - reads0);
+                tocChildrenRowsPath.Add(SeforimDbQueries.ParallelReads.TocChildrenRows - rows0);
+            }
             var pt = Cite(tb); var pa = Cite(ra);
             if (pt == null) continue;
             n++;
@@ -280,6 +286,8 @@ string Stats(List<double> t) { t.Sort(); return t.Count == 0 ? "n=0" : $"n={t.Co
 Console.WriteLine($"TIMING refs-only warm {Stats(timesRefs)}");
 Console.WriteLine($"TIMING full warm {Stats(timesFull)}");
 Console.WriteLine($"TIMING title path warm {Stats(timesPath)}");
+Console.WriteLine($"TOCREADS title path whole-level TocChildren reads per call {Stats(tocChildrenPath.Select(x => (double)x).ToList()).Replace("ms", "")}");
+Console.WriteLine($"TOCREADS title path rows those reads returned per call {Stats(tocChildrenRowsPath.Select(x => (double)x).ToList()).Replace("ms", "")}");
 
 // Each resolver statement on its own (the same SQL strings Core runs): its query plan once, then its
 // time over the sampled reader lines. ASCII only (plans name tables and indexes).
@@ -329,6 +337,12 @@ long? EntryOf(int lineId) => Scalar(@"select e.id from line l join tocEntry e on
     where l.bookId = (select bookId from line where id=$i) and l.lineIndex <= (select lineIndex from line where id=$i)
     order by l.lineIndex desc, e.level desc, e.id desc limit 1", ("$i", lineId)) as long?;
 Stmt("TocChildren", SeforimDbSqlStrings.ParallelTocChildren, s => EntryOf(s.Line) is long e && Scalar("select parentId from tocEntry where id=$e", ("$e", e)) is long p ? new[] { ("@parentId", (object)p) } : null);
+// The exact-text step: the reader entry's own text under its own parent (a hit, as in the walk).
+Stmt("TocChildByText", SeforimDbSqlStrings.ParallelTocChildByText, s => EntryOf(s.Line) is long e && Rows("select parentId, level, bookId from tocEntry where id=$e and parentId is not null", ("$e", e)) is { Count: > 0 } pr && EntryText(e) is string t
+    && Rows("select min(id), max(id) from tocEntry where bookId=$b", ("$b", pr[0][2])) is { Count: > 0 } bd
+    ? new[] { ("@parentId", (object)pr[0][0]), ("@level", pr[0][1]), ("@minId", bd[0][0]), ("@maxId", bd[0][1]), ("@text", t), ("@clean", ParallelRef.Clean(t)) } : null);
+Stmt("TocIdBounds", SeforimDbSqlStrings.ParallelTocIdBounds, s => new[] { ("@bookId", (object)s.Target) });
+string? EntryText(long e) { using var q = c.CreateCommand(); q.CommandText = "select t.text from tocEntry e join tocText t on t.id = e.textId where e.id = $e"; q.Parameters.AddWithValue("$e", e); return q.ExecuteScalar() as string; }
 Stmt("TocSection", SeforimDbSqlStrings.ParallelTocSection, s => EntryOf(s.Line) is long e ? new[] { ("@id", (object)e) } : null);
 Stmt("TocEntryById", SeforimDbSqlStrings.ParallelTocEntryById, s => EntryOf(s.Line) is long e ? new[] { ("@id", (object)e) } : null);
 Stmt("TocRoots", SeforimDbSqlStrings.ParallelTocRoots, s => new[] { ("@bookId", (object)s.Target) });

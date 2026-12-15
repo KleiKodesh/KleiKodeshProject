@@ -2210,14 +2210,29 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>Children of one TOC entry (parentId index), with their line.</summary>
         public const string ParallelTocChildren = @"
-            SELECT e.id, tt.text, e.lineId, l.lineIndex FROM tocEntry e
+            SELECT e.id, tt.text, e.lineId, l.lineIndex, e.level FROM tocEntry e
             JOIN tocText tt ON tt.id = e.textId LEFT JOIN line l ON l.id = e.lineId
             WHERE e.parentId = @parentId";
+
+        /// <summary>The children of one TOC entry whose text is exactly one of two titles, without reading
+        /// the level: tocText by its text index, then tocEntry by (textId, level) narrowed to the book's id
+        /// range (the index ends in the rowid), so only that book's entries of that text are touched.
+        /// LIMIT 3: one row is all the walk takes; more is a tie it settles on the whole level.</summary>
+        public const string ParallelTocChildByText = @"
+            SELECT e.id, tt.text, e.lineId, l.lineIndex, e.level FROM tocText tt
+            JOIN tocEntry e ON e.textId = tt.id LEFT JOIN line l ON l.id = e.lineId
+            WHERE tt.text IN (@text, @clean) AND e.level = @level AND e.id BETWEEN @minId AND @maxId
+              AND +e.parentId = @parentId LIMIT 3";
+
+        /// <summary>A book's first and last TOC entry id (bookId index, one seek each).</summary>
+        public const string ParallelTocIdBounds = @"
+            SELECT (SELECT id FROM tocEntry WHERE bookId = @bookId ORDER BY id LIMIT 1),
+                   (SELECT id FROM tocEntry WHERE bookId = @bookId ORDER BY id DESC LIMIT 1)";
 
         /// <summary>A book's TOC roots ((level, bookId) index; the unary + keeps the planner off the
         /// parentId index, whose NULL range holds every book's roots).</summary>
         public const string ParallelTocRoots = @"
-            SELECT e.id, tt.text, e.lineId, l.lineIndex FROM tocEntry e
+            SELECT e.id, tt.text, e.lineId, l.lineIndex, e.level FROM tocEntry e
             JOIN tocText tt ON tt.id = e.textId LEFT JOIN line l ON l.id = e.lineId
             WHERE e.level = 0 AND e.bookId = @bookId AND +e.parentId IS NULL";
     }

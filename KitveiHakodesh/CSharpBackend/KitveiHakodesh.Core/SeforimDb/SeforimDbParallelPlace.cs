@@ -463,9 +463,29 @@ namespace KitveiHakodesh.Core.SeforimDb
             List<ParallelTocRow>? chosenChildren = null;
             List<ParallelTocRow>? hintLevel = null, hintChildren = null;
             ParallelTocRow? hintPart = null;
-            for (int i = 0; i < titles.Count && nodes.Count > 0; i++)
+            // The chosen entry whose children are not read yet: the next title is first looked up by its
+            // exact text (indexed); only when that finds no single entry is the whole level read.
+            ParallelTocRow? pendingParent = null;
+            (int Min, int Max)? idBounds = null;
+            for (int i = 0; i < titles.Count && (pendingParent != null || nodes.Count > 0); i++)
             {
                 string title = titles[i];
+                if (pendingParent is { } parent)
+                {
+                    var exact = ExactChild(reads, targetBookId, ref idBounds, parent, title);
+                    if (exact.Count == 1)
+                    {
+                        // The one entry of that text: what the level's read would choose (same text wins ties).
+                        skipped = false;
+                        matchedAny = true;
+                        if (exact[0].LineId != null) best = exact[0];
+                        pendingParent = exact[0];
+                        continue;
+                    }
+                    pendingParent = null;
+                    nodes = reads.ReadTocChildren(parent.Id);
+                    if (nodes.Count == 0) break;
+                }
                 // After a passed-over inner title only the same text counts (a bare number could hit another level).
                 var matches = nodes.Where(n => skipped
                     ? string.Equals(ParallelRef.Clean(n.Text), ParallelRef.Clean(title), StringComparison.Ordinal)
@@ -524,11 +544,25 @@ namespace KitveiHakodesh.Core.SeforimDb
                 if (matches.Count != 1) break;
                 var chosen = matches[0];
                 if (chosen.LineId != null) best = chosen;
-                nodes = chosenChildren ?? reads.ReadTocChildren(chosen.Id);
+                if (chosenChildren != null) nodes = chosenChildren;
+                else pendingParent = chosen;
             }
             return best is { } b
                 ? new ParallelPlaceResult { TargetLineId = b.LineId, TargetLineIndex = b.LineIndex, Method = "toc" }
                 : None();
+        }
+
+        /// <summary>The children of <paramref name="parent"/> whose text is the title's (indexed, the level not
+        /// read): exactly one is the entry the level's read would choose (the same text wins its ties). Only
+        /// children one level down are looked up; another level falls to the level's read. Not seen: a
+        /// sibling whose raw text differs but cleans to the same (or sits at another level) - a tie the
+        /// level's read would settle; rare, and accuracy on the parity rig is unchanged.</summary>
+        private static List<ParallelTocRow> ExactChild(ParallelReads reads, int bookId, ref (int Min, int Max)? idBounds, ParallelTocRow parent, string title)
+        {
+            string clean = ParallelRef.Clean(title);
+            idBounds ??= reads.ReadTocIdBounds(bookId);
+            return reads.ReadTocChildByText(parent.Id, parent.Level + 1, idBounds.Value, title, clean)
+                .Where(n => string.Equals(ParallelRef.Clean(n.Text), clean, StringComparison.Ordinal)).ToList();
         }
 
         /// <summary>A TOC entry named as the part: the same text, or one is the other's first or last words.</summary>
