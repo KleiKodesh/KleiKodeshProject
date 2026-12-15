@@ -67,7 +67,7 @@ import { useContextMenuLongPress } from '@/composables/useContextMenuLongPress'
 import { useFastDocViewContextMenu } from './useFastDocViewContextMenu'
 import { useFastDocViewSpelling } from './useFastDocViewSpelling'
 import { useFastDocViewFindReplace } from './useFastDocViewFindReplace'
-import { IconTextCaseTitle16Regular, IconTextWholeWord16Regular, IconCodeText16Regular, IconChevronRight16Regular, IconArrowSwap16Regular } from '@iconify-prerendered/vue-fluent'
+import { IconChevronRight16Regular, IconArrowSwap16Regular } from '@iconify-prerendered/vue-fluent'
 import WordLinkTooltip from '@/features/book-view/lines/WordLinkTooltip.vue'
 import { useLinkPreviewTooltip } from '@/features/book-view/lines/useWordLinkTooltip'
 import FastDocViewNotesPane, { fastDocViewNoteKey } from './FastDocViewNotesPane.vue'
@@ -434,7 +434,7 @@ const search = useFastDocViewSearch({
   language: (text) => (openedSearch.value && text.trim() === openedSearch.value.query ? openedSearch.value : null),
   isIndexComplete: () => fastDocument.isIndexComplete.value,
   reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
-  // editing mode: find / replace's own search over the paragraphs' text (match case, whole word, regex)
+  // editing mode: find / replace's own search over the paragraphs' text
   stepper: isEditable ? (documentId, text, from, max) => findReplace!.stepper(documentId, text, from, max) : undefined,
 })
 // The notes (footnotes, endnotes) are searched SEPARATELY, in the notes pane - as the book view
@@ -680,10 +680,6 @@ function revealInCenterIfOutsideViewport(places: [{ block: number; offset: numbe
   const delta = revealScroll({ top: view.top, bottom: view.bottom }, future(box), () => { const rect = matchRect(); return rect && future(rect) })
   if (delta !== null) applyRevealScroll(viewport, delta, lineHeightOf(root))
 }
-/** Test builds: find landings read the file's copy of a block, never the drawn row (the fallback's live check). */
-let testHideDrawnRowsFromFind = false
-/** Test builds: HTML added to the file's copy of a block read by a find landing (the live test's inert-parse check). */
-let testFallbackHtmlTail = ''
 /** A block's HTML with the search query's matches marked (only while searching, only rendered blocks). */
 // Pictures: the block HTML names them by id; their sources come one by one, for the shown blocks only.
 // An empty picture may mean the file changed on disk (the service closed it): a cheap call on the document finds out and reopens.
@@ -925,17 +921,9 @@ findReplace = editor ? useFastDocViewFindReplace({
   find: props.editing?.find ? (options, from, max) => { editor?.sendPendingTyping(); return props.editing!.find!(options, from, max) } : undefined,
   shown: () => contentSearchShown.value,
   onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast) => listener(first, oldLast, newLast)),
-  // the live test can hide the drawn rows from the landing (test builds only), to drive the file's copy of the block
-  blockRow: (block) => testHideDrawnRowsFromFind ? null : editingHostElementOf(block),
-  fileBlock: props.editing ? async (block) => {
-    const session = props.editing!
-    editor?.sendPendingTyping()
-    await session.settled()                                // the file as the edits queued before leave it
-    const documentId = fastDocument.summary.value?.documentId
-    if (!documentId) return null
-    const [[one], text] = await Promise.all([fastDocViewApi.blocks(documentId, block, 1), session.paragraphText(block)])
-    return one ? { html: one.html + testFallbackHtmlTail, text } : null
-  } : undefined,
+  findPlaces: props.editing?.findPlaces ? (options, blocks) => props.editing!.findPlaces!(options, blocks) : undefined,
+  language: (text) => (openedSearch.value && text.trim() === openedSearch.value.query ? openedSearch.value : null),
+  blockRow: (block) => editingHostElementOf(block),
   land: (match) => landInEditor(match),
 }) : null
 const replaceInputRef = ref<HTMLInputElement | null>(null)
@@ -1303,8 +1291,6 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         editorKeysViaModel: editor?.keysViaModel() ?? null,
         editorKeysViaModelReasons: editor?.keysViaModelReasons() ?? null,
         editorRedrawWatchCost: editor?.redrawWatchCost() ?? null,
-        /** Find landings that could not use the drawn row (read from the file instead). */
-        findFallbackLandings: findReplace?.fallbackLandings() ?? null,
         ownEditsCameBackWhole: fastDocument.ownEditsCameBackWhole(),
       }
     },
@@ -1334,8 +1320,6 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     },
     /** Editing: every view drawn again from the file (the session's reloadAll), windowed. */
     reloadAll: () => props.editing?.reloadAll(),
-    /** Find landings read the file's copy of the block (matchPlaces' fallback), never the drawn row. */
-    hideDrawnRowsFromFind: (on: boolean, htmlTail = '') => { testHideDrawnRowsFromFind = on; testFallbackHtmlTail = on ? htmlTail : '' },
     /** Scrolls the editing host by `delta` px as a find reveal does (instant up to one line, else smooth); its line height. */
     revealScrollBy: (delta: number) => {
       const viewport = editingHost.value
@@ -1894,21 +1878,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           @next="onSearchStep('forward')"
           @prev="onSearchStep('backward')"
         >
-          <!-- editing mode: VS Code's find options and the replace row (useFastDocViewFindReplace) -->
+          <!-- editing mode: the replace row and its toggle (useFastDocViewFindReplace) -->
           <template v-if="findReplace && !isNotesSearch" #options>
-            <button class="find-option" :class="{ on: findReplace.matchCase.value }" :aria-pressed="findReplace.matchCase.value"
-                    :title="$t('fastDocView.findReplace.matchCase')" @click="findReplace.matchCase.value = !findReplace.matchCase.value">
-              <IconTextCaseTitle16Regular />
-            </button>
-            <button class="find-option" :class="{ on: findReplace.wholeWord.value }" :aria-pressed="findReplace.wholeWord.value"
-                    :title="$t('fastDocView.findReplace.wholeWord')" @click="findReplace.wholeWord.value = !findReplace.wholeWord.value">
-              <IconTextWholeWord16Regular />
-            </button>
-            <button class="find-option" :class="{ on: findReplace.isRegex.value, invalid: findReplace.invalidPattern.value }" :aria-pressed="findReplace.isRegex.value"
-                    :title="findReplace.invalidPattern.value ? $t('fastDocView.findReplace.invalidRegex') : $t('fastDocView.findReplace.regex')"
-                    @click="findReplace.isRegex.value = !findReplace.isRegex.value">
-              <IconCodeText16Regular />
-            </button>
             <button class="find-option replace-toggle" :class="{ open: findReplace.replaceVisible.value }" :aria-expanded="findReplace.replaceVisible.value"
                     :title="shortcuts.textFor('doc.replace') ? `${$t('fastDocView.findReplace.toggleReplace')} (${shortcuts.textFor('doc.replace')})` : $t('fastDocView.findReplace.toggleReplace')"
                     @click="findReplace.replaceVisible.value = !findReplace.replaceVisible.value">
@@ -2115,8 +2086,6 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
   color: var(--text-secondary);
 }
 .find-option svg { width: 16px; height: 16px; }
-.find-option.on { color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 14%, transparent); }
-.find-option.invalid { color: var(--status-danger); }
 .find-option:disabled, .replace-all:disabled { opacity: 0.3; cursor: default; }
 .replace-toggle svg { transition: transform 120ms ease; }
 .replace-toggle.open svg { transform: rotate(90deg); }

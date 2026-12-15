@@ -104,12 +104,11 @@ public sealed class FastDocViewEditArgs
     /// <summary>"paragraph": this many characters at the first paragraph's start deleted in the same edit (a list marker typed as text, "1. ").</summary>
     public int DeleteTextStart { get; set; }
     public bool Descending { get; set; }
-    /// <summary>"replaceMatches" (find / replace): what is found - <see cref="Query"/> as typed, or a .NET regex when <see cref="IsRegex"/>.</summary>
+    /// <summary>"replaceMatches" (find / replace): what is found, as in <see cref="FastDocViewFindArgs"/>.</summary>
     public string? Query { get; set; }
-    public bool MatchCase { get; set; }
-    public bool WholeWord { get; set; }
-    public bool IsRegex { get; set; }
-    /// <summary>"replaceMatches": the new text (<see cref="Text"/>; a regex's $1... expanded); -1 every match in <see cref="Block"/>..<see cref="EndBlock"/>, else only match number <see cref="Occurrence"/> of <see cref="Block"/>.</summary>
+    public int? MaxWordDistance { get; set; }
+    public bool RequireOrdered { get; set; }
+    /// <summary>"replaceMatches": the new text (<see cref="Text"/>); -1 every match in <see cref="Block"/>..<see cref="EndBlock"/>, else only match number <see cref="Occurrence"/> of <see cref="Block"/>.</summary>
     public int Occurrence { get; set; } = -1;
     /// <summary>"noteText" / "deleteNote": which note reference of paragraph <see cref="Block"/> (body order, from 0).</summary>
     public int Ordinal { get; set; }
@@ -251,17 +250,38 @@ public sealed class FastDocViewNoteTextArgs
     public int Ordinal { get; set; }
 }
 
-/// <summary>fastDocViewFind: one bounded find step of find / replace over the paragraphs (as the edit offsets count their text).</summary>
+/// <summary>fastDocViewFind: one bounded find step of find / replace over the paragraphs (as the edit offsets count their text).
+/// <see cref="Query"/> is read as the in-document search reads it: one plain word a substring, several words or operator signs the
+/// library search's query language (within <see cref="MaxWordDistance"/> words and in order when asked).</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewFindArgs
 {
     public string DocumentId { get; set; } = "";
     public string Query { get; set; } = "";
-    public bool MatchCase { get; set; }
-    public bool WholeWord { get; set; }
-    public bool IsRegex { get; set; }
+    public int? MaxWordDistance { get; set; }
+    public bool RequireOrdered { get; set; }
     public int FromBlock { get; set; }
     public int MaxBlocks { get; set; }
+}
+
+/// <summary>fastDocViewFindPlaces: the places of a find's matches in the paragraphs the page shows (<see cref="Blocks"/>, at most <see cref="FastDocViewOpenDocuments.MaxBlocksPerFindPlaces"/>).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewFindPlacesArgs
+{
+    public string DocumentId { get; set; } = "";
+    public string Query { get; set; } = "";
+    public int? MaxWordDistance { get; set; }
+    public bool RequireOrdered { get; set; }
+    public int[] Blocks { get; set; } = [];
+}
+
+/// <summary>One paragraph's matches: [start, length, ...] as offsets in <see cref="Text"/>, the paragraph's text as the edit offsets count it.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewFoundPlaces
+{
+    public int Block { get; set; }
+    public string Text { get; set; } = "";
+    public int[] StartsAndLengths { get; set; } = [];
 }
 
 /// <summary>The document after an edit: the page lays it out again from <see cref="BlockCount"/> and puts the caret in <see cref="CaretBlock"/>.</summary>
@@ -483,9 +503,9 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "replaceMatches":
                 {
-                    var find = new DocxFindOptions(args.Query ?? "", args.MatchCase, args.WholeWord, args.IsRegex);
+                    DocxParagraphSearch find = ParagraphSearch(args.DocumentId, args.Query, args.MaxWordDistance, args.RequireOrdered, out _);
                     int endBlock = args.Occurrence >= 0 ? args.Block : args.EndBlock;
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceMatches(endBlock, find, args.Text ?? "", args.Occurrence)));
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceFound(endBlock, find, args.Text ?? "", args.Occurrence)));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 }
@@ -564,16 +584,42 @@ public sealed partial class FastDocViewOpenDocuments
     /// <summary>
     /// One bounded step of find / replace: up to <see cref="FastDocViewOpenDocuments.MaxBlocksPerSearch"/> blocks from
     /// <see cref="FastDocViewFindArgs.FromBlock"/>, each paragraph's text as the edit offsets count it (FastDocView
-    /// FindInParagraphs): hit blocks and counts only, as the library search's steps. An invalid regex: ArgumentException.
+    /// FindInParagraphs): hit blocks and counts only, as the library search's steps.
     /// </summary>
     public FastDocViewSearchResult Find(FastDocViewFindArgs args) =>
         Use(args.DocumentId, document =>
         {
-            DocxFindStep step = Editable(document).FindInParagraphs(args.FromBlock, Math.Min(Math.Max(0, args.MaxBlocks), MaxBlocksPerSearch),
-                new DocxFindOptions(args.Query, args.MatchCase, args.WholeWord, args.IsRegex));
+            DocxParagraphSearch search = ParagraphSearch(args.DocumentId, args.Query, args.MaxWordDistance, args.RequireOrdered, out UserSpace.UserSpaceFolderSearchQuery? words);
+            DocxFindStep step = Editable(document).FindInParagraphs(args.FromBlock, Math.Min(Math.Max(0, args.MaxBlocks), MaxBlocksPerSearch), search);
             return new FastDocViewSearchResult { HitBlocks = step.HitBlocks, HitCounts = step.HitCounts, NextBlock = step.NextBlock, ReachedEnd = step.ReachedEnd,
-                                                 ProvisionalBlocks = [], Words = [], Language = false };
+                                                 ProvisionalBlocks = [], Words = words?.TakeWords() ?? [], Language = words is not null };
         });
+
+    /// <summary>Paragraphs one <see cref="FindPlaces"/> call takes at most: the rows a page shows.</summary>
+    public const int MaxBlocksPerFindPlaces = 500;
+
+    /// <summary>Where the matches of a find are in the paragraphs listed - the very matches <see cref="Find"/> counts and a replace changes.</summary>
+    public List<FastDocViewFoundPlaces> FindPlaces(FastDocViewFindPlacesArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            int[] blocks = args.Blocks.Length > MaxBlocksPerFindPlaces ? args.Blocks[..MaxBlocksPerFindPlaces] : args.Blocks;
+            DocxFoundPlaces[] found = Editable(document).FindPlacesInParagraphs(blocks, ParagraphSearch(args.DocumentId, args.Query, args.MaxWordDistance, args.RequireOrdered, out _));
+            var places = new List<FastDocViewFoundPlaces>(blocks.Length);
+            for (int i = 0; i < blocks.Length; i++)
+            {
+                var startsAndLengths = new int[found[i].Spans.Count * 2];
+                for (int j = 0; j < found[i].Spans.Count; j++) (startsAndLengths[2 * j], startsAndLengths[2 * j + 1]) = (found[i].Spans[j].Start, found[i].Spans[j].Length);
+                places.Add(new FastDocViewFoundPlaces { Block = blocks[i], Text = found[i].Text, StartsAndLengths = startsAndLengths });
+            }
+            return places;
+        });
+
+    /// <summary>The find's reading of <paramref name="query"/>: the query language as the in-document search compiles it (<paramref name="words"/>, kept per document), or null and a substring.</summary>
+    private DocxParagraphSearch ParagraphSearch(string documentId, string? query, int? maxWordDistance, bool requireOrdered, out UserSpace.UserSpaceFolderSearchQuery? words)
+    {
+        words = CompiledQuery(documentId, "find", query ?? "", maxWordDistance ?? int.MaxValue, requireOrdered);
+        return new DocxParagraphSearch(query ?? "", words);
+    }
 
     private static WordDocumentNoteKind NoteKindOf(string? kind) => kind switch
     {

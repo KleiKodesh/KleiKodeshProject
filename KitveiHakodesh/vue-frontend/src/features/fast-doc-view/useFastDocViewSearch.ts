@@ -34,9 +34,8 @@ export interface FastDocViewSearchOptions {
   /** A failed step: reopens on a "source changed" error (true), else false - useFastDocViewDocument's reopenIfSourceChanged. */
   reopenIfSourceChanged?: (caught: unknown, documentId: string) => Promise<boolean>
   /**
-   * Another step source over the blocks (find / replace in editing mode: the paragraphs' own text with its options). Set:
-   * every run scans, never narrows to the previous query's hits (a longer regex may match where a shorter did not).
-   * An invalid pattern: the stepper answers an empty step that reached the end (and tells the user itself).
+   * Another step source over the blocks (find / replace in editing mode: the paragraphs' own text). Set:
+   * every run scans, never narrows to the previous query's hits (an operator sign may match where the query before did not).
    */
   stepper?: (documentId: string, text: string, fromBlock: number, maxBlocks: number) => Promise<FastDocViewSearchStep>
   /** Rows the service scans per call at most (its own cap: a step past it would leave rows unsearched). Default FAST_DOC_VIEW_SEARCH_BLOCKS_PER_STEP. */

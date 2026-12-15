@@ -117,6 +117,7 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     quickStyles: () => notebook.quickStyles(),
     settled: () => notebook.settled(),
     find: (options, fromBlock, maxBlocks) => notebook.find(options, fromBlock, maxBlocks),
+    findPlaces: (options, blocks) => notebook.findPlaces(options, blocks),
     attachEditor: (editor) => {
       editorHooks = editor
       notebook.attachDrawer(editor)

@@ -102,16 +102,13 @@
   "pageNumberRight": "ימין",
   "pageNumberHebrew": "מספר עברי (א, ב, ג)",
   "findReplace": {
-    "matchCase": "התאמת רישיות",
-    "wholeWord": "מילה שלמה בלבד",
-    "regex": "ביטוי רגולרי",
-    "invalidRegex": "ביטוי רגולרי לא תקין (או איטי מדי)",
     "toggleReplace": "החלפה",
     "replacePlaceholder": "החלף ב...",
     "replace": "החלף (Enter)",
     "replaceAll": "החלף הכול",
     "replaceAllTitle": "החלף הכול (Ctrl+Enter)",
     "replacedAll": "הוחלפו {count}",
+    "notTogether": "המילים אינן סמוכות זו לזו, ולכן לא הוחלפו",
     "failed": "ההחלפה נכשלה"
   },
   "formatBar": {

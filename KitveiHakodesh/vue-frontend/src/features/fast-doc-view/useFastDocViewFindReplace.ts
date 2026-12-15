@@ -4,26 +4,28 @@
  * textModelSearch.ts), with its model in the service:
  *
  * - The search runs in the SERVICE over the windowed document (fastDocViewFind: each paragraph's text as the edit
- *   offsets count it, with match case / whole word / regex), in the in-document search's bounded steps - the page never
+ *   offsets count it, matched as the reader's search matches: one plain word a substring, several words
+ *   or operator signs the library query language), in the in-document search's bounded steps - the page never
  *   holds the document; it gets hit blocks and counts (useFastDocViewSearch's `stepper`).
  * - Only the MOUNTED rows are highlighted, with the CSS Custom Highlight API (no DOM change, as the spelling underlines):
- *   their text is matched here with the same options, the current match in its own highlight.
+ *   the service tells where their matches are (fastDocViewFindPlaces: the matches it counted, nothing is matched here), the
+ *   current match in its own highlight.
+ * - Which matches a replace takes is the service's rule (FtsTextQuery.MatchSpans): words standing together in the typed order.
  * - Replace changes the current match's paragraph only (one service edit, one undo step); the block is searched again and
  *   the next match becomes current. Replace All is ONE service edit over the hit paragraphs' range (one undo step, one
- *   index update - FastDocView DocxParagraphReplaceMatches), then the query is searched again.
+ *   index update - FastDocView DocxParagraphReplaceFound), then the query is searched again.
  * - The text changing under the search (typing) searches again after a pause, as VS Code's model listener does.
  */
-import { USUAL_WORD_SEPARATORS } from './fastDocViewWordOperations'
 import { editTrail } from './editTrail'
-import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
+import { onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useDebounceFn, useMutationObserver } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import { domOffset, domPosition, domText } from '@/features/notebooks/notebookDomText'
-import { fastDocViewFind, type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions } from '@/webview-host/notebooksApi'
-import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
-import { BLOCK_ROW, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
+import { domPosition, domText } from '@/features/notebooks/notebookDomText'
+import { fastDocViewFind, fastDocViewFindPlaces, type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewFoundPlaces } from '@/webview-host/notebooksApi'
+import type { FastDocViewSearchLanguage, FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
+import { BLOCK_ROW, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import type { FastDocViewMatch, useFastDocViewSearch } from './useFastDocViewSearch'
 
 /** The highlights' names (styled in FastDocViewPage: `::highlight(...)`). */
@@ -34,74 +36,12 @@ const REFRESH_AFTER_EDIT_MS = 100
 
 interface SharedHighlight { add(range: Range): unknown; delete(range: Range): boolean }
 
-/** VS Code's default editor.wordSeparators (wordHelper.ts USUAL_WORD_SEPARATORS) and its whitespace: what ends a word. */
-const WORD_SEPARATORS = USUAL_WORD_SEPARATORS + ' \t\r\n'
-const isSeparator = (char: string | undefined) => char !== undefined && WORD_SEPARATORS.includes(char)
-
-/** VS Code's whole-word test (textModelSearch.ts isValidMatch), as the service's DocxParagraphFind.IsWholeWord. */
-export function isWholeWordMatch(text: string, start: number, length: number): boolean {
-  const end = start + length
-  const left = start === 0 || isSeparator(text[start - 1]) || (length > 0 && isSeparator(text[start]))
-  const right = end === text.length || isSeparator(text[end]) || (length > 0 && isSeparator(text[end - 1]))
-  return left && right
-}
-
-/**
- * The page's pattern for `options` (the mounted rows' highlights), as the service builds its own (DocxParagraphFind.Pattern);
- * null when the browser cannot read it (a .NET-only regex construct: the count and replace still work, unhighlighted).
- */
-export function findPattern(options: FastDocViewFindOptions): RegExp | null {
-  if (!options.query) return null
-  // textModelSearch.ts SearchParams.parseSearchRequest: the escaped text or the regex, unicode; whole word filters the matches
-  const pattern = options.isRegex ? options.query : options.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  try {
-    return new RegExp(pattern, options.matchCase ? 'gu' : 'giu')
-  } catch {
-    return null
-  }
-}
-
-/**
- * The matches of `pattern` in `text`, as [start, end) offsets: VS Code's Searcher.next (textModelSearch.ts) - empty
- * matches count (stepped past), a match that is not a whole word is passed over, the line's end stops it. A match that
- * runs across a note mark (`marks`: [start, end) text spans; a numbered mark has no length, a custom mark is its own text)
- * is passed over too, as the service's find does (DocxParagraphFind.MarkPlaces / SpansMark: Word counts a reference mark as
- * one character, so a match never runs across a numbered one nor takes part of a custom one).
- */
-/** [start, end) runs across a mark: a numbered one strictly inside, or part of a custom one (DocxParagraphFind.SpansMark). */
-function spansMark(marks: readonly (readonly [number, number])[], start: number, end: number): boolean {
-  return marks.some(([from, to]) => from === to ? from > start && from < end : start < to && end > from && !(start <= from && end >= to))
-}
-
-export function matchesIn(pattern: RegExp, text: string, wholeWord: boolean, marks: readonly (readonly [number, number])[] = []): [number, number][] {
-  const found: [number, number][] = []
-  pattern.lastIndex = 0
-  let previousStart = -1
-  let previousLength = 0
-  for (;;) {
-    if (previousStart + previousLength === text.length) break
-    const match = pattern.exec(text)
-    if (!match) break
-    const start = match.index
-    const length = match[0].length
-    if (start === previousStart && length === previousLength) {
-      if (length > 0) break
-      pattern.lastIndex += (text.codePointAt(pattern.lastIndex) ?? 0) > 0xffff ? 2 : 1
-      continue
-    }
-    previousStart = start
-    previousLength = length
-    if ((!wholeWord || isWholeWordMatch(text, start, length)) && !spansMark(marks, start, start + length)) found.push([start, start + length])
-  }
-  return found
-}
-
 export function useFastDocViewFindReplace(options: {
   search: ReturnType<typeof useFastDocViewSearch>
   documentId: () => string | null | undefined
   /** The editing host (the continuous view's scroller, or the Pages view's). */
   host: Ref<HTMLElement | null>
-  editor: { replaceMatches: (action: Extract<FastDocViewEditAction, { action: 'replaceMatches' }>) => Promise<FastDocViewEditResult> }
+  editor: { sendPendingTyping: () => void; replaceMatches: (action: Extract<FastDocViewEditAction, { action: 'replaceMatches' }>) => Promise<FastDocViewEditResult> }
   /** The text search is on screen (the bar on the text, or the side bar's search tab): highlights only then. */
   shown: () => boolean
   /** Told whenever blocks change; returns the unsubscribe (useFastDocViewDocument's onBlocksChanged). */
@@ -110,49 +50,37 @@ export function useFastDocViewFindReplace(options: {
   find?: (options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number) => Promise<FastDocViewSearchStep>
   /** The drawn row of a block in the view being edited (the Pages view's chosen copy of a page-cut block); null: not drawn. */
   blockRow?: (block: number) => HTMLElement | null
-  /**
-   * The block as the file has it after the edits queued before (its HTML, and its text as edit offsets count it), for a
-   * landing whose row is not drawn here; absent: such a landing goes to the block start.
-   */
-  fileBlock?: (block: number) => Promise<{ html: string; text?: string } | null>
+  /** The editing session's places of the matches in the blocks shown (queued as `find`); absent: the service is called on `documentId`. */
+  findPlaces?: (options: FastDocViewFindOptions, blocks: readonly number[]) => Promise<FastDocViewFoundPlaces[]>
+  /** The query language's word distance / order for this query text (a folder search's hit opened with its query), or null. */
+  language?: (text: string) => FastDocViewSearchLanguage | null
   /** Brings a match into view (the bar's own landing). */
   land: (match: FastDocViewMatch) => Promise<unknown> | void
 }) {
   const { search } = options
   const hostWindow = useHostWindow()
-  const matchCase = ref(false)
-  const wholeWord = ref(false)
-  const isRegex = ref(false)
   const replaceVisible = ref(false)
   const replaceText = ref('')
-  /** The service refused the regex (it does not parse): the bar says so. */
-  const invalidPattern = ref(false)
   const isReplacing = ref(false)
 
-  const findOptions = (text: string): FastDocViewFindOptions =>
-    ({ query: text, matchCase: matchCase.value, wholeWord: wholeWord.value, isRegex: isRegex.value })
-
-  /** The search's step source (useFastDocViewSearch's `stepper`): the service's find over the paragraphs. */
-  async function stepper(documentId: string, text: string, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep> {
-    try {
-      const step = options.find ? await options.find(findOptions(text), fromBlock, maxBlocks)
-        : await fastDocViewFind(documentId, findOptions(text), fromBlock, maxBlocks)
-      invalidPattern.value = false
-      return step
-    } catch (error) {
-      if (!isRegex.value) throw error
-      // an invalid .NET regex (or another failure in regex mode, logged in full): nothing found, the bar says it
-      console.error('[FastDocView] find failed (regex mode)', { query: text, error })
-      invalidPattern.value = true
-      return { hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true }
-    }
+  const findOptions = (text: string): FastDocViewFindOptions => {
+    const language = options.language?.(text)
+    return language ? { query: text, maxWordDistance: language.maxWordDistance, requireOrdered: language.requireOrdered } : { query: text }
   }
 
-  // an option changed: the query searched again with it (VS Code)
-  watch([matchCase, wholeWord, isRegex], () => {
-    invalidPattern.value = false
-    if (search.query.value.trim()) void search.refresh()
-  })
+  /** The search's step source (useFastDocViewSearch's `stepper`): the service's find over the paragraphs. */
+  const stepper = (documentId: string, text: string, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep> =>
+    options.find ? options.find(findOptions(text), fromBlock, maxBlocks) : fastDocViewFind(documentId, findOptions(text), fromBlock, maxBlocks)
+
+  /** Where the results' matches are in `blocks`, as the edits before it left them. */
+  async function placesOf(blocks: readonly number[]): Promise<FastDocViewFoundPlaces[]> {
+    const documentId = options.documentId()
+    const query = findOptions(search.resultsQuery.value)
+    if (options.findPlaces) return options.findPlaces(query, blocks)
+    return documentId ? fastDocViewFindPlaces(documentId, query, blocks) : []
+  }
+  /** How many matches the search counted in `block`. */
+  const countIn = (block: number) => search.matches.value.firstAtOrAfter(block + 1) - search.matches.value.firstAtOrAfter(block)
 
   // ── highlights of the mounted rows ──
   const highlights = new Map<string, SharedHighlight>()
@@ -176,47 +104,58 @@ export function useFastDocViewFindReplace(options: {
     ownRanges.set(name, ranges)
   }
 
-  const pattern = computed(() => {
-    const query = search.resultsQuery.value
-    return query.trim() ? findPattern(findOptions(query)) : null
-  })
-
-  function draw() {
+  /** Counts up with each drawing asked for: an older answer of the service is dropped. */
+  let drawing = 0
+  /** Highlights the matches in the drawn rows: the rows' blocks are asked of the service, at most the rows on screen and around. */
+  async function draw() {
+    const mine = ++drawing
+    const found = search.matches.value
+    const rows = options.shown() && found.total > 0 && search.resultsQuery.value.trim()
+      ? [...options.host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []].filter((row) => found.has(rowBlock(row))) : []
+    if (rows.length === 0) {
+      setRanges(FIND_HIGHLIGHT, [])
+      setRanges(FIND_CURRENT_HIGHLIGHT, [])
+      return
+    }
+    const places = await placesOf([...new Set(rows.map(rowBlock))])
+    if (mine !== drawing) return
+    const byBlock = new Map(places.map((place) => [place.block, place]))
+    const before = (name: string, root: HTMLElement) => (ownRanges.get(name) ?? []).filter((range) => root.contains(range.startContainer))
     const all: Range[] = []
     const current: Range[] = []
-    const regex = options.shown() ? pattern.value : null
-    const found = search.matches.value
-    const currentMatch = regex && found.total > 0 ? search.currentMatchAsBlock() : undefined
-    if (regex && found.total > 0) {
-      for (const row of options.host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []) {
-        const block = rowBlock(row)
-        if (!found.has(block)) continue
-        const root = rowTextRoot(row)
-        if (!root) continue
-        const inRow = matchesInRoot(regex, row, root)
-        // the current match is marked only where the browser counts the block's matches as the service did (a .NET-only
-        // regex construct, \w / \d read otherwise): never a wrong match shown as the one Replace changes
-        const countsAgree = inRow.length === found.firstAtOrAfter(block + 1) - found.firstAtOrAfter(block)
-        inRow.forEach(([start, end], occurrence) => {
-          const from = domPosition(root, start)
-          const to = domPosition(root, end)
-          if (!from || !to) return
-          const range = root.ownerDocument.createRange()
-          range.setStart(from.node, from.offset)
-          range.setEnd(to.node, to.offset)
-          if (countsAgree && currentMatch && currentMatch.block === block && currentMatch.occurrence === occurrence) current.push(range)
-          else all.push(range)
-        })
+    const currentMatch = search.currentMatchAsBlock()
+    for (const row of rows) {
+      const root = rowTextRoot(row)
+      const place = byBlock.get(rowBlock(row))
+      if (!root || !place || !row.isConnected) continue
+      // the row shows typing not sent yet (the places are in the text without it): its highlights stay until the edit is in
+      if (domText(root) !== place.text) {
+        all.push(...before(FIND_HIGHLIGHT, root))
+        current.push(...before(FIND_CURRENT_HIGHLIGHT, root))
+        continue
+      }
+      for (let i = 0; i < place.startsAndLengths.length; i += 2) {
+        const start = place.startsAndLengths[i]!
+        const from = domPosition(root, start)
+        const to = domPosition(root, start + place.startsAndLengths[i + 1]!)
+        if (!from || !to) continue
+        const range = root.ownerDocument.createRange()
+        range.setStart(from.node, from.offset)
+        range.setEnd(to.node, to.offset)
+        if (currentMatch && currentMatch.block === place.block && currentMatch.occurrence === i / 2) current.push(range)
+        else all.push(range)
       }
     }
     setRanges(FIND_HIGHLIGHT, all)
     setRanges(FIND_CURRENT_HIGHLIGHT, current)
   }
-  const drawSoon = useDebounceFn(draw, 50)
-  watch([() => search.matches.value, () => search.currentMatch.value, pattern, () => options.shown()], () => drawSoon())
+  const drawNow = () => { draw().catch((error: unknown) => console.error('[FastDocView] drawing the find matches failed', error)) }
+  const drawSoon = useDebounceFn(drawNow, 50)
+  watch([() => search.matches.value, () => search.currentMatch.value, () => options.shown()], () => drawSoon())
   // rows mounting / unmounting, a paragraph drawn again
   useMutationObserver(options.host, () => drawSoon(), { childList: true, subtree: true, characterData: true })
   onScopeDispose(() => {
+    drawing++
     for (const name of [...ownRanges.keys()]) setRanges(name, [])
     ownRanges = new Map()
   })
@@ -262,76 +201,32 @@ export function useFastDocViewFindReplace(options: {
   }
 
   /**
-   * A match's places ([start, end), text offsets) for the caret to land on - always some place in its block. The drawn
-   * row's text is read first (counted as the highlights count it); when the row is not drawn or the browser counts the
-   * block's matches otherwise than the service did, the file's own paragraph text (the service) is matched instead, and
-   * the mismatch goes to the edit trail; nothing matched there either: the block's start.
+   * A match's places ([start, end), text offsets) for the caret to land on - always some place in its block. The service's
+   * copy as it is now is asked first, and taken when it has the text the row shows (a landing never waits for edits still
+   * queued elsewhere); else the copy after those edits; no such match there either: the block's start.
    */
   async function matchPlaces(match: FastDocViewMatch): Promise<[{ block: number; offset: number }, { block: number; offset: number }]> {
-    const at = (range: [number, number]) => [{ block: match.block, offset: range[0] }, { block: match.block, offset: range[1] }] as [{ block: number; offset: number }, { block: number; offset: number }]
-    const regex = pattern.value
-    if (!regex) return at([0, 0])
-    const found = search.matches.value
-    const expected = found.firstAtOrAfter(match.block + 1) - found.firstAtOrAfter(match.block)
-    let drawnCount: number | null = null
-    const rows = options.blockRow ? [options.blockRow(match.block)].filter((row): row is HTMLElement => !!row)
-      : [...options.host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []]
-    for (const row of rows) {
-      if (rowBlock(row) !== match.block) continue
-      const root = rowTextRoot(row)
-      if (!root) break
-      const inRow = matchesInRoot(regex, row, root)
-      drawnCount = inRow.length
-      const range = inRow.length === expected ? inRow[match.occurrence] : undefined
-      if (range) return at(range)
-      break
+    const row = options.blockRow?.(match.block)
+    const root = row && rowTextRoot(row)
+    const documentId = options.documentId()
+    const expected = countIn(match.block)
+    let place: FastDocViewFoundPlaces | undefined
+    if (root && documentId) {
+      const now = await fastDocViewFindPlaces(documentId, findOptions(search.resultsQuery.value), [match.block])
+        .catch((error: unknown) => { editTrail('find landing: the copy is not open now', () => ({ match, error: String(error) })); return [] })
+      if (now[0]?.text === domText(root) && now[0].startsAndLengths.length === expected * 2) place = now[0]
     }
-    // not drawn here (or drawn otherwise than the service counted): the block as the file has it after the queued edits,
-    // drawn off-screen from its own HTML and counted exactly as the drawn row is (its text, its note references)
-    fallbackLandings++
-    editTrail('find landing from the file', () => ({ match, expected, drawnCount }))
-    const fileRange = await fileMatch(regex, match).catch((error: unknown) => {
-      console.error('[FastDocView] reading a find match from the file failed', { match, error })
-      return null
-    })
-    if (fileRange) return at(fileRange)
-    console.error('[FastDocView] a find match was not found in its block: the caret goes to the block start', { match, expected, drawnCount })
-    return at([0, 0])
+    if (!place) options.editor.sendPendingTyping()       // the row shows keys not sent yet: the places are read after them
+    place ??= (await placesOf([match.block]).catch((error: unknown) => {
+      console.error('[FastDocView] reading a find match failed', { match, error })
+      return []
+    }))[0]
+    const start = place?.startsAndLengths[match.occurrence * 2]
+    const length = place?.startsAndLengths[match.occurrence * 2 + 1]
+    if (start !== undefined && length !== undefined) return [{ block: match.block, offset: start }, { block: match.block, offset: start + length }]
+    console.error('[FastDocView] a find match was not found in its block: the caret goes to the block start', { match, expected, place })
+    return [{ block: match.block, offset: 0 }, { block: match.block, offset: 0 }]
   }
-
-  /** The matches of a drawn copy of a block, as the highlights count them: its text, never across a note reference. */
-  function matchesInRoot(regex: RegExp, row: HTMLElement, root: HTMLElement): [number, number][] {
-    const marks = blockNoteReferences(row).map((mark): [number, number] => {
-      // a custom mark spans its run's text, from the run's start (data-note-mark-before: text before the reference)
-      const at = domOffset(root, mark, 0) - (Number(mark.dataset.noteMarkBefore) || 0)
-      return [at, at + (Number(mark.dataset.noteMarkLength) || 0)]
-    })
-    return matchesIn(regex, domText(root), wholeWord.value, marks)
-  }
-
-  /**
-   * The match in the block's file HTML (after the edits queued before: the session's settled), parsed off-screen and
-   * counted by matchesInRoot; its text checked against the session's own paragraph text (edit offsets).
-   */
-  async function fileMatch(regex: RegExp, match: FastDocViewMatch): Promise<[number, number] | null> {
-    const file = options.fileBlock
-    if (!file) return null
-    const block = await file(match.block)
-    if (!block) return null
-    // an inert document (DOMParser): never the live page, so no picture loads and no on* handler runs. A tab is the text's own
-    // '\t' here and the drawn row's .tab-space span ('\t' too, notebookDomText lockedText), so both count the same offsets.
-    const parsed = new hostWindow.DOMParser().parseFromString(`<!DOCTYPE html><body><div>${block.html}</div>`, 'text/html')
-    const row = parsed.body.firstElementChild as HTMLElement
-    const root = rowTextRoot(row) ?? row
-    if (block.text !== undefined && domText(root) !== block.text) {
-      editTrail('find landing: the file HTML counts otherwise than the edit offsets', () => ({ match, html: domText(root), text: block.text }))
-      return null
-    }
-    return matchesInRoot(regex, row, root)[match.occurrence] ?? null
-  }
-
-  /** How many landings needed the file (the live test asserts none when the row is drawn). */
-  let fallbackLandings = 0
 
   /** The match the bar last brought into view (a step, a side bar row, a replace): VS Code's "selection sits on a find match". */
   let shownMatch: FastDocViewMatch | null = null
@@ -342,7 +237,7 @@ export function useFastDocViewFindReplace(options: {
    * and is shown; otherwise the current match is only shown (the next press replaces it).
    */
   async function replaceOne(): Promise<void> {
-    if (isReplacing.value || !search.resultsQuery.value.trim() || invalidPattern.value) return
+    if (isReplacing.value || !search.resultsQuery.value.trim()) return
     if (isStale) { isStale = false; await search.refresh() }
     const match = search.currentMatchAsBlock()
     if (!match) return
@@ -355,7 +250,6 @@ export function useFastDocViewFindReplace(options: {
     isReplacing.value = true
     try {
       const index = search.currentMatch.value
-      const countIn = (block: number) => search.matches.value.firstAtOrAfter(block + 1) - search.matches.value.firstAtOrAfter(block)
       const before = countIn(match.block)
       const own: [number, number] = [match.block, match.block]
       ownChanges.push(own)
@@ -366,6 +260,11 @@ export function useFastDocViewFindReplace(options: {
       forget(own)       // the recount reflects the change: a later block change there is the user's
       // the replaced text (with its neighbours) matches again ("a" -> "aa"): go on past it, never replace it again
       if ((result.replaced ?? 0) > 0 && countIn(match.block) > before - (result.replaced ?? 0)) search.select((index + 1) % search.matches.value.total)
+      // words found apart: not replaced (told), the next match is gone on to
+      if (!result.replaced && countIn(match.block) > 0) {
+        showToast(t('fastDocView.findReplace.notTogether'))
+        search.select((index + 1) % search.matches.value.total)
+      }
       // the match now current (the next one) is shown; later steps go on from it
       const next = search.select(search.currentMatch.value)
       noteShown(next)
@@ -380,7 +279,7 @@ export function useFastDocViewFindReplace(options: {
 
   /** Replace All: one service edit over the hit paragraphs (one undo step), then the query searched again. */
   async function replaceAll(): Promise<void> {
-    if (isReplacing.value || !search.resultsQuery.value.trim() || invalidPattern.value) return
+    if (isReplacing.value || !search.resultsQuery.value.trim()) return
     isReplacing.value = true
     try {
       if (isStale) { isStale = false; await search.refresh() }
@@ -393,7 +292,7 @@ export function useFastDocViewFindReplace(options: {
       const result = await options.editor.replaceMatches(replaceAction(own[0], own[1], -1))
         .catch((error: unknown) => { forget(own); throw error })
       if (!result.replaced) forget(own)
-      showToast(t('fastDocView.findReplace.replacedAll', { count: result.replaced ?? 0 }))
+      showToast(result.replaced ? t('fastDocView.findReplace.replacedAll', { count: result.replaced }) : t('fastDocView.findReplace.notTogether'))
       await search.refresh()
       forget(own)       // the new search reflects the change
       noteShown(null)   // the next Replace shows the current match first
@@ -405,5 +304,5 @@ export function useFastDocViewFindReplace(options: {
     }
   }
 
-  return { matchCase, wholeWord, isRegex, replaceVisible, replaceText, invalidPattern, isReplacing, stepper, replaceOne, replaceAll, noteShown, matchPlaces, fallbackLandings: () => fallbackLandings }
+  return { replaceVisible, replaceText, isReplacing, stepper, replaceOne, replaceAll, noteShown, matchPlaces }
 }
