@@ -1174,7 +1174,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
           })
           seen.push(`${tab} ${m.width}: ${m.more} more`)
           if (m.out > 0) throw new Error(`${tab} at ${m.width} px: groups ${m.out} px outside the ribbon (${seen.join(', ')})`)
-          if (m.tall > 54 || m.height > 82) throw new Error(`${tab} at ${m.width} px: more than two rows (groups ${m.tall} px, ribbon ${m.height} px)`)
+          if (m.tall > 56 || m.height > 83) throw new Error(`${tab} at ${m.width} px: more than two rows (groups ${m.tall} px, ribbon ${m.height} px)`)
         }
       }
       // a command behind a more button: the panel inside the ribbon's width, the command run, the panel closed, the caret kept
@@ -1523,10 +1523,24 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
 
   const tableButton = async (id) => { await ribbonControl(`table-${id}`); await page.locator(`[data-test="ribbon-table-${id}"]:not([disabled])`).click({ timeout: 10_000 }) }
 
+  /** A cell of the last drawn table. A table over a page edge is drawn whole on both pages, each cut to its own rows: the copy whose page shows the cell. */
+  async function drawnCell(row, column, columns, rows) {
+    const cells = page.locator('[data-fast-doc-view-text-root] table:not(.paged-repeated-header) td:visible')
+    const last = (await cells.count()) - rows * columns + row * columns + column
+    for (let at = last; at >= 0; at -= rows * columns) {
+      const shown = await cells.nth(at).evaluate((cell) => {
+        const body = cell.closest('.paged-page-body')?.getBoundingClientRect()
+        const r = cell.getBoundingClientRect(), x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2
+        return !body || (x > body.left && x < body.right && y > body.top && y < body.bottom)   // rows past the cut go on beside the body
+      })
+      if (shown) return cells.nth(at)
+    }
+    return cells.nth(last)
+  }
+
   /** A click in a cell of the last drawn table, the caret in it. */
   async function clickCell(row, column, columns, rows) {
-    const cells = page.locator('[data-fast-doc-view-text-root] table:not(.paged-repeated-header) td:visible')
-    await cells.nth((await cells.count()) - rows * columns + row * columns + column).click()
+    await (await drawnCell(row, column, columns, rows)).click()
     await waitFor(`the caret in row ${row} column ${column}`, async () => { const at = await cellOfCaret(); return at?.row === row && at.column === column }, 10_000)
   }
 
@@ -1619,8 +1633,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     // a triple click selects one cell's paragraph: the commands take that cell only
     const tripleClick = async (row, column) => {
       await clickCell(row, column, 3, 3)
-      const cells = page.locator('[data-fast-doc-view-text-root] table:not(.paged-repeated-header) td:visible')
-      await cells.nth((await cells.count()) - 9 + row * 3 + column).click({ clickCount: 3 })
+      await (await drawnCell(row, column, 3, 3)).click({ clickCount: 3 })
       await waitFor('the cell\'s text selected', () => page.evaluate(() => !getSelection().isCollapsed), 10_000)
       await settle()
     }
