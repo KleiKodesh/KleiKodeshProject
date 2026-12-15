@@ -1093,6 +1093,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
 
   await check('notebook: Pages view - a drag from the text into the endnotes selects up to the text\'s end (Word), and a key replaces it', async () => {
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+    let viewportBefore = null
     try {
     await waitFor('the endnotes drawn after the text', () => page.evaluate(() => !!document.querySelector('.paged-block[data-block] > .paged-endnote')), 30_000)
     await page.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible').last().click()
@@ -1101,10 +1102,17 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await settle()
     const before = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
     if (!before?.endsWith(' גרירה')) throw new Error(`the typed word: last paragraph ${JSON.stringify(before)}`)
+    // a view tall enough for the word and the endnotes after it (the next page's top) at once; put back in the finally
+    // (the page is the app's WebView2 over CDP: no Playwright viewport, so the device metrics are emulated)
+    viewportBefore = await page.context().newCDPSession(page)
+    const width = await page.evaluate(() => innerWidth)
+    await viewportBefore.send('Emulation.setDeviceMetricsOverride', { width, height: 2600, deviceScaleFactor: 0, mobile: false })
+    await settle()
     // from inside the word (after its first letter) to the endnote's middle, with the mouse
     const points = await page.evaluate(() => {
-      // the endnotes follow the last paragraph (same page or the next): both brought into the view
-      document.querySelector('.paged-block[data-block] > .paged-endnote').scrollIntoView({ block: 'center' })
+      // the word's paragraph at the view's top: the endnotes after it (same page or the next) in the tall view below it
+      const roots = [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].filter((r) => (r.textContent ?? '').includes('גרירה'))
+      roots.at(-1)?.scrollIntoView({ block: 'start' })
       // the word's second letter in a shown copy (the typed text may be split over several text nodes; a block cut by a
       // page edge has a copy per page; hidden columns are not shown)
       let letter = null
@@ -1126,7 +1134,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
         }
       }
       if (!letter) return { missing: { seen, innerHeight } }
-      const note = document.querySelector('.paged-block[data-block] > .paged-endnote').getBoundingClientRect()
+      const note = [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => n.getBoundingClientRect()).find((r) => r.top > letter.top && r.bottom <= innerHeight)
+      if (!note) return { missing: { seen, innerHeight, endnotes: [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => Math.round(n.getBoundingClientRect().top)) } }
       return { from: { x: letter.left + letter.width / 2, y: letter.top + letter.height / 2 }, to: { x: note.left + note.width / 2, y: note.top + Math.min(note.height / 2, 8) } }
     })
     if (points.missing) throw new Error(`the typed word is not shown on the pages: ${JSON.stringify(points.missing)}`)
@@ -1152,6 +1161,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     if ((await lastNow()) !== original) throw new Error(`undo did not bring the paragraph back: ${JSON.stringify(await lastNow())}, want ${JSON.stringify(original)}`)
     return `last paragraph ${JSON.stringify(before.slice(-12))} -> replaced to the end`
     } finally {
+      if (viewportBefore) await viewportBefore.send('Emulation.clearDeviceMetricsOverride').catch(() => {})
       // the continuous view back whatever happened: the checks after this one start there
       await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     }
