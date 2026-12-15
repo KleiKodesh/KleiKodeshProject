@@ -80,6 +80,15 @@ namespace DockingCheck
         public static string TitleOf(IntPtr h) { var s = new StringBuilder(256); GetWindowText(h, s, 256); return s.ToString(); }
         public static int ProcessOf(IntPtr h) { GetWindowThreadProcessId(h, out uint pid); return (int)pid; }
         public static bool IsCloaked(IntPtr h) => DwmGetWindowAttribute(h, 14, out int cloaked, 4) == 0 && cloaked != 0;
+
+        public static string Describe(IntPtr h)
+        {
+            string program;
+            try { using (var p = System.Diagnostics.Process.GetProcessById(ProcessOf(h))) program = p.ProcessName; }
+            catch (Exception) { program = "?"; }
+            return ClassOf(h) + " \"" + TitleOf(h) + "\" of " + program + " " + Frame(h);
+        }
+
         public static IntPtr RootAt(Point p) => GetAncestor(WindowFromPoint(p), 2);
 
         public static int HitTest(IntPtr h, Point p)

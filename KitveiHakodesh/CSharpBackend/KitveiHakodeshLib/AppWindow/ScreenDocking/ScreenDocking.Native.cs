@@ -89,7 +89,9 @@ namespace KitveiHakodeshLib.AppWindow
         public const int WMSZ_LEFT = 1, WMSZ_RIGHT = 2, WMSZ_TOP = 3, WMSZ_TOPLEFT = 4, WMSZ_TOPRIGHT = 5, WMSZ_BOTTOM = 6, WMSZ_BOTTOMLEFT = 7, WMSZ_BOTTOMRIGHT = 8;
         private const uint GW_HWNDNEXT = 2;
         private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
-        private const int WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
+        // Topmost by this style, never Form.TopMost: WinForms gives such a form the focus when it is shown,
+        // and Escape would no longer reach the window a tab is dragged from.
+        private const int WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOPMOST = 0x8;
 
         [DllImport("user32.dll")]
         private static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);

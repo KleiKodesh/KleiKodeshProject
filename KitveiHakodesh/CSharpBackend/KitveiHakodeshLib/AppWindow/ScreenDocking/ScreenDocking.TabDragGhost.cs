@@ -42,7 +42,6 @@ namespace KitveiHakodeshLib.AppWindow
                 FormBorderStyle = FormBorderStyle.None;
                 ShowInTaskbar = false;
                 StartPosition = FormStartPosition.Manual;
-                TopMost = true;
                 RightToLeft = RightToLeft.Yes;
                 BackColor = _dark ? Color.FromArgb(32, 32, 32) : Color.FromArgb(249, 249, 249);
                 Font = new Font("Segoe UI", 9f);
@@ -60,7 +59,7 @@ namespace KitveiHakodeshLib.AppWindow
                 {
                     const int CS_DROPSHADOW = 0x20000;
                     CreateParams cp = base.CreateParams;
-                    cp.ExStyle |= WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+                    cp.ExStyle |= WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
                     cp.ClassStyle |= CS_DROPSHADOW;
                     return cp;
                 }

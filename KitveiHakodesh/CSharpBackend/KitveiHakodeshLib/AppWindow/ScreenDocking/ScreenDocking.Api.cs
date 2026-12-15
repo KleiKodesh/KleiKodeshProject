@@ -39,12 +39,13 @@ namespace KitveiHakodeshLib.AppWindow
         /// <summary>What the eye sees of a window (its frame without the invisible resize borders).</summary>
         public static Rectangle VisibleBoundsOf(Form form) => VisibleBounds(form);
 
-        /// <summary>The mimic's edge drag of a window (WMSZ_* edge) to the proposed rectangle: what it becomes; the others follow.</summary>
-        public static Rectangle ResizeEdge(Form window, int edge, Rectangle proposed)
+        /// <summary>The mimic's edge drag of a window (WMSZ_* edge) to the proposed rectangle, and let go: the others follow.</summary>
+        public static void ResizeEdge(Form window, int edge, Rectangle proposed)
         {
             var r = new RECT { Left = proposed.Left, Top = proposed.Top, Right = proposed.Right, Bottom = proposed.Bottom };
             Placer.OnSizing(window, edge, ref r);
-            return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+            window.Bounds = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+            Placer.OnSized(window);
         }
 
         /// <summary>The mimic's title-bar move of a window to the proposed rectangle: what it becomes (a docked one leaves its place).</summary>

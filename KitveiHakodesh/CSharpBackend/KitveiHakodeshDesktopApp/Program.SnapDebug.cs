@@ -47,7 +47,7 @@ namespace KitveiHakodeshDesktopApp
                         bool l = edge == 1 || edge == 4 || edge == 7, rr = edge == 2 || edge == 5 || edge == 8;
                         bool t = edge == 3 || edge == 4 || edge == 5, bb = edge == 6 || edge == 7 || edge == 8;
                         if (l) left += dx; if (rr) right += dx; if (t) top += dy; if (bb) bottom += dy;
-                        w.Bounds = ScreenDocking.ResizeEdge(w, edge, Rectangle.FromLTRB(left, top, right, bottom));
+                        ScreenDocking.ResizeEdge(w, edge, Rectangle.FromLTRB(left, top, right, bottom));
                         break;
                     }
                     case "move":

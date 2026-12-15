@@ -29,6 +29,9 @@ namespace KitveiHakodeshLib.AppWindow
             /// <summary>An edge of the window is dragged (WM_SIZING).</summary>
             void OnSizing(Form window, int edge, ref RECT proposed);
 
+            /// <summary>The drag of an edge, or a move, ended (WM_EXITSIZEMOVE).</summary>
+            void OnSized(Form window);
+
             /// <summary>The window is dragged by its title bar (WM_MOVING).</summary>
             void OnMoving(Form window, ref RECT proposed);
 

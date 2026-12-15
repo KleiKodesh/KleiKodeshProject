@@ -138,7 +138,10 @@ namespace DockingCheck
                     var p = new Point(x, y);
                     if (_screen.Contains(p) && Win.RootAt(p) == h && Win.HitTest(h, p) == Win.HTCAPTION) return p;
                 }
-            throw new StepException("no place on the title bar to take hold of, frame " + f);
+            var middle = new Point(f.Left + f.Width / 2, y);
+            IntPtr over = Win.RootAt(middle);
+            throw new StepException("no place on the title bar to take hold of, frame " + f + "; at " + middle + " is "
+                + (over == h ? "the window itself" : Win.Describe(over)) + ", its own hit test there " + Win.HitTest(h, middle));
         }
 
         private void Grab(Form form)
