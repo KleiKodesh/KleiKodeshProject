@@ -66,14 +66,7 @@ public sealed class HebrewBooksService : IDisposable
     {
         try
         {
-            string? seforimDbPath = global::KitveiHakodesh.Core.Settings.SeforimDbPathResolver.Resolve().Path;
-            var cached = _editionsMap;
-            if (!string.Equals(cached.SeforimDbPath, seforimDbPath, StringComparison.OrdinalIgnoreCase))
-            {
-                cached = new EditionsMap(seforimDbPath, CoreHebrewBooks.OtzariaHebrewBooksCatalogDbQueries.LocateBeside(seforimDbPath));
-                _editionsMap = cached;
-            }
-            var editions = cached.Map?.EditionsOf(bookId) ?? new List<HebrewBooksEdition>();
+            var editions = CurrentMap()?.EditionsOf(bookId) ?? new List<HebrewBooksEdition>();
             foreach (var edition in editions)
                 edition.IsOnDisk = _downloader.IsOnDisk(edition.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), localFolder);
             return editions;
@@ -83,6 +76,32 @@ public sealed class HebrewBooksService : IDisposable
             _logger.LogError(ex, "getHebrewBooksEditions failed");
             return new List<HebrewBooksEdition>();
         }
+    }
+
+    /// <summary>The editions map of the library in use, or null when it has none.</summary>
+    private CoreHebrewBooks.OtzariaHebrewBooksCatalogDbQueries? CurrentMap()
+    {
+        string? seforimDbPath = global::KitveiHakodesh.Core.Settings.SeforimDbPathResolver.Resolve().Path;
+        var cached = _editionsMap;
+        if (!string.Equals(cached.SeforimDbPath, seforimDbPath, StringComparison.OrdinalIgnoreCase))
+        {
+            cached = new EditionsMap(seforimDbPath, CoreHebrewBooks.OtzariaHebrewBooksCatalogDbQueries.LocateBeside(seforimDbPath));
+            _editionsMap = cached;
+        }
+        return cached.Map;
+    }
+
+    /// <summary>The ids of the library's text books the map links this HebrewBooks scan to; empty when none or no map.</summary>
+    public List<int> TextBooksOf(string? hbId) =>
+        int.TryParse(hbId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int id)
+            ? CurrentMap()?.TextBooksOf(id) ?? [] : [];
+
+    /// <summary>The HebrewBooks id of a {id}.pdf directly in the user's HebrewBooks folder or the app's cache; else null.</summary>
+    public static string? BookIdOfFile(string path, string? localFolder)
+    {
+        int? id = string.IsNullOrWhiteSpace(localFolder) ? null : CoreHebrewBooks.HebrewBooksFileTitles.BookIdOf(path, localFolder);
+        id ??= CoreHebrewBooks.HebrewBooksFileTitles.BookIdOf(path, CacheDir);
+        return id?.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     /// <summary>Outcome of an acquire: the resolved on-disk PDF path, or a reason it failed.

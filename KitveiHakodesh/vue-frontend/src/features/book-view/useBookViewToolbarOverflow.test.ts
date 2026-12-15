@@ -31,14 +31,13 @@ function widthsOf(keys: readonly ToolbarOverflowKey[]) {
 describe('collapse order', () => {
   it('is the order the product fixed, worst-first', () => {
     expect(ALL).toEqual([
-      'hebrewbooks-editions',
       'versions',
       'word-link-markers',
       'book-info',
       'export-to-word',
       'print',
       'read-aloud',
-      'scanned-pdf',
+      'hebrewbooks-editions',
       'related-books',
       'clean-text',
       'font-settings',
@@ -98,34 +97,34 @@ describe('keysToCollapse', () => {
   // control went with it.
   it('collapses exactly one control when the toolbar is one button short', () => {
     const room = roomForEverything(PINNED) - BUTTON
-    expect(keysToCollapse(room, PINNED, ALL)).toEqual(['hebrewbooks-editions'])
+    expect(keysToCollapse(room, PINNED, ALL)).toEqual(['versions'])
   })
 
   it('collapses one control for a toolbar barely short of fitting', () => {
     const room = roomForEverything(PINNED) - 1
-    expect(keysToCollapse(room, PINNED, ALL)).toEqual(['hebrewbooks-editions'])
+    expect(keysToCollapse(room, PINNED, ALL)).toEqual(['versions'])
   })
 
   it('takes the next control only when one is no longer enough', () => {
     const room = roomForEverything(PINNED) - 2 * BUTTON
-    expect(keysToCollapse(room, PINNED, ALL)).toEqual(['hebrewbooks-editions', 'versions'])
+    expect(keysToCollapse(room, PINNED, ALL)).toEqual(['versions', 'word-link-markers'])
   })
 
   it('adds one control per button of deficit', () => {
     const full = roomForEverything(PINNED)
     expect(keysToCollapse(full - 3 * BUTTON, PINNED, ALL)).toEqual([
-      'hebrewbooks-editions',
       'versions',
       'word-link-markers',
+      'book-info',
     ])
   })
 
   it('counts zoom as its whole width (two buttons and the percentage box)', () => {
-    // Editions, versions and export free one each; zoom's ~3.9 buttons clear the other three, so read aloud stays.
-    // Were zoom counted as one, read aloud would have to go too.
-    const present: ToolbarOverflowKey[] = ['hebrewbooks-editions', 'versions', 'export-to-word', 'read-aloud', 'zoom']
+    // Versions, export and read aloud free one each; zoom's ~3.9 buttons clear the other three, so the editions list stays.
+    // Were zoom counted as one, the editions list would have to go too.
+    const present: ToolbarOverflowKey[] = ['versions', 'export-to-word', 'read-aloud', 'hebrewbooks-editions', 'zoom']
     const room = (PINNED + widthsOf(present)) * BUTTON - 6 * BUTTON
-    expect(keysToCollapse(room, PINNED, present)).toEqual(['hebrewbooks-editions', 'versions', 'export-to-word', 'zoom'])
+    expect(keysToCollapse(room, PINNED, present)).toEqual(['versions', 'export-to-word', 'read-aloud', 'zoom'])
   })
 
   it('holds a collapsed control collapsed until there is real room again', () => {
@@ -133,21 +132,21 @@ describe('keysToCollapse', () => {
     // until the surplus clears the hysteresis margin, so a pane parked on the boundary does
     // not flip it in and out.
     const barelyBack = roomForEverything(PINNED)
-    expect(keysToCollapse(barelyBack, PINNED, ALL, ['hebrewbooks-editions'])).toEqual([
-      'hebrewbooks-editions',
+    expect(keysToCollapse(barelyBack, PINNED, ALL, ['versions'])).toEqual([
+      'versions',
     ])
   })
 
   it('lets a collapsed control back once the room clears the margin', () => {
     const clearlyBack = roomForEverything(PINNED) + BUTTON
-    expect(keysToCollapse(clearlyBack, PINNED, ALL, ['hebrewbooks-editions'])).toEqual([])
+    expect(keysToCollapse(clearlyBack, PINNED, ALL, ['versions'])).toEqual([])
   })
 
   it('collapses without delay in the other direction', () => {
     // Only coming back is damped. A control that no longer fits goes now - a button left
     // overflowing the pane for a few pixels of resize would be the bug, not the fix.
     const short = roomForEverything(PINNED) - BUTTON
-    expect(keysToCollapse(short, PINNED, ALL, [])).toEqual(['hebrewbooks-editions'])
+    expect(keysToCollapse(short, PINNED, ALL, [])).toEqual(['versions'])
   })
 
   it('never collapses more than what is present', () => {
@@ -158,8 +157,8 @@ describe('keysToCollapse', () => {
   it('leaves a book without the read-aloud control unaffected by its absence', () => {
     // A system without speech renders no read-aloud button, so the control after it in the
     // order is the second concession rather than the third.
-    const present: ToolbarOverflowKey[] = ['hebrewbooks-editions', 'export-to-word', 'zoom']
+    const present: ToolbarOverflowKey[] = ['versions', 'export-to-word', 'zoom']
     const room = (PINNED + widthsOf(present)) * BUTTON - 2 * BUTTON
-    expect(keysToCollapse(room, PINNED, present)).toEqual(['hebrewbooks-editions', 'export-to-word'])
+    expect(keysToCollapse(room, PINNED, present)).toEqual(['versions', 'export-to-word'])
   })
 })

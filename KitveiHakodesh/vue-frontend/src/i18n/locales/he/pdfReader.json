@@ -308,6 +308,8 @@
   "pageNumbersStaged": "נוספו מספרים ל-{count} עמודים. שמור כדי שיישארו בקובץ (ואז כבה כאן את מספרי העמודים).",
   "pageNumbersFailed": "לא ניתן היה להוסיף את מספרי העמודים.",
   "compressFile": "\u05d3\u05d7\u05d9\u05e1\u05ea \u05d4\u05e7\u05d5\u05d1\u05e5 (\u05dc\u05dc\u05d0 \u05d0\u05d5\u05d1\u05d3\u05df \u05d0\u05d9\u05db\u05d5\u05ea)",
+  "switchToText": "מעבר לטקסט המקביל",
+  "switchToSameName": "מעבר לטקסט של ספר באותו שם: {title}",
   "backToText": "חזרה לטקסט של הספר",
   "compressFolder": "\u05d3\u05d7\u05d9\u05e1\u05ea \u05e7\u05d5\u05d1\u05e6\u05d9 PDF \u05d1\u05ea\u05d9\u05e7\u05d9\u05d9\u05d4\u2026",
   "compress": {

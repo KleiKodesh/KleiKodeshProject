@@ -32,6 +32,7 @@ import {
   IconTextT20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import type { CommentarySlot } from '@/features/book-view/bookViewTypes'
+import { ownBookNameCandidates } from '@/features/book-view/commentary/useDocumentCommentaryPanels'
 import { commentaryPanelButtons, type CommentaryPanelsControls } from '@/features/book-view/commentary/commentaryPanelButtons'
 import { revealFileInFolder } from '@/webview-host/bridge'
 import { usePressRepeat } from '@/composables/usePressRepeat'
@@ -68,6 +69,7 @@ import BookViewRelatedBooksDropdown from '@/features/book-view/BookViewRelatedBo
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import { NO_FILE } from '@/stores/localFileStore'
+import { getScannedEditionTextBooks, type ScannedEditionTextBook } from '@/webview-host/seforimApi'
 import { peekBookViewState } from '@/stores/tabStatePersistence'
 
 const props = defineProps<{
@@ -165,25 +167,68 @@ function sourceLineIndex(): number {
 }
 
 /** The text book is in the other pane of this tab (the scan opened beside it). */
-function sourceBookBeside(): boolean {
+function isBookBeside(bookId: number): boolean {
   const tab = paneNavigation.activeTab
   const otherId = tab.splitOf ?? tabStore.splitPaneOf(tab.id)?.id
-  return otherId != null && tabStore.tabs.find((t) => t.id === otherId)?.bookId === tab.pdfSourceBookId
+  return otherId != null && tabStore.tabs.find((t) => t.id === otherId)?.bookId === bookId
 }
+
+/** A PDF not opened from its book (HebrewBooks page, a file, recents): the text books it is a scanned edition of, else the one titled like it. */
+const foundTextBooks = ref<ScannedEditionTextBook[]>([])
+watch(
+  [
+    sourceBookId,
+    () => paneNavigation.activeTab.localFileHbBookId,
+    () => props.filePath,
+    () => paneNavigation.activeTab.localFileHbBookTitle ?? paneNavigation.activeTab.localFileName,
+  ] as const,
+  async ([sourceId, hbId, filePath, name], _previous, onCleanup) => {
+    let stale = false
+    onCleanup(() => { stale = true })
+    foundTextBooks.value = []
+    if (sourceId != null || (!hbId && !filePath && !name)) return
+    try {
+      const books = await getScannedEditionTextBooks({ hbId, filePath, names: name ? ownBookNameCandidates(name) : [] })
+      if (!stale) foundTextBooks.value = books
+    } catch (error) {
+      console.error('[pdf-reader] finding the text book of the PDF failed', { hbId, filePath, error })
+    }
+  },
+  { immediate: true },
+)
 /**
- * Back to the book's text in this tab (a scan opened from it, not beside it): at the daf the PDF shows when its
+ * To the book's text in this tab (the book the scan was opened from, else the ones found for it; not one shown beside): at the daf the PDF shows when its
  * outline is the book's TOC, else where the book was left (its own saved place).
  */
-const canGoBackToText = computed(() => sourceBookId.value != null && !sourceBookBeside())
-async function backToText() {
+const textBooks = computed<ScannedEditionTextBook[]>(() =>
+  (sourceBookId.value != null ? [{ bookId: sourceBookId.value, title: '' }] : foundTextBooks.value).filter((book) => !isBookBeside(book.bookId)))
+const canGoBackToText = computed(() => textBooks.value.length > 0)
+const backToTextLabel = computed(() => {
+  const first = textBooks.value[0]
+  if (first?.byName) return t('pdfReader.switchToSameName', { title: first.title })
+  return t(sourceBookId.value != null ? 'pdfReader.backToText' : 'pdfReader.switchToText')
+})
+/** A scan of several books (a set's volumes in one PDF): the reader picks which. */
+const textBookItems = computed<ContextMenuLeafItem[]>(() =>
+  textBooks.value.map((book) => ({ label: book.title, action: () => { void backToText(book.bookId) } })))
+const textBooksMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
+function onBackToTextButton(event: MouseEvent) {
+  const [first, second] = textBooks.value
+  if (!first) return
+  if (!second) { void backToText(first.bookId); return }
+  const r = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  void textBooksMenu.value?.showAtPosition(r.left, r.bottom + 3, r.right)
+}
+async function backToText(bookId: number) {
   const tab = paneNavigation.activeTab
-  const bookId = tab.pdfSourceBookId
-  if (bookId == null) return
+  const { localFilePath, localFileHbBookId } = tab
   const line = await props.shownBookLine?.(bookId).catch((error) => {
     console.error('[pdf-reader] matching the page to the book failed', { bookId, error })
     return null
   }) ?? null
-  if (paneNavigation.activeTab.id !== tab.id || tab.pdfSourceBookId !== bookId) return
+  // The tab moved on while the place was looked up.
+  const now = paneNavigation.activeTab
+  if (now.id !== tab.id || now.route !== '/pdf-view' || now.localFilePath !== localFilePath || now.localFileHbBookId !== localFileHbBookId) return
   tabStore.updateTab(tab.id, { ...NO_FILE, route: '/book-view', title: '', bookId, openTocLineIndex: line ?? undefined, navNonce: tabStore.nextNavNonce() })
 }
 
@@ -391,7 +436,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       items.push({ icon: IconPdfLastPage, label: t('pdfReader.lastPage'), shortcut: K.lastPage, action: () => emit('jumpToPage', props.pageCount) })
     } else if (key === 'search') items.push({ type: 'checkbox', label: withKey(t('pdfReader.search'), K.search), icon: IconSearch20Regular, checked: props.searchVisible, onChange: () => { emit('toggleSearch'); moreMenu.value?.hide() } })
     else if (key === 'back-to-text') {
-      if (canGoBackToText.value) items.push({ icon: IconTextT20Regular, label: t('pdfReader.backToText'), action: backToText })
+      const [first, second] = textBooks.value
+      if (second) items.push({ type: 'submenu', icon: IconTextT20Regular, label: backToTextLabel.value, items: textBookItems.value })
+      else if (first) items.push({ icon: IconTextT20Regular, label: backToTextLabel.value, action: () => { void backToText(first.bookId) } })
     } else if (key === 'commentaries') {
       for (const b of commentaryButtons.value) items.push({ type: 'checkbox', icon: b.open ? b.iconOn : b.iconOff, label: b.label, checked: b.open, onChange: () => { moreMenu.value?.hide(); emit('toggleCommentary', b.slot) } })
     } else if (key === 'related') {
@@ -556,7 +603,7 @@ function discardZoom(event: KeyboardEvent) {
     </button>
     </template>
     <template v-if="shown('back-to-text')">
-    <button :title="$t('pdfReader.backToText')" @click="backToText">
+    <button :title="backToTextLabel" :aria-label="backToTextLabel" :aria-haspopup="textBooks.length > 1 ? 'menu' : undefined" @click="onBackToTextButton">
       <IconTextT20Regular />
     </button>
     </template>
@@ -696,6 +743,7 @@ function discardZoom(event: KeyboardEvent) {
       <IconMoreHorizontal24Regular />
     </button>
     <ContextMenu ref="moreMenu" :items="moreItems" drill-in />
+    <ContextMenu ref="textBooksMenu" :items="textBookItems" />
   </div>
 </template>
 

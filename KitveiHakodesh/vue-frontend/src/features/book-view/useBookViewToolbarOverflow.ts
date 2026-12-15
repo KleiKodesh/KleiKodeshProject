@@ -18,8 +18,8 @@ export const CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS = 1 + (14 + 2 * 1 + 2 * 2) / TOOL
  * to go. No control is pinned: a pane narrow enough loses all of them into the flyout, the
  * most essential last.
  *
- * Worst-first: reference panels about the book (scanned editions, versions, marker
- * filter), then one-off actions and settings (export, related books, clean text,
+ * Worst-first: reference panels about the book (versions, marker filter), then one-off
+ * actions and settings (export, scanned editions, related books, clean text,
  * zoom), then the panel toggles, and last what reading itself runs on - bookmarks, search,
  * section navigation and the TOC.
  *
@@ -30,14 +30,13 @@ export const CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS = 1 + (14 + 2 * 1 + 2 * 2) / TOOL
  * flyout renders each one's face and the toolbar dispatches its action.
  */
 export const TOOLBAR_OVERFLOW_ORDER = [
-  'hebrewbooks-editions',
   'versions',
   'word-link-markers',
   'book-info',
   'export-to-word',
   'print',
   'read-aloud',
-  'scanned-pdf',
+  'hebrewbooks-editions',
   'related-books',
   'clean-text',
   'font-settings',
@@ -75,12 +74,11 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
   // the Pages view's page box (as the PDF toolbar's "27 / 112", about 78px)
   { key: 'page-box', group: 'navigation', zone: 'center', width: 78 / TOOLBAR_BUTTON_SIZE },
   { key: 'search', group: 'search', zone: 'center' },
-  { key: 'scanned-pdf', group: 'search', zone: 'center' },
+  { key: 'hebrewbooks-editions', group: 'search', zone: 'center' },
   { key: 'related-books', group: 'book', zone: 'center' },
   { key: 'zoom', group: 'display', zone: 'center', width: 2 + 53 / TOOLBAR_BUTTON_SIZE }, // ToolbarZoomBox as drawn: 52.7px (measured live)
   { key: 'pages-fit', group: 'view', zone: 'center' },
   { key: 'versions', group: 'book', zone: 'center' },
-  { key: 'hebrewbooks-editions', group: 'book', zone: 'center' },
   // two buttons plus the percentage box (about 46px, as the PDF toolbar's)
   // END: the reader's own marks, reading aloud, the book's other editions and references, export.
   // how the text looks: fonts, paragraph view, paper, text cleaning (the left group, as the reader asked)
@@ -98,7 +96,7 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
 ]
 
 /** The controls that live only in the "more" menu; every other control is on the bar (and collapses into the menu when it is too narrow). */
-export const MENU_ONLY_KEYS: ReadonlySet<ToolbarOverflowKey> = new Set<ToolbarOverflowKey>(['export-to-word', 'print','book-info', 'read-aloud', 'pages-paper', 'pages-view', 'pages-text-layout', 'versions', 'hebrewbooks-editions'])
+export const MENU_ONLY_KEYS: ReadonlySet<ToolbarOverflowKey> = new Set<ToolbarOverflowKey>(['export-to-word', 'print','book-info', 'read-aloud', 'pages-paper', 'pages-view', 'pages-text-layout', 'versions'])
 
 /** Whether a control is drawn on the bar. */
 export function barHasKey(key: ToolbarOverflowKey): boolean {

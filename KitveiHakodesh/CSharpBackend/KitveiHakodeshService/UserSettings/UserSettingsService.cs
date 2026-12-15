@@ -63,6 +63,9 @@ public sealed class UserSettingsService
     /// <summary>The user's scanned editions of a book, newest first. Empty with no library.</summary>
     public List<UserEdition> ListEditions(int bookId) => _editions?.List(bookId) ?? [];
 
+    /// <summary>The books a PDF or HebrewBooks scan was attached to, latest first. Empty with no library.</summary>
+    public List<int> BooksOfEdition(string? filePath, string? hbId) => _editions?.BooksOf(filePath, hbId) ?? [];
+
     /// <summary>Adds (or finds the existing) edition; null with no library.</summary>
     public UserEdition? AddEdition(int bookId, string kind, string? filePath, string? hbId, string? title) =>
         _editions?.Add(bookId, kind, filePath, hbId, title);

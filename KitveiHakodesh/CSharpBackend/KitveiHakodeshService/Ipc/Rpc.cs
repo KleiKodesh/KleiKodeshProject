@@ -449,6 +449,24 @@ public sealed class HebrewBooksEditionsResult
     public bool TalmudPdfDownloadable { get; set; }
 }
 
+/// <summary>Args for <c>getScannedEditionTextBooks</c>: the PDF shown, by its HebrewBooks id or its path on disk.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ScannedEditionTextBooksArgs
+{
+    public string? HbId { get; set; }
+    public string? FilePath { get; set; }
+    /// <summary>The titles the PDF's name may stand for, best first: tried only when no edition record names its book.</summary>
+    public List<string>? Names { get; set; }
+}
+
+/// <summary>Result of <c>getScannedEditionTextBooks</c>: the text books the PDF is an edition of, else the one
+/// of its name; empty when none.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ScannedEditionTextBooksResult
+{
+    public List<global::KitveiHakodesh.Core.HebrewBooks.ScannedEditionTextBook> Books { get; set; } = new();
+}
+
 /// <summary>Args for <c>listUserEditions</c>.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class ListUserEditionsArgs
