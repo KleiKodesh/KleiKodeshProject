@@ -88,7 +88,8 @@ export async function onDbPathChanged(previousPath: string, newPath: string) {
   // Awaited, not fire-and-forget: reloading mid-wipe would leave stale data behind.
   let wiped = true
   if (switched) {
-    const { clearStaleBookData } = await import('./dbSwitchCleanup')
+    const { clearStaleBookData, holdDbSwitch } = await import('./dbSwitchCleanup')
+    await holdDbSwitch()
     try { await clearStaleBookData() } catch (e) { wiped = false; console.error('[seforimDb] wipe after a library switch failed, left to the reload:', e) }
   }
   const { waitForServiceRestart } = await import('./bridge')

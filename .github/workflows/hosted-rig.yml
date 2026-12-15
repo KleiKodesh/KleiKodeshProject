@@ -52,9 +52,9 @@ jobs:
         working-directory: KitveiHakodesh/vue-frontend
         run: npx vite build
 
-      - name: Run the rig (PDF opening)
+      - name: Run the rig (PDF opening, two hosts on one profile)
         working-directory: KitveiHakodesh/vue-frontend
-        run: node e2e-hosted/run-hosted-rig.mjs --aot --api --pdf-only --keep ${{ inputs.issue_checks && '--issue-checks' || '' }}
+        run: node e2e-hosted/run-hosted-rig.mjs --aot --api --pdf-only --two-hosts --keep ${{ inputs.issue_checks && '--issue-checks' || '' }}
 
       - name: Rig logs
         if: always()

@@ -10,9 +10,14 @@ vi.mock('@/utils/persistence', () => ({
   sealDatabase: (n: string) => { sealed.push(n) }, sealLocalStorageKeys: () => {},
 }))
 vi.mock('@/stores/recentLocations', () => ({ pruneStoredLibraryLocations: async () => {} }))
-import { checkAndExecPendingDbSwitchCleanup as start, DB_SWITCH_LS_KEY as FLAG, dbSwitchMsLeft, finishDbSwitch } from './dbSwitchCleanup'
+import { checkAndExecPendingDbSwitchCleanup as start, DB_SWITCH_LS_KEY as FLAG, didStartDuringSwitch, finishDbSwitch } from './dbSwitchCleanup'
 
-beforeEach(() => { stored.clear(); sealed.length = dropped.length = 0 })
+// The browser's lock: held = the switching page is alive.
+let held = false
+beforeEach(() => {
+  stored.clear(); sealed.length = dropped.length = 0; held = true
+  vi.stubGlobal('navigator', { locks: { request: async (_: string, _options: unknown, work: (lock: object | null) => unknown) => work(held ? null : {}) } })
+})
 
 it('a page starting during a switch leaves the flag to the switching page, and saves nothing', async () => {
   stored.set(FLAG, String(Date.now() - 5000))
@@ -20,15 +25,37 @@ it('a page starting during a switch leaves the flag to the switching page, and s
   expect(stored.has(FLAG)).toBe(true)
   expect(dropped).toEqual([])
   expect(sealed.length).toBeGreaterThan(0)
-  expect(dbSwitchMsLeft()).toBeGreaterThan(100_000)
+  expect(didStartDuringSwitch()).toBe(true)
 })
 
-it.each(['1', String(Date.now() - 200_000)])('a flag left by a dead page or a failed wipe (%s) is finished at start', async (flag) => {
-  stored.set(FLAG, flag)
-  expect(dbSwitchMsLeft()).toBe(0)
+it('a fresh flag whose page died is finished at start, without waiting', async () => {
+  held = false
+  stored.set(FLAG, String(Date.now() - 5000))
   await start()
   expect(stored.has(FLAG)).toBe(false)
   expect(dropped.length).toBeGreaterThan(0)
+  expect(sealed).toEqual([])   // this session saves as usual
+})
+
+it.each(['1', String(Date.now() - 200_000)])('a flag left by a dead page or a failed wipe (%s) is finished at start', async (flag) => {
+  held = false
+  stored.set(FLAG, flag)
+  await start()
+  expect(stored.has(FLAG)).toBe(false)
+  expect(dropped.length).toBeGreaterThan(0)
+})
+
+it('two pages starting together on a dead page\'s flag: one wipes, the other waits for it', async () => {
+  held = false
+  vi.stubGlobal('navigator', { locks: { request: async (_: string, _options: unknown, work: (lock: object | null) => unknown) => {
+    if (held) return work(null)
+    held = true
+    try { return await work({}) } finally { held = false }
+  } } })
+  stored.set(FLAG, '1')
+  await Promise.all([start(), start()])
+  expect(stored.has(FLAG)).toBe(false)
+  expect(new Set(dropped).size).toBe(dropped.length)   // every database dropped once
 })
 
 it('a switch whose wipe failed leaves the wipe to the next start', () => {

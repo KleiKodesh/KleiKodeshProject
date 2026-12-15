@@ -28,6 +28,7 @@ import { makeFixtures } from './torat-emet-fixtures.mjs'
 import { runToratEmetChecks, toratEmetEnv } from './torat-emet-scenario.mjs'
 import { runApiChecks } from './api-scenario.mjs'
 import { runIssueChecks } from './issue-checks.mjs'
+import { runTwoHostsChecks } from './two-hosts-scenario.mjs'
 import { runNotebookChecks } from './notebook-scenario.mjs'
 import { runUserSpaceChecks, runServiceBannerChecks, cleanupSetupStub } from './userspace-scenario.mjs'
 import { runPdfGlyphDesktopChecks } from './pdf-glyph/pdf-glyph-desktop.mjs'
@@ -55,6 +56,8 @@ const api = flag('--api')
 const pdfOnly = flag('--pdf-only')
 // --issue-checks: after the other checks, live checks for closed GitHub issues (issue-checks.mjs)
 const issueChecks = flag('--issue-checks')
+// --two-hosts: after the other checks, a second host process as the Word pane on the same profile (two-hosts-scenario.mjs)
+const twoHosts = flag('--two-hosts')
 // --notebook: a notebook in editing mode driven with real keys (notebook-scenario.mjs); the host starts with no file
 const notebook = flag('--notebook')
 // --userspace: user space with a removable drive (FAT32 VHD) + the Settings "open setup" row (userspace-scenario.mjs)
@@ -444,6 +447,7 @@ async function main() {
     else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
     else await runChecks(page, consoleErrors)
     if (issueChecks) await runIssueChecks({ page, check, waitFor, hostAlive: () => started.some((s) => s.name === 'host' && s.child.exitCode == null) })
+    if (twoHosts) await runTwoHostsChecks({ page, check, waitFor, root, log, startWordPane: () => startProcess('word-pane', hostExe, [], { ...hostEnv, KH_TEST_WORD_PANE: '1' }) })
   })
 
   if (serviceBanner) {
