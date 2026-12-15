@@ -24,7 +24,7 @@ import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import FastDocViewSwatchGrid, { type SwatchChoice } from './FastDocViewSwatchGrid.vue'
 import FastDocViewStyleList, { type StyleChoice } from './FastDocViewStyleList.vue'
 import type { FastDocViewHighlight, FastDocViewParagraphStyleId } from '@/webview-host/notebooksApi'
-import type { FastDocViewFormatting, FormatShortcutId } from './useFastDocViewFormatting'
+import { HIGHLIGHT_CSS, type FastDocViewFormatting, type FormatShortcutId } from './useFastDocViewFormatting'
 import type { RibbonFormatting } from './ribbon/fastDocViewRibbon'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 
@@ -54,10 +54,6 @@ const colorChoices = computed<SwatchChoice[]>(() => [
   { value: 'auto', css: null, label: t('fastDocView.formatBar.automatic') },
   ...TEXT_COLORS.map(([value, name]) => ({ value, css: `#${value}`, label: t(`fastDocView.formatBar.colors.${name}`) })),
 ])
-const HIGHLIGHT_CSS: Partial<Record<FastDocViewHighlight, string>> = {
-  yellow: '#FFFF00', green: '#00FF00', cyan: '#00FFFF', magenta: '#FF00FF', blue: '#0000FF', red: '#FF0000',
-  darkYellow: '#808000', lightGray: '#C0C0C0',
-}
 const highlightChoices = computed<SwatchChoice[]>(() => [
   { value: 'none', css: null, label: t('fastDocView.formatBar.noHighlight') },
   ...Object.entries(HIGHLIGHT_CSS).map(([value, css]) => ({ value, css, label: t(`fastDocView.formatBar.highlights.${value}`) })),

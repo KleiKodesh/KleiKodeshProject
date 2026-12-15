@@ -19,6 +19,12 @@ export type FastDocViewFormatEditor = Pick<ReturnType<typeof useFastDocViewEdito
 export const lastColor = ref('C00000')
 export const lastHighlight = ref<Exclude<FastDocViewHighlight, 'none'>>('yellow')
 
+/** The highlights the bar offers, as drawn (Word's palette). */
+export const HIGHLIGHT_CSS: Partial<Record<FastDocViewHighlight, string>> = {
+  yellow: '#FFFF00', green: '#00FF00', cyan: '#00FFFF', magenta: '#FF00FF', blue: '#0000FF', red: '#FF0000',
+  darkYellow: '#808000', lightGray: '#C0C0C0',
+}
+
 export const FORMAT_SHORTCUT_IDS = [
   'doc.format.bold', 'doc.format.italic', 'doc.format.underline',
   'doc.format.heading1', 'doc.format.heading2', 'doc.format.heading3', 'doc.format.normal', 'doc.clearFormatting',
@@ -54,8 +60,9 @@ export function useFastDocViewFormatting(options: {
     const pending = editor.caretFormatHere()?.format
     runLooks.value = !pending ? drawn : {
       sizePt: pending.fontSizeHalfPoints ? pending.fontSizeHalfPoints / 2 : drawn.sizePt,
-      color: pending.color && pending.color !== 'auto' ? pending.color.toUpperCase() : drawn.color,
-      highlight: drawn.highlight,
+      color: pending.color === undefined ? drawn.color : pending.color && pending.color !== 'auto' ? pending.color.toUpperCase() : null,
+      highlight: pending.highlight === undefined ? drawn.highlight
+        : pending.highlight === 'none' ? null : HIGHLIGHT_CSS[pending.highlight]?.slice(1).toUpperCase() ?? drawn.highlight,
     }
   }
 

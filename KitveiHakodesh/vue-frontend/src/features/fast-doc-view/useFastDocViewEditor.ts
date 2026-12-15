@@ -38,6 +38,8 @@ interface Place { block: number; offset: number }
 /** A virtual selection's end: a place, or the document's own start / end (found when needed). */
 type Edge = Place | 'documentStart' | 'documentEnd'
 type TypingKind = 'insert' | 'delete'
+/** Fields of a one-paragraph "text" edit besides its place and text: a caret format, a continued typing step. */
+type TypedTextFields = FastDocViewRunFormat & { continuesUndoStep?: boolean; clearFormat?: boolean }
 /** A virtual selection: its ends, and the DOM selection drawn for it (the mounted part). */
 type VirtualSelection = { start: Edge; end: Edge; shown: { start: [Node, number]; end: [Node, number] } | null }
 /** A selection taken at a key press (a cut queued behind a landing caret): moved with the blocks until it runs. */
@@ -271,19 +273,20 @@ export function useFastDocViewEditor(options: {
     return text.length
   }
 
-  function replace(start: Place, end: Place, text: string, shown?: string): Promise<Place> {
-    return replaceLines(start, end, [text], shown)
+  /** `typed`: fields of a one-paragraph "text" edit (a caret format, a continued typing step). */
+  function replace(start: Place, end: Place, text: string, shown?: string, typed?: TypedTextFields): Promise<Place> {
+    return replaceLines(start, end, [text], shown, undefined, typed)
   }
 
   /**
    * [start, end) becomes `lines`: within one paragraph one "text" edit, else one "replace" from end to end - only the two
    * ends are checked (the blocks between need not be mounted; the service checks them).
    */
-  async function replaceLines(start: Place, end: Place, lines: string[], shown?: string, paragraphs?: FastDocViewPastedParagraph[]): Promise<Place> {
+  async function replaceLines(start: Place, end: Place, lines: string[], shown?: string, paragraphs?: FastDocViewPastedParagraph[], typed?: TypedTextFields): Promise<Place> {
     if (start.block === end.block && lines.length === 1 && !paragraphs) {
       await checkEditable(start.block, shown)
       if (end.offset > start.offset || lines[0]!.length > 0)
-        await editHere({ action: 'text', block: start.block, offset: start.offset, length: end.offset - start.offset, text: lines[0]! })
+        await editHere({ action: 'text', block: start.block, offset: start.offset, length: end.offset - start.offset, text: lines[0]!, ...typed })
       return { block: start.block, offset: start.offset + lines[0]!.length }
     }
     // a selection ending in body-level markup (the final section break) ends at the paragraph before's end
@@ -1005,14 +1008,33 @@ export function useFastDocViewEditor(options: {
     if (!selectPlaces(places[0], places[1])) console.warn('[FastDocView] the find match was not selected: its row is not drawn', places)
   })
 
-  function run(work: () => Promise<Place | null>): void {
+  /**
+   * `keepsTyping`: the work is typing that may continue the model's typing step (modelTypedTo); any other work ends it.
+   */
+  function run(work: () => Promise<Place | null>, keepsTyping = false): void {
     sendTyping()
     lastTyping = null
     pendingInputs++
     let workEnded!: () => void
     editsDone = new Promise<void>((resolve) => { workEnded = resolve })
     const moves = caretMoves
-    inputs = inputs.then(() => runNow(work, workEnded, moves)).finally(() => { pendingInputs--; workEnded() })
+    const inTurn = keepsTyping ? work : () => { modelTypedTo = null; return work() }
+    inputs = inputs.then(() => runNow(inTurn, workEnded, moves)).finally(() => { pendingInputs--; workEnded() })
+  }
+  /**
+   * Where the model's last typed text ended (a formatted key, a key typed while edits were in flight): a key typed there
+   * next continues its undo step (VS Code's typing merge); null after any other edit.
+   */
+  let modelTypedTo: { place: Place; endsWithSpace: boolean } | null = null
+  /** Typed text at `start` (a caret): the "text" edit's fields that continue the model's typing step when it ends there. */
+  function continuingTyping(start: Place, text: string): TypedTextFields {
+    const before = modelTypedTo
+    return before && samePlace(before.place, start) && !(before.endsWithSpace && !/^\s/.test(text)) ? { continuesUndoStep: true } : {}
+  }
+  /** The model typed `text` ending at `end`: the next key there continues the step; the page's typing too, when none runs. */
+  function typedInModel(end: Place, text: string) {
+    modelTypedTo = { place: end, endsWithSpace: /\s$/.test(text) }
+    if (!typing) lastTyping = { block: end.block, kind: 'insert', caret: end.offset, endsWithSpace: /\s$/.test(text) }
   }
 
   async function runNow(work: () => Promise<Place | null>, workEnded: () => void, moves: number): Promise<void> {
@@ -1145,12 +1167,15 @@ export function useFastDocViewEditor(options: {
       // typing goes on (VS Code's typing merge): the step joins the typing before it here, the keys after it join it
       const continues = !!lastTyping && lastTyping.block === at.block && lastTyping.kind === 'insert' && lastTyping.caret === at.offset
         && !(lastTyping.endsWithSpace && !/^\s/.test(text))
-      lastTyping = { block: at.block, kind: 'insert', caret: at.offset + text.length, endsWithSpace: /\s$/.test(text) }
       run(async () => {
         await checkEditable(at.block)
         await editHere({ action: 'text', block: at.block, offset: at.offset, length: 0, text, continuesUndoStep: continues || undefined, ...caretFormatFields(pending) })
-        return { block: at.block, offset: at.offset + text.length }
-      })
+        const after = { block: at.block, offset: at.offset + text.length }
+        typedInModel(after, text)
+        return after
+      }, true)
+      // the keys typed next in the page continue this step (set after run, which ends the page's typing)
+      lastTyping = { block: at.block, kind: 'insert', caret: at.offset + text.length, endsWithSpace: /\s$/.test(text) }
       return
     }
     if (!caretWordDelete && typeInPage(type, text, typedAt?.[0] ?? null, typedAt?.[1] ?? null)) {
@@ -1192,8 +1217,15 @@ export function useFastDocViewEditor(options: {
       const collapsed = start.block === end.block && start.offset === end.offset
       switch (type) {
         case 'insertText':
-        case 'insertReplacementText':
-          return replace(start, end, text)
+        case 'insertReplacementText': {
+          if (!collapsed || /[\r\n]/.test(text)) {
+            modelTypedTo = null
+            return replace(start, end, text)
+          }
+          const after = await replace(start, end, text, undefined, continuingTyping(start, text))
+          typedInModel(after, text)
+          return after
+        }
         case 'insertLineBreak':
           return replace(start, end, '\n')
         case 'insertParagraph':
@@ -1212,7 +1244,7 @@ export function useFastDocViewEditor(options: {
           if (type.startsWith('delete')) return collapsed ? null : replace(start, end, '')
           return null
       }
-    })
+    }, true)
   }
 
   /**
@@ -1259,7 +1291,7 @@ export function useFastDocViewEditor(options: {
   // An IME composes in the DOM: inside one known paragraph it is typing like any other; elsewhere (a virtual selection
   // too) the finished text is one service edit over the range it started on (checked against the text shown before it
   // began), and the DOM it changed is drawn from the file again.
-  let compositionStart: { places: [Place, Place] | null; selected: VirtualSelection | null; shown?: string } | null = null
+  let compositionStart: { places: [Place, Place] | null; selected: VirtualSelection | null; shown?: string; format?: NonNullable<typeof caretFormat> } | null = null
   function onCompositionStart() {
     // the caret's row lost the page's typing (a relayout drew the copy): the IME is not composed into that stale row's
     // offsets - the typing goes first, and the finished text is one model edit at the typing's caret (below), the row
@@ -1272,6 +1304,15 @@ export function useFastDocViewEditor(options: {
       return
     }
     const places = virtual ? null : selectionPlaces()
+    // a caret format at the caret (Bold pressed): the composed text is one model edit with it (the browser would compose
+    // it into the run before)
+    const pending = !virtual && places && samePlace(places[0], places[1]) ? caretFormatAt(places[0]) : null
+    if (pending) {
+      sendTyping()
+      const element = blockElement(places![0].block)
+      compositionStart = { places: places!, selected: null, shown: element ? domText(element) : undefined, format: pending }
+      return
+    }
     if (!virtual && typeInPage('insertCompositionText', '', places?.[0] ?? null, places?.[1] ?? null)) {
       composing.value = true
       compositionStart = null
@@ -1300,7 +1341,8 @@ export function useFastDocViewEditor(options: {
       const range = started.selected ? await rangeOf(started.selected) : started.places
       if (!range) return null
       const [start, end] = range
-      try { return await replace(start, end, event.data, started.selected ? undefined : started.shown) }
+      if (started.format) caretFormat = null
+      try { return await replace(start, end, event.data, started.selected ? undefined : started.shown, started.format ? caretFormatFields(started.format) : undefined) }
       finally {
         const changed: number[] = []
         for (let index = start.block; index <= Math.min(end.block, start.block + 100); index++) changed.push(index)
@@ -2049,15 +2091,17 @@ export function useFastDocViewEditor(options: {
     const text = type === 'insertParagraph' || type === 'insertLineBreak' ? '\n' : input.data ?? ''
     let place = at
     const lines = text.split(/\r\n?|\n/)
+    // a caret format at this place (the draft's Bold carried over): every line typed with it; after an Enter it moves to
+    // the new paragraph's start (Word keeps the look across Enter)
+    const pending = caretFormatAt(at)
     for (let index = 0; index < lines.length; index++) {
       if (index > 0) {
         await editHere({ action: 'split', block: place.block, offset: place.offset })
         place = { block: place.block + 1, offset: 0 }
+        if (pending && !lines.slice(index).some(Boolean)) caretFormat = { ...pending, at: place }
       }
       const line = lines[index]!
       if (!line) continue
-      // a caret format at this place (the draft's Bold carried over): the text typed with it
-      const pending = caretFormatAt(place)
       if (pending) caretFormat = null
       await editHere({ action: 'text', block: place.block, offset: place.offset, length: 0, text: line, ...(pending ? caretFormatFields(pending) : {}) })
       place = { block: place.block, offset: place.offset + line.length }
