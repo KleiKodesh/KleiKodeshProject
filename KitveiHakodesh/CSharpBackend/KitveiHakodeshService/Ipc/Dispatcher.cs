@@ -82,7 +82,7 @@ public sealed class Dispatcher(
         "ping" or "getHttpPort" or "registerOwner" or "releaseOwner" or "stopIfUnowned"
         or "getSeforimDbPath" or "getFtsIndexFolder" or "getUpdateStatus"
         or "ftsIndexingStatus" or "catalogTocStatus" or "localFileIndexStatus" or "hbDownloadProgress"
-        or "indexBuildReasons" or "seforimLibraryDownloadStatus" or "pdfCompressStatus";
+        or "indexBuildReasons" or "seforimLibraryDownloadStatus" or "pdfCompressStatus" or "localFileConversionProgress";
 
     public async Task<byte[]> DispatchAsync(byte[] request, CancellationToken ct)
     {
@@ -1091,6 +1091,13 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<OpenLocalFileArgs>(req.Args);
                     bool cancelled = wordConversion.Cancel(a.FilePath ?? "");
                     return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = cancelled }));
+                }
+
+                // Polled by the page while a Word conversion runs: the step it is at.
+                case "localFileConversionProgress":
+                {
+                    var a = MsgPack.De<OpenLocalFileArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new ConversionProgressResult { Stage = wordConversion.StageOf(a.FilePath ?? "") }));
                 }
 
                 // Restore a persisted HB tab: local/cache only, no download. A hit returns a

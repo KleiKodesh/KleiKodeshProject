@@ -33,7 +33,7 @@ public sealed class LocateDocumentsArgs
     public string? Sort { get; set; }
 }
 
-/// <summary>Args for <c>openLocalFile</c> (a local file path to authorize for serving) and <c>cancelLocalFileConversion</c>.</summary>
+/// <summary>Args for <c>openLocalFile</c> (a local file path to authorize for serving), <c>cancelLocalFileConversion</c> and <c>localFileConversionProgress</c>.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class OpenLocalFileArgs
 {
@@ -557,6 +557,14 @@ public sealed class HbProgressResult
     public bool Active { get; set; }
     public long Received { get; set; }
     public long Total { get; set; }
+}
+
+/// <summary>Result of <c>localFileConversionProgress</c>: 1 starting Word, 2 opening the document,
+/// 3 preparing it (the desktop app only), 4 writing the PDF; 0 = no conversion runs.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ConversionProgressResult
+{
+    public int Stage { get; set; }
 }
 
 /// <summary>Args for <c>displayLocalPaths</c>: the paths and, parallel, whether each is a folder.</summary>

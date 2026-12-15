@@ -59,10 +59,19 @@ public sealed class WordDocumentRenderer
         if (_renders.TryGetValue(key, out var cts))
         {
             try { cts.Cancel(); } catch { /* already disposed/cancelled */ }
+            _stages.TryRemove(key, out _);   // a new conversion at once must not show this one's step
             return true;
         }
         return false;
     }
+
+    /// <summary>The step each Word conversion in flight is at, by source path (AotWordConverter.Convert's onStage).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _stages =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The step the conversion of <paramref name="sourcePath"/> is at: 1 starting Word, 2 opening the
+    /// document, 4 writing the PDF; 0 when none runs or it waits behind another.</summary>
+    public int StageOf(string sourcePath) => _stages.TryGetValue(NormalizeKey(sourcePath), out int stage) ? stage : 0;
 
     private static string NormalizeKey(string path)
     {
@@ -163,7 +172,9 @@ public sealed class WordDocumentRenderer
         // killed conversion never leaves a cut-off PDF under the cache name, and a late finish
         // of an abandoned conversion cannot touch a newer request's output.
         string partial = Path.ChangeExtension(pdf, "." + Guid.NewGuid().ToString("N") + ".part.pdf");
-        Task conversion = Task.Run(() => AotWordConverter.Convert(sourcePath, partial, cancellation), CancellationToken.None);
+        string key = NormalizeKey(sourcePath);
+        Task conversion = Task.Run(() => AotWordConverter.Convert(sourcePath, partial, cancellation,
+            stage => { if (!cancellation.IsCancellationRequested) _stages[key] = stage; }), CancellationToken.None);
         try
         {
             await conversion.WaitAsync(cancellation);
@@ -182,6 +193,7 @@ public sealed class WordDocumentRenderer
         }
         finally
         {
+            _stages.TryRemove(key, out _);
             TryDelete(partial);
         }
     }

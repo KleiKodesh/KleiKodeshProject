@@ -265,8 +265,10 @@ public static unsafe partial class AotWordConverter
     /// and cannot be interrupted over COM, so a cancel ends the WINWORD process THIS call started -
     /// found by a unique caption on its own main window, held by a process handle taken right after
     /// it started, so no other Word (the user's) is ever touched. The blocked call then fails and
-    /// this throws <see cref="OperationCanceledException"/>.</para></summary>
-    public static void Convert(string sourcePath, string outputPath, CancellationToken cancellation = default)
+    /// this throws <see cref="OperationCanceledException"/>.</para>
+    /// <para><paramref name="onStage"/>: told each step as it begins: 1 starting Word, 2 opening the
+    /// document, 4 writing the PDF (3, preparing, exists only in KitveiHakodeshLib's converter).</para></summary>
+    public static void Convert(string sourcePath, string outputPath, CancellationToken cancellation = default, Action<int>? onStage = null)
     {
         cancellation.ThrowIfCancellationRequested();
         int hr = CoInitializeEx(0, COINIT_APARTMENTTHREADED);
@@ -275,6 +277,7 @@ public static unsafe partial class AotWordConverter
         CancellationTokenRegistration cancelRegistration = default;
         try
         {
+            onStage?.Invoke(1);
             if (CLSIDFromProgID("Word.Application", out Guid clsid) < 0)
                 throw new COMException("Word is not installed (Word.Application ProgID not found).");
             HashSet<int>? wordsBefore = cancellation.CanBeCanceled ? WordProcessIds() : null;
@@ -295,11 +298,13 @@ public static unsafe partial class AotWordConverter
             }
             cancellation.ThrowIfCancellationRequested();
 
+            onStage?.Invoke(2);
             docs = PropGetDispatch(app, "Documents");
             // Open(FileName, ConfirmConversions, ReadOnly, AddToRecentFiles) — reversed for rgvarg.
             doc = InvokeMethodDispatch(docs, "Open", [Bool(false), Bool(true), Missing(), Bstr(sourcePath)]);
             if (doc == 0) throw new COMException("Documents.Open returned no document.");
 
+            onStage?.Invoke(4);
             InvokeMethodVoid(doc, "SaveAs2", [I4(17), Bstr(outputPath)]); // wdFormatPDF = 17
             InvokeMethodVoid(doc, "Close", [I4(0)]);                       // wdDoNotSaveChanges
             Release(doc); doc = 0; // Close is NOT Release — drop the ref or Word never exits

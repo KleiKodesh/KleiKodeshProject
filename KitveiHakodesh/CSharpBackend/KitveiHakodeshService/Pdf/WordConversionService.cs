@@ -31,6 +31,9 @@ public sealed class WordConversionService
     /// <summary>Abort an in-flight render of <paramref name="sourcePath"/>; true when one was cancelled.</summary>
     public bool Cancel(string sourcePath) => _renderer.Cancel(sourcePath);
 
+    /// <summary>The step the conversion of <paramref name="sourcePath"/> is at (0 = none runs).</summary>
+    public int StageOf(string sourcePath) => _renderer.StageOf(sourcePath);
+
     /// <summary>Render to a cached PDF (Word) or HTML (fallback). Throws when no route can render it.</summary>
     public Task<(string path, bool isHtml)> RenderAsync(string sourcePath, CancellationToken ct) =>
         _renderer.RenderAsync(sourcePath, ct);

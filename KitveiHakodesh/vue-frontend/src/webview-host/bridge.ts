@@ -1585,6 +1585,18 @@ export function cancelLocalFileConversion(sourcePath: string): void {
 }
 
 /**
+ * The step the running Word -> PDF conversion of `sourcePath` is at: 1 starting Word, 2 opening the
+ * document, 3 preparing it, 4 writing the PDF; 0 when none runs. Word reports no percent of its own.
+ */
+export async function getLocalFileConversionStage(sourcePath: string): Promise<number> {
+  try {
+    return (await desktopOp<{ stage?: number }>('localFileConversionProgress', { filePath: sourcePath }))?.stage ?? 0
+  } catch {
+    return 0
+  }
+}
+
+/**
  * Check which of the supplied book IDs have a {bookId}.pdf in the local folder.
  * Returns the subset of IDs that exist on disk. Batch call — send all visible IDs at once.
  */

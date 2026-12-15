@@ -52,8 +52,18 @@ namespace KitveiHakodeshLib.Pdf
         {
             if (string.IsNullOrEmpty(sourcePath) || !_conversions.TryGetValue(NormalizeKey(sourcePath), out var cts)) return false;
             try { cts.Cancel(); } catch (ObjectDisposedException) { return false; }
+            _stages.TryRemove(NormalizeKey(sourcePath), out _);   // a new conversion at once must not show this one's step
             return true;
         }
+
+        /// <summary>The step each conversion in flight is at, by source path: 1 starting Word, 2 opening the
+        /// document, 3 preparing it, 4 writing the PDF (the same numbers as the service's WordDocumentRenderer).</summary>
+        private static readonly ConcurrentDictionary<string, int> _stages =
+            new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The step the conversion of <paramref name="sourcePath"/> is at; 0 when none runs.</summary>
+        public static int StageOf(string sourcePath) =>
+            !string.IsNullOrEmpty(sourcePath) && _stages.TryGetValue(NormalizeKey(sourcePath), out int stage) ? stage : 0;
 
         private static string NormalizeKey(string path)
         {
@@ -73,7 +83,7 @@ namespace KitveiHakodeshLib.Pdf
                 string partial = Path.ChangeExtension(outputPath, "." + Guid.NewGuid().ToString("N") + ".part.pdf");
                 try
                 {
-                    await Task.Run(() => { using (var conv = new WordConversion()) conv.Convert(sourcePath, partial, linked.Token); }, linked.Token).ConfigureAwait(false);
+                    await Task.Run(() => { using (var conv = new WordConversion()) conv.Convert(sourcePath, partial, stage => { if (!linked.IsCancellationRequested) _stages[key] = stage; }, linked.Token); }, linked.Token).ConfigureAwait(false);
                     linked.Token.ThrowIfCancellationRequested();
                     if (File.Exists(outputPath)) File.Delete(outputPath);
                     File.Move(partial, outputPath);
@@ -86,6 +96,7 @@ namespace KitveiHakodeshLib.Pdf
                 }
                 finally
                 {
+                    _stages.TryRemove(key, out _);
                     ((ICollection<KeyValuePair<string, CancellationTokenSource>>)_conversions)
                         .Remove(new KeyValuePair<string, CancellationTokenSource>(key, linked));
                     try { if (File.Exists(partial)) File.Delete(partial); } catch (Exception swallowed) { HostErrorLog.Report("WordToPdfConverter.ConvertWordToPdfAsync", swallowed); }
@@ -121,7 +132,7 @@ namespace KitveiHakodeshLib.Pdf
             private Process _ownProcess;                         // the WINWORD this conversion started (for a cancel)
             private CancellationTokenRegistration _cancelRegistration;
 
-            public string Convert(string sourcePath, string outputPath, CancellationToken ct = default)
+            public string Convert(string sourcePath, string outputPath, Action<int> onStage, CancellationToken ct = default)
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
 
@@ -129,6 +140,7 @@ namespace KitveiHakodeshLib.Pdf
                 {
                     Log("VSTO host detected — using dedicated Word instance for conversion");
                 }
+                onStage(1);
                 var wordsBefore = WordProcessIds();
                 _app = new Word.Application { Visible = false, ScreenUpdating = false };
                 _app.DisplayAlerts = Word.WdAlertLevel.wdAlertsNone;
@@ -143,12 +155,14 @@ namespace KitveiHakodeshLib.Pdf
 
                 ct.ThrowIfCancellationRequested();
 
+                onStage(2);
                 _app.Options.UpdateLinksAtOpen = false;
                 _app.Options.CheckSpellingAsYouType = false;
                 _app.Options.CheckGrammarAsYouType = false;
                 _doc = _app.Documents.Open(sourcePath, ConfirmConversions: false,
                     ReadOnly: true, AddToRecentFiles: false, Visible: false, NoEncodingDialog: true);
                 Log("Open: " + sw.ElapsedMilliseconds + "ms");
+                onStage(3);
                 _doc.Fields.Unlink();
                 Log("Fields.Unlink: " + sw.ElapsedMilliseconds + "ms");
                 foreach (Word.Hyperlink hl in _doc.Hyperlinks) try { hl.Delete(); } catch (Exception swallowed) { HostErrorLog.Report("WordToPdfConverter.Convert", swallowed); }
@@ -156,6 +170,7 @@ namespace KitveiHakodeshLib.Pdf
 
                 ct.ThrowIfCancellationRequested();
 
+                onStage(4);
                 _doc.SaveAs2(outputPath, Word.WdSaveFormat.wdFormatPDF);
                 Log("Export: " + sw.ElapsedMilliseconds + "ms");
                 Log("Total: " + sw.ElapsedMilliseconds + "ms");
