@@ -38,9 +38,10 @@ namespace KitveiHakodeshLib.AppWindow
             snapped = free = Rectangle.Empty;
             if (window.IsDisposed || !window.IsHandleCreated || window.WindowState == FormWindowState.Maximized) return false;
             bool minimized = window.WindowState == FormWindowState.Minimized;
-            if (Placer.IsSnapped(window)) free = Placer.FreeBounds(window);
-            // Minimized, Windows no longer calls it snapped; its normal place is still the free one.
-            else if (!minimized || !TryGetPlaceBehindMinimized(window.Handle, out free) || SnapMimic.Near(free, window.RestoreBounds)) return false;
+            // Minimized, only its normal place tells: the free one, apart from where it was. (The mimic keeps its own.)
+            if (minimized && TryGetPlaceBehindMinimized(window.Handle, out free) && !SnapMimic.Near(free, window.RestoreBounds)) { }
+            else if (Placer.IsSnapped(window)) free = Placer.FreeBounds(window);
+            else return false;
             snapped = minimized ? window.RestoreBounds : window.Bounds;
             return true;
         }
