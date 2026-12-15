@@ -17,7 +17,6 @@ import {
   IconDocumentMargins20Filled,
   IconMoreHorizontal24Regular,
   IconInfo20Regular,
-  IconDelete20Regular,
   IconArrowDown20Regular,
   IconArrowUp20Regular,
   IconChevronDown12Regular,
@@ -46,7 +45,6 @@ import ConversionActionButton, { type ConversionActionState } from '@/components
 import { computed, ref, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
-import { useNotebookDelete } from './ribbon/fastDocViewRibbon'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import BookViewCleanTextCombo from '@/features/book-view/BookViewCleanTextCombo.vue'
@@ -108,8 +106,6 @@ const props = defineProps<{
   readAloudOpen?: boolean
   /** Drawn inside the notebook ribbon's More tab: three groups of two rows there, not docked to an edge and not dragged. */
   embedded?: boolean
-  /** In the ribbon: where the side panel's button and "more" are drawn (the strip's end). */
-  moreHost?: HTMLElement | null
   /** The commentary panels around the document (DocumentCommentaryShell): their buttons. */
   commentaryPanels?: CommentaryPanelsControls | null
 }>()
@@ -144,7 +140,6 @@ const emit = defineEmits<{
   /** The ribbon's Next Footnote and its menu. */
   goToNote: [kind: 'footnote' | 'endnote', forward: boolean]
   /** The ribbon's Delete Notebook: the page asks (it keeps the caret). */
-  deleteNotebook: []
   goToNextLine: []
   goToPreviousLine: []
   navigateToPreviousSection: []
@@ -222,7 +217,6 @@ function onToggleToc(event: MouseEvent) {
 }
 const { t } = useI18n()
 /** The notebook's delete question (its view gives it); none for a document that is no notebook. */
-const notebookDelete = useNotebookDelete()
 const shortcuts = useShortcutsStore()
 const replaceTitle = computed(() => { const keys = shortcuts.textFor('doc.replace'); return t('fastDocView.editingGroup.replace') + (keys ? ` (${keys})` : '') })
 /** The commentary panels' buttons, as the PDF toolbar's (right, bottom, left). */
@@ -234,7 +228,7 @@ const commentaryButtons = computed(() => commentaryPanelButtons(props.commentary
 type FastDocToolbarKey =
   | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view' | 'page-box' | 'pages-fit' | 'pages-paper'
   | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app' | 'read-aloud' | 'commentaries'
-  | 'next-note' | 'show-in-folder' | 'details' | 'delete-notebook'
+  | 'next-note'
 const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // START (as the PDF's): the side panel, then the layout (pages view and its fit / scroll / spread
   // dropdowns in the PDF toolbar's order), then how the text looks.
@@ -263,18 +257,15 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'open-in-default-app', group: 'open', zone: 'end' },
   { key: 'clean-text', group: 'view', zone: 'end' },
   // the ribbon only (elsewhere the first two are always rows at the end of "more")
-  { key: 'show-in-folder', group: 'open', zone: 'end' },
-  { key: 'details', group: 'open', zone: 'end' },
-  { key: 'delete-notebook', group: 'open', zone: 'end' },
 ]
 /** First key = first to collapse into "more": other ways to open first, reading navigation last. */
 const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
   'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'pages-paper', 'pages-fit', 'pages-view', 'notes-sync', 'clean-text',
   'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'commentaries', 'section-jump', 'line-step', 'toc',
 ]
-/** The same in the ribbon: the file's buttons first, then how the page looks, the notes; moving about, zoom and find stay longest. */
+/** The same in the ribbon (the file's own commands are in its File menu): read aloud first, then how the page looks, the notes; moving about, zoom and find stay longest. */
 const RIBBON_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
-  'details', 'show-in-folder', 'delete-notebook', 'open-in-default-app', 'read-aloud', 'ignore-margins', 'pages-paper', 'clean-text', 'pages-view',
+  'open-in-default-app', 'read-aloud', 'ignore-margins', 'pages-paper', 'clean-text', 'pages-view',
   'notes-sync', 'pages-fit', 'next-note', 'section-jump', 'notes', 'page-box', 'zoom', 'search', 'line-step',
 ]
 /** What the bar carries - navigation, search, zoom, the side panel and the notes pane. */
@@ -297,7 +288,6 @@ const RIBBON_WIDTHS: Partial<Record<FastDocToolbarKey, number>> = {
   search: 57, 'pages-paper': 78, 'section-jump': 52, 'line-step': 52, zoom: 112, notes: 46, 'next-note': 43,
 }
 const RIBBON_PART_LINE = 9
-/** What useToolbarOverflow takes off a bar's length for its edges and "more": given back in the ribbon. */
 const ribbonWidthOf = (key: FastDocToolbarKey) => key === 'page-box' ? 75 + 7 * String(props.pageCount ?? 1).length : RIBBON_WIDTHS[key] ?? 26
 /** In the ribbon's single-line layout: every part one row. */
 const settingsStore = useSettingsStore()
@@ -310,13 +300,14 @@ function ribbonLength(shown: readonly FastDocToolbarKey[]): number {
     .map(([, kind, rows]) => kind === 'wrap' ? 26 * wrappedColumns(rows[0]!, shown)
       : singleRow.value ? rows.reduce((sum, row) => sum + widthOfRow(row, shown), 0) : Math.max(...rows.map((row) => widthOfRow(row, shown))))
     .filter((width) => width > 0)
-  return parts.reduce((sum, width) => sum + width, 0) + RIBBON_PART_LINE * Math.max(0, parts.length - 1)
+  // in one row the 1px gaps between controls and the 4px between a part's rows count too (in two rows the bar's slack holds them)
+  const gaps = singleRow.value ? shown.length + 4 * RIBBON_PARTS.filter(([, kind]) => kind === 'rows').length : 0
+  return parts.reduce((sum, width) => sum + width, 0) + RIBBON_PART_LINE * Math.max(0, parts.length - 1) + gaps
 }
 /** Read aloud lives in its own panel (ReadAloudPanel, shared with the book view); this button opens and closes it. */
 const readAloudSupported = typeof window !== 'undefined' && 'speechSynthesis' in window
 /** Must match each control's v-if, or the fit counts room for a control that is not drawn. */
 function isPresent(key: FastDocToolbarKey): boolean {
-  if (key === 'show-in-folder' || key === 'details' || key === 'delete-notebook') return false // the ribbon's File menu
   if (key === 'open-in-default-app' && props.embedded) return false
   if (key === 'next-note') return !!props.embedded
   if (key === 'toc' && props.embedded) return false // always shown, over "more"
@@ -473,15 +464,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'next-note':
         items.push(...noteMenuItems.value)
-        break
-      case 'show-in-folder':
-        items.push({ icon: drawn('folder', IconFolderOpen20Regular), label: t('components.openFileLocation'), action: () => { if (props.filePath) void revealFileInFolder(props.filePath) } })
-        break
-      case 'details':
-        items.push({ icon: drawn('details', IconInfo20Regular), label: t('fastDocView.details'), action: () => emit('showDetails') })
-        break
-      case 'delete-notebook':
-        items.push({ icon: drawn('delete', IconDelete20Regular), label: t('notebooks.delete.button'), disabled: !notebookDelete?.available.value, action: () => emit('deleteNotebook') })
         break
       case 'open-in-default-app':
         items.push({ icon: drawn('wordDocument', WordDocumentGlyph), label: t('fastDocView.openInDefaultApp'), action: () => emit('openInDefaultApp') })
@@ -778,7 +760,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     <!-- "more": out of the flex flow, pinned to the toolbar's far end; shown once something collapsed
          (this toolbar has no row that lives only in "more"). In the ribbon: only while something does not fit, right after
          the last control shown (in the bar's own row: the room left over lies after it, at the ribbon's end). -->
-    <Teleport :to="moreHost ?? undefined" :disabled="!moreHost">
     <div class="tb-more-column" :class="{ 'in-ribbon': embedded, 'single-row': singleRow }">
     <button
       v-if="!embedded || hasToolbarOverflow"
@@ -791,7 +772,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       <component :is="drawn('more', IconMoreHorizontal24Regular)" />
     </button>
     </div>
-    </Teleport>
     <!-- The toolbar's "more" menu: the PDF toolbar's ContextMenu, items built from data (moreItems). -->
     <ContextMenu :ref="more.menuRef" :items="moreItems" drill-in />
   </div>

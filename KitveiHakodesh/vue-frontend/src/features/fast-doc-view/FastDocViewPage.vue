@@ -1239,7 +1239,6 @@ async function openConvertedPdf() {
     isOtzariaAddin: false,
   })
 }
-/** Shell-opens the file with the program registered for its type (hosted: in the app's own process). */
 /** The ribbon's File menu (Word's File in a narrow window): the file in Word, in its folder, its details, Delete Notebook. */
 function fileMenuItems(): ContextMenuItem[] {
   const items: ContextMenuItem[] = [{ label: t('fastDocView.openInDefaultApp'), icon: wordIcon('wordDocument'), action: () => { void openInDefaultApp() } }]
@@ -1251,6 +1250,7 @@ function fileMenuItems(): ContextMenuItem[] {
   }
   return items
 }
+/** Shell-opens the file with the program registered for its type (hosted: in the app's own process). */
 async function openInDefaultApp() {
   if (!filePath) return
   if (!(await openFileInDefaultApp(filePath))) showToast(t('fastDocView.openInDefaultAppFailed'), { variant: 'error', duration: 6000 })
@@ -1810,7 +1810,6 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @go-to-previous-line="stepOneBlock(-1)"
       @show-details="detailsOpen = true"
       @go-to-note="goToNote"
-      @delete-notebook="notebookDelete?.ask(ribbonEditing?.keepCaret())"
       @navigate-to-previous-section="navigateToAdjacentHeading('previous')"
       @navigate-to-next-section="navigateToAdjacentHeading('next')"
     />
