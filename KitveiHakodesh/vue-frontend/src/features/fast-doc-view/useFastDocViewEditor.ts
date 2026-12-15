@@ -2848,6 +2848,43 @@ export function useFastDocViewEditor(options: {
     applyFormatEdit(target, (start, end) => ({ action: 'createStyle', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, styleName, ...pending?.format, ...(pending?.clear ? { clearFormat: true } : {}) }))
   }
 
+  /** Word's Update to Match Selection: the style gets the look of the selection's first text, and goes on every paragraph it touches. */
+  function updateParagraphStyle(target: CapturedSelection | null, styleId: string, pending: { format: FastDocViewRunFormat; clear: boolean } | null): void {
+    applyFormatEdit(target, (start, end) => ({ action: 'updateStyle', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, styleId, ...pending?.format, ...(pending?.clear ? { clearFormat: true } : {}) }))
+  }
+
+  /**
+   * The user's own style renamed, or deleted (no name), in its turn after the keys still waiting. No place in the text is meant; the
+   * selection, when there is one, goes back after it (as applyFormatEdit's).
+   */
+  function changeOwnStyle(target: CapturedSelection | null, styleId: string, styleName: string | null): void {
+    if (target) focusBackSoon(target)
+    const acts = userActs
+    inTurn(() => {
+      run(async () => {
+        let range: [Place, Place] | null = target?.places ?? null
+        let before: (string | null)[] | null = null
+        try {
+          if (target?.selected) range = await rangeOf(target.selected)
+          const block = range?.[0].block ?? 0
+          const drawnBefore = range ? drawingsOf([range[0].block, range[1].block]) : null
+          try {
+            await editHere(styleName === null ? { action: 'deleteStyle', block, styleId } : { action: 'renameStyle', block, styleId, styleName })
+            if (styleName === null) before = drawnBefore      // a new name draws nothing otherwise
+          } catch (error) {
+            const typed = typedServiceError(error)
+            if (typed?.code !== FAST_DOC_VIEW_EDIT_REFUSED) throw error
+            const isName = editRefusalReason(typed.data.reason) === 'StyleName'
+            showToast(t(`fastDocView.stylesGroup.${isName ? 'renameRefused' : 'notChanged'}`), { variant: 'error', duration: 6000 })
+          }
+          return null
+        } finally {
+          if (target && range) reselect(target, range, before, acts)
+        }
+      })
+    })
+  }
+
   /** Home > Paragraph: paragraph properties on the paragraphs the selection touches (a caret: its paragraph, as Word). */
   function applyParagraphFormat(target: CapturedSelection | null, format: FastDocViewParagraphFormat): void {
     applyFormatEdit(target, (start, end) => ({ action: 'paragraph', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...format }))
@@ -3084,6 +3121,8 @@ export function useFastDocViewEditor(options: {
     clearFormatting,
     applyParagraphStyle,
     createParagraphStyle,
+    updateParagraphStyle,
+    changeOwnStyle,
     applyParagraphFormat,
     sortParagraphs,
     /** The context menu's cut: the selection to the clipboard and removed, as one edit, in its turn after the keys before it. */

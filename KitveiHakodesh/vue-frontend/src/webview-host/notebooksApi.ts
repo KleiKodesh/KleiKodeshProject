@@ -84,6 +84,11 @@ export type FastDocViewEditAction =
   /** Home > Styles > Create a Style: a paragraph style `styleName` with the look of the text at `offset`, put on paragraphs block..endBlock, one undo step */
   /** the run format fields: a format pending at the caret, part of the look */
   | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  /** a style's right-click menu > Update to Match Selection: the style gets the look of the text at `offset` (and goes on block..endBlock); styleId as in 'style' */
+  | ({ action: 'updateStyle'; block: number; offset: number; endBlock: number; endOffset: number; styleId: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  /** the user's own style (by its id) renamed / deleted, its paragraphs then in the default style; `block`: where the caret is */
+  | { action: 'renameStyle'; block: number; styleId: string; styleName: string }
+  | { action: 'deleteStyle'; block: number; styleId: string }
   /** Home > Paragraph / the Paragraph dialog: paragraph properties on paragraphs block..endBlock (a field left out is not touched), one undo step */
   | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number } & FastDocViewParagraphFormat)
   /** Home > Sort: paragraphs block..endBlock in order of their text, one undo step */
@@ -285,6 +290,8 @@ export interface FastDocViewQuickStyle {
   allCaps: boolean
   color: string | null
   fontName: string | null
+  /** the user's own style, not one of Word's: it can be renamed and deleted */
+  isCustom?: boolean
 }
 
 export async function fastDocViewQuickStyles(documentId: string): Promise<FastDocViewQuickStyle[]> {

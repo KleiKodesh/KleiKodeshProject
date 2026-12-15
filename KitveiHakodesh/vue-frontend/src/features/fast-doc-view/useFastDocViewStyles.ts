@@ -4,13 +4,13 @@
  * Paragraph), lit in the gallery. A pick puts the style on every paragraph the selection touches (a caret: its paragraph): one
  * edit, one undo step. Clear Formatting is among the font controls.
  */
-import { computed, shallowRef, watch, type ComputedRef, type Ref, type ShallowRef } from 'vue'
+import { computed, onScopeDispose, shallowRef, watch, type ComputedRef, type Ref, type ShallowRef } from 'vue'
 import { logged } from '@/utils/errorLog'
 import type { FastDocViewQuickStyle } from '@/webview-host/notebooksApi'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 import type { FastDocViewParagraph } from './useFastDocViewParagraph'
 
-export type FastDocViewStylesEditor = Pick<ReturnType<typeof useFastDocViewEditor>, 'captureFormatTarget' | 'applyParagraphStyle' | 'createParagraphStyle' | 'caretFormatHere' | 'selectionOrCaret' | 'selectionTo'>
+export type FastDocViewStylesEditor = Pick<ReturnType<typeof useFastDocViewEditor>, 'captureFormatTarget' | 'applyParagraphStyle' | 'createParagraphStyle' | 'updateParagraphStyle' | 'changeOwnStyle' | 'caretFormatHere' | 'selectionOrCaret' | 'selectionTo'>
 /** The selection a new style is made from, the format pending at its caret, and the selection to put back when its dialog is cancelled. */
 export interface FastDocViewStyleTarget {
   target: ReturnType<FastDocViewStylesEditor['captureFormatTarget']>
@@ -31,6 +31,12 @@ export interface FastDocViewStyles {
   restore(target: FastDocViewStyleTarget | null): void
   /** Word's Create a Style: a style of this name with the look of the target's first text, put on its paragraphs. */
   create(name: string, target: FastDocViewStyleTarget | null): void
+  /** Word's Update to Match Selection: the style gets the look of the target's first text, and goes on its paragraphs. */
+  update(style: FastDocViewQuickStyle, target: FastDocViewStyleTarget | null): void
+  /** The user's own style under a new name. */
+  rename(style: FastDocViewQuickStyle, name: string, target: FastDocViewStyleTarget | null): void
+  /** The user's own style deleted: its paragraphs become Normal. */
+  remove(style: FastDocViewQuickStyle, target: FastDocViewStyleTarget | null): void
 }
 
 /** The notebook's own styles: the gallery of a notebook not made yet (NotebookTemplate: Normal, Heading 1-3, Title and Subtitle in its look). */
@@ -57,6 +63,8 @@ export function useFastDocViewStyles(options: {
   host: Ref<HTMLElement | null>
   /** The document's gallery (the session's), null when unknown. */
   quickStyles: (() => Promise<FastDocViewQuickStyle[] | null>) | undefined
+  /** Told when the whole document is drawn again (a style changed, an undo): the gallery may be another. */
+  onWholeChange: (listener: () => void) => () => void
 }): FastDocViewStyles {
   const { editor, paragraph } = options
   const gallery = shallowRef<FastDocViewQuickStyle[]>([])
@@ -98,6 +106,15 @@ export function useFastDocViewStyles(options: {
     void paragraph.refresh()
   }
 
+  function update(style: FastDocViewQuickStyle, from: FastDocViewStyleTarget | null) {
+    editor.updateParagraphStyle(from?.target ?? null, style.apply, from?.pending ?? null)
+    void paragraph.refresh()
+  }
+  const rename = (style: FastDocViewQuickStyle, name: string, from: FastDocViewStyleTarget | null) => { if (style.id) editor.changeOwnStyle(from?.target ?? null, style.id, name) }
+  const remove = (style: FastDocViewQuickStyle, from: FastDocViewStyleTarget | null) => { if (style.id) editor.changeOwnStyle(from?.target ?? null, style.id, null) }
+  // a style updated, renamed or deleted, and an undo or redo of it, draw the whole document again
+  onScopeDispose(options.onWholeChange(() => void refresh()))
+
   const captureTarget = (): FastDocViewStyleTarget => ({ target: editor.captureFormatTarget(), pending: editor.caretFormatHere(), back: editor.selectionOrCaret() })
   function restore(from: FastDocViewStyleTarget | null) {
     if (!from) return
@@ -106,7 +123,7 @@ export function useFastDocViewStyles(options: {
   }
 
   void refresh()
-  return { gallery, current, apply, captureTarget, restore, create }
+  return { gallery, current, apply, captureTarget, restore, create, update, rename, remove }
 }
 
 /** Word's built-in names (w:name, case ignored) with their i18n key under fastDocView.stylesGroup.names. */

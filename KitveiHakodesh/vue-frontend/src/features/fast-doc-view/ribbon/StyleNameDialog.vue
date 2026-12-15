@@ -1,24 +1,24 @@
 <script setup lang="ts">
-/** Word's "Create New Style from Formatting": the new style's name. A name a style of the gallery has is told here, before the edit. */
+/** A style's name: Word's "Create New Style from Formatting", or a new name for a style (`renaming`). A name a style of the gallery has is told here, before the edit. */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import DialogShell from '@/components/DialogShell.vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 
-const props = defineProps<{ /** The gallery's names: the styles' own and the ones shown for them. */ taken: string[] }>()
+const props = defineProps<{ /** The gallery's names: the styles' own and the ones shown for them (not the renamed style's). */ taken: string[]; /** The name now of the style renamed. */ renaming?: string }>()
 const emit = defineEmits<{ create: [name: string]; close: [] }>()
 
 const hostWindow = useHostWindow()
-const name = ref('')
+const name = ref(props.renaming ?? '')
 const field = ref<HTMLInputElement | null>(null)
 const wanted = computed(() => name.value.trim().replace(/\s+/g, ' '))
 const isTaken = computed(() => /^heading[1-6]$/i.test(wanted.value) || props.taken.some((other) => other.toLowerCase() === wanted.value.toLowerCase()))
 // a comma parts a style's names in Word, and it takes none of the others
 const isBad = computed(() => /[,;{}\\]/.test(wanted.value))
-const ready = computed(() => !!wanted.value && !isTaken.value && !isBad.value)
+const ready = computed(() => !!wanted.value && !isTaken.value && !isBad.value && wanted.value !== props.renaming)
 
 const focusedBefore = hostWindow.document.activeElement as HTMLElement | null
 let created = false
-onMounted(() => field.value?.focus())
+onMounted(() => { field.value?.focus(); field.value?.select() })
 // the editor puts the caret back itself once the style is made
 onBeforeUnmount(() => { if (!created && focusedBefore?.isConnected) focusedBefore.focus({ preventScroll: true }) })
 
@@ -30,8 +30,8 @@ function create() {
 </script>
 
 <template>
-  <DialogShell width="300px" :aria-label="$t('fastDocView.stylesGroup.create')" @close="emit('close')">
-    <template #title><p class="dlg-title">{{ $t('fastDocView.stylesGroup.create') }}</p></template>
+  <DialogShell width="300px" :aria-label="$t(renaming === undefined ? 'fastDocView.stylesGroup.create' : 'fastDocView.stylesGroup.rename')" @close="emit('close')">
+    <template #title><p class="dlg-title">{{ $t(renaming === undefined ? 'fastDocView.stylesGroup.create' : 'fastDocView.stylesGroup.rename') }}</p></template>
     <input
       ref="field" v-model="name" class="style-name-field" maxlength="100" data-test="style-name"
       :placeholder="$t('fastDocView.stylesGroup.createName')" :aria-label="$t('fastDocView.stylesGroup.createName')" :aria-invalid="isTaken || isBad"
@@ -41,7 +41,7 @@ function create() {
     <template #actions>
       <div class="dlg-actions">
         <button class="dlg-btn" @click="emit('close')">{{ $t('components.cancel') }}</button>
-        <button class="dlg-btn primary" :disabled="!ready" data-test="style-create" @click="create">{{ $t('fastDocView.stylesGroup.createOk') }}</button>
+        <button class="dlg-btn primary" :disabled="!ready" data-test="style-create" @click="create">{{ $t(renaming === undefined ? 'fastDocView.stylesGroup.createOk' : 'fastDocView.stylesGroup.renameOk') }}</button>
       </div>
     </template>
   </DialogShell>

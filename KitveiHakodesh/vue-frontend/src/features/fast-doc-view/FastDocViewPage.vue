@@ -201,6 +201,7 @@ const styles = editor && paragraph ? useFastDocViewStyles({
   paragraph,
   host: editingHost,
   quickStyles: props.editing?.quickStyles ? () => props.editing!.quickStyles!() : undefined,
+  onWholeChange: fastDocument.onWholeChange,
 }) : null
 // More > Clipboard: paste (intercepted, rich HTML as docx runs), the paste options, the Format Painter
 const clipboard = editor && formatting ? useFastDocViewClipboard({ editor, formatting, host: editingHost }) : null

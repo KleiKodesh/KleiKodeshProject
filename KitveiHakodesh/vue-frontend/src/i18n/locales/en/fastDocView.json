@@ -412,6 +412,12 @@
     "create": "Create a style",
     "createName": "Style name",
     "createOk": "Create",
+    "update": "Update \"{name}\" to match the selection",
+    "rename": "Rename",
+    "renameOk": "Save",
+    "delete": "Delete style",
+    "renameRefused": "The name is taken or is not a style name.",
+    "notChanged": "This style cannot be changed.",
     "createTaken": "A style already has this name.",
     "createBad": "A name cannot have a comma, semicolon, backslash or curly brackets.",
     "names": {

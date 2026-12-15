@@ -166,5 +166,11 @@ export function useRibbonMenu() {
     menuItems.value = items
     void menuRef.value?.showAtPosition(rect.left, rect.bottom + 3, rect.right)
   }
-  return { menuRef, menuItems, openMenu, hide: () => menuRef.value?.hide() }
+  /** At the pointer (a right click). */
+  function openMenuAt(event: MouseEvent, items: ContextMenuItem[]) {
+    openAnchor = null
+    menuItems.value = items
+    void menuRef.value?.showAtPosition(event.clientX, event.clientY)
+  }
+  return { menuRef, menuItems, openMenu, openMenuAt, hide: () => menuRef.value?.hide() }
 }
