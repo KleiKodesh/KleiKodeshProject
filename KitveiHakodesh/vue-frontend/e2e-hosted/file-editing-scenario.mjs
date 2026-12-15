@@ -7,7 +7,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { pageParagraphs, readDocx, writeDocxParts } from './notebook-scenario.mjs'
+import { readDocx, writeDocxParts } from './notebook-scenario.mjs'
 
 const BASE = 'שורת מקור'
 /** An edit is saved by itself 2 s after it (AutoSave), so by now it would have been. */
@@ -55,7 +55,20 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
     }, id)
     const tabOf = (file) => page.evaluate((p) => window.__khTest.tabStore.tabs.find((one) => one.localFilePath === p)?.id ?? null, file)
     const show = (id) => page.evaluate((i) => { window.__khTest.tabStore.activeTabId = i }, id)
-    const shownText = async () => (await pageParagraphs(page)).join('|')
+    /** The blocks drawn, for reading or editing (the mark pageParagraphs goes by is there only while editing). */
+    const shownText = () => page.evaluate(() => {
+      const byBlock = new Map()
+      for (const text of document.querySelectorAll('[data-index] .fast-doc-view-block-text, .paged-page:not([data-retiring]) .paged-block[data-block]')) {
+        const row = text.closest('[data-index], .paged-block[data-block]')
+        if (!row || row.offsetParent === null) continue
+        const block = Number(row.dataset.index ?? row.dataset.block)
+        if (byBlock.has(block)) continue
+        const copy = text.cloneNode(true)
+        for (const locked of copy.querySelectorAll('[contenteditable="false"]')) locked.remove()
+        byBlock.set(block, copy.textContent.replace(/\u200b/g, '').trim())
+      }
+      return [...byBlock.entries()].sort((a, b) => a[0] - b[0]).map((one) => one[1]).join('|')
+    })
     const open = (file) => page.evaluate((p) => {
       const name = p.split(/[\\/]/).pop()
       return window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p }).id
@@ -119,8 +132,8 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
   }
 
   const noErrors = (consoleErrors) => {
-    // expected here: no library, and the conversion that must fail with no Word
-    const errors = consoleErrors.filter((e) => !/ResizeObserver loop completed|no seforim database is configured|converting to \.docx failed/.test(e))
+    // expected here: no library, no Hebrew spelling dictionary in the runner's Windows, and the conversion that must fail with no Word
+    const errors = consoleErrors.filter((e) => !/ResizeObserver loop completed|no seforim database is configured|no spell checking dictionary|converting to \.docx failed/.test(e))
     must(errors.length === 0, errors.join(' | '))
     return 'none'
   }
