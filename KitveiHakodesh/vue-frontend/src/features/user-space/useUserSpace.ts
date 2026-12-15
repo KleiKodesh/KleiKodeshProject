@@ -81,7 +81,7 @@ export function useUserSpace() {
     loadingIds.delete(node.id)
     // A Torat Emet folder or book shows its Hebrew name (Core ToratEmetNames), for display only: the listing arrives in on-disk name order.
     node.children = listing.folders.map((name, i) => computerNode(joinPath(path, name), listing.folderTitles[i] || name, node.level + 1))
-    node.files = listing.files.map((name, i) => ({ path: joinPath(path, name), name, title: listing.fileTitles[i] || undefined }))
+    node.files = listing.files.map((name, i) => ({ path: joinPath(path, name), name, title: listing.fileTitles[i] || undefined, modifiedDate: listing.fileDates[i] }))
     setError(node.id, listing.error)
     // A failed read is retried the next time the folder is opened.
     if (!listing.error) loadedIds.add(node.id)

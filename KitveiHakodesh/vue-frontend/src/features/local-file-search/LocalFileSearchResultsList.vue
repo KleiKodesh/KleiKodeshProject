@@ -13,7 +13,7 @@ import { useWindowedListNav } from '@/composables/useWindowedListNav'
 import { wantsNewTab, withNewTabHint } from '@/composables/useOpenInNewTab'
 import { openFileInDefaultApp, revealFileInFolder } from '@/webview-host/bridge'
 import { copyTextToClipboard } from '@/utils/clipboard'
-import { formatHebrewDateTime } from '@/utils/hebrewDateTime'
+import { formatHebrewDay } from '@/utils/hebrewDateTime'
 import type { LocalFileSearchResult } from './useLocalFileSearch'
 
 const props = defineProps<{
@@ -81,25 +81,9 @@ function getFileIcon(item: LocalFileSearchResult): FileIconInfo {
   return { component: icon.icon20, color: icon.color }
 }
 
-// Hebrew date in letters, the app's one date formatter (notes use it too). Cached per day:
-// rows re-render on each highlight change, and many files share a day.
-const dateCache = new Map<number, string>()
-
-function formatDate(unixMs: number): string {
-  if (!unixMs) return ''
-  const date = new Date(unixMs)
-  const dayKey = date.getFullYear() * 10000 + date.getMonth() * 100 + date.getDate()
-  let text = dateCache.get(dayKey)
-  if (text === undefined) {
-    text = formatHebrewDateTime(date, false)
-    dateCache.set(dayKey, text)
-  }
-  return text
-}
-
 function getTooltip(item: LocalFileSearchResult): string {
   return withNewTabHint(
-    [item.fileName, item.displayFolder || item.path, formatDate(item.modifiedDate)].filter(Boolean).join('\n'),
+    [item.fileName, item.displayFolder || item.path, formatHebrewDay(item.modifiedDate)].filter(Boolean).join('\n'),
   )
 }
 
@@ -172,7 +156,7 @@ defineExpose({
               <span
                 v-if="items[index]!.modifiedDate"
                 class="item-date-pill"
-              >{{ formatDate(items[index]!.modifiedDate) }}</span>
+              >{{ formatHebrewDay(items[index]!.modifiedDate) }}</span>
             </span>
             <span class="item-path" dir="ltr">{{ items[index]!.displayFolder || items[index]!.path }}</span>
           </span>

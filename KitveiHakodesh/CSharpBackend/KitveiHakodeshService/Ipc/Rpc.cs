@@ -104,6 +104,8 @@ public sealed class ListLocalFolderResult
     /// <summary>Hebrew names parallel to Folders / Files ("" = show the name): Torat Emet folders (Core ToratEmetNames).</summary>
     public List<string> FolderTitles { get; set; } = [];
     public List<string> FileTitles { get; set; } = [];
+    /// <summary>Last modified times parallel to Files, Unix milliseconds.</summary>
+    public List<long> FileDates { get; set; } = [];
     public string? Error { get; set; }
 }
 

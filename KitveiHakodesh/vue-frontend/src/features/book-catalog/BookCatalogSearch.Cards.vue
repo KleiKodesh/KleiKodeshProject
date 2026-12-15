@@ -11,6 +11,8 @@ import WindowedCardGrid from '@/components/WindowedCardGrid.vue'
 import { dotPath } from './dotPath'
 import { bookTagsLine } from './bookTagsLine'
 import { fileIcon, fileTitle, fileFolder } from './fsItemFileIcon'
+import { fileActions } from './fileActions'
+import { formatHebrewDay } from '@/utils/hebrewDateTime'
 import { useCatalogBooksAsNotebooks } from './catalogBooksAsNotebooks'
 import { documentIcon } from '@/utils/documentIcons'
 
@@ -47,10 +49,12 @@ function cardAt(i: number): CardData {
     title: itemTitle(item),
     // A book's second line (info) is TAGS, not its full path: folders + author, minus what the title says (bookTagsLine). Path stays empty.
     path: item.kind === 'file' ? fileFolder(item.file) : '',
-    info: item.kind === 'file' ? undefined : bookTagsLine(item.book.title, item.book.authors, item.book.parentPath) || undefined,
-    tooltipExtra: item.kind === 'file' ? undefined : item.book.library?.trim() || undefined,
+    // A file's: its modified date and the folder it is in (the full path is in the tooltip).
+    info: item.kind === 'file' ? [formatHebrewDay(item.file.modifiedDate), fileFolder(item.file).split(/[\\/]/).pop()].filter(Boolean).join(' · ') : bookTagsLine(item.book.title, item.book.authors, item.book.parentPath) || undefined,
+    tooltipExtra: item.kind === 'file' ? item.file.path : item.book.library?.trim() || undefined,
     icon: item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : !asNotebooks && isExtensionLibraryId(item.book.id) ? extensionLibraryIcon(item.book.id) : BOOK_ICON,
     color: item.kind === 'file' ? fileIcon(item.file).color : BOOK_COLOR,
+    extraActions: item.kind === 'file' ? fileActions(item.file.path) : undefined,
     open: (openInNewTab) => {
       focusedIndex.value = i
       emit('select', item, openInNewTab)
@@ -106,6 +110,10 @@ defineExpose({
 .catalog-cards :deep(.card-title.is-long) {
   -webkit-line-clamp: 3;
   line-clamp: 3;
+}
+.is-focused :deep(.card-action) {
+  opacity: 1;
+  pointer-events: auto;
 }
 .is-focused :deep(.card) {
   background: color-mix(in srgb, var(--text-primary) 12%, var(--bg-primary));

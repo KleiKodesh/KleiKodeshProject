@@ -18,6 +18,8 @@ export interface HomeSuggestionCard {
   icon: Component
   color?: string
   open: (openInNewTab: boolean) => void
+  /** Buttons of the card's own beside pin/remove (a computer file: copy path, show in Explorer, open in its program). */
+  extraActions?: { key: string; title: string; icon: Component; run: () => void }[]
   /** A remove-only action (no pin), e.g. a UserSpace root. Called at once, no exit
    *  animation: the caller may still ask to confirm. */
   remove?: () => void

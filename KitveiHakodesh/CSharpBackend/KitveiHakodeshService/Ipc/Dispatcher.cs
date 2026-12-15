@@ -482,6 +482,7 @@ public sealed class Dispatcher(
                         Files = listing.Files,
                         FolderTitles = listing.FolderTitles,
                         FileTitles = listing.FileTitles,
+                        FileDates = listing.FileDates,
                         Error = listing.Error,
                     }));
                 }

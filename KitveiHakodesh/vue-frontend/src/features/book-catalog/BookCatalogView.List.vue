@@ -4,7 +4,8 @@ import { IconFolder20Filled, IconDelete16Regular, IconArrowMove20Regular } from 
 import BookGlyph from '@/components/BookGlyph.vue'
 import type { FsItem } from './useBookCatalog'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
-import { fileIcon, fileTitle, fileFolder } from './fsItemFileIcon'
+import { fileIcon, fileTitle, fileFolder, fileTooltip } from './fsItemFileIcon'
+import FileRowSide from './FileRowSide.vue'
 import { dotPath } from './dotPath'
 import { bookTagsLine } from './bookTagsLine'
 import type { BookRow } from '@/webview-host/queries.types'
@@ -58,7 +59,7 @@ function getLibrary(item: FsItem): string {
 
 // Books open in a tab (so they get the new-tab hint); folders just navigate in.
 function getTooltip(item: FsItem) {
-  if (item.kind === 'file') return withNewTabHint(item.file.path, OPEN_IN_NEW_TAB_HINT_HE)
+  if (item.kind === 'file') return fileTooltip(item.file)
   if (item.kind === 'folder') return item.node.title
   // The title, then everything the row's second line shows - in full, not cut off, one per line.
   const lines = [item.book.title, item.book.authors?.trim(), dotPath(item.book.parentPath), getLibrary(item)].filter(Boolean)
@@ -107,7 +108,7 @@ function selectItem(index: number, event?: MouseEvent) {
         :key="item.uid"
         class="fs-item"
         data-nav-item
-        :class="{ 'is-focused': focusedIndex === index, 'is-drop-target': item.kind === 'folder' && reorder.over.value === item.node, 'is-offline': item.kind === 'folder' && item.node.offline }"
+        :class="{ 'file-row': item.kind === 'file', 'is-focused': focusedIndex === index, 'is-drop-target': item.kind === 'folder' && reorder.over.value === item.node, 'is-offline': item.kind === 'folder' && item.node.offline }"
         :title="getTooltip(item)"
         v-bind="item.kind === 'folder' ? reorder.targetAttrs(item.node) : {}"
         @mousedown.prevent
@@ -125,6 +126,7 @@ function selectItem(index: number, event?: MouseEvent) {
           <span class="title">{{ getTitle(item) }}</span>
           <span v-if="getInfo(item)" class="info">{{ getInfo(item) }}</span>
         </span>
+        <FileRowSide v-if="item.kind === 'file'" :file="item.file" :active="focusedIndex === index" />
         <span
           v-if="item.kind === 'folder' && canRemove?.(item.node)"
           class="row-move"

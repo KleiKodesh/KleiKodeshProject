@@ -15,6 +15,8 @@ export interface LocalFileItem {
   title?: string
   /** The folder line with Hebrew folder names (Torat Emet books), in search results; absent = the real folder. */
   folderTitle?: string
+  /** Last modified, Unix ms; absent or 0 = unknown. */
+  modifiedDate?: number
   /** Why a search does not find this file (no text in it), shown as a warning icon's hover; absent = searched. */
   warning?: string
 }
