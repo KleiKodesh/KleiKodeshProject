@@ -2101,6 +2101,41 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return `pending inputs at the key: ${pendingAtKey}; the key replaced the find's match`
   })
 
+  await check('notebook: the Pages view opened while a save is out is drawn (the save gives the document a new id under it)', async () => {
+    const drawn = () => page.evaluate(() => document.querySelectorAll('.paged-block[data-block]').length > 0)
+    const told = []
+    try {
+      // (a pause below 0: the save comes that long after the view was opened, in the middle of its first reads)
+      for (const pause of [0, 25, -1, -10, -20, -30, -40, -50, -60, -80, -100]) {
+        await caretToEnd()
+        await page.keyboard.type('x')
+        const id = (await fdv()).documentId
+        const t0 = Date.now()
+        // (pressed in the page: a key from the script takes longer than the reads)
+        await page.evaluate(async (pause) => {
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+          const save = () => document.querySelector('.notebook-fast-doc-view').dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', ctrlKey: true, bubbles: true, cancelable: true }))
+          if (pause >= 0) { save(); await wait(pause) }
+          window.__fastDocViewTest.setPagesView(true)
+          if (pause < 0) { await wait(-pause); save() }
+        }, pause)
+        await waitFor(`pages drawn, opened ${pause} ms after Ctrl+S`, drawn, 15_000)
+        told.push(Date.now() - t0)
+        await waitFor(`the save made, ${pause} ms (sooner than the save after typing, 2 s)`, async () => (await fdv()).documentId !== id, 1_500)
+        await settle()
+        if (!(await drawn())) throw new Error(`the pages are gone after the save (${pause} ms)`)
+        await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+        await waitFor('the continuous view', async () => !(await drawn()), 15_000)
+        await caretToEnd()
+        await page.keyboard.press('Backspace')
+        await settle()
+      }
+    } finally {
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    }
+    return `drawn after ${told.join(', ')} ms`
+  })
+
   await check('notebook: find in the Pages view lands the caret on the match', async () => {
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
     await waitFor('pages drawn', () => page.evaluate(() => document.querySelectorAll('.paged-block[data-block]').length > 0), 30_000)

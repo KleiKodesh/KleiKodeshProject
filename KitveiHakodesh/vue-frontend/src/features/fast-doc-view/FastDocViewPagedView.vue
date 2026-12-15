@@ -175,10 +175,10 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
     async renderBlocks(first: number, count: number) {
       // the page's caches: a block (or note) the continuous view or the notes pane already has is not fetched again.
       // A block carries its notes' keys only; their HTML comes from the notes cache, for the blocks that have notes.
-      const blocks = await props.readBlocks(first, count)
+      const blocks = await reopenOnFailure(() => props.readBlocks(first, count))
       const noteCounts = new Map<number, number>()
       for (const block of blocks) if (block.notes?.length) noteCounts.set(block.index, block.notes.length)
-      const notesByBlock = await props.notesOfBlocks(first, first + count, noteCounts)
+      const notesByBlock = await reopenOnFailure(() => props.notesOfBlocks(first, first + count, noteCounts))
       return Promise.all(blocks.map(async block => ({
         index: block.index,
         html: await shownHtmlOf(block),
@@ -257,7 +257,7 @@ function createEndnotes() {
       for (let i = 0; i < wanted.length;) {
         let j = i + 1
         while (j < wanted.length && j - i < MAX_PER_CALL && wanted[j] === wanted[j - 1]! + 1) j++
-        runs.push(props.readNotes(wanted[i]!, j - i))
+        runs.push(reopenOnFailure(() => props.readNotes(wanted[i]!, j - i)))
         i = j
       }
       const notes = (await Promise.all(runs)).flat()

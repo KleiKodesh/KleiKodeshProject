@@ -53,7 +53,7 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
     if (cache.markStaleWhere((note) => note.provisional === true) > 0) refetchVersion.value++
   }
 
-  let loadedFor: string | null = null
+  const loadedFor = shallowRef<string | null>(null)
   let refreshTimer: ReturnType<typeof setTimeout> | null = null
   let refreshing: Promise<void> | null = null
   /** Reference lookups waiting for their block's notes (whenBlockNotesKnown): released when the page closes. */
@@ -115,9 +115,9 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
         return
       }
       const [documentId, total, isComplete] = state
-      if (documentId !== loadedFor) {
+      if (documentId !== loadedFor.value) {
         reset()
-        loadedFor = documentId
+        loadedFor.value = documentId
         contentVersion.value++
         if (total > 0) startRefresh(documentId)
         return
@@ -152,7 +152,7 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
     notesGeneration++
     for (const span of [...inFlight]) inFlight.delete(span)
     reset()
-    loadedFor = documentId
+    loadedFor.value = documentId
     contentVersion.value++
     startRefresh(documentId)
   }
@@ -160,7 +160,7 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
   function reset() {
     if (refreshTimer) clearTimeout(refreshTimer)
     refreshTimer = null
-    loadedFor = null
+    loadedFor.value = null
     noteBlocks.value = new Int32Array(0)
     noteCount.value = 0
     cache.clear()
@@ -178,6 +178,7 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
       // the previous piece came back short (clamped to the notes known so far): nothing more to ask
       const request = previous.then((before) => (before && before.length === 0 && start > first) ? [] : fetchRequest(documentId, start, count, focus))
       previous = request.then((notes) => (notes.length < count ? [] : notes))
+      previous.catch(() => {})      // (the request itself tells of its failure, below)
       const span: InFlightNotes = { start, end: start + count, documentId, notes: request }
       inFlight.add(span)
       void request.then(() => inFlight.delete(span), () => inFlight.delete(span))
@@ -266,6 +267,7 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
     const isSettled = () => {
       const summary = options.summary.value
       if (summary?.documentId !== documentId) return true
+      if (documentId && loadedFor.value !== documentId) return false      // the list is still the one of the document before
       if (summary?.isIndexComplete && !isRefreshing.value && refreshTimer == null) return true
       for (const [block, count] of noteCounts) {
         const [first, end] = notesOfBlock(block)
@@ -280,9 +282,14 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
         pendingWaits.add(done)
       })
     }
+    // a save gave the blocks a new document id meanwhile: the list waited for is gone, the new one is asked
+    const isReplaced = () => !!options.summary.value && options.summary.value.documentId !== documentId
+    if (isReplaced()) return notesOfBlocks(firstBlock, endBlock, noteCounts)
     const first = firstNoteAtOrAfter(firstBlock)
     const end = firstNoteAtOrAfter(endBlock)
-    for (const note of await readNotes(first, end - first)) {
+    const notes = await readNotes(first, end - first)
+    if (isReplaced()) return notesOfBlocks(firstBlock, endBlock, noteCounts)
+    for (const note of notes) {
       // the list as known now (a note cached before the list reached it carries no block of its own)
       const block = noteBlocks.value[note.index] ?? note.blockIndex
       let list = grouped.get(block)

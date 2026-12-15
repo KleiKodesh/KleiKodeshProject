@@ -836,10 +836,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const end = Math.min(first + count, blockCount.value)
     if (end <= start) return []
     const found = new Map<number, FastDocViewBlock>()
+    const { documentId } = summary.value      // (a save may give it another one while the blocks are on their way)
     try {
       await acquire(start, end, [start, end], found)
     } catch (caught) {
-      if (isFastDocViewSourceChangedError(caught)) void reopenIfSourceChanged(caught, summary.value?.documentId)
+      if (isFastDocViewSourceChangedError(caught)) void reopenIfSourceChanged(caught, documentId)
       throw caught
     }
     const blocks: FastDocViewBlock[] = []
