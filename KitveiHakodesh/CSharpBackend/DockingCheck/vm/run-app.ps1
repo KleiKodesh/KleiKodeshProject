@@ -44,23 +44,53 @@ foreach ($key in 'HKLM:\SOFTWARE\Wow6432Node\Microsoft\EdgeUpdate\Clients\{F3017
     if ($v) { Step "WebView2 version $v" }
 }
 
-# The service alone: does its native code start here at all.
-$service = @(Get-ChildItem "$app\portable" -Recurse -Filter 'KitveiHakodeshService.exe')[0]
-if ($service) { Run 'service-alone' $service.FullName '' 20 } else { Step 'no service exe in the portable app' }
+Add-Type -Namespace Native -Name Kernel -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr LoadLibraryEx(string file, IntPtr zero, uint flags);
+[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);
+'@
 
-$started = $null
-try { $started = [Diagnostics.Process]::Start("$app\portable\KitveiHakodesh.exe") } catch { Step "the app did not start: $($_.Exception.Message)" }
-if ($started) {
+# Loads each native part of the service by itself: Windows' own answer for each.
+function LoadParts([string]$name) {
+    [void][Native.Kernel]::SetErrorMode(0x8003)
+    foreach ($dll in @(Get-ChildItem "$app\portable\KitveiHakodeshService" -Recurse -Filter '*.dll')) {
+        $h = [Native.Kernel]::LoadLibraryEx($dll.FullName, [IntPtr]::Zero, 8)
+        $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        if ($h -ne [IntPtr]::Zero) { Step "$name  $($dll.Name): loads" }
+        else { Step "$name  $($dll.Name): FAILS, error $code, $((New-Object ComponentModel.Win32Exception $code).Message)" }
+    }
+    [void][Native.Kernel]::SetErrorMode(0)
+}
+
+function StopApp {
+    Get-Process | Where-Object { $_.Path -like "$app\portable\*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep 5
+}
+
+# The service alone (does its native code start here at all), then the app.
+function TryApp([string]$name) {
+    $service = @(Get-ChildItem "$app\portable" -Recurse -Filter 'KitveiHakodeshService.exe')[0]
+    if ($service) { Run "$name-service-alone" $service.FullName '' 20 } else { Step 'no service exe in the portable app' }
+    StopApp
+    try { $started = [Diagnostics.Process]::Start("$app\portable\KitveiHakodesh.exe") } catch { Step "$name  the app did not start: $($_.Exception.Message)"; return }
     foreach ($wait in 30, 60) {
         Start-Sleep $wait
         $started.Refresh()
-        if ($started.HasExited) { Step ("the app ended, exit code {0} (0x{0:X8})" -f $started.ExitCode) } else { Step "the app runs" }
-        foreach ($p in @(Get-Process | Where-Object { $_.Path -like "$app\*" -or $_.ProcessName -like '*webview2*' -or $_.ProcessName -eq 'WerFault' })) {
-            Step "  process $($p.ProcessName) $([int]($p.WorkingSet64 / 1MB)) MB, window '$($p.MainWindowTitle)'"
+        if ($started.HasExited) { Step ("$name  the app ended, exit code {0} (0x{0:X8})" -f $started.ExitCode) } else { Step "$name  the app runs" }
+        foreach ($p in @(Get-Process | Where-Object { $_.Path -like "$app\*" -or $_.ProcessName -eq 'WerFault' })) {
+            Step "$name    process $($p.ProcessName) $([int]($p.WorkingSet64 / 1MB)) MB, window '$($p.MainWindowTitle)'"
         }
-        Shot "app-after-$wait"
+        Shot "$name-app-after-$wait"
     }
+    StopApp
 }
+
+LoadParts 'as-is'
+TryApp 'as-is'
+# Windows 7 and 8.1 get the C runtime only from an update or from other programs: the same with it.
+Run 'vc-runtime-setup' "$app\vc_redist.x64.exe" '/install /quiet /norestart' 400
+LoadParts 'with-vc-runtime'
+TryApp 'with-vc-runtime'
+
 $n = 0
 foreach ($log in @(Get-ChildItem "$app\portable" -Recurse -Include '*.log', '*error*.txt' | Where-Object { $_.Length -gt 0 -and $_.FullName -notlike '*EBWebView*' })) {
     $n++
