@@ -119,12 +119,39 @@ namespace KitveiHakodeshLib.AppWindow
             _stripTarget = strip;
         }
 
-        /// <summary>A window is being resized by an edge: a docked one moves the lines it is on (ScreenDocking.Layout.cs).</summary>
+        /// <summary>
+        /// A window is being resized by an edge: a docked one moves the lines it is on (ScreenDocking.Layout.cs).
+        /// Where Windows owns that (a snapped window: it resizes the snapped neighbours itself), ScreenDocking
+        /// only follows the new lines afterwards (OnDockedWindowResized).
+        /// </summary>
         private static void OnWindowSizing(Form window, int edge, ref RECT proposed)
         {
+            if (GroupHasWindowsOwnedMember(window))
+            {
+                // A window placed directly beside snapped ones (no snap route for its zone, Windows 10
+                // quarters): Windows moves none of them for it, so it keeps its cell.
+                SnapGroup group = GroupOf(window, out int slot, out int part);
+                if (group == null || Placer.WindowsOwnsResize(window)) return;
+                Rectangle cell = RectOf(group, slot, part < 0 ? 0 : part), outer = window.Bounds, seen = VisibleBounds(window);
+                proposed.Left = cell.Left - (seen.Left - outer.Left);
+                proposed.Top = cell.Top - (seen.Top - outer.Top);
+                proposed.Right = cell.Right + (outer.Right - seen.Right);
+                proposed.Bottom = cell.Bottom + (outer.Bottom - seen.Bottom);
+                return;
+            }
             OnDockedWindowSizing(window, edge, ref proposed);
         }
 
+
+        // Any window of its group snapped by Windows: the edge drag is Windows' (never ours over a snapped window).
+        private static bool GroupHasWindowsOwnedMember(Form window)
+        {
+            SnapGroup group = GroupOf(window, out _, out _);
+            if (group == null) return Placer.WindowsOwnsResize(window);
+            foreach (SnapSlot slot in group.Slots)
+                if (Placer.WindowsOwnsResize(slot.A) || Placer.WindowsOwnsResize(slot.B)) return true;
+            return false;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct WINDOWPOS

@@ -73,11 +73,8 @@ namespace KitveiHakodeshLib.AppWindow
             window.VisibleChanged += (s, e) => { if (window.Visible) UpdateMemberTaskbarButtons(); };
             window.FormClosed += (s, e) =>
             {
-                _closingWindow = window; // no Windows unsnap call for a window going away
-                try { Forget(window); }
-                finally { _closingWindow = null; }
-                ForgetShellSnap(window);
-                if (_unsnapAfterDrag == window) _unsnapAfterDrag = null;
+                Forget(window);
+                Placer.Forget(window);
                 Windows.Remove(window);
                 LastRelayoutCell.Remove(window);
             };
@@ -192,37 +189,26 @@ namespace KitveiHakodeshLib.AppWindow
                 var moving = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
                 OnWindowMovingRect(window, ref moving);
                 Marshal.StructureToPtr(moving, m.LParam, false);
-                NoteDragRect(window, moving);
             }
         }
 
         // After it: a title-bar move over a strip, and the end of a move.
         internal static void AfterWindowMessage(Form window, ref Message m)
         {
-            const int WM_MOVING = 0x0216, WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232, WM_WINDOWPOSCHANGED = 0x0047;
+            const int WM_MOVING = 0x0216, WM_EXITSIZEMOVE = 0x0232, WM_WINDOWPOSCHANGED = 0x0047;
             const uint SWP_NOZORDER = 0x4;
             if (m.Msg == WM_MOVING) OnWindowMoving(window);
-            // A new move loop: a mark left by a move without one (MoveBy) is not this drag's.
-            else if (m.Msg == WM_ENTERSIZEMOVE) { if (_unsnapAfterDrag == window) _unsnapAfterDrag = null; }
             else if (m.Msg == WM_EXITSIZEMOVE)
             {
                 OnWindowMoveEnded(window);
                 EndLineDrag();
-                // Dragged out of its place and let go free where the drag left it: Windows' arranged mark
-                // is stale, cleared. Anywhere else, Windows placed it at the drop (its snap, maximize): kept.
-                if (_unsnapAfterDrag == window)
-                {
-                    _unsnapAfterDrag = null;
-                    if (!IsDocked(window) && window.WindowState == FormWindowState.Normal && window.Bounds == _unsnapAfterDragRect)
-                        ClearWindowsSnap(window);
-                }
             }
             else if (m.Msg == WM_WINDOWPOSCHANGED && m.LParam != IntPtr.Zero)
             {
                 // Raised or lowered: its group's fillers go back beneath it (ScreenDocking.GapFiller.cs).
                 var pos = (WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(WINDOWPOS));
                 if ((pos.flags & SWP_NOZORDER) == 0) OnMemberWindowOrderChanged(window);
-                ConfirmPendingSnap(window); // the shell marked it snapped after its call returned (ScreenDocking.WindowsSnap.cs)
+                Placer.OnWindowPosChanged(window); // the placer's own follow-up (ScreenDocking.Placement.cs)
             }
         }
     }

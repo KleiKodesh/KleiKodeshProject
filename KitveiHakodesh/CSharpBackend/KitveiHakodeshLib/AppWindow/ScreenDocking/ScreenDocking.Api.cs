@@ -31,9 +31,9 @@ namespace KitveiHakodeshLib.AppWindow
         public static string Describe(Form window)
         {
             SnapGroup g = GroupOf(window, out int slot, out int part);
-            if (g == null) return "free";
+            if (g == null) return "free placer=" + Placer.Describe(window);
             return "docked " + CellAt(g.Rows, slot, part) + " split=" + g.Split.ToString("0.00")
-                + " slotSplit=" + g.Slots[slot].Split.ToString("0.00") + " cell=" + RectOf(g, slot, part < 0 ? 0 : part);
+                + " slotSplit=" + g.Slots[slot].Split.ToString("0.00") + " cell=" + RectOf(g, slot, part < 0 ? 0 : part) + " placer=" + Placer.Describe(window);
         }
 
         /// <summary>Minimizes every window of the app (docked ones come back to their places).</summary>
@@ -63,7 +63,6 @@ namespace KitveiHakodeshLib.AppWindow
         {
             var r = new RECT { Left = proposed.Left, Top = proposed.Top, Right = proposed.Right, Bottom = proposed.Bottom };
             OnWindowMovingRect(window, ref r);
-            NoteDragRect(window, r);
             return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
         }
     }
