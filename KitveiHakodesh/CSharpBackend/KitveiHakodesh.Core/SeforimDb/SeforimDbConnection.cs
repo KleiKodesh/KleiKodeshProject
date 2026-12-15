@@ -71,6 +71,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             EnsureHeadwordIndex();
             GetBookById(1);
             GetLinesPaged(1, 1, 0);
+            PrepareAdditionalLibraryLinks();   // extra libraries' links to main books (seconds, once per library version)
         }
 
         /// <summary>Opens a read-only connection, or throws if there is nothing to open.</summary>

@@ -173,7 +173,11 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (library != null && SeforimDbLibraryUpdateApply.StatusOf(slot).Phase is not ("idle" or "done"))
                 throw new InvalidOperationException("An update of this library is running; wait until it has finished, then remove it.");
             SeforimDbAdditionalLibraries.Remove(slot);
-            if (library != null) DeleteUpdateLeftovers(library.Path);
+            if (library != null)
+            {
+                DeleteUpdateLeftovers(library.Path);
+                DeleteBackLinkIndexes(library);
+            }
             return GetAdditionalLibraries();
         }
 

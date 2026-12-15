@@ -1136,6 +1136,19 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
+        /// <summary>This library file's external links to the main library, streamed row by row:
+        /// (source book, source line index, target title, target line index, connection type).</summary>
+        internal IEnumerable<(int SourceBookId, int SourceLineIndex, string TargetTitle, int TargetLineIndex, string Type)> ReadExternalLinksToMainLibrary()
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.ExternalLinksToMainLibrary;
+            cmd.Parameters.AddWithValue("@source", ExternalTargetInMainLibrary);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                yield return (r.GetInt32(0), r.GetInt32(1), r.GetString(2), r.GetInt32(3), r.GetString(4));
+        }
+
         /// <summary>The catalogue's commentary verdict for <paramref name="bookId"/> on its own connection.</summary>
         internal int[] ReadCatalogCommentaryBookIds(int bookId)
         {

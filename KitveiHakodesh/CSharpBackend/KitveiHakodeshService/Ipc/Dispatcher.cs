@@ -1577,6 +1577,12 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AddAdditionalLibraryArgs>(req.Args);
                     var added = seforim.Queries.AddAdditionalLibrary(a.Path, a.Label);
                     RebuildSearchIndexForLibraries(fts);
+                    // Its links to main books are ready before the user opens one (seconds, in the background).
+                    _ = Task.Run(() =>
+                    {
+                        try { seforim.Queries.PrepareAdditionalLibraryLinks(); }
+                        catch (Exception ex) { logger.LogError(ex, "extra library back-link index build failed"); }
+                    });
                     return RpcResponse.Ok(MsgPack.Ser(added));
                 }
 

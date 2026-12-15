@@ -1240,6 +1240,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             r AS (SELECT li, ROW_NUMBER() OVER (ORDER BY li) - 1 AS pos FROM g)
             SELECT MIN(li), MAX(li), MIN(pos) FROM r GROUP BY li - pos ORDER BY 3";
 
+        /// <summary>Every external link whose target is in the main library (@source): the one whole-table
+        /// read that builds the library's back-link index (SeforimDbLibraryBackLinks.cs).</summary>
+        public const string ExternalLinksToMainLibrary = @"
+            SELECT sourceBookId, sourceLineIndex, targetTitle, targetLineIndex, COALESCE(connectionType, '')
+            FROM external_link
+            WHERE targetSource = @source AND targetLineIndex >= 0 AND targetTitle IS NOT NULL";
+
         /// <summary>The connection types a book's external links have (the book's "has links" flags).</summary>
         public const string ExternalLinkTypesOfBook =
             "SELECT DISTINCT connectionType FROM external_link WHERE sourceBookId = @bookId";
