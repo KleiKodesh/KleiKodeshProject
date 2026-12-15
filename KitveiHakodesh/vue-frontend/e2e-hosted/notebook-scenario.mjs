@@ -822,6 +822,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       window.addEventListener('keydown', note, { capture: true })
       window.__ctrlROff = () => window.removeEventListener('keydown', note, { capture: true })
     })
+    // the app's process has a Hebrew name: the only one on the runner
     const ps = `
 Add-Type @'
 using System; using System.Runtime.InteropServices; using System.Text;
@@ -838,9 +839,14 @@ public static class K {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
 }
 '@
-$ids = @(Get-Process | Where-Object { $_.ProcessName -like 'KitveiHakodesh*' -or $_.ProcessName -eq 'msedgewebview2' } | ForEach-Object { [uint32]$_.Id })
-$script:best = [IntPtr]::Zero; $script:area = 0
-[void][K]::EnumWindows({ param($h, $l) $p = 0; [void][K]::GetWindowThreadProcessId($h, [ref]$p); if ([K]::IsWindowVisible($h) -and $ids -contains $p) { $r = New-Object K+R; [void][K]::GetWindowRect($h, [ref]$r); $a = ($r.r - $r.l) * ($r.b - $r.t); if ($a -gt $script:area) { $script:area = $a; $script:best = $h } }; $true }, [IntPtr]::Zero)
+$script:best = [IntPtr]::Zero; $script:area = 0; $script:seen = @()
+[void][K]::EnumWindows({ param($h, $l)
+  if ([K]::IsWindowVisible($h)) {
+    $p = 0; [void][K]::GetWindowThreadProcessId($h, [ref]$p); $r = New-Object K+R; [void][K]::GetWindowRect($h, [ref]$r)
+    $a = ($r.r - $r.l) * ($r.b - $r.t); $n = (Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName
+    if ($a -gt 0) { $script:seen += "$h $n $($r.l),$($r.t) $($r.r - $r.l)x$($r.b - $r.t)" }
+    if ($n -match '[^ -~]' -and $a -gt $script:area) { $script:area = $a; $script:best = $h }
+  }; $true }, [IntPtr]::Zero)
 [K]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero); [K]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
 $set = [K]::SetForegroundWindow($script:best); Start-Sleep -Milliseconds 500
 $name = New-Object Text.StringBuilder 200; [void][K]::GetWindowText([K]::GetForegroundWindow(), $name, 200)
@@ -848,11 +854,11 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
   [K]::keybd_event(0x11, 0x1D, 0, [UIntPtr]::Zero); [K]::keybd_event(0x52, 0x13, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60
   [K]::keybd_event(0x52, 0x13, 2, [UIntPtr]::Zero); [K]::keybd_event(0x11, 0x1D, 2, [UIntPtr]::Zero)
 }
-"window $($script:best) area $($script:area) set $set foreground '$name' same $([K]::GetForegroundWindow() -eq $script:best)"`
+"window $($script:best) area $($script:area) set $set foreground '$name' same $([K]::GetForegroundWindow() -eq $script:best) is $([K]::GetForegroundWindow()); windows: $($script:seen -join ' | ')"`
     const sent = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 60_000 })
     await sleep(3000)
     const keys = await page.evaluate(() => window.__ctrlRKeys ?? null)
-    const how = `${(sent.stdout ?? '').trim()} ${(sent.stderr ?? '').trim().slice(0, 300)}; keys ${JSON.stringify(keys)}`
+    const how = `page at ${JSON.stringify(await page.evaluate(() => [screenX, screenY, outerWidth, outerHeight, document.visibilityState, document.hasFocus()]).catch(() => null))}; ${(sent.stdout ?? '').trim()} ${(sent.stderr ?? '').trim().slice(0, 300)}; keys ${JSON.stringify(keys)}`
     if (keys === null) throw new Error(`Ctrl+R reloaded the page: ${how}`)
     if (!keys.some((k) => k.ctrl)) return { notChecked: `the OS key did not reach the page: ${how}` }
     if (!keys.every((k) => k.prevented)) throw new Error(`the editor let the key through: ${how}`)
@@ -1153,12 +1159,6 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await page.keyboard.type('בעמודים', { delay: 15 })
     await settle()
     if (!(await pageParagraphs(page)).some((p) => p.endsWith('בעמודים'))) throw new Error(`page: ${JSON.stringify(await pageParagraphs(page))}`)
-    // Show ¶ on the pages: the spaces of the page's text drawn over the page
-    const pageMarks = () => page.evaluate(() => [...document.querySelectorAll('.paged-page')].reduce((n, p) => n + (decodeURIComponent(getComputedStyle(p, '::after').maskImage).match(/h0/g) ?? []).length, 0))
-    await page.keyboard.press('Control+Shift+Digit8')
-    await waitFor('the spaces drawn on the pages', async () => (await pageMarks()) > 0, 10_000)
-    await page.keyboard.press('Control+Shift+Digit8')
-    await waitFor('the pages\' space marks gone', async () => (await pageMarks()) === 0, 10_000)
     // Enter -> the new block on a page, timed inside the page: from the keydown to the frame after the pages show it
     await page.evaluate(() => {
       const highest = () => Math.max(...[...document.querySelectorAll('.paged-block[data-block]')].map((x) => Number(x.dataset.block)))
@@ -1208,6 +1208,12 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       })
       throw new Error(`page: ${JSON.stringify(shown)}; caret ${JSON.stringify(caret)}`)
     }
+    // Show ¶ on the pages: the spaces of the page's text drawn over the page
+    const pageMarks = () => page.evaluate(() => [...document.querySelectorAll('.paged-page')].reduce((n, p) => n + (decodeURIComponent(getComputedStyle(p, '::after').maskImage).match(/h0/g) ?? []).length, 0))
+    await page.keyboard.press('Control+Shift+Digit8')
+    await waitFor('the spaces drawn on the pages', async () => (await pageMarks()) > 0, 10_000)
+    await page.keyboard.press('Control+Shift+Digit8')
+    await waitFor('the pages\' space marks gone', async () => (await pageMarks()) === 0, 10_000)
     // a Pages relayout of the row while a key is still in flight, then the next key: both land in order, the caret after them
     const caretNow = () => page.evaluate(() => {
       const sel = getSelection(); const n = sel?.anchorNode; const el = n && (n.nodeType === 1 ? n : n.parentElement)
