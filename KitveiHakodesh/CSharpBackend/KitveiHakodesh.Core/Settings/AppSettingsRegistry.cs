@@ -130,7 +130,7 @@ namespace KitveiHakodesh.Core.Settings
 
         /// <summary>
         /// The windows a page host had on screen when the app last quit ("name@x,y,w,h,max" joined
-        /// by '|'): shown at once with the startup picture on the next start, until the page opens them.
+        /// by '|'; a snapped one has its zone after that, ",x,y,w,h"): shown at once with the startup picture on the next start, until the page opens them.
         /// </summary>
         public static string GetStartupWindows(string windowId) =>
             Get(AppKitveiHakodesh, "MainWindow", "StartupWindows-w" + (windowId ?? ""), "");
