@@ -69,9 +69,14 @@ namespace DockingCheck
 
         // ── Windows ──────────────────────────────────────────────────────────────
 
+        /// <summary>Windows can be asked to snap a window (10 and up); before that the app's own fallback does it.</summary>
+        public static bool SnapsByRequest => Environment.OSVersion.Version.Major >= 10;
+
         public static Rectangle Frame(IntPtr h)
         {
-            if (DwmGetWindowAttribute(h, 9, out RECT r, 16) == 0) return r.ToRectangle();
+            // Windows 7 and 8 count a title bar they draw themselves into a maximized window's frame.
+            bool plain = !SnapsByRequest && IsZoomed(h);
+            if (!plain && DwmGetWindowAttribute(h, 9, out RECT r, 16) == 0) return r.ToRectangle();
             GetWindowRect(h, out r);
             return r.ToRectangle();
         }

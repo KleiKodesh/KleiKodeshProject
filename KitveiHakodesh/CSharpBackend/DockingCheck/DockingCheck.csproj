@@ -22,6 +22,9 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="windows11-snap.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="..\KitveiHakodeshLib\AppWindow\**\*.cs" LinkBase="AppWindow" />
     <Compile Include="..\KitveiHakodeshLib\TitleBar\Native.cs" LinkBase="TitleBar" />
     <Compile Include="..\..\WinSnap\src\WinSnap\*.cs" Exclude="..\..\WinSnap\src\WinSnap\AssemblyInfo.cs;..\..\WinSnap\src\WinSnap\Exports.cs" LinkBase="WinSnap" />
