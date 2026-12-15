@@ -252,7 +252,7 @@ namespace KitveiHakodeshLib.AppWindow
                 return _entries[window];
             }
 
-            private static bool Near(Rectangle a, Rectangle b, int tolerance = EdgeTolerance)
+            internal static bool Near(Rectangle a, Rectangle b, int tolerance = EdgeTolerance)
                 => Math.Abs(a.Left - b.Left) <= tolerance && Math.Abs(a.Top - b.Top) <= tolerance
                    && Math.Abs(a.Right - b.Right) <= tolerance && Math.Abs(a.Bottom - b.Bottom) <= tolerance;
 

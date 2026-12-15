@@ -29,29 +29,76 @@ namespace KitveiHakodeshLib.AppWindow
         public static string Describe(Form window) => Placer.Describe(window);
 
         /// <summary>
-        /// A snapped window's zone (its visible frame) and the free place it has apart from it (as
-        /// Form.Bounds), to snap it again in a later run (<see cref="RestoreSnap"/>). False when it is
-        /// not snapped, or is minimized or maximized.
+        /// Where a snapped window is and the free place it has apart from that (both as Form.Bounds), to
+        /// snap it again in a later run (<see cref="ShowSnapped"/>). A minimized one counts: it comes back
+        /// into its snap. False when not snapped, or maximized.
         /// </summary>
-        public static bool TryGetSnap(Form window, out Rectangle zone, out Rectangle free)
+        public static bool TryGetSnap(Form window, out Rectangle snapped, out Rectangle free)
         {
-            zone = free = Rectangle.Empty;
-            if (window.WindowState != FormWindowState.Normal || !Placer.IsSnapped(window)) return false;
-            zone = VisibleBounds(window);
-            free = Placer.FreeBounds(window);
+            snapped = free = Rectangle.Empty;
+            if (window.IsDisposed || !window.IsHandleCreated || window.WindowState == FormWindowState.Maximized) return false;
+            bool minimized = window.WindowState == FormWindowState.Minimized;
+            if (Placer.IsSnapped(window)) free = Placer.FreeBounds(window);
+            // Minimized, Windows no longer calls it snapped; its normal place is still the free one.
+            else if (!minimized || !TryGetPlaceBehindMinimized(window.Handle, out free) || SnapMimic.Near(free, window.RestoreBounds)) return false;
+            snapped = minimized ? window.RestoreBounds : window.Bounds;
             return true;
         }
 
         /// <summary>
-        /// Snaps a shown window into the zone it had in an earlier run. It is put on its free place first:
-        /// Windows remembers that as the size it gives back when dragged away. With the zone no longer
-        /// inside a screen's work area, the window stays on its free place.
+        /// Shows a window snapped where it was in an earlier run. Windows snaps only a window on screen, so
+        /// it shows unseen first, on its free place (Windows remembers that as the size it gives back when
+        /// dragged away), and is seen once it is in its zone. With the zone no longer inside a screen's work
+        /// area it stays on its free place.
         /// </summary>
-        public static void RestoreSnap(Form window, Rectangle zone, Rectangle free)
+        public static void ShowSnapped(Form window, Rectangle snapped, Rectangle free, Action show)
         {
-            window.Bounds = free;
-            if (Screen.AllScreens.Any(s => Rectangle.Inflate(s.WorkingArea, EdgeTolerance, EdgeTolerance).Contains(zone)))
-                Placer.Snap(window, zone);
+            window.Opacity = 0;
+            show();
+            try
+            {
+                window.Bounds = free;
+                Rectangle seen = VisibleBounds(window), outer = window.Bounds;
+                Rectangle zone = Rectangle.FromLTRB(snapped.Left + seen.Left - outer.Left, snapped.Top + seen.Top - outer.Top,
+                    snapped.Right + seen.Right - outer.Right, snapped.Bottom + seen.Bottom - outer.Bottom);
+                if (Screen.AllScreens.Any(s => Rectangle.Inflate(s.WorkingArea, EdgeTolerance, EdgeTolerance).Contains(zone)))
+                {
+                    Placer.Snap(window, zone);
+                    if (!IsInItsZone(window)) { RevealWhenSnapped(window); return; }
+                }
+            }
+            catch (Exception ex) { ChromeTabsHandledErrors.Report("ScreenDocking.ShowSnapped", ex); } // a plain window then
+            Reveal(window);
+        }
+
+        private static void Reveal(Form window)
+        {
+            if (!window.IsDisposed) window.Opacity = 1;
+        }
+
+        private static bool IsInItsZone(Form window) => !WindowsSnapPlacer.IsOnItsWay(window) && Placer.IsSnapped(window);
+
+        // The shell may finish a snap in its own time: seen after that, or after a second at most.
+        private static void RevealWhenSnapped(Form window)
+        {
+            int began = Environment.TickCount;
+            var timer = new Timer { Interval = 15 };
+            timer.Tick += (s, e) =>
+            {
+                try
+                {
+                    if (!window.IsDisposed && Environment.TickCount - began < 1000)
+                    {
+                        WindowsSnapPlacer.OnPlaced(window); // a window not attached yet has no messages here
+                        if (!IsInItsZone(window)) return;
+                    }
+                }
+                catch (Exception ex) { ChromeTabsHandledErrors.Report("ScreenDocking.RevealWhenSnapped", ex); }
+                timer.Dispose();
+                WindowsSnapPlacer.StopWaiting(window); // too late now, or closed
+                Reveal(window);
+            };
+            timer.Start();
         }
 
         /// <summary>Minimizes every window of the app.</summary>

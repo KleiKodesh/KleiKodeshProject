@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
+using KitveiHakodeshLib.AppWindow;
 
 namespace DockingCheck
 {
@@ -82,6 +83,57 @@ namespace DockingCheck
 
         private TabWindow OpenTarget() => OpenTabs(Share(0.45, 0.12, 0.97, 0.92), "T1", "T2");
         private TabWindow OpenSource() => OpenTabs(Share(0.03, 0.06, 0.41, 0.6), "S1", "S2");
+
+        // The app quits with its windows snapped, one of them minimized, and starts again.
+        private void NextStart()
+        {
+            Scenario("E next start", () =>
+            {
+                List<Form> w = OpenSet(3);
+                SnapTo(w[0], "left");
+                SnapTo(w[1], "topright");
+                SnapTo(w[2], "bottomright");
+                List<Rectangle> frames = w.ConvertAll(Frame);
+                Command(w[1], Win.SC_MINIMIZE);
+                var left = new List<(Rectangle Snapped, Rectangle Free)>();
+                foreach (Form form in w)
+                    UI(() =>
+                    {
+                        bool snapped = ScreenDocking.TryGetSnap(form, out Rectangle at, out Rectangle free);
+                        Report.Check("E: window " + (left.Count + 1) + " is known as snapped", snapped, Text(at) + ", free " + Text(free));
+                        left.Add((at, free));
+                    });
+                foreach (Form form in w) Close(form);
+                var again = new List<Form>();
+                UI(() =>
+                {
+                    foreach ((Rectangle snapped, Rectangle free) in left)
+                    {
+                        var window = new TabWindow { Text = "docking again", StartPosition = FormStartPosition.Manual, Bounds = free };
+                        window.AddTab("again");
+                        ScreenDocking.Attach(window, _host);
+                        ScreenDocking.ShowSnapped(window, snapped, free, window.Show);
+                        again.Add(window);
+                    }
+                });
+                Wait(1500);
+                for (int i = 0; i < again.Count; i++)
+                {
+                    Form form = again[i];
+                    CheckPlace("E: window " + (i + 1) + " is snapped again", form, frames[i]);
+                    Rectangle free = left[i].Free;
+                    UI(() =>
+                    {
+                        ScreenDocking.TryGetSnap(form, out _, out Rectangle now);
+                        Report.Check("E: window " + (i + 1) + " keeps its free place, and is seen", now == free && form.Opacity == 1, Text(now) + ", was " + Text(free) + ", opacity " + form.Opacity);
+                    });
+                }
+                DragEdge(again[0], 'r', -_work.Width / 10, 0.25);
+                Rectangle first = Frame(again[0]);
+                for (int i = 1; i < 3; i++)
+                    Report.Check("E: window " + (i + 1) + " follows the shared edge", first.Right < frames[0].Right && System.Math.Abs(Frame(again[i]).Left - first.Right) <= 1, Place(again[i]) + ", window 1 " + Place(again[0]));
+            });
+        }
 
         private void Zones()
         {

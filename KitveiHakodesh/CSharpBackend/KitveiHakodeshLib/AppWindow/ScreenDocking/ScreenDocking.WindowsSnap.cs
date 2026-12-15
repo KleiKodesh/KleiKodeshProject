@@ -48,7 +48,7 @@ namespace KitveiHakodeshLib.AppWindow
                     Rectangle began = Mimic.FreeBeforeDrag(window);
                     if (window.Bounds != began) window.Bounds = began;
                 }
-                _halfSnapped = null;
+                HalfSnapped.Remove(window);
                 int result = TrySnapByWindows(window, zone);
                 if (result == WinSnapApi.NoRoute && SnapThroughHalf(window, zone)) { Mimic.Forget(window); return; }
                 // Windows took it. Pending: it finishes in its own time. OffZone: it is still on its way, or
@@ -73,8 +73,13 @@ namespace KitveiHakodeshLib.AppWindow
 
             // Windows 10's shell snaps only to the left or right half, but a snapped window given another
             // size stays snapped (measured, build 20348): snapped to the half first, then put on the zone.
-            private static Form _halfSnapped;
-            private static Rectangle _halfZone, _half;
+            // Several may be on their way at once (the windows of the last run, at startup).
+            private static readonly Dictionary<Form, (Rectangle Half, Rectangle Zone)> HalfSnapped = new Dictionary<Form, (Rectangle Half, Rectangle Zone)>();
+
+            /// <summary>On a half, or still going there, before its zone.</summary>
+            public static bool IsOnItsWay(Form window) => HalfSnapped.ContainsKey(window);
+
+            public static void StopWaiting(Form window) => HalfSnapped.Remove(window);
 
             private static bool SnapThroughHalf(Form window, Rectangle zone)
             {
@@ -88,9 +93,7 @@ namespace KitveiHakodeshLib.AppWindow
                     if (result != WinSnapApi.NoRoute) ReportWinSnapFailure("ScreenDocking.WindowsSnapPlacer.SnapThroughHalf", result);
                     return false;
                 }
-                _halfSnapped = window;
-                _halfZone = zone;
-                _half = half;
+                HalfSnapped[window] = (half, zone);
                 // There already, or the shell's own move comes later and the window goes on from there.
                 OnPlaced(window);
                 return true;
@@ -99,15 +102,16 @@ namespace KitveiHakodeshLib.AppWindow
             /// <summary>The window was placed by somebody (WM_WINDOWPOSCHANGED).</summary>
             public static void OnPlaced(Form window)
             {
-                if (_halfSnapped != window) return;
-                if (IsIconic(window.Handle) || NativeMethods.IsZoomed(window.Handle)) { _halfSnapped = null; return; }
+                if (!HalfSnapped.TryGetValue(window, out var way)) return;
+                Rectangle half = way.Half;
+                if (IsIconic(window.Handle) || NativeMethods.IsZoomed(window.Handle)) { HalfSnapped.Remove(window); return; }
                 // On the half: at least its size (a window has a smallest one), at its outer edge.
                 Rectangle now = VisibleBounds(window);
-                bool atEdge = Math.Abs(now.Left - _half.Left) <= EdgeTolerance || Math.Abs(now.Right - _half.Right) <= EdgeTolerance;
-                if (!IsArranged(window.Handle) || !atEdge || Math.Abs(now.Top - _half.Top) > EdgeTolerance
-                    || now.Width < _half.Width - EdgeTolerance || now.Height < _half.Height - EdgeTolerance) return;
-                _halfSnapped = null;
-                SetVisibleBounds(window, _halfZone);
+                bool atEdge = Math.Abs(now.Left - half.Left) <= EdgeTolerance || Math.Abs(now.Right - half.Right) <= EdgeTolerance;
+                if (!IsArranged(window.Handle) || !atEdge || Math.Abs(now.Top - half.Top) > EdgeTolerance
+                    || now.Width < half.Width - EdgeTolerance || now.Height < half.Height - EdgeTolerance) return;
+                HalfSnapped.Remove(window);
+                SetVisibleBounds(window, way.Zone);
             }
 
             // The shell takes physical pixels; this thread's coordinates are not, on a monitor with another scale.
@@ -129,12 +133,12 @@ namespace KitveiHakodeshLib.AppWindow
             public void OnSized(Form window) => Mimic.OnSized(window);
             public void OnMoving(Form window, ref RECT proposed)
             {
-                if (_halfSnapped == window) _halfSnapped = null;
+                HalfSnapped.Remove(window);
                 Mimic.OnMoving(window, ref proposed);
             }
             public void Forget(Form window)
             {
-                if (_halfSnapped == window) _halfSnapped = null;
+                HalfSnapped.Remove(window);
                 Mimic.Forget(window);
             }
 
@@ -229,6 +233,19 @@ namespace KitveiHakodeshLib.AppWindow
             normal = Rectangle.Empty;
             var placement = new WINDOWPLACEMENT { length = Marshal.SizeOf(typeof(WINDOWPLACEMENT)) };
             if (!GetWindowPlacement(hwnd, ref placement) || placement.showCmd != SW_SHOWNORMAL) return false;
+            RECT r = placement.normalPosition;
+            normal = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+            normal.Offset(PlacementOrigin(hwnd));
+            return true;
+        }
+
+        /// <summary>The normal place of a minimized window (screen coordinates); false when it comes back maximized.</summary>
+        private static bool TryGetPlaceBehindMinimized(IntPtr hwnd, out Rectangle normal)
+        {
+            const int WPF_RESTORETOMAXIMIZED = 2;
+            normal = Rectangle.Empty;
+            var placement = new WINDOWPLACEMENT { length = Marshal.SizeOf(typeof(WINDOWPLACEMENT)) };
+            if (!GetWindowPlacement(hwnd, ref placement) || (placement.flags & WPF_RESTORETOMAXIMIZED) != 0) return false;
             RECT r = placement.normalPosition;
             normal = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
             normal.Offset(PlacementOrigin(hwnd));
