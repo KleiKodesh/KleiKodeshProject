@@ -138,6 +138,9 @@ namespace KitveiHakodeshLib.AppWindow
         internal static extern bool IsZoomed(IntPtr hwnd);
 
         [DllImport("user32.dll")]
+        internal static extern bool IsIconic(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
         internal static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 
         [DllImport("user32.dll")]

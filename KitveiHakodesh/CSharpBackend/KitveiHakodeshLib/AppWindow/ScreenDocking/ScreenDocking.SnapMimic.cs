@@ -12,8 +12,8 @@ namespace KitveiHakodeshLib.AppWindow
         /// Windows Snap's behaviour, for zones Windows itself cannot snap to (Windows 7 and 8, Windows 10
         /// quarters): the window takes the zone; a shared edge dragged resizes the windows on both its
         /// sides; dragged away by its title bar it gets back its size from before; closed, minimized or
-        /// dragged away, it leaves its place empty and the others do not move. (Minimize, maximize and
-        /// restore need nothing: the zone is the window's ordinary place.)
+        /// dragged away, it leaves its place empty and the others do not move; maximized, it comes back to
+        /// its size from before. (Minimize needs nothing: the zone is the window's ordinary place.)
         /// </summary>
         private sealed class SnapMimic : IWindowPlacer
         {
@@ -66,6 +66,24 @@ namespace KitveiHakodeshLib.AppWindow
                     int Y(int y) => now.Top + (int)Math.Round((y - was.Top) * (now.Height / (double)was.Height));
                     Snap(own.Key, Rectangle.FromLTRB(X(z.Left), Y(z.Top), X(z.Right), Y(z.Bottom)), own.Value.Free);
                 }
+            }
+
+            /// <summary>The window was maximized: it comes back from that to its place before the zone, as in Windows Snap.</summary>
+            public void OnMaximized(Form window)
+            {
+                if (!_entries.TryGetValue(window, out Entry entry)) return;
+                Forget(window);
+                var placement = new WINDOWPLACEMENT { length = System.Runtime.InteropServices.Marshal.SizeOf(typeof(WINDOWPLACEMENT)) };
+                if (!GetWindowPlacement(window.Handle, ref placement)) return;
+                Point origin = PlacementOrigin(window.Handle);
+                RECT r = placement.normalPosition;
+                var back = new Rectangle(r.Left + origin.X, r.Top + origin.Y, r.Right - r.Left, r.Bottom - r.Top);
+                const int Borders = 24; // the invisible resize borders, at any scale
+                if (!Near(back, entry.Zone, Borders)) return; // it had left its zone
+                Rectangle free = entry.Free;
+                free.Offset(-origin.X, -origin.Y);
+                placement.normalPosition = new RECT { Left = free.Left, Top = free.Top, Right = free.Right, Bottom = free.Bottom };
+                SetWindowPlacement(window.Handle, ref placement);
             }
 
             public void PlaceFree(Form window, Rectangle bounds)
@@ -206,9 +224,9 @@ namespace KitveiHakodeshLib.AppWindow
                 return _entries[window];
             }
 
-            private static bool Near(Rectangle a, Rectangle b)
-                => Math.Abs(a.Left - b.Left) <= EdgeTolerance && Math.Abs(a.Top - b.Top) <= EdgeTolerance
-                   && Math.Abs(a.Right - b.Right) <= EdgeTolerance && Math.Abs(a.Bottom - b.Bottom) <= EdgeTolerance;
+            private static bool Near(Rectangle a, Rectangle b, int tolerance = EdgeTolerance)
+                => Math.Abs(a.Left - b.Left) <= tolerance && Math.Abs(a.Top - b.Top) <= tolerance
+                   && Math.Abs(a.Right - b.Right) <= tolerance && Math.Abs(a.Bottom - b.Bottom) <= tolerance;
 
             // Snapped windows have square corners on Windows 11; older Windows has no such attribute.
             private static void SetSquareCorners(Form window, bool square)

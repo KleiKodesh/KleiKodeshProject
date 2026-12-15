@@ -78,7 +78,7 @@ namespace DockingCheck
 
         private Form OpenPlain(Rectangle bounds) => UI<Form>(() =>
         {
-            var form = new Form { Text = "plain", Tag = "plain", BackColor = Color.LightBlue, StartPosition = FormStartPosition.Manual, Bounds = bounds };
+            var form = new PlainWindow { Text = "plain", Tag = "plain", BackColor = Color.LightBlue, StartPosition = FormStartPosition.Manual, Bounds = bounds };
             form.Show();
             return form;
         });

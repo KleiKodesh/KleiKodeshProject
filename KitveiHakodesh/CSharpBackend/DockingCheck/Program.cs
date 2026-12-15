@@ -128,6 +128,14 @@ namespace DockingCheck
             }
             Thread.Sleep(500);
             Screen screen = Screen.PrimaryScreen;
+            // A fresh Windows 11 signs in with Start open over the whole screen; it is not in the list above.
+            var middle = new Point(screen.Bounds.Width / 2, screen.Bounds.Height / 2);
+            for (int i = 0; i < 5 && Win.ClassOf(Win.RootAt(middle)) == "Windows.UI.Core.CoreWindow"; i++)
+            {
+                Report.Note("closed with Escape: " + Win.Describe(Win.RootAt(middle)));
+                Win.Tap(Win.VK_ESCAPE);
+                Thread.Sleep(1000);
+            }
             Report.Note("Windows " + Environment.OSVersion.Version + ", screen " + screen.Bounds + ", work area " + screen.WorkingArea);
         }
     }

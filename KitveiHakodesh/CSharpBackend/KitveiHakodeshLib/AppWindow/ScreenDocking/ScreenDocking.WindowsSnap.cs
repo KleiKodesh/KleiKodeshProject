@@ -103,6 +103,9 @@ namespace KitveiHakodeshLib.AppWindow
         [DllImport("user32.dll")]
         private static extern bool GetWindowPlacement(IntPtr hwnd, ref WINDOWPLACEMENT placement);
 
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPlacement(IntPtr hwnd, ref WINDOWPLACEMENT placement);
+
         // Each kind of failure is reported once per process (windows snap often; one report says it all).
         private static readonly HashSet<string> ReportedSnapFailures = new HashSet<string>();
 
@@ -168,13 +171,16 @@ namespace KitveiHakodeshLib.AppWindow
             if (!GetWindowPlacement(hwnd, ref placement) || placement.showCmd != SW_SHOWNORMAL) return false;
             RECT r = placement.normalPosition;
             normal = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
-            // Counted from the work area's corner, except for tool windows.
-            if ((NativeMethods.GetWindowLongInt(hwnd, NativeMethods.GWL_EXSTYLE_INDEX) & WS_EX_TOOLWINDOW) == 0)
-            {
-                Screen screen = Screen.FromHandle(hwnd);
-                normal.Offset(screen.WorkingArea.Left - screen.Bounds.Left, screen.WorkingArea.Top - screen.Bounds.Top);
-            }
+            normal.Offset(PlacementOrigin(hwnd));
             return true;
+        }
+
+        // A WINDOWPLACEMENT is counted from the work area's corner, except for tool windows.
+        private static Point PlacementOrigin(IntPtr hwnd)
+        {
+            if ((NativeMethods.GetWindowLongInt(hwnd, NativeMethods.GWL_EXSTYLE_INDEX) & WS_EX_TOOLWINDOW) != 0) return Point.Empty;
+            Screen screen = Screen.FromHandle(hwnd);
+            return new Point(screen.WorkingArea.Left - screen.Bounds.Left, screen.WorkingArea.Top - screen.Bounds.Top);
         }
 
         [DllImport("user32.dll")]
