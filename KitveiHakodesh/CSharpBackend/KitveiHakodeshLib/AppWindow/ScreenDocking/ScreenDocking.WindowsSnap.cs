@@ -53,7 +53,7 @@ namespace KitveiHakodeshLib.AppWindow
                 if (result == WinSnapApi.Ok || result == WinSnapApi.Pending || result == WinSnapApi.OffZone) { Mimic.Forget(window); return; }
                 // Windows said no (no route for this zone on this build, or a shell error).
                 if (result != WinSnapApi.NoRoute) ReportWinSnapFailure("ScreenDocking.WindowsSnapPlacer.Snap", result);
-                Rectangle free = FreeBounds(window);
+                Rectangle free = Mimic.FreeBeforeDrag(window);
                 if (IsArranged(window.Handle)) WinSnapApi.Unsnap(window.Handle);
                 Mimic.Snap(window, zone, free);
             }

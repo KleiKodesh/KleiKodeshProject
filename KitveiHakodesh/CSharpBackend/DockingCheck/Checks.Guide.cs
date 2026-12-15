@@ -258,6 +258,8 @@ namespace DockingCheck
         {
             Rectangle frame = Frame(target);
             var sample = new Point(frame.Left + 60, frame.Bottom - 60);
+            Desktop.Clear();
+            Raise(target);
             Color plain = PixelAt(sample);
             Pick(source, tab);
             GlideAndLook(Inside(frame, 0.35, 0.6));

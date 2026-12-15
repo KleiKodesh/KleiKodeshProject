@@ -170,6 +170,7 @@ namespace KitveiHakodeshLib.AppWindow
             {
                 Placer.OnSized(window);
                 OnWindowMoveEnded(window);
+                Mimic.ForgetMoveAfterDrop(window);
             }
             else if (m.Msg == WM_WINDOWPOSCHANGED)
             {
