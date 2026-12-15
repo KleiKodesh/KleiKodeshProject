@@ -59,8 +59,8 @@ impl Product {
                 "Kitvei Hakodesh, Torah formatting, Nakdan, regex search and more, in panes inside Word.",
             ),
             Product::KitveiApp => Text::new(
-                "מבית אוצריא. הספרייה כתוכנה עצמאית בחלון משלה — גם בלי וורד.",
-                "By Otzaria. The library as its own app in its own window, no Word needed.",
+                "הספרייה כתוכנה עצמאית בחלון משלה — גם בלי וורד. מבית אוצריא.",
+                "The library as its own app in its own window, no Word needed. By Otzaria.",
             ),
             Product::TypingTutor => Text::new(
                 "לימוד הקלדה עיוורת בעברית. נפתח בחלון משלו ועובד גם בלי אינטרנט.",
