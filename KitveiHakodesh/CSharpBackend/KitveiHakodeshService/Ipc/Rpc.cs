@@ -135,6 +135,15 @@ public sealed class OpenInDefaultAppArgs
     public string? FilePath { get; set; }
 }
 
+/// <summary>Args for <c>deleteNotebookFile</c>: the notebook's .docx under the notebooks folder, to the Recycle Bin or for good.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class DeleteNotebookFileArgs
+{
+    public string? Folder { get; set; }
+    public string? FilePath { get; set; }
+    public bool Permanent { get; set; }
+}
+
 /// <summary>Result of the simple desktop and file ops (open in default app, reveal in folder,
 /// PDF writes): <see cref="Ok"/> true when done, or an <see cref="Error"/> message on validation/launch failure.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]

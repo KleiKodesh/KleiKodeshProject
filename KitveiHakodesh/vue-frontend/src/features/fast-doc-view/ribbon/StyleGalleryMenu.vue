@@ -37,7 +37,10 @@ const { t } = useI18n()
 <style scoped>
 .style-gallery-menu {
   display: grid;
-  grid-template-columns: repeat(5, 84px);
+  /* five in a row; fewer, on more rows, in a window narrower than that */
+  grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+  width: min(438px, calc(100vw - 16px));
+  box-sizing: border-box;
   gap: 2px;
   padding: 4px;
 }

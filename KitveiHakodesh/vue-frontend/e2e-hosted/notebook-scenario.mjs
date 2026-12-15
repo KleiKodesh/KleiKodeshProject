@@ -92,13 +92,16 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
   const only = process.env.NB_ONLY ? new RegExp(`^notebook: a new notebook|no console errors|${process.env.NB_ONLY}`) : null
   const check = (name, run) => only && !only.test(name) ? Promise.resolve() : runCheck(name, run)
   /** A ribbon tab clicked. The banner of a machine with no library (as the runner) hangs over the tabs: closed first, as a user would. */
-  async function ribbonTab(name) {
+  async function closeBanner() {
     const banner = page.locator('.service-banner')
     if (await banner.count()) {
       log(`banner closed: ${(await banner.first().innerText()).replace(/\s+/g, ' ')}`)
       await banner.first().locator('.service-banner-close').click()
       await banner.first().waitFor({ state: 'detached', timeout: 5_000 })
     }
+  }
+  async function ribbonTab(name) {
+    await closeBanner()
     await page.locator(`[data-test="ribbon-tab-${name}"]`).click()
   }
   const call = (op, args) => page.evaluate(([o, a]) => window.__khTest.serviceCall(o, a), [op, args])
@@ -533,6 +536,21 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     return how
   })
 
+  /** A ribbon control, its group's "more" panel opened first when the window is too narrow for it (RibbonOverflow). */
+  const ribbonControl = async (id) => {
+    await closeBanner()
+    const control = page.locator(`[data-test="ribbon-${id}"]`).first()
+    if (await control.count()) return control
+    const more = page.locator('[data-test^="ribbon-overflow-"]')
+    for (let i = 0; i < await more.count(); i++) {
+      await more.nth(i).click()
+      if (await control.count()) return control
+      await more.nth(i).click()
+    }
+    throw new Error(`no "${id}" on the open ribbon tab, nor behind its more buttons`)
+  }
+  const pressRibbon = async (id) => (await ribbonControl(id)).click()
+
   await check('notebook: Format Painter (Ctrl+Shift+C / V, once, sticky, Esc)', async () => {
     // the ribbon shown for its brush, hidden again at the end: later checks find their inputs in the page (its font size box is one)
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
@@ -563,14 +581,14 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     await sleep(800)
     // once: one click on the brush, one selection painted, then off
     await doubleClickWord('מקורמברשת')
-    const brush = page.locator('[data-test="ribbon-format-painter"]')
+    const brush = await ribbonControl('format-painter')
     await brush.click()
     await waitFor('the brush on (once)', async () => (await clipboardState()).painter === 'once', 5_000)
     await dragSelectWord('יעדפעם')
     await waitFor('the brush off after one use', async () => (await clipboardState()).painter === null, 5_000)
     // sticky: a double click, two selections painted, Esc ends it
     await doubleClickWord('מקורמברשת')
-    await brush.dblclick()
+    await (await ribbonControl('format-painter')).dblclick()
     await waitFor('the brush on (sticky)', async () => (await clipboardState()).painter === 'sticky', 5_000)
     await dragSelectWord('יעדדביקא')
     await dragSelectWord('יעדדביקב')
@@ -588,6 +606,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     await shot('04-format-painter')
     return 'keys, once and sticky painted bold + italic; Esc ended the brush (the next selection unpainted)'
     } finally {
+      await ribbonTab('home').catch(() => {}) // the open tab is kept while the ribbon is hidden
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
     }
   })
@@ -637,7 +656,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {
       const ribbon = (id) => page.locator(`[data-test="ribbon-${id}"]`).first()
-      await ribbon('group-font').waitFor({ timeout: 10_000 })
+      await ribbon('group-text').waitFor({ timeout: 10_000 })
       const idle = () => waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
       const selectLine = async () => { await page.keyboard.press('End'); await page.keyboard.press('Shift+Home'); await sleep(200) }
       await caretToEnd()
@@ -649,14 +668,14 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       await selectLine()
       const steps = []
       const step = async (name, act) => { const t0 = Date.now(); await act(); await sleep(500); await idle(); steps.push(`${name} ${Date.now() - t0} ms`) }
-      await step('strike', () => ribbon('strike').click())
+      await step('strike', async () => { await pressRibbon('strike') })
       await step('superscript Ctrl+Shift+=', () => page.keyboard.press('Control+Shift+Equal'))
       await step('subscript Ctrl+=', () => page.keyboard.press('Control+Equal'))
       await step('grow Ctrl+Shift+>', () => page.keyboard.press('Control+Shift+Period'))
-      await step('grow button', () => ribbon('grow-font').click())
+      await step('grow button', () => pressRibbon('grow-font'))
       await step('shrink Ctrl+Shift+<', () => page.keyboard.press('Control+Shift+Comma'))
-      await step('highlight', () => ribbon('highlight').click())
-      await step('font color', () => ribbon('font-color').click())
+      await step('highlight', () => pressRibbon('highlight'))
+      await step('font color', () => pressRibbon('font-color'))
       // the focus back in the text with the line still selected (Word's field Enter) - at once, not when the edit is drawn
       const inText = () => page.evaluate(() => ({ focus: !!document.activeElement?.closest('[contenteditable="true"]'), selected: getSelection().toString() }))
       let atOnce
@@ -676,17 +695,17 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       await waitFor('Shift+F3 again: lower -> UPPER', async () => (await pageParagraphs(page)).includes('גופן ABC DEF'), 10_000)
       // Ctrl+D with the ribbon hidden: the page draws the dialog, not the ribbon
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
-      await ribbon('group-font').waitFor({ state: 'detached', timeout: 5_000 })
+      await ribbon('group-text').waitFor({ state: 'detached', timeout: 5_000 })
       await step('font dialog Ctrl+D (ribbon hidden)', async () => {
         await page.keyboard.press('Control+KeyD')
         const dialog = page.locator('[data-test="font-dialog"]')
         await dialog.waitFor({ timeout: 5_000 })
         await page.locator('[data-test="font-dialog-underline"]').selectOption('double')
-        await page.locator('[data-test="font-dialog-ok"]').click()
+        await page.locator('[data-test="text-dialog-ok"]').click()
         await dialog.waitFor({ state: 'detached', timeout: 5_000 })
       })
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
-      await ribbon('group-font').waitFor({ timeout: 10_000 })
+      await ribbon('group-text').waitFor({ timeout: 10_000 })
       const d = await saveAndRead((x) => x.paragraphs.includes('גופן ABC DEF') && /<w:strike\/>/.test(x.documentXml), 'font group')
       const rPr = runPropertiesOf(d.documentXml, 'ABC DEF') ?? ''
       const want = [
@@ -698,7 +717,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       const sizes = [...rPr.matchAll(/<w:sz w:val="(\d+)"\/>/g)].map((m) => Number(m[1]))
       await idle()
       await selectLine()
-      await step('clear all formatting', () => ribbon('clear-formatting').click())
+      await step('clear all formatting', () => pressRibbon('clear-formatting'))
       const c = await saveAndRead((x) => !/<w:strike\/>[\s\S]{0,400}ABC DEF/.test(x.documentXml), 'cleared')
       const cleared = runPropertiesOf(c.documentXml, 'ABC DEF') ?? ''
       if (/strike|vertAlign|highlight|rFonts|<w:u /.test(cleared)) throw new Error(`clear all formatting left <w:rPr>${cleared}</w:rPr>`)
@@ -723,6 +742,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       await shot('02b-font-group')
       return `strike, sub/sup, grow/shrink (sz ${sizes.join(',')}), highlight, color, font, case (one undo), dialog underline, clear - in page and docx; ${steps.join('; ')}`
     } finally {
+      await ribbonTab('home').catch(() => {}) // a step that failed on More
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
     }
   })
@@ -731,7 +751,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {
       const ribbon = (id) => page.locator(`[data-test="ribbon-${id}"]`).first()
-      await ribbon('group-paragraph').waitFor({ timeout: 10_000 })
+      await ribbon('group-text').waitFor({ timeout: 10_000 })
       const idle = () => waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
       const steps = []
       const step = async (name, act) => { const t0 = Date.now(); await act(); await sleep(400); await idle(); steps.push(`${name} ${Date.now() - t0} ms`) }
@@ -754,11 +774,11 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       }, text)
       // Sort over the three (Word: Sort A to Z)
       await selectLast3()
-      await step('sort', async () => { await ribbon('sort').click(); await page.locator('.context-menu-item, [role="menuitem"]').filter({ hasText: /Sort A to Z|מיון בסדר עולה/ }).first().click() })
+      await step('sort', async () => { await pressRibbon('sort'); await page.locator('.context-menu-item, [role="menuitem"]').filter({ hasText: /Sort A to Z|מיון בסדר עולה/ }).first().click() })
       await waitFor('sorted in the page', async () => { const ps = await pageParagraphs(page); const i = ps.indexOf('פסקהאאא'); return i >= 0 && ps[i + 1] === 'פסקהבבב' && ps[i + 2] === 'פסקהגגג' }, 10_000)
       // numbering library: Hebrew (hebrew1) over the selection
       await selectLast3()
-      await step('Hebrew numbering', async () => { await ribbon('numbering-menu').click(); await page.locator('[data-test="ribbon-number-library-hebrew1:%1."]').click() })
+      await step('Hebrew numbering', async () => { await ribbon('list-menu').click(); await page.locator('[data-test="ribbon-number-library-hebrew1:%1."]').click() })
       await waitFor('the list labels א. ב. ג.', async () => (await blockOf('פסקהגגג'))?.marker?.includes('ג') === true, 10_000)
         .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await blockOf('פסקהגגג'))}`) })
       // keys with a caret: Ctrl+E centers its paragraph only, Ctrl+M indents it, Ctrl+Left Shift makes it left-to-right
@@ -794,21 +814,22 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       await step('Ctrl+Right Shift', async () => { await page.keyboard.down('Control'); await page.keyboard.down('ShiftRight'); await page.keyboard.up('ShiftRight'); await page.keyboard.up('Control') })
       await waitFor('right-to-left again', async () => (await blockOf('פסקהגגג'))?.dir === 'rtl', 10_000)
       // ribbon: shading, bottom border, line spacing 1.5 on the caret's paragraph
-      await step('shading', () => ribbon('shading').click())
+      await step('shading', async () => { await pressRibbon('shading') })
       await waitFor('shaded', async () => (await blockOf('פסקהגגג'))?.background === 'rgb(255, 255, 0)', 10_000)
-      await step('bottom border', () => ribbon('borders').click())
-      await step('line spacing 1.5', async () => { await ribbon('line-spacing').click(); await page.locator('.context-menu-item, [role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: /^\s*1\.5\s*$/ }).first().click() })
+      await step('bottom border', async () => { await pressRibbon('borders') })
+      await step('line spacing 1.5', async () => { await pressRibbon('line-spacing'); await page.locator('.context-menu-item, [role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: /^\s*1\.5\s*$/ }).first().click() })
       // the Paragraph dialog: 12 pt after, opened with the ribbon's launcher
       await step('paragraph dialog', async () => {
-        await ribbon('paragraph-dialog').click()
+        await pressRibbon('text-dialog')
+        await page.locator('[data-test="text-dialog-tab-paragraph"]').click()
         await page.locator('[data-test="paragraph-dialog"]').waitFor({ timeout: 5_000 })
         await page.locator('[data-test="paragraph-dialog-after"]').fill('12')
-        await page.locator('[data-test="paragraph-dialog-ok"]').click()
+        await page.locator('[data-test="text-dialog-ok"]').click()
         await page.locator('[data-test="paragraph-dialog"]').waitFor({ state: 'detached', timeout: 5_000 })
       })
       // bullets on the first, then one undo takes them back
       await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp')
-      await step('bullets', () => ribbon('bullets').click())
+      await step('bullets', async () => { await ribbon('list-menu').click(); await page.locator('[data-test^="ribbon-bullet-library-"]:not([data-test$="-none"])').first().click() })
       await waitFor('a bullet', async () => { const m = (await blockOf('פסקהאאא'))?.marker; return !!m && !m.includes('א') }, 10_000)
       await page.keyboard.press('Control+z')
       await waitFor('undo: Hebrew number back', async () => (await blockOf('פסקהאאא'))?.marker?.includes('א') === true, 10_000)
@@ -843,14 +864,15 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
         const p = [...document.querySelectorAll('[data-fast-doc-view-text-root] p')].at(-1)
         return p ? { marker: !!p.querySelector('.list-marker'), background: getComputedStyle(p).backgroundColor } : null
       })
-      await step('no list', async () => { await ribbon('numbering-menu').click(); await page.locator('[data-test="ribbon-number-library-none"]').click() })
+      await step('no list', async () => { await ribbon('list-menu').click(); await page.locator('[data-test="ribbon-bullet-library-none"]').click() })
       await waitFor('the last paragraph is no list item', async () => (await tail())?.marker === false, 10_000)
         .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tail())}`) })
-      await step('clear formatting', () => ribbon('clear-formatting').click())
+      await step('clear formatting', () => pressRibbon('clear-formatting'))
       await waitFor('the last paragraph unshaded', async () => !/255, 255, 0/.test((await tail())?.background ?? ''), 10_000)
         .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tail())}`) })
       return `sort, Hebrew numbering (${numId}), Ctrl+E/caret only, ¶ marks, Ctrl+Left/Right Shift, shading, border, 1.5, dialog, bullets + undo - in page and docx; select-all center ${selectAllCenter} ms; ${steps.join('; ')}`
     } finally {
+      await ribbonTab('home').catch(() => {}) // a step that failed on More
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
     }
   })
@@ -1025,11 +1047,61 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     }
   })
 
+  await check('notebook: the ribbon at every width: two rows, nothing cut off, the rest behind the more buttons', async () => {
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    const setWidth = (px) => page.evaluate((w) => { document.querySelector('.fdv-ribbon').style.width = w ? `${w}px` : '' }, px)
+    try {
+      await page.locator('[data-test="ribbon-group-text"]').waitFor({ timeout: 10_000 })
+      await caretToEnd()
+      const seen = []
+      for (const tab of ['home', 'insert', 'more']) {
+        await ribbonTab(tab)
+        for (const width of [0, 800, 640, 520, 420, 340, 520, 0]) {
+          await setWidth(width)
+          await sleep(150)
+          const m = await page.evaluate(() => {
+            const ribbon = document.querySelector('.fdv-ribbon').getBoundingClientRect()
+            const groups = [...document.querySelectorAll('.fdv-ribbon-group, .fdv-ribbon .tb-zone, .fdv-ribbon .tb-more-column')].map((g) => g.getBoundingClientRect()).filter((r) => r.width > 0)
+            return {
+              width: Math.round(ribbon.width), height: Math.round(ribbon.height), more: document.querySelectorAll('[data-test^="ribbon-overflow-"]').length,
+              out: Math.round(Math.max(0, ribbon.left - Math.min(...groups.map((g) => g.left)), Math.max(...groups.map((g) => g.right)) - ribbon.right)),
+              tall: Math.round(Math.max(...groups.map((g) => g.height))),
+            }
+          })
+          seen.push(`${tab} ${m.width}: ${m.more} more`)
+          if (m.out > 0) throw new Error(`${tab} at ${m.width} px: groups ${m.out} px outside the ribbon (${seen.join(', ')})`)
+          if (m.tall > 54 || m.height > 82) throw new Error(`${tab} at ${m.width} px: more than two rows (groups ${m.tall} px, ribbon ${m.height} px)`)
+        }
+      }
+      // a command behind a more button: the panel inside the ribbon's width, the command run, the panel closed, the caret kept
+      await ribbonTab('home')
+      await setWidth(420)
+      await sleep(150)
+      const superscript = await ribbonControl('superscript')
+      const panel = await page.evaluate(() => {
+        const p = document.querySelector('.ribbon-overflow-panel')?.getBoundingClientRect(); const r = document.querySelector('.fdv-ribbon').getBoundingClientRect()
+        return p ? { left: Math.round(p.left - r.left), right: Math.round(r.right - p.right) } : null
+      })
+      if (!panel || panel.left < 0 || panel.right < 0) throw new Error(`the panel is outside the ribbon: ${JSON.stringify(panel)}`)
+      await superscript.click()
+      await sleep(200)
+      if (await page.locator('.ribbon-overflow-panel').count()) throw new Error('the panel stayed open after its command')
+      const lit = await ribbonControl('superscript')
+      if ((await lit.getAttribute('aria-pressed')) !== 'true') throw new Error('superscript from the more panel did not take')
+      await lit.click()
+      return seen.join(', ')
+    } finally {
+      await ribbonTab('home').catch(() => {})
+      await setWidth(0).catch(() => {})
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+    }
+  })
+
   await check('notebook: ribbon Home > Styles (gallery, the paragraph\'s style lit, one undo step, the whole gallery, back to Normal), page and docx', async () => {
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {
       const ribbon = (id) => page.locator(`[data-test="ribbon-${id}"]`).first()
-      await ribbon('group-styles').waitFor({ timeout: 10_000 })
+      await ribbon('style-gallery').waitFor({ timeout: 10_000 })
       const idle = () => waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
       const steps = []
       const step = async (name, act) => { const t0 = Date.now(); await act(); await sleep(400); await idle(); steps.push(`${name} ${Date.now() - t0} ms`) }
@@ -1053,13 +1125,22 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       const gallery = await page.evaluate(() => [...document.querySelectorAll('[data-test="ribbon-style"]')].map((e) => e.getAttribute('data-style')))
       if (!gallery.some((g) => /^normal$/i.test(g ?? ''))) throw new Error(`the gallery has no Normal: ${JSON.stringify(gallery)}`)
       const heading2 = await tile(/^(heading 2|Heading2)$/)
-      if (heading2 < 0) throw new Error(`the gallery has no Heading 2: ${JSON.stringify(gallery)}`)
       // both paragraphs selected: Heading 2 on both, one edit
       await page.keyboard.press('End')
       await page.keyboard.press('Shift+ArrowUp')
       await page.keyboard.press('Shift+Home')
       await sleep(200)
-      await step('heading 2 on two paragraphs', () => page.locator('[data-test="ribbon-style"]').nth(heading2).click())
+      await step('heading 2 on two paragraphs', async () => {
+        if (heading2 >= 0) return page.locator('[data-test="ribbon-style"]').nth(heading2).click()
+        // a narrow window shows fewer tiles: from the whole gallery
+        await ribbon('style-more').click()
+        await page.locator('[data-test="ribbon-style-gallery-menu"] [data-style]').first().waitFor({ timeout: 10_000 })
+        await page.locator('[data-test="ribbon-style-gallery-menu"] [data-style]').evaluateAll((els) => {
+          const heading = els.find((e) => /^(heading 2|Heading2)$/i.test(e.getAttribute('data-style') ?? ''))
+          if (!heading) throw new Error('no Heading 2 in the whole gallery')
+          heading.click()
+        })
+      })
       await waitFor('both paragraphs drawn as Heading 2', async () => (await tags()).every((t) => t === 'H2'), 10_000)
         .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tags())}`) })
       await waitFor('Heading 2 lit in the gallery', async () => /^(heading 2|Heading2)$/i.test((await lit()) ?? ''), 10_000)
@@ -1243,7 +1324,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return `reference in page; footnotes.xml ${d.footnotesXml.length} chars`
   })
 
-  await check('notebook: endnote (Ctrl+Alt+D) and Hebrew footnote numbers (References > Footnotes dialog), page and docx', async () => {
+  await check('notebook: endnote (Ctrl+Alt+D) and Hebrew footnote numbers (the Notes tab of the dialog), page and docx', async () => {
     const references = (kind) => page.evaluate((k) => [...document.querySelectorAll(`[data-fast-doc-view-text-root] .note-reference[data-note-kind="${k}"]`)].map((e) => e.textContent), kind)
     await caretToEnd()
     await page.keyboard.press('Control+Alt+d')
@@ -1257,18 +1338,19 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     if (footnotesBefore.length === 0 || footnotesBefore[0] === 'א') throw new Error(`no decimal footnote before the dialog (the footnote check comes first): ${JSON.stringify(footnotesBefore)}`)
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {
-      await ribbonTab('references')
-      await page.locator('[data-test="ribbon-group-footnotes"]').waitFor({ timeout: 10_000 })
-      await page.locator('[data-test="ribbon-note-dialog"]').click()
+      await page.locator('[data-test="ribbon-group-text"]').waitFor({ timeout: 10_000 })
+      await pressRibbon('text-dialog')
+      await page.locator('[data-test="text-dialog-tab-notes"]').click()
       await page.locator('[data-test="note-dialog"]').waitFor({ timeout: 10_000 })
       await page.locator('[data-test="note-dialog-format"]').selectOption('hebrew1')
-      await page.locator('[data-test="note-dialog-apply"]').click()
+      await page.locator('[data-test="text-dialog-ok"]').click()
       await waitFor('the footnote references drawn in Hebrew letters', async () => { const now = await references('footnote'); return now.length > 0 && now[0] === 'א' }, 10_000)
         .catch(async (e) => { throw new Error(`${e.message}: footnotes ${JSON.stringify(await references('footnote'))} (before ${JSON.stringify(footnotesBefore)})`) })
       const d = await saveAndRead((x) => x.endnotesXml.includes('הערת סיום לבדיקה') && x.documentXml.includes('w:endnoteReference')
         && /<w:footnotePr>(?:(?!<\/w:footnotePr>).)*<w:numFmt w:val="hebrew1"\/>/.test(x.documentXml), 'endnote + hebrew1 footnotes')
       await shot('04b-endnote-hebrew-footnotes')
       // Next Footnote's menu: Previous Endnote lands on the endnote's reference
+      await ribbonTab('more')
       await page.locator('[data-test="ribbon-next-footnote-menu"]').click()
       await page.locator('.context-menu-item, [role="menuitem"]').filter({ hasText: /Previous Endnote|הערת הסיום הקודמת/ }).first().click()
       // the caret just before the mark: no text between the caret and the mark (a caret at a text node's end before it counts)

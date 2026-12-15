@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * A list library inside a ContextMenu row (Home > Paragraph's Bullet / Numbering / Multilevel List menus, Word's galleries): a
+ * A list library inside a ContextMenu row (the list button's menu, ListLibraryMenu: bullets, numbering, multilevel): a
  * "None" tile, then one tile per list drawing its first labels, the current one ringed. Keeps the focus in the text
  * (mousedown.prevent); emits close after a pick (ContextMenu hides on it).
  */

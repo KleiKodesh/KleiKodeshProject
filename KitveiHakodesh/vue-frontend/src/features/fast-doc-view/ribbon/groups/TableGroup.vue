@@ -6,8 +6,9 @@ export const ribbonGroup: RibbonGroupMeta = { id: 'table', tab: 'insert', order:
 <script setup lang="ts">
 /** Insert > Table, as Word's: the size grid (a table at the caret), and Delete Table for the table the caret is in. */
 import { markRaw } from 'vue'
-import { IconChevronDown12Regular, IconTable20Regular, IconTableDismiss20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconChevronDown12Regular } from '@iconify-prerendered/vue-fluent'
 import ContextMenu from '@/components/ContextMenu.vue'
+import IconWord from '../IconWord.vue'
 import TableSizeGrid from '../TableSizeGrid.vue'
 import { useRibbonContext, useRibbonMenu } from '../fastDocViewRibbon'
 
@@ -23,9 +24,9 @@ function openGrid(event: MouseEvent) {
 <template>
   <div v-if="table" class="table-group">
     <button class="ribbon-button insert-table" data-test="ribbon-insert-table" :title="$t('fastDocView.tableGroup.insert')" aria-haspopup="menu" @click="openGrid">
-      <IconTable20Regular /><IconChevronDown12Regular class="arrow" />
+      <IconWord name="table" /><IconChevronDown12Regular class="arrow" />
     </button>
-    <button class="ribbon-button" data-test="ribbon-delete-table" :title="$t('fastDocView.tableGroup.delete')" :disabled="!table.isInTable.value" @click="table.command('deleteTable')"><IconTableDismiss20Regular /></button>
+    <button class="ribbon-button" data-test="ribbon-delete-table" :title="$t('fastDocView.tableGroup.delete')" :disabled="!table.isInTable.value" @click="table.command('deleteTable')"><IconWord name="deleteTable" /></button>
     <ContextMenu ref="menuRef" :items="menuItems" />
   </div>
 </template>

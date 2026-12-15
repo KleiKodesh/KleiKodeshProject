@@ -72,6 +72,8 @@ export function keysToCollapse<Key extends string>(
    * implies.
    */
   currentlyCollapsed: readonly Key[] = [],
+  /** The length (px) these shown keys take, for a bar whose controls do not add up (two rows: the wider one counts); then `widthOf` is not used. */
+  lengthOf?: (shown: readonly Key[]) => number,
 ): Key[] {
   // Zero length = not measured yet (first render): assume room for everything rather than
   // flashing a collapsed toolbar for a frame.
@@ -87,8 +89,12 @@ export function keysToCollapse<Key extends string>(
   // second control had to go with it. Anchoring it settled the arithmetic as well as the
   // position.
   const costOf = (key: Key) => widthOf(key) * TOOLBAR_BUTTON_SIZE
-  let needed =
-    pinnedInButtons * TOOLBAR_BUTTON_SIZE + present.reduce((sum, key) => sum + costOf(key), 0)
+  const pinned = pinnedInButtons * TOOLBAR_BUTTON_SIZE
+  const neededWithout = (hidden: readonly Key[]) => {
+    const shown = present.filter((key) => !hidden.includes(key))
+    return pinned + (lengthOf ? lengthOf(shown) : shown.reduce((sum, key) => sum + costOf(key), 0))
+  }
+  let needed = neededWithout([])
 
   // A control comes BACK only once there is room for it plus the hysteresis margin. Without
   // it a pane parked within a pixel of a boundary - a splitter resting there, or the tail of
@@ -101,7 +107,7 @@ export function keysToCollapse<Key extends string>(
     const budget = wasCollapsed ? availableLengthPx - TOOLBAR_HYSTERESIS_PX : availableLengthPx
     if (needed <= budget) break
     collapsed.push(key)
-    needed -= costOf(key)
+    needed = neededWithout(collapsed)
   }
 
   // Zoom frees more than two buttons, so collapsing it can leave room for a cheaper control
@@ -112,8 +118,7 @@ export function keysToCollapse<Key extends string>(
     const budget = currentlyCollapsed.includes(key)
       ? availableLengthPx - TOOLBAR_HYSTERESIS_PX
       : availableLengthPx
-    if (needed + costOf(key) > budget) continue
-    needed += costOf(key)
+    if (neededWithout(collapsed.filter((other) => other !== key)) > budget) continue
     collapsed.splice(i, 1)
   }
   return collapsed
@@ -147,6 +152,8 @@ export function useToolbarOverflow<Key extends string>(
   widthOf: (key: Key) => number,
   /** True while the more button shows anyway (menu-only controls): its room is then always taken. */
   moreAlwaysShown: () => boolean = () => false,
+  /** See keysToCollapse; null = the widths add up. */
+  lengthOf: () => ((shown: readonly Key[]) => number) | null = () => null,
 ) {
   // Measured as the BORDER box, then the toolbar's own chrome is taken off, rather than
   // asking for the content box directly: useElementSize seeds its refs from offsetWidth /
@@ -179,7 +186,7 @@ export function useToolbarOverflow<Key extends string>(
     // A more button shown anyway (menu-only controls) always takes its room, so skip the first ask.
     const everything = moreAlwaysShown()
       ? null
-      : keysToCollapse(availableLength.value, 0, presentKeys.value, widthOf, lastCollapsed)
+      : keysToCollapse(availableLength.value, 0, presentKeys.value, widthOf, lastCollapsed, lengthOf() ?? undefined)
     lastCollapsed = everything?.length === 0
       ? []
       : keysToCollapse(
@@ -188,6 +195,7 @@ export function useToolbarOverflow<Key extends string>(
           presentKeys.value,
           widthOf,
           lastCollapsed,
+          lengthOf() ?? undefined,
         )
     return lastCollapsed
   })

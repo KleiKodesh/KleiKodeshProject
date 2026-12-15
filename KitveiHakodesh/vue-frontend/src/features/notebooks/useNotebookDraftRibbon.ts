@@ -3,7 +3,7 @@
  * Bold / italic / underline are the draft's own (Word's: pressed at the caret, the text typed next has them - `looks`,
  * read by the draft's typing). Every other press is handed to `press` as a command on the editor's own ribbon actions: the
  * notebook is made as the first key makes it, and the command runs once the editor is up (Paste: pasted - the clipboard
- * read at the click; Find: the find bar opens).
+ * read at the click).
  */
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -31,7 +31,8 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
   }
 
   const formatting: RibbonFormatting = {
-    runLooks: shallowRef<RunLooks>({ sizePt: null, color: null, highlight: null, fontName: null, strike: false, superscript: false, subscript: false }),
+    runLooks: shallowRef<RunLooks>({ sizePt: 12, color: null, highlight: null, fontName: 'Frank Ruehl Libre', // NotebookTemplate's text
+      strike: false, superscript: false, subscript: false }),
     captureTarget: () => null,
     looks,
     paragraphStyle: computed<FastDocViewParagraphStyleId>(() => 'Normal'),
@@ -108,16 +109,11 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
     paragraph,
     styles,
     editing: {
-      find: () => press((ribbon) => ribbon.editing?.find()),
-      replace: () => press((ribbon) => ribbon.editing?.replace()),
       selectAll: () => press((ribbon) => ribbon.editing?.selectAll()),
     },
-    // References > Footnotes: made in the editor once the notebook is up (a note at its caret, the dialog on its file)
+    // Home's note buttons: made in the editor once the notebook is up (a note at its caret)
     notes: {
       insert: (kind) => press((ribbon) => ribbon.notes?.insert(kind)),
-      goTo: (kind, forward) => press((ribbon) => ribbon.notes?.goTo(kind, forward)),
-      toggleNotes: () => press((ribbon) => ribbon.notes?.toggleNotes()),
-      openDialog: () => press((ribbon) => ribbon.notes?.openDialog()),
     },
     // Insert > Table: in the editor once the notebook is up, at its caret
     table: {

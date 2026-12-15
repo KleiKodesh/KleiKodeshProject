@@ -1,15 +1,15 @@
 /**
- * The notebook editor's ribbon (Word's: tabs, each a row of labelled groups). A group is one file in ./groups named
+ * The notebook editor's ribbon: tabs, each one strip of controls (no captions, two rows at most). A group is one file in ./groups named
  * `<Name>Group.vue`; it is found by itself (import.meta.glob below), so groups are added in parallel without a shared list:
  *
  *   <script lang="ts">
- *   export const ribbonGroup: RibbonGroupMeta = { id: 'font', tab: 'home', order: 20, labelKey: 'fastDocView.ribbon.groups.font' }
+ *   export const ribbonGroup: RibbonGroupMeta = { id: 'text', tab: 'home', order: 20, labelKey: 'fastDocView.textGroup.title' }
  *   </script>
  *   <script setup lang="ts"> const ctx = useRibbonContext() ... </script>
  *
  * Inside: the shared button classes of ribbon.css (ribbon-button, ribbon-split, ribbon-split-main, ribbon-split-arrow,
  * ribbon-field, active), Fluent (MS Office) icons from @iconify-prerendered/vue-fluent, menus by useRibbonMenu, the window
- * by useHostWindow. Strings in both locales (he + en); keys in shortcutRegistry.ts, scope docEditing.
+ * by useHostWindow. Two rows at most; the less used controls inside <RibbonOverflow> (ribbonOverflow.ts), for narrow windows. Strings in both locales (he + en); keys in shortcutRegistry.ts, scope docEditing.
  */
 import { inject, markRaw, provide, ref, type Component, type InjectionKey, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
@@ -22,17 +22,38 @@ import type { FastDocViewParagraph } from '../useFastDocViewParagraph'
 import type { FastDocViewStyles } from '../useFastDocViewStyles'
 import type { FastDocViewTableCommand } from '@/webview-host/notebooksApi'
 
-/** Word's tabs, in Word's order; a tab shows once a group is on it (Home first). */
-export const RIBBON_TABS = ['home', 'insert', 'layout', 'references', 'review', 'view'] as const
+/** Word's tabs, in Word's order, with 'more' (clipboard, the notebook and its file, the reading toolbar). A tab shows once a group is on it. */
+export const RIBBON_TABS = ['home', 'insert', 'layout', 'references', 'review', 'view', 'more'] as const
 export type RibbonTabId = (typeof RIBBON_TABS)[number]
+
+/**
+ * The open tab, kept by the notebook's view: the ribbon over a notebook not made yet and the editor's are two components,
+ * and hiding the ribbon unmounts it. Without a provider (no notebook view) the ribbon keeps its own.
+ */
+const OPEN_TAB: InjectionKey<Ref<RibbonTabId>> = Symbol('fastDocViewRibbonTab')
+export const provideRibbonTab = () => provide(OPEN_TAB, ref<RibbonTabId>('home'))
+export const useRibbonTab = (): Ref<RibbonTabId> => inject(OPEN_TAB, () => ref<RibbonTabId>('home'), true)
+
+/** Delete Notebook (More): given by the notebook's view, to its ribbons; none for a document that is no notebook. */
+export interface NotebookDelete {
+  /** The notebook has a file to delete. */
+  available: Readonly<Ref<boolean>>
+  /** Asks (the Recycle Bin or for good), then deletes; `putCaretBack` when the notebook stays. */
+  ask(putCaretBack?: () => void): void
+}
+const NOTEBOOK_DELETE: InjectionKey<NotebookDelete> = Symbol('notebookDelete')
+export const provideNotebookDelete = (notebook: NotebookDelete) => provide(NOTEBOOK_DELETE, notebook)
+export const useNotebookDelete = (): NotebookDelete | null => inject(NOTEBOOK_DELETE, null)
 
 export interface RibbonGroupMeta {
   id: string
   tab: RibbonTabId
-  /** Place in its tab, low first (Word's Home: clipboard 10, font 20, paragraph 30, styles 40, editing 50). */
+  /** Place in its tab, low first (a tab draws them as one strip; the one with the overflow last). */
   order: number
-  /** i18n key of the label under the group. */
+  /** i18n key of the group's name (read by screen readers; not drawn). */
   labelKey: string
+  /** Its controls are laid out by the strip: in two rows, column by column (a group that draws its own rows: not set). */
+  twoRows?: boolean
 }
 
 export interface RibbonGroupEntry extends RibbonGroupMeta { component: Component }
@@ -41,7 +62,7 @@ export interface RibbonGroupEntry extends RibbonGroupMeta { component: Component
 export type RibbonFormatting = Pick<FastDocViewFormatting, 'runLooks' | 'captureTarget' | 'looks' | 'paragraphStyle' | 'lastColor' | 'lastHighlight'
   | 'toggle' | 'applyColor' | 'applyHighlight' | 'applyFontSize' | 'applyStyle' | 'clearFormatting' | 'withKeys'
   | 'toggleStrike' | 'toggleVertAlign' | 'applyUnderlineStyle' | 'applyFontName' | 'growFont' | 'changeCase' | 'openFontDialog'>
-/** Home > Paragraph: the paragraph's look and the group's actions (a notebook not made yet hands a stand-in: useNotebookDraftRibbon). */
+/** Home's paragraph controls: the paragraph's look and the actions (a notebook not made yet hands a stand-in: useNotebookDraftRibbon). */
 export type RibbonParagraph = Pick<FastDocViewParagraph, 'looks' | 'showMarks' | 'visualAlignment' | 'align' | 'setDirection' | 'toggleBullets'
   | 'toggleNumbering' | 'applyBullet' | 'applyNumbering' | 'applyMultilevel' | 'lastBullet' | 'lastNumber' | 'indent' | 'sort' | 'lineSpacing'
   | 'toggleSpace' | 'lastShading' | 'shade' | 'lastBorder' | 'border' | 'borderLit' | 'openDialog' | 'withKeys'>
@@ -52,11 +73,11 @@ export type RibbonClipboard = Pick<FastDocViewClipboard, 'pasteFromClipboard' | 
 export interface FastDocViewRibbonContext {
   formatting: RibbonFormatting
   clipboard: RibbonClipboard | null
-  /** Home > Editing: the page's find bar (Ctrl+F / Ctrl+H) and the editor's select all. */
+  /** More: the editor's select all. */
   editing: FastDocViewRibbonEditing | null
-  /** References > Footnotes: insert, go to, show the notes pane, the Footnote and Endnote dialog. */
+  /** Home: insert a note. */
   notes: FastDocViewRibbonNotes | null
-  /** Home > Paragraph: lists, indent, sort, marks, alignment, direction, spacing, shading, borders, the Paragraph dialog. */
+  /** Lists, indent, sort, marks, alignment, direction, spacing, shading, borders, the dialog. */
   paragraph: RibbonParagraph | null
   /** Home > Styles: the Quick Style gallery, the paragraph's style lit, a pick applied over the selection. */
   styles: FastDocViewStyles | null
@@ -74,18 +95,12 @@ export interface FastDocViewRibbonTable {
 export interface FastDocViewRibbonNotes {
   /** A note of `kind` at the caret (Ctrl+Alt+F / Ctrl+Alt+D), its editor opened on it. */
   insert(kind: 'footnote' | 'endnote'): void
-  /** Word's Next Footnote menu: the caret to the next / previous reference of `kind`. */
-  goTo(kind: 'footnote' | 'endnote', forward: boolean): void
-  /** Word's Show Notes: the notes pane shown / hidden. */
-  toggleNotes(): void
-  /** The group's launcher: Word's "Footnote and Endnote" dialog. */
-  openDialog(): void
 }
 
 export interface FastDocViewRibbonEditing {
-  find(): void
-  replace(): void
   selectAll(): void
+  /** The caret or selection now; call the result to put it back (a dialog took the focus, and the text focused alone puts it at the start). */
+  keepCaret?(): () => void
 }
 
 const CONTEXT: InjectionKey<FastDocViewRibbonContext> = Symbol('fastDocViewRibbon')
@@ -124,8 +139,15 @@ export function useRibbonMenu() {
   }, { capture: true })
   // placed under its control at open; the layout moving (a resize) would leave it behind, so it closes
   useEventListener(hostWindow, 'resize', () => { if (menuRef.value?.isOpen()) menuRef.value.hide() })
-  function openMenu(event: MouseEvent, items: ContextMenuItem[]) {
-    const pressed = event.currentTarget as HTMLElement
+  useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || !menuRef.value?.isOpen()) return
+    event.stopImmediatePropagation() // the overflow panel and the page listen here too: one Esc closes the menu only
+    event.preventDefault()
+    menuRef.value.hide()
+  }, { capture: true })
+  /** Under the control pressed (its event, or the element itself when items were awaited: an event forgets its currentTarget). */
+  function openMenu(from: MouseEvent | HTMLElement, items: ContextMenuItem[]) {
+    const pressed = ('currentTarget' in from ? from.currentTarget : from) as HTMLElement
     const anchor = (pressed.closest('.ribbon-split, .ribbon-field') ?? pressed) as HTMLElement
     if (closedByPressOn === anchor) {
       closedByPressOn = null

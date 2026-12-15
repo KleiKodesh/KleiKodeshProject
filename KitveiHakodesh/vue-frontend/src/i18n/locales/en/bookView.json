@@ -271,7 +271,7 @@
     "cleanMenuQuotes": "Remove quotation marks",
     "cleanResume": "Enable cleaning",
     "cleanText": "Clean text",
-    "cleanTextOptions": "What to clean",
+    "cleanTextOptions": "Hide vowel points, punctuation and cantillation marks",
     "displaySettings": "Display settings (font, size, spacing)",
     "displayLines": "Text",
     "displayCommentary": "Commentary",

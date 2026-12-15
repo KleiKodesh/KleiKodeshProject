@@ -1,5 +1,5 @@
 /**
- * Editing mode's Home > Clipboard group: paste (the page never pastes by itself), the paste options, and the Format Painter.
+ * Editing mode's More > Clipboard group: paste (the page never pastes by itself), the paste options, and the Format Painter.
  *
  * Paste, as VS Code: the editing host's `paste` event is handled and stopped (clipboardUtils.ts createClipboardPasteEvent ->
  * setHandled: preventDefault + stopImmediatePropagation), its text/plain and text/html read, and the editor makes one edit of

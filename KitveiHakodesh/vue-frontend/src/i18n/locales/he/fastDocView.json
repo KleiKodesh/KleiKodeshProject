@@ -102,7 +102,6 @@
   "pageNumberRight": "ימין",
   "pageNumberHebrew": "מספר עברי (א, ב, ג)",
   "findReplace": {
-    "toggleReplace": "החלפה",
     "replacePlaceholder": "החלף ב...",
     "replace": "החלף (Enter)",
     "replaceAll": "החלף הכול",
@@ -112,7 +111,7 @@
     "failed": "ההחלפה נכשלה"
   },
   "formatBar": {
-    "toggle": "סרגל עיצוב",
+    "toggle": "הצגה / הסתרה של רצועת הכלים",
     "title": "עיצוב",
     "bold": "מודגש",
     "italic": "נטוי",
@@ -174,6 +173,7 @@
     "hint": "Ctrl+Enter שומר"
   },
   "ribbon": {
+    "more": "עוד פקודות",
     "title": "רצועת הכלים",
     "tabs": {
       "home": "בית",
@@ -181,7 +181,9 @@
       "layout": "פריסה",
       "references": "הפניות",
       "review": "סקירה",
-      "view": "תצוגה"
+      "navigate": "ניווט",
+      "view": "תצוגה",
+      "more": "עוד"
     }
   },
   "tableGroup": {
@@ -189,6 +191,9 @@
     "insert": "הוספת טבלה",
     "size": "טבלה: {columns} עמודות, {rows} שורות",
     "delete": "מחיקת הטבלה"
+  },
+  "textGroup": {
+    "title": "גופן, פסקה והערות"
   },
   "footnotesGroup": {
     "title": "הערות שוליים",
@@ -203,7 +208,6 @@
       "previousEndnote": "הערת הסיום הקודמת"
     },
     "showNotes": "הצג הערות",
-    "dialog": "הערות שוליים והערות סיום",
     "location": "מיקום",
     "footnotes": "הערות שוליים",
     "endnotes": "הערות סיום",
@@ -233,14 +237,10 @@
       "hebrew2": "א, ב, ג, ... ת, תא (אותיות)"
     },
     "applyTo": "החל שינויים על: כל המסמך",
-    "apply": "החל",
-    "cancel": "ביטול",
     "notChanged": "הגדרות ההערות לא שונו",
     "noMore": "אין עוד הערות מסוג זה בכיוון זה"
   },
   "editingGroup": {
-    "title": "עריכה",
-    "find": "חיפוש",
     "replace": "החלפה",
     "selectAll": "בחר הכל"
   },
@@ -268,7 +268,6 @@
     "subscript": "כתב תחתי",
     "superscript": "כתב עילי",
     "underlineMenu": "סגנון קו תחתון",
-    "dialog": "גופן",
     "style": "סגנון גופן",
     "styles": {
       "regular": "רגיל",
@@ -303,6 +302,7 @@
     }
   },
   "paragraphGroup": {
+    "lists": "תבליטים ומספור",
     "title": "פסקה",
     "bullets": "תבליטים",
     "bulletLibrary": "ספריית תבליטים",
@@ -359,7 +359,6 @@
       "hebrew": "א. / 1. / i."
     },
     "dialog": {
-      "title": "פסקה",
       "general": "כללי",
       "alignment": "יישור:",
       "direction": "כיוון:",
@@ -387,20 +386,17 @@
         "multiple": "מרובה"
       },
       "cm": "ס\"מ",
-      "points": "נק'",
-      "ok": "אישור",
-      "cancel": "ביטול"
+      "points": "נק'"
     }
   },
   "stylesGroup": {
-    "title": "סגנונות",
     "gallery": "גלריית סגנונות",
     "more": "כל הסגנונות",
     "sample": "אבגדה",
     "names": {
       "normal": "רגיל",
       "heading": "כותרת {level}",
-      "title": "כותרת ראשית",
+      "title": "כותרת טקסט",
       "subtitle": "כותרת משנה",
       "quote": "ציטוט",
       "intenseQuote": "ציטוט מודגש",

@@ -391,8 +391,7 @@ defineExpose({ focus: focusInput })
 .search-bar {
   position: absolute;
   z-index: 9999;
-  /* a host with a bar of its own at its top (the notebook's ribbon) sets the offset: the find bar never covers it */
-  top: calc(4px + var(--reading-search-bar-top-offset, 0px));
+  top: 4px;
   inset-inline-end: 0;
   inset-inline-start: 0;
   margin: 0 auto;
@@ -413,7 +412,9 @@ defineExpose({ focus: focusInput })
 .search-bar.has-below { flex-wrap: wrap; }
 
 .below-row {
-  flex-basis: 100%;
+  /* as wide as the first row, and no part of the bar's own (fit-content) width: a wrapped row's width is added to the first's */
+  width: 0;
+  min-width: 100%;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -450,7 +451,7 @@ defineExpose({ focus: focusInput })
   height: 24px;
 }
 
-.search-input::placeholder { color: var(--text-secondary); }
+.search-input::placeholder { color: color-mix(in srgb, var(--text-secondary) 60%, transparent); }
 .search-input::-webkit-search-cancel-button { filter: grayscale(1) opacity(0.4); }
 
 .match-count {

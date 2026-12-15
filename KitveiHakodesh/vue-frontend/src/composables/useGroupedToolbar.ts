@@ -50,6 +50,8 @@ export function useGroupedToolbar<Key extends string>(
   isVertical: ComputedRef<boolean>,
   /** True while the more button shows anyway (menu-only controls) - see useToolbarOverflow. */
   moreAlwaysShown?: () => boolean,
+  /** The length the shown controls take when their widths do not add up (two rows) - see keysToCollapse. */
+  lengthOf?: () => ((shown: readonly Key[]) => number) | null,
 ) {
   const byKey = new Map(items.map((it) => [it.key, it]))
   const order = items.map((it) => it.key)
@@ -62,6 +64,7 @@ export function useGroupedToolbar<Key extends string>(
     isVertical,
     (key: Key) => itemWidth(byKey.get(key)),
     moreAlwaysShown,
+    lengthOf,
   )
 
   /** The collapsed controls in toolbar order (the "more" menu's rows). */

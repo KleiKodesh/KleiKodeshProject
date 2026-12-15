@@ -10,23 +10,25 @@
  * in order), then the page shows it with the caret where the typing ended. The editor's ribbon shows over it at once
  * (useNotebookDraftRibbon): a press makes the notebook as the first key does and runs on the editor once it is up.
  */
-import { nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import FastDocViewPage from '@/features/fast-doc-view/FastDocViewPage.vue'
 import FastDocViewRibbon from '@/features/fast-doc-view/ribbon/FastDocViewRibbon.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import { provideNotebookDelete, provideRibbonTab } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
 import type { FastDocViewRibbonContext } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
-import { useSettingsStore } from '@/stores/settingsStore'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { useNotebookDraftRibbon, type NotebookDraftLooks, type NotebookRibbonCommand } from './useNotebookDraftRibbon'
 import type { FastDocViewEditingSession, FastDocViewEditorHooks } from '@/features/fast-doc-view/fastDocViewEditing'
-import { useNotebookDocument, type NotebookLocation } from './useNotebookDocument'
+import { NotebookNotDeleted, useNotebookDocument, type NotebookLocation } from './useNotebookDocument'
 import type { FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import { useNotebookNotices } from './useNotebookNotices'
 
 const props = defineProps<{ location: NotebookLocation }>()
+const emit = defineEmits<{ /** The notebook was deleted (here or in another window): nothing left to show. */ deleted: [] }>()
 
 const hostWindow = useHostWindow()
 // windowed: the page reads the blocks it shows from the shared copy; the notebook never reads them all
@@ -65,7 +67,6 @@ let draftComposing = false
 
 // ---- The ribbon over the draft: its presses make the notebook, then run on the editor's ribbon once it is up ----
 
-const settingsStore = useSettingsStore()
 const draftRibbon = useNotebookDraftRibbon(pressRibbon, draftLooks)
 const pressedMeanwhile: NotebookRibbonCommand[] = []
 /** The page's ribbon actions (set by the page) and whether its editor took the notebook over: presses run then. */
@@ -336,6 +337,52 @@ function endHandOver() {
   stopHandOverKeys = null
 }
 
+provideRibbonTab()
+
+// ---- Delete Notebook (the ribbon's More tab): asked first, the Recycle Bin or for good ----
+const askingDelete = ref(false)
+let putCaretBack: (() => void) | undefined
+/** Answered with a key that may still be held: its repeats are not typed in the text. */
+let answerKeyHeld = false
+if (!props.location.filePath) provideNotebookDelete({        // a file of the user's own is no notebook: not deleted from here
+  available: computed(() => !!session.value),
+  ask: (caret) => { putCaretBack = caret; askingDelete.value = true },
+})
+// the caret stays in the text behind the dialog: nothing is typed there while it asks
+useEventListener(hostWindow, 'beforeinput', (event: InputEvent) => {
+  if (!askingDelete.value) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+}, { capture: true })
+useEventListener(hostWindow, 'keyup', () => { answerKeyHeld = false }, { capture: true })
+useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
+  if (!event.repeat) { answerKeyHeld = false; return }
+  if (!answerKeyHeld) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+}, { capture: true })
+async function endDeleteQuestion() {
+  askingDelete.value = false
+  answerKeyHeld = true
+  await nextTick() // the dialog gives the focus back first
+  putCaretBack?.()
+  putCaretBack = undefined
+}
+notebook.onDeleted(() => emit('deleted'))
+async function deleteNotebook(permanent: boolean) {
+  await endDeleteQuestion()
+  try {
+    await flushEditor()
+    await notebook.remove(permanent)
+  } catch (error) {
+    const reason = messageOf(error)
+    if (error instanceof NotebookNotDeleted && reason === 'cancelled') return
+    console.error('[notebooks] deleting the notebook failed', error)
+    const known = error instanceof NotebookNotDeleted && (reason === 'busy' || reason === 'noRecycleBin')
+    showToast(known ? t(`notebooks.delete.${reason}`) : t('notebooks.delete.failed', { message: reason }), { variant: 'error', duration: 6000 })
+  }
+}
+
 // Leaving the notebook / the app closing: the editor's typing first, then saved (the journal keeps the edits when this cannot finish).
 onBeforeUnmount(() => {
   endHandOver()
@@ -355,11 +402,16 @@ function saveNow(event: KeyboardEvent) {
 
 <template>
   <div class="notebook-fast-doc-view" ref="rootElement" @keydown="saveNow">
+    <ConfirmDialog
+      v-if="askingDelete" :title="$t('notebooks.delete.title', { title: props.location.title })" :desc="$t('notebooks.delete.text')"
+      :extra-label="$t('notebooks.delete.recycle')" :confirm-label="$t('notebooks.delete.permanent')" enter-action="extra" take-focus
+      @extra="deleteNotebook(false)" @confirm="deleteNotebook(true)" @cancel="endDeleteQuestion"
+    />
     <!-- keyed by the file: FastDocViewPage reads its file once -->
     <FastDocViewPage v-if="session" :key="session.filePath" :editing="session" />
     <!-- the editor's ribbon over a notebook not made yet (same component and actions; a press makes the notebook) -->
     <FastDocViewRibbon
-      v-if="!session && !notebook.isLoading.value && !props.location.filePath && settingsStore.fastDocViewFormatBar"
+      v-if="!session && !notebook.isLoading.value && !props.location.filePath"
       :formatting="draftRibbon.formatting" :clipboard="draftRibbon.clipboard" :editing="draftRibbon.editing" :notes="draftRibbon.notes" :paragraph="draftRibbon.paragraph" :styles="draftRibbon.styles" :table="draftRibbon.table"
     />
     <div

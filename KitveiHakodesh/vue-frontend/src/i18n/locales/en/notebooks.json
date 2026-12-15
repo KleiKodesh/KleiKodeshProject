@@ -1,5 +1,15 @@
 {
   "spelling": { "ignore": "Ignore", "noSuggestions": "(No spelling suggestions)", "loading": "Looking for suggestions...", "suggestions": "Suggestions" },
+  "delete": {
+    "button": "Delete notebook",
+    "title": "Delete the notebook \"{title}\"?",
+    "text": "You can move it to the Recycle Bin (and restore it from there), or delete it permanently.\nA permanent delete cannot be undone.",
+    "recycle": "Move to Recycle Bin",
+    "permanent": "Delete permanently",
+    "busy": "The notebook was not deleted: it is open in another program (Word). Close it there and try again.",
+    "noRecycleBin": "The notebook was not deleted: this drive has no Recycle Bin. It can only be deleted permanently.",
+    "failed": "Deleting the notebook failed: {message}"
+  },
   "tabTitle": "Notebook - {title}",
   "firstRunTitle": "Where should your notes be kept?",
   "firstRunText": "Each book in the catalog gets its own notebook: a Word file in the same folders as the catalog, so you can also open it from disk or in Word. Files and folders are created only once you write in a notebook.",

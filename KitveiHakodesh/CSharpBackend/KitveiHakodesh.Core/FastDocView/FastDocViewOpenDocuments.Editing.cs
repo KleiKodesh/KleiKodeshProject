@@ -221,7 +221,7 @@ public sealed class FastDocViewQuickStylesArgs
 }
 
 /// <summary>
-/// A gallery entry: <see cref="Apply"/> is what the "style" edit takes (the Word name; HeadingN for a notebook heading the document
+/// A gallery entry: <see cref="Apply"/> is what the "style" edit takes (the Word name; HeadingN / Title / Subtitle for a notebook style the document
 /// does not define yet - the edit adds it); <see cref="Id"/> the style id a paragraph's look names (null until the style exists).
 /// Look: size in half-points (0 = the default), color RRGGBB or null, font or null.
 /// </summary>
@@ -689,8 +689,20 @@ public sealed partial class FastDocViewOpenDocuments
                 string name = Notebooks.NotebookTemplate.StyleName($"Heading{level}")!;
                 int found = styles.FindIndex(style => string.Equals(style.Name, name, StringComparison.OrdinalIgnoreCase));
                 if (found >= 0) { at = found + 1; continue; }
-                // the look NotebookTemplate.HeadingStyle gives it: bold, 18 / 16 / 14 pt
-                styles.Insert(at++, new FastDocViewQuickStyle { Name = name, Apply = $"Heading{level}", Bold = true, SizeHalfPoints = level switch { 1 => 36, 2 => 32, _ => 28 } });
+                // the look NotebookTemplate.HeadingStyle gives it
+                styles.Insert(at++, new FastDocViewQuickStyle { Name = name, Apply = $"Heading{level}", Bold = true, FontName = Notebooks.NotebookTemplate.HeadingFont, SizeHalfPoints = Notebooks.NotebookTemplate.HeadingHalfPoints(level) });
+            }
+            // then Title and Subtitle, in the look NotebookTemplate.TitleStyle gives them
+            foreach (string name in new[] { "Title", "Subtitle" })
+            {
+                int found = styles.FindIndex(style => string.Equals(style.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (found >= 0) { at = found + 1; continue; }
+                bool subtitle = name == "Subtitle";
+                styles.Insert(at++, new FastDocViewQuickStyle
+                {
+                    Name = name, Apply = name, Color = subtitle ? Notebooks.NotebookTemplate.SubtitleColor : null,
+                    SizeHalfPoints = subtitle ? Notebooks.NotebookTemplate.SubtitleHalfPoints : Notebooks.NotebookTemplate.TitleHalfPoints,
+                });
             }
             return styles.ToArray();
         });

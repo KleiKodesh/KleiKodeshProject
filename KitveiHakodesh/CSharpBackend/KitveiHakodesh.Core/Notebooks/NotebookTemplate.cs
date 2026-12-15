@@ -14,13 +14,15 @@ internal static class NotebookTemplate
     private const string W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
     /// <summary>
-    /// The definition of a paragraph style the notebook editor uses (Heading1-6: 4-6 come with a paste of HTML h4-h6), whole, with its namespace declared on it:
+    /// The definition of a paragraph style the notebook editor uses (Title, Subtitle, Heading1-6: 4-6 come with a paste of HTML h4-h6), whole, with its namespace declared on it:
     /// for a notebook made before the template had it (FastDocView adds it to the styles part with the style edit), based on
     /// and followed by <paramref name="basedOnStyleId"/> (the document's default paragraph style; none when null). Null for
     /// other ids (Normal is in every notebook).
     /// </summary>
     public static string? StyleDefinition(string? styleId, string? basedOnStyleId) => styleId switch
     {
+        "Title" => TitleStyle(subtitle: false, prefixDeclared: false, basedOnStyleId),
+        "Subtitle" => TitleStyle(subtitle: true, prefixDeclared: false, basedOnStyleId),
         "Heading1" => HeadingStyle(1, prefixDeclared: false, basedOnStyleId),
         "Heading2" => HeadingStyle(2, prefixDeclared: false, basedOnStyleId),
         "Heading3" => HeadingStyle(3, prefixDeclared: false, basedOnStyleId),
@@ -31,7 +33,7 @@ internal static class NotebookTemplate
     };
 
     /// <summary>
-    /// The Word name of a notebook style the page names by id: "Normal", "heading 1".."heading 6" (Word's built-in names, which
+    /// The Word name of a notebook style the page names by id: "Normal", "heading 1".."heading 6", "Title", "Subtitle" (Word's built-in names, which
     /// a localized Word keeps while it changes the ids); null / "" = Normal. Other ids are passed on as names.
     /// </summary>
     public static string? StyleName(string? styleId) => styleId switch
@@ -46,17 +48,46 @@ internal static class NotebookTemplate
         _ => styleId,
     };
 
-    /// <summary>Word's built-in "heading N" (id HeadingN, outline level N-1) in the notebook's look: bold, larger, kept with the next paragraph.</summary>
+    // The book view's defaults (settingsStore.ts DEFAULTS, lines view): text Frank Ruehl Libre at 120% of the page's 13 px
+    // (15.6 px = 11.7 pt: 12 pt, Word's nearest usual size), headings Heebo bold at the browser's sizes (h1-h6: 2, 1.5, 1.17, 1,
+    // 0.83, 0.67 em), a line under h1. Notes are 10 pt in the text's font (FastDocView's DocxNoteEditor): the commentary's
+    // default, the same font at 100% (13 px = 9.75 pt).
+    public const string TextFont = "Frank Ruehl Libre";
+    public const string HeadingFont = "Heebo";
+    private const int TextHalfPoints = 24;
+
+    /// <summary>Heading <paramref name="level"/>'s size in half points.</summary>
+    public static int HeadingHalfPoints(int level) => level switch { 1 => 48, 2 => 36, 3 => 28, 4 => 24, 5 => 20, _ => 16 };
+
+    private static string Fonts(string name) => $"<w:rFonts w:ascii=\"{name}\" w:hAnsi=\"{name}\" w:cs=\"{name}\"/>";
+
+    /// <summary>Word's built-in "heading N" (id HeadingN, outline level N-1) in the book view's look, kept with the next paragraph.</summary>
     private static string HeadingStyle(int level, bool prefixDeclared, string? basedOnStyleId)
     {
-        int size = level switch { 1 => 36, 2 => 32, 3 => 28, _ => 26 };
+        int size = HeadingHalfPoints(level);
         int before = level == 1 ? 360 : 240;
         string namespaceDeclaration = prefixDeclared ? "" : $" xmlns:w=\"{W}\"";
         return $"<w:style{namespaceDeclaration} w:type=\"paragraph\" w:styleId=\"Heading{level}\"><w:name w:val=\"heading {level}\"/>"
                + (basedOnStyleId is null ? "" : $"<w:basedOn w:val=\"{System.Security.SecurityElement.Escape(basedOnStyleId)}\"/><w:next w:val=\"{System.Security.SecurityElement.Escape(basedOnStyleId)}\"/>")
                + "<w:qFormat/>"
-               + $"<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before=\"{before}\" w:after=\"120\"/><w:outlineLvl w:val=\"{level - 1}\"/></w:pPr>"
-               + $"<w:rPr><w:b/><w:bCs/><w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/></w:rPr></w:style>";
+               + $"<w:pPr><w:keepNext/><w:keepLines/>{(level == 1 ? "<w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"3\" w:color=\"BFBFBF\"/></w:pBdr>" : "")}<w:spacing w:before=\"{before}\" w:after=\"120\"/><w:outlineLvl w:val=\"{level - 1}\"/></w:pPr>"
+               + $"<w:rPr>{Fonts(HeadingFont)}<w:b/><w:bCs/><w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/></w:rPr></w:style>";
+    }
+
+    public const int TitleHalfPoints = 56, SubtitleHalfPoints = 28;
+    public const string SubtitleColor = "595959";
+
+    /// <summary>Word's built-in "Title" and "Subtitle" (no outline level: not in the table of contents): big and plain, and under it small, grey and spaced out, in the text's font.</summary>
+    private static string TitleStyle(bool subtitle, bool prefixDeclared, string? basedOnStyleId)
+    {
+        string name = subtitle ? "Subtitle" : "Title";
+        string escaped = System.Security.SecurityElement.Escape(basedOnStyleId ?? "") ?? "";
+        int size = subtitle ? SubtitleHalfPoints : TitleHalfPoints;
+        return $"<w:style{(prefixDeclared ? "" : $" xmlns:w=\"{W}\"")} w:type=\"paragraph\" w:styleId=\"{name}\"><w:name w:val=\"{name}\"/>"
+               + (basedOnStyleId is null ? "" : $"<w:basedOn w:val=\"{escaped}\"/><w:next w:val=\"{escaped}\"/>")
+               + "<w:qFormat/>"
+               + (subtitle ? "<w:pPr><w:spacing w:after=\"160\"/></w:pPr>" : "<w:pPr><w:spacing w:after=\"80\" w:line=\"240\" w:lineRule=\"auto\"/><w:contextualSpacing/></w:pPr>")
+               + $"<w:rPr>{(subtitle ? $"<w:color w:val=\"{SubtitleColor}\"/><w:spacing w:val=\"15\"/>" : "<w:spacing w:val=\"-10\"/>")}<w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/></w:rPr></w:style>";
     }
 
     /// <summary>Temporaries a crash left (older than an hour, so a write running now keeps its own); a held one stays.</summary>
@@ -101,12 +132,13 @@ internal static class NotebookTemplate
                 Entry(zip, "word/styles.xml",
                     $"<w:styles xmlns:w=\"{W}\">"
                     + "<w:docDefaults>"
-                    + "<w:rPrDefault><w:rPr><w:rFonts w:ascii=\"David\" w:hAnsi=\"David\" w:cs=\"David\"/><w:rtl/>"
-                    + "<w:sz w:val=\"26\"/><w:szCs w:val=\"26\"/><w:lang w:val=\"he-IL\" w:bidi=\"he-IL\"/></w:rPr></w:rPrDefault>"
+                    + "<w:rPrDefault><w:rPr>" + Fonts(TextFont) + "<w:rtl/>"
+                    + $"<w:sz w:val=\"{TextHalfPoints}\"/><w:szCs w:val=\"{TextHalfPoints}\"/><w:lang w:val=\"he-IL\" w:bidi=\"he-IL\"/></w:rPr></w:rPrDefault>"
                     + "<w:pPrDefault><w:pPr><w:bidi/><w:spacing w:after=\"120\" w:line=\"300\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault>"
                     + "</w:docDefaults>"
                     + "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style>"
                     + HeadingStyle(1, prefixDeclared: true, "Normal") + HeadingStyle(2, prefixDeclared: true, "Normal") + HeadingStyle(3, prefixDeclared: true, "Normal")
+                    + TitleStyle(subtitle: false, prefixDeclared: true, "Normal") + TitleStyle(subtitle: true, prefixDeclared: true, "Normal")
                     + "</w:styles>");
                 Entry(zip, "word/document.xml",
                     $"<w:document xmlns:w=\"{W}\"><w:body>"

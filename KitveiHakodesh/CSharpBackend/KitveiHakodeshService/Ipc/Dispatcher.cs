@@ -549,6 +549,14 @@ public sealed class Dispatcher(
                         : new OkOrErrorResult { Error = revealError }));
                 }
 
+                // Delete a notebook (dev only: the app does it itself, in the user's process) - the rules in Core.
+                case "deleteNotebookFile":
+                {
+                    var a = MsgPack.De<DeleteNotebookFileArgs>(req.Args);
+                    string? deleteError = NotebookFileDeletion.Delete(a.Folder, a.FilePath, a.Permanent);
+                    return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = deleteError is null, Error = deleteError }));
+                }
+
                 // PDF viewer TOC autosave — the dev-mode equivalent of the hosted "writePdfTail"
                 // bridge action. Same path checks as a shell-open, then Core's tail writer.
                 case "writePdfTail":
