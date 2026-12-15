@@ -865,7 +865,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
     await waitFor('pages drawn', () => page.evaluate(() => document.querySelectorAll('.paged-block[data-block] [data-fast-doc-view-text-root], .paged-block[data-block][data-fast-doc-view-text-root]').length > 0), 30_000)
     await shot('05-pages')
-    await page.locator('.paged-block[data-block]:visible').last().click()
+    // the last body paragraph (the endnotes drawn after the text are not text to click into)
+    await page.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible').last().click()
     await page.keyboard.press('Control+End')
     await page.keyboard.type('בעמודים', { delay: 15 })
     await settle()
@@ -978,6 +979,51 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await shot('06-pages-typed')
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     return `key ${fmt(median(keys))} ms median, Enter relayout ${fmt(relayout)} ms`
+  })
+
+  await check('notebook: Pages view - a drag from the text into the endnotes selects up to the text\'s end (Word), and a key replaces it', async () => {
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+    await waitFor('the endnotes drawn after the text', () => page.evaluate(() => !!document.querySelector('.paged-block[data-block] > .paged-endnote')), 30_000)
+    await page.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible').last().click()
+    await page.keyboard.press('Control+End')
+    await page.keyboard.type(' גרירה', { delay: 15 })
+    await settle()
+    const before = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
+    if (!before?.endsWith(' גרירה')) throw new Error(`the typed word: last paragraph ${JSON.stringify(before)}`)
+    // from inside the word (after its first letter) to the endnote's middle, with the mouse
+    const points = await page.evaluate(() => {
+      const roots = [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')]
+      const root = roots.at(-1)
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+      let node = null, last = null
+      while ((node = walker.nextNode())) if (node.data.includes('גרירה')) last = node
+      if (!last) return null
+      const range = document.createRange()
+      const at = last.data.lastIndexOf('גרירה') + 1
+      range.setStart(last, at); range.setEnd(last, at + 1)
+      const letter = range.getBoundingClientRect()
+      const note = document.querySelector('.paged-block[data-block] > .paged-endnote').getBoundingClientRect()
+      return { from: { x: letter.left + letter.width / 2, y: letter.top + letter.height / 2 }, to: { x: note.left + note.width / 2, y: note.top + Math.min(note.height / 2, 8) } }
+    })
+    if (!points) throw new Error('the typed word is not drawn on the pages')
+    await page.mouse.move(points.from.x, points.from.y)
+    await page.mouse.down()
+    await page.mouse.move(points.to.x, points.to.y, { steps: 8 })
+    await page.mouse.up()
+    await page.keyboard.type('ש', { delay: 15 })
+    // the selection ran from inside the word (after its first or second letter, as the click fell) to the text's end
+    await waitFor('the key replaced the selection up to the text\'s end', async () => {
+      const last = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
+      return last === before.slice(0, -4) + 'ש' || last === before.slice(0, -5) + 'ש' || last === before.slice(0, -3) + 'ש'
+    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: before ${JSON.stringify(before)}, now ${JSON.stringify((await pageParagraphs(page)).slice(-2))}`) })
+    if ((await pageParagraphs(page)).some((p) => p.includes('הערת סיום'))) throw new Error('endnote text drawn as a body paragraph')
+    // the paragraph back as it was before the test: its added letters taken back with Backspace (the caret is after the key)
+    const original = before.slice(0, -' גרירה'.length)
+    const now = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
+    for (let i = 0; i < now.length - original.length; i++) await page.keyboard.press('Backspace')
+    await waitFor('the paragraph as before the test', async () => (await pageParagraphs(page)).filter((p) => p.trim()).at(-1) === original, 15_000)
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    return `last paragraph ${JSON.stringify(before.slice(-12))} -> replaced to the end`
   })
 
   await check('notebook: Ctrl+Backspace over punctuation (VS Code word deletes)', async () => {

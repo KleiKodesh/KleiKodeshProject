@@ -137,8 +137,26 @@ export function useFastDocViewEditor(options: {
     if (!selection || selection.rangeCount === 0) return null
     const range = selection.getRangeAt(0)
     const start = placeOf(range.startContainer, range.startOffset)
-    const end = placeOf(range.endContainer, range.endOffset)
+    const end = placeOf(range.endContainer, range.endOffset) ?? (start ? bodyEndBefore(range.endContainer) : null)
     return start && end ? [start, end] : null
+  }
+
+  /**
+   * A selection end in the endnotes the Pages view draws after the text (not body paragraphs): the end of the last body
+   * paragraph drawn before it, as Word keeps a selection that starts in the text inside the text.
+   */
+  function bodyEndBefore(node: Node): Place | null {
+    const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
+    const endnote = element?.closest<HTMLElement>(BLOCK_ROW)
+    if (!endnote?.querySelector(':scope > .paged-endnote')) return null
+    // the document's last paragraph, drawn or not (the endnotes follow the whole body: withEndnotes)
+    const lastBlock = count() - 1
+    const lastText = lastBlock >= 0 && kindAt(lastBlock) === 'paragraph' ? textKnownHere(lastBlock) : undefined
+    if (lastText !== undefined) return { block: lastBlock, offset: lastText.length }
+    const roots = [...host.value?.querySelectorAll<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ?? []]
+    const last = roots.filter((root) => root.compareDocumentPosition(endnote) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1)
+    const row = last?.closest<HTMLElement>(BLOCK_ROW)
+    return last && row ? { block: rowBlock(row), offset: domText(last).length } : null
   }
 
   // ---- The virtual selection (Ctrl+A, Ctrl+Shift+Home / End): its ends, and the DOM selection drawn for it ----
@@ -2324,6 +2342,21 @@ export function useFastDocViewEditor(options: {
     caretToNoteReference,
     /** The caret put at `place` once its row is drawn (a dialog closed: the caret back where it was). */
     caretTo: (place: Place) => caretSoon(place),
+    /** The selection (or the caret, both ends alike) to put back later with selectionTo. */
+    selectionOrCaret: (): [Place, Place] | null => {
+      const places = virtual ? null : selectionPlaces()
+      if (places) return places
+      const caret = caretPlace.value ?? lastCaret
+      return caret ? [caret, caret] : null
+    },
+    /** A selection from selectionOrCaret put back once its rows are drawn (a collapsed one as the caret). */
+    selectionTo: (range: [Place, Place]) => {
+      const [start, end] = range
+      if (start.block === end.block && start.offset === end.offset) { caretSoon(end); return }
+      placeCaretWhenDrawn(end)
+        .then(() => { if (!selectPlaces(start, end)) console.warn('[FastDocView] the selection was not put back: its rows are not drawn', range) })
+        .catch((error) => console.error('[FastDocView] putting the selection back failed', { range, error }))
+    },
     /** The caret (a selection's end), else where it last was: where Next Footnote counts from. */
     caretOrLast: (): Place | null => (virtual ? null : selectionPlaces()?.[1]) ?? caretPlace.value ?? lastCaret,
     /** Select all (the context menu's too): the whole document, as a virtual selection. */

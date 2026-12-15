@@ -1361,19 +1361,20 @@ onScopeDispose(fastDocument.onNotesChanged(() => fastNotes.reload()))
 
 // ── Footnotes in editing mode: insert (doc.insertFootnote), and the note editor (a new note, a clicked reference) ──
 /** The note the editor is open on: its paragraph, its place among the paragraph's references, its number and text. */
-/** The caret when a note dialog (the note editor, Footnote and Endnote) opened: put back when it closes - focusing the text alone puts it at the start. */
-let noteDialogCaret: { block: number; offset: number } | null = null
+/** The selection (or caret) when a note dialog (the note editor, Footnote and Endnote) opened: put back when it closes - focusing the text alone puts it at the start. */
+let noteDialogCaret: [{ block: number; offset: number }, { block: number; offset: number }] | null = null
 const noteEditing = ref<{ block: number; ordinal: number; noteId: number; number: number; lines: string[] } | null>(null)
 let noteEditorRequest = 0
 async function openNoteEditor(block: number, ordinal: number, number: number) {
   if (!props.editing) return
   const request = ++noteEditorRequest
-  noteDialogCaret = editor?.caretOrLast() ?? null
+  noteDialogCaret = editor?.selectionOrCaret() ?? null
   try {
     const { lines, noteId } = await props.editing.noteText(block, ordinal)
     if (request === noteEditorRequest) noteEditing.value = { block, ordinal, noteId, number, lines }
   } catch (error) {
     console.error('[FastDocView] reading a note for its editor failed', { block, ordinal, error })
+    if (request === noteEditorRequest) noteDialogCaret = null
   }
 }
 function saveNoteEditor(lines: string[]) {
@@ -1447,11 +1448,12 @@ async function noteBlockOf(kind: FastDocViewNoteKind, fromBlock: number, forward
 const noteDialog = ref<FastDocViewNoteProperties | null>(null)
 async function openNoteDialog() {
   if (!props.editing?.noteProperties) return
-  noteDialogCaret = editor?.caretOrLast() ?? null
+  noteDialogCaret = editor?.selectionOrCaret() ?? null
   try {
     noteDialog.value = await props.editing.noteProperties()
   } catch (error) {
     console.error('[FastDocView] reading the note properties for their dialog failed', error)
+    noteDialogCaret = null
   }
 }
 function applyNoteDialog(kind: FastDocViewNoteKind, value: FastDocViewNoteKindProperties) {
@@ -1465,7 +1467,7 @@ function closeNoteDialog() {
 }
 function backToText() {
   editingHost.value?.focus({ preventScroll: true })
-  if (noteDialogCaret) editor?.caretTo(noteDialogCaret)
+  if (noteDialogCaret) editor?.selectionTo(noteDialogCaret)
   noteDialogCaret = null
 }
 
