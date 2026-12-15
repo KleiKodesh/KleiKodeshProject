@@ -36,6 +36,14 @@ export interface BookFontOverrides {
 }
 
 /**
+ * The text column's width as a CSS length (0 = unlimited). The app zoom is taken back out of it
+ * (--app-zoom, set on <html>): zooming scales the text, the page's margins stay as they are.
+ */
+export function readingColumnMaxWidth(px: number): string {
+  return px > 0 ? `calc(${px}px / var(--app-zoom, 1))` : 'none'
+}
+
+/**
  * The CSS variables (the ones settingsStore.applyCSSVariables sets on <html>) for the fields the
  * book overrides, as an inline style for the book view's root: the variables cascade, so the
  * book's lines and commentaries read the book's values and everything else the global ones.
@@ -55,6 +63,6 @@ export function bookFontCssVars(own: BookFontOverrides | undefined): Record<stri
   if (own.commentaryFontWeight != null) vars['--commentary-font-weight'] = String(own.commentaryFontWeight)
   if (own.commentaryLinePadding != null) vars['--commentary-line-height'] = String(own.commentaryLinePadding)
   if (own.linesContentMaxWidth != null)
-    vars['--lines-content-max-width'] = own.linesContentMaxWidth > 0 ? `${own.linesContentMaxWidth}px` : 'none'
+    vars['--lines-content-max-width'] = readingColumnMaxWidth(own.linesContentMaxWidth)
   return vars
 }

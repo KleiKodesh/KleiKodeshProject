@@ -13,10 +13,10 @@ namespace KitveiHakodeshLib.AppWindow
         // button repositions it.
         private object _toolTipKey;
 
-        /// <summary>Device-scale factor for glyph geometry (1.0 at 96 DPI).</summary>
+        /// <summary>Scale of the caption glyphs, as their buttons' (1.0 at 96 DPI and no page zoom).</summary>
         private float GlyphScale
         {
-            get { return EffectiveDpi / 96f; }
+            get { return (float) (EffectiveDpi / 96.0 * _pageZoom); }
         }
 
         /// <summary>

@@ -5,7 +5,8 @@
  * scoped style.
  */
 .reading-column-line {
-  padding-inline: 12px;
+  /* The page's margins keep their size whatever the app zoom (--app-zoom). */
+  padding-inline: calc(12px / var(--app-zoom, 1));
   max-width: var(--lines-content-max-width, none);
   margin-inline: auto;
   font-family: var(--text-font);
@@ -47,7 +48,7 @@ html[data-fixed-line-height='true'] .reading-column-line font {
    width, not the viewport (split-shell aware). */
 @container app-shell (min-width: 600px) {
   .reading-column-line {
-    padding-inline: 22px;
+    padding-inline: calc(22px / var(--app-zoom, 1));
   }
 }
 /* Headings have their own bold level (the display settings' headings line). */

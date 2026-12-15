@@ -1,8 +1,9 @@
 import { catalogBookTitle } from '@/stores/catalogBookTitle'
 import { computed, ref, watch } from 'vue'
 import { useTabStore } from '@/stores/tabStore'
+import { onDetachedWindowOpened } from '@/composables/detachedWindow/hostWindow'
 import { notifyTabsChanged, notifyTabIcons, hasNativeChromeTabs } from './bridge'
-import { rasterizeTabIcons, rasterizeWidgetTabIcons, widgetTabIconKey } from './rasterizeTabIcons'
+import { hostDrawnScale, rasterizeTabIcons, rasterizeWidgetTabIcons, widgetTabIconKey } from './rasterizeTabIcons'
 import { WIDGET_ITEMS, HIDDEN_WIDGET_ITEMS, findWidgetItem } from '@/features/widgets/widgetItems'
 import type { WidgetId } from '@/features/widgets/widgetWindowStore'
 import { addinTabIconKey, rasterizeAddinTabIcons, rasterizeSiteTabIcons, siteTabIconKey } from './rasterizeSiteTabIcons'
@@ -65,7 +66,7 @@ export function initTabMirror(): void {
       .map((t) => t.localFilePath!))].sort(),
   )
   function sendTabIcons() {
-    const ratio = window.devicePixelRatio || 1
+    const ratio = hostDrawnScale()
     const sites = websitesRef.value
     const addinPaths = openAddinPaths.value
     const addinKey = addinPaths.join('|').toLowerCase()
@@ -85,6 +86,12 @@ export function initTabMirror(): void {
   watch(openAddinPaths, sendTabIcons)
   // devicePixelRatio changes fire as a resize, not as their own event.
   window.addEventListener('resize', sendTabIcons)
+  // The desktop app's own window is hidden and may get no resize: the windows it draws tell too. One opening
+  // also checks again, as the first send may have run before the host applied the saved app zoom.
+  onDetachedWindowOpened((detached) => {
+    sendTabIcons()
+    detached.addEventListener('resize', sendTabIcons)
+  })
 
   /**
    * A widget tab's icon: the widget's document icon (dictionary, calendar, units, a custom

@@ -181,7 +181,8 @@ export function useStripTabDrag(options: {
       layoutFrame = 0
       const mids = tabElements().map((el) => {
         const r = el.getBoundingClientRect()
-        return Math.round(r.left + r.width / 2)
+        // Device pixels: what the host compares with, whatever the zoom and screen scale.
+        return Math.round((r.left + r.width / 2) * (hostWindow.devicePixelRatio || 1))
       })
       reportStripLayout(windowKey, mids, isRtl())
     })
@@ -189,6 +190,8 @@ export function useStripTabDrag(options: {
   watch(tabs, sendLayout, { flush: 'post', immediate: true })
   useResizeObserver(tabsEl, sendLayout)
   useEventListener(tabsEl, 'scroll', sendLayout, { passive: true })
+  // A zoom, another screen's scale or a new window width moves the tabs without resizing their row.
+  useEventListener(hostWindow, 'resize', sendLayout)
   onScopeDispose(() => { if (layoutFrame) hostWindow.cancelAnimationFrame(layoutFrame) })
 
   return { begin, draggingId, dragX, sendLayout }

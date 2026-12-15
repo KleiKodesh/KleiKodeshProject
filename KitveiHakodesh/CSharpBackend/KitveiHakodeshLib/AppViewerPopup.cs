@@ -233,6 +233,7 @@ namespace KitveiHakodeshLib
                 else form.Show();
 
                 await popupView.EnsureCoreWebView2Async(_webView.CoreWebView2.Environment);
+                FollowPageZoom(popupView);
                 if (isAppWindow) ConfigureAppWindowView(popupView.CoreWebView2, form);
                 popupView.CoreWebView2.DocumentTitleChanged += (s, _) =>
                     form.Text = popupView.CoreWebView2.DocumentTitle;

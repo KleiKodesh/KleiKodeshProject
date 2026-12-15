@@ -552,14 +552,36 @@ namespace KitveiHakodeshLib.AppWindow
             return (int) Math.Round(logical * EffectiveDpi / 96.0);
         }
 
+        private double _pageZoom = 1;
+
+        /// <summary>The page's zoom: the caption buttons scale with the tab strip the page draws beside them.</summary>
+        public double PageZoom
+        {
+            get { return _pageZoom; }
+            set
+            {
+                if (value <= 0 || value == _pageZoom) return;
+                _pageZoom = value;
+                if (!IsHandleCreated) return;
+                UpdateContentRegions();
+                InvalidateCaptionRow();
+            }
+        }
+
+        /// <summary>Device pixels of a size in the title bar: the screen's scale and the page's zoom.</summary>
+        private int StripPx(int logical)
+        {
+            return (int) Math.Round(logical * EffectiveDpi / 96.0 * _pageZoom);
+        }
+
         private int CaptionButtonWidthPx
         {
-            get { return Dpi(46); }
+            get { return StripPx(46); }
         }
 
         private int CaptionButtonHeightPx
         {
-            get { return Dpi(32); }
+            get { return StripPx(32); }
         }
 
         private Rectangle CaptionButtonRect(int htCode)
@@ -587,11 +609,12 @@ namespace KitveiHakodeshLib.AppWindow
         /// <summary>
         /// The narrowest client width screen docking may give this window: the caption buttons
         /// plus room for the page's tab-strip controls and two tabs (the floor the old native strip
-        /// enforced, kept so docked layouts do not change).
+        /// enforced, kept so docked layouts do not change). Without the page zoom, so zooming never
+        /// changes where a window may dock.
         /// </summary>
         private int MinClientWidthPx
         {
-            get { return Dpi(238) + CaptionSlotCount * CaptionButtonWidthPx; }
+            get { return Dpi(238) + CaptionSlotCount * Dpi(46); }
         }
 
         #endregion

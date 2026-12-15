@@ -184,6 +184,7 @@ namespace KitveiHakodeshLib
                         case "cancelWordExport": HandleCancelWordExport(root, id); break;
                         case "copyImageToClipboard": HandleCopyImageToClipboard(root, id); break;
                         case "setTheme": HandleSetTheme(root, id); break;
+                        case "setPageZoom": HandleSetPageZoom(root, id); break;
                         case "tabsChanged": HandleTabsChanged(root, id); break;
                         case "tabIcons": HandleTabIcons(root, id); break;
                         case "captionAreas": HandleCaptionAreas(id); break;

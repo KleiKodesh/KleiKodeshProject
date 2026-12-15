@@ -35,7 +35,7 @@ namespace KitveiHakodeshLib
         public string Phase { get; }
     }
 
-    /// <summary>A page strip's tab midpoints, CSS px from the page's left edge, in strip order ('stripLayout').</summary>
+    /// <summary>A page strip's tab midpoints, device px from the page's left edge, in strip order ('stripLayout').</summary>
     public class PageStripLayoutEventArgs : EventArgs
     {
         public PageStripLayoutEventArgs(string windowKey, double[] midpoints, bool rtl)
@@ -213,14 +213,14 @@ namespace KitveiHakodeshLib
         // ── Page-drawn strip: the window's caption-button corner ────────────────────
         //
         // The page draws the tab strip and must leave the caption buttons' corner free.
-        // Each window reports its corner (CSS px) whenever it changes; the last one per
+        // Each window reports its corner (device px) whenever it changes; the last one per
         // window is kept so a page that loads later can ask for all of them (captionAreas).
 
         private readonly Dictionary<string, object> _captionAreas = new Dictionary<string, object>();
 
         /// <summary>
         /// Tells the page the caption-button corner of app window <paramref name="windowKey"/>
-        /// ("" = this viewer's own): its width and height in CSS pixels, and whether the window
+        /// ("" = this viewer's own): its width and height in device pixels, and whether the window
         /// is maximized (no top resize band then).
         /// </summary>
         public void NotifyCaptionArea(string windowKey, double width, double height, bool maximized, bool onLeft)

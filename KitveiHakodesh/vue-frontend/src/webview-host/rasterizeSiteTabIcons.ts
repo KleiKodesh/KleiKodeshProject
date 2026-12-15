@@ -1,6 +1,7 @@
 import { cachedWebsiteIconSource } from '@/features/websites/cachedWebsiteIcon'
 import { faviconUrl, type Website } from '@/features/websites/websitesList'
 import { otzariaAddinIconSource } from '@/features/websites/otzariaAddinsList'
+import { hostDrawnScale } from './rasterizeTabIcons'
 
 /**
  * Each website's (and Otzaria addin's) own icon as a PNG for the native tab strip, keyed "site:<id>" (siteTabIconKey).
@@ -23,7 +24,7 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
 
 /** One image drawn at the strip's pixel size as a PNG data URL; null when it fails to load or taints the canvas. */
 async function rasterizeIcon(src: string): Promise<string | null> {
-  const devicePx = Math.max(16, Math.round(ICON_LOGICAL_PX * (window.devicePixelRatio || 1)))
+  const devicePx = Math.max(16, Math.round(ICON_LOGICAL_PX * hostDrawnScale()))
   const img = await loadImage(src)
   if (!img) return null
   try {

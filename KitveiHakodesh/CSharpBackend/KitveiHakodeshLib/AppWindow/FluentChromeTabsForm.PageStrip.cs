@@ -18,7 +18,7 @@ namespace KitveiHakodeshLib.AppWindow
 
         /// <summary>The page strip's height in device pixels (the page draws it 36 CSS px tall).</summary>
         public int PageStripHeightPx => Math.Max(
-            (int)Math.Round(36 * (IsHandleCreated ? DeviceDpi : 96) / 96.0), CaptionButtonHeightPx);
+            (int)Math.Round(36 * (IsHandleCreated ? DeviceDpi : 96) / 96.0 * _pageZoom), CaptionButtonHeightPx);
 
         /// <summary>True while the title bar is shown (not fullscreen).</summary>
         private bool PageStripActive
@@ -37,7 +37,7 @@ namespace KitveiHakodeshLib.AppWindow
             }
         }
 
-        /// <summary>Raised when <see cref="CaptionButtonsBounds" /> may have changed (size, DPI, compact caption, maximize).</summary>
+        /// <summary>Raised when <see cref="CaptionButtonsBounds" /> may have changed (size, DPI, page zoom, compact caption, maximize).</summary>
         public event EventHandler CaptionButtonsBoundsChanged;
 
         private Rectangle _lastCaptionBounds;
@@ -56,7 +56,7 @@ namespace KitveiHakodeshLib.AppWindow
                 // Maximized: still 1px. Without any top band the region cut left a black column
                 // at the caption corner (WebView2 at 150%); the form paints this row strip-coloured.
                 if (NativeMethods.IsZoomed(Handle)) return 1;
-                return Math.Min(ResizeBorderHeight(), Dpi(4));
+                return Math.Min(ResizeBorderHeight(), Math.Min(Dpi(4), StripPx(4)));
             }
         }
 

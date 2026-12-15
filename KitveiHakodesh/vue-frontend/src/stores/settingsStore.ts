@@ -7,6 +7,7 @@ import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 import { useWorkspaceStore, workspaceDisplayKey } from './workspaceStore'
 import { CLEAN_TEXT } from '@/utils/hebrewTextProcessing'
 import { PUNCTUATION_PRESETS } from '@/utils/punctuationModes'
+import { readingColumnMaxWidth } from './bookFont'
 
 /**
  * Disk names for the settings this store owns. Nothing else reads them.
@@ -134,7 +135,7 @@ const KEYS = {
   SETTINGS_FILE_SEARCH_SORT_ORDER: 'fileSearch.sortOrder',
   SETTINGS_ERROR_REPORT_EMAIL: 'errorReport.senderEmail',
 } as const
-import { getHbLocalFolderFromRegistry, setHbLocalFolderInRegistry, hasNativeChromeTabs } from '@/webview-host/bridge'
+import { getHbLocalFolderFromRegistry, setHbLocalFolderInRegistry, hasNativeChromeTabs, setPageZoom } from '@/webview-host/bridge'
 import { wordLinkTargetsForOpenBook } from '@/features/book-view/lines/bookWordLinkTargets'
 import { normalizeCopyFlags } from '@/features/book-view/copyFlagExclusivity'
 import {
@@ -683,12 +684,25 @@ export const useSettingsStore = defineStore('settings', () => {
     style.setProperty('--commentary-font-weight', commentaryFontWeight.value.toString())
     style.setProperty('--commentary-header-font-weight', commentaryHeaderFontWeight.value.toString())
     style.setProperty('--commentary-line-height', commentaryLinePadding.value.toString())
-    style.setProperty('--lines-content-max-width', linesContentMaxWidth.value > 0 ? `${linesContentMaxWidth.value}px` : 'none')
+    style.setProperty('--lines-content-max-width', readingColumnMaxWidth(linesContentMaxWidth.value))
+    // The reading column's width and side padding divide by it: the app zoom scales the text, not its margins.
+    style.setProperty('--app-zoom', appZoom.value.toString())
     document.documentElement.setAttribute('data-pdf-filters', pdfPageFilters.value ? 'true' : 'false')
     applyPageNumberPlace()
     applyPdfPaperColor()
     applyPdfFlatPages()
-    // The app's zoom, in every window it draws (an extra window's root is #app too).
+    applyAppZoom()
+  }
+
+  let appliedAppZoom: number | null = null
+  /**
+   * The app's zoom. In the app the host sets it as the browser's page zoom, so whatever is drawn outside
+   * #app (menus, dialogs, toasts) scales too. A plain browser has no such control: #app's CSS zoom, in every window.
+   */
+  function applyAppZoom() {
+    if (appliedAppZoom === appZoom.value) return
+    appliedAppZoom = appZoom.value
+    if (setPageZoom(appZoom.value)) return
     for (const host of allHostWindows()) {
       const app = host.document.getElementById('app')
       if (app) app.style.zoom = appZoom.value.toString()

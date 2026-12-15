@@ -1220,13 +1220,13 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
      scoped-style boundaries, so CommentaryHeader picks this up too. Declared on
      .body (not .commentary-view) because an element never matches a container
      query on its OWN container. */
-  --commentary-pad-inline: 12px;
+  --commentary-pad-inline: calc(12px / var(--app-zoom, 1)); /* not scaled by the app zoom, as the lines view */
 }
 /* On a wide commentary panel give the text a bit more breathing room from the
    edges (רווח נוסף מהצדדים במסך רחב), matching the lines view. */
 @container commentary-view (min-width: 600px) {
   .body {
-    --commentary-pad-inline: 22px;
+    --commentary-pad-inline: calc(22px / var(--app-zoom, 1));
   }
 }
 .content-col {

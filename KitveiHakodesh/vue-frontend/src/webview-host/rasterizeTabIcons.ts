@@ -1,4 +1,5 @@
 import { createApp, h, type Component } from 'vue'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { allDocumentIcons, type DocumentIconKey } from '@/utils/documentIcons'
 
 /**
@@ -19,6 +20,14 @@ import { allDocumentIcons, type DocumentIconKey } from '@/utils/documentIcons'
 
 /** Logical size the strip draws the icon at; the painter uses Dpi(16). */
 const ICON_LOGICAL_PX = 16
+
+/**
+ * The screen's own scale, without the app zoom: the host draws these icons, and its drawing does not
+ * zoom with the page. To a quarter, as Windows scales go: a small zoom step on its way to the page changes nothing.
+ */
+export function hostDrawnScale(): number {
+  return Math.max(1, Math.round(((window.devicePixelRatio || 1) / useSettingsStore().appZoom) * 4) / 4)
+}
 
 export interface RasterizedIcon {
   /** A document icon key, or a widget's (widgetTabIconKey). */
@@ -128,7 +137,7 @@ export function widgetTabIconKey(widgetId: string): `widget:${string}` {
  * learning), under widgetTabIconKey - for a widget dropped on the strip as a tab.
  */
 export async function rasterizeWidgetTabIcons(widgets: { id: string; icon: Component; color: string | undefined }[]): Promise<RasterizedIcon[]> {
-  const devicePx = Math.max(16, Math.round(ICON_LOGICAL_PX * (window.devicePixelRatio || 1)))
+  const devicePx = Math.max(16, Math.round(ICON_LOGICAL_PX * hostDrawnScale()))
   const out: RasterizedIcon[] = []
   for (const widget of widgets) {
     const rendered = renderIconSvg(widget.icon, widget.color ?? 'currentColor')
@@ -146,7 +155,7 @@ export async function rasterizeWidgetTabIcons(widgets: { id: string; icon: Compo
 }
 
 export async function rasterizeTabIcons(): Promise<RasterizedIcon[]> {
-  const devicePx = Math.max(16, Math.round(ICON_LOGICAL_PX * (window.devicePixelRatio || 1)))
+  const devicePx = Math.max(16, Math.round(ICON_LOGICAL_PX * hostDrawnScale()))
   const out: RasterizedIcon[] = []
 
   for (const icon of allDocumentIcons()) {

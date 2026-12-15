@@ -85,6 +85,8 @@ namespace KitveiHakodeshLib
 
             // The page draws the tab strip; the window keeps its caption buttons and reports
             // their corner so the page leaves it free.
+            _form.PageZoom = _viewer.PageZoom;
+            _viewer.PageZoomChanged += OnPageZoomChanged;
             _form.CaptionButtonsBoundsChanged += (s, e) => ReportCaptionArea();
             _form.HandleCreated += (s, e) => ReportCaptionArea();
             if (_form.IsHandleCreated) ReportCaptionArea();
@@ -114,6 +116,7 @@ namespace KitveiHakodeshLib
                     _viewer.TabIconsChanged -= OnTabIconsChanged;
                     _viewer.ChromeThemeChanged -= OnChromeThemeChanged;
                     _viewer.PageTabDragged -= OnPageTabDragged;
+                    _viewer.PageZoomChanged -= OnPageZoomChanged;
                     _viewer.PageStripLayoutChanged -= OnPageStripLayoutChanged;
                     _viewer.ForgetCaptionArea(_windowKey);
                 };
@@ -123,7 +126,7 @@ namespace KitveiHakodeshLib
         /// <summary>The app window of the page this strip shows ("" = the viewer's own window).</summary>
         public string WindowKey => _windowKey;
 
-        /// <summary>Sends this window's caption-button corner to the page, in CSS pixels.</summary>
+        /// <summary>Sends this window's caption-button corner to the page, in device pixels.</summary>
         private void ReportCaptionArea()
         {
             if (!_form.IsHandleCreated) return;
@@ -134,6 +137,11 @@ namespace KitveiHakodeshLib
                 _form.WindowState == FormWindowState.Maximized,
                 // A mirrored (right-to-left) window has its caption buttons at the left.
                 _form.IsMirrored);
+        }
+
+        private void OnPageZoomChanged(object sender, EventArgs e)
+        {
+            if (!_form.IsDisposed) _form.PageZoom = _viewer.PageZoom;
         }
 
         // ── A tab dragged off the page's strip → ScreenDocking ──────────────────────
@@ -161,10 +169,7 @@ namespace KitveiHakodeshLib
         private void OnPageStripLayoutChanged(object sender, PageStripLayoutEventArgs e)
         {
             if (_form.IsDisposed || e.WindowKey != _windowKey) return;
-            double scale = _form.DeviceDpi / 96.0;
-            var px = new double[e.Midpoints.Length];
-            for (int i = 0; i < px.Length; i++) px[i] = e.Midpoints[i] * scale;
-            _form.SetPageTabMidpoints(px, e.Rtl);
+            _form.SetPageTabMidpoints(e.Midpoints, e.Rtl);
         }
 
         // ── Tabs moving between windows ─────────────────────────────────────────────

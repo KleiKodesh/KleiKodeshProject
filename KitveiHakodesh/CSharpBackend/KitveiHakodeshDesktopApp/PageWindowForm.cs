@@ -141,6 +141,8 @@ namespace KitveiHakodeshDesktopApp
             WindowKey = windowKey;
             TabsMirror = new ChromeTabsMirror(this, PageOwner.Viewer, windowKey,
                 () => { foreach (Control c in Content.Controls) if (c is Microsoft.Web.WebView2.WinForms.WebView2) { c.Focus(); break; } });
+            // The mirror gave the window the page's zoom: the startup picture's strip row follows it.
+            AppViewer.SetSplashStripRow(_splash, PageStripHeightPx, StripBackColor);
         }
 
     }

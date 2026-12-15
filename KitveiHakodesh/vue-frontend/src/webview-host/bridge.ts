@@ -1388,6 +1388,16 @@ export function setTheme(
   }).catch(logged('bridge: setTheme'))
 }
 
+/**
+ * The app zoom, for the host to set as the browser's own page zoom on every window of this page
+ * (AppViewerZoom.cs). False outside the app: there is no host to do it.
+ */
+export function setPageZoom(zoom: number): boolean {
+  if (typeof window.__webviewAction !== 'function') return false
+  action('setPageZoom', { zoom }).catch(logged('bridge: setPageZoom'))
+  return true
+}
+
 // ── Native chrome tabs mirror ────────────────────────────────────────────────
 
 export interface MirroredTab {
@@ -1427,7 +1437,7 @@ export function reportTabDrag(windowKey: string, tabId: string, phase: 'started'
   action('tabDrag', { windowKey, tabId, phase }).catch(logged('bridge: tabDrag'))
 }
 
-/** The strip's tab midpoints (CSS px from the page's left edge, strip order), for tabs dropped onto it from elsewhere. */
+/** The strip's tab midpoints (device px from the page's left edge, strip order), for tabs dropped onto it from elsewhere. */
 export function reportStripLayout(windowKey: string, midpoints: number[], rtl: boolean): void {
   if (!hasNativeChromeTabs) return
   action('stripLayout', { windowKey, midpoints, rtl }).catch(logged('bridge: stripLayout'))

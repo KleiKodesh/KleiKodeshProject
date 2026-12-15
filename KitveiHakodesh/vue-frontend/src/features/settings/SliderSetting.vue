@@ -16,8 +16,8 @@ const props = defineProps<{
   formatValue?: (value: number) => string
   /**
    * For a slider whose value re-lays-out the page under it (the app zoom): while dragging,
-   * the control lifts into a floating copy outside #app, so it stays put and the same size
-   * on screen while the page resizes behind it.
+   * the control lifts into a floating copy outside #app that undoes the page zoom, so it stays
+   * put and the same size on screen while the page resizes behind it.
    */
   floatWhileDragging?: boolean
 }>()
@@ -48,12 +48,21 @@ const floatRangeRef = ref<HTMLInputElement | null>(null)
 /** Screen rect of the control when the drag began; null when not dragging. */
 const floatRect = ref<{ top: number; left: number; width: number; height: number } | null>(null)
 let rtl = false
+// Dragging changes the page zoom, and with it the size of a CSS pixel: the drag is measured in device
+// pixels against the track as it was when it began, so the zoom never feeds back into the value.
+const pixelRatio = () => hostWindow.devicePixelRatio || 1
+let startRatio = 1
+let track: { left: number; width: number } | null = null
+/** Undoes the zoom made since the drag began. */
+const floatZoom = ref(1)
+useEventListener(hostWindow, 'resize', () => {
+  if (floatRect.value) floatZoom.value = startRatio / pixelRatio()
+})
 
-function valueAt(clientX: number): number {
-  const track = floatRangeRef.value?.getBoundingClientRect()
+function valueAt(pointerX: number): number {
   if (!track || track.width === 0) return props.modelValue
-  const thumb = 20 // the thumb's width: its centre travels the track minus one thumb
-  let ratio = (clientX - track.left - thumb / 2) / (track.width - thumb)
+  const thumb = 20 * startRatio // the thumb's width: its centre travels the track minus one thumb
+  let ratio = (pointerX - track.left - thumb / 2) / (track.width - thumb)
   ratio = Math.min(1, Math.max(0, ratio))
   if (rtl) ratio = 1 - ratio
   const raw = props.min + ratio * (props.max - props.min)
@@ -68,20 +77,26 @@ function onPointerDown(e: PointerEvent) {
   const control = controlRef.value
   if (!control) return
   e.preventDefault()
-  // Viewport rect after the page zoom: the floating copy, outside #app, sits exactly here.
+  startRatio = pixelRatio()
+  floatZoom.value = 1
+  track = null
+  // Viewport rect after any zoom on #app: the floating copy, outside #app, sits exactly here.
   const r = control.getBoundingClientRect()
   floatRect.value = { top: r.top, left: r.left, width: r.width, height: r.height }
   rtl = hostWindow.getComputedStyle(control).direction === 'rtl'
   // The copy renders on the next frame; measure its track then.
   hostWindow.requestAnimationFrame(() => {
-    const v = valueAt(e.clientX)
+    const box = floatRangeRef.value?.getBoundingClientRect()
+    if (!box) return
+    track = { left: box.left * startRatio, width: box.width * startRatio }
+    const v = valueAt(e.clientX * startRatio)
     if (v !== props.modelValue) emit('update:modelValue', v)
   })
 }
 
 useEventListener(hostWindow, 'pointermove', (e: PointerEvent) => {
   if (!floatRect.value) return
-  const v = valueAt(e.clientX)
+  const v = valueAt(e.clientX * pixelRatio())
   if (v !== props.modelValue) emit('update:modelValue', v)
 })
 function endFloat() {
@@ -128,6 +143,7 @@ useEventListener(hostWindow, 'blur', endFloat)
           left: `${floatRect.left}px`,
           width: `${floatRect.width}px`,
           height: `${floatRect.height}px`,
+          zoom: floatZoom,
         }"
       >
         <input
