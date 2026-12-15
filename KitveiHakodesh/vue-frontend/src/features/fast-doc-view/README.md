@@ -54,6 +54,9 @@ Ops go through `serviceCall` (MessagePack envelope, camelCase keys) - see `webvi
   - `fastDocViewSelectionText` `{ documentId, block, offset, endBlock, endOffset }` -> the plain text of that range (copy / cut,
     select-all included) as the page copy shapes it: one line per paragraph (edit offsets; hyperlink text and text boxes included),
     table cells one per line, no trailing line end, blocks clamped; tables and field / tracked-deletion paragraphs whole.
+  - `fastDocViewSelectionHtml` (same args) -> the same range as clipboard HTML, written beside the text by copy / cut over
+    paragraphs: `h1`-`h6` for heading styles, `li` in nested `ul` / `ol` for list items, `p` else (alignment, direction), each run's
+    direct formatting as an inline-styled `span`; read in batches of blocks.
   - `fastDocViewSaveEditsAsCopy` `{ documentId }` -> `{ path, textOnly }`: the rescue after `cannotOverwrite` - the held version written
     to a new file beside the original ("<name> (my version).docx", numbered when taken), the original untouched, the edits still held;
     `textOnly` when the file changed so the body no longer fits its other parts (text, tabs, breaks and direction kept, no formatting).

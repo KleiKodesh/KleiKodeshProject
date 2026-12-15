@@ -36,7 +36,8 @@ export interface RibbonGroupEntry extends RibbonGroupMeta { component: Component
 
 /** The formatting the ribbon uses (a notebook not made yet hands a stand-in that makes it first: NotebookFastDocView). */
 export type RibbonFormatting = Pick<FastDocViewFormatting, 'runLooks' | 'captureTarget' | 'looks' | 'paragraphStyle' | 'lastColor' | 'lastHighlight'
-  | 'toggle' | 'applyColor' | 'applyHighlight' | 'applyFontSize' | 'applyStyle' | 'clearFormatting' | 'withKeys'>
+  | 'toggle' | 'applyColor' | 'applyHighlight' | 'applyFontSize' | 'applyStyle' | 'clearFormatting' | 'withKeys'
+  | 'toggleStrike' | 'toggleVertAlign' | 'applyUnderlineStyle' | 'applyFontName' | 'growFont' | 'changeCase' | 'openFontDialog'>
 /** The clipboard actions the ribbon uses. */
 export type RibbonClipboard = Pick<FastDocViewClipboard, 'pasteFromClipboard' | 'cut' | 'copy' | 'painter' | 'togglePainter' | 'withKeys'>
 
@@ -46,6 +47,19 @@ export interface FastDocViewRibbonContext {
   clipboard: RibbonClipboard | null
   /** Home > Editing: the page's find bar (Ctrl+F / Ctrl+H) and the editor's select all. */
   editing: FastDocViewRibbonEditing | null
+  /** References > Footnotes: insert, go to, show the notes pane, the Footnote and Endnote dialog. */
+  notes: FastDocViewRibbonNotes | null
+}
+
+export interface FastDocViewRibbonNotes {
+  /** A note of `kind` at the caret (Ctrl+Alt+F / Ctrl+Alt+D), its editor opened on it. */
+  insert(kind: 'footnote' | 'endnote'): void
+  /** Word's Next Footnote menu: the caret to the next / previous reference of `kind`. */
+  goTo(kind: 'footnote' | 'endnote', forward: boolean): void
+  /** Word's Show Notes: the notes pane shown / hidden. */
+  toggleNotes(): void
+  /** The group's launcher: Word's "Footnote and Endnote" dialog. */
+  openDialog(): void
 }
 
 export interface FastDocViewRibbonEditing {

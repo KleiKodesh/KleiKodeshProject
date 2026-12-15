@@ -9,7 +9,7 @@ import { computed, ref, shallowRef, type Ref } from 'vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { logged } from '@/utils/errorLog'
-import { lastColor, lastHighlight } from '@/features/fast-doc-view/useFastDocViewFormatting'
+import { lastColor, lastHighlight, type RunLooks } from '@/features/fast-doc-view/useFastDocViewFormatting'
 import { readClipboardContent } from '@/features/fast-doc-view/useFastDocViewClipboard'
 import type { FastDocViewRibbonContext, RibbonClipboard, RibbonFormatting } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
 import type { FastDocViewParagraphStyleId } from '@/webview-host/notebooksApi'
@@ -29,7 +29,7 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
   }
 
   const formatting: RibbonFormatting = {
-    runLooks: shallowRef<{ sizePt: number | null; color: string | null; highlight: string | null }>({ sizePt: null, color: null, highlight: null }),
+    runLooks: shallowRef<RunLooks>({ sizePt: null, color: null, highlight: null, fontName: null, strike: false, superscript: false, subscript: false }),
     captureTarget: () => null,
     looks,
     paragraphStyle: computed<FastDocViewParagraphStyleId>(() => 'Normal'),
@@ -42,6 +42,14 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
     applyFontSize: (points) => press((ribbon) => ribbon.formatting.applyFontSize(points)),
     applyStyle: (style) => press((ribbon) => ribbon.formatting.applyStyle(style)),
     clearFormatting: (all) => press((ribbon) => ribbon.formatting.clearFormatting(all)),
+    // the Font group's commands: made in the editor once the notebook is up, like the rest
+    toggleStrike: () => press((ribbon) => ribbon.formatting.toggleStrike()),
+    toggleVertAlign: (kind) => press((ribbon) => ribbon.formatting.toggleVertAlign(kind)),
+    applyUnderlineStyle: (style) => press((ribbon) => ribbon.formatting.applyUnderlineStyle(style)),
+    applyFontName: (name) => press((ribbon) => ribbon.formatting.applyFontName(name)),
+    growFont: (steps) => press((ribbon) => ribbon.formatting.growFont(steps)),
+    changeCase: (mode) => press((ribbon) => ribbon.formatting.changeCase(mode)),
+    openFontDialog: () => press((ribbon) => ribbon.formatting.openFontDialog()),
     withKeys,
   }
   const clipboard: RibbonClipboard = {
@@ -64,6 +72,13 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
       find: () => press((ribbon) => ribbon.editing?.find()),
       replace: () => press((ribbon) => ribbon.editing?.replace()),
       selectAll: () => press((ribbon) => ribbon.editing?.selectAll()),
+    },
+    // References > Footnotes: made in the editor once the notebook is up (a note at its caret, the dialog on its file)
+    notes: {
+      insert: (kind) => press((ribbon) => ribbon.notes?.insert(kind)),
+      goTo: (kind, forward) => press((ribbon) => ribbon.notes?.goTo(kind, forward)),
+      toggleNotes: () => press((ribbon) => ribbon.notes?.toggleNotes()),
+      openDialog: () => press((ribbon) => ribbon.notes?.openDialog()),
     },
   }
 }

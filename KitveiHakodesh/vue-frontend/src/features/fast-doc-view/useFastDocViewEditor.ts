@@ -22,7 +22,7 @@ import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import {
   FAST_DOC_VIEW_EDIT_REFUSED,
-  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewParagraphStyleId, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
+  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { afterEmptyDrawnPart, cutDrawnParagraphs, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
@@ -584,9 +584,8 @@ export function useFastDocViewEditor(options: {
       else console.warn('[FastDocView] a queued format key was dropped: formatting is not supported here yet', input.type)
       return
     }
-    // Typed through the page only when the editing host has the focus and the caret is in its text: with the focus in
-    // another editable (the find box, the note editor) execCommand would type there too. Otherwise the key goes to the
-    // model at the caret's last place (VS Code types into the model, whatever the DOM does); none known: dropped, told.
+    // Typed at the drawn caret only when the editing host has the focus and the caret is in its text (the focus in the
+    // find box or the note editor: not that box's caret). Otherwise the key goes to the model at the caret's last place (VS Code types into the model, whatever the DOM does); none known: dropped, told.
     // A key that waited for an edit goes where that edit left the model's caret (VS Code: the model's cursor, not the
     // drawing's, which may lag a redraw behind); resolved when its own turn comes, after the inputs queued before it.
     if (modelCaretFor(caretMoves) && input.type !== 'deleteByCut') {
@@ -613,28 +612,17 @@ export function useFastDocViewEditor(options: {
       })
       return
     }
-    const selection = hostWindow.getSelection()
-    if ((input.type === 'deleteWordBackward' || input.type === 'deleteWordForward') && selection?.isCollapsed)
-      selection.modify('extend', input.type === 'deleteWordBackward' ? 'backward' : 'forward', 'word')
-    const command = input.type === 'insertParagraph' ? 'insertParagraph'
-      : input.type === 'insertLineBreak' ? 'insertLineBreak'
-        : input.type === 'deleteContentBackward' || input.type === 'deleteWordBackward' ? 'delete'
-          : input.type === 'deleteContentForward' || input.type === 'deleteWordForward' ? 'forwardDelete'
-            : input.type === 'insertText' || input.type === 'insertReplacementText' ? 'insertText' : null
-    // execCommand is how a page types at the caret: the browser fires beforeinput, the editor handles it as a key
-    // (a cut replayed is not: the clipboard is the user's at that moment only)
+    // a cut replayed is not typed: the clipboard is the user's at that moment only
     if (input.type === 'deleteByCut') {
       // the cut event queues its own captured range (below); a bare one cuts the selection now, queued in order
       const captured = captureSelection()
       if (captured) copyCaptured(captured, true).catch((error) => console.error('[FastDocView] a queued cut failed', error))
       return
     }
-    if (!command) { console.warn('[FastDocView] a queued input of an unknown kind was dropped', input.type); return }
-    replayReachedEditor = false
-    hostWindow.document.execCommand(command, false, input.data ?? '')
-    if (replayReachedEditor) return
-    // the browser typed nothing (no editable selection after all): the key goes to the model at the caret's place
-    typeReplayedIntoModel(input, selectionPlaces() ?? places)
+    // VS Code: a replayed key edits the model at the place read now, before anything draws it. Never execCommand: Chromium
+    // fires no beforeinput for it, so the browser drew the key unseen and the place read after it was one past the model
+    // (run 49450731951: a key sent at offset 4 of a 3-character paragraph)
+    typeReplayedIntoModel(input, places)
   }
 
   /** A replayed key typed as a model edit over [start, end) (no page typing): text, Enter, the deletes, word deletes too. */
@@ -652,7 +640,16 @@ export function useFastDocViewEditor(options: {
       const collapsed = start.block === end.block && start.offset === end.offset
       if (!collapsed && type.startsWith('delete')) return replace(start, end, '')
       switch (type) {
-        case 'insertText': case 'insertReplacementText': return replace(start, end, data)
+        case 'insertText': case 'insertReplacementText': {
+          if (!collapsed || /[\r\n]/.test(data)) { modelTypedTo = null; return replace(start, end, data) }
+          // VS Code's typing merge: replayed keys typed on one after another are one undo step; a caret format set
+          // here meanwhile (Ctrl+B right after them) goes on this text, in the same edit
+          const pendingFormat = caretFormatAt(start)
+          if (pendingFormat) caretFormat = null
+          const after = await replace(start, end, data, undefined, { ...continuingTyping(start, data), ...(pendingFormat ? caretFormatFields(pendingFormat) : {}) })
+          typedInModel(after, data)
+          return after
+        }
         case 'insertFromPaste': case 'insertFromDrop': return insertLines(start, end, data)
         case 'insertLineBreak': return replace(start, end, '\n')
         case 'insertParagraph': return replaceLines(start, end, ['', ''])
@@ -663,7 +660,7 @@ export function useFastDocViewEditor(options: {
           console.warn('[FastDocView] a queued input of an unknown kind was dropped', type)
           return null
       }
-    })
+    }, type === 'insertText' || type === 'insertReplacementText')
   }
   const replay = new FastDocViewInputReplay<FastDocViewReplayedInput>(() => startPending || awaitingCaret > 0 || pendingInputs > 0, () => new Promise((resolve) => hostWindow.requestAnimationFrame(resolve)), typeReplayed)
 
@@ -1099,10 +1096,7 @@ export function useFastDocViewEditor(options: {
     })
   }
 
-  /** A replayed key's execCommand reached onBeforeInput (else the browser typed nothing and the replay types it itself). */
-  let replayReachedEditor = false
   function onBeforeInput(event: InputEvent) {
-    if (replay.typingNow) replayReachedEditor = true
     if (event.isComposing || event.inputType === 'insertCompositionText') return
     const type = event.inputType
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
@@ -1169,7 +1163,9 @@ export function useFastDocViewEditor(options: {
         && !(lastTyping.endsWithSpace && !/^\s/.test(text))
       run(async () => {
         await checkEditable(at.block)
-        await editHere({ action: 'text', block: at.block, offset: at.offset, length: 0, text, continuesUndoStep: continues || undefined, ...caretFormatFields(pending) })
+        // the typing before it went through the model (queued keys): its step goes on too (modelTypedTo)
+        const continuesModel = continuingTyping(at, text).continuesUndoStep === true
+        await editHere({ action: 'text', block: at.block, offset: at.offset, length: 0, text, continuesUndoStep: continues || continuesModel, ...caretFormatFields(pending) })
         const after = { block: at.block, offset: at.offset + text.length }
         typedInModel(after, text)
         return after
@@ -1222,7 +1218,10 @@ export function useFastDocViewEditor(options: {
             modelTypedTo = null
             return replace(start, end, text)
           }
-          const after = await replace(start, end, text, undefined, continuingTyping(start, text))
+          // a caret format set here meanwhile (Ctrl+B right after the keys before): this text takes it, in the same edit
+          const pendingFormat = caretFormatAt(start)
+          if (pendingFormat) caretFormat = null
+          const after = await replace(start, end, text, undefined, { ...continuingTyping(start, text), ...(pendingFormat ? caretFormatFields(pendingFormat) : {}) })
           typedInModel(after, text)
           return after
         }
@@ -1264,20 +1263,81 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * Insert footnote (doc.insertFootnote, Ctrl+Alt+F, as Word's): a reference at the caret - a selection's end - and an
-   * empty note; `inserted` gets the new note (its paragraph and place among the paragraph's references) for its editor.
+   * Insert footnote / endnote (doc.insertFootnote Ctrl+Alt+F, doc.insertEndnote Ctrl+Alt+D, as Word's): a reference at the
+   * caret - a selection's end - and an empty note; `inserted` gets the new note (its paragraph and place among the
+   * paragraph's references) for its editor.
    */
-  function insertNote(inserted: (block: number, ordinal: number) => void): void {
+  function insertNote(inserted: (block: number, ordinal: number) => void, kind: FastDocViewNoteKind = 'footnote'): void {
     const places = virtual ? null : selectionPlaces()
     const at = places?.[1] ?? caretPlace.value ?? lastCaret
     if (!at) return
     run(async () => {
       if (kindAt(at.block) !== 'paragraph') throw new RefusedEdit()
       await checkEditable(at.block)
-      const result = await editHere({ action: 'insertNote', block: at.block, offset: at.offset })
+      const result = await editHere({ action: 'insertNote', block: at.block, offset: at.offset, noteKind: kind })
       if (result.noteOrdinal !== undefined && result.noteOrdinal >= 0) inserted(at.block, result.noteOrdinal)
       return at
     })
+  }
+
+  /** Word's "Footnote and Endnote" dialog applied: the notes of `kind` in every section get `value` - one undo step, in its turn. */
+  function setNoteProperties(kind: FastDocViewNoteKind, value: FastDocViewNoteKindProperties): void {
+    run(async () => {
+      await editHere({ action: 'noteProperties', noteKind: kind, notePosition: value.position, noteFormat: value.format, noteStart: value.start, noteRestart: value.restart })
+      return null
+    })
+  }
+
+  /**
+   * Word's Next / Previous Footnote (Endnote) inside the caret's row: the caret put just before the first reference mark
+   * of `kind` after the caret (forward) or the last one before it - compared as DOM positions, so a mark the caret stands
+   * right after counts as before it (the mark has no text length). False when the row has none there.
+   */
+  function caretToNoteReferenceInRow(from: Place, kind: FastDocViewNoteKind, forward: boolean): boolean {
+    const element = blockElement(from.block)
+    const row = element?.closest(BLOCK_ROW)
+    if (!element || !row) return false
+    let selection = hostWindow.getSelection()
+    // the DOM caret went elsewhere (a menu was pressed): put back where the editor knows it was
+    if (!selection || selection.rangeCount === 0 || !element.contains(selection.focusNode)) {
+      placeCaret(element, Math.min(from.offset, domText(element).length))
+      selection = hostWindow.getSelection()
+      if (!selection || selection.rangeCount === 0 || !element.contains(selection.focusNode)) return false
+    }
+    const caret = hostWindow.document.createRange()
+    caret.setStart(selection.focusNode!, selection.focusOffset)
+    const references = blockNoteReferences(row, kind)
+    const before = (reference: HTMLElement) => caret.comparePoint(reference.parentNode!, Array.prototype.indexOf.call(reference.parentNode!.childNodes, reference) as number)
+    const target = forward ? references.find((reference) => before(reference) > 0) : [...references].reverse().find((reference) => before(reference) < 0)
+    if (!target) return false
+    caretBeforeReference(target)
+    return true
+  }
+
+  /** The caret just before a reference mark (the place Word's Next Footnote lands on). */
+  function caretBeforeReference(reference: HTMLElement): void {
+    const parent = reference.parentNode!
+    hostWindow.getSelection()?.collapse(parent, Array.prototype.indexOf.call(parent.childNodes, reference) as number)
+  }
+
+  /**
+   * Word's Next / Previous Footnote (Endnote) into block `block`: its first (forward) or last reference mark of `kind`, the
+   * row brought into view and waited for (a row mounts a frame later). False when it has none or was not drawn in 60 frames.
+   */
+  async function caretToNoteReference(block: number, kind: FastDocViewNoteKind, forward: boolean): Promise<boolean> {
+    options.revealIndex(block)
+    for (let tries = 0; tries < 60; tries++) {
+      const row = blockElement(block)?.closest(BLOCK_ROW)
+      if (row) {
+        const references = blockNoteReferences(row, kind)
+        const target = forward ? references[0] : references[references.length - 1]
+        if (!target) return false
+        caretBeforeReference(target)
+        return true
+      }
+      await nextFrame()
+    }
+    return false
   }
 
   /** The note referenced `ordinal`-th in paragraph `block` gets `lines` as its text (the note editor's save): one undo step, in its turn. */
@@ -1383,8 +1443,7 @@ export function useFastDocViewEditor(options: {
           const range = selected ? await rangeOf(selected) : places
           if (!range) return null
           const [start, end] = range
-          const text = await session.selectionText(start.block, start.offset, end.block, end.offset)
-          await hostWindow.navigator.clipboard.writeText(text)
+          await writeSelectionToClipboard(start, end)
           written = true
           resolve(true)
           return cut ? await replace(start, end, '') : null
@@ -1395,9 +1454,30 @@ export function useFastDocViewEditor(options: {
     })
   }
 
+  /**
+   * [start, end) onto the clipboard from the service: its plain text and, as VS Code's copy writes text/html beside
+   * text/plain (clipboardUtils.ts ClipboardEventUtils.setTextData), its HTML - Word-like paragraphs, headings, lists and run
+   * formatting, built by the service in windows of blocks. Both read after the edits queued before (one queue).
+   */
+  async function writeSelectionToClipboard(start: Place, end: Place): Promise<void> {
+    const [text, html] = await Promise.all([
+      session.selectionText(start.block, start.offset, end.block, end.offset),
+      session.selectionHtml?.(start.block, start.offset, end.block, end.offset) ?? Promise.resolve(''),
+    ])
+    const clipboard = hostWindow.navigator.clipboard
+    if (!html) { await clipboard.writeText(text); return }
+    const wrapped = `<html><body><!--StartFragment-->${html}<!--EndFragment--></body></html>`
+    // the clipboard item and its blobs of the window the editor is drawn in (every window alike)
+    const realm = hostWindow as unknown as typeof globalThis
+    await clipboard.write([new realm.ClipboardItem({
+      'text/html': new realm.Blob([wrapped], { type: 'text/html' }),
+      'text/plain': new realm.Blob([text], { type: 'text/plain' }),
+    })])
+  }
+
   function onCopyOrCut(event: ClipboardEvent, cut: boolean) {
     const multiParagraph = (() => { const places = selectionPlaces(); return !!places && places[0].block !== places[1].block })()
-    // a copy over drawn rows is the page's (useFastDocViewCopy stitches the rest); a cut over paragraphs is one replace here
+    // a cut over paragraphs is one replace here
     // a cut while a caret is landing: its range taken now, the cut (copy + one replace) done in its turn on that range
     if (cut && !replay.typingNow && (awaitingCaret > 0 || replay.pending)) {
       const captured = captureSelection()
@@ -1413,7 +1493,9 @@ export function useFastDocViewEditor(options: {
       }
       return
     }
-    if (!virtual && !(cut && multiParagraph)) return
+    // a copy over paragraphs is the service's too (text and HTML, as VS Code's copy handles the event itself): one paragraph's
+    // drawn text stays the browser's
+    if (!virtual && !multiParagraph) return
     event.preventDefault()
     event.stopPropagation()
     copySelection(cut).catch((error) => console.error('[FastDocView] copying the selection failed', error))
@@ -1785,7 +1867,11 @@ export function useFastDocViewEditor(options: {
   /** What the formatting bar acts on, taken before its control takes the focus: the selection, else the caret. */
   function captureFormatTarget(): CapturedSelection | null {
     if (virtual) return { selected: virtual, places: null }
-    const places = selectionPlaces() ?? (lastCaret ? [lastCaret, lastCaret] as [Place, Place] : null)
+    let places = selectionPlaces() ?? (lastCaret ? [lastCaret, lastCaret] as [Place, Place] : null)
+    // a caret while keys still wait in the model (Ctrl+B right after typing): the caret is where they end (the model's
+    // caret, VS Code), not where the drawing has it now
+    const queuedCaret = pendingInputs > 0 || awaitingCaret > 0 || replay.pending ? modelCaretFor(caretMoves) : null
+    if (queuedCaret && places && samePlace(places[0], places[1])) places = [queuedCaret, queuedCaret]
     return places ? { selected: null, places } : null
   }
 
@@ -1880,10 +1966,10 @@ export function useFastDocViewEditor(options: {
       await nextFrame()
     }
     if (userActs !== actsBefore) return
-    // another control took the focus meanwhile (an input): it keeps it - except the format bar itself (keyboard use)
+    // another control took the focus meanwhile (an input): it keeps it - except the format bar and the ribbon (their fields, keyboard use)
     const active = hostWindow.document.activeElement
     if (active && active !== hostWindow.document.body && !host.value?.contains(active)
-      && !active.closest('.fast-doc-view-format-bar')) return
+      && !active.closest('.fast-doc-view-format-bar, .fdv-ribbon')) return
     host.value?.focus({ preventScroll: true })
     lastCaret = range[1]
     if (target.selected) {
@@ -1976,22 +2062,52 @@ export function useFastDocViewEditor(options: {
    * edit; shown pressed on the ribbon (selectionLooks). Dropped once the caret moves elsewhere or the text is typed (the
    * text after it joins that run and takes its formatting).
    */
-  let caretFormat: { at: Place; format: FastDocViewRunFormat; clear: boolean } | null = null
+  let caretFormat: { at: Place; format: FastDocViewRunFormat; clear: boolean; moves: number } | null = null
   const samePlace = (a: Place, b: Place) => a.block === b.block && a.offset === b.offset
   /** The caret format for a caret at `at` (null: none, or it was set at another place). */
   const caretFormatAt = (at: Place | null | undefined) => (at && caretFormat && samePlace(caretFormat.at, at) ? caretFormat : null)
   useEventListener(hostWindow.document, 'selectionchange', () => {
     if (!caretFormat) return
+    // keys still queued before it (no user move since): their redraws move the drawn caret on to the format's place
+    if (pendingInputs > 0 && caretFormat.moves === caretMoves) return
     const places = selectionPlaces()
     if (places && (!samePlace(places[0], caretFormat.at) || !samePlace(places[1], caretFormat.at))) caretFormat = null
   })
+  /** Bumped when a caret format is set after the keys queued before it: the ribbon reads its looks again. */
+  const caretFormatVersion = ref(0)
   /** A run format set at a collapsed caret: kept for the next typed text (true), or the target is not a caret (false). */
   function setCaretFormat(target: CapturedSelection | null, format: FastDocViewRunFormat, clear: boolean): boolean {
     const caret = !target?.selected && target?.places ? target.places : null
     if (!caret || !samePlace(caret[0], caret[1])) return false
-    const before = clear ? null : caretFormatAt(caret[0])
-    caretFormat = { at: caret[0], format: { ...before?.format, ...format }, clear: before?.clear ?? clear }
+    // keys still queued (Ctrl+B right after typing): set where they leave the caret, in turn after them (VS Code runs a
+    // command on the model's cursor once the edits before it are in)
+    if (pendingInputs > 0 || awaitingCaret > 0 || replay.pending) {
+      const moves = caretMoves
+      inTurn(() => {
+        // counted as a queued input once chained (not before: the replay waits while inputs are pending): the keys typed
+        // meanwhile queue behind it and take it (the model-path run below)
+        pendingInputs++
+        inputs = inputs.then(() => {
+          try {
+            if (caretMoves !== moves) return      // the user moved the caret since: dropped, as Word drops it
+            const now = captureFormatTarget()?.places
+            if (!now || !samePlace(now[0], now[1])) return
+            placeCaretFormat(now[0], format, clear)
+            caretFormatVersion.value++
+          } catch (error) {
+            console.error('[FastDocView] setting the caret format after the queued keys failed', error)
+          }
+        }).finally(() => { pendingInputs-- })
+      })
+      return true
+    }
+    placeCaretFormat(caret[0], format, clear)
     return true
+  }
+  function placeCaretFormat(at: Place, format: FastDocViewRunFormat, clear: boolean): void {
+    const caret = [at, at] as const
+    const before = clear ? null : caretFormatAt(caret[0])
+    caretFormat = { at: caret[0], format: { ...before?.format, ...format }, clear: before?.clear ?? clear, moves: caretMoves }
   }
   /** The caret format at the caret now (a collapsed selection at its place), for the ribbon to show. */
   function caretFormatHere(): { format: FastDocViewRunFormat; clear: boolean } | null {
@@ -2007,7 +2123,7 @@ export function useFastDocViewEditor(options: {
    * is typed next at it comes plain.
    */
   function clearFormatting(target: CapturedSelection | null, resetParagraphs: boolean): void {
-    // set now, not in the queued edit: a key typed right after Ctrl+Space comes plain
+    // set now (or in turn after the keys still queued), before the edit: a key typed right after Ctrl+Space comes plain
     setCaretFormat(target, {}, true)
     applyFormatEdit(target, (start, end) => {
       const collapsed = start.block === end.block && start.offset === end.offset
@@ -2132,7 +2248,7 @@ export function useFastDocViewEditor(options: {
       }
       if (hostWindow.document.activeElement !== host.value) console.warn('[FastDocView] the editor of a notebook just made did not get the focus')
       // the draft's pressed looks (Bold pressed, nothing typed with it yet): the caret format at the start caret
-      if (session.startFormat) caretFormat = { at: start, format: session.startFormat, clear: false }
+      if (session.startFormat) caretFormat = { at: start, format: session.startFormat, clear: false, moves: caretMoves }
       const typed = session.takeTypedMeanwhile?.() ?? []
       let at: Place = start
       for (const input of typed) {
@@ -2203,6 +2319,13 @@ export function useFastDocViewEditor(options: {
     flush,
     insertNote,
     setNoteText,
+    setNoteProperties,
+    caretToNoteReferenceInRow,
+    caretToNoteReference,
+    /** The caret put at `place` once its row is drawn (a dialog closed: the caret back where it was). */
+    caretTo: (place: Place) => caretSoon(place),
+    /** The caret (a selection's end), else where it last was: where Next Footnote counts from. */
+    caretOrLast: (): Place | null => (virtual ? null : selectionPlaces()?.[1]) ?? caretPlace.value ?? lastCaret,
     /** Select all (the context menu's too): the whole document, as a virtual selection. */
     selectAll,
     /** The selection's text to the clipboard when the rows are not all drawn (select all, paragraphs): awaited before "into Word". */
@@ -2211,6 +2334,7 @@ export function useFastDocViewEditor(options: {
     caretBlock: computed(() => caretPlace.value?.block ?? null),
     captureFormatTarget,
     caretFormatHere,
+    caretFormatVersion,
     firstTextInSelection,
     selectionLooks,
     applyRunFormat,

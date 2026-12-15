@@ -81,12 +81,50 @@ export type FastDocViewEditAction =
    * expanded), or with `occurrence` >= 0 only that match of paragraph `block`; one undo step
    */
   | ({ action: 'replaceMatches'; block: number; endBlock: number; text: string; occurrence: number } & FastDocViewFindOptions)
-  /** a footnote at `offset` of paragraph `block` (Ctrl+Alt+F): its reference and a new empty note, one undo step */
-  | { action: 'insertNote'; block: number; offset: number }
+  /** a footnote (Ctrl+Alt+F) or an endnote (Ctrl+Alt+D) at `offset` of paragraph `block`: its reference and a new empty note, one undo step */
+  | { action: 'insertNote'; block: number; offset: number; noteKind?: FastDocViewNoteKind }
+  /** Word's "Footnote and Endnote" dialog, whole document: every section's notes of `noteKind` get these properties, one undo step */
+  | ({ action: 'noteProperties'; noteKind: FastDocViewNoteKind } & FastDocViewNoteKindPropertiesFields)
   /** the note referenced `ordinal`-th in paragraph `block` (body order, both kinds) gets the plain text `lines`, one note paragraph each */
   | { action: 'noteText'; block: number; ordinal: number; lines: string[]; noteId: number }
   /** that reference deleted, and its note with it */
   | { action: 'deleteNote'; block: number; ordinal: number }
+
+export type FastDocViewNoteKind = 'footnote' | 'endnote'
+/** Where a note kind's notes go (ST_FtnPos / ST_EdnPos): a footnote's page bottom or below the text, an endnote's section or document end. */
+export type FastDocViewNotePosition = 'pageBottom' | 'beneathText' | 'sectEnd' | 'docEnd'
+/** When a note kind's numbering starts again (ST_RestartNumber). */
+export type FastDocViewNoteRestart = 'continuous' | 'eachSect' | 'eachPage'
+
+/** One note kind's properties: Word's "Footnote and Endnote" dialog (numFormat: an ST_NumberFormat name, e.g. 'decimal', 'hebrew1'). */
+export interface FastDocViewNoteKindProperties {
+  position: FastDocViewNotePosition
+  format: string
+  start: number
+  restart: FastDocViewNoteRestart
+}
+/** The same, as the 'noteProperties' edit sends them. */
+export interface FastDocViewNoteKindPropertiesFields {
+  notePosition: FastDocViewNotePosition
+  noteFormat: string
+  noteStart: number
+  noteRestart: FastDocViewNoteRestart
+}
+/** The footnote and endnote properties of the document's last section (the dialog opens on them). */
+export interface FastDocViewNoteProperties {
+  footnote: FastDocViewNoteKindProperties
+  endnote: FastDocViewNoteKindProperties
+}
+
+/** Word's defaults (a section without w:footnotePr / w:endnotePr): footnotes 1, 2, 3 at the page's bottom, endnotes i, ii, iii at the document's end. */
+export const DEFAULT_NOTE_PROPERTIES: FastDocViewNoteProperties = {
+  footnote: { position: 'pageBottom', format: 'decimal', start: 1, restart: 'continuous' },
+  endnote: { position: 'docEnd', format: 'lowerRoman', start: 1, restart: 'continuous' },
+}
+
+export async function fastDocViewNoteProperties(documentId: string): Promise<FastDocViewNoteProperties> {
+  return (await serviceCall<FastDocViewNoteProperties>('fastDocViewNoteProperties', { documentId }))!
+}
 
 /** A rich paste's run: its text and formatting (clearFormat: the formatting of the text it joins dropped first). */
 export interface FastDocViewPastedRun extends FastDocViewRunFormat {
@@ -94,11 +132,19 @@ export interface FastDocViewPastedRun extends FastDocViewRunFormat {
   clearFormat?: boolean
 }
 
-/** A rich paste's paragraph: its runs, and its mark's style (omitted: it keeps the destination paragraph's). */
+/**
+ * A rich paste's paragraph: its runs, its mark's style (omitted: it keeps the destination paragraph's), and its list
+ * (listKind omitted: not a list item; listLevel 0-8): the service gives it a docx list of that kind.
+ */
 export interface FastDocViewPastedParagraph {
   runs: FastDocViewPastedRun[]
-  styleId?: FastDocViewParagraphStyleId
+  styleId?: FastDocViewPastedStyleId
+  listKind?: 'bullet' | 'number'
+  listLevel?: number
 }
+
+/** The styles a rich paste brings: the notebook's own, and Word's heading 4-6 (an HTML h4-h6; the service adds the style when missing). */
+export type FastDocViewPastedStyleId = FastDocViewParagraphStyleId | 'Heading4' | 'Heading5' | 'Heading6'
 
 /** What find / replace looks for: `query` as typed, or a .NET regular expression (`isRegex`). */
 export interface FastDocViewFindOptions {
@@ -126,7 +172,22 @@ export interface FastDocViewRunFormat {
   highlight?: FastDocViewHighlight
   /** half-points (24 = 12 pt); 0 removes it */
   fontSizeHalfPoints?: number
+  /** Word's underline styles (ECMA-376 ST_Underline); 'none' turns it off */
+  underlineStyle?: FastDocViewUnderlineStyle
+  strike?: boolean
+  vertAlign?: 'superscript' | 'subscript' | 'baseline'
+  /** a font face for every script; '' removes it */
+  fontName?: string
+  /** Word's Change Case: the text itself changes */
+  changeCase?: FastDocViewCaseChange
+  /** Grow (+) / Shrink (-) Font steps on Word's size list; runs without their own size start from growBaseHalfPoints */
+  growSteps?: number
+  growBaseHalfPoints?: number
 }
+
+/** Word's Home > Font underline menu (ST_Underline values). */
+export type FastDocViewUnderlineStyle = 'single' | 'words' | 'double' | 'thick' | 'dotted' | 'dash' | 'dotDash' | 'dotDotDash' | 'wave' | 'none'
+export type FastDocViewCaseChange = 'sentence' | 'lower' | 'upper' | 'title' | 'toggle'
 
 /** The book's notebook under `folder` (the catalog's folders, the book's title); `create` makes it (folders + empty notebook). */
 export async function notebookFile(folder: string, categoryPath: string[], title: string, create: boolean): Promise<NotebookFile> {
@@ -178,6 +239,11 @@ export async function fastDocViewSaveEdits(documentId: string, overwrite = false
  * paragraph the editor does not model (a field, a tracked deletion), gives all its paragraphs whole: offsets are not
  * applied inside it (a selection starting or ending there takes all of that block).
  */
+/** The range [block offset, endBlock endOffset) as clipboard HTML (Word-like paragraphs, headings, lists, run formatting inline). */
+export async function fastDocViewSelectionHtml(documentId: string, block: number, offset: number, endBlock: number, endOffset: number): Promise<string> {
+  return (await serviceCall<string>('fastDocViewSelectionHtml', { documentId, block, offset, endBlock, endOffset })) ?? ''
+}
+
 export async function fastDocViewSelectionText(documentId: string, block: number, offset: number, endBlock: number, endOffset: number): Promise<string> {
   return (await serviceCall<string>('fastDocViewSelectionText', { documentId, block, offset, endBlock, endOffset })) ?? ''
 }

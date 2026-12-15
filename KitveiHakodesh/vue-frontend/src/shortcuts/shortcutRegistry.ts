@@ -158,6 +158,13 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'doc.format.normal', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+Digit0', 'Ctrl+Shift+KeyN'], label: L + 'formatNormal' },
   // Word's Ctrl+Space: the selection's direct character formatting removed (a caret: what is typed next comes plain)
   { id: 'doc.clearFormatting', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Space'], label: L + 'clearCharacterFormatting' },
+  // Home > Font (ribbon/groups/FontGroup.vue), Word's keys: grow / shrink font, change case (Shift+F3 cycles), sub / superscript, Font dialog
+  { id: 'doc.format.growFont', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Shift+Period'], label: L + 'growFont' },
+  { id: 'doc.format.shrinkFont', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Shift+Comma'], label: L + 'shrinkFont' },
+  { id: 'doc.format.changeCase', group: 'textEditing', scope: 'docEditing', defaults: ['Shift+F3'], label: L + 'changeCase' },
+  { id: 'doc.format.subscript', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Equal'], label: L + 'subscript' },
+  { id: 'doc.format.superscript', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Shift+Equal'], label: L + 'superscript' },
+  { id: 'doc.format.fontDialog', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyD'], label: L + 'fontDialog' },
   // Find / replace in the notebook (useFastDocViewFindReplace): over the reader's Ctrl+F, and over the app bar's Ctrl+H while editing.
   { id: 'doc.find', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyF'], label: L + 'findInNotebook' },
   { id: 'doc.replace', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyH'], label: L + 'replaceInNotebook' },
@@ -172,6 +179,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'doc.pasteFormat', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Shift+KeyV'], label: L + 'pasteFormatting' },
   // Insert footnote at the caret, Word's key (FastDocViewPage: the note editor opens on the new note).
   { id: 'doc.insertFootnote', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+KeyF'], label: L + 'insertFootnote' },
+  // Insert endnote at the caret, Word's key (References > Footnotes; the note editor opens on the new note).
+  { id: 'doc.insertEndnote', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+KeyD'], label: L + 'insertEndnote' },
 
   // ── PDF files: PDF.js's own keys plus the app's copy keys (usePdfReaderShortcuts) - fixed ──
   { id: 'pdf.find', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyF'], label: L + 'searchInDocument', fixed: true },

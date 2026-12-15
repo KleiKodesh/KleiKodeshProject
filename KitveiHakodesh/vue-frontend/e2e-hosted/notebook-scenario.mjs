@@ -37,7 +37,7 @@ const pageParagraphs = (page) => page.evaluate(() => {
   return [...byBlock.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1])
 })
 
-/** The saved .docx: its body paragraphs' text, the raw document.xml and footnotes.xml. */
+/** The saved .docx: its body paragraphs' text, the raw document.xml, footnotes.xml, endnotes.xml and settings.xml. */
 function readDocx(file, scratch) {
   const out = path.join(scratch, `docx-${Date.now()}.json`)
   const ps = `$ErrorActionPreference = 'Stop'
@@ -45,7 +45,7 @@ Add-Type -AssemblyName System.IO.Compression
 $fs = [IO.File]::Open('${file}', 'Open', 'Read', 'ReadWrite, Delete')
 $z = New-Object IO.Compression.ZipArchive($fs)
 $r = @{}
-foreach ($n in 'word/document.xml', 'word/footnotes.xml', 'word/styles.xml') {
+foreach ($n in 'word/document.xml', 'word/footnotes.xml', 'word/endnotes.xml', 'word/settings.xml', 'word/styles.xml', 'word/numbering.xml') {
   $e = $z.GetEntry($n)
   if ($e) { $s = New-Object IO.StreamReader($e.Open(), [Text.Encoding]::UTF8); $r[$n] = $s.ReadToEnd(); $s.Dispose() } else { $r[$n] = '' }
 }
@@ -54,10 +54,10 @@ $z.Dispose(); $fs.Dispose()
   const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8' })
   if (r.status !== 0) throw new Error('reading the docx failed: ' + r.stderr)
   const json = JSON.parse(fs.readFileSync(out, 'utf8').replace(/^﻿/, ''))
-  const documentXml = json['word/document.xml'], footnotesXml = json['word/footnotes.xml'], stylesXml = json['word/styles.xml'] ?? ''
+  const documentXml = json['word/document.xml'], footnotesXml = json['word/footnotes.xml'], stylesXml = json['word/styles.xml'] ?? '', numberingXml = json['word/numbering.xml'] ?? ''
   const body = documentXml.split(/<w:body>/)[1] ?? ''
   const paragraphs = body.split('</w:p>').slice(0, -1).map((p) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join(''))
-  return { paragraphs, documentXml, footnotesXml, stylesXml }
+  return { paragraphs, documentXml, footnotesXml, stylesXml, numberingXml, endnotesXml: json['word/endnotes.xml'] ?? '', settingsXml: json['word/settings.xml'] ?? '' }
 }
 
 /** The run properties (<w:rPr>) of the run (<w:r>) whose text holds `text`, or null. */
@@ -363,8 +363,10 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await caretToEnd()
     await page.keyboard.press('Enter')
     await settle()
-    const html = '<meta charset="utf-8"><div style="font-weight: 700; color: rgb(0, 0, 0);">אינטרנט מודגש</div><div>שורה<br>שבורה</div><ul><li>פריט ברשימה</li></ul>'
-    await dispatchPaste(html, 'אינטרנט מודגש\nשורה\nשבורה\nפריט ברשימה')
+    const html = '<meta charset="utf-8"><div style="font-weight: 700; color: rgb(0, 0, 0);">אינטרנט מודגש</div><div>שורה<br>שבורה</div><ul><li>פריט ברשימה</li></ul><p>אחרי הרשימה</p>'
+    // the paste ends on a plain paragraph: the checks after this one type after it, not in a list item (Word's Enter at a
+    // list item's end makes the next item, so the next paste would land in the list)
+    await dispatchPaste(html, 'אינטרנט מודגש\nשורה\nשבורה\nפריט ברשימה\nאחרי הרשימה')
     await pasteDone('web HTML')
     const shown = await pageParagraphs(page)
     // the page draws a line break as <br> (no text of its own): the row holds both halves and a <br> between them
@@ -372,10 +374,110 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       .some((root) => root.textContent.replace(/\u200b/g, '') === 'שורהשבורה' && !!root.querySelector('br')))
     if (!shown.includes('אינטרנט מודגש') || !brDrawn || !shown.includes('פריט ברשימה'))
       throw new Error(`page: ${JSON.stringify(shown.slice(-5))}; <br> drawn: ${brDrawn}`)
-    const d = await saveAndRead((x) => x.paragraphs.includes('פריט ברשימה'), 'web paste')
+    const d = await saveAndRead((x) => x.paragraphs.includes('אחרי הרשימה'), 'web paste')
     if (!toggleOn(runPropertiesOf(d.documentXml, 'אינטרנט מודגש') ?? '', 'b')) throw new Error('the CSS bold was not pasted')
     if (!/<w:br\/>/.test(paragraphOf(d.documentXml, 'שבורה'))) throw new Error(`the <br> is not a line break: ${paragraphOf(d.documentXml, 'שבורה').slice(0, 300)}`)
-    return 'CSS bold, a <br> as a line break, a list item as a paragraph'
+    if (!/<w:numId w:val="\d+"/.test(paragraphOf(d.documentXml, 'פריט ברשימה'))) throw new Error('the pasted <li> is not a list item')
+    if (/<w:numId w:val="\d+"/.test(paragraphOf(d.documentXml, 'אחרי הרשימה'))) throw new Error('the paragraph after the <li> became a list item')
+    return 'CSS bold, a <br> as a line break, a list item as a docx list item'
+  })
+
+  /** A paragraph's list in the saved docx: its w:numId and w:ilvl, null when it is not a list item. */
+  const listOf = (documentXml, text) => {
+    const p = paragraphOf(documentXml, text)
+    const numId = p.match(/<w:numId w:val="(\d+)"/)?.[1]
+    return numId ? { numId, level: Number(p.match(/<w:ilvl w:val="(\d+)"/)?.[1] ?? 0) } : null
+  }
+  /** The w:numFmt of level 0 of list `numId` in numbering.xml (through its abstractNum). */
+  const listFormat = (numberingXml, numId) => {
+    const abstractId = numberingXml.match(new RegExp(`<w:num w:numId="${numId}"[^>]*>\\s*<w:abstractNumId w:val="(\\d+)"`))?.[1]
+    const abstractNum = abstractId && numberingXml.split('</w:abstractNum>').find((x) => x.includes(`w:abstractNumId="${abstractId}"`))
+    return abstractNum?.match(/<w:numFmt w:val="([^"]+)"/)?.[1] ?? null
+  }
+  const styleNameOf = (d, text) => {
+    const style = paragraphOf(d.documentXml, text).match(/<w:pStyle w:val="([^"]+)"/)?.[1]
+    return style && d.stylesXml.split('</w:style>').find((x) => x.includes(`w:styleId="${style}"`))?.match(/<w:name w:val="([^"]+)"/)?.[1]
+  }
+  const LISTS_HTML = '<meta charset="utf-8"><h4>כותרת רביעית</h4><h5>כותרת חמישית</h5><h6>כותרת שישית</h6>'
+    + '<ul><li><b>תבליט ראשון</b></li><li>תבליט שני<ul><li>תבליט פנימי</li></ul></li></ul>'
+    + '<ol><li>מספר ראשון</li><li><span style="color:#C00000">מספר שני</span></li></ol><p>סוף הרשימות</p>'
+  const LISTS_TEXT = 'כותרת רביעית\nכותרת חמישית\nכותרת שישית\nתבליט ראשון\nתבליט שני\nתבליט פנימי\nמספר ראשון\nמספר שני\nסוף הרשימות'
+  /** Checks the saved docx holds the lists and headings LISTS_HTML pasted (the `nth` pasted copy of each text). */
+  const assertListsAndHeadings = (d) => {
+    for (const [text, level] of [['כותרת רביעית', 4], ['כותרת חמישית', 5], ['כותרת שישית', 6]])
+      if (!new RegExp(`^heading ${level}$`, 'i').test(styleNameOf(d, text) ?? '')) throw new Error(`${text}: style ${styleNameOf(d, text)}, expected heading ${level}`)
+    const first = listOf(d.documentXml, 'תבליט ראשון'), second = listOf(d.documentXml, 'תבליט שני'), inner = listOf(d.documentXml, 'תבליט פנימי')
+    const one = listOf(d.documentXml, 'מספר ראשון'), two = listOf(d.documentXml, 'מספר שני')
+    if (!first || !second || !inner || !one || !two) throw new Error(`list items without numPr: ${JSON.stringify({ first, second, inner, one, two })}`)
+    if (first.numId !== second.numId || inner.numId !== first.numId || first.level !== 0 || inner.level !== 1)
+      throw new Error(`bullets ${JSON.stringify({ first, second, inner })}`)
+    if (one.numId !== two.numId || one.numId === first.numId) throw new Error(`numbers ${JSON.stringify({ one, two, first })}`)
+    if (listFormat(d.numberingXml, first.numId) !== 'bullet') throw new Error(`bullet list format ${listFormat(d.numberingXml, first.numId)}`)
+    if (listFormat(d.numberingXml, one.numId) !== 'decimal') throw new Error(`number list format ${listFormat(d.numberingXml, one.numId)}`)
+    if (listOf(d.documentXml, 'סוף הרשימות')) throw new Error('the paragraph after the lists became a list item')
+    return { first, one }
+  }
+
+  await check('notebook: rich paste keeps lists (bullets, numbers, nesting) and headings 4-6', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    await dispatchPaste(LISTS_HTML, LISTS_TEXT)
+    await pasteDone('lists HTML')
+    const shown = await pageParagraphs(page)
+    for (const want of ['כותרת שישית', 'תבליט פנימי', 'מספר שני', 'סוף הרשימות'])
+      if (!shown.some((p) => p.includes(want))) throw new Error(`page lacks ${JSON.stringify(want)}: ${JSON.stringify(shown.slice(-10))}`)
+    const d = await saveAndRead((x) => x.paragraphs.includes('סוף הרשימות'), 'lists paste')
+    const { first, one } = assertListsAndHeadings(d)
+    await shot('03b-lists-paste')
+    return `headings 4-6 as Word's heading 4-6; bullets numId ${first.numId} (nested level 1), numbers numId ${one.numId} (decimal)`
+  })
+
+  await check('notebook: copy over paragraphs puts HTML (headings, lists, run formatting) beside the text', async () => {
+    // the clipboard writes are watched (the runner's clipboard may refuse a read): what the editor hands navigator.clipboard
+    await page.evaluate(() => {
+      const clipboard = navigator.clipboard
+      const write = clipboard.write.bind(clipboard)
+      window.__copiedHtml = null
+      clipboard.write = async (items) => {
+        for (const item of items) if (item.types.includes('text/html')) window.__copiedHtml = await (await item.getType('text/html')).text()
+        return write(items).catch(() => {})
+      }
+    })
+    const copied = async (what) => {
+      await waitFor(`${what}: HTML written`, async () => !!(await page.evaluate(() => window.__copiedHtml)), 15_000)
+      return page.evaluate(() => { const h = window.__copiedHtml; window.__copiedHtml = null; return h })
+    }
+    // drawn rows: from the fourth heading down through the lists
+    await doubleClickWord('רביעית')
+    for (let i = 0; i < 8; i++) await page.keyboard.press('Shift+ArrowDown')
+    await sleep(200)
+    await page.keyboard.press('Control+c')
+    const html = await copied('copy of drawn paragraphs')
+    const want = { h4: /<h4[\s>]/, h6: /<h6[\s>]/, ul: /<ul>\s*<li/, ol: /<ol>\s*<li/, nested: /<ul>\s*<li[^>]*>[^]*?<ul>/, bold: /font-weight:bold/, red: /color:#C00000/, text: /מספר שני/ }
+    const missing = Object.entries(want).filter(([, re]) => !re.test(html)).map(([k]) => k)
+    if (missing.length) throw new Error(`copied HTML lacks ${missing.join(', ')}: ${html.slice(0, 600)}`)
+    // a selection whose rows are not all drawn (select all): the same HTML from the service
+    await page.keyboard.press('Control+a')
+    await sleep(300)
+    await page.keyboard.press('Control+c')
+    const all = await copied('copy of select all')
+    if (!/<h4[\s>]/.test(all) || !/<ol>/.test(all) || !/כותרת מודבקת|לגזירה|אינטרנט מודגש/.test(all)) throw new Error(`select-all HTML: ${all.slice(0, 400)}`)
+    await caretToEnd()
+    // round trip: the copied HTML pasted back keeps its lists and headings
+    await page.keyboard.press('Enter')
+    await settle()
+    const blocks = (await fdv()).blockCount
+    await dispatchPaste(html, LISTS_TEXT)
+    await pasteDone('copied HTML pasted back')
+    if ((await fdv()).blockCount < blocks + 7) throw new Error(`blocks ${blocks} -> ${(await fdv()).blockCount}: the copy did not paste back as paragraphs`)
+    const d = await saveAndRead((x) => x.paragraphs.filter((p) => p === 'תבליט פנימי').length === 2, 'copy pasted back')
+    const pasted = d.documentXml.split('</w:p>').filter((p) => /<w:numId w:val="\d+"/.test(p)).length
+    if (pasted < 10) throw new Error(`${pasted} list paragraphs after the round trip, expected at least 10`)
+    // the copy began inside the fourth heading (at its second word): the pasted copy holds that word alone, still a heading
+    const heading4 = d.documentXml.split('</w:p>').filter((p) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join('').endsWith('רביעית'))
+    if (heading4.length !== 2 || heading4.some((p) => !/<w:pStyle w:val="[^"]+"/.test(p))) throw new Error(`fourth headings: ${heading4.map((p) => p.slice(0, 200)).join(' | ')}`)
+    return `${html.length} chars of HTML for 9 paragraphs (h4-h6, nested ul, ol, bold, colour); select all copied HTML too; pasted back: ${pasted} list paragraphs`
   })
 
   await check('notebook: cut and paste back (Ctrl+X, Ctrl+V), the browser never pastes by itself', async () => {
@@ -505,6 +607,77 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     return `B/I/U in page and docx, heading style ${style}`
   })
 
+  await check('notebook: ribbon Home > Font (strike, sub/sup, grow, font, case, colors, underline style, dialog, clear)', async () => {
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    try {
+      const ribbon = (id) => page.locator(`[data-test="ribbon-${id}"]`).first()
+      await ribbon('group-font').waitFor({ timeout: 10_000 })
+      const idle = () => waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
+      const selectLine = async () => { await page.keyboard.press('End'); await page.keyboard.press('Shift+Home'); await sleep(200) }
+      await caretToEnd()
+      await page.keyboard.press('Enter')
+      await page.keyboard.press('Control+Space')
+      await page.keyboard.type('גופן abc def', { delay: 15 })
+      await settle()
+      await idle()
+      await selectLine()
+      const steps = []
+      const step = async (name, act) => { const t0 = Date.now(); await act(); await sleep(500); await idle(); steps.push(`${name} ${Date.now() - t0} ms`) }
+      await step('strike', () => ribbon('strike').click())
+      await step('superscript Ctrl+Shift+=', () => page.keyboard.press('Control+Shift+Equal'))
+      await step('subscript Ctrl+=', () => page.keyboard.press('Control+Equal'))
+      await step('grow Ctrl+Shift+>', () => page.keyboard.press('Control+Shift+Period'))
+      await step('grow button', () => ribbon('grow-font').click())
+      await step('shrink Ctrl+Shift+<', () => page.keyboard.press('Control+Shift+Comma'))
+      await step('highlight', () => ribbon('highlight').click())
+      await step('font color', () => ribbon('font-color').click())
+      await step('font name', async () => { await ribbon('font-name').click(); await ribbon('font-name').fill('Arial'); await page.keyboard.press('Enter') })
+      // the focus back in the text with the line still selected (Word's field Enter)
+      const backInText = await page.evaluate(() => !!document.activeElement?.closest('[contenteditable="true"]'))
+      if (!backInText) throw new Error('the font name field kept the focus after Enter')
+      await step('change case Shift+F3', () => page.keyboard.press('Shift+F3'))
+      await waitFor('lower -> UPPER case in the page', async () => (await pageParagraphs(page)).includes('גופן ABC DEF'), 10_000)
+      await page.keyboard.press('Control+z')
+      await waitFor('one undo takes the case back', async () => (await pageParagraphs(page)).includes('גופן abc def'), 10_000)
+      await idle()
+      await selectLine()
+      await step('change case again', () => page.keyboard.press('Shift+F3'))
+      await waitFor('Shift+F3 again: lower -> UPPER', async () => (await pageParagraphs(page)).includes('גופן ABC DEF'), 10_000)
+      // Ctrl+D with the ribbon hidden: the page draws the dialog, not the ribbon
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+      await ribbon('group-font').waitFor({ state: 'detached', timeout: 5_000 })
+      await step('font dialog Ctrl+D (ribbon hidden)', async () => {
+        await page.keyboard.press('Control+KeyD')
+        const dialog = page.locator('[data-test="font-dialog"]')
+        await dialog.waitFor({ timeout: 5_000 })
+        await page.locator('[data-test="font-dialog-underline"]').selectOption('double')
+        await page.locator('[data-test="font-dialog-ok"]').click()
+        await dialog.waitFor({ state: 'detached', timeout: 5_000 })
+      })
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+      await ribbon('group-font').waitFor({ timeout: 10_000 })
+      const d = await saveAndRead((x) => x.paragraphs.includes('גופן ABC DEF') && /<w:strike\/>/.test(x.documentXml), 'font group')
+      const rPr = runPropertiesOf(d.documentXml, 'ABC DEF') ?? ''
+      const want = [
+        ['strike', /<w:strike\/>/], ['subscript', /<w:vertAlign w:val="subscript"\/>/], ['grown size', /<w:sz w:val="\d+"\/>/],
+        ['highlight', /<w:highlight w:val="yellow"\/>/], ['color', /<w:color w:val="C00000"\/>/], ['font', /<w:rFonts w:ascii="Arial"[^>]*w:cs="Arial"/],
+        ['double underline', /<w:u w:val="double"\/>/],
+      ].filter(([, re]) => !re.test(rPr)).map(([n]) => n)
+      if (want.length) throw new Error(`the run lacks ${want.join(', ')}: <w:rPr>${rPr}</w:rPr>`)
+      const sizes = [...rPr.matchAll(/<w:sz w:val="(\d+)"\/>/g)].map((m) => Number(m[1]))
+      await idle()
+      await selectLine()
+      await step('clear all formatting', () => ribbon('clear-formatting').click())
+      const c = await saveAndRead((x) => !/<w:strike\/>[\s\S]{0,400}ABC DEF/.test(x.documentXml), 'cleared')
+      const cleared = runPropertiesOf(c.documentXml, 'ABC DEF') ?? ''
+      if (/strike|vertAlign|highlight|rFonts|<w:u /.test(cleared)) throw new Error(`clear all formatting left <w:rPr>${cleared}</w:rPr>`)
+      await shot('02b-font-group')
+      return `strike, sub/sup, grow/shrink (sz ${sizes.join(',')}), highlight, color, font, case (one undo), dialog underline, clear - in page and docx; ${steps.join('; ')}`
+    } finally {
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+    }
+  })
+
   await check('notebook: caret formatting (Ctrl+B at a caret: shown pressed, the next text bold in the same edit, one undo step)', async () => {
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {
@@ -514,9 +687,11 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       await settle()
       const before = await pageParagraphs(page)
       await page.keyboard.type('לפניהסמן', { delay: 15 })
-      await page.keyboard.press('Control+b'); await sleep(300)
-      const pressed = await page.locator('[data-test="format-bold"]').first().getAttribute('aria-pressed')
-      if (pressed !== 'true') throw new Error(`Bold at a caret is not shown pressed (aria-pressed ${pressed})`)
+      await page.keyboard.press('Control+b')
+      // set in turn after the keys still going to the service (Word: Ctrl+B applies where the typing ends)
+      const boldButton = page.locator('[data-test="ribbon-bold"]').first()
+      await waitFor('Bold shown pressed at the caret', async () => (await boldButton.getAttribute('aria-pressed')) === 'true', 5_000)
+        .catch(async () => { throw new Error(`Bold at a caret is not shown pressed (aria-pressed ${await boldButton.getAttribute('aria-pressed')})`) })
       await page.keyboard.type('מודגשבסמן', { delay: 15 })
       await settle()
       const d = await saveAndRead((x) => x.paragraphs.some((p) => p.endsWith('לפניהסמןמודגשבסמן')), 'caret format')
@@ -592,6 +767,66 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const d = await saveAndRead((x) => x.footnotesXml.includes('הערה ראשונה לבדיקה') && x.documentXml.includes('w:footnoteReference'), 'footnote')
     await shot('04-footnote')
     return `reference in page; footnotes.xml ${d.footnotesXml.length} chars`
+  })
+
+  await check('notebook: endnote (Ctrl+Alt+D) and Hebrew footnote numbers (References > Footnotes dialog), page and docx', async () => {
+    const references = (kind) => page.evaluate((k) => [...document.querySelectorAll(`[data-fast-doc-view-text-root] .note-reference[data-note-kind="${k}"]`)].map((e) => e.textContent), kind)
+    await caretToEnd()
+    await page.keyboard.press('Control+Alt+d')
+    const editor = page.locator('textarea.note-editor-text')
+    await editor.waitFor({ timeout: 10_000 })
+    await editor.fill('הערת סיום לבדיקה')
+    await page.locator('.dlg-card').filter({ has: editor }).locator('.dlg-btn.primary').click()
+    await waitFor('an endnote reference "i" in the text', async () => (await references('endnote')).includes('i'), 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: endnotes ${JSON.stringify(await references('endnote'))}`) })
+    const footnotesBefore = await references('footnote')
+    if (footnotesBefore.length === 0 || footnotesBefore[0] === 'א') throw new Error(`no decimal footnote before the dialog (the footnote check comes first): ${JSON.stringify(footnotesBefore)}`)
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    try {
+      await page.locator('[data-test="ribbon-tab-references"]').click()
+      await page.locator('[data-test="ribbon-group-footnotes"]').waitFor({ timeout: 10_000 })
+      await page.locator('[data-test="ribbon-note-dialog"]').click()
+      await page.locator('[data-test="note-dialog"]').waitFor({ timeout: 10_000 })
+      await page.locator('[data-test="note-dialog-format"]').selectOption('hebrew1')
+      await page.locator('[data-test="note-dialog-apply"]').click()
+      await waitFor('the footnote references drawn in Hebrew letters', async () => { const now = await references('footnote'); return now.length > 0 && now[0] === 'א' }, 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: footnotes ${JSON.stringify(await references('footnote'))} (before ${JSON.stringify(footnotesBefore)})`) })
+      const d = await saveAndRead((x) => x.endnotesXml.includes('הערת סיום לבדיקה') && x.documentXml.includes('w:endnoteReference')
+        && /<w:footnotePr>(?:(?!<\/w:footnotePr>).)*<w:numFmt w:val="hebrew1"\/>/.test(x.documentXml), 'endnote + hebrew1 footnotes')
+      await shot('04b-endnote-hebrew-footnotes')
+      // Next Footnote's menu: Previous Endnote lands on the endnote's reference
+      await page.locator('[data-test="ribbon-next-footnote-menu"]').click()
+      await page.locator('.context-menu-item, [role="menuitem"]').filter({ hasText: /Previous Endnote|הערת הסיום הקודמת/ }).first().click()
+      // the caret just before the mark: no text between the caret and the mark (a caret at a text node's end before it counts)
+      const caretAtEndnote = () => page.evaluate(() => {
+        const selection = getSelection()
+        const marks = [...document.querySelectorAll('[data-fast-doc-view-text-root] .note-reference[data-note-kind="endnote"]')]
+        if (!selection?.focusNode) return { ok: false, why: 'no selection' }
+        const caret = document.createRange()
+        caret.setStart(selection.focusNode, selection.focusOffset)
+        for (const mark of marks) {
+          const between = document.createRange()
+          between.setStart(selection.focusNode, selection.focusOffset)
+          between.setEndBefore(mark)
+          if (!between.collapsed && between.toString() === '' ) return { ok: true }
+          if (between.collapsed && caret.comparePoint(mark, 0) >= 0) return { ok: true }
+        }
+        const row = selection.focusNode.parentElement?.closest('[data-index]')
+        return { ok: false, why: `focus in row ${row?.getAttribute('data-index')} at ${selection.focusOffset} of ${selection.focusNode.nodeName}; endnote marks ${marks.length} in rows ${marks.map((m) => m.closest('[data-index]')?.getAttribute('data-index'))}` }
+      })
+      await waitFor('Previous Endnote: the caret just before the endnote mark', async () => (await caretAtEndnote()).ok, 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${(await caretAtEndnote()).why}`) })
+      // one Ctrl+Z takes the dialog's change back
+      await page.keyboard.press('Control+z')
+      await waitFor('undo: the footnote numbers back as before', async () => (await references('footnote'))[0] === footnotesBefore[0], 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: footnotes ${JSON.stringify(await references('footnote'))}`) })
+      await page.keyboard.press('Control+y')
+      await waitFor('redo: Hebrew again', async () => (await references('footnote'))[0] === 'א', 10_000)
+      return `endnote "i" in page; footnotes ${JSON.stringify(footnotesBefore)} -> Hebrew; endnotes.xml ${d.endnotesXml.length} chars; settings footnotePr ${/<w:footnotePr>.*?<\/w:footnotePr>/s.exec(d.settingsXml)?.[0] ?? 'none (no settings part)'}`
+    } finally {
+      await page.locator('[data-test="ribbon-tab-home"]').click().catch(() => {})
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+    }
   })
 
   await check('notebook: spelling', async () => {

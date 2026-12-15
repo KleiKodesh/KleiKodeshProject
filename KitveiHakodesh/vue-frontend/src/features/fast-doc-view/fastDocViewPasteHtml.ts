@@ -12,8 +12,11 @@
  *
  * Walked once, linear in the HTML: block elements end a paragraph, <br> is a line break ('\n', as the editor's Shift+Enter),
  * table cells are joined by a tab, white space collapses as HTML shows it (not inside <pre> / white-space: pre).
+ * Headings h1-h6 are Word's heading 1-6. List items keep their list: an <li> its parent <ul> (bullets) / <ol> (numbers) at its
+ * nesting depth, and Word's own list paragraphs (`mso-list: lN levelM lfoK`, their label in a `mso-list: Ignore` span that is
+ * not text) by the label's look - the service makes them docx lists.
  */
-import type { FastDocViewHighlight, FastDocViewParagraphStyleId, FastDocViewPastedParagraph, FastDocViewPastedRun } from '@/webview-host/notebooksApi'
+import type { FastDocViewHighlight, FastDocViewPastedParagraph, FastDocViewPastedRun, FastDocViewPastedStyleId } from '@/webview-host/notebooksApi'
 
 export type FastDocViewPasteOption = 'keepSource' | 'merge' | 'textOnly'
 
@@ -132,7 +135,19 @@ function lookOf(element: Element, parent: RunLook): RunLook | null {
   return look
 }
 
-interface PasteParagraph { runs: { text: string; look: RunLook }[]; styleId?: FastDocViewParagraphStyleId }
+interface PasteList { kind: 'bullet' | 'number'; level: number }
+interface PasteParagraph { runs: { text: string; look: RunLook }[]; styleId?: FastDocViewPastedStyleId; list?: PasteList }
+
+/** A label Word writes before a numbered item ("1.", "a)", "iv.", "(3)", Hebrew letters...); anything else is a bullet. */
+const NUMBER_LABEL = /^\(?[\p{L}\p{N}]{1,6}[.)\]]/u
+
+/** Word's list paragraph style (`mso-list: l0 level2 lfo1`): its level (from 0), null when it has none. */
+function msoListLevel(style: string | null): number | null {
+  const list = style ? declaration(style, 'mso-list') : null
+  if (!list || /^\s*ignore\s*$/i.test(list)) return null
+  const level = /level(\d+)/i.exec(list)
+  return level ? Math.min(8, Math.max(0, Number(level[1]) - 1)) : 0
+}
 
 /** The clipboard HTML as paragraphs of runs (each with its whole look); empty when it holds no text. */
 export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
@@ -175,7 +190,7 @@ export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
     }
     if (trailing) pendingSpace = true
   }
-  function walk(node: Node, look: RunLook, styleId: FastDocViewParagraphStyleId | undefined) {
+  function walk(node: Node, look: RunLook, styleId: FastDocViewPastedStyleId | undefined, list: PasteList | undefined, depth: number) {
     if (node.nodeType === 3) { addText((node as Text).data, look); return }
     if (node.nodeType !== 1) return
     const element = node as Element
@@ -187,15 +202,35 @@ export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
     if (tag === 'BR') { add('\n', look); pendingSpace = false; return }
     if (tag === 'TD' || tag === 'TH') {
       if (element.previousElementSibling) { add('\t', look); pendingSpace = false } // an empty cell keeps its tab: the columns stay
-      for (const child of element.childNodes) walk(child, own, styleId)
+      for (const child of element.childNodes) walk(child, own, styleId, list, depth)
       return
     }
+    // Word's list label (bullet / number, then its spacing) is drawn by the list, not text
+    if (/mso-list\s*:\s*ignore/i.test(element.getAttribute('style') ?? '')) return
     const block = BLOCK_TAGS.has(tag)
-    const heading = /^H([1-3])$/.exec(tag)
-    const blockStyle: FastDocViewParagraphStyleId | undefined = heading ? `Heading${heading[1]}` as FastDocViewParagraphStyleId : block && tag !== 'TR' ? undefined : styleId
+    const heading = /^H([1-6])$/.exec(tag)
+    const blockStyle: FastDocViewPastedStyleId | undefined = heading ? `Heading${heading[1]}` as FastDocViewPastedStyleId : block && tag !== 'TR' ? undefined : styleId
+    // a list's items are one deeper than the list they are in; an <li> outside a list is a bullet
+    const listDepth = tag === 'UL' || tag === 'OL' ? depth + 1 : depth
+    // a list starts its items afresh; any other block inside an item (<li><p>...</p></li>) is that item
+    let blockList: PasteList | undefined = tag === 'UL' || tag === 'OL' ? undefined : list
+    if (tag === 'LI') {
+      const parent = element.parentElement?.tagName.toUpperCase()
+      blockList = { kind: parent === 'OL' ? 'number' : 'bullet', level: Math.min(8, Math.max(0, depth - 1)) }
+    } else if (block) {
+      const level = msoListLevel(element.getAttribute('style'))
+      if (level !== null) {
+        const label = [...element.querySelectorAll('[style]')].find((inner) => /mso-list\s*:\s*ignore/i.test(inner.getAttribute('style') ?? ''))
+        blockList = { kind: NUMBER_LABEL.test((label?.textContent ?? '').trim()) ? 'number' : 'bullet', level }
+      }
+    }
     if (block) endParagraph()
-    if (block) current.styleId = blockStyle
-    for (const child of element.childNodes) walk(child, own, blockStyle)
+    if (block) { current.styleId = blockStyle; current.list = blockList }
+    for (const child of element.childNodes) {
+      walk(child, own, blockStyle, blockList, listDepth)
+      // text after a nested block (<li>a<ul>...</ul>c</li>) is still this block's: its style and list again
+      if (block && child.nodeType === 1 && BLOCK_TAGS.has((child as Element).tagName.toUpperCase()) && !open) { current.styleId = blockStyle; current.list = blockList }
+    }
     if (block) {
       // an empty <p> (Word's empty paragraph: <p><o:p>&nbsp;</o:p></p>) is a paragraph of its own
       const empty = !open && tag === 'P' && !hasBlockInside(element)
@@ -204,7 +239,7 @@ export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
   }
   const body = document.body ?? document.documentElement
   const base: RunLook = { bold: false, italic: false, underline: false, pre: false }
-  for (const child of body.childNodes) walk(child, base, undefined)
+  for (const child of body.childNodes) walk(child, base, undefined, undefined, 0)
   endParagraph()
   // a trailing line break left by the last block (Word ends its fragment with one) is not a paragraph's text
   for (const paragraph of paragraphs) {
@@ -247,7 +282,9 @@ export function pastedParagraphs(paragraphs: PasteParagraph[], option: Exclude<F
       if (look.halfPoints) run.fontSizeHalfPoints = look.halfPoints
       return run
     })
-    return option === 'keepSource' ? { runs, styleId: paragraph.styleId ?? 'Normal' } : { runs }
+    // a list item stays one with either option (Word's Merge Formatting keeps the list too - from memory, not checked)
+    const list = paragraph.list ? { listKind: paragraph.list.kind, listLevel: paragraph.list.level } : {}
+    return option === 'keepSource' ? { runs, styleId: paragraph.styleId ?? 'Normal', ...list } : { runs, ...list }
   })
 }
 

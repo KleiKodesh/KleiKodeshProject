@@ -16,8 +16,10 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// forced to the disk: the page asks a moment after the last edit, as VS Code writes its backups 1 s after a change),
 /// "format" (run formatting over <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/>:
 /// each of <see cref="Bold"/> ... <see cref="FontSizeHalfPoints"/> that is set; one undo step), "style" (paragraph style
-/// <see cref="StyleId"/> on paragraphs <see cref="Block"/>..<see cref="EndBlock"/>; null = Normal), "insertNote" (a footnote
-/// at <see cref="Offset"/> of <see cref="Block"/>), "noteText" (note reference <see cref="Ordinal"/> of <see cref="Block"/>
+/// <see cref="StyleId"/> on paragraphs <see cref="Block"/>..<see cref="EndBlock"/>; null = Normal), "insertNote" (a footnote,
+/// or an endnote when <see cref="NoteKind"/> is "endnote", at <see cref="Offset"/> of <see cref="Block"/>), "noteProperties"
+/// (Word's "Footnote and Endnote" dialog: the <see cref="NoteKind"/> notes of every section get <see cref="NotePosition"/>,
+/// <see cref="NoteFormat"/>, <see cref="NoteStart"/>, <see cref="NoteRestart"/>; one undo step), "noteText" (note reference <see cref="Ordinal"/> of <see cref="Block"/>
 /// gets the plain text <see cref="Lines"/>), "deleteNote" (that reference and its note deleted).
 /// </summary>
 [MessagePackObject(keyAsPropertyName: true)]
@@ -25,6 +27,15 @@ public sealed class FastDocViewEditArgs
 {
     public string DocumentId { get; set; } = "";
     public string Action { get; set; } = "";
+    /// <summary>"insertNote" / "noteProperties": "footnote" (default) or "endnote".</summary>
+    public string? NoteKind { get; set; }
+    /// <summary>"noteProperties": a footnote's "pageBottom" / "beneathText", an endnote's "sectEnd" / "docEnd" (ST_FtnPos / ST_EdnPos).</summary>
+    public string? NotePosition { get; set; }
+    /// <summary>"noteProperties": an ST_NumberFormat name ("decimal", "lowerRoman", "hebrew1", ...).</summary>
+    public string? NoteFormat { get; set; }
+    public int NoteStart { get; set; } = 1;
+    /// <summary>"noteProperties": "continuous", "eachSect" or "eachPage".</summary>
+    public string? NoteRestart { get; set; }
     public int Block { get; set; }
     public int Offset { get; set; }
     public int Length { get; set; }
@@ -48,6 +59,18 @@ public sealed class FastDocViewEditArgs
     public string? Highlight { get; set; }
     /// <summary>"format": the size in half-points (24 = 12 pt); 0 removes it.</summary>
     public int? FontSizeHalfPoints { get; set; }
+    /// <summary>"format", Home > Font (see <see cref="DocxRunFormat"/>): an ST_Underline value ("double", "wave", ...; "none" off).</summary>
+    public string? UnderlineStyle { get; set; }
+    public bool? Strike { get; set; }
+    /// <summary>"format": "superscript", "subscript" or "baseline".</summary>
+    public string? VertAlign { get; set; }
+    /// <summary>"format": a font face for every script; "" removes it.</summary>
+    public string? FontName { get; set; }
+    /// <summary>"format": Word's Change Case - "lower", "upper", "sentence", "title", "toggle" (the text itself changes).</summary>
+    public string? ChangeCase { get; set; }
+    /// <summary>"format": Grow (+) / Shrink (-) Font steps; runs without their own size start from <see cref="GrowBaseHalfPoints"/>.</summary>
+    public int? GrowSteps { get; set; }
+    public int GrowBaseHalfPoints { get; set; } = 22;
     /// <summary>
     /// "format": Word's "Clear character formatting" (Ctrl+Space) - every direct run property removed first
     /// (<see cref="DocxRunFormat.Clear"/>). "text": the new text has no direct run formatting (typed after Ctrl+Space at a caret).
@@ -70,12 +93,17 @@ public sealed class FastDocViewEditArgs
     public int NoteId { get; set; } = -1;
 }
 
-/// <summary>A rich paste's paragraph: its runs and its mark's style ("Heading1".."Heading3", "Normal"; null keeps the destination's).</summary>
+/// <summary>
+/// A rich paste's paragraph: its runs, its mark's style ("Heading1".."Heading6", "Normal"; null keeps the destination's) and its
+/// list (<see cref="ListKind"/> "bullet" / "number", null: not a list item; <see cref="ListLevel"/> 0-8).
+/// </summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewPastedParagraph
 {
     public FastDocViewPastedRun[] Runs { get; set; } = [];
     public string? StyleId { get; set; }
+    public string? ListKind { get; set; }
+    public int ListLevel { get; set; }
 }
 
 /// <summary>A rich paste's run: its text and formatting (as "format"; <see cref="ClearFormat"/>: the direct formatting it joins dropped first).</summary>
@@ -98,6 +126,31 @@ public sealed class FastDocViewNoteText
 {
     public string[] Lines { get; set; } = [];
     public int NoteId { get; set; }
+}
+
+/// <summary>One note kind's properties as the document's last section has them (Word's "Footnote and Endnote" dialog).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewNoteKindProperties
+{
+    public string Position { get; set; } = "";
+    public string Format { get; set; } = "";
+    public int Start { get; set; } = 1;
+    /// <summary>"continuous", "eachSect" or "eachPage".</summary>
+    public string Restart { get; set; } = "continuous";
+}
+
+/// <summary>fastDocViewNoteProperties: the footnote and endnote properties the dialog shows.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewNoteProperties
+{
+    public FastDocViewNoteKindProperties Footnote { get; set; } = new();
+    public FastDocViewNoteKindProperties Endnote { get; set; } = new();
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewNotePropertiesArgs
+{
+    public string DocumentId { get; set; } = "";
 }
 
 /// <summary>fastDocViewNoteText: the plain text of the note referenced <see cref="Ordinal"/>-th in paragraph <see cref="Block"/>.</summary>
@@ -277,9 +330,15 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "text":
                     // a caret format (Word: Bold pressed at a caret): the typed text gets it in the same edit
+                    // (the Font group's run properties too: strike, sub/superscript, underline style, font)
                     DocxRunFormat? typedFormat = args.Bold is not null || args.Italic is not null || args.Underline is not null || args.Color is not null
-                                                 || args.Highlight is not null || args.FontSizeHalfPoints is not null
-                        ? new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints) : null;
+                                                 || args.Highlight is not null || args.FontSizeHalfPoints is not null || args.Strike is not null
+                                                 || args.VertAlign is not null || args.UnderlineStyle is not null || args.FontName is not null
+                        ? new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints)
+                        {
+                            UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
+                        }
+                        : null;
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat));
                     caret = args.Block;
                     break;
@@ -291,7 +350,8 @@ public sealed partial class FastDocViewOpenDocuments
                             Array.ConvertAll(paragraph.Runs, run => new DocxPastedRun(run.Text,
                                 run.ClearFormat || run.Bold is not null || run.Italic is not null || run.Underline is not null || run.Color is not null || run.Highlight is not null || run.FontSizeHalfPoints is not null
                                     ? new DocxRunFormat(run.Bold, run.Italic, run.Underline, run.Color, run.Highlight, run.FontSizeHalfPoints, run.ClearFormat) : null)),
-                            paragraph.StyleId is null ? null : Notebooks.NotebookTemplate.StyleName(paragraph.StyleId), Notebooks.NotebookTemplate.StyleDefinition(paragraph.StyleId, docx.DefaultParagraphStyleId)));
+                            paragraph.StyleId is null ? null : Notebooks.NotebookTemplate.StyleName(paragraph.StyleId), Notebooks.NotebookTemplate.StyleDefinition(paragraph.StyleId, docx.DefaultParagraphStyleId),
+                            paragraph.ListKind, paragraph.ListLevel));
                         lines = Array.ConvertAll(pasted, paragraph => paragraph.Text);
                         docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted));
                     }
@@ -300,7 +360,11 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "format":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphFormatRange(args.Offset, args.EndBlock, args.EndOffset,
-                        new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints, args.ClearFormat),
+                        new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints, args.ClearFormat)
+                        {
+                            UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
+                            ChangeCase = args.ChangeCase, GrowSteps = args.GrowSteps, GrowBaseHalfPoints = args.GrowBaseHalfPoints,
+                        },
                         args.ResetParagraphs)));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
@@ -321,9 +385,24 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 }
                 case "insertNote":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphInsertNote(args.Offset)));
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphInsertNote(args.Offset, NoteKindOf(args.NoteKind))));
                     caret = args.Block;
                     break;
+                case "noteProperties":
+                {
+                    WordDocumentNoteRestart restart = args.NoteRestart switch
+                    {
+                        "eachSect" => WordDocumentNoteRestart.EachSection, "eachPage" => WordDocumentNoteRestart.EachPage,
+                        "continuous" or null => WordDocumentNoteRestart.Continuous,
+                        _ => throw new ArgumentException($"Unknown note restart '{args.NoteRestart}'.", nameof(args)),
+                    };
+                    WordDocumentNoteKind kind = NoteKindOf(args.NoteKind);
+                    var properties = new DocxSetNoteProperties(kind, args.NotePosition ?? DocxSetNoteProperties.DefaultPosition(kind),
+                                                               args.NoteFormat ?? "decimal", args.NoteStart, restart);
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(0, properties));
+                    caret = -1;
+                    break;
+                }
                 case "noteText":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetNoteText(args.Ordinal, args.Lines is { Length: > 0 } noteLines ? noteLines : [""], args.NoteId)));
                     caret = outcome.Changed ? args.Block : -1;
@@ -373,6 +452,26 @@ public sealed partial class FastDocViewOpenDocuments
                 new DocxFindOptions(args.Query, args.MatchCase, args.WholeWord, args.IsRegex));
             return new FastDocViewSearchResult { HitBlocks = step.HitBlocks, HitCounts = step.HitCounts, NextBlock = step.NextBlock, ReachedEnd = step.ReachedEnd,
                                                  ProvisionalBlocks = [], Words = [], Language = false };
+        });
+
+    private static WordDocumentNoteKind NoteKindOf(string? kind) => kind switch
+    {
+        null or "footnote" => WordDocumentNoteKind.Footnote,
+        "endnote" => WordDocumentNoteKind.Endnote,
+        _ => throw new ArgumentException($"Unknown note kind '{kind}'."),
+    };
+
+    /// <summary>The footnote and endnote properties of the document's last section (Word's "Footnote and Endnote" dialog opens on them).</summary>
+    public FastDocViewNoteProperties NoteProperties(FastDocViewNotePropertiesArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            DocxWindowedDocument docx = Editable(document);
+            static FastDocViewNoteKindProperties Of(DocxNoteProperties properties) => new()
+            {
+                Position = properties.Position, Format = properties.Format, Start = properties.Start,
+                Restart = properties.Restart switch { WordDocumentNoteRestart.EachSection => "eachSect", WordDocumentNoteRestart.EachPage => "eachPage", _ => "continuous" },
+            };
+            return new FastDocViewNoteProperties { Footnote = Of(docx.NoteProperties(WordDocumentNoteKind.Footnote)), Endnote = Of(docx.NoteProperties(WordDocumentNoteKind.Endnote)) };
         });
 
     /// <summary>The plain text of a note (one line per note paragraph), for the page's note editor.</summary>
@@ -458,6 +557,13 @@ public sealed partial class FastDocViewOpenDocuments
     /// <summary>The plain text of a selection (copy / cut, select-all included): paragraphs joined by '\n', as edit offsets count it.</summary>
     public string SelectionText(FastDocViewSelectionTextArgs args) =>
         Use(args.DocumentId, document => Editable(document).SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset));
+
+    /// <summary>
+    /// The selection as clipboard HTML (copy / cut over paragraphs): Word-like paragraphs, headings and lists with each run's
+    /// formatting inline (<see cref="DocxWindowedDocument.SelectionHtml"/>), read in windows of blocks.
+    /// </summary>
+    public string SelectionHtml(FastDocViewSelectionTextArgs args) =>
+        Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset));
 
     private static DocxWindowedDocument Editable(IWordWindowedDocument document) =>
         document as DocxWindowedDocument ?? throw new DocxEditRefusedException("Only .docx documents are edited.");

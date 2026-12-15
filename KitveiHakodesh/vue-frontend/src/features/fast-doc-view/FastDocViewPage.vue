@@ -39,11 +39,15 @@ import { useFastDocViewEmbeddedFonts, withoutEmbeddedFonts } from './useFastDocV
 import { buildFastDocViewOutline, type FastDocViewOutlineNode } from './fastDocViewOutline'
 import FastDocViewToolbar from './FastDocViewToolbar.vue'
 import FastDocViewRibbon from './ribbon/FastDocViewRibbon.vue'
+import FastDocViewFontDialog from './FastDocViewFontDialog.vue'
+import { UNDERLINE_STYLES } from './fastDocViewFontChoices'
 import { useFastDocViewFormatting } from './useFastDocViewFormatting'
 import { useFastDocViewClipboard } from './useFastDocViewClipboard'
 import FastDocViewPasteOptions from './FastDocViewPasteOptions.vue'
 import FastDocViewDetailsDialog from './FastDocViewDetailsDialog.vue'
 import FastDocViewNoteEditor from './FastDocViewNoteEditor.vue'
+import FastDocViewNoteOptionsDialog from './FastDocViewNoteOptionsDialog.vue'
+import type { FastDocViewNoteKind, FastDocViewNoteKindProperties, FastDocViewNoteProperties } from '@/webview-host/notebooksApi'
 import FastDocViewToc, { type FastDocViewTocState } from './FastDocViewToc.vue'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
 import { useWindowedRowLanding } from '@/composables/useWindowedRowLanding'
@@ -72,7 +76,7 @@ import IconPdfThumbnails from '@/features/pdf-reader/icons/IconPdfThumbnails.vue
 import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import { useFastDocViewPictures } from './useFastDocViewPictures'
 import { isSavedForFile } from './fastDocViewFileKey'
-import { useFastDocViewNotes, type FastDocViewIndexedNote } from './useFastDocViewNotes'
+import { FAST_DOC_VIEW_MAX_NOTES_PER_REQUEST, useFastDocViewNotes, type FastDocViewIndexedNote } from './useFastDocViewNotes'
 import { logged } from '@/utils/errorLog'
 import ReadAloudPanel from '@/components/readAloud/ReadAloudPanel.vue'
 import { useReadAloud } from '@/composables/readAloud/useReadAloud'
@@ -927,8 +931,15 @@ const ribbonEditing = editor && findReplace ? {
   replace: () => openReplace(),
   selectAll: () => editor.selectAll(),
 } : null
+/** References > Footnotes on the ribbon: insert, Next Footnote, Show Notes, the Footnote and Endnote dialog. */
+const ribbonNotes = editor ? {
+  insert: (kind: FastDocViewNoteKind) => insertNoteAtCaret(kind),
+  goTo: (kind: FastDocViewNoteKind, forward: boolean) => { void goToNote(kind, forward) },
+  toggleNotes: () => toggleNotes(),
+  openDialog: () => { void openNoteDialog() },
+} : null
 // a notebook just made: the ribbon presses made on its draft run on these once the editor is up
-if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing })
+if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing, notes: ribbonNotes })
 function onReplaceKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') { closeSearch(); return }
   if (event.key !== 'Enter' || !findReplace) return
@@ -1103,6 +1114,10 @@ const notesSync = ref(true)
 type NotesPlace = 'bottom' | 'right' | 'left'
 const notesPlace = ref<NotesPlace>('bottom')
 const { width: pageWidth } = useHostElementSize(pageElement)
+/** The ribbon's live height (it wraps with the window): the find bar floats below it, never over its buttons. */
+const ribbonRef = ref<{ $el: HTMLElement } | null>(null)
+const ribbonElement = computed(() => ribbonRef.value?.$el ?? null)
+const { height: ribbonHeight } = useHostElementSize(ribbonElement, undefined, { box: 'border-box' })
 const canPlaceNotesBeside = computed(() => pageWidth.value >= 650)
 const effectiveNotesPlace = computed<NotesPlace>(() => (canPlaceNotesBeside.value ? notesPlace.value : 'bottom'))
 // The notes pane moving (the page widens or narrows, or the reader moves it) moves the bar's notes mode with it.
@@ -1346,11 +1361,14 @@ onScopeDispose(fastDocument.onNotesChanged(() => fastNotes.reload()))
 
 // ── Footnotes in editing mode: insert (doc.insertFootnote), and the note editor (a new note, a clicked reference) ──
 /** The note the editor is open on: its paragraph, its place among the paragraph's references, its number and text. */
+/** The caret when a note dialog (the note editor, Footnote and Endnote) opened: put back when it closes - focusing the text alone puts it at the start. */
+let noteDialogCaret: { block: number; offset: number } | null = null
 const noteEditing = ref<{ block: number; ordinal: number; noteId: number; number: number; lines: string[] } | null>(null)
 let noteEditorRequest = 0
 async function openNoteEditor(block: number, ordinal: number, number: number) {
   if (!props.editing) return
   const request = ++noteEditorRequest
+  noteDialogCaret = editor?.caretOrLast() ?? null
   try {
     const { lines, noteId } = await props.editing.noteText(block, ordinal)
     if (request === noteEditorRequest) noteEditing.value = { block, ordinal, noteId, number, lines }
@@ -1362,11 +1380,11 @@ function saveNoteEditor(lines: string[]) {
   const open = noteEditing.value
   noteEditing.value = null
   if (open && editor) editor.setNoteText(open.block, open.ordinal, open.noteId, lines)
-  editingHost.value?.focus()
+  backToText()
 }
 function closeNoteEditor() {
   noteEditing.value = null
-  editingHost.value?.focus()
+  backToText()
 }
 /** A reference mark clicked while editing: its paragraph and place among the paragraph's references (body order). */
 function editNoteOfReference(element: HTMLElement) {
@@ -1375,13 +1393,81 @@ function editNoteOfReference(element: HTMLElement) {
   const ordinal = blockNoteReferences(row).indexOf(element)
   if (ordinal >= 0) void openNoteEditor(rowBlock(row), ordinal, Number(element.dataset.noteNumber ?? 0))
 }
-// doc.insertFootnote (Ctrl+Alt+F, Word's key) in the text: a note at the caret, its editor opened on it
+/** A footnote / endnote at the caret, its editor opened on it. */
+function insertNoteAtCaret(kind: FastDocViewNoteKind) {
+  editor?.insertNote((block, ordinal) => { void openNoteEditor(block, ordinal, 0) }, kind)
+}
+// doc.insertFootnote (Ctrl+Alt+F) / doc.insertEndnote (Ctrl+Alt+D), Word's keys, in the text
 useEventListener(editingHost, 'keydown', (event: KeyboardEvent) => {
-  if (!editor || !shortcuts.is('doc.insertFootnote', event)) return
+  if (!editor) return
+  const kind = shortcuts.is('doc.insertFootnote', event) ? 'footnote' : shortcuts.is('doc.insertEndnote', event) ? 'endnote' : null
+  if (!kind) return
   event.preventDefault()
   event.stopPropagation()
-  editor.insertNote((block, ordinal) => { void openNoteEditor(block, ordinal, 0) })
+  insertNoteAtCaret(kind)
 }, { capture: true })
+
+/**
+ * Word's Next / Previous Footnote (Endnote): the caret to the next reference mark of `kind` after it (before it) - in its
+ * own row first, else in the nearest block holding one: the note -> block list (index data) and the notes' kinds, read
+ * in windows of 100 notes from there (never every note).
+ */
+async function goToNote(kind: FastDocViewNoteKind, forward: boolean) {
+  if (!editor) return
+  const from = editor.caretOrLast() ?? { block: forward ? -1 : fastDocument.blockCount.value, offset: 0 }
+  editingHost.value?.focus({ preventScroll: true })     // a menu pressed may have taken it: the caret lands in the text
+  if (from.block >= 0 && editor.caretToNoteReferenceInRow(from, kind, forward)) return
+  const block = await noteBlockOf(kind, from.block, forward)
+  if (block === null) { showToast(t('fastDocView.footnotesGroup.noMore')); return }
+  if (!await editor.caretToNoteReference(block, kind, forward)) {
+    console.warn('[FastDocView] Next / Previous note: the block found holds no mark of that kind, or was not drawn', { kind, block })
+    showToast(t('fastDocView.footnotesGroup.noMore'))
+  }
+}
+/** The first block after (before) `fromBlock` holding a reference of `kind`, or null. */
+async function noteBlockOf(kind: FastDocViewNoteKind, fromBlock: number, forward: boolean): Promise<number | null> {
+  const count = fastNotes.noteCount.value
+  if (forward) {
+    for (let index = fastNotes.firstNoteAtOrAfter(fromBlock + 1); index < count;) {
+      const end = Math.min(index + FAST_DOC_VIEW_MAX_NOTES_PER_REQUEST, count)
+      await fastNotes.ensureNotes(index, end)
+      for (; index < end; index++) if (fastNotes.noteAt(index)?.kind === kind) return fastNotes.noteBlockAt(index) ?? null
+    }
+  } else {
+    for (let index = fastNotes.firstNoteAtOrAfter(fromBlock) - 1; index >= 0;) {
+      const start = Math.max(0, index - FAST_DOC_VIEW_MAX_NOTES_PER_REQUEST + 1)
+      await fastNotes.ensureNotes(start, index + 1)
+      for (; index >= start; index--) if (fastNotes.noteAt(index)?.kind === kind) return fastNotes.noteBlockAt(index) ?? null
+    }
+  }
+  return null
+}
+
+/** The Footnote and Endnote dialog, open on the document's values (the ribbon's launcher). */
+const noteDialog = ref<FastDocViewNoteProperties | null>(null)
+async function openNoteDialog() {
+  if (!props.editing?.noteProperties) return
+  noteDialogCaret = editor?.caretOrLast() ?? null
+  try {
+    noteDialog.value = await props.editing.noteProperties()
+  } catch (error) {
+    console.error('[FastDocView] reading the note properties for their dialog failed', error)
+  }
+}
+function applyNoteDialog(kind: FastDocViewNoteKind, value: FastDocViewNoteKindProperties) {
+  noteDialog.value = null
+  editor?.setNoteProperties(kind, value)
+  backToText()
+}
+function closeNoteDialog() {
+  noteDialog.value = null
+  backToText()
+}
+function backToText() {
+  editingHost.value?.focus({ preventScroll: true })
+  if (noteDialogCaret) editor?.caretTo(noteDialogCaret)
+  noteDialogCaret = null
+}
 
 /** A note whose number jumped the text to its reference: sync keeps it (not the block's first note) until the reader moves the text. */
 const followPinnedNote = ref<number | null>(null)
@@ -1747,10 +1833,17 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           />
         </template>
       </ReaderSideBar>
-      <div class="fast-doc-view-main">
+      <div class="fast-doc-view-main" :style="{ '--reading-search-bar-top-offset': `${ribbonHeight}px` }">
         <!-- editing mode: the formatting bar, shown / hidden by the toolbar's toggle -->
-        <FastDocViewRibbon v-if="formatting && formatBarVisible" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" />
+        <FastDocViewRibbon v-if="formatting && formatBarVisible" ref="ribbonRef" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" />
         <FastDocViewPasteOptions v-if="clipboard" :clipboard="clipboard" />
+        <!-- the Font dialog (Ctrl+D, the ribbon's launcher): drawn here so it opens with the ribbon hidden too -->
+        <FastDocViewFontDialog
+          v-if="formatting?.fontDialogTarget.value" :looks="formatting.runLooks.value" :bold="formatting.looks.value.bold"
+          :italic="formatting.looks.value.italic" :underline-styles="UNDERLINE_STYLES" @apply="formatting.applyFontDialog" @close="formatting.closeFontDialog"
+        />
+        <!-- the Footnote and Endnote dialog (References > Footnotes launcher) -->
+        <FastDocViewNoteOptionsDialog v-if="noteDialog" :properties="noteDialog" @apply="applyNoteDialog" @close="closeNoteDialog" />
         <!-- the text's context menu: both views (the Pages view shows it while editing) -->
         <ContextMenu ref="contextMenuRef" :items="contextMenuItems" />
         <!-- the book view's floating search bar (same component, same behaviour) -->

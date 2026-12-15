@@ -187,6 +187,54 @@
       "view": "View"
     }
   },
+  "footnotesGroup": {
+    "title": "Footnotes",
+    "insertFootnote": "Insert Footnote",
+    "insertEndnote": "Insert Endnote",
+    "nextFootnote": "Next Footnote",
+    "nextMenu": "Next Footnote options",
+    "goTo": {
+      "nextFootnote": "Next Footnote",
+      "previousFootnote": "Previous Footnote",
+      "nextEndnote": "Next Endnote",
+      "previousEndnote": "Previous Endnote"
+    },
+    "showNotes": "Show Notes",
+    "dialog": "Footnote and Endnote",
+    "location": "Location",
+    "footnotes": "Footnotes",
+    "endnotes": "Endnotes",
+    "positions": {
+      "pageBottom": "Bottom of page",
+      "beneathText": "Below text",
+      "sectEnd": "End of section",
+      "docEnd": "End of document"
+    },
+    "format": "Format",
+    "numberFormat": "Number format",
+    "startAt": "Start at",
+    "numbering": "Numbering",
+    "restart": {
+      "continuous": "Continuous",
+      "eachSect": "Restart each section",
+      "eachPage": "Restart each page"
+    },
+    "formats": {
+      "decimal": "1, 2, 3, ...",
+      "lowerLetter": "a, b, c, ...",
+      "upperLetter": "A, B, C, ...",
+      "lowerRoman": "i, ii, iii, ...",
+      "upperRoman": "I, II, III, ...",
+      "chicago": "*, †, ‡, §, ...",
+      "hebrew1": "א, ב, ג, ... יא, יב (gematria)",
+      "hebrew2": "א, ב, ג, ... ת, תא (letters)"
+    },
+    "applyTo": "Apply changes to: whole document",
+    "apply": "Apply",
+    "cancel": "Cancel",
+    "notChanged": "The note settings were not changed",
+    "noMore": "No more notes of this kind in that direction"
+  },
   "editingGroup": {
     "title": "Editing",
     "find": "Find",
@@ -206,5 +254,49 @@
     "merge": "Merge Formatting (M)",
     "textOnly": "Keep Text Only (T)",
     "noFormatCopied": "Copy formatting first (Ctrl+Shift+C or the Format Painter)."
+  },
+  "font": {
+    "title": "Font",
+    "name": "Font",
+    "grow": "Grow font",
+    "shrink": "Shrink font",
+    "changeCase": "Change case",
+    "strike": "Strikethrough",
+    "subscript": "Subscript",
+    "superscript": "Superscript",
+    "underlineMenu": "Underline style",
+    "dialog": "Font",
+    "style": "Font style",
+    "styles": {
+      "regular": "Regular",
+      "italic": "Italic",
+      "bold": "Bold",
+      "boldItalic": "Bold italic"
+    },
+    "effects": "Effects",
+    "preview": "Preview",
+    "previewText": "Sample text",
+    "unchanged": "(unchanged)",
+    "ok": "OK",
+    "cancel": "Cancel",
+    "case": {
+      "sentence": "Sentence case.",
+      "lower": "lowercase",
+      "upper": "UPPERCASE",
+      "title": "Capitalize Each Word",
+      "toggle": "tOGGLE cASE"
+    },
+    "underlineStyles": {
+      "single": "Single",
+      "double": "Double",
+      "thick": "Thick",
+      "dotted": "Dotted",
+      "dash": "Dashed",
+      "dotDash": "Dot dash",
+      "dotDotDash": "Dot dot dash",
+      "wave": "Wave",
+      "words": "Words only",
+      "none": "None"
+    }
   }
 }
