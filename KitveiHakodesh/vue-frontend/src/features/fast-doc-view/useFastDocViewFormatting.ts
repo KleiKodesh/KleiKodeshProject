@@ -163,7 +163,10 @@ export function useFastDocViewFormatting(options: {
   function growFont(steps: number) {
     format({ growSteps: steps, growBaseHalfPoints: Math.round((runLooks.value.sizePt ?? 11) * 2) })
   }
+  /** Word's Change Case (the Aa menu, Shift+F3); at a caret, the word around it. */
   function changeCase(mode: FastDocViewCaseChange) {
+    const selection = hostWindow.getSelection()
+    if (selection?.isCollapsed) selectWordAtCaret(selection)
     format({ changeCase: mode })
   }
   /**
@@ -171,11 +174,27 @@ export function useFastDocViewFormatting(options: {
    * (its drawn start, at most a few thousand characters, is read). Mixed text goes to lowercase.
    */
   function cycleCase() {
-    const text = (hostWindow.getSelection()?.toString() ?? '').slice(0, 4000)
+    const selection = hostWindow.getSelection()
+    if (selection?.isCollapsed) selectWordAtCaret(selection)
+    const text = (selection?.toString() ?? '').slice(0, 4000)
     const letters = text.replace(/[^\p{L}]/gu, '')
-    // all lowercase (or no cased letters) -> upper; all uppercase -> Capitalize Each Word; anything else -> lower
-    const mode: FastDocViewCaseChange = letters === letters.toLowerCase() ? 'upper' : letters === letters.toUpperCase() ? 'title' : 'lower'
+    // all lowercase (or no cased letters) -> upper; all uppercase -> Capitalize Each Word, or lower when that changes
+    // nothing ("A B": the cycle never sticks); anything else -> lower
+    const titled = text.toLowerCase().replace(/(^|[^\p{L}'])(\p{L})/gu, (_, before: string, letter: string) => before + letter.toUpperCase())
+    const mode: FastDocViewCaseChange = letters === letters.toLowerCase() ? 'upper'
+      : letters === letters.toUpperCase() && titled !== text ? 'title' : 'lower'
     changeCase(mode)
+  }
+  /** Word's Change Case at a caret: the word around it (letters and digits of the caret's text node). */
+  function selectWordAtCaret(selection: Selection) {
+    const node = selection.anchorNode
+    if (!node || node.nodeType !== Node.TEXT_NODE) return
+    const data = (node as Text).data
+    const isWord = (ch: string | undefined) => !!ch && /[\p{L}\p{N}'\u05f3\u05f4]/u.test(ch)
+    let from = selection.anchorOffset, to = from
+    while (from > 0 && isWord(data[from - 1])) from--
+    while (to < data.length && isWord(data[to])) to++
+    if (from < to) selection.setBaseAndExtent(node, from, node, to)
   }
   /**
    * The Font dialog (Ctrl+D, the ribbon's launcher): the selection taken when it opens, null while closed. The page draws it,

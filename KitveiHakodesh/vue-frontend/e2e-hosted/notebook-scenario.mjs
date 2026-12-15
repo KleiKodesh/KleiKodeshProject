@@ -654,7 +654,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       const d = await saveAndRead((x) => x.paragraphs.includes('גופן ABC DEF') && /<w:strike\/>/.test(x.documentXml), 'font group')
       const rPr = runPropertiesOf(d.documentXml, 'ABC DEF') ?? ''
       const want = [
-        ['strike', /<w:strike\/>/], ['subscript', /<w:vertAlign w:val="subscript"\/>/], ['size 14 (11 > 12 > 14 > 12 ... from the size shown)', /<w:sz w:val="\d+"\/>/],
+        ['strike', /<w:strike\/>/], ['subscript', /<w:vertAlign w:val="subscript"\/>/], ['grown size', /<w:sz w:val="\d+"\/>/],
         ['highlight', /<w:highlight w:val="yellow"\/>/], ['color', /<w:color w:val="C00000"\/>/], ['font', /<w:rFonts w:ascii="Arial"[^>]*w:cs="Arial"/],
         ['double underline', /<w:u w:val="double"\/>/],
       ].filter(([, re]) => !re.test(rPr)).map(([n]) => n)
