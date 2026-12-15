@@ -2089,9 +2089,10 @@ export function useFastDocViewEditor(options: {
     // command on the model's cursor once the edits before it are in)
     if (pendingInputs > 0 || awaitingCaret > 0 || replay.pending) {
       const moves = caretMoves
-      // counted as a queued input: the keys typed meanwhile queue behind it and take it (the model-path run below)
-      pendingInputs++
       inTurn(() => {
+        // counted as a queued input once chained (not before: the replay waits while inputs are pending): the keys typed
+        // meanwhile queue behind it and take it (the model-path run below)
+        pendingInputs++
         inputs = inputs.then(() => {
           try {
             if (caretMoves !== moves) return      // the user moved the caret since: dropped, as Word drops it
