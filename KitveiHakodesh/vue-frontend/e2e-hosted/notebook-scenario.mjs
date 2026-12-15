@@ -1244,7 +1244,9 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     // the test's own edits undone (Ctrl+Z, one undo step at a time, until the paragraph is as before it): the stack as it was
     const original = before.slice(0, -' גרירה'.length)
     const lastNow = async () => (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
-    for (let undo = 0; undo < 12 && (await lastNow()) !== original; undo++) {
+    // never past the test's own steps: the paragraphs before it stay (an undo that takes one away went too far)
+    const countBefore = (await pageParagraphs(page)).filter((p) => p.trim()).length
+    for (let undo = 0; undo < 12 && (await lastNow()) !== original && (await pageParagraphs(page)).filter((p) => p.trim()).length >= countBefore; undo++) {
       // an undo step may change only what the last paragraph does not show (a selection's other part): any page change
       const was = JSON.stringify(await pageParagraphs(page))
       await page.keyboard.press('Control+z')
