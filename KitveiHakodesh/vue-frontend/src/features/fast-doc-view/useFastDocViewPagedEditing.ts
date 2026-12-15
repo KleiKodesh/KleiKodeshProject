@@ -51,8 +51,10 @@ export function useFastDocViewPagedEditing(options: {
    * before the change (an Enter's new paragraph is not on a page yet; its number names the old next block's copy).
    */
   let changedVersion = 0
-  /** The newest block change whose layout has settled (PagedView runs them in order, each promise settles, failed or superseded). */
-  /** The pending changes that renumber blocks (by version): their first block - from there on the copies are stale. */
+  /**
+   * The pending changes that renumber blocks (by version): their first block - from there on the copies are stale. A change a
+   * later one overtook settles with that one (PagedView.blocksChanged).
+   */
   const renumbering = new Map<number, number>()
 
   /** Block `index`'s copy the editor works in: the one the selection is in, else one a page shows, else any; none while the pages are behind the blocks. */
