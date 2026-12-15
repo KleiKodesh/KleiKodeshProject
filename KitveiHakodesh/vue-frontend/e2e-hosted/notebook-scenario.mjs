@@ -1105,26 +1105,31 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const points = await page.evaluate(() => {
       // the endnotes follow the last paragraph (same page or the next): both brought into the view
       document.querySelector('.paged-block[data-block] > .paged-endnote').scrollIntoView({ block: 'center' })
-      // the word's drawn copy that is shown (a block cut by a page edge has a copy per page; hidden columns are not shown)
-      let last = null
+      // the word's second letter in a shown copy (the typed text may be split over several text nodes; a block cut by a
+      // page edge has a copy per page; hidden columns are not shown)
+      let letter = null
+      const seen = []
       for (const root of document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')) {
+        const text = root.textContent ?? ''
+        const word = text.lastIndexOf('גרירה')
+        if (word < 0) continue
+        let skip = word + 1
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
         for (let node; (node = walker.nextNode());) {
-          if (!node.data.includes('גרירה')) continue
-          const probe = document.createRange(); probe.selectNodeContents(node)
-          const box = probe.getBoundingClientRect()
-          if (box.width > 0 && box.bottom > 0 && box.top < innerHeight) last = node
+          if (skip >= node.data.length) { skip -= node.data.length; continue }
+          const range = document.createRange()
+          range.setStart(node, skip); range.setEnd(node, skip + 1)
+          const box = range.getBoundingClientRect()
+          seen.push({ top: Math.round(box.top), left: Math.round(box.left), width: Math.round(box.width) })
+          if (box.width > 0 && box.top >= 0 && box.bottom <= innerHeight) letter = box
+          break
         }
       }
-      if (!last) return { missing: [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].slice(-3).map((r) => r.textContent.slice(-20)) }
-      const range = document.createRange()
-      const at = last.data.lastIndexOf('גרירה') + 1
-      range.setStart(last, at); range.setEnd(last, at + 1)
-      const letter = range.getBoundingClientRect()
+      if (!letter) return { missing: { seen, innerHeight } }
       const note = document.querySelector('.paged-block[data-block] > .paged-endnote').getBoundingClientRect()
       return { from: { x: letter.left + letter.width / 2, y: letter.top + letter.height / 2 }, to: { x: note.left + note.width / 2, y: note.top + Math.min(note.height / 2, 8) } }
     })
-    if (!points || points.missing) throw new Error(`the typed word is not shown on the pages: last roots ${JSON.stringify(points?.missing)}`)
+    if (points.missing) throw new Error(`the typed word is not shown on the pages: ${JSON.stringify(points.missing)}`)
     await page.mouse.move(points.from.x, points.from.y)
     await page.mouse.down()
     await page.mouse.move(points.to.x, points.to.y, { steps: 8 })
