@@ -41,6 +41,13 @@ namespace KitveiHakodeshLib.AppWindow
             {
                 if (window == null || window.IsDisposed || !window.IsHandleCreated) return;
                 ReleaseSnapProxiesOnThreadExit();
+                // Windows 10 remembers the place the window has at this call; dragged here, that must be where
+                // the drag began (as its own snap does, and Windows 11 here by itself).
+                if (Environment.OSVersion.Version.Build < 22000 && window.WindowState == FormWindowState.Normal && !IsArranged(window.Handle))
+                {
+                    Rectangle began = Mimic.FreeBeforeDrag(window);
+                    if (window.Bounds != began) window.Bounds = began;
+                }
                 int result;
                 try { result = SnapByWindows(window.Handle, zone); }
                 catch (Exception ex)

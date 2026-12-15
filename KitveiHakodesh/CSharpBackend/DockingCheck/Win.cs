@@ -76,6 +76,16 @@ namespace DockingCheck
             return r.ToRectangle();
         }
 
+        [StructLayout(LayoutKind.Sequential)] private struct WINDOWPLACEMENT { public int length, flags, showCmd; public Point min, max; public RECT normal; }
+        [DllImport("user32.dll")] private static extern bool GetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT placement);
+
+        /// <summary>Snapped, where Windows cannot be asked: it stands elsewhere than its remembered normal place. (The taskbar is at the bottom: work area and screen start at the same corner.)</summary>
+        public static bool HasOtherNormalPlace(IntPtr h)
+        {
+            var p = new WINDOWPLACEMENT { length = Marshal.SizeOf(typeof(WINDOWPLACEMENT)) };
+            return GetWindowPlacement(h, ref p) && p.showCmd == 1 && GetWindowRect(h, out RECT r) && r.ToRectangle() != p.normal.ToRectangle();
+        }
+
         public static string ClassOf(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
         public static string TitleOf(IntPtr h) { var s = new StringBuilder(256); GetWindowText(h, s, 256); return s.ToString(); }
         public static int ProcessOf(IntPtr h) { GetWindowThreadProcessId(h, out uint pid); return (int)pid; }

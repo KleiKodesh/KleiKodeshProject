@@ -1,0 +1,126 @@
+# The docking live check (DockingCheck, as in docking-live-check.yml) on the Windows versions GitHub has
+# no machine for, each installed in a virtual machine from Microsoft's own trial image:
+#   windows-7    Server 2008 R2 SP1, the same code as Windows 7 SP1
+#   windows-8.1  Windows 8.1 Enterprise
+#   windows-10   Windows 10 Enterprise 22H2
+# Windows 8.0 has no .NET Framework 4.8, so the app cannot run there.
+name: Docking VM check
+run-name: Docking VM check (${{ inputs.windows }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: Which Windows
+        type: choice
+        options: [all, windows-7, windows-8.1, windows-10]
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        windows: ${{ fromJSON(inputs.windows == 'all' && '["windows-7","windows-8.1","windows-10"]' || format('["{0}"]', inputs.windows)) }}
+    name: check (${{ matrix.windows }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 10
+        with:
+          submodules: false
+          sparse-checkout: |
+            KitveiHakodesh/CSharpBackend/DockingCheck
+            KitveiHakodesh/CSharpBackend/KitveiHakodeshLib/AppWindow
+            KitveiHakodesh/CSharpBackend/KitveiHakodeshLib/TitleBar
+            KitveiHakodesh/CSharpBackend/KitveiHakodeshDesktopApp
+            KitveiHakodesh/WinSnap
+
+      - name: WinSnap submodule only
+        timeout-minutes: 5
+        run: git submodule update --init --depth 1 KitveiHakodesh/WinSnap
+
+      - name: Room on the disk, and the right to run virtual machines
+        timeout-minutes: 5
+        run: |
+          sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo chmod 666 /dev/kvm
+          ls -l /dev/kvm
+          df -h / | tail -1
+
+      - name: Build
+        timeout-minutes: 10
+        run: |
+          mkdir -p vm/oem/check vm/storage vm/shared
+          dotnet build KitveiHakodesh/CSharpBackend/DockingCheck -c Debug -p:EnableWindowsTargeting=true -o vm/oem/check
+          for f in install.bat run.cmd; do sed 's/\r$//; s/$/\r/' "KitveiHakodesh/CSharpBackend/DockingCheck/vm/$f" > "vm/oem/$f"; done
+          chmod 777 vm/storage vm/shared
+
+      - name: Microsoft's Windows image and .NET 4.8
+        timeout-minutes: 30
+        run: |
+          case "${{ matrix.windows }}" in
+            windows-7)
+              url=https://download.microsoft.com/download/4/1/D/41DEA7E0-B30D-4012-A1E3-F24DC03BA1BB/7601.17514.101119-1850_x64fre_server_eval_en-us-GRMSXEVAL_EN_DVD.iso
+              sum=30832ad76ccfa4ce48ccb936edefe02079d42fb1da32201bf9e3a880c8ed6312 ;;
+            windows-8.1)
+              url=https://download.microsoft.com/download/B/9/9/B999286E-0A47-406D-8B3D-5B5AD7373A4A/9600.17050.WINBLUE_REFRESH.140317-1640_X64FRE_ENTERPRISE_EVAL_EN-US-IR3_CENA_X64FREE_EN-US_DV9.ISO
+              sum=2dedd44c45646c74efc5a028f65336027e14a56f76686a4631cf94ffe37c72f2 ;;
+            windows-10)
+              url=https://software-static.download.prss.microsoft.com/dbazure/988969d5-f34g-4e03-ac9d-1f9786c66750/19045.2006.220908-0225.22h2_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso
+              sum=ef7312733a9f5d7d51cfa04ac497671995674ca5e1058d5164d6028f0938d668 ;;
+          esac
+          get() { curl -fL --no-progress-meter --retry 5 --retry-all-errors -o "$1" "$2"; }
+          get vm/windows.iso "$url"
+          echo "$sum  vm/windows.iso" | sha256sum -c
+          get vm/oem/ndp48.exe https://download.visualstudio.microsoft.com/download/pr/2d6bb6b2-226a-4baa-bdec-798822606ff1/8494001c276a4b96804cde7829c04d7f/ndp48-x86-x64-allos-enu.exe
+          get vm/oem/root2011.cer https://download.microsoft.com/download/2/4/8/248D8A62-FCCD-475C-85E7-6ED59520FC0F/MicrosoftRootCertificateAuthority2011.cer
+          ls -l vm vm/oem
+
+      - name: Install Windows and run the check
+        timeout-minutes: 100
+        run: |
+          pip install -q --break-system-packages vncdotool pillow
+          docker run -d --name windows --device=/dev/kvm --device=/dev/net/tun --cap-add NET_ADMIN \
+            -e RAM_SIZE=8G -e CPU_CORES=4 -e DISK_SIZE=40G -p 127.0.0.1:5900:5900 \
+            -v "$PWD/vm/windows.iso:/custom.iso" -v "$PWD/vm/oem:/oem" -v "$PWD/vm/storage:/storage" -v "$PWD/vm/shared:/shared" \
+            docker.io/dockurr/windows:6.06
+          # The screen, small enough for the log.
+          shot() {
+            timeout 60 vncdo -s 127.0.0.1::5900 capture shot.png > /dev/null 2>&1 || { echo "  no picture"; return 0; }
+            python3 - "$1" <<'P'
+          import base64, io, sys
+          from PIL import Image
+          image = Image.open('shot.png').convert('L')
+          image.thumbnail((720, 480))
+          out = io.BytesIO(); image.save(out, 'JPEG', quality=45)
+          print('JPG-BASE64', sys.argv[1], '%dx%d' % image.size, base64.b64encode(out.getvalue()).decode())
+          P
+          }
+          for minute in $(seq 1 95); do
+            sleep 60
+            [ -f vm/shared/done.txt ] && { echo "done after $minute minutes"; exit 0; }
+            [ "$(docker inspect -f '{{.State.Running}}' windows)" = true ] || { echo "the virtual machine stopped"; docker logs --tail 60 windows; exit 1; }
+            if [ $((minute % 8)) = 0 ]; then echo "minute $minute, results: $(ls vm/shared | tr "\n" " ") $(docker logs --tail 1 windows 2>&1 | cut -c1-200)"; shot "minute-$minute"; fi
+          done
+          echo "no results after 95 minutes"
+          docker logs --tail 60 windows
+          shot end
+          exit 1
+
+      - name: RESULT TABLE
+        if: always()
+        timeout-minutes: 5
+        run: |
+          cd vm/shared
+          ls -l
+          for f in windows.txt install.txt log-selfcheck.txt log-control.txt log-ours.txt log-mimic.txt log-guide.txt log-snapoff.txt log-probe.txt; do
+            [ -f "$f" ] && { echo "::group::$f"; tr -d '\r' < "$f"; echo "::endgroup::"; }
+          done
+          [ -f table.txt ] || { echo "no table: the check did not run to its end"; exit 1; }
+          tr -d '\r' < table.txt
+          grep -q '^TOTAL: .* 0 failed' table.txt

@@ -11,13 +11,13 @@ using KitveiHakodeshLib.AppWindow;
 namespace DockingCheck
 {
     /// <summary>
-    /// DockingCheck selfcheck | control | ours | mimic | guide | snapoff | compare   (one per process)
+    /// DockingCheck selfcheck | control | ours | mimic | guide | snapoff | probe | compare   (one per process)
     /// Each writes results-&lt;mode&gt;.txt in the current folder; compare prints one table of them all.
     /// Exit: 0 all passed, 1 failures, 2 cannot run here, 3 hung.
     /// </summary>
     internal static class Program
     {
-        private static readonly string[] Modes = { "selfcheck", "control", "ours", "mimic", "guide", "snapoff" };
+        private static readonly string[] Modes = { "selfcheck", "control", "ours", "mimic", "guide", "snapoff", "probe" };
 
         [STAThread]
         private static int Main(string[] args)
