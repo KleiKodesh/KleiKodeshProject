@@ -63,7 +63,7 @@ namespace KitveiHakodesh.Core.SeforimDb
     /// </summary>
     public sealed partial class SeforimDbQueries
     {
-        private const string ParallelFormat = "p7";
+        private const string ParallelFormat = "p8";
         private const char PartSeparator = '\u001F';
         /// <summary>How far back the reader's line may borrow a preceding line's links (same citation only).</summary>
         private const int ParallelLookBack = 8;
@@ -78,10 +78,13 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary><paramref name="Numbers"/>: per part (its index in Parts) that numbers its own lines
         /// (a running count of its comments, not the base's siman: a commentary's named subsection), the
-        /// (own number, base number) pairs its sampled links show, own number ascending; other parts use
-        /// the base's numbers.</summary>
+        /// base part the map was built against and the (own number, base number) pairs its sampled links
+        /// show, own number ascending; other parts use the base's numbers.</summary>
         private sealed record ParallelProfile(int BookId, bool HasRefs, bool RefsOrdered, bool N2IsBaseSeif, int? BaseBookId, string DefaultPart, string[] Parts, bool SimanInTitle,
-            IReadOnlyDictionary<int, (int Own, int Base)[]> Numbers);
+            IReadOnlyDictionary<int, ParallelNumberMap> Numbers);
+
+        /// <summary>One own-numbered part's map: the base part it maps into (its index in the base profile's Parts; -1 = unknown) and its pairs.</summary>
+        private sealed record ParallelNumberMap(int BaseOrd, (int Own, int Base)[] Pairs);
 
         /// <summary>
         /// The line of <paramref name="targetBookId"/> at the reader's place: the reader's line
@@ -121,7 +124,12 @@ namespace KitveiHakodesh.Core.SeforimDb
         private ParallelPlaceResult Resolve(ParallelReads reads, int readerBookId, int? readerLineId, int targetBookId, IReadOnlyList<string>? titlePath, bool useLinks)
         {
             if (readerLineId is not int lineId)
-                return titlePath is { Count: > 0 } ? TocWalk(reads, targetBookId, titlePath.ToList(), null) : None();
+            {
+                if (titlePath is not { Count: > 0 }) return None();
+                // A host that knows its library book (a document opened from it) gives its main part as the hint.
+                string? hint = readerBookId > 0 && readerBookId != targetBookId ? Profile(reads, readerBookId, 0).DefaultPart : null;
+                return TocWalk(reads, targetBookId, titlePath.ToList(), null, hint);
+            }
 
             var line = reads.ReadLine(lineId);
             if (line is null) return None();
@@ -176,12 +184,19 @@ namespace KitveiHakodesh.Core.SeforimDb
                 // A part numbering its own comments: the reader's number in the base's terms, then in the target's.
                 int readerOrd = Array.IndexOf(readerProfile.Parts, part);
                 var readerMap = readerOrd >= 0 ? readerProfile.Numbers.GetValueOrDefault(readerOrd) : null;
-                int baseNumber = readerMap is null ? k.Siman : ToBaseNumber(readerMap, k.Siman);
+                int baseNumber = readerMap is null ? k.Siman : ToBaseNumber(readerMap.Pairs, k.Siman);
+                // The base part the reader's place is in: the reader's own part when it is the target's base,
+                // else, on the same base, the part its map was built against (-1: not known).
+                int readerBaseOrd = targetProfile.BaseBookId == readerBook ? readerOrd
+                    : readerProfile.BaseBookId == targetProfile.BaseBookId ? readerMap?.BaseOrd ?? -1 : -1;
                 foreach (int ord in ords)
                 {
                     int hi = last;
                     var targetMap = targetProfile.Numbers.GetValueOrDefault(ord);
-                    int siman = targetMap is null ? baseNumber : FromBaseNumber(targetMap, baseNumber);
+                    // A map counts only for the base part it was built against.
+                    if (readerMap is not null && readerMap.BaseOrd >= 0 && readerProfile.BaseBookId == targetBookId && readerMap.BaseOrd != ord) continue;
+                    if (targetMap is not null && targetMap.BaseOrd >= 0 && readerBaseOrd >= 0 && targetMap.BaseOrd != readerBaseOrd) continue;
+                    int siman = targetMap is null ? baseNumber : FromBaseNumber(targetMap.Pairs, baseNumber);
                     bool mapped = readerMap is not null || targetMap is not null;
                     if (!mapped && k.Seif > 0 && readerProfile.N2IsBaseSeif && targetProfile.N2IsBaseSeif)
                     {
@@ -202,7 +217,8 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (path.Count == 0) return None();
             int readerLast = reads.ReadLastIndex(readerBook);
             double? position = readerLast > 0 ? (double)readerIndex / readerLast : null;
-            return TocWalk(reads, targetBookId, path, position);
+            string partHint = key is { } pk && pk.Part.Length > 0 ? pk.Part : readerProfile.DefaultPart;
+            return TocWalk(reads, targetBookId, path, position, partHint);
         }
 
         /// <summary>How far past a mapped number the next numbered line of the part may be (a small gap only).</summary>
@@ -433,13 +449,15 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// title; a part or level the target does not have). Several matches: the same text first, then
         /// the one nearest the reader's relative position, else the one whose children hold the next
         /// title; still several: the walk stops at the last sure level (never the first of a tie).</summary>
-        private static ParallelPlaceResult TocWalk(ParallelReads reads, int targetBookId, List<string> titles, double? position)
+        /// <param name="partHint">The reader's part (its citation's, else its book's main part), or null: when a
+        /// title matches nothing at a level of parts, the one part named like it is entered, once.</param>
+        private static ParallelPlaceResult TocWalk(ParallelReads reads, int targetBookId, List<string> titles, double? position, string? partHint)
         {
             var nodes = reads.ReadTocRoots(targetBookId);
             if (nodes.Count == 1 && !TitleMatches(nodes[0].Text, titles[0])) nodes = reads.ReadTocChildren(nodes[0].Id);
             int last = position.HasValue ? reads.ReadLastIndex(targetBookId) : 0;
             ParallelTocRow? best = null;
-            bool skipped = false, matchedAny = false;
+            bool skipped = false, matchedAny = false, hintUsed = string.IsNullOrEmpty(partHint);
             List<ParallelTocRow>? chosenChildren = null;
             for (int i = 0; i < titles.Count && nodes.Count > 0; i++)
             {
@@ -449,7 +467,27 @@ namespace KitveiHakodesh.Core.SeforimDb
                     ? string.Equals(ParallelRef.Clean(n.Text), ParallelRef.Clean(title), StringComparison.Ordinal)
                     : TitleMatches(n.Text, title)).ToList();
                 // Leading titles that match nothing (the reader's own book title) pass freely.
-                if (matches.Count == 0) { skipped = matchedAny; continue; }
+                if (matches.Count == 0)
+                {
+                    // The path names no part where the target has several: the reader's part, when exactly one
+                    // node is named like it and holds the title.
+                    if (!hintUsed)
+                    {
+                        var named = nodes.Where(n => PartNamed(n.Text, partHint!)).ToList();
+                        if (named.Count == 1 && reads.ReadTocChildren(named[0].Id) is var inside && inside.Any(n => TitleMatches(n.Text, title)))
+                        {
+                            hintUsed = true;
+                            matchedAny = true;
+                            skipped = false;
+                            if (named[0].LineId != null) best = named[0];
+                            nodes = inside;
+                            i--;
+                            continue;
+                        }
+                    }
+                    skipped = matchedAny;
+                    continue;
+                }
                 skipped = false;
                 matchedAny = true;
                 chosenChildren = null;
@@ -478,6 +516,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             return best is { } b
                 ? new ParallelPlaceResult { TargetLineId = b.LineId, TargetLineIndex = b.LineIndex, Method = "toc" }
                 : None();
+        }
+
+        /// <summary>A TOC entry named as the part: the same text, or one is the other's first or last words.</summary>
+        private static bool PartNamed(string entry, string part)
+        {
+            string ce = ParallelRef.Clean(entry), cp = ParallelRef.Clean(part);
+            return cp.Length > 0 && (string.Equals(ce, cp, StringComparison.Ordinal) || WordsOverlapAtEdge(ce, cp));
         }
 
         private static bool TitleMatches(string a, string b)
@@ -563,18 +608,19 @@ namespace KitveiHakodesh.Core.SeforimDb
         private static ParallelProfile FromRow(int bookId, ParallelProfileRow r) =>
             new(bookId, r.HasRefs, r.RefsOrdered, r.N2IsBaseSeif, r.BaseBookId, r.DefaultPart, r.Parts.Split(PartSeparator), r.SimanInTitle, ParseNumbers(r.NumberMap));
 
-        /// <summary>"ord:own=base,own=base;ord:..." (ASCII digits).</summary>
-        private static string FormatNumbers(IReadOnlyDictionary<int, (int Own, int Base)[]> numbers) =>
-            string.Join(";", numbers.OrderBy(kv => kv.Key).Select(kv => kv.Key.ToString(CultureInfo.InvariantCulture) + ":"
-                + string.Join(",", kv.Value.Select(x => string.Create(CultureInfo.InvariantCulture, $"{x.Own}={x.Base}")))));
+        /// <summary>"ord>baseOrd:own=base,own=base;ord>baseOrd:..." (ASCII digits; baseOrd -1 = unknown).</summary>
+        private static string FormatNumbers(IReadOnlyDictionary<int, ParallelNumberMap> numbers) =>
+            string.Join(";", numbers.OrderBy(kv => kv.Key).Select(kv => string.Create(CultureInfo.InvariantCulture, $"{kv.Key}>{kv.Value.BaseOrd}:")
+                + string.Join(",", kv.Value.Pairs.Select(x => string.Create(CultureInfo.InvariantCulture, $"{x.Own}={x.Base}")))));
 
-        private static IReadOnlyDictionary<int, (int Own, int Base)[]> ParseNumbers(string s)
+        private static IReadOnlyDictionary<int, ParallelNumberMap> ParseNumbers(string s)
         {
-            var map = new Dictionary<int, (int, int)[]>();
+            var map = new Dictionary<int, ParallelNumberMap>();
             foreach (string part in s.Split(';', StringSplitOptions.RemoveEmptyEntries))
             {
-                int colon = part.IndexOf(':');
-                if (colon <= 0 || !int.TryParse(part[..colon], NumberStyles.None, CultureInfo.InvariantCulture, out int ord)) continue;
+                int colon = part.IndexOf(':'), gt = part.IndexOf('>');
+                if (gt <= 0 || colon <= gt + 1 || !int.TryParse(part[..gt], NumberStyles.None, CultureInfo.InvariantCulture, out int ord)
+                    || !int.TryParse(part[(gt + 1)..colon], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int baseOrd)) continue;
                 var pairs = new List<(int, int)>();
                 foreach (string pair in part[(colon + 1)..].Split(',', StringSplitOptions.RemoveEmptyEntries))
                 {
@@ -582,7 +628,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                     if (eq > 0 && int.TryParse(pair[..eq], NumberStyles.None, CultureInfo.InvariantCulture, out int own)
                         && int.TryParse(pair[(eq + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out int b)) pairs.Add((own, b));
                 }
-                if (pairs.Count > 0) map[ord] = pairs.ToArray();
+                if (pairs.Count > 0) map[ord] = new ParallelNumberMap(baseOrd, pairs.ToArray());
             }
             return map;
         }
@@ -667,7 +713,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             var numbers = baseId is int nb && commentaryType is int nt
                 ? OwnNumbering(reads, nb, nt, baseProfile, simanInTitle, defaultPart, parts, refs, refLines, sampleLinkRefs!)
-                : new Dictionary<int, (int Own, int Base)[]>();
+                : new Dictionary<int, ParallelNumberMap>();
             return new ParallelProfile(bookId, hasRefs, pairs == 0 || ordered >= pairs * 0.99, n2IsBaseSeif, baseId,
                 defaultPart, parts.Count > 0 ? parts.ToArray() : new[] { "" }, simanInTitle, numbers);
         }
@@ -696,10 +742,10 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>The parts whose 1st number is not the base's siman (decided from the links of the
         /// sampled lines: most disagree), and for each the (own number, base number) pairs the links of
         /// all its sampled lines show - pairs in order in both numbers; a pair out of order is dropped.</summary>
-        private static Dictionary<int, (int Own, int Base)[]> OwnNumbering(ParallelReads reads, int baseBook, int type, ParallelProfile? baseProfile,
+        private static Dictionary<int, ParallelNumberMap> OwnNumbering(ParallelReads reads, int baseBook, int type, ParallelProfile? baseProfile,
             bool simanInTitle, string defaultPart, List<string> parts, List<ParallelRef> refs, List<int> refLines, List<(string BaseRef, string BookRef)> sampleLinkRefs)
         {
-            var result = new Dictionary<int, (int Own, int Base)[]>();
+            var result = new Dictionary<int, ParallelNumberMap>();
             bool baseSplit = baseProfile?.SimanInTitle ?? false;
             int OrdOf(ParallelRef r) => parts.IndexOf(r.Part.Length > 0 ? r.Part : defaultPart);
             var votes = new Dictionary<int, (int Agree, int Total)>();
@@ -725,7 +771,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 if (ParallelRef.Parse(baseRef, baseSplit) is { } x && ParallelRef.Parse(bookRef, simanInTitle) is { } y && OrdOf(y) is int o && o >= 0 && Unsure(o))
                 {
                     if (!rowsByPart.TryGetValue(o, out var list)) rowsByPart[o] = list = new();
-                    list.Add((y.Siman, x.Siman, x.Part));
+                    list.Add((y.Siman, x.Siman, x.Part.Length > 0 ? x.Part : baseProfile?.DefaultPart ?? ""));
                 }
             foreach (var (ord, rows) in rowsByPart)
             {
@@ -741,7 +787,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 // a stray link (a comment pointing far away) cannot cut off the pairs after it.
                 var byOwn = rows.Where(r => r.BasePart == basePart).GroupBy(r => r.Own).OrderBy(g => g.Key)
                     .Select(g => (Own: g.Key, Base: g.Min(r => r.Base))).ToList();
-                result[ord] = LongestRisingRun(byOwn);
+                result[ord] = new ParallelNumberMap(baseProfile is null ? -1 : Array.IndexOf(baseProfile.Parts, basePart), LongestRisingRun(byOwn));
             }
             return result;
         }
