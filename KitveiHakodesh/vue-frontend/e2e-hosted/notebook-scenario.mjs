@@ -1143,12 +1143,17 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.mouse.down()
     await page.mouse.move(points.to.x, points.to.y, { steps: 8 })
     await page.mouse.up()
+    const dragged = await page.evaluate(() => {
+      const selection = getSelection()
+      const where = (node) => { const element = node?.nodeType === 1 ? node : node?.parentElement; return element ? `${element.tagName}.${element.className}[${element.closest('[data-block]')?.dataset.block ?? '-'}]` : null }
+      return { text: selection?.toString().slice(0, 40), collapsed: selection?.isCollapsed, anchor: where(selection?.anchorNode), focus: where(selection?.focusNode), active: document.activeElement?.className }
+    })
     await page.keyboard.type('ש', { delay: 15 })
     // the selection ran from inside the word (after its first or second letter, as the click fell) to the text's end
     await waitFor('the key replaced the selection up to the text\'s end', async () => {
       const last = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
       return last === before.slice(0, -4) + 'ש' || last === before.slice(0, -5) + 'ש' || last === before.slice(0, -3) + 'ש'
-    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: before ${JSON.stringify(before)}, now ${JSON.stringify((await pageParagraphs(page)).slice(-2))}`) })
+    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: before ${JSON.stringify(before)}, now ${JSON.stringify((await pageParagraphs(page)).slice(-2))}; the drag ${JSON.stringify(points)} selected ${JSON.stringify(dragged)}`) })
     if ((await pageParagraphs(page)).some((p) => p.includes('הערת סיום'))) throw new Error('endnote text drawn as a body paragraph')
     // the test's own edits undone (Ctrl+Z, one undo step at a time, until the paragraph is as before it): the stack as it was
     const original = before.slice(0, -' גרירה'.length)
