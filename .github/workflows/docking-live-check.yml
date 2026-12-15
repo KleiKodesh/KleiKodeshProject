@@ -46,6 +46,17 @@ jobs:
         timeout-minutes: 10
         run: dotnet build KitveiHakodesh/CSharpBackend/DockingCheck -c Debug -o "$env:RUNNER_TEMP/check"
 
+      # The Windows 11 image opens a WSL terminal every few minutes, in front of everything and in the
+      # middle of a drag. On this throwaway machine wsl.exe starts a program that shows nothing.
+      - name: No WSL terminal popping up
+        timeout-minutes: 2
+        run: |
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
+          New-Item -Path $key -Force | Out-Null
+          Set-ItemProperty -Path $key -Name Debugger -Value "$env:SystemRoot\System32\systray.exe"
+          Get-Process wsl, WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          exit 0
+
       - name: Can it run here (mouse, title-bar drag, native edge snap)
         id: self
         timeout-minutes: 5
