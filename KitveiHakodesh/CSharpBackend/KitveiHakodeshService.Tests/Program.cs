@@ -95,6 +95,7 @@ for (int i = 0; i < args.Length; i++)
         case "--installed-copy-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunInstalledCopy(bool.Parse(args[Array.IndexOf(args, "--expect-installed") + 1])) == 0 ? 0 : 1;
         case "--userdb-carryover-selftest": return KitveiHakodeshService.Tests.UserDbCarryOverCheck.Run() == 0 ? 0 : 1;
         case "--otzaria-notes-selftest": return KitveiHakodeshService.Tests.OtzariaNotesCheck.Run() == 0 ? 0 : 1;
+        case "--personal-books-selftest": return KitveiHakodeshService.Tests.PersonalBooksMergeCheck.Run() == 0 ? 0 : 1;
         case "--notesbook-selftest": return KitveiHakodeshService.Tests.NotesBookCheck.Run() == 0 ? 0 : 1;
         case "--fts-scope-selftest": return KitveiHakodeshService.Tests.FtsSelectionScopeCheck.Run() == 0 ? 0 : 1;
         case "--index-order-selftest": return KitveiHakodeshService.Tests.IndexBookOrderCheck.Run() == 0 ? 0 : 1;

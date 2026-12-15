@@ -26,6 +26,11 @@ namespace KitveiHakodesh.Core.SeforimDb
     /// FULL PATH from the top, so there is one "תנ"ך" shelf holding the books of every library; the
     /// folders with no counterpart stay as folders of their own, under the merged parent.
     ///
+    /// Otzaria's generated library wraps everything in one top-level "ספרים אישיים" folder, with the
+    /// user's own folders in it ("ספרים אישיים / My folder / הלכה"). A folder directly in the wrapper,
+    /// or directly in such an own folder, joins the top-level folder of its name when there is one, and
+    /// what is under it follows. The rest stays in the wrapper; a wrapper left empty is not shown.
+    ///
     /// THINKING only (Core/CLAUDE.md 5a): it is given plain rows and holds no connection. A few
     /// hundred folders, built once per set of library files and cached by the caller.
     ///
@@ -36,6 +41,12 @@ namespace KitveiHakodesh.Core.SeforimDb
     internal sealed class SeforimDbCategoryGraph
     {
         private const char PathSeparator = '\u001F';
+
+        /// <summary>The top-level folder Otzaria puts around the library it generates from the user's own books.</summary>
+        private const string PersonalBooksKey = "ספרים אישיים";
+
+        /// <summary>Whether a top-level folder title is the personal-books wrapper.</summary>
+        internal static bool IsPersonalBooksRoot(string title) => TitleKey(title) == PersonalBooksKey;
 
         private sealed class Folder
         {
@@ -120,6 +131,12 @@ namespace KitveiHakodesh.Core.SeforimDb
             var resolved = new Dictionary<int, Folder>();
             var resolving = new HashSet<int>();
 
+            // The personal-books wrapper and the own folders directly in it that match nothing (their
+            // children are tried against the top level), and the categories that left the wrapper.
+            var wrappers = new HashSet<int>();
+            var ownFolders = new HashSet<int>();
+            var lifted = new HashSet<int>();
+
             Folder Resolve(int id)
             {
                 if (resolved.TryGetValue(id, out var known)) return known;
@@ -134,8 +151,31 @@ namespace KitveiHakodesh.Core.SeforimDb
                 string path = parent == null ? key : parent.PathKey + PathSeparator + key;
 
                 Folder? folder = null;
-                if (byPath.TryGetValue(path, out var sameFolder) && sameFolder.FirstSlot < source.Slot) folder = sameFolder;
-                else if (parent == null) folder = FindUnderSplitRoot(key, byPath, source.Slot);
+                bool parentLifted = false;
+                if (parent == null)
+                {
+                    if (source.Slot > 0 && key == PersonalBooksKey) wrappers.Add(id);
+                }
+                else
+                {
+                    int parentRow = parentId!.Value;
+                    parentLifted = lifted.Contains(parentRow);
+                    bool inWrapper = wrappers.Contains(parentRow);
+                    if ((inWrapper || ownFolders.Contains(parentRow)) && key != PersonalBooksKey)
+                    {
+                        folder = FindTopLevel(key, byPath, source.Slot);
+                        if (folder == null && inWrapper) ownFolders.Add(id);
+                    }
+                    if (folder != null || parentLifted) lifted.Add(id);
+                }
+
+                if (folder == null)
+                {
+                    // Two own folders can bring the same new subfolder to one main folder: lifted rows also
+                    // join a folder of their own library.
+                    if (byPath.TryGetValue(path, out var sameFolder) && (sameFolder.FirstSlot < source.Slot || parentLifted)) folder = sameFolder;
+                    else if (parent == null) folder = FindUnderSplitRoot(key, byPath, source.Slot);
+                }
 
                 if (folder == null)
                 {
@@ -184,7 +224,26 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
             // Anything the walk did not reach (a category that is its own ancestor).
             foreach (var (id, _, _) in source.Categories) Resolve(id);
+
+            // What the wrapper held moved out: drop the folders left with nothing in them, inner ones first.
+            foreach (int id in ownFolders) RemoveIfEmpty(source.Slot, id, byPath);
+            foreach (int id in wrappers) RemoveIfEmpty(source.Slot, id, byPath);
         }
+
+        /// <summary>Takes a library's own folder out of the tree when it has no books and no subfolders.</summary>
+        private void RemoveIfEmpty(int slot, int localId, Dictionary<string, Folder> byPath)
+        {
+            var folder = _bySource[(slot, localId)];
+            if (folder.FirstSlot != slot || folder.Children.Count > 0 || folder.DirectBookCount > 0) return;
+            (folder.ParentGlobalId is int parent ? _byGlobalId[parent].Children : _roots).Remove(folder);
+            _byGlobalId.Remove(folder.GlobalId);
+            _bySource.Remove((slot, localId));
+            if (byPath.TryGetValue(folder.PathKey, out var named) && named == folder) byPath.Remove(folder.PathKey);
+        }
+
+        /// <summary>The top-level folder of an earlier library with this name, or the one it splits into; null when none.</summary>
+        private Folder? FindTopLevel(string key, Dictionary<string, Folder> byPath, int slot) =>
+            byPath.TryGetValue(key, out var hit) && hit.FirstSlot < slot ? hit : FindUnderSplitRoot(key, byPath, slot);
 
         /// <summary>
         /// A top-level folder of an additional library named "X Y", when no top-level folder has that
