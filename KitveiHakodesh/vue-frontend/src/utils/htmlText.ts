@@ -29,21 +29,59 @@ export function htmlToText(html: string): string {
   return tmp.textContent ?? ''
 }
 
+const HEADING_TAG = /<(\/?)h[1-6]\b[^>]*>/gi
+const BLOCK_TAG = /<\/?(?:div|p|li|ul|ol|table|tbody|tr|td|th|blockquote|center|hr|br)\b[^>]*>/gi
+
+/** `html` as one inline run: no tag left that starts a new line in Word. A heading stays bold. */
+export function flattenToInlineHtml(html: string): string {
+  return html
+    .replace(HEADING_TAG, (_tag, slash: string) => (slash ? '</b> ' : ' <b>'))
+    .replace(BLOCK_TAG, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+}
+
+/** The text of `html` on one line: a space where a line ended, none where only the formatting changed. */
+export function htmlToInlineText(html: string): string {
+  return htmlToText(flattenToInlineHtml(html)).replace(/\s+/g, ' ').trim()
+}
+
 /**
- * Serializes a selection Range to HTML with its partially-selected ancestors closed.
+ * Adds `suffix` (HTML) right after the last text of `html`, inside its block: after the block, Word starts a new
+ * line. An empty last line (a drag that ended at the start of the next line) is not the last text.
+ */
+export function appendToLastLine(html: string, suffix: string): string {
+  const root = document.createElement('div')
+  root.innerHTML = html
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  let last: Node | null = null
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) if (text.textContent?.trim()) last = text
+  if (!last) return html + suffix
+  // Out of the inline formatting (a closing <b>), never out of the block.
+  while (last.parentNode !== root && !/^(?:DIV|P|H[1-6]|LI|TD|TH|BLOCKQUOTE|CENTER)$/.test(last.parentNode!.nodeName)) last = last.parentNode!
+  const added = document.createElement('template')
+  added.innerHTML = suffix
+  last.parentNode!.insertBefore(added.content, last.nextSibling)
+  return root.innerHTML
+}
+
+/** A user note's plain text as HTML, its line breaks kept. */
+export function noteTextHtml(text: string): string {
+  return escapeHtml(text).replace(/\r\n?|\n/g, '<br>')
+}
+
+/**
+ * Serializes a selection Range to HTML with the formatting it sits in.
  *
- * `range.cloneContents()` drops any ancestor element that OPENS outside the range, so
- * a selection begun mid-heading clones as the heading's tail with no <h2> around it —
- * and the reverse case, a selection that ends outside, clones an <h2> whose close tag
- * never arrives. Serializing that through innerHTML lets the browser "repair" it by
- * extending the heading over everything that follows, which is why a drag started in
- * the middle of a line pasted into Word with the whole payload styled as a heading.
+ * `range.cloneContents()` already clones, closed, every element the selection only
+ * partly covers (a <b> or <h2> it starts or ends inside). What it leaves out is the
+ * range's common ancestor and everything above it: a selection wholly inside one <b>
+ * clones as bare text.
  *
- * Fix: rebuild the ancestor chain between the range's start and `scopeEl`, cloning
- * each element shallowly (attributes kept, children dropped) and nesting the fragment
- * inside it. Every tag the fragment opens is then closed at the selection's end, so
- * <h1>-<h6> and any inline wrapper still export as themselves — just bounded to the
- * text the user actually selected.
+ * So only that chain, from the common ancestor up to `scopeEl`, is rebuilt: each element
+ * cloned shallowly (attributes kept, children dropped) around the fragment. Never start
+ * from the range's START: its <b> is already in the fragment, and wrapping it again
+ * spreads the bold over the whole selection.
  *
  * `scopeEl` bounds the walk so the chain stops at the scroller rather than climbing to
  * <body> and dragging layout containers into the payload; pass the copy scroller. When
@@ -52,13 +90,12 @@ export function htmlToText(html: string): string {
 export function serializeRangeBalanced(range: Range, scopeEl: HTMLElement | null): string {
   const fragment = range.cloneContents()
 
-  // Elements already inside the fragment are balanced by construction — only the
-  // ancestors the clone left behind need rebuilding.
   const chain: HTMLElement[] = []
+  const common = range.commonAncestorContainer
   let node: HTMLElement | null =
-    range.startContainer.nodeType === Node.TEXT_NODE
-      ? range.startContainer.parentElement
-      : (range.startContainer as HTMLElement)
+    common.nodeType === Node.ELEMENT_NODE ? (common as HTMLElement) : common.parentElement
+  // A selection reaching outside the scope has no formatting of the scope's around all of it.
+  if (scopeEl && !scopeEl.contains(node)) node = null
   while (node && node !== scopeEl) {
     chain.push(node)
     node = node.parentElement

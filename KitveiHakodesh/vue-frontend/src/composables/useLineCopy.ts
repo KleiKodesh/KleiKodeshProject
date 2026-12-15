@@ -79,7 +79,8 @@ export function htmlToPlainText(html: string): string {
   // of more than ~500 lines came out with every heading glued to the next line's body.
   const withBreaks = html
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(div|p|h[1-6]|li)>/gi, '\n</$1>')
+    // Blocks closing together (a row and the line in it) end one line, not one each.
+    .replace(/(?:<\/(?:div|p|h[1-6]|li)>\s*)+/gi, '\n$&')
   const tempDiv = document.createElement('div')
   tempDiv.innerHTML = withBreaks
   return (tempDiv.textContent ?? '').trim()

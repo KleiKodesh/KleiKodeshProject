@@ -17,7 +17,7 @@ import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
 import { copyCleanMenuItems } from '@/components/copyCleanMenuItems'
 import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
 import { contentInAnnotationOffsetSpace } from './useBookViewLineRenderer'
-import { escapeHtml, htmlToText, serializeRangeBalanced } from '@/utils/htmlText'
+import { appendToLastLine, escapeHtml, flattenToInlineHtml, htmlToInlineText, noteTextHtml, serializeRangeBalanced } from '@/utils/htmlText'
 import { applyCopyExclusivity, type CopyExclusivityToggle } from '../copyFlagExclusivity'
 import { buildLineLink } from '@/utils/appDeepLink'
 import {
@@ -128,7 +128,7 @@ function extractEndnotes(
 
 function buildNoteEndnoteItems(endnotes: EndnoteEntry[]): string {
   return endnotes
-    .map((e) => `<div dir="rtl" id="note-${e.number}"><a href="#ref-${e.number}" style="color:var(--accent-color,#0078d4);text-decoration:none">${e.number}.</a> ${e.noteText}</div>`)
+    .map((e) => `<div dir="rtl" id="note-${e.number}"><a href="#ref-${e.number}" style="color:var(--accent-color,#0078d4);text-decoration:none">${e.number}.</a> ${noteTextHtml(e.noteText)}</div>`)
     .join('\n')
 }
 
@@ -229,7 +229,7 @@ function extractSelection(
     // with copyJoinLines OFF the per-line blocks keep one line break per line on
     // paste (matching a normal selection), and with it ON the flatten step strips
     // the <div>s to one continuous run. Callers that want flat text (search query,
-    // quotation re-collect) strip all tags anyway, so the wrappers don't affect them.
+    // quotation) strip all tags anyway, so the wrappers don't affect them.
     const parts: string[] = []
     let firstLineIndex: number | null = null
     for (const l of wholeBook) {
@@ -251,7 +251,8 @@ function extractSelection(
   let joined = oneCopyPerClonedLine(Array.from(tmp.querySelectorAll('.line')))
     .map((el) => el.innerHTML)
     .join(' ')
-  if (!joined) joined = tmp.innerHTML
+  // Inside one line the clone holds no .line, nor the formatting around the selection.
+  if (!joined) joined = serializeRangeBalanced(range, scrollerEl)
   if (!joined.trim()) return null
 
   const firstLineIndex = resolveFirstLineIndex(scrollerEl, range, lines)
@@ -287,12 +288,20 @@ function extractSelectionWithUnmountedLines(
   if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null
   const range = selection.getRangeAt(0)
 
-  const firstRowElement = scrollerEl.querySelector(`[data-index="${firstRowIndex}"]`)
-  const lastRowElement = scrollerEl.querySelector(`[data-index="${lastRowIndex}"]`)
+  // A line cut by a page edge (Pages view) is drawn twice: take the copy the selection's end is in.
+  const endRow = (container: Node, rowIndex: number): Element | null => {
+    const row = rowOf(container)
+    if (row?.dataset.index === String(rowIndex)) return row
+    // The end is between rows (a page gap): the outer copy, so the other one is not read too.
+    const copies = scrollerEl.querySelectorAll(`[data-index="${rowIndex}"]`)
+    return copies[container === range.startContainer ? 0 : copies.length - 1] ?? null
+  }
+  const firstRowElement = endRow(range.startContainer, firstRowIndex)
+  const lastRowElement = endRow(range.endContainer, lastRowIndex)
   if (!firstRowElement || !lastRowElement) return null
 
   // The selection's own partial text on each end line: the full range clipped to that
-  // one row. serializeRangeBalanced repairs tags the clip would otherwise leave open.
+  // one row. serializeRangeBalanced keeps the formatting around it.
   const firstRowRange = range.cloneRange()
   firstRowRange.setEndAfter(firstRowElement)
   const lastRowRange = range.cloneRange()
@@ -329,7 +338,7 @@ function extractSelectionWithUnmountedLines(
 //   Controls whether the selected lines keep a line break between them on paste.
 //   ON:  JOIN the selected lines into ONE continuous run of text — the per-line
 //        block structure is removed so nothing breaks between lines. Collected via
-//        extractSelection (each .line's innerHTML) and joined into a single <div>.
+//        extractSelection (each .line's innerHTML) and joined into a single <span>.
 //   OFF: use the raw browser selection HTML directly, which preserves each source
 //        line as its own block (one line break per line on paste).
 //   Has nothing to do with note markers.
@@ -429,7 +438,7 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
     //                    (every line, from the model) vs. just the browser range.
     //                    This MUST be honoured regardless of copyJoinLines, or a
     //                    select-all copy would only grab the virtualized-in lines.
-    //   HOW to format  → copyJoinLines (Step 2 below): flatten to one run vs. keep
+    //   HOW to format  → copyJoinLines (Step 3 below): flatten to one run vs. keep
     //                    per-line breaks. Purely a formatting concern; it does NOT
     //                    decide what gets copied.
     let joined: string
@@ -468,10 +477,9 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
         firstLineIndex = result.firstLineIndex
       } else {
         // Use the raw browser selection HTML directly (per-line blocks preserved).
-        // Balanced serialization, not tmp.innerHTML: a selection starting mid-heading
-        // clones without its opening tag and innerHTML repairs it by running the
-        // heading over every following line (see serializeRangeBalanced).
-        joined = serializeRangeBalanced(range, scrollerEl.value)
+        // Not a bare cloneContents: a selection wholly inside one <b> or heading clones
+        // without it (see serializeRangeBalanced).
+        joined = serializeRangeBalanced(rangeInOneCopy(range), scrollerEl.value)
         if (!joined.trim()) return null
         // Resolve firstLineIndex from the selection anchor (virtualization-safe).
         firstLineIndex = resolveFirstLineIndex(scrollerEl.value, range, lines())
@@ -502,28 +510,8 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
       html = stripWordLinkMarkers(stripNoteMarkers(joined))
     }
 
-    // ── Step 2: copyJoinLines — flatten to one continuous run ─────────────────
-    // Only when join-lines mode is on. extractSelection gave us the selected lines'
-    // innerHTML joined with a space, so `html` is already the concatenated inline
-    // content. We strip any block-level tags that would force a break between lines
-    // (<div>/<p>/<br>, incl. those coming from a note renderer) and wrap the whole
-    // thing in a SINGLE <span>, so the lines paste as one uninterrupted run with no
-    // line break between them. OFF path keeps the raw per-line blocks (breaks kept).
-    //
-    // <span>, NOT <div>: a <div> IS a paragraph to Word's HTML importer, so it
-    // contributes its own trailing paragraph mark — which is exactly the break
-    // join-lines mode exists to avoid. A <span> is inline content and merges into
-    // the paragraph at the paste caret instead of opening a new one.
-    if (settingsStore.copyJoinLines) {
-      const inline = html
-        .replace(/<\/?(?:div|p)[^>]*>/gi, ' ')
-        .replace(/<br\s*\/?>/gi, ' ')
-        .replace(/\s{2,}/g, ' ')
-        .trim()
-      html = `<span>${inline}</span>`
-    }
-
-    // ── Step 3: copyCleanFlags ────────────────────────────────────────────────
+    // ── Step 2: copyCleanFlags ────────────────────────────────────────────────
+    // Before the lines are joined: the cleaning rules read where a line starts and ends.
     // Clean BOTH the body and the endnotes so a single copy has one consistent
     // cleaning state. The source decoration (Step 4) is added AFTER cleaning on
     // purpose — a מקור reference is not book text and must not be stripped.
@@ -533,16 +521,34 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
       if (endnotesHtml) endnotesHtml = cleanHebrewText(endnotesHtml, flags)
     }
 
+    // ── Step 3: copyJoinLines — flatten to one continuous run ─────────────────
+    // Only when join-lines mode is on. extractSelection gave us the selected lines'
+    // innerHTML joined with a space, so `html` is already the concatenated inline
+    // content. We strip any block-level tags that would force a break between lines
+    // (<div>/<p>/<br>/headings, incl. those coming from a note renderer) and wrap the whole
+    // thing in a SINGLE <span>, so the lines paste as one uninterrupted run with no
+    // line break between them. OFF path keeps the raw per-line blocks (breaks kept).
+    //
+    // <span>, NOT <div>: a <div> IS a paragraph to Word's HTML importer, so it
+    // contributes its own trailing paragraph mark — which is exactly the break
+    // join-lines mode exists to avoid. A <span> is inline content and merges into
+    // the paragraph at the paste caret instead of opening a new one.
+    if (settingsStore.copyJoinLines) {
+      html = `<span>${flattenToInlineHtml(html)}</span>`
+    }
+
     // ── Step 4: copySourcePosition (radio) ───────────────────────────────────
     // Skipped when quotation is on: quotation OWNS the whole output (Step 5) and
     // uses the same position to lay out its own parenthesised מקור, so decorating
-    // html here would be discarded (and would double-count in Step 5's re-collect).
+    // html here would be discarded.
     const position = settingsStore.copySourcePosition
     if (!settingsStore.copyAsSourceWithQuotation) {
       if (position === 'start') {
         html = `<h2 dir="rtl">${buildSourceHtml(firstLineIndex, false)}</h2>${html}`
       } else if (position === 'end') {
-        html = `${html} (${buildSourceHtml(firstLineIndex, true)})`
+        const suffix = ` (${buildSourceHtml(firstLineIndex, true)})`
+        // Inside the joined run too: text after the span would paste as a paragraph of its own.
+        html = settingsStore.copyJoinLines ? `${html.slice(0, -'</span>'.length)}${suffix}</span>` : appendToLastLine(html, suffix)
       }
     }
 
@@ -550,25 +556,13 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
     // Produces a single inline line. The source position decides the layout:
     //   start → (מקור) "ציטוט"      end → "ציטוט" (מקור)
     // (no position → just "ציטוט"). Always
-    // collects the full line content into one inline paragraph regardless of the
-    // copyJoinLines setting.
+    // one inline paragraph of the selected text, regardless of the copyJoinLines setting.
     if (settingsStore.copyAsSourceWithQuotation) {
-      // Collect full line content. If copyJoinLines already ran, html is a single
-      // <div> — strip note markers, div tags, then join. Otherwise re-collect via extractSelection.
-      let inlineText: string
-      if (settingsStore.copyJoinLines) {
-        inlineText = stripNoteMarkers(html).replace(/<\/?(?:div|span)>/gi, ' ').replace(/\s+/g, ' ').trim()
-      } else {
-        const blobResult = extractSelection(scrollerEl.value, lines(), isSelectAll.value ? selectAllRows() : null, options.getRenderedLineContent)
-        const blobHtml = blobResult ? blobResult.joined : html
-        inlineText = stripNoteMarkers(blobHtml).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
-      }
-      if (flags) inlineText = cleanHebrewText(inlineText, flags)
-      // Decode any surviving HTML entities to real text, then escape once — the
-      // clipboard writer treats the return value as HTML, so bare </>/& must be
-      // escaped (and not double-encoded). The source is escaped inside
-      // buildSourceHtml, which also links it to the line it names.
-      const quote = escapeHtml(htmlToText(inlineText))
+      // From the selection as collected above (lines that are not drawn included), so the
+      // quotation holds exactly what a plain copy would. Cleaned while it still has its tags:
+      // the cleaning rules read them. Escaped once - the clipboard writer treats this as HTML.
+      const quoted = stripWordLinkMarkers(stripNoteMarkers(joined))
+      const quote = escapeHtml(htmlToInlineText(flags ? cleanHebrewText(quoted, flags) : quoted))
       // No source position → just the quoted text.
       const body = position === 'end' ? `"${quote}" (${buildSourceHtml(firstLineIndex, true)})`
         : position === 'start' ? `(${buildSourceHtml(firstLineIndex, true)}) "${quote}"`

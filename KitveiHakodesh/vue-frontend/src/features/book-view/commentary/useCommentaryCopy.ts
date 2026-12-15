@@ -23,7 +23,7 @@ import type { Note } from '../lines/useBookViewNotes'
 import BookViewAnnotationMenuRow from '../lines/BookViewAnnotationMenuRow.vue'
 import BookViewAddNoteMenuRow from '../lines/BookViewAddNoteMenuRow.vue'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
-import { escapeHtml, htmlToText, serializeRangeBalanced } from '@/utils/htmlText'
+import { appendToLastLine, escapeHtml, flattenToInlineHtml, htmlToInlineText, htmlToText, noteTextHtml, serializeRangeBalanced } from '@/utils/htmlText'
 import { applyCopyExclusivity, type CopyExclusivityToggle } from '../copyFlagExclusivity'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -154,10 +154,10 @@ export function useCommentaryCopy(
 
   function buildCommentarySource(bookTitle: string, tocPath?: string): string {
     const cleanTitle = bookTitle.replace(/\s+מפרשים\s*$/, '').replace(/\s+רשנם\s*$/, '')
-    // TOC paths are stored with " / " between segments (search-UI display format).
+    // TOC paths are stored with " · " between segments (search-UI display format).
     // A מקור reference should read as one continuous title, so collapse the segment
     // separators to a single space. Not a document format used in the sources.
-    const flatPath = tocPath?.replace(/\s*\/\s*/g, ' ')
+    const flatPath = tocPath?.replace(/\s*·\s*/g, ' ')
     return flatPath ? `${cleanTitle}, ${flatPath}` : cleanTitle
   }
 
@@ -376,7 +376,8 @@ export function useCommentaryCopy(
     const m = supHtml.match(/\bdata-note-text="([^"]*)"/)
     if (!m) return null
     // The renderer HTML-escaped the note text into the attribute; decode it back.
-    return htmlToText(m[1]!)
+    // A serialized attribute may hold a bare `<`: it is text here, not a tag.
+    return htmlToText(m[1]!.replace(/</g, '&lt;'))
   }
 
   /**
@@ -386,7 +387,7 @@ export function useCommentaryCopy(
    */
   function buildEndnotesHtml(endnotes: EndnoteEntry[], wordLinks: WordLinkEndnote[] = []): string {
     const items = endnotes
-      .map((e) => `<div dir="rtl" id="note-${e.number}"><a href="#ref-${e.number}" style="color:var(--accent-color,#0078d4);text-decoration:none">${e.number}.</a> ${e.noteText}</div>`)
+      .map((e) => `<div dir="rtl" id="note-${e.number}"><a href="#ref-${e.number}" style="color:var(--accent-color,#0078d4);text-decoration:none">${e.number}.</a> ${noteTextHtml(e.noteText)}</div>`)
       .join('\n')
     const blocks = [items, buildWordLinkEndnotesHtml(wordLinks)].filter((block) => block !== '')
     if (!blocks.length) return ''
@@ -395,16 +396,21 @@ export function useCommentaryCopy(
 
   // ── Copy actions ────────────────────────────────────────────────────────────
 
+  /** A drawn range's HTML, without the previous / next buttons of the commentary headers in it. */
+  function selectedHtml(range: Range, scroller: HTMLElement | null): string {
+    const holder = document.createElement('div')
+    holder.innerHTML = serializeRangeBalanced(range, scroller)
+    for (const actions of Array.from(holder.querySelectorAll('.header-actions'))) actions.remove()
+    return holder.innerHTML
+  }
+
   /**
    * The selected rows' HTML including the ones not currently in the DOM, or null when
    * this selection needs no stitching (it fits in the rendered window, or the pinned
    * boundary rows are unavailable) and the caller should use its DOM-only path.
    *
    * The rows between the two ends are rebuilt whole from the model, headers included.
-   * The two END rows follow whatever the non-stitched path would have done with them,
-   * so the same selection copies identically however far it happens to be scrolled:
-   * with copyJoinLines OFF they keep only their selected part, and with it ON they are
-   * taken whole, matching that path's re-collect of every intersected line.
+   * The two END rows keep only their selected part.
    */
   function extractSelectionWithUnmountedLines(range: Range): string | null {
     const scroller = scrollerEl.value
@@ -418,15 +424,11 @@ export function useCommentaryCopy(
     const lastRowElement = scroller.querySelector(`[data-index="${lastRowIndex}"]`)
     if (!firstRowElement || !lastRowElement) return null
 
-    /** One end row: its selected part, or the whole line when joining. */
-    function endRowHtml(rowElement: Element, clip: (clipped: Range) => void): string {
-      if (settingsStore.copyJoinLines) {
-        const lineElement = rowElement.querySelector('.line') as HTMLElement | null
-        return lineElement ? lineElement.innerHTML : ''
-      }
+    /** One end row: its selected part. */
+    function endRowHtml(clip: (clipped: Range) => void): string {
       const clipped = range.cloneRange()
       clip(clipped)
-      return serializeRangeBalanced(clipped, scroller)
+      return selectedHtml(clipped, scroller)
     }
 
     const middleHtml =
@@ -435,9 +437,9 @@ export function useCommentaryCopy(
         : ''
 
     const joined = [
-      endRowHtml(firstRowElement, (clipped) => clipped.setEndAfter(firstRowElement)),
+      endRowHtml((clipped) => clipped.setEndAfter(firstRowElement)),
       middleHtml,
-      endRowHtml(lastRowElement, (clipped) => clipped.setStartBefore(lastRowElement)),
+      endRowHtml((clipped) => clipped.setStartBefore(lastRowElement)),
     ]
       .filter((part) => part.trim())
       .join('')
@@ -456,7 +458,7 @@ export function useCommentaryCopy(
     //                    commentary document, built from the model so it is NOT
     //                    truncated to the virtualized-in lines. Honoured regardless
     //                    of copyJoinLines.
-    //   HOW to format  → copyJoinLines (Step 2 below): flatten to one run vs. keep
+    //   HOW to format  → copyJoinLines (Step 3 below): flatten to one run vs. keep
     //                    per-line breaks. Purely formatting; does not pick content.
     let joined: string
 
@@ -476,21 +478,10 @@ export function useCommentaryCopy(
       if (stitched !== null) {
         joined = stitched
       } else {
-        // Balanced serialization, not tmp.innerHTML: a selection starting mid-heading
-        // clones without its opening tag and innerHTML repairs it by running the heading
-        // over every following line (see serializeRangeBalanced).
-        joined = serializeRangeBalanced(range, scrollerEl.value)
+        // Not a bare cloneContents: a selection wholly inside one <b> or heading clones
+        // without it (see serializeRangeBalanced).
+        joined = selectedHtml(range, scrollerEl.value)
         if (!joined.trim()) return null
-
-        // copyJoinLines ON: re-collect the full innerHTML of each intersected .line so the
-        // flatten step (Step 2) works on complete line content, not just the DOM range.
-        if (settingsStore.copyJoinLines && scrollerEl.value) {
-          const intersectedLines = Array.from(scrollerEl.value.querySelectorAll('.line'))
-            .filter((el) => range.intersectsNode(el))
-          if (intersectedLines.length) {
-            joined = intersectedLines.map((el) => (el as HTMLElement).innerHTML).join(' ')
-          }
-        }
       }
     }
 
@@ -512,28 +503,8 @@ export function useCommentaryCopy(
       html = stripWordLinkMarkers(stripNoteMarkers(joined))
     }
 
-    // ── Step 2: copyJoinLines — flatten to one continuous run ─────────────────
-    // Only when join-lines mode is on. `joined` above already concatenated the
-    // intersected lines' innerHTML with a space, so `html` is the combined inline
-    // content. Strip any block-level tags that would force a break between lines
-    // (<div>/<p>/<br>) and wrap the whole thing in a SINGLE <span>, so the lines
-    // paste as one uninterrupted run with no line break between them. The OFF
-    // path keeps the raw per-line blocks (one break per line).
-    //
-    // <span>, NOT <div>: a <div> IS a paragraph to Word's HTML importer, so it
-    // contributes its own trailing paragraph mark — which is exactly the break
-    // join-lines mode exists to avoid. A <span> is inline content and merges into
-    // the paragraph at the paste caret instead of opening a new one.
-    if (settingsStore.copyJoinLines) {
-      const inline = html
-        .replace(/<\/?(?:div|p)[^>]*>/gi, ' ')
-        .replace(/<br\s*\/?>/gi, ' ')
-        .replace(/\s{2,}/g, ' ')
-        .trim()
-      html = `<span>${inline}</span>`
-    }
-
-    // ── Step 3: copyCleanFlags ────────────────────────────────────────────────
+    // ── Step 2: copyCleanFlags ────────────────────────────────────────────────
+    // Before the lines are joined: the cleaning rules read where a line starts and ends.
     // Clean BOTH the body and the endnotes so a single copy has one consistent
     // cleaning state. The source decoration (Step 4) is added AFTER cleaning on
     // purpose — a מקור reference is not book text and must not be stripped.
@@ -544,10 +515,24 @@ export function useCommentaryCopy(
       if (endnotesHtml) endnotesHtml = cleanHebrewText(endnotesHtml, flags)
     }
 
+    // ── Step 3: copyJoinLines — flatten to one continuous run ─────────────────
+    // Only when join-lines mode is on. Strip any block-level tags that would
+    // force a break between lines (<div>/<p>/<br>/headings) and wrap the whole thing in a SINGLE <span>, so the lines
+    // paste as one uninterrupted run with no line break between them. The OFF
+    // path keeps the raw per-line blocks (one break per line).
+    //
+    // <span>, NOT <div>: a <div> IS a paragraph to Word's HTML importer, so it
+    // contributes its own trailing paragraph mark — which is exactly the break
+    // join-lines mode exists to avoid. A <span> is inline content and merges into
+    // the paragraph at the paste caret instead of opening a new one.
+    if (settingsStore.copyJoinLines) {
+      html = `<span>${flattenToInlineHtml(html)}</span>`
+    }
+
     // ── Step 4: copySourcePosition (radio) ───────────────────────────────────
     // Skipped when quotation is on: quotation OWNS the whole output (Step 5) and
     // uses the same position to lay out its own parenthesised מקור, so decorating
-    // html here would be discarded (and would double-count in Step 5's re-collect).
+    // html here would be discarded.
     const position = settingsStore.copySourcePosition
     if (!settingsStore.copyAsSourceWithQuotation && (position === 'start' || position === 'end')) {
       const activeGroup = getActiveGroup()
@@ -556,7 +541,8 @@ export function useCommentaryCopy(
         if (position === 'start') {
           html = `<h2 dir="rtl">${source}</h2>${html}`
         } else {
-          html = `${html} (${source})`
+          // Inside the joined run too: text after the span would paste as a paragraph of its own.
+          html = settingsStore.copyJoinLines ? `${html.slice(0, -'</span>'.length)} (${source})</span>` : appendToLastLine(html, ` (${source})`)
         }
       }
     }
@@ -565,43 +551,18 @@ export function useCommentaryCopy(
     // Produces a single inline line. The source position decides the layout:
     //   start → (מקור) "ציטוט"      end → "ציטוט" (מקור)
     // (no position → just "ציטוט"). Always
-    // collects the full line content into one inline paragraph regardless of the
-    // copyJoinLines setting.
+    // one inline paragraph of the selected text, regardless of the copyJoinLines setting.
     if (settingsStore.copyAsSourceWithQuotation) {
       const activeGroup = getActiveGroup()
       // Already escaped (and linked) — unlike the quote, which is escaped below.
       const source = activeGroup ? buildCommentarySourceHtml(activeGroup, getTocPath(activeGroup)) : ''
-      // Collect full line content into one inline run. On the select-all path (or
-      // when copyJoinLines already ran), `html` already holds the complete content
-      // from the model — use it directly rather than re-collecting from the DOM,
-      // which would re-truncate a copy-all to the virtualized-in lines.
-      let inlineText: string
-      if (settingsStore.copyJoinLines || (isSelectAll?.value && getAllContentHtml)) {
-        inlineText = stripNoteMarkers(html).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
-      } else {
-        // Normal selection: re-collect from the intersected DOM lines for complete
-        // line content (the range may cut a line short, but the whole line is wanted).
-        const scroller = scrollerEl.value
-        const sel = hostWindow.getSelection()
-        if (scroller && sel && sel.rangeCount > 0) {
-          const range = sel.getRangeAt(0)
-          const blobLines = Array.from(scroller.querySelectorAll('.line'))
-            .filter((el) => range.intersectsNode(el))
-            .map((el) => (el as HTMLElement).innerHTML)
-          inlineText = stripNoteMarkers(blobLines.join(' ')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
-        } else {
-          inlineText = stripNoteMarkers(html).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
-        }
-      }
-      if (flags) inlineText = cleanHebrewText(inlineText, flags)
-      // Decode any surviving HTML entities to real text, then escape once — the
-      // clipboard writer treats the return value as HTML, so bare </>/& must be
-      // escaped (and not double-encoded). The source arrives already escaped from
-      // buildCommentarySourceHtml, which also links it.
-      const src = source
-      const quote = escapeHtml(htmlToText(inlineText))
+      // From the selection as collected above (lines that are not drawn included), so the
+      // quotation holds exactly what a plain copy would. Cleaned while it still has its tags:
+      // the cleaning rules read them. Escaped once - the clipboard writer treats this as HTML.
+      const quoted = stripWordLinkMarkers(stripNoteMarkers(joined))
+      const quote = escapeHtml(htmlToInlineText(flags ? cleanHebrewText(quoted, flags) : quoted))
       // No source position → just the quoted text.
-      const body = position === 'end' ? `"${quote}" (${src})` : position === 'start' ? `(${src}) "${quote}"` : `"${quote}"`
+      const body = position === 'end' ? `"${quote}" (${source})` : position === 'start' ? `(${source}) "${quote}"` : `"${quote}"`
       // <span>, not <div>: quotation mode is a single inline run by design, so it
       // must not contribute a paragraph mark of its own on paste into Word.
       return `<span dir="rtl">${body}</span>`

@@ -50,6 +50,7 @@ import { useBookViewAbbrevTooltip } from '../lines/useBookViewAbbrevTooltip'
 import { pasteIntoWord } from '@/webview-host/bridge'
 import { teamimFontStyle } from '@/utils/teamimFont'
 import { logged } from '@/utils/errorLog'
+import { escapeHtml } from '@/utils/htmlText'
 
 const props = defineProps<{
   /**
@@ -586,7 +587,7 @@ function buildAllCommentaryContentHtml(): string {
   let flatIndex = 0
   for (const g of visibleGroups.value) {
     // Header line so the copied text keeps its per-commentary structure.
-    parts.push(`<div class="line">${g.bookTitle}</div>`)
+    parts.push(`<div class="line">${escapeHtml(g.bookTitle)}</div>`)
     flatIndex++
     for (let position = 0; position < g.lineCount; position++, flatIndex++) {
       const l = g.lines[position]
@@ -611,7 +612,7 @@ function buildCommentaryContentHtmlForRange(firstIndex: number, lastIndex: numbe
   let flatIndex = 0
   for (const g of visibleGroups.value) {
     if (flatIndex >= firstIndex && flatIndex <= lastIndex) {
-      parts.push(`<div class="line">${g.bookTitle}</div>`)
+      parts.push(`<div class="line">${escapeHtml(g.bookTitle)}</div>`)
     }
     flatIndex++
     for (let position = 0; position < g.lineCount; position++, flatIndex++) {
