@@ -797,12 +797,25 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       // Next Footnote's menu: Previous Endnote lands on the endnote's reference
       await page.locator('[data-test="ribbon-next-footnote-menu"]').click()
       await page.locator('.context-menu-item, [role="menuitem"]').filter({ hasText: /Previous Endnote|הערת הסיום הקודמת/ }).first().click()
-      await waitFor('Previous Endnote: the caret just before the endnote mark', () => page.evaluate(() => {
+      // the caret just before the mark: no text between the caret and the mark (a caret at a text node's end before it counts)
+      const caretAtEndnote = () => page.evaluate(() => {
         const selection = getSelection()
-        const node = selection?.focusNode
-        const next = node && node.childNodes[selection.focusOffset]
-        return !!next && next.nodeType === 1 && next.matches('.note-reference[data-note-kind="endnote"]')
-      }), 10_000)
+        const marks = [...document.querySelectorAll('[data-fast-doc-view-text-root] .note-reference[data-note-kind="endnote"]')]
+        if (!selection?.focusNode) return { ok: false, why: 'no selection' }
+        const caret = document.createRange()
+        caret.setStart(selection.focusNode, selection.focusOffset)
+        for (const mark of marks) {
+          const between = document.createRange()
+          between.setStart(selection.focusNode, selection.focusOffset)
+          between.setEndBefore(mark)
+          if (!between.collapsed && between.toString() === '' ) return { ok: true }
+          if (between.collapsed && caret.comparePoint(mark, 0) >= 0) return { ok: true }
+        }
+        const row = selection.focusNode.parentElement?.closest('[data-index]')
+        return { ok: false, why: `focus in row ${row?.getAttribute('data-index')} at ${selection.focusOffset} of ${selection.focusNode.nodeName}; endnote marks ${marks.length} in rows ${marks.map((m) => m.closest('[data-index]')?.getAttribute('data-index'))}` }
+      })
+      await waitFor('Previous Endnote: the caret just before the endnote mark', async () => (await caretAtEndnote()).ok, 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${(await caretAtEndnote()).why}`) })
       // one Ctrl+Z takes the dialog's change back
       await page.keyboard.press('Control+z')
       await waitFor('undo: the footnote numbers back as before', async () => (await references('footnote'))[0] === footnotesBefore[0], 10_000)
