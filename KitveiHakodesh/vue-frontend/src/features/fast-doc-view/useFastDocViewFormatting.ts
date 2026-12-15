@@ -13,7 +13,7 @@ import type { FastDocViewHeading } from '@/webview-host/fastDocViewApi'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 
 export type FastDocViewFormatEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
-  'captureFormatTarget' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
+  'captureFormatTarget' | 'caretFormatHere' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
 
 /** The last colour / highlight used, for every notebook of the session (as Word's split buttons). */
 export const lastColor = ref('C00000')
@@ -49,7 +49,14 @@ export function useFastDocViewFormatting(options: {
     if (!anchor || !host.value?.contains(anchor)) return
     looks.value = editor.selectionLooks()
     selectionBlock.value = editor.captureFormatTarget()?.places?.[0].block ?? editor.caretBlock.value
-    runLooks.value = readRunLooks(selection!)
+    const drawn = readRunLooks(selection!)
+    // a caret format (a size or colour set with nothing selected): shown as the text typed next will look
+    const pending = editor.caretFormatHere()?.format
+    runLooks.value = !pending ? drawn : {
+      sizePt: pending.fontSizeHalfPoints ? pending.fontSizeHalfPoints / 2 : drawn.sizePt,
+      color: pending.color && pending.color !== 'auto' ? pending.color.toUpperCase() : drawn.color,
+      highlight: drawn.highlight,
+    }
   }
 
   /** Text nodes compared for a mixed size, at most (a long selection is not walked whole). */
@@ -122,9 +129,11 @@ export function useFastDocViewFormatting(options: {
   function toggle(field: 'bold' | 'italic' | 'underline') {
     const now = editor.selectionLooks()
     editor.applyRunFormat(editor.captureFormatTarget(), { [field]: !now[field] })
+    refreshLooks()          // a caret format (nothing selected) shows pressed at once
   }
   function format(value: FastDocViewRunFormat) {
     editor.applyRunFormat(editor.captureFormatTarget(), value)
+    refreshLooks()
   }
   function applyColor(color: string) {
     if (color !== 'auto') lastColor.value = color
@@ -137,6 +146,7 @@ export function useFastDocViewFormatting(options: {
   /** `target`: the selection taken before a field took the focus (the size box). */
   function applyFontSize(points: number, target = editor.captureFormatTarget()) {
     editor.applyRunFormat(target, { fontSizeHalfPoints: Math.round(points * 2) })
+    refreshLooks()
   }
   function applyStyle(style: FastDocViewParagraphStyleId) {
     const target = editor.captureFormatTarget()
@@ -150,6 +160,7 @@ export function useFastDocViewFormatting(options: {
   function clearFormatting(all: boolean) {
     const target = editor.captureFormatTarget()
     editor.clearFormatting(target, all)
+    refreshLooks()
     // the paragraph shown as Normal at once (the outline catches up, as applyStyle)
     const block = target?.places?.[0].block ?? selectionBlock.value
     if (all && block != null && target) appliedStyle.value = { block, style: 'Normal' }

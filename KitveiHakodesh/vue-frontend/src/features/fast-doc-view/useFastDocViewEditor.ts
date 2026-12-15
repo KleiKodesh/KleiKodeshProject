@@ -1131,21 +1131,24 @@ export function useFastDocViewEditor(options: {
       return
     }
     const typedAt = targetPlaces ?? (pendingInputs === 0 ? selectionPlaces() : null)
-    // typed after "Clear character formatting" at this caret: one service edit makes it plain (the browser would type it
-    // into the formatted run); anything else drops the plain typing
-    const plainAt = plainTypingAt
-    // a place not known now (inputs still replayed): the plain typing is kept for when it is
-    if (typedAt?.[0]) plainTypingAt = null
-    const plain = !!plainAt && (type === 'insertText' || type === 'insertReplacementText') && !!text && !/[\r\n]/.test(text)
-      && !!typedAt?.[0] && !!typedAt[1] && typedAt[0].block === plainAt.block && typedAt[0].offset === plainAt.offset
-      && typedAt[1].block === plainAt.block && typedAt[1].offset === plainAt.offset
-    if (plain) {
+    // typed at a caret format's place (Bold pressed at the caret, Ctrl+Space): one service edit types it with that format
+    // (the browser would type it into the run before); anything else drops the caret format
+    const pending = caretFormat
+    // a place not known now (inputs still replayed): the caret format is kept for when it is
+    if (typedAt?.[0]) caretFormat = null
+    const formatted = !!pending && (type === 'insertText' || type === 'insertReplacementText') && !!text && !/[\r\n]/.test(text)
+      && !!typedAt?.[0] && !!typedAt[1] && samePlace(typedAt[0], pending.at) && samePlace(typedAt[1], pending.at)
+    if (formatted) {
       event.preventDefault()
-      const at = plainAt
+      const at = pending.at
       sendTyping()
+      // typing goes on (VS Code's typing merge): the step joins the typing before it here, the keys after it join it
+      const continues = !!lastTyping && lastTyping.block === at.block && lastTyping.kind === 'insert' && lastTyping.caret === at.offset
+        && !(lastTyping.endsWithSpace && !/^\s/.test(text))
+      lastTyping = { block: at.block, kind: 'insert', caret: at.offset + text.length, endsWithSpace: /\s$/.test(text) }
       run(async () => {
         await checkEditable(at.block)
-        await editHere({ action: 'text', block: at.block, offset: at.offset, length: 0, text, clearFormat: true })
+        await editHere({ action: 'text', block: at.block, offset: at.offset, length: 0, text, continuesUndoStep: continues || undefined, ...caretFormatFields(pending) })
         return { block: at.block, offset: at.offset + text.length }
       })
       return
@@ -1767,6 +1770,14 @@ export function useFastDocViewEditor(options: {
 
   /** How the selection's first character looks now (the bar toggles bold / italic / underline from it). */
   function selectionLooks(): { bold: boolean; italic: boolean; underline: boolean } {
+    const looks = drawnLooks()
+    // a caret format at the caret: shown as the text typed next will look
+    const pending = caretFormatHere()
+    if (!pending) return looks
+    const base = pending.clear ? { bold: false, italic: false, underline: false } : looks
+    return { bold: pending.format.bold ?? base.bold, italic: pending.format.italic ?? base.italic, underline: pending.format.underline ?? base.underline }
+  }
+  function drawnLooks(): { bold: boolean; italic: boolean; underline: boolean } {
     const element = firstTextInSelection()
     if (!element || !host.value?.contains(element)) return { bold: false, italic: false, underline: false }
     const style = hostWindow.getComputedStyle(element)
@@ -1909,26 +1920,44 @@ export function useFastDocViewEditor(options: {
 
   /** Run formatting over the selection (a caret alone: nothing to format, told so). */
   function applyRunFormat(target: CapturedSelection | null, format: FastDocViewRunFormat): void {
+    // a caret: the text typed next gets it (Word); nothing is edited now
+    if (setCaretFormat(target, format, false)) return
     applyFormatEdit(target, (start, end) => {
-      if (start.block === end.block && start.offset === end.offset) {
-        showToast(t('fastDocView.formatBar.noSelection'))
-        return null
-      }
+      if (start.block === end.block && start.offset === end.offset) return null
       return { action: 'format', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...format }
     })
   }
 
   /**
-   * After "Clear character formatting" at a caret (Word's Ctrl+Space with nothing selected): the text typed next at this
-   * place comes without direct run formatting. Dropped once the caret moves elsewhere or anything else is typed.
+   * Word's caret formatting: a run format (Bold, a size, a colour... any run property) or "Clear character formatting"
+   * (Ctrl+Space) applied with nothing selected is kept for the text typed next at this place, which gets it in the same
+   * edit; shown pressed on the ribbon (selectionLooks). Dropped once the caret moves elsewhere or the text is typed (the
+   * text after it joins that run and takes its formatting).
    */
-  let plainTypingAt: Place | null = null
+  let caretFormat: { at: Place; format: FastDocViewRunFormat; clear: boolean } | null = null
+  const samePlace = (a: Place, b: Place) => a.block === b.block && a.offset === b.offset
+  /** The caret format for a caret at `at` (null: none, or it was set at another place). */
+  const caretFormatAt = (at: Place | null | undefined) => (at && caretFormat && samePlace(caretFormat.at, at) ? caretFormat : null)
   useEventListener(hostWindow.document, 'selectionchange', () => {
-    if (!plainTypingAt) return
+    if (!caretFormat) return
     const places = selectionPlaces()
-    if (places && (places[0].block !== plainTypingAt.block || places[0].offset !== plainTypingAt.offset
-        || places[1].block !== plainTypingAt.block || places[1].offset !== plainTypingAt.offset)) plainTypingAt = null
+    if (places && (!samePlace(places[0], caretFormat.at) || !samePlace(places[1], caretFormat.at))) caretFormat = null
   })
+  /** A run format set at a collapsed caret: kept for the next typed text (true), or the target is not a caret (false). */
+  function setCaretFormat(target: CapturedSelection | null, format: FastDocViewRunFormat, clear: boolean): boolean {
+    const caret = !target?.selected && target?.places ? target.places : null
+    if (!caret || !samePlace(caret[0], caret[1])) return false
+    const before = clear ? null : caretFormatAt(caret[0])
+    caretFormat = { at: caret[0], format: { ...before?.format, ...format }, clear: before?.clear ?? clear }
+    return true
+  }
+  /** The caret format at the caret now (a collapsed selection at its place), for the ribbon to show. */
+  function caretFormatHere(): { format: FastDocViewRunFormat; clear: boolean } | null {
+    const places = caretFormat ? selectionPlaces() : null
+    return places && samePlace(places[0], places[1]) ? caretFormatAt(places[0]) : null
+  }
+  /** The edit fields of a caret format (a text edit typed at its place). */
+  const caretFormatFields = (pending: NonNullable<typeof caretFormat>) => ({ ...pending.format, ...(pending.clear ? { clearFormat: true } : {}) })
 
   /**
    * Word's "Clear character formatting" (Ctrl+Space; `resetParagraphs`: Home > Font "Clear All Formatting", which resets the
@@ -1937,8 +1966,7 @@ export function useFastDocViewEditor(options: {
    */
   function clearFormatting(target: CapturedSelection | null, resetParagraphs: boolean): void {
     // set now, not in the queued edit: a key typed right after Ctrl+Space comes plain
-    const caret = !target?.selected && target?.places ? target.places : null
-    if (caret && caret[0].block === caret[1].block && caret[0].offset === caret[1].offset) plainTypingAt = caret[0]
+    setCaretFormat(target, {}, true)
     applyFormatEdit(target, (start, end) => {
       const collapsed = start.block === end.block && start.offset === end.offset
       if (collapsed && !resetParagraphs) return null
@@ -2028,7 +2056,10 @@ export function useFastDocViewEditor(options: {
       }
       const line = lines[index]!
       if (!line) continue
-      await editHere({ action: 'text', block: place.block, offset: place.offset, length: 0, text: line })
+      // a caret format at this place (the draft's Bold carried over): the text typed with it
+      const pending = caretFormatAt(place)
+      if (pending) caretFormat = null
+      await editHere({ action: 'text', block: place.block, offset: place.offset, length: 0, text: line, ...(pending ? caretFormatFields(pending) : {}) })
       place = { block: place.block, offset: place.offset + line.length }
     }
     return place
@@ -2056,6 +2087,8 @@ export function useFastDocViewEditor(options: {
         await nextFrame()
       }
       if (hostWindow.document.activeElement !== host.value) console.warn('[FastDocView] the editor of a notebook just made did not get the focus')
+      // the draft's pressed looks (Bold pressed, nothing typed with it yet): the caret format at the start caret
+      if (session.startFormat) caretFormat = { at: start, format: session.startFormat, clear: false }
       const typed = session.takeTypedMeanwhile?.() ?? []
       let at: Place = start
       for (const input of typed) {
@@ -2133,6 +2166,7 @@ export function useFastDocViewEditor(options: {
     /** The caret's row: pinned while editing (windowing never unmounts it). */
     caretBlock: computed(() => caretPlace.value?.block ?? null),
     captureFormatTarget,
+    caretFormatHere,
     firstTextInSelection,
     selectionLooks,
     applyRunFormat,

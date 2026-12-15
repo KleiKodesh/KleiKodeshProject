@@ -184,7 +184,7 @@ function keepFocusInText(event: MouseEvent) {
     <!-- bold / italic / underline, lit when the text at the caret has them -->
     <div class="format-group">
       <button
-        class="format-button" :class="{ active: formatting.looks.value.bold }" :aria-pressed="formatting.looks.value.bold"
+        class="format-button" data-test="format-bold" :class="{ active: formatting.looks.value.bold }" :aria-pressed="formatting.looks.value.bold"
         :title="formatting.withKeys($t('fastDocView.formatBar.bold'), 'doc.format.bold')" @click="formatting.toggle('bold')"
       ><IconTextBold20Regular /></button>
       <button

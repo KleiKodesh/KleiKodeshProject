@@ -1,4 +1,4 @@
-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewFindOptions, FastDocViewNoteText } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewNoteText } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
 
@@ -42,6 +42,8 @@ export interface FastDocViewEditingSession {
   attachEditor(editor: FastDocViewEditorHooks): void
   /** Keys typed while the page was being shown (a notebook just made): replayed at the start caret. */
   takeTypedMeanwhile?(): { type: string; data: string | null }[]
+  /** The draft's pressed run looks not typed yet (Bold pressed, nothing typed with it): the editor's caret format at the start caret. */
+  startFormat?: FastDocViewRunFormat
   /** The page's ribbon actions (formatting, clipboard, find), once the page is set up: ribbon presses made before the editor was up run on them. */
   ribbonReady?(ribbon: FastDocViewRibbonContext): void
   /** The hand-over of a notebook just made ended; `caretPlaced`: the keys typed meanwhile replayed and the caret placed (false: it failed). */

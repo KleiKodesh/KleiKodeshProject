@@ -23,6 +23,7 @@ import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { useNotebookDraftRibbon, type NotebookDraftLooks, type NotebookRibbonCommand } from './useNotebookDraftRibbon'
 import type { FastDocViewEditingSession, FastDocViewEditorHooks } from '@/features/fast-doc-view/fastDocViewEditing'
 import { useNotebookDocument, type NotebookLocation } from './useNotebookDocument'
+import type { FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import { useNotebookNotices } from './useNotebookNotices'
 
 const props = defineProps<{ location: NotebookLocation }>()
@@ -96,10 +97,11 @@ function runPressed(commands: NotebookRibbonCommand[]) {
 /** The page's editor, once it is up: its typing not sent goes to the notebook before it closes or saves on leaving. */
 let editorHooks: FastDocViewEditorHooks | null = null
 
-function sessionFor(filePath: string, startCaret?: { block: number; offset: number }): FastDocViewEditingSession {
+function sessionFor(filePath: string, startCaret?: { block: number; offset: number }, startFormat?: FastDocViewRunFormat): FastDocViewEditingSession {
   return {
     filePath,
     startCaret,
+    startFormat,
     edit: (action, drawn, madeBy) => notebook.edit(action, drawn, madeBy),
     drawLocally: (first, removed, texts) => notebook.drawLocally(first, removed, texts),
     paragraphText: (block) => notebook.paragraphText(block),
@@ -200,7 +202,7 @@ function typeIntoDraft(text: string) {
     const looks = { ...draftLooks.value }
     if (looks.bold || looks.italic || looks.underline) draftFormatted = true
     // formatted: written with its look in the same edit (one undo step, as a plain key), never formatted afterwards
-    if (draftFormatted) sendDraftEdit({ action: 'replace', block: last, offset, endBlock: last, endOffset: offset, lines: [line], paragraphs: [{ runs: [{ text: line, ...looks }] }] })
+    if (draftFormatted) sendDraftEdit({ action: 'text', block: last, offset, length: 0, text: line, ...looks })
     else sendDraftEdit({ action: 'text', block: last, offset, length: 0, text: line })
     draft.value[last] += line
     const runs = draftRuns.value[last]!
@@ -293,7 +295,11 @@ function showMadeNotebook() {
   const path = notebook.filePath()
   if (!path || !notebook.summary.value || session.value) return
   beginHandOver()
-  session.value = sessionFor(path, { block: draft.value.length - 1, offset: draft.value.at(-1)!.length })
+  // the draft's looks go on in the editor as its caret format, said outright once any look was used (the run before the
+  // caret, or a new paragraph's mark, may look otherwise)
+  const looks = draftLooks.value
+  const pressed = draftFormatted || looks.bold || looks.italic || looks.underline
+  session.value = sessionFor(path, { block: draft.value.length - 1, offset: draft.value.at(-1)!.length }, pressed ? { ...looks } : undefined)
 }
 
 // Keys typed while the page comes up (the draft is gone, the editor not focused yet): kept for the editor to replay.

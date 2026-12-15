@@ -61,7 +61,8 @@ export type FastDocViewEditAction =
   | { action: 'start' | 'undo' | 'redo' | 'flush' | 'revert' }
   /** continuesUndoStep: the typing goes on, one undo step takes this edit back with the ones before it */
   /** clearFormat: the new text has no direct run formatting (typed after "Clear character formatting" at a caret) */
-  | { action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean }
+  /** a run format's fields: the new text gets them in the same edit (Word's caret formatting: Bold pressed at a caret) */
+  | ({ action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean } & FastDocViewRunFormat)
   | { action: 'split'; block: number; offset: number }
   | { action: 'join'; block: number }
   /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
