@@ -16,8 +16,8 @@ export type FastDocViewFormatEditor = Pick<ReturnType<typeof useFastDocViewEdito
   'captureFormatTarget' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
 
 /** The last colour / highlight used, for every notebook of the session (as Word's split buttons). */
-const lastColor = ref('C00000')
-const lastHighlight = ref<Exclude<FastDocViewHighlight, 'none'>>('yellow')
+export const lastColor = ref('C00000')
+export const lastHighlight = ref<Exclude<FastDocViewHighlight, 'none'>>('yellow')
 
 export const FORMAT_SHORTCUT_IDS = [
   'doc.format.bold', 'doc.format.italic', 'doc.format.underline',

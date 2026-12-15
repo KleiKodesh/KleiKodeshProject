@@ -1,5 +1,6 @@
 import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewFindOptions, FastDocViewNoteText } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
+import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
 
 /**
  * FastDocViewPage in editing mode: the page shows a file whose edits another owner makes (a notebook,
@@ -41,6 +42,10 @@ export interface FastDocViewEditingSession {
   attachEditor(editor: FastDocViewEditorHooks): void
   /** Keys typed while the page was being shown (a notebook just made): replayed at the start caret. */
   takeTypedMeanwhile?(): { type: string; data: string | null }[]
+  /** The page's ribbon actions (formatting, clipboard, find), once the page is set up: ribbon presses made before the editor was up run on them. */
+  ribbonReady?(ribbon: FastDocViewRibbonContext): void
+  /** The hand-over of a notebook just made ended (keys typed meanwhile replayed, the caret placed, or it failed). */
+  handedOver?(): void
   /** Step 5: formatting (bold, styles...) - an input the editor does not make itself goes here when present. */
   format?(inputType: string): void
 }

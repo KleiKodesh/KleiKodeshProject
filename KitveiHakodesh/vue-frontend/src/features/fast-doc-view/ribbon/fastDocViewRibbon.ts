@@ -34,10 +34,16 @@ export interface RibbonGroupMeta {
 
 export interface RibbonGroupEntry extends RibbonGroupMeta { component: Component }
 
+/** The formatting the ribbon uses (a notebook not made yet hands a stand-in that makes it first: NotebookFastDocView). */
+export type RibbonFormatting = Pick<FastDocViewFormatting, 'runLooks' | 'captureTarget' | 'looks' | 'paragraphStyle' | 'lastColor' | 'lastHighlight'
+  | 'toggle' | 'applyColor' | 'applyHighlight' | 'applyFontSize' | 'applyStyle' | 'clearFormatting' | 'withKeys'>
+/** The clipboard actions the ribbon uses. */
+export type RibbonClipboard = Pick<FastDocViewClipboard, 'pasteFromClipboard' | 'cut' | 'copy' | 'painter' | 'togglePainter' | 'withKeys'>
+
 /** What every group may use: the editing state and actions of the open notebook. */
 export interface FastDocViewRibbonContext {
-  formatting: FastDocViewFormatting
-  clipboard: FastDocViewClipboard | null
+  formatting: RibbonFormatting
+  clipboard: RibbonClipboard | null
   /** Home > Editing: the page's find bar (Ctrl+F / Ctrl+H) and the editor's select all. */
   editing: FastDocViewRibbonEditing | null
 }

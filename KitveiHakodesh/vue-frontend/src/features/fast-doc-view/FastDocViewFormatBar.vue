@@ -25,9 +25,10 @@ import FastDocViewSwatchGrid, { type SwatchChoice } from './FastDocViewSwatchGri
 import FastDocViewStyleList, { type StyleChoice } from './FastDocViewStyleList.vue'
 import type { FastDocViewHighlight, FastDocViewParagraphStyleId } from '@/webview-host/notebooksApi'
 import type { FastDocViewFormatting, FormatShortcutId } from './useFastDocViewFormatting'
+import type { RibbonFormatting } from './ribbon/fastDocViewRibbon'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 
-const props = defineProps<{ formatting: FastDocViewFormatting; embedded?: boolean }>()
+const props = defineProps<{ formatting: RibbonFormatting; embedded?: boolean }>()
 const { t } = useI18n()
 const shortcuts = useShortcutsStore()
 const f = props.formatting
