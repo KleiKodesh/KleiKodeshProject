@@ -1093,6 +1093,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
 
   await check('notebook: Pages view - a drag from the text into the endnotes selects up to the text\'s end (Word), and a key replaces it', async () => {
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+    try {
     await waitFor('the endnotes drawn after the text', () => page.evaluate(() => !!document.querySelector('.paged-block[data-block] > .paged-endnote')), 30_000)
     await page.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible').last().click()
     await page.keyboard.press('Control+End')
@@ -1103,7 +1104,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     // from inside the word (after its first letter) to the endnote's middle, with the mouse
     const points = await page.evaluate(() => {
       // the endnotes follow the last paragraph (same page or the next): both brought into the view
-      document.querySelector('.paged-block[data-block] > .paged-endnote').scrollIntoView({ block: 'end' })
+      document.querySelector('.paged-block[data-block] > .paged-endnote').scrollIntoView({ block: 'center' })
       // the word's drawn copy that is shown (a block cut by a page edge has a copy per page; hidden columns are not shown)
       let last = null
       for (const root of document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')) {
@@ -1112,7 +1113,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
           if (!node.data.includes('גרירה')) continue
           const probe = document.createRange(); probe.selectNodeContents(node)
           const box = probe.getBoundingClientRect()
-          if (box.width > 0 && box.top >= 0 && box.bottom <= innerHeight) last = node
+          if (box.width > 0 && box.bottom > 0 && box.top < innerHeight) last = node
         }
       }
       if (!last) return { missing: [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].slice(-3).map((r) => r.textContent.slice(-20)) }
@@ -1144,8 +1145,11 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       await waitFor('an undo step drawn', async () => (await lastNow()) !== was, 10_000)
     }
     if ((await lastNow()) !== original) throw new Error(`undo did not bring the paragraph back: ${JSON.stringify(await lastNow())}, want ${JSON.stringify(original)}`)
-    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     return `last paragraph ${JSON.stringify(before.slice(-12))} -> replaced to the end`
+    } finally {
+      // the continuous view back whatever happened: the checks after this one start there
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    }
   })
 
   await check('notebook: Ctrl+Backspace over punctuation (VS Code word deletes)', async () => {

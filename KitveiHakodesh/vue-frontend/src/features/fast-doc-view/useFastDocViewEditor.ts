@@ -1129,6 +1129,11 @@ export function useFastDocViewEditor(options: {
     // the selection is not in the text (its row was windowed away): the caret's row is brought back, the key typed there
     if (!replay.typingNow && !virtual && !selectionPlaces() && lastCaret) {
       event.preventDefault()
+      editTrail('caret lost', () => {
+        const anchor = hostWindow.getSelection()?.anchorNode
+        const element = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)
+        return { type, lastCaret, anchor: element ? `${element.tagName}.${element.className}` : null, connected: anchor?.isConnected ?? null, inHost: !!anchor && !!host.value?.contains(anchor) }
+      })
       caretSoon(lastCaret)
       replay.push({ type, data: text })
       return

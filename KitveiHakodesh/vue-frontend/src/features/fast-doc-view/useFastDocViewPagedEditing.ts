@@ -123,7 +123,14 @@ export function useFastDocViewPagedEditing(options: {
     const old = typed.root
     if (!old || old === fresh[0] || old.dataset.block !== String(typed.block) || domText(old) !== typed.text) return
     if (old.isConnected && !old.closest('.paged-page[data-retiring]')) return
+    // moving a node out of the document and back drops a selection inside it (the DOM collapses it to the parent): the
+    // caret the user is typing at is put back on the same text nodes, which move with the copy
+    const selection = hostWindow.getSelection()
+    const inOld = selection && selection.rangeCount > 0 && selection.anchorNode && selection.focusNode
+      && old.contains(selection.anchorNode) && old.contains(selection.focusNode)
+      ? [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset] as const : null
     fresh[0]!.replaceWith(old)
+    if (inOld && selection) selection.setBaseAndExtent(inOld[0], inOld[1], inOld[2], inOld[3])
   }
 
   /**
