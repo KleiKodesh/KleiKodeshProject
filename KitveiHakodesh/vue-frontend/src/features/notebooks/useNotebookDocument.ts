@@ -26,6 +26,7 @@ import { acquireSharedOpen, type SharedOpenHandle } from '@/features/fast-doc-vi
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph } from '@/features/fast-doc-view/fastDocViewEditing'
 import { EDIT_TRAIL_ON, editTrail } from '@/features/fast-doc-view/editTrail'
 import { typedServiceError } from '@/webview-host/serviceClient'
+import { deleteNotebookFile } from '@/webview-host/bridge'
 import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
@@ -55,6 +56,9 @@ export interface NotebookDrawnEdit { text?: string; origin?: unknown }
 /** A typing edit not sent: an earlier one failed, so its offsets count text the file does not hold (the page redraws). */
 export class NotebookTypingSkipped extends FastDocViewEditSkipped {}
 
+/** Why a notebook was not deleted: 'busy' (open in Word), 'noRecycleBin', 'cancelled' (No to Windows' own question), or the error's message. */
+export class NotebookNotDeleted extends Error {}
+
 const SAVE_AFTER_MS = 2000
 /** A save Word's lock refused is tried again after this. */
 const SAVE_RETRY_AFTER_MS = 3000
@@ -78,6 +82,8 @@ interface NotebookView {
   /** The user's version could not go over the file: saved beside it as `path` (or that failed too), then dropped here. */
   keptAsCopy: (kept: { path: string; textOnly: boolean } | { error: unknown }) => void
   notify: (notice: NotebookNotice) => void
+  /** The notebook was deleted (from any window): the view leaves it. */
+  deleted: () => void
   /** Edits this view drew that the file does not hold yet: its blocks are ahead of the file by these. */
   ahead: number
   /** To be drawn whole once the file holds its edits (another view's edit changed blocks while it was ahead). */
@@ -121,6 +127,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   let path: string | null = null
   /** Whether the file was looked for (open, or found missing: an empty page until the first edit). */
   let located = false
+  /** The file was deleted: an edit still queued never makes it again. */
+  let deleted = false
   /** Paragraph texts by block number as the file holds them - or, for paragraphs a view drew ahead, as they will be. */
   const paragraphTexts = new Map<number, string>()
   let queue: Promise<unknown> = Promise.resolve()
@@ -396,6 +404,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       return { blockCount: view.blocks.value.length, caretBlock: -1, hasEdits: false, canUndo: false, canRedo: false,
                recovered: false, droppedEdits: false, unformattedRuns: 0, skippedTables: 0 }
     }
+    if (deleted) throw new NotebookTypingSkipped('The notebook was deleted.')
     if (!summary.value) {
       if (drawn) throw new Error('An edit was drawn before its notebook was made.')
       // a user's own file that failed to open is never replaced by a new notebook
@@ -505,6 +514,31 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     return enqueue(saveNow)
   }
 
+  /**
+   * The notebook deleted, after the edits queued before (saved first: the Recycle Bin holds its last text). Refused: it
+   * stays open as it was. Deleted: every view leaves it, and the next one that asks for this notebook starts a new one.
+   */
+  function remove(permanent: boolean): Promise<void> {
+    for (const view of views) view.beforeRedraw()      // typing another window has not sent yet goes first
+    return enqueue(async () => {
+      if (!summary.value || !path) return
+      await saveNow()
+      if (hasUnsavedEdits.value) throw new NotebookNotDeleted('busy')
+      const id = summary.value.documentId
+      const refused = await deleteNotebookFile(location.folder, path, permanent).catch(messageOf)
+      if (refused) throw new NotebookNotDeleted(refused)
+      deleted = true
+      // the crash journal goes with the notebook (this closes the service's copy too)
+      await fastDocViewEdit(id, { action: 'revert' }).catch((error) => console.error('[notebooks] dropping the deleted notebook\'s journal failed', error))
+      const held = copy
+      copy = null
+      summary.value = null
+      forget()
+      for (const view of [...views]) view.deleted()
+      await held?.release().catch((error) => console.error('[notebooks] closing the deleted notebook failed', error))
+    })
+  }
+
   /** The saved file opened again: its copy is the one edited now (the undo history went over to it). */
   function adoptSaved(saved: FastDocViewSaveResult): void {
     // the copy's holders follow it to the new id (no reopen, no redraw)
@@ -611,7 +645,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   return {
     summary, hasUnsavedEdits, isLoading,
-    attach, detach, edit, drawLocally, save, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, find, settled,
+    attach, detach, edit, drawLocally, save, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, find, settled,
     filePath: () => path,
   }
 }
@@ -629,6 +663,7 @@ export function useNotebookDocument() {
     keepMineOverChangedFile: () => true,
     keptAsCopy: () => {},
     notify: () => {},
+    deleted: () => {},
     ahead: 0,
     stale: false,
     failed: false,
@@ -690,6 +725,7 @@ export function useNotebookDocument() {
     drawLocally: (first: number, removed: number, texts: [number, string][]) =>
       current().drawLocally(view, first, removed, texts),
     save: () => shared.value?.save() ?? Promise.resolve(),
+    remove: (permanent: boolean) => shared.value?.remove(permanent) ?? Promise.resolve(),
     paragraphText: (index: number) => current().paragraphText(view, index),
     knownText: (index: number) => shared.value?.knownText(view, index),
     reloadAll: () => shared.value?.reloadAll() ?? Promise.resolve(),
@@ -720,6 +756,7 @@ export function useNotebookDocument() {
       view.keepMineOverChangedFile = ask
       view.keptAsCopy = keptAsCopy
     },
+    onDeleted: (handler: () => void) => { view.deleted = handler },
     onNotice: (handler: (notice: NotebookNotice) => void) => { view.notify = handler },
   }
 }

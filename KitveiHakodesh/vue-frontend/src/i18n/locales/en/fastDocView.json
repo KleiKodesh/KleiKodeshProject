@@ -115,7 +115,7 @@
     "failed": "Replace failed"
   },
   "formatBar": {
-    "toggle": "Formatting bar",
+    "toggle": "Show / hide the ribbon",
     "title": "Formatting",
     "bold": "Bold",
     "italic": "Italic",
@@ -177,6 +177,7 @@
     "hint": "Ctrl+Enter saves"
   },
   "ribbon": {
+    "more": "More commands",
     "title": "Ribbon",
     "tabs": {
       "home": "Home",
@@ -184,8 +185,13 @@
       "layout": "Layout",
       "references": "References",
       "review": "Review",
-      "view": "View"
+      "navigate": "Navigate",
+      "view": "View",
+      "more": "More"
     }
+  },
+  "textGroup": {
+    "title": "Font, paragraph and notes"
   },
   "footnotesGroup": {
     "title": "Footnotes",
@@ -200,7 +206,6 @@
       "previousEndnote": "Previous Endnote"
     },
     "showNotes": "Show Notes",
-    "dialog": "Footnote and Endnote",
     "location": "Location",
     "footnotes": "Footnotes",
     "endnotes": "Endnotes",
@@ -230,14 +235,10 @@
       "hebrew2": "א, ב, ג, ... ת, תא (letters)"
     },
     "applyTo": "Apply changes to: whole document",
-    "apply": "Apply",
-    "cancel": "Cancel",
     "notChanged": "The note settings were not changed",
     "noMore": "No more notes of this kind in that direction"
   },
   "editingGroup": {
-    "title": "Editing",
-    "find": "Find",
     "replace": "Replace",
     "selectAll": "Select all"
   },
@@ -265,7 +266,6 @@
     "subscript": "Subscript",
     "superscript": "Superscript",
     "underlineMenu": "Underline style",
-    "dialog": "Font",
     "style": "Font style",
     "styles": {
       "regular": "Regular",
@@ -300,6 +300,7 @@
     }
   },
   "paragraphGroup": {
+    "lists": "Bullets and numbering",
     "title": "Paragraph",
     "bullets": "Bullets",
     "bulletLibrary": "Bullet Library",
@@ -356,7 +357,6 @@
       "hebrew": "Hebrew / 1. / i."
     },
     "dialog": {
-      "title": "Paragraph",
       "general": "General",
       "alignment": "Alignment:",
       "direction": "Direction:",
@@ -384,13 +384,10 @@
         "multiple": "Multiple"
       },
       "cm": "cm",
-      "points": "pt",
-      "ok": "OK",
-      "cancel": "Cancel"
+      "points": "pt"
     }
   },
   "stylesGroup": {
-    "title": "Styles",
     "gallery": "Style gallery",
     "more": "All styles",
     "sample": "AaBbCc",

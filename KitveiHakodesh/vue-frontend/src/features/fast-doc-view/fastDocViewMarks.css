@@ -1,5 +1,5 @@
 /*
- * Home > Paragraph > Show / Hide ¶ (Ctrl+Shift+8, useFastDocViewParagraph): paragraph marks (¶), spaces (·), non-breaking
+ * More > Show / Hide ¶ (Ctrl+Shift+8, useFastDocViewParagraph): paragraph marks (¶), spaces (·), non-breaking
  * spaces (°) and tabs (an arrow), one mask over each drawn block (a page, in the Pages view): never text, never selected or
  * copied, no line wraps differently. The shapes are measured by useFastDocViewSpaceMarks, whose own style sheet holds the mask.
  */

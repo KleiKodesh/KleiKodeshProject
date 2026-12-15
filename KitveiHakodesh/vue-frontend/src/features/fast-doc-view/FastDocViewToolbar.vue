@@ -7,6 +7,7 @@ import {
   IconLayoutRowTwo20Regular,
   IconLayoutRowTwoFocusBottom20Filled,
   IconSearch20Regular,
+  IconArrowSwap20Regular,
   IconDocumentPdf20Regular,
   IconTimeline20Filled,
   IconLayoutColumnTwoFocusRight20Filled,
@@ -16,6 +17,10 @@ import {
   IconDocumentMargins20Filled,
   IconMoreHorizontal24Regular,
   IconInfo20Regular,
+  IconDelete20Regular,
+  IconArrowDown20Regular,
+  IconArrowUp20Regular,
+  IconChevronDown12Regular,
   IconDismiss20Regular,
   IconCheckmark20Regular,
   IconReadAloud20Regular,
@@ -23,8 +28,6 @@ import {
   IconFolderOpen20Regular,
   IconSquare20Regular,
   IconSquareShadow20Regular,
-  IconTextEditStyle20Regular,
-  IconTextEditStyle20Filled,
 } from '@iconify-prerendered/vue-fluent'
 import { revealFileInFolder } from '@/webview-host/bridge'
 import PdfIconDropdown from '@/features/pdf-reader/PdfIconDropdown.vue'
@@ -32,14 +35,18 @@ import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-
 import IconPagedViewContinuous from '@/components/pagedView/IconPagedViewContinuous.vue'
 import IconPdfFirstPage from '@/features/pdf-reader/icons/IconPdfFirstPage.vue'
 import IconPdfLastPage from '@/features/pdf-reader/icons/IconPdfLastPage.vue'
+import IconWord, { type WordIconName } from './ribbon/IconWord.vue'
+import { wordIcon } from './ribbon/wordIcon'
 import IconReaderSideBar from '@/components/sideBar/IconReaderSideBar.vue'
 import WordDocumentGlyph from '@/components/WordDocumentGlyph.vue'
 import { usePressRepeat } from '@/composables/usePressRepeat'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
 import ConversionActionButton, { type ConversionActionState } from '@/components/ConversionActionButton.vue'
-import { computed, ref } from 'vue'
+import { computed, ref, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
+import { useNotebookDelete } from './ribbon/fastDocViewRibbon'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import BookViewCleanTextCombo from '@/features/book-view/BookViewCleanTextCombo.vue'
 import ToolbarSplitDropdown from '@/components/ToolbarSplitDropdown.vue'
@@ -78,6 +85,8 @@ const props = defineProps<{
   zoomMin?: number
   pdfState: ConversionActionState
   searchVisible: boolean
+  /** The find bar is open with its replace row (the ribbon's replace button). */
+  replaceVisible?: boolean
   canOpenAsPdf: boolean
   /** The text column ignores the document's page width / margins (global setting). */
   ignoreMargins: boolean
@@ -96,9 +105,10 @@ const props = defineProps<{
   pagesSpread?: PagedSpreadMode
   /** The read-aloud panel is open (the book view's read aloud, shared). */
   readAloudOpen?: boolean
-  /** Editing mode (a notebook): the formatting bar's toggle is on the bar. */
-  editing?: boolean
-  formatBarVisible?: boolean
+  /** Drawn inside the notebook ribbon's More tab: three groups of two rows there, not docked to an edge and not dragged. */
+  embedded?: boolean
+  /** In the ribbon: where the side panel's button and "more" are drawn (the strip's end). */
+  moreHost?: HTMLElement | null
   /** The commentary panels around the document (DocumentCommentaryShell): their buttons. */
   commentaryPanels?: CommentaryPanelsControls | null
 }>()
@@ -126,15 +136,29 @@ const emit = defineEmits<{
   openConvertedPdf: []
   openInDefaultApp: []
   toggleSearch: []
+  /** The find bar with its replace row (the ribbon's button). */
+  toggleReplace: []
   toggleReadAloud: []
   showDetails: []
+  /** The ribbon's Next Footnote and its menu. */
+  goToNote: [kind: 'footnote' | 'endnote', forward: boolean]
+  /** The ribbon's Delete Notebook: the page asks (it keeps the caret). */
+  deleteNotebook: []
   goToNextLine: []
   goToPreviousLine: []
   navigateToPreviousSection: []
   navigateToNextSection: []
-  toggleFormatBar: []
   toggleCommentary: [slot: CommentarySlot]
 }>()
+
+/** In the notebook's ribbon every icon is of its own set (ribbon/IconWord.vue); on the docked bar the app's. */
+const drawn = (name: WordIconName, usual: Component): Component => (props.embedded ? wordIcon(name) : usual)
+const RIBBON_VIEW_ICONS = {
+  paged: wordIcon('viewPages'), 'pair-first': wordIcon('viewPairFirst'), 'single-first': wordIcon('viewSingleFirst'), wrapped: wordIcon('viewWrapped'),
+  'horizontal-rtl': wordIcon('viewSidewaysRtl'), 'horizontal-ltr': wordIcon('viewSidewaysLtr'),
+  width: wordIcon('fitWidth'), auto: wordIcon('fitAuto'), page: wordIcon('fitPage'), text: wordIcon('fitText'),
+}
+const numberIcons = props.embedded ? { button: wordIcon('pageNumber'), footer: wordIcon('numberFooter'), header: wordIcon('numberHeader') } : undefined
 
 // The Pages view's fit and view choices (shared with the book view: components/pagedView/usePagedViewChoices).
 const { fitOptions, viewOption, viewMenuItems, viewMoreMenuRow, fitMoreMenuRow } = usePagedViewChoices({
@@ -146,14 +170,23 @@ const { fitOptions, viewOption, viewMenuItems, viewMoreMenuRow, fitMoreMenuRow }
   setFit: fit => emit('setPagesFit', fit),
   setScroll: mode => emit('setPagesScroll', mode),
   setSpread: mode => emit('setPagesSpread', mode),
-  flowChoice: () => ({ label: t('fastDocView.viewContinuous'), icon: IconPagedViewContinuous }),
+  icons: props.embedded ? RIBBON_VIEW_ICONS : undefined,
+  flowChoice: () => ({ label: t('fastDocView.viewContinuous'), icon: drawn('viewFlow', IconPagedViewContinuous) }),
 })
-const { moreMenuRow: pagesNumberMoreMenuRow } = usePagesNumberChoices()
-const { moreMenuRow: paperMoreMenuRow } = usePaperChoices(() => props.pagesPaper ?? 'theme', paper => emit('setPagesPaper', paper))
+const { moreMenuRow: pagesNumberMoreMenuRow } = usePagesNumberChoices(numberIcons)
+const { moreMenuRow: paperMoreMenuRow } = usePaperChoices(() => props.pagesPaper ?? 'theme', paper => emit('setPagesPaper', paper), props.embedded ? wordIcon('paper') : undefined)
 const viewMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
 function openViewMenu(event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   void viewMenu.value?.showAtPosition(rect.left, rect.bottom + 3, rect.right)
+}
+const noteMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
+const noteMenuItems = computed<ContextMenuItem[]>(() => ([
+  ['nextFootnote', 'footnote', true], ['previousFootnote', 'footnote', false], ['nextEndnote', 'endnote', true], ['previousEndnote', 'endnote', false],
+] as const).map(([key, kind, forward]) => ({ label: t(`fastDocView.footnotesGroup.goTo.${key}`), icon: forward ? drawn('down', IconArrowDown20Regular) : drawn('up', IconArrowUp20Regular), action: () => emit('goToNote', kind, forward) })))
+function openNoteMenu(event: MouseEvent) {
+  const rect = (event.currentTarget as HTMLElement).parentElement!.getBoundingClientRect()
+  void noteMenu.value?.showAtPosition(rect.left, rect.bottom + 3, rect.right)
 }
 const lowestZoom = computed(() => props.zoomMin ?? ZOOM_CONFIG.MIN)
 const atFirstPage = computed(() => (props.pageNumber ?? 1) <= 1)
@@ -164,7 +197,8 @@ const zoomRepeat = usePressRepeat()
 // Dragged by its background to any edge of the page, as the book view's toolbar (the shared
 // useToolbarDrag and the same app-wide toolbar position setting).
 const bookViewStore = useBookViewStore()
-const { toolbarPosition } = storeToRefs(bookViewStore)
+const { toolbarPosition: dockedPosition } = storeToRefs(bookViewStore)
+const toolbarPosition = computed(() => props.embedded ? 'top' : dockedPosition.value)
 const toolbarEl = ref<HTMLElement | null>(null)
 
 const notesPlaceMenu = ref<InstanceType<typeof ToolbarSplitDropdown> | null>(null)
@@ -186,6 +220,10 @@ function onToggleToc(event: MouseEvent) {
   emit('toggleToc', event.currentTarget as HTMLElement)
 }
 const { t } = useI18n()
+/** The notebook's delete question (its view gives it); none for a document that is no notebook. */
+const notebookDelete = useNotebookDelete()
+const shortcuts = useShortcutsStore()
+const replaceTitle = computed(() => { const keys = shortcuts.textFor('doc.replace'); return t('fastDocView.editingGroup.replace') + (keys ? ` (${keys})` : '') })
 /** The commentary panels' buttons, as the PDF toolbar's (right, bottom, left). */
 const commentaryButtons = computed(() => commentaryPanelButtons(props.commentaryPanels, t))
 
@@ -194,13 +232,12 @@ const commentaryButtons = computed(() => commentaryPanelButtons(props.commentary
 // search and zoom in the centre; notes pane, read aloud and other ways to open at the end (left).
 type FastDocToolbarKey =
   | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view' | 'page-box' | 'pages-fit' | 'pages-paper'
-  | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app' | 'read-aloud' | 'format-bar' | 'commentaries'
+  | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app' | 'read-aloud' | 'commentaries'
+  | 'next-note' | 'show-in-folder' | 'details' | 'delete-notebook'
 const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
-  // editing mode: the formatting bar's toggle, first at the start
-  { key: 'format-bar', group: 'edit', zone: 'start' },
   // START (as the PDF's): the side panel, then the layout (pages view and its fit / scroll / spread
   // dropdowns in the PDF toolbar's order), then how the text looks.
-  { key: 'toc', group: 'panels', zone: 'start' },
+  { key: 'toc', group: 'panels', zone: 'start', },
   { key: 'commentaries', group: 'panels', zone: 'start', width: () => commentaryButtons.value.length || 1 },
   { key: 'pages-view', group: 'layout', zone: 'start' },
   { key: 'pages-paper', group: 'layout', zone: 'start', width: 2 }, // paper + page number
@@ -209,6 +246,8 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'section-jump', group: 'navigation', zone: 'center', width: 2 },
   { key: 'line-step', group: 'navigation', zone: 'center', width: 2 },
   // the Pages view's page box (as the PDF toolbar's "27 / 112", about 78px)
+  // the ribbon only: the next footnote, and its menu (previous, endnotes)
+  { key: 'next-note', group: 'navigation', zone: 'center' },
   { key: 'page-box', group: 'navigation', zone: 'center', width: 78 / TOOLBAR_BUTTON_SIZE },
   { key: 'search', group: 'search', zone: 'center' },
   { key: 'pages-fit', group: 'search', zone: 'center' },
@@ -221,35 +260,85 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'read-aloud', group: 'tools', zone: 'end' },
   { key: 'open-as-pdf', group: 'open', zone: 'end' },
   { key: 'open-in-default-app', group: 'open', zone: 'end' },
-  { key: 'clean-text', group: 'view', zone: 'end', width: 1 },
+  { key: 'clean-text', group: 'view', zone: 'end' },
+  // the ribbon only (elsewhere the first two are always rows at the end of "more")
+  { key: 'show-in-folder', group: 'open', zone: 'end' },
+  { key: 'details', group: 'open', zone: 'end' },
+  { key: 'delete-notebook', group: 'open', zone: 'end' },
 ]
 /** First key = first to collapse into "more": other ways to open first, reading navigation last. */
 const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
   'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'pages-paper', 'pages-fit', 'pages-view', 'notes-sync', 'clean-text',
-  'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'commentaries', 'section-jump', 'line-step', 'toc', 'format-bar',
+  'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'commentaries', 'section-jump', 'line-step', 'toc',
+]
+/** The same in the ribbon: the file's buttons first, then how the page looks, the notes; moving about, zoom and find stay longest. */
+const RIBBON_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
+  'details', 'show-in-folder', 'delete-notebook', 'open-in-default-app', 'read-aloud', 'ignore-margins', 'pages-paper', 'clean-text', 'pages-view',
+  'notes-sync', 'pages-fit', 'next-note', 'section-jump', 'notes', 'page-box', 'zoom', 'search', 'line-step',
 ]
 /** What the bar carries - navigation, search, zoom, the side panel and the notes pane. */
-const TOP_BAR_KEYS: ReadonlySet<FastDocToolbarKey> = new Set<FastDocToolbarKey>(['format-bar', 'toc', 'commentaries', 'notes', 'notes-sync', 'section-jump', 'line-step', 'page-box', 'pages-fit', 'search', 'zoom', 'clean-text'])
-/** Never on the bar: always rows of "more", in this order. */
+const TOP_BAR_KEYS: ReadonlySet<FastDocToolbarKey> = new Set<FastDocToolbarKey>(['toc', 'commentaries', 'notes', 'notes-sync', 'section-jump', 'line-step', 'page-box', 'pages-fit', 'search', 'zoom', 'clean-text'])
+/** Never on the docked bar (in the ribbon they are, "more" holds only what does not fit): always rows of "more", in this order. */
 const STATIC_MORE_KEYS: readonly FastDocToolbarKey[] = ['pages-view', 'pages-paper', 'ignore-margins', 'read-aloud', 'open-as-pdf', 'open-in-default-app']
-const onThisBar = (key: FastDocToolbarKey) => TOP_BAR_KEYS.has(key)
+const onThisBar = (key: FastDocToolbarKey) => props.embedded || TOP_BAR_KEYS.has(key)
+
+// In the ribbon: parts of two rows with a line between them; an empty one is not drawn. A part is a run of buttons wrapped
+// into two rows ('wrap'), or two rows of its own (as wide as the wider one).
+type RibbonPart = 'layout' | 'move' | 'notes' | 'file'
+const RIBBON_PARTS: [RibbonPart, 'wrap' | 'rows', FastDocToolbarKey[][]][] = [
+  ['layout', 'wrap', [['pages-view', 'ignore-margins', 'pages-paper', 'clean-text']]],
+  ['move', 'rows', [['section-jump', 'line-step', 'page-box', 'next-note'], ['search', 'pages-fit', 'zoom']]],
+  ['notes', 'rows', [['notes'], ['notes-sync']]],
+  ['file', 'wrap', [['read-aloud', 'open-in-default-app', 'show-in-folder', 'details', 'delete-notebook']]],
+]
+/** Pixels in the ribbon (26px buttons; the page box grows with the page count's digits), where not one button. */
+const RIBBON_WIDTHS: Partial<Record<FastDocToolbarKey, number>> = {
+  search: 57, 'pages-paper': 78, 'section-jump': 52, 'line-step': 52, zoom: 112, notes: 46, 'next-note': 43,
+}
+const RIBBON_PART_LINE = 9
+/** What useToolbarOverflow takes off a bar's length for its edges and "more": given back in the ribbon. */
+const ROOM_FOR_MORE = 34
+const ribbonWidthOf = (key: FastDocToolbarKey) => key === 'page-box' ? 75 + 7 * String(props.pageCount ?? 1).length : RIBBON_WIDTHS[key] ?? 26
+const widthOfRow = (row: readonly FastDocToolbarKey[], shown: readonly FastDocToolbarKey[]) => row.reduce((sum, key) => sum + (shown.includes(key) ? ribbonWidthOf(key) : 0), 0)
+/** The columns a wrapped part needs for two rows. */
+const wrappedColumns = (row: readonly FastDocToolbarKey[], shown: readonly FastDocToolbarKey[]) => Math.ceil(widthOfRow(row, shown) / 26 / 2)
+function ribbonLength(shown: readonly FastDocToolbarKey[]): number {
+  const parts = RIBBON_PARTS
+    .map(([, kind, rows]) => kind === 'wrap' ? 26 * wrappedColumns(rows[0]!, shown) : Math.max(...rows.map((row) => widthOfRow(row, shown))))
+    .filter((width) => width > 0)
+  return parts.reduce((sum, width) => sum + width, 0) + RIBBON_PART_LINE * Math.max(0, parts.length - 1)
+}
 /** Read aloud lives in its own panel (ReadAloudPanel, shared with the book view); this button opens and closes it. */
 const readAloudSupported = typeof window !== 'undefined' && 'speechSynthesis' in window
 /** Must match each control's v-if, or the fit counts room for a control that is not drawn. */
 function isPresent(key: FastDocToolbarKey): boolean {
+  if (key === 'show-in-folder') return !!props.embedded && !!props.filePath
+  if (key === 'details' || key === 'next-note') return !!props.embedded
+  if (key === 'delete-notebook') return !!props.embedded && !!notebookDelete
+  if (key === 'toc' && props.embedded) return false // always shown, over "more"
   if (!onThisBar(key)) return false
   if (key === 'page-box' || key === 'pages-fit') return props.pagesView
   if (key === 'notes' || key === 'notes-sync') return !props.pagesView
   if (key === 'read-aloud') return readAloudSupported
-  if (key === 'format-bar') return !!props.editing && !props.pagesView
   if (key === 'commentaries') return commentaryButtons.value.length > 0
   return key === 'open-as-pdf' ? props.canOpenAsPdf : true
 }
-const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.fast-doc-view')
+const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(computed(() => props.embedded ? null : toolbarEl.value), dockedPosition, '.fast-doc-view')
 const isVerticalToolbar = computed(() => toolbarPosition.value === 'left' || toolbarPosition.value === 'right')
 const { hasToolbarOverflow, overflowGroupStarts, overflowedInToolbarOrder, toolbarButtonVisible } = useGroupedToolbar(
-  toolbarEl, TOOLBAR_ITEMS, TOOLBAR_OVERFLOW_ORDER, isPresent, isVerticalToolbar,
+  toolbarEl, TOOLBAR_ITEMS, props.embedded ? RIBBON_OVERFLOW_ORDER : TOOLBAR_OVERFLOW_ORDER, isPresent, isVerticalToolbar,
+  () => !!props.embedded, () => props.embedded ? (shown) => ribbonLength(shown) - ROOM_FOR_MORE : null, // in the ribbon "more" is outside the bar (moreHost)
 )
+/** In the ribbon the bar asks for the room all its controls take (and the fit's margin, not shown: taken back while all fit); a narrow window gives it less. */
+const ribbonWidth = computed(() => props.embedded ? { width: `${ribbonLength(TOOLBAR_ITEMS.map((item) => item.key).filter(isPresent)) + 6}px`, flex: '0 1 auto', marginInlineEnd: hasToolbarOverflow.value ? '0' : '-6px' } : undefined)
+const shownParts = computed(() => RIBBON_PARTS.filter(([, , rows]) => rows.some((row) => row.some((key) => isPresent(key) && toolbarButtonVisible(key)))).map(([part]) => part))
+/** A wrapped part's columns for what it shows now. */
+function partColumns(part: RibbonPart) {
+  if (!props.embedded) return undefined
+  const row = RIBBON_PARTS.find(([name]) => name === part)![2][0]!
+  return { gridTemplateColumns: `repeat(${wrappedColumns(row, row.filter((key) => isPresent(key) && toolbarButtonVisible(key)))}, 26px)` }
+}
+const partClass = (part: RibbonPart) => props.embedded && { 'ribbon-part-empty': !shownParts.value.includes(part), 'ribbon-part-line': shownParts.value.indexOf(part) > 0 }
 /** What a control on the toolbar wears so it can collapse into "more". */
 function collapseAttrs(key: FastDocToolbarKey) {
   // a menu-only control is not drawn on the bar at all
@@ -282,7 +371,7 @@ function notesMenuRow() {
   const placeChoices = NOTES_PLACES.map((o) => ({ value: o.place, label: t(o.labelKey), disabled: o.place !== 'bottom' && !props.canPlaceNotesBeside }))
   return submenuRow(
     t('fastDocView.notes'),
-    !props.notesVisible ? IconLayoutRowTwo20Regular : shownNotesPlace() === 'right' ? IconLayoutColumnTwoFocusRight20Filled : shownNotesPlace() === 'left' ? IconLayoutColumnTwoFocusLeft20Filled : IconLayoutRowTwoFocusBottom20Filled,
+    !props.notesVisible ? drawn('notesHidden', IconLayoutRowTwo20Regular) : shownNotesPlace() === 'right' ? drawn('notesRight', IconLayoutColumnTwoFocusRight20Filled) : shownNotesPlace() === 'left' ? drawn('notesLeft', IconLayoutColumnTwoFocusLeft20Filled) : drawn('notesBottom', IconLayoutRowTwoFocusBottom20Filled),
     [
       { type: 'checkbox', label: t('fastDocView.notes'), checked: props.notesVisible, disabled: !props.hasNotes, onChange: () => { more.hide(); emit('toggleNotes') } },
       { type: 'heading', label: t('fastDocView.notesPlace') },
@@ -302,17 +391,15 @@ const moreItems = computed<ContextMenuItem[]>(() => {
   const hide = () => more.hide()
   const firstLine = (text: string) => text.split('\n')[0] ?? text
   const groupOf = (key: FastDocToolbarKey) => TOOLBAR_ITEMS.find((item) => item.key === key)?.group
-  const staticKeys = new Set<FastDocToolbarKey>(STATIC_MORE_KEYS)
-  for (const key of [...overflowedInToolbarOrder.value.filter((k) => !staticKeys.has(k)), ...STATIC_MORE_KEYS]) {
+  const menuOnly = props.embedded ? [] : STATIC_MORE_KEYS
+  const staticKeys = new Set<FastDocToolbarKey>(menuOnly)
+  for (const key of [...overflowedInToolbarOrder.value.filter((k) => !staticKeys.has(k)), ...menuOnly]) {
     const previous = items.length ? STATIC_MORE_KEYS[STATIC_MORE_KEYS.indexOf(key) - 1] : undefined
     const startsGroup = staticKeys.has(key)
       ? STATIC_MORE_KEYS.indexOf(key) === 0 || groupOf(key) !== (previous && groupOf(previous))
       : overflowGroupStarts.value.has(key)
     if (items.length && startsGroup) items.push({ type: 'separator' })
     switch (key) {
-      case 'format-bar':
-        if (props.editing && !props.pagesView) items.push({ type: 'checkbox', icon: props.formatBarVisible ? IconTextEditStyle20Filled : IconTextEditStyle20Regular, label: t('fastDocView.formatBar.toggle'), checked: !!props.formatBarVisible, onChange: () => { hide(); emit('toggleFormatBar') } })
-        break
       case 'toc':
         // The pane's toggle anchor is the "more" button (the TOC button is collapsed).
         items.push({ type: 'checkbox', icon: IconReaderSideBar, label: t('fastDocView.toc'), checked: props.tocVisible, onChange: () => { hide(); if (overflowButtonEl.value) emit('toggleToc', overflowButtonEl.value) } })
@@ -322,38 +409,39 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'line-step':
         if (props.pagesView) {
-          items.push({ icon: IconChevronRight20Regular, label: t('pdfReader.prevPage'), disabled: atFirstPage.value, action: () => emit('goToPage', (props.pageNumber ?? 1) - 1), keepOpen: true })
-          items.push({ icon: IconChevronLeft20Regular, label: t('pdfReader.nextPage'), disabled: atLastPage.value, action: () => emit('goToPage', (props.pageNumber ?? 1) + 1), keepOpen: true })
+          items.push({ icon: drawn('previous', IconChevronRight20Regular), label: t('pdfReader.prevPage'), disabled: atFirstPage.value, action: () => emit('goToPage', (props.pageNumber ?? 1) - 1), keepOpen: true })
+          items.push({ icon: drawn('next', IconChevronLeft20Regular), label: t('pdfReader.nextPage'), disabled: atLastPage.value, action: () => emit('goToPage', (props.pageNumber ?? 1) + 1), keepOpen: true })
           break
         }
-        items.push({ icon: IconChevronRight20Regular, label: t('bookView.toolbar.prevLine'), action: () => emit('goToPreviousLine'), keepOpen: true })
-        items.push({ icon: IconChevronLeft20Regular, label: t('bookView.toolbar.nextLine'), action: () => emit('goToNextLine'), keepOpen: true })
+        items.push({ icon: drawn('previous', IconChevronRight20Regular), label: t('bookView.toolbar.prevLine'), action: () => emit('goToPreviousLine'), keepOpen: true })
+        items.push({ icon: drawn('next', IconChevronLeft20Regular), label: t('bookView.toolbar.nextLine'), action: () => emit('goToNextLine'), keepOpen: true })
         break
       case 'section-jump':
         if (props.pagesView) {
-          items.push({ icon: IconPdfFirstPage, label: t('pdfReader.firstPage'), disabled: atFirstPage.value, action: () => emit('goToPage', 1) })
-          items.push({ icon: IconPdfLastPage, label: t('pdfReader.lastPage'), disabled: atLastPage.value, action: () => emit('goToPage', props.pageCount ?? 1) })
+          items.push({ icon: drawn('firstPage', IconPdfFirstPage), label: t('pdfReader.firstPage'), disabled: atFirstPage.value, action: () => emit('goToPage', 1) })
+          items.push({ icon: drawn('lastPage', IconPdfLastPage), label: t('pdfReader.lastPage'), disabled: atLastPage.value, action: () => emit('goToPage', props.pageCount ?? 1) })
           break
         }
-        items.push({ icon: IconPdfFirstPage, label: t('bookView.toolbar.navigateToPreviousSection'), disabled: !props.hasHeadings, action: () => emit('navigateToPreviousSection') })
-        items.push({ icon: IconPdfLastPage, label: t('bookView.toolbar.navigateToNextSection'), disabled: !props.hasHeadings, action: () => emit('navigateToNextSection') })
+        items.push({ icon: drawn('firstPage', IconPdfFirstPage), label: t('bookView.toolbar.navigateToPreviousSection'), disabled: !props.hasHeadings, action: () => emit('navigateToPreviousSection') })
+        items.push({ icon: drawn('lastPage', IconPdfLastPage), label: t('bookView.toolbar.navigateToNextSection'), disabled: !props.hasHeadings, action: () => emit('navigateToNextSection') })
         break
       case 'search':
-        items.push({ type: 'checkbox', icon: IconSearch20Regular, label: t('fastDocView.search'), checked: props.searchVisible, onChange: () => { hide(); emit('toggleSearch') } })
+        items.push({ type: 'checkbox', icon: drawn('search', IconSearch20Regular), label: t('fastDocView.search'), checked: props.searchVisible, onChange: () => { hide(); emit('toggleSearch') } })
+        if (props.embedded) items.push({ type: 'checkbox', icon: drawn('replace', IconArrowSwap20Regular), label: replaceTitle.value, checked: !!props.replaceVisible, onChange: () => { hide(); emit('toggleReplace') } })
         break
       case 'read-aloud':
-        if (readAloudSupported) items.push({ type: 'checkbox', icon: props.readAloudOpen ? IconReadAloud20Filled : IconReadAloud20Regular, label: t('bookView.toolbar.readAloud'), title: readAloudTitle.value, checked: !!props.readAloudOpen, onChange: () => { hide(); emit('toggleReadAloud') } })
+        if (readAloudSupported) items.push({ type: 'checkbox', icon: props.readAloudOpen ? drawn('readAloud', IconReadAloud20Filled) : drawn('readAloud', IconReadAloud20Regular), label: t('bookView.toolbar.readAloud'), title: readAloudTitle.value, checked: !!props.readAloudOpen, onChange: () => { hide(); emit('toggleReadAloud') } })
         break
       case 'zoom':
         items.push({ type: 'heading', label: ZOOM_LABEL.value })
-        items.push({ icon: IconZoomOut20Regular, label: firstLine(zoomOutTitle.value), title: zoomOutTitle.value, disabled: props.zoom <= lowestZoom.value && props.notesZoom <= lowestZoom.value, action: () => emit('zoomOut'), keepOpen: true })
-        items.push({ icon: IconZoomIn20Regular, label: firstLine(zoomInTitle.value), title: zoomInTitle.value, disabled: props.zoom >= ZOOM_CONFIG.MAX && props.notesZoom >= ZOOM_CONFIG.MAX, action: () => emit('zoomIn'), keepOpen: true })
+        items.push({ icon: drawn('zoomOut', IconZoomOut20Regular), label: firstLine(zoomOutTitle.value), title: zoomOutTitle.value, disabled: props.zoom <= lowestZoom.value && props.notesZoom <= lowestZoom.value, action: () => emit('zoomOut'), keepOpen: true })
+        items.push({ icon: drawn('zoomIn', IconZoomIn20Regular), label: firstLine(zoomInTitle.value), title: zoomInTitle.value, disabled: props.zoom >= ZOOM_CONFIG.MAX && props.notesZoom >= ZOOM_CONFIG.MAX, action: () => emit('zoomIn'), keepOpen: true })
         break
       case 'notes':
         if (!props.pagesView) items.push(notesMenuRow())
         break
       case 'notes-sync':
-        if (!props.pagesView) items.push({ type: 'checkbox', icon: props.notesSync ? IconTimeline20Filled : IconTimeline20Regular, label: firstLine(notesSyncTitle.value), title: notesSyncTitle.value, checked: props.notesSync, disabled: !props.hasNotes, onChange: () => { emit('toggleNotesSync'); hide() } })
+        if (!props.pagesView) items.push({ type: 'checkbox', icon: props.notesSync ? drawn('notesSync', IconTimeline20Filled) : drawn('notesSync', IconTimeline20Regular), label: firstLine(notesSyncTitle.value), title: notesSyncTitle.value, checked: props.notesSync, disabled: !props.hasNotes, onChange: () => { emit('toggleNotesSync'); hide() } })
         break
       case 'clean-text':
         if (cleanTextRef.value) items.push(cleanTextRef.value.moreMenuRow())
@@ -367,28 +455,41 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       case 'pages-paper':
         items.push(paperMoreMenuRow(hide))
         items.push(pagesNumberMoreMenuRow(hide))
-        items.push({ type: 'checkbox', icon: props.flatPages ? IconSquare20Regular : IconSquareShadow20Regular, label: t('components.pagedView.flatPages'), checked: !!props.flatPages, disabled: !props.pagesView, onChange: () => { emit('toggleFlatPages'); hide() } })
+        items.push({ type: 'checkbox', icon: props.flatPages ? drawn('pageFlat', IconSquare20Regular) : drawn('pageShadow', IconSquareShadow20Regular), label: t('components.pagedView.flatPages'), checked: !!props.flatPages, disabled: !props.pagesView, onChange: () => { emit('toggleFlatPages'); hide() } })
         break
       case 'ignore-margins':
-        items.push({ type: 'checkbox', icon: props.ignoreMargins ? IconDocumentMargins20Filled : IconDocumentMargins20Regular, label: t('fastDocView.ignoreMargins'), checked: props.ignoreMargins, onChange: () => { emit('toggleIgnoreMargins'); hide() } })
+        items.push({ type: 'checkbox', icon: props.ignoreMargins ? drawn('margins', IconDocumentMargins20Filled) : drawn('margins', IconDocumentMargins20Regular), label: t('fastDocView.ignoreMargins'), checked: props.ignoreMargins, onChange: () => { emit('toggleIgnoreMargins'); hide() } })
         break
       case 'open-as-pdf':
         if (props.canOpenAsPdf) {
           if (props.pdfState === 'busy') items.push({ icon: IconDismiss20Regular, label: t('fastDocView.cancelOpenAsPdf'), action: () => emit('cancelOpenAsPdf') })
           else if (props.pdfState === 'done') items.push({ icon: IconCheckmark20Regular, label: t('fastDocView.openConvertedPdf'), action: () => emit('openConvertedPdf') })
-          else items.push({ icon: IconDocumentPdf20Regular, label: t('fastDocView.openAsPdf'), action: () => emit('openAsPdf') })
+          else items.push({ icon: drawn('pdf', IconDocumentPdf20Regular), label: t('fastDocView.openAsPdf'), action: () => emit('openAsPdf') })
         }
         break
+      case 'next-note':
+        items.push(...noteMenuItems.value)
+        break
+      case 'show-in-folder':
+        items.push({ icon: drawn('folder', IconFolderOpen20Regular), label: t('components.openFileLocation'), action: () => { if (props.filePath) void revealFileInFolder(props.filePath) } })
+        break
+      case 'details':
+        items.push({ icon: drawn('details', IconInfo20Regular), label: t('fastDocView.details'), action: () => emit('showDetails') })
+        break
+      case 'delete-notebook':
+        items.push({ icon: drawn('delete', IconDelete20Regular), label: t('notebooks.delete.button'), disabled: !notebookDelete?.available.value, action: () => emit('deleteNotebook') })
+        break
       case 'open-in-default-app':
-        items.push({ icon: WordDocumentGlyph, label: t('fastDocView.openInDefaultApp'), action: () => emit('openInDefaultApp') })
+        items.push({ icon: drawn('wordDocument', WordDocumentGlyph), label: t('fastDocView.openInDefaultApp'), action: () => emit('openInDefaultApp') })
         break
     }
   }
-  // Always here, never on the bar: what is known about the open document.
+  // What is known about the open document: always here (in the ribbon: on its More tab).
+  if (props.embedded) return items
   if (items.length) items.push({ type: 'separator' })
   const path = props.filePath
-  if (path) items.push({ icon: IconFolderOpen20Regular, label: t('components.openFileLocation'), action: () => { void revealFileInFolder(path) } })
-  items.push({ icon: IconInfo20Regular, label: t('fastDocView.details'), action: () => emit('showDetails') })
+  if (path) items.push({ icon: drawn('folder', IconFolderOpen20Regular), label: t('components.openFileLocation'), action: () => { void revealFileInFolder(path) } })
+  items.push({ icon: drawn('details', IconInfo20Regular), label: t('fastDocView.details'), action: () => emit('showDetails') })
   return items
 })
 </script>
@@ -398,29 +499,18 @@ const moreItems = computed<ContextMenuItem[]>(() => {
   <div
     ref="toolbarEl"
     class="fast-doc-view-toolbar reading-toolbar has-zones"
+    :style="ribbonWidth"
     dir="rtl"
-    :class="[`toolbar-${toolbarPosition}`, { dragging: isDragging }, 'has-overflow']"
+    :class="[`toolbar-${toolbarPosition}`, { dragging: isDragging, embedded }, 'has-overflow']"
     :title="isOverBackground ? $t('bookView.toolbar.dragHint') : undefined">
     <ToolbarDropPreview :active="isDragging" :style-obj="dropPreviewStyle" />
 
     <!-- Three zones (RTL), placed as the PDF toolbar's: the side panel, layout and text look at the start
          (right); navigation, search and zoom in the centre; the notes pane, read aloud and the file's other
          ways to open at the end (left). -->
-    <div class="tb-zone tb-zone-start" data-toolbar-background>
-      <!-- editing mode: shows / hides the formatting bar under the toolbar -->
+    <div class="tb-zone tb-zone-start" :class="partClass('layout')" :style="partColumns('layout')" data-toolbar-background>
       <button
-        v-if="editing && !pagesView"
-        v-bind="collapseAttrs('format-bar')"
-        :class="{ active: formatBarVisible }"
-        :aria-pressed="!!formatBarVisible"
-        :title="$t('fastDocView.formatBar.toggle')"
-        @mousedown.prevent
-        @click="emit('toggleFormatBar')"
-      >
-        <IconTextEditStyle20Filled v-if="formatBarVisible" />
-        <IconTextEditStyle20Regular v-else />
-      </button>
-      <button
+        v-if="!embedded"
         v-bind="collapseAttrs('toc')"
         :class="{ active: tocVisible }"
         :title="$t('fastDocView.toc')"
@@ -442,6 +532,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
           <component :is="b.open ? b.iconOn : b.iconOff" />
         </button>
       </span>
+      <div class="tb-row">
       <!-- How the document shows: one continuous column, or pages (scrolled vertical / wrapped / page by page). -->
       <button
         v-bind="collapseAttrs('pages-view')"
@@ -452,10 +543,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <component :is="viewOption.icon" />
       </button>
       <ContextMenu ref="viewMenu" :items="viewMenuItems(() => viewMenu?.hide())" />
-      <span v-bind="collapseAttrs('pages-paper')" class="fdv-dropdown-host">
-        <PaperDropdown :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
-        <PagesNumberDropdown />
-      </span>
       <!-- Ignore the document's page width / margins: the book view's reading-column width (global setting). -->
       <button
         v-bind="collapseAttrs('ignore-margins')"
@@ -465,20 +552,34 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         :title="$t('fastDocView.ignoreMargins')"
         @click="emit('toggleIgnoreMargins')"
       >
-        <IconDocumentMargins20Filled v-if="ignoreMargins" />
-        <IconDocumentMargins20Regular v-else />
+        <component :is="drawn('margins', IconDocumentMargins20Filled)" v-if="ignoreMargins" />
+        <component :is="drawn('margins', IconDocumentMargins20Regular)" v-else />
       </button>
+      </div>
+      <div class="tb-row">
+      <span v-bind="collapseAttrs('pages-paper')" class="fdv-dropdown-host">
+        <PaperDropdown :button-icon="embedded ? wordIcon('paper') : undefined" :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
+        <PagesNumberDropdown :icons="numberIcons" />
+        <button
+          v-if="embedded" :class="{ active: flatPages }" :aria-pressed="flatPages" :disabled="!pagesView"
+          :title="$t('components.pagedView.flatPages')" @click="emit('toggleFlatPages')"
+        ><component :is="drawn('pageFlat', IconSquare20Regular)" v-if="flatPages" /><component :is="drawn('pageShadow', IconSquareShadow20Regular)" v-else /></button>
+      </span>
+      <!-- in the ribbon the clean-text combo is here, with the page's look -->
+      <BookViewCleanTextCombo v-if="embedded" :icon="wordIcon('cleanText')" ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
+      </div>
     </div>
-    <div class="tb-zone tb-zone-center" data-toolbar-background>
+    <div class="tb-zone tb-zone-center" :class="partClass('move')" data-toolbar-background>
       <!-- As the PDF toolbar: first, previous, the page box, next, last. In the continuous view they are first section, previous
            line, next line, last section; in the Pages view they are first page, previous page, the page box, next page, last page. -->
+      <div class="tb-row">
       <button
         v-bind="collapseAttrs('section-jump')"
         :disabled="pagesView ? atFirstPage : !hasHeadings"
         :title="pagesView ? $t('pdfReader.firstPage') : $t('bookView.toolbar.navigateToPreviousSection')"
         @click="pagesView ? emit('goToPage', 1) : emit('navigateToPreviousSection')"
       >
-        <IconPdfFirstPage />
+        <component :is="drawn('firstPage', IconPdfFirstPage)" />
       </button>
       <button
         v-bind="collapseAttrs('line-step')"
@@ -486,9 +587,10 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         :title="pagesView ? $t('pdfReader.prevPage') : $t('bookView.toolbar.prevLine')"
         @click="pagesView ? emit('goToPage', (pageNumber ?? 1) - 1) : emit('goToPreviousLine')"
       >
-        <IconChevronRight20Regular class="dir-icon" />
+        <component :is="drawn('previous', IconChevronRight20Regular)" class="dir-icon" />
       </button>
       <ToolbarPageBox
+        class="number-box"
         v-if="pagesView"
         v-bind="collapseAttrs('page-box')"
         :page="pageNumber ?? 1"
@@ -502,7 +604,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         :title="pagesView ? $t('pdfReader.nextPage') : $t('bookView.toolbar.nextLine')"
         @click="pagesView ? emit('goToPage', (pageNumber ?? 1) + 1) : emit('goToNextLine')"
       >
-        <IconChevronLeft20Regular class="dir-icon" />
+        <component :is="drawn('next', IconChevronLeft20Regular)" class="dir-icon" />
       </button>
       <button
         v-bind="collapseAttrs('section-jump')"
@@ -510,16 +612,26 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         :title="pagesView ? $t('pdfReader.lastPage') : $t('bookView.toolbar.navigateToNextSection')"
         @click="pagesView ? emit('goToPage', pageCount ?? 1) : emit('navigateToNextSection')"
       >
-        <IconPdfLastPage />
+        <component :is="drawn('lastPage', IconPdfLastPage)" />
       </button>
+      <span v-if="embedded" v-bind="collapseAttrs('next-note')" class="group-line" />
+      <div v-if="embedded" v-bind="collapseAttrs('next-note')" class="ribbon-split">
+        <button class="ribbon-split-main" data-test="ribbon-next-footnote" :title="$t('fastDocView.footnotesGroup.nextFootnote')" @click="emit('goToNote', 'footnote', true)"><IconWord name="footnote" /></button>
+        <button class="ribbon-split-arrow" data-test="ribbon-next-footnote-menu" :title="$t('fastDocView.footnotesGroup.nextMenu')" aria-haspopup="menu" @mousedown.prevent @click="openNoteMenu"><IconChevronDown12Regular /></button>
+        <ContextMenu ref="noteMenu" :items="noteMenuItems" />
+      </div>
+      </div>
+      <div class="tb-row">
       <button
         v-bind="collapseAttrs('search')"
-        :class="{ active: searchVisible }"
+        :class="{ active: searchVisible && !replaceVisible }"
         :title="$t('fastDocView.search')"
         @click="emit('toggleSearch')"
       >
-        <IconSearch20Regular />
+        <component :is="drawn('search', IconSearch20Regular)" />
       </button>
+      <button v-if="embedded" v-bind="collapseAttrs('search')" :title="replaceTitle" data-test="ribbon-replace" :class="{ active: replaceVisible }" :aria-pressed="replaceVisible" @click="emit('toggleReplace')"><IconWord name="replace" /></button>
+      <span v-if="embedded" v-bind="collapseAttrs('search')" class="group-line" />
       <!-- the Pages view's fit (menu as the PDF toolbar's fit menu): left of search, beside zoom -->
       <span v-if="pagesView" v-bind="collapseAttrs('pages-fit')" class="fdv-dropdown-host">
         <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
@@ -534,9 +646,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         @pointerleave="zoomRepeat.stop"
         @pointercancel="zoomRepeat.stop"
       >
-        <IconZoomOut20Regular />
+        <component :is="drawn('zoomOut', IconZoomOut20Regular)" />
       </button>
-      <ToolbarZoomBox v-bind="collapseAttrs('zoom')" :value="zoom" :label="$t('pdfReader.zoomLevel')" @set="emit('setZoom', $event)" />
+      <ToolbarZoomBox class="number-box" v-bind="collapseAttrs('zoom')" :value="zoom" :label="$t('pdfReader.zoomLevel')" @set="emit('setZoom', $event)" />
       <button
         v-bind="collapseAttrs('zoom')"
         :title="zoomInTitle"
@@ -546,10 +658,13 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         @pointerleave="zoomRepeat.stop"
         @pointercancel="zoomRepeat.stop"
       >
-        <IconZoomIn20Regular />
+        <component :is="drawn('zoomIn', IconZoomIn20Regular)" />
       </button>
+      </div>
     </div>
     <div class="tb-zone tb-zone-end" data-toolbar-background>
+      <div class="tb-part" :class="partClass('notes')">
+      <div class="tb-row">
       <!-- The notes split button (the clean-text combo's shared ToolbarSplitDropdown): the main half opens /
            closes the pane in the chosen place, the dropdown picks bottom / right / left (sides on a wide page only). -->
       <ToolbarSplitDropdown
@@ -565,10 +680,10 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         @toggle="emit('toggleNotes')"
       >
         <template #icon>
-          <IconLayoutRowTwo20Regular v-if="!notesVisible" />
-          <IconLayoutColumnTwoFocusRight20Filled v-else-if="shownNotesPlace() === 'right'" />
-          <IconLayoutColumnTwoFocusLeft20Filled v-else-if="shownNotesPlace() === 'left'" />
-          <IconLayoutRowTwoFocusBottom20Filled v-else />
+          <component :is="drawn('notesHidden', IconLayoutRowTwo20Regular)" v-if="!notesVisible" />
+          <component :is="drawn('notesRight', IconLayoutColumnTwoFocusRight20Filled)" v-else-if="shownNotesPlace() === 'right'" />
+          <component :is="drawn('notesLeft', IconLayoutColumnTwoFocusLeft20Filled)" v-else-if="shownNotesPlace() === 'left'" />
+          <component :is="drawn('notesBottom', IconLayoutRowTwoFocusBottom20Filled)" v-else />
         </template>
         <template #label>{{ $t('fastDocView.notes') }}</template>
         <template v-for="(option, i) in NOTES_PLACES" :key="option.place">
@@ -585,6 +700,8 @@ const moreItems = computed<ContextMenuItem[]>(() => {
           </button>
         </template>
       </ToolbarSplitDropdown>
+      </div>
+      <div class="tb-row">
       <!-- the book view's sync-commentaries toggle (same icon and tooltips), for the notes pane -->
       <button
         v-if="!pagesView"
@@ -594,18 +711,36 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         :title="notesSyncTitle"
         @click="emit('toggleNotesSync')"
       >
-        <IconTimeline20Filled v-if="notesSync" />
-        <IconTimeline20Regular v-else />
+        <component :is="drawn('notesSync', IconTimeline20Filled)" v-if="notesSync" />
+        <component :is="drawn('notesSync', IconTimeline20Regular)" v-else />
       </button>
+      </div>
+      <div class="tb-row">
+      <!-- the book view's clean-text combo (Ctrl+D): the same global setting and options dropdown; last on the docked bar, beside "more" -->
+      <BookViewCleanTextCombo v-if="!embedded" ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
       <button
-        v-if="readAloudSupported"
+        v-if="!embedded && readAloudSupported"
         v-bind="collapseAttrs('read-aloud')"
         :class="{ active: readAloudOpen }"
         :title="readAloudTitle"
         @click="emit('toggleReadAloud')"
       >
-        <IconReadAloud20Filled v-if="readAloudOpen" />
-        <IconReadAloud20Regular v-else />
+        <component :is="drawn('readAloud', IconReadAloud20Filled)" v-if="readAloudOpen" />
+        <component :is="drawn('readAloud', IconReadAloud20Regular)" v-else />
+      </button>
+      </div>
+      </div>
+      <div class="tb-part ribbon-wrap" :class="partClass('file')" :style="partColumns('file')">
+      <div class="tb-row">
+      <button
+        v-if="embedded && readAloudSupported"
+        v-bind="collapseAttrs('read-aloud')"
+        :class="{ active: readAloudOpen }"
+        :title="readAloudTitle"
+        @click="emit('toggleReadAloud')"
+      >
+        <component :is="drawn('readAloud', IconReadAloud20Filled)" v-if="readAloudOpen" />
+        <component :is="drawn('readAloud', IconReadAloud20Regular)" v-else />
       </button>
       <!-- The same file through the Word -> PDF conversion, on request only: while it runs the
            button is an animated X that cancels it; when done a check that opens the PDF. -->
@@ -621,7 +756,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         @cancel="emit('cancelOpenAsPdf')"
         @open="emit('openConvertedPdf')"
       >
-        <IconDocumentPdf20Regular />
+        <component :is="drawn('pdf', IconDocumentPdf20Regular)" />
       </ConversionActionButton>
       <!-- The file in whatever program the system opens it with (shell open, in the user's own process). -->
       <button
@@ -630,28 +765,72 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         :title="$t('fastDocView.openInDefaultApp')"
         @click="emit('openInDefaultApp')"
       >
-        <WordDocumentGlyph />
+        <component :is="drawn('wordDocument', WordDocumentGlyph)" />
       </button>
-      <!-- the book view's clean-text combo (Ctrl+D): the same global setting and options dropdown; last, beside "more" -->
-      <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
+      <template v-if="embedded">
+        <button v-if="filePath" v-bind="collapseAttrs('show-in-folder')" :title="$t('components.openFileLocation')" data-test="ribbon-show-in-folder" @click="revealFileInFolder(filePath)"><component :is="drawn('folder', IconFolderOpen20Regular)" /></button>
+        <button v-bind="collapseAttrs('details')" :title="$t('fastDocView.details')" data-test="ribbon-details" @click="emit('showDetails')"><component :is="drawn('details', IconInfo20Regular)" /></button>
+        <button v-if="notebookDelete" v-bind="collapseAttrs('delete-notebook')" :disabled="!notebookDelete.available.value" :title="$t('notebooks.delete.button')" data-test="ribbon-delete-notebook" @click="emit('deleteNotebook')"><component :is="drawn('delete', IconDelete20Regular)" /></button>
+      </template>
+      </div>
+      </div>
     </div>
     <!-- "more": out of the flex flow, pinned to the toolbar's far end; shown once something collapsed
-         (this toolbar has no row that lives only in "more"). -->
+         (this toolbar has no row that lives only in "more"). In the ribbon: under the side panel's button, only while something does not fit. -->
+    <Teleport :to="moreHost ?? undefined" :disabled="!moreHost">
+    <div class="tb-more-column" :class="{ 'in-ribbon': embedded }">
+    <button v-if="embedded" :class="{ active: tocVisible }" :title="$t('fastDocView.toc')" data-test="ribbon-toc" @click="onToggleToc"><IconWord class="dir-icon-ltr" name="sideBar" /></button>
     <button
+      v-if="!embedded || hasToolbarOverflow"
       ref="overflowButtonEl"
       class="overflow-btn"
       :title="$t('bookView.toolbar.more')"
       aria-haspopup="menu"
       @click="openMore"
     >
-      <IconMoreHorizontal24Regular />
+      <component :is="drawn('more', IconMoreHorizontal24Regular)" />
     </button>
+    </div>
+    </Teleport>
     <!-- The toolbar's "more" menu: the PDF toolbar's ContextMenu, items built from data (moreItems). -->
     <ContextMenu :ref="more.menuRef" :items="moreItems" drill-in />
   </div>
 </template>
 
 <style scoped>
+/* the two rows of a group in the ribbon; on the docked bar no box of their own */
+.tb-row, .tb-part, .tb-more-column { display: contents; }
+.embedded .tb-part { display: flex; flex-direction: column; align-items: stretch; gap: 1px; }
+
+.tb-more-column.in-ribbon { --toolbar-button-size: 26px; display: flex; flex-direction: column; gap: 1px; margin-inline-start: 2px; }
+.embedded .number-box { margin-inline: 4px; }
+.embedded .ribbon-part-empty { display: none !important; }
+.embedded .ribbon-part-line { margin-inline-start: 4px; padding-inline-start: 4px; border-inline-start: 1px solid var(--border-color); }
+/* in the ribbon's tab: groups of two rows, a line between them, no edge line of its own, nothing to drag */
+.reading-toolbar.embedded.has-zones.toolbar-top {
+  --toolbar-button-size: 26px;
+  justify-content: flex-start;
+  align-items: stretch;
+  min-width: 0;
+  height: 53px;
+  padding: 0;
+  cursor: default;
+  touch-action: auto;
+}
+.reading-toolbar.embedded::after { display: none; }
+.reading-toolbar.embedded.has-zones.toolbar-top { background: none; } /* it reaches 6px past its controls, over the next line (ribbonWidth) */
+.reading-toolbar.embedded .tb-zone { flex: 0 0 auto; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 1px; min-width: 0; }
+.reading-toolbar.embedded .tb-zone-end { flex-direction: row; align-items: stretch; gap: 0; }
+/* both rows of a part reach its two edges */
+.reading-toolbar.embedded .tb-row { display: flex; align-items: center; justify-content: space-between; height: 26px; }
+/* a part that is one run of buttons, from the right, wrapped into the second row (partColumns) */
+.reading-toolbar.embedded .tb-zone-start,
+.reading-toolbar.embedded .ribbon-wrap { display: grid; align-content: start; justify-content: start; gap: 1px 0; }
+.reading-toolbar.embedded .tb-zone-start .tb-row,
+.reading-toolbar.embedded .ribbon-wrap .tb-row,
+.reading-toolbar.embedded .tb-zone-start .fdv-dropdown-host { display: contents; }
+.reading-toolbar.embedded .tb-zone .collapsible.collapsed { display: none; }
+.tb-more-column.in-ribbon .overflow-btn { position: static; transform: none; }
 .other-bar {
   display: none !important;
 }
@@ -672,6 +851,12 @@ button svg {
 }
 button.active {
   color: var(--accent-color);
+}
+/* in the ribbon: lit in grey, as its other buttons */
+.embedded button.active,
+.in-ribbon button.active {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  color: var(--text-primary);
 }
 button:disabled {
   opacity: 0.4;

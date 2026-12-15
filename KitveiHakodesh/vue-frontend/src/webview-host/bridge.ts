@@ -301,6 +301,15 @@ export async function revealFileInFolder(filePath: string): Promise<boolean> {
 }
 
 /**
+ * Deletes a notebook's .docx (under the notebooks `folder`): to the Recycle Bin, or for good. Op `deleteNotebookFile`
+ * (desktopOp: the user's own Recycle Bin). Null when deleted, else 'busy' (open in Word), 'noRecycleBin', 'cancelled' or a message.
+ */
+export async function deleteNotebookFile(folder: string, filePath: string, permanent: boolean): Promise<string | null> {
+  const reply = await desktopOp<{ ok?: boolean; error?: string }>('deleteNotebookFile', { folder, filePath, permanent })
+  return reply?.ok ? null : reply?.error || 'no reply'
+}
+
+/**
  * Write a whole PDF over a file the app has open (PDF viewer Save, page organizer save).
  * Atomic on the C# side: a temp file beside the target, then swapped in (Core PdfFileWriter).
  * Hosted: the C# host (`writePdfFile`, base64). Dev: the service op of the same name.

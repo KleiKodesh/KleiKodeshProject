@@ -52,6 +52,11 @@ async function chooseFolder() {
   if (folder) settings.notebooksFolder = folder
 }
 
+/** The notebook shown was deleted: back to the notebooks' catalog. */
+function showCatalog() {
+  paneNavigation.openOrUpdateActiveTab({ route: '/notebooks', title: t('stores.tabTitle.notebooks') })
+}
+
 function openNotebook(book: Pick<BookRow, 'id' | 'title'>, openInNewTab: boolean) {
   paneNavigation.openOrUpdateActiveTab({ route: '/notebooks', bookId: book.id, title: t('notebooks.tabTitle', { title: book.title }) }, openInNewTab)
 }
@@ -71,7 +76,7 @@ function openNotebook(book: Pick<BookRow, 'id' | 'title'>, openInNewTab: boolean
 
   <!-- A notebook: the .docx in FastDocView, edited in place. -->
   <div v-else-if="openBookId !== undefined" class="notebook" dir="rtl">
-    <NotebookFastDocView v-if="location" :location="location" />
+    <NotebookFastDocView v-if="location" :location="location" @deleted="showCatalog" />
   </div>
 
   <BookCatalogPage v-else :open-book="openNotebook" />

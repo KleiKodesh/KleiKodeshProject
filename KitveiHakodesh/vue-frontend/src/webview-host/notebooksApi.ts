@@ -79,7 +79,7 @@ export type FastDocViewEditAction =
   | { action: 'style'; block: number; endBlock: number; styleId: FastDocViewParagraphStyleId | string | null }
   /** Home > Paragraph / the Paragraph dialog: paragraph properties on paragraphs block..endBlock (a field left out is not touched), one undo step */
   | ({ action: 'paragraph'; block: number; endBlock: number } & FastDocViewParagraphFormat)
-  /** Home > Paragraph > Sort: paragraphs block..endBlock in order of their text, one undo step */
+  /** More > Sort: paragraphs block..endBlock in order of their text, one undo step */
   | { action: 'sortParagraphs'; block: number; endBlock: number; descending?: boolean }
   /**
    * find / replace: every match (FastDocViewFindOptions) in paragraphs block..endBlock becomes `text` (a regex's $1...

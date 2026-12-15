@@ -1,13 +1,8 @@
-<script lang="ts">
-import type { RibbonGroupMeta } from '../fastDocViewRibbon'
-export const ribbonGroup: RibbonGroupMeta = { id: 'styles', tab: 'home', order: 40, labelKey: 'fastDocView.stylesGroup.title' }
-</script>
-
 <script setup lang="ts">
 /**
- * Home > Styles, as Word's: the Quick Style gallery (the document's primary paragraph styles, each a tile drawn in its look) with
+ * The styles on Home, as Word's: the Quick Style gallery (the document's primary paragraph styles, each a tile drawn in its look) with
  * the paragraph's style lit; a press puts the style on every paragraph the selection touches (one edit, one undo step). The
- * arrow opens the whole gallery. Clear Formatting stays in the Font group, as Word's.
+ * arrow opens the whole gallery. Clear Formatting is TextGroup's.
  */
 import { computed, markRaw } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -15,12 +10,16 @@ import { IconChevronDown12Regular } from '@iconify-prerendered/vue-fluent'
 import ContextMenu from '@/components/ContextMenu.vue'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import type { FastDocViewQuickStyle } from '@/webview-host/notebooksApi'
-import { useRibbonContext, useRibbonMenu } from '../fastDocViewRibbon'
-import { quickStyleLabel, quickStyleLook } from '../../useFastDocViewStyles'
-import StyleGalleryMenu from '../StyleGalleryMenu.vue'
+import { useRibbonContext, useRibbonMenu } from './fastDocViewRibbon'
+import { useRibbonStep } from './ribbonOverflow'
+import { quickStyleLabel, quickStyleLook } from '../useFastDocViewStyles'
+import StyleGalleryMenu from './StyleGalleryMenu.vue'
 
 /** Tiles shown in the ribbon row; the rest behind the arrow (Word shows as many as the window's width allows). */
-const SHOWN = 5
+const SHOWN = 6
+/** Tiles given up one by one as the ribbon narrows: three after the least used buttons (5) and before the other sections (15, 20), the rest after them; at the end only the arrow stays. */
+const narrower = [10, 11, 12, 40, 41, 100].map((order) => useRibbonStep(order))
+const shownCount = computed(() => SHOWN - narrower.filter((given) => given.value).length)
 /** The keys of the notebook's own styles (Ctrl+Shift+N, Ctrl+Alt+1-3), shown in the tile's tooltip. */
 const STYLE_KEYS: Record<string, string> = {
   Normal: 'doc.format.normal', Heading1: 'doc.format.heading1', Heading2: 'doc.format.heading2', Heading3: 'doc.format.heading3',
@@ -35,9 +34,9 @@ const { menuRef, menuItems, openMenu } = useRibbonMenu()
 /** The row's tiles: the first ones, and the paragraph's style in place of the last when it is further down (as Word scrolls to it). */
 const shownTiles = computed<FastDocViewQuickStyle[]>(() => {
   const gallery = styles?.gallery.value ?? []
-  const first = gallery.slice(0, SHOWN)
+  const first = gallery.slice(0, shownCount.value)
   const current = styles?.current.value
-  return current && !first.includes(current) && first.length === SHOWN ? [...first.slice(0, SHOWN - 1), current] : first
+  return current && first.length && !first.includes(current) && first.length === shownCount.value ? [...first.slice(0, shownCount.value - 1), current] : first
 })
 
 function title(style: FastDocViewQuickStyle): string {
@@ -83,21 +82,22 @@ function openGallery(event: MouseEvent) {
 </template>
 
 <style scoped>
-.styles-group { display: flex; align-items: center; }
+/* a line before and after the styles, as between the other tabs' groups */
+.styles-group { display: flex; align-items: center; margin-inline: 4px; padding-inline: 4px; border-inline: 1px solid var(--border-color); }
 .style-gallery.ribbon-field {
   display: flex;
   align-items: stretch;
-  height: 60px;
-  padding: 2px;
-  gap: 2px;
+  height: 53px;
+  padding: 1px;
+  gap: 1px;
 }
 .style-tile {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: 72px;
-  padding: 0 4px;
+  width: 64px;
+  padding: 0 3px;
   border: 1px solid transparent;
   border-radius: 3px;
   color: var(--text-primary);
@@ -105,8 +105,7 @@ function openGallery(event: MouseEvent) {
 }
 .style-tile:hover { background: color-mix(in srgb, var(--text-primary) 7%, transparent); }
 .style-tile.active {
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
-  border-color: color-mix(in srgb, var(--accent-color) 55%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
 .style-sample {
   max-width: 100%;

@@ -59,7 +59,7 @@ const dockOrder = ref(-1)
 function placePanel() {
   const shell = shellRef.value
   const button = props.toggleButtonEl
-  if (!shell || !button) return
+  if (!shell || !button?.isConnected) return      // its toolbar is not drawn now (a ribbon tab left): the panel stays where it is
   const b = button.getBoundingClientRect()
   const area = shell.parentElement?.getBoundingClientRect()
   if (area) {

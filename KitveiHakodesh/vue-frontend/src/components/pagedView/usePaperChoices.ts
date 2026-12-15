@@ -2,7 +2,7 @@
 // colours, white, or a custom colour. The dropdown's options and its custom-colour swatch row (PaperDropdown.vue), and the
 // same choice as a row of a toolbar's "more" menu - whose custom row opens the window's colour picker (a submenu cannot
 // hold the swatch), so it works with the dropdown itself collapsed away.
-import { computed, h, onScopeDispose } from 'vue'
+import { computed, h, onScopeDispose, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useEventListener } from '@vueuse/core'
 import { IconColor20Regular } from '@iconify-prerendered/vue-fluent'
@@ -20,7 +20,7 @@ const PaperWhiteIcon = () => h(IconPagedViewPaper, { white: true })
 const DEFAULT_CUSTOM_PAPER = '#f4ecd8'
 
 /** `value`: 'theme', 'white' or a custom colour ("#rrggbb"). */
-export function usePaperChoices(value: () => string, select: (paper: string) => void) {
+export function usePaperChoices(value: () => string, select: (paper: string) => void, buttonIcon?: Component) {
   const { t } = useI18n()
   const hostWindow = useHostWindow()
 
@@ -64,7 +64,7 @@ export function usePaperChoices(value: () => string, select: (paper: string) => 
   /** The paper choice as a "more" menu row (a submenu); `hide` closes that menu. */
   function moreMenuRow(hide: () => void): ContextMenuItem {
     return {
-      type: 'submenu', icon: IconColor20Regular, label: t('components.pagedView.paper'),
+      type: 'submenu', icon: buttonIcon ?? IconColor20Regular, label: t('components.pagedView.paper'),
       items: [
         ...choiceItems(options.value, value(), select, hide),
         { type: 'separator' },

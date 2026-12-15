@@ -5,7 +5,7 @@
  * (the focus in the text, as in Word), so they win over the app's keys on the same combination while typing.
  */
 import { computed, nextTick, ref, shallowRef, watch, type Ref } from 'vue'
-import { useEventListener, useThrottleFn } from '@vueuse/core'
+import { useEventListener, useMutationObserver, useThrottleFn } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import type { FastDocViewCaseChange, FastDocViewHighlight, FastDocViewParagraphStyleId, FastDocViewRunFormat, FastDocViewUnderlineStyle } from '@/webview-host/notebooksApi'
@@ -42,6 +42,7 @@ export function useFastDocViewFormatting(options: {
   contentVersion: () => number
   /** The bar is on screen: the selection's looks are read only then (the keys work either way). */
   barShown: () => boolean
+  openFontDialog: () => void
 }) {
   const { editor, host, headings } = options
   const hostWindow = useHostWindow()
@@ -50,11 +51,16 @@ export function useFastDocViewFormatting(options: {
   /** The paragraph the selection starts in (the caret's when collapsed). */
   const selectionBlock = ref<number | null>(null)
   const looks = ref({ bold: false, italic: false, underline: false })
-  function refreshLooks() {
-    if (!options.barShown()) return
+  function refreshLooks(always = false) {
+    if (!always && !options.barShown()) return
     const selection = hostWindow.getSelection()
     const anchor = selection?.anchorNode
-    if (!anchor || !host.value?.contains(anchor)) return
+    if (!anchor || !host.value?.contains(anchor)) {
+      // not pressed in the text yet: the document's start, where Word's caret is when a file opens
+      const first = runLooks.value.fontName === null ? host.value?.querySelector('.fast-doc-view-block-text') : null
+      if (first) runLooks.value = looksOfRun(firstRunOf(first), null)
+      return
+    }
     looks.value = editor.selectionLooks()
     selectionBlock.value = editor.captureFormatTarget()?.places?.[0].block ?? editor.caretBlock.value
     const drawn = readRunLooks(selection!)
@@ -80,6 +86,12 @@ export function useFastDocViewFormatting(options: {
    * Size, colour and highlight of the run at the selection's start, from computed styles (style reads only, no layout).
    * The size is blank when the sampled runs of a range differ.
    */
+  /** The element of the first text in `root` (an empty paragraph: its own). */
+  function firstRunOf(root: Element): Element {
+    const walker = hostWindow.document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) if ((node as Text).data.trim() && node.parentElement) return node.parentElement
+    return root
+  }
   function readRunLooks(selection: Selection): RunLooks {
     const none: RunLooks = { sizePt: null, color: null, highlight: null, fontName: null, strike: false, superscript: false, subscript: false }
     if (selection.rangeCount === 0 || !host.value) return none
@@ -87,10 +99,14 @@ export function useFastDocViewFormatting(options: {
     // the same run B/I/U are read from (the first character inside the selection, the caret's when collapsed)
     const element = editor.firstTextInSelection()
     if (!element || !host.value.contains(element)) return none
+    return looksOfRun(element, range)
+  }
+  /** The look of the run `element` is in; `range`: the selection whose runs' sizes are compared (null: none). */
+  function looksOfRun(element: Element, range: Range | null): RunLooks {
     const style = hostWindow.getComputedStyle(element)
     const px = parseFloat(style.fontSize)
     let sizePt: number | null = Number.isFinite(px) ? Math.round(px * 0.75 * 2) / 2 : null
-    if (!range.collapsed && sizePt != null) {
+    if (range && !range.collapsed && sizePt != null) {
       const walker = hostWindow.document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT)
       const start = range.startContainer
       walker.currentNode = start
@@ -124,11 +140,16 @@ export function useFastDocViewFormatting(options: {
     return { sizePt, color: cssToHex(style.color), highlight, fontName, strike, superscript, subscript }
   }
   const runLooks = shallowRef<RunLooks>({ sizePt: null, color: null, highlight: null, fontName: null, strike: false, superscript: false, subscript: false })
-  const refreshLooksSoon = useThrottleFn(refreshLooks, 80, true)
+  const refreshLooksSoon = useThrottleFn(() => refreshLooks(), 80, true)
   useEventListener(hostWindow.document, 'selectionchange', refreshLooksSoon)
-  watch(options.contentVersion, () => nextTick(refreshLooks))
-  watch(editor.caretFormatVersion, () => nextTick(refreshLooks))
-  watch(options.barShown, (shown) => { if (shown) void nextTick(refreshLooks) })
+  watch(options.contentVersion, () => nextTick(() => refreshLooks()))
+  // the first rows drawn after the ribbon (the file just opened): its start's look, read once
+  const { stop: stopFirstLook } = useMutationObserver(host, () => {
+    if (runLooks.value.fontName === null) refreshLooksSoon()
+    else stopFirstLook()
+  }, { childList: true, subtree: true })
+  watch(editor.caretFormatVersion, () => nextTick(() => refreshLooks()))
+  watch(options.barShown, (shown) => { if (shown) void nextTick(() => refreshLooks()) })
 
   /** A style just applied, shown until the outline (asked again a moment after edits) catches up. */
   const appliedStyle = shallowRef<{ block: number; style: FastDocViewParagraphStyleId } | null>(null)
@@ -223,22 +244,10 @@ export function useFastDocViewFormatting(options: {
     while (to < data.length && isWord(data[to])) to++
     if (from < to) selection.setBaseAndExtent(node, from, node, to)
   }
-  /**
-   * The Font dialog (Ctrl+D, the ribbon's launcher): the selection taken when it opens, null while closed. The page draws it,
-   * so Ctrl+D works with the ribbon hidden or another tab shown.
-   */
-  const fontDialogTarget = shallowRef<{ target: ReturnType<typeof editor.captureFormatTarget> } | null>(null)
-  function openFontDialog() {
-    fontDialogTarget.value = { target: editor.captureFormatTarget() }
-  }
-  function closeFontDialog() {
-    fontDialogTarget.value = null
-  }
-  /** The Font dialog's choices as one format edit (one undo step) on the selection taken when it opened. */
-  function applyFontDialog(value: FastDocViewRunFormat) {
-    const open = fontDialogTarget.value
-    fontDialogTarget.value = null
-    if (open && Object.keys(value).length) editor.applyRunFormat(open.target, value)
+  /** Ctrl+D, the ribbon's launcher: the merged dialog on its Font tab (the page draws it: FastDocViewTextDialog). */
+  const openFontDialog = () => {
+    refreshLooks(true)      // the looks are not followed while the ribbon is hidden
+    options.openFontDialog()
   }
 
   /** `target`: the selection taken before a field took the focus (the size box). */
@@ -299,7 +308,7 @@ export function useFastDocViewFormatting(options: {
   return {
     runLooks, captureTarget: () => editor.captureFormatTarget(), looks, paragraphStyle, lastColor, lastHighlight, toggle, applyColor, applyHighlight,
     applyFontSize, applyStyle, clearFormatting, withKeys, toggleStrike, toggleVertAlign, applyUnderlineStyle, applyFontName, growFont, changeCase,
-    cycleCase, fontDialogTarget, openFontDialog, closeFontDialog, applyFontDialog,
+    cycleCase, openFontDialog,
   }
 }
 

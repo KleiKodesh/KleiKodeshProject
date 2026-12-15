@@ -38,9 +38,9 @@ import { useFastDocViewDocument } from './useFastDocViewDocument'
 import { useFastDocViewEmbeddedFonts, withoutEmbeddedFonts } from './useFastDocViewEmbeddedFonts'
 import { buildFastDocViewOutline, type FastDocViewOutlineNode } from './fastDocViewOutline'
 import FastDocViewToolbar from './FastDocViewToolbar.vue'
+import { useNotebookDelete } from './ribbon/fastDocViewRibbon'
 import FastDocViewRibbon from './ribbon/FastDocViewRibbon.vue'
-import FastDocViewFontDialog from './FastDocViewFontDialog.vue'
-import FastDocViewParagraphDialog from './FastDocViewParagraphDialog.vue'
+import FastDocViewTextDialog from './FastDocViewTextDialog.vue'
 import { useFastDocViewStyles } from './useFastDocViewStyles'
 import { useFastDocViewParagraph } from './useFastDocViewParagraph'
 import { UNDERLINE_STYLES } from './fastDocViewFontChoices'
@@ -49,8 +49,7 @@ import { useFastDocViewClipboard } from './useFastDocViewClipboard'
 import FastDocViewPasteOptions from './FastDocViewPasteOptions.vue'
 import FastDocViewDetailsDialog from './FastDocViewDetailsDialog.vue'
 import FastDocViewNoteEditor from './FastDocViewNoteEditor.vue'
-import FastDocViewNoteOptionsDialog from './FastDocViewNoteOptionsDialog.vue'
-import type { FastDocViewNoteKind, FastDocViewNoteKindProperties, FastDocViewNoteProperties } from '@/webview-host/notebooksApi'
+import type { FastDocViewNoteKind } from '@/webview-host/notebooksApi'
 import FastDocViewToc, { type FastDocViewTocState } from './FastDocViewToc.vue'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
 import { useWindowedRowLanding } from '@/composables/useWindowedRowLanding'
@@ -67,7 +66,7 @@ import { useContextMenuLongPress } from '@/composables/useContextMenuLongPress'
 import { useFastDocViewContextMenu } from './useFastDocViewContextMenu'
 import { useFastDocViewSpelling } from './useFastDocViewSpelling'
 import { useFastDocViewFindReplace } from './useFastDocViewFindReplace'
-import { IconTextCaseTitle16Regular, IconTextWholeWord16Regular, IconCodeText16Regular, IconChevronRight16Regular, IconArrowSwap16Regular } from '@iconify-prerendered/vue-fluent'
+import { IconArrowSwap16Regular } from '@iconify-prerendered/vue-fluent'
 import WordLinkTooltip from '@/features/book-view/lines/WordLinkTooltip.vue'
 import { useLinkPreviewTooltip } from '@/features/book-view/lines/useWordLinkTooltip'
 import FastDocViewNotesPane, { fastDocViewNoteKey } from './FastDocViewNotesPane.vue'
@@ -167,7 +166,7 @@ if (props.editing) {
     },
   })
 }
-/** Editing mode's formatting bar under the toolbar (a view setting, kept). */
+/** Editing mode's ribbon open, not only its tabs (a view setting, kept). */
 const formatBarVisible = computed(() => !!editor && settingsStore.fastDocViewFormatBar)
 /** Editing mode's formatting: the bar's state (the selection's looks, the paragraph's style) and the editing keys. */
 const formatting = editor ? useFastDocViewFormatting({
@@ -176,6 +175,7 @@ const formatting = editor ? useFastDocViewFormatting({
   headings: fastDocument.headings,
   contentVersion: () => fastDocument.contentVersion.value + fastDocument.refetchVersion.value,
   barShown: () => formatBarVisible.value,
+  openFontDialog: () => { void paragraph?.openDialog('font') },
 }) : null
 // Home > Paragraph: the paragraph's look at the selection, lists, alignment, direction, spacing, shading, borders, the dialog
 const paragraph = editor ? useFastDocViewParagraph({
@@ -189,7 +189,7 @@ const paragraph = editor ? useFastDocViewParagraph({
     if (kind !== undefined && kind !== 'paragraph') return Promise.resolve(null)
     return props.editing!.paragraphLooks!(block)
   } : undefined,
-  contentVersion: () => fastDocument.contentVersion.value + fastDocument.refetchVersion.value,
+  contentVersion: () => fastDocument.contentVersion.value + fastDocument.refetchVersion.value + (fastDocument.blockCount.value > 0 ? 1 : 0), // the file just opened: its start's look
 }) : null
 // Home > Styles: the document's Quick Style gallery, the paragraph's style lit, a pick over the selection
 const styles = editor && paragraph ? useFastDocViewStyles({
@@ -197,7 +197,7 @@ const styles = editor && paragraph ? useFastDocViewStyles({
   paragraph,
   quickStyles: props.editing?.quickStyles ? () => props.editing!.quickStyles!() : undefined,
 }) : null
-// Home > Clipboard: paste (intercepted, rich HTML as docx runs), the paste options, the Format Painter
+// More > Clipboard: paste (intercepted, rich HTML as docx runs), the paste options, the Format Painter
 const clipboard = editor && formatting ? useFastDocViewClipboard({ editor, formatting, host: editingHost }) : null
 /** The rows kept mounted: the selection's ends, and in editing mode the caret's row (a collapsed selection pins nothing). */
 const scrollerPins = computed(() => {
@@ -471,6 +471,7 @@ function openSearch() {
 }
 function closeSearch() {
   searchVisible.value = false
+  if (findReplace) findReplace.replaceVisible.value = false      // opened again for a search: the search field alone
   // back to the text shown (VS Code closeFindWidget: editor.focus()); in the Pages view its pages
   ;(editor ? editingHost.value : scrollerElement.value)?.focus({ preventScroll: true })
 }
@@ -948,19 +949,29 @@ function openReplace() {
     if (search.query.value.trim()) replaceInputRef.value?.focus()
   })
 }
-/** Home > Editing on the ribbon: the same actions as Ctrl+F, Ctrl+H and Ctrl+A. */
+/** The ribbon's two buttons: each opens the bar its way, changes it to that, or closes it when it is already so. */
+function toggleSearchBar() {
+  if (!searchVisible.value) openSearch()
+  else if (findReplace?.replaceVisible.value) findReplace.replaceVisible.value = false
+  else closeSearch()
+}
+function toggleReplaceBar() {
+  if (searchVisible.value && findReplace?.replaceVisible.value) closeSearch()
+  else openReplace()
+}
+/** Select all on the ribbon's More tab (as Ctrl+A), and the caret kept over a dialog. */
 const ribbonEditing = editor && findReplace ? {
-  find: () => { searchMode.value = 'content'; openSearch() },
-  replace: () => openReplace(),
   selectAll: () => editor.selectAll(),
+  keepCaret: () => {
+    const caret = editor.selectionOrCaret()
+    return () => { if (caret) editor.selectionTo(caret) }
+  },
 } : null
-/** References > Footnotes on the ribbon: insert, Next Footnote, Show Notes, the Footnote and Endnote dialog. */
+/** Home's note buttons on the ribbon: insert. */
 const ribbonNotes = editor ? {
   insert: (kind: FastDocViewNoteKind) => insertNoteAtCaret(kind),
-  goTo: (kind: FastDocViewNoteKind, forward: boolean) => { void goToNote(kind, forward) },
-  toggleNotes: () => toggleNotes(),
-  openDialog: () => { void openNoteDialog() },
 } : null
+const notebookDelete = useNotebookDelete()
 // a notebook just made: the ribbon presses made on its draft run on these once the editor is up
 if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing, notes: ribbonNotes, paragraph, styles })
 function onReplaceKeydown(event: KeyboardEvent) {
@@ -1019,7 +1030,7 @@ function onSideSearchSelect(index: number) {
 const bookViewStore = useBookViewStore()
 const toolbarVisible = computed(() => bookViewStore.getToolbarVisible())
 /** Which edge the toolbar is docked to: the book view's app-wide setting (dragging either toolbar moves both). */
-const toolbarPosition = computed(() => bookViewStore.toolbarPosition)
+const toolbarPosition = computed(() => editor ? 'top' : bookViewStore.toolbarPosition) // a notebook's is in its ribbon
 // The commands go to every mounted document view: in a split tab only the pane the reader is in acts.
 // The toolbar setting is app-wide: toggled once, by the pane with the keys.
 const ifKeyPane = (run: () => void) => () => { if (tabStore.takesKeys(tabId)) run() }
@@ -1092,8 +1103,9 @@ const shortcuts = useShortcutsStore()
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   if (!shortcuts.is('doc.cleanText', event)) return
   if (paneNavigation.activeTab.id !== tabId || !tabStore.takesKeys(tabId)) return
-  event.preventDefault()
-  toolbarRef.value?.openCleanText()
+  event.preventDefault()                           // never the browser's own
+  if (!toolbarRef.value || formatting) return      // a notebook: Ctrl+D is the font dialog, the button is in the ribbon
+  toolbarRef.value.openCleanText()
 })
 // Editing mode: doc.find (Ctrl+F) and doc.replace (Ctrl+H) from the text or the find bar (re-bindable in Settings).
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
@@ -1137,10 +1149,8 @@ const notesSync = ref(true)
 type NotesPlace = 'bottom' | 'right' | 'left'
 const notesPlace = ref<NotesPlace>('bottom')
 const { width: pageWidth } = useHostElementSize(pageElement)
-/** The ribbon's live height (it wraps with the window): the find bar floats below it, never over its buttons. */
-const ribbonRef = ref<{ $el: HTMLElement } | null>(null)
-const ribbonElement = computed(() => ribbonRef.value?.$el ?? null)
-const { height: ribbonHeight } = useHostElementSize(ribbonElement, undefined, { box: 'border-box' })
+/** The notebook's ribbon: the reading toolbar is drawn inside its More tab. */
+const ribbonRef = ref<InstanceType<typeof FastDocViewRibbon> | null>(null)
 const canPlaceNotesBeside = computed(() => pageWidth.value >= 650)
 const effectiveNotesPlace = computed<NotesPlace>(() => (canPlaceNotesBeside.value ? notesPlace.value : 'bottom'))
 // The notes pane moving (the page widens or narrows, or the reader moves it) moves the bar's notes mode with it.
@@ -1384,20 +1394,20 @@ onScopeDispose(fastDocument.onNotesChanged(() => fastNotes.reload()))
 
 // ── Footnotes in editing mode: insert (doc.insertFootnote), and the note editor (a new note, a clicked reference) ──
 /** The note the editor is open on: its paragraph, its place among the paragraph's references, its number and text. */
-/** The selection (or caret) when a note dialog (the note editor, Footnote and Endnote) opened: put back when it closes - focusing the text alone puts it at the start. */
-let noteDialogCaret: ReturnType<NonNullable<typeof editor>['selectionOrCaret']> = null
+/** The selection (or caret) when the note editor opened: put back when it closes - focusing the text alone puts it at the start. */
+let noteEditorCaret: ReturnType<NonNullable<typeof editor>['selectionOrCaret']> = null
 const noteEditing = ref<{ block: number; ordinal: number; noteId: number; number: number; lines: string[] } | null>(null)
 let noteEditorRequest = 0
 async function openNoteEditor(block: number, ordinal: number, number: number) {
   if (!props.editing) return
   const request = ++noteEditorRequest
-  noteDialogCaret = editor?.selectionOrCaret() ?? null
+  noteEditorCaret = editor?.selectionOrCaret() ?? null
   try {
     const { lines, noteId } = await props.editing.noteText(block, ordinal)
     if (request === noteEditorRequest) noteEditing.value = { block, ordinal, noteId, number, lines }
   } catch (error) {
     console.error('[FastDocView] reading a note for its editor failed', { block, ordinal, error })
-    if (request === noteEditorRequest) noteDialogCaret = null
+    if (request === noteEditorRequest) noteEditorCaret = null
   }
 }
 function saveNoteEditor(lines: string[]) {
@@ -1467,31 +1477,10 @@ async function noteBlockOf(kind: FastDocViewNoteKind, fromBlock: number, forward
   return null
 }
 
-/** The Footnote and Endnote dialog, open on the document's values (the ribbon's launcher). */
-const noteDialog = ref<FastDocViewNoteProperties | null>(null)
-async function openNoteDialog() {
-  if (!props.editing?.noteProperties) return
-  noteDialogCaret = editor?.selectionOrCaret() ?? null
-  try {
-    noteDialog.value = await props.editing.noteProperties()
-  } catch (error) {
-    console.error('[FastDocView] reading the note properties for their dialog failed', error)
-    noteDialogCaret = null
-  }
-}
-function applyNoteDialog(kind: FastDocViewNoteKind, value: FastDocViewNoteKindProperties) {
-  noteDialog.value = null
-  editor?.setNoteProperties(kind, value)
-  backToText()
-}
-function closeNoteDialog() {
-  noteDialog.value = null
-  backToText()
-}
 function backToText() {
   editingHost.value?.focus({ preventScroll: true })
-  if (noteDialogCaret) editor?.selectionTo(noteDialogCaret)
-  noteDialogCaret = null
+  if (noteEditorCaret) editor?.selectionTo(noteEditorCaret)
+  noteEditorCaret = null
 }
 
 /** A note whose number jumped the text to its reference: sync keeps it (not the block's first note) until the reader moves the text. */
@@ -1759,8 +1748,13 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
     >
     <template #default="{ toggle, open, canUseSidePanel }">
     <div class="fast-doc-view-frame reading-frame" :class="`toolbar-at-${toolbarPosition}`">
+    <!-- a notebook's ribbon is its toolbar: the reading toolbar is drawn in its More tab -->
+    <FastDocViewRibbon v-if="formatting" ref="ribbonRef" navigate :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" :paragraph="paragraph" :styles="styles" />
+    <Teleport v-if="!formatting || ribbonRef?.navigateHost" :to="ribbonRef?.navigateHost" :disabled="!formatting">
     <FastDocViewToolbar
-      v-if="toolbarVisible"
+      v-if="formatting || toolbarVisible"
+      :embedded="!!formatting"
+      :more-host="ribbonRef?.navigateEndHost"
       :commentary-panels="editor ? null : { canUseSidePanel, open }"
       @toggle-commentary="toggle"
       ref="toolbarRef"
@@ -1806,18 +1800,20 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @open-converted-pdf="openConvertedPdf"
       @open-in-default-app="openInDefaultApp"
       :search-visible="searchVisible"
-      @toggle-search="searchVisible ? closeSearch() : openSearch()"
+      @toggle-replace="toggleReplaceBar()"
+      :replace-visible="searchVisible && !!findReplace?.replaceVisible.value"
+      @toggle-search="toggleSearchBar()"
       :read-aloud-open="readAloudOpen"
       @toggle-read-aloud="toggleReadAloud"
       @go-to-next-line="stepOneBlock(1)"
       @go-to-previous-line="stepOneBlock(-1)"
       @show-details="detailsOpen = true"
-      :editing="!!editor"
-      :format-bar-visible="formatBarVisible"
-      @toggle-format-bar="settingsStore.fastDocViewFormatBar = !settingsStore.fastDocViewFormatBar"
+      @go-to-note="goToNote"
+      @delete-notebook="notebookDelete?.ask(ribbonEditing?.keepCaret())"
       @navigate-to-previous-section="navigateToAdjacentHeading('previous')"
       @navigate-to-next-section="navigateToAdjacentHeading('next')"
     />
+    </Teleport>
     <FastDocViewNoteEditor v-if="noteEditing" :number="noteEditing.number" :lines="noteEditing.lines" @save="saveNoteEditor" @close="closeNoteEditor" />
     <FastDocViewDetailsDialog v-if="detailsOpen" :file-path="filePath" :summary="fastDocument.summary.value" :reopen-if-source-changed="fastDocument.reopenIfSourceChanged" @close="detailsOpen = false" />
     <div class="fast-doc-view-body reading-frame-body">
@@ -1858,23 +1854,19 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           />
         </template>
       </ReaderSideBar>
-      <div class="fast-doc-view-main" :style="{ '--reading-search-bar-top-offset': `${ribbonHeight}px` }">
-        <!-- editing mode: the formatting bar, shown / hidden by the toolbar's toggle -->
-        <FastDocViewRibbon v-if="formatting && formatBarVisible" ref="ribbonRef" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" :paragraph="paragraph" :styles="styles" />
+      <div class="fast-doc-view-main">
         <FastDocViewPasteOptions v-if="clipboard" :clipboard="clipboard" />
-        <!-- the Font dialog (Ctrl+D, the ribbon's launcher): drawn here so it opens with the ribbon hidden too -->
-        <FastDocViewFontDialog
-          v-if="formatting?.fontDialogTarget.value" :looks="formatting.runLooks.value" :bold="formatting.looks.value.bold"
-          :italic="formatting.looks.value.italic" :underline-styles="UNDERLINE_STYLES" @apply="formatting.applyFontDialog" @close="formatting.closeFontDialog"
+        <!-- the Font, Paragraph and Notes dialog (Ctrl+D, the ribbon's launcher): drawn here so it opens with the ribbon hidden too -->
+        <FastDocViewTextDialog
+          v-if="formatting && paragraph?.dialog.value" :tab="paragraph.dialog.value.tab" :looks="formatting.runLooks.value" :bold="formatting.looks.value.bold"
+          :italic="formatting.looks.value.italic" :underline-styles="UNDERLINE_STYLES" :paragraph-looks="paragraph.dialog.value.looks" :note-properties="editing?.noteProperties"
+          @apply="paragraph.applyDialog" @close="paragraph.closeDialog"
         />
-        <!-- the Paragraph dialog (Home > Paragraph launcher) -->
-        <FastDocViewParagraphDialog v-if="paragraph?.dialog.value" :looks="paragraph.dialog.value.looks" @apply="paragraph.applyDialog" @close="paragraph.closeDialog" />
-        <!-- the Footnote and Endnote dialog (References > Footnotes launcher) -->
-        <FastDocViewNoteOptionsDialog v-if="noteDialog" :properties="noteDialog" @apply="applyNoteDialog" @close="closeNoteDialog" />
         <!-- the text's context menu: both views (the Pages view shows it while editing) -->
         <ContextMenu ref="contextMenuRef" :items="contextMenuItems" />
         <!-- the book view's floating search bar (same component, same behaviour) -->
         <ReadingSearchBar
+          :class="{ 'no-separators': !!editor }"
           :visible="searchVisible"
           :keep-focus="searchKeepsFocus"
           :toolbar-position="toolbarPosition"
@@ -1891,27 +1883,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           @next="onSearchStep('forward')"
           @prev="onSearchStep('backward')"
         >
-          <!-- editing mode: VS Code's find options and the replace row (useFastDocViewFindReplace) -->
-          <template v-if="findReplace && !isNotesSearch" #options>
-            <button class="find-option" :class="{ on: findReplace.matchCase.value }" :aria-pressed="findReplace.matchCase.value"
-                    :title="$t('fastDocView.findReplace.matchCase')" @click="findReplace.matchCase.value = !findReplace.matchCase.value">
-              <IconTextCaseTitle16Regular />
-            </button>
-            <button class="find-option" :class="{ on: findReplace.wholeWord.value }" :aria-pressed="findReplace.wholeWord.value"
-                    :title="$t('fastDocView.findReplace.wholeWord')" @click="findReplace.wholeWord.value = !findReplace.wholeWord.value">
-              <IconTextWholeWord16Regular />
-            </button>
-            <button class="find-option" :class="{ on: findReplace.isRegex.value, invalid: findReplace.invalidPattern.value }" :aria-pressed="findReplace.isRegex.value"
-                    :title="findReplace.invalidPattern.value ? $t('fastDocView.findReplace.invalidRegex') : $t('fastDocView.findReplace.regex')"
-                    @click="findReplace.isRegex.value = !findReplace.isRegex.value">
-              <IconCodeText16Regular />
-            </button>
-            <button class="find-option replace-toggle" :class="{ open: findReplace.replaceVisible.value }" :aria-expanded="findReplace.replaceVisible.value"
-                    :title="shortcuts.textFor('doc.replace') ? `${$t('fastDocView.findReplace.toggleReplace')} (${shortcuts.textFor('doc.replace')})` : $t('fastDocView.findReplace.toggleReplace')"
-                    @click="findReplace.replaceVisible.value = !findReplace.replaceVisible.value">
-              <IconChevronRight16Regular />
-            </button>
-          </template>
+          <!-- editing mode: the replace row, opened by the ribbon's button and Ctrl+H (useFastDocViewFindReplace) -->
           <template v-if="findReplace && findReplace.replaceVisible.value && !isNotesSearch" #below>
             <input ref="replaceInputRef" v-model="findReplace.replaceText.value" class="replace-input" type="text" spellcheck="false" autocomplete="off"
                    :placeholder="$t('fastDocView.findReplace.replacePlaceholder')" @keydown="onReplaceKeydown" />
@@ -2112,13 +2084,11 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
   color: var(--text-secondary);
 }
 .find-option svg { width: 16px; height: 16px; }
-.find-option.on { color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 14%, transparent); }
-.find-option.invalid { color: var(--status-danger); }
 .find-option:disabled, .replace-all:disabled { opacity: 0.3; cursor: default; }
-.replace-toggle svg { transition: transform 120ms ease; }
-.replace-toggle.open svg { transform: rotate(90deg); }
+.no-separators :deep(.sep) { display: none; }
 .replace-input {
-  width: 130px;
+  flex: 1;
+  min-width: 0;
   height: 24px;
   margin-inline-start: 6px;
   border: none;
@@ -2127,7 +2097,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
   font-size: 13px;
   color: var(--text-primary);
 }
-.replace-input::placeholder { color: var(--text-secondary); }
+.replace-input::placeholder { color: color-mix(in srgb, var(--text-secondary) 60%, transparent); }
 .replace-all {
   height: 24px;
   padding: 0 8px;
@@ -2166,6 +2136,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
   min-height: 0;
   min-width: 0;
 }
+.fast-doc-view-frame > .fdv-ribbon { grid-area: toolbar; }
 .fast-doc-view-main {
   /* the search bar floats inside it, as in the book view's content-area */
   position: relative;

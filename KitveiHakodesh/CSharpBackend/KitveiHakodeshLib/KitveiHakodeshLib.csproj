@@ -208,6 +208,9 @@
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\LocalFileOpenRules.cs">
       <Link>Core\LocalFiles\LocalFileOpenRules.cs</Link>
     </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\NotebookFileDeletion.cs">
+      <Link>Core\LocalFiles\NotebookFileDeletion.cs</Link>
+    </Compile>
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\PdfFileWriter.cs">
       <Link>Core\LocalFiles\PdfFileWriter.cs</Link>
     </Compile>

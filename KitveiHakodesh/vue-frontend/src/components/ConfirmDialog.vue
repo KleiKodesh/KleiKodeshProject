@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useEventListener } from '@vueuse/core'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import DialogShell from '@/components/DialogShell.vue'
 
 const hostWindow = useHostWindow()
@@ -20,6 +21,8 @@ const props = defineProps<{
    * 'extra' (its safe, blue action) so a stray Enter never throws the work away.
    */
   enterAction?: 'confirm' | 'extra' | 'cancel'
+  /** The button Enter answers gets the focus (Tab then goes on from it), given back at the end: no key reaches what had it. */
+  takeFocus?: boolean
   /** No red אישור button: a message with only the extra and cancel actions (e.g. "נסה שוב" / "סגירה"). */
   noConfirm?: boolean
   /** The confirm is a welcome choice (a download, not a loss): the blue accent button, not the red one. */
@@ -32,10 +35,22 @@ const emit = defineEmits<{
   extra: []
 }>()
 
+const actions = ref<HTMLElement | null>(null)
+let focusedBefore: HTMLElement | null = null
+onMounted(() => {
+  if (!props.takeFocus) return
+  focusedBefore = hostWindow.document.activeElement as HTMLElement | null
+  actions.value?.querySelector<HTMLElement>(`[data-answer="${props.enterAction ?? 'confirm'}"]`)?.focus()
+})
+onBeforeUnmount(() => { if (focusedBefore?.isConnected) focusedBefore.focus({ preventScroll: true }) })
+
 // Escape and a click beside the card cancel through DialogShell; Enter answers here.
 useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   if (e.key === 'Enter') {
+    // a button of this dialog has the focus (Tab): Enter presses that one
+    if (!e.repeat && actions.value?.contains(hostWindow.document.activeElement)) return
     e.preventDefault()
+    if (e.repeat) return      // the key still held from the press that opened the dialog
     const answer = props.enterAction ?? 'confirm'
     if (answer === 'extra' && props.extraLabel) emit('extra')
     else if (answer === 'cancel') emit('cancel')
@@ -52,10 +67,10 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
     <slot />
     <template #actions>
       <!-- Cancel first, then the extra (safe, accent) choice, then the destructive confirm. -->
-      <div class="dlg-actions">
-        <button class="dlg-btn" @click="emit('cancel')">{{ cancelLabel ?? $t('components.cancel') }}</button>
-        <button v-if="extraLabel" class="dlg-btn primary" @click="emit('extra')">{{ extraLabel }}</button>
-        <button v-if="!noConfirm" class="dlg-btn" :class="safe ? 'primary' : 'danger'" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>
+      <div ref="actions" class="dlg-actions">
+        <button class="dlg-btn" data-answer="cancel" @click="emit('cancel')">{{ cancelLabel ?? $t('components.cancel') }}</button>
+        <button v-if="extraLabel" class="dlg-btn primary" data-answer="extra" @click="emit('extra')">{{ extraLabel }}</button>
+        <button v-if="!noConfirm" class="dlg-btn" data-answer="confirm" :class="safe ? 'primary' : 'danger'" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>
       </div>
     </template>
   </DialogShell>

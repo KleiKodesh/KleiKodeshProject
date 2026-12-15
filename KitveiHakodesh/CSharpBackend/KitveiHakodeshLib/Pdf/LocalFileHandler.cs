@@ -394,6 +394,18 @@ namespace KitveiHakodeshLib.LocalFile
             catch (Exception ex) { _bridge.ReplyError(id, ex); }
         }
 
+        /// <summary>Deletes a notebook (to the Recycle Bin, or for good): the rules in NotebookFileDeletion.</summary>
+        public void HandleDeleteNotebookFile(JsonElement root, string id)
+        {
+            try
+            {
+                string error = NotebookFileDeletion.Delete(root.GetProperty("folder").GetString(), root.GetProperty("filePath").GetString(),
+                    root.GetProperty("permanent").GetBoolean());
+                _bridge.Reply(id, error == null ? (object)new { ok = true } : new { error });
+            }
+            catch (Exception ex) { _bridge.ReplyError(id, ex); }
+        }
+
         /// <summary>PDF viewer TOC autosave: write an incremental-save tail back into the file
         /// (rules in PdfIncrementalSaveWriter). Bytes arrive base64 over the JSON bridge.</summary>
         public void HandleWritePdfTail(JsonElement root, string id)

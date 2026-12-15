@@ -134,6 +134,7 @@ namespace KitveiHakodeshLib
                             break;
                         case "openInDefaultApp": _localFile.HandleOpenInDefaultApp(root, id); break;
                         case "revealInFolder": _localFile.HandleRevealInFolder(root, id); break;
+                        case "deleteNotebookFile": _localFile.HandleDeleteNotebookFile(root, id); break;
                         case "openUrlInSystemBrowser": HandleOpenUrlInSystemBrowser(root, id); break;
                         // A website's iframe gained / lost focus: app shortcuts are taken from it meanwhile (AppViewerSiteShortcuts.cs).
                         case "siteFrameMemory": await HandleSiteFrameMemory(id); break;

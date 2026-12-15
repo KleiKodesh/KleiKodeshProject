@@ -1,5 +1,5 @@
 /**
- * Home > Paragraph, as Word's: the paragraph's look at the selection's start (asked from the service: style + its own
+ * Home's paragraph controls, as Word's Paragraph group: the paragraph's look at the selection's start (asked from the service: style + its own
  * properties), and the group's actions - bullets / numbering / multilevel lists, indent, sort, show marks, alignment, direction,
  * line and paragraph spacing, shading, borders, the Paragraph dialog - each one edit (one undo step) over the paragraphs the
  * selection touches (a caret: its paragraph). The keys (Ctrl+L/E/R/J, Ctrl+M / Ctrl+Shift+M, Ctrl+Shift+8, Ctrl+Right / Left
@@ -14,13 +14,13 @@ import { useDebounceFn, useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { logged } from '@/utils/errorLog'
-import type { FastDocViewParagraphFormat, FastDocViewParagraphLooks } from '@/webview-host/notebooksApi'
+import type { FastDocViewNoteKind, FastDocViewNoteKindProperties, FastDocViewParagraphFormat, FastDocViewParagraphLooks, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 import { useFastDocViewSpaceMarks } from './useFastDocViewSpaceMarks'
 import './fastDocViewMarks.css'
 
 export type FastDocViewParagraphEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
-  'captureFormatTarget' | 'caretBlock' | 'applyParagraphFormat' | 'sortParagraphs'>
+  'captureFormatTarget' | 'caretBlock' | 'applyParagraphFormat' | 'applyRunFormat' | 'sortParagraphs' | 'setNoteProperties' | 'selectionOrCaret' | 'selectionTo'>
 
 export type VisualAlignment = 'left' | 'center' | 'right' | 'justify'
 export type BorderChoice = 'bottom' | 'top' | 'left' | 'right' | 'none' | 'all' | 'outside' | 'inside'
@@ -54,6 +54,11 @@ export const MULTILEVEL_LIBRARY = [
 /** Word's Line and Paragraph Spacing menu. */
 export const LINE_SPACINGS = [1, 1.15, 1.5, 2, 2.5, 3] as const
 
+/** The tabs of the merged dialog (FastDocViewTextDialog), and what its OK applies: only what was changed. */
+export type TextDialogTab = 'font' | 'paragraph' | 'notes'
+export interface FastDocViewNoteChange { kind: FastDocViewNoteKind; value: FastDocViewNoteKindProperties }
+export interface TextDialogChanges { run: FastDocViewRunFormat; paragraph: FastDocViewParagraphFormat; notes: FastDocViewNoteChange[] }
+
 export function useFastDocViewParagraph(options: {
   editor: FastDocViewParagraphEditor
   host: Ref<HTMLElement | null>
@@ -76,8 +81,7 @@ export function useFastDocViewParagraph(options: {
   let asked = 0
   const refresh = useDebounceFn(async () => {
     if (!options.looksOf) return
-    const block = editor.captureFormatTarget()?.places?.[0].block ?? editor.caretBlock.value
-    if (block == null) return
+    const block = editor.captureFormatTarget()?.places?.[0].block ?? editor.caretBlock.value ?? 0 // not pressed in the text yet: its start
     const ask = ++asked
     try {
       const read = await options.looksOf(block)
@@ -188,21 +192,43 @@ export function useFastDocViewParagraph(options: {
     }
   }
 
-  /** The Paragraph dialog: open on the paragraph's look (read fresh), applied as one edit over the selection it was opened on. */
-  const dialog = shallowRef<{ looks: FastDocViewParagraphLooks; target: ReturnType<typeof editor.captureFormatTarget> } | null>(null)
-  async function openDialog() {
+  /**
+   * The Font, Paragraph and Notes dialog: opens at once on the look known, read again for the selection it was opened on. OK:
+   * each tab's changes are one edit (one undo step), as Word's separate dialogs.
+   */
+  const dialog = shallowRef<{
+    tab: TextDialogTab
+    looks: FastDocViewParagraphLooks
+    target: ReturnType<typeof editor.captureFormatTarget>
+    /** The selection put back when it closes: focusing the text alone puts the caret at its start. */
+    back: ReturnType<typeof editor.selectionOrCaret>
+  } | null>(null)
+  async function openDialog(tab: TextDialogTab = 'paragraph') {
     const target = editor.captureFormatTarget()
+    const opened = { tab, looks: looks.value ?? DEFAULT_LOOKS, target, back: editor.selectionOrCaret() }
+    dialog.value = opened
     const block = target?.places?.[0].block ?? editor.caretBlock.value
-    const read = block != null && options.looksOf ? await options.looksOf(block).catch(() => null) : null
-    dialog.value = { looks: read ?? looks.value ?? DEFAULT_LOOKS, target }
+    if (block == null || !options.looksOf) return
+    try {
+      const read = await options.looksOf(block)
+      if (read && dialog.value === opened) dialog.value = { ...opened, looks: read }
+    } catch (error) { logged('fast doc view: paragraph look for the dialog')(error) }
   }
-  function applyDialog(format: FastDocViewParagraphFormat) {
+  function closeDialog() {
     const open = dialog.value
     dialog.value = null
-    if (open && Object.keys(format).length) editor.applyParagraphFormat(open.target, format)
+    host.value?.focus({ preventScroll: true })
+    if (open?.back) editor.selectionTo(open.back)
+  }
+  function applyDialog(changes: TextDialogChanges) {
+    const target = dialog.value?.target ?? null
+    closeDialog()
+    for (const { kind, value } of changes.notes) editor.setNoteProperties(kind, value)
+    if (Object.keys(changes.paragraph).length) editor.applyParagraphFormat(target, changes.paragraph)
+    // last: with nothing selected it is kept for the text typed next, which an edit after it would drop
+    if (Object.keys(changes.run).length) editor.applyRunFormat(target, changes.run)
     void refresh()
   }
-  function closeDialog() { dialog.value = null }
 
   const ACTIONS: Record<ParagraphShortcutId, () => void> = {
     'doc.para.alignLeft': () => align('left'),

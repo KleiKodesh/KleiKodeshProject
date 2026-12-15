@@ -7,7 +7,7 @@
  * The two punctuation options exclude each other; "all" already removes quotes.
  * The choice is per book (useBookCleanTextOptions), saved with the book's position.
  */
-import { computed, ref } from 'vue'
+import { computed, ref, type Component } from 'vue'
 import { useCleanTextChoices } from './useCleanTextChoices'
 import { IconEraser20Regular, IconEraser20Filled } from '@iconify-prerendered/vue-fluent'
 import { submenuRow } from '@/composables/useToolbarMoreMenu'
@@ -16,6 +16,8 @@ import { useI18n } from 'vue-i18n'
 import ToolbarSplitDropdown from '@/components/ToolbarSplitDropdown.vue'
 import { CLEAN_TEXT } from '@/utils/hebrewTextProcessing'
 
+/** The button's icon in place of the eraser (the notebook ribbon's set). */
+const props = defineProps<{ icon?: Component }>()
 const { t } = useI18n()
 const dropdownRef = ref<InstanceType<typeof ToolbarSplitDropdown> | null>(null)
 // This book's own choice (global last choice in FastDocView); saved with the book's position.
@@ -38,7 +40,7 @@ function moreMenuRow() {
     { type: 'checkbox', label: t('bookView.toolbar.cleanMenuModernPunctuation'), checked: removeModern.value, disabled: paused.value, onChange: toggleModern },
     { type: 'checkbox', label: t('bookView.toolbar.cleanMenuQuotes'), checked: removeAll.value || removeQuotes.value, disabled: paused.value || removeAll.value, onChange: toggleQuotes },
   ]
-  return submenuRow(t('bookView.toolbar.cleanText'), cleaningActive.value ? IconEraser20Filled : IconEraser20Regular, items)
+  return submenuRow(t('bookView.toolbar.cleanText'), props.icon ?? (cleaningActive.value ? IconEraser20Filled : IconEraser20Regular), items)
 }
 /** The eraser button: opens / closes the options dropdown. */
 function toggleDropdown() {
@@ -69,7 +71,8 @@ defineExpose({ moreMenuRow, toggleCleaning, open: toggleDropdown })
     @toggle="toggleDropdown()"
   >
     <template #icon>
-      <IconEraser20Filled v-if="cleaningActive" />
+      <component :is="icon" v-if="icon" />
+      <IconEraser20Filled v-else-if="cleaningActive" />
       <IconEraser20Regular v-else />
     </template>
     <template #label>{{ $t('bookView.toolbar.cleanText') }}</template>

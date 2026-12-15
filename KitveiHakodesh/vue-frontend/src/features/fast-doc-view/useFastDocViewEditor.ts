@@ -2207,7 +2207,7 @@ export function useFastDocViewEditor(options: {
     applyFormatEdit(target, (start, end) => ({ action: 'paragraph', block: start.block, endBlock: end.block, ...format }))
   }
 
-  /** Home > Paragraph > Sort: the selected paragraphs in order of their text. */
+  /** More > Sort: the selected paragraphs in order of their text. */
   function sortParagraphs(target: CapturedSelection | null, descending: boolean): void {
     applyFormatEdit(target, (start, end) => end.block > start.block ? { action: 'sortParagraphs', block: start.block, endBlock: end.block, descending } : null)
   }

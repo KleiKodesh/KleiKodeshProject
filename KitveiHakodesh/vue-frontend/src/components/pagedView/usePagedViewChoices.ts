@@ -27,6 +27,8 @@ export interface PagedViewChoicesState {
   setFit: (fit: PagedFit) => void
   setScroll: (mode: PagedScrollMode) => void
   setSpread: (mode: PagedSpreadMode) => void
+  /** Icons to show in place of the usual ones (the notebook ribbon's set). */
+  icons?: Partial<Record<PagedViewChoice | PagedFit, Component>>
   /** The reader's own flowing view as the first choice: its name and icon. */
   flowChoice: () => { label: string; icon: Component }
 }
@@ -38,22 +40,22 @@ export function usePagedViewChoices(state: PagedViewChoicesState) {
   const { t } = useI18n()
 
   const fitOptions = computed<IconDropdownOption<PagedFit>[]>(() => [
-    { value: 'width', label: t('pdfReader.fitWidth'), icon: IconAutoFitWidth20Regular },
-    { value: 'auto', label: t('pdfReader.fitAuto'), icon: IconScaleFit20Regular },
-    { value: 'page', label: t('pdfReader.fitPage'), icon: IconPageFit20Regular },
-    { value: 'text', label: t('components.pagedView.fitText'), icon: IconTextColumnOne20Regular },
+    { value: 'width', label: t('pdfReader.fitWidth'), icon: state.icons?.width ?? IconAutoFitWidth20Regular },
+    { value: 'auto', label: t('pdfReader.fitAuto'), icon: state.icons?.auto ?? IconScaleFit20Regular },
+    { value: 'page', label: t('pdfReader.fitPage'), icon: state.icons?.page ?? IconPageFit20Regular },
+    { value: 'text', label: t('components.pagedView.fitText'), icon: state.icons?.text ?? IconTextColumnOne20Regular },
   ])
 
   const viewOptions = computed<IconDropdownOption<PagedViewChoice>[]>(() => {
     const flow = state.flowChoice()
     return [
       { value: 'flow', label: flow.label, icon: flow.icon },
-      { value: 'paged', label: t('components.pagedView.pagesView').split('\n')[0]!, icon: IconPagedViewPages },
-      { value: 'pair-first', label: t('components.pagedView.spreadPairFirst'), icon: IconPdfSpreadOdd },
-      { value: 'single-first', label: t('components.pagedView.spreadSingleFirst'), icon: IconPdfSpreadEven },
-      { value: 'wrapped', label: t('pdfReader.scrollWrapped'), icon: IconPdfScrollWrapped },
-      { value: 'horizontal-rtl', label: t('components.pagedView.scrollHorizontalRtl'), icon: SidewaysRtlIcon },
-      { value: 'horizontal-ltr', label: t('components.pagedView.scrollHorizontalLtr'), icon: SidewaysLtrIcon },
+      { value: 'paged', label: t('components.pagedView.pagesView').split('\n')[0]!, icon: state.icons?.paged ?? IconPagedViewPages },
+      { value: 'pair-first', label: t('components.pagedView.spreadPairFirst'), icon: state.icons?.['pair-first'] ?? IconPdfSpreadOdd },
+      { value: 'single-first', label: t('components.pagedView.spreadSingleFirst'), icon: state.icons?.['single-first'] ?? IconPdfSpreadEven },
+      { value: 'wrapped', label: t('pdfReader.scrollWrapped'), icon: state.icons?.wrapped ?? IconPdfScrollWrapped },
+      { value: 'horizontal-rtl', label: t('components.pagedView.scrollHorizontalRtl'), icon: state.icons?.['horizontal-rtl'] ?? SidewaysRtlIcon },
+      { value: 'horizontal-ltr', label: t('components.pagedView.scrollHorizontalLtr'), icon: state.icons?.['horizontal-ltr'] ?? SidewaysLtrIcon },
     ]
   })
   const viewValue = computed<PagedViewChoice>(() => {
