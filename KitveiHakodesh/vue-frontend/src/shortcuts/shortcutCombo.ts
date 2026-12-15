@@ -111,6 +111,8 @@ export function keyLabel(code: string, arrows: ArrowNames): string {
     case 'Equal': return '+'
     case 'PageUp': return 'PgUp'
     case 'PageDown': return 'PgDn'
+    case 'ShiftRight': return 'Right Shift'
+    case 'ShiftLeft': return 'Left Shift'
     default: return code
   }
 }

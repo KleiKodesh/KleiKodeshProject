@@ -1,4 +1,4 @@
-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewNoteText, FastDocViewNoteProperties } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
 
@@ -36,6 +36,8 @@ export interface FastDocViewEditingSession {
   noteText(block: number, ordinal: number): Promise<FastDocViewNoteText>
   /** The footnote and endnote properties (Word's "Footnote and Endnote" dialog), after the edits queued before. */
   noteProperties?(): Promise<FastDocViewNoteProperties>
+  /** Paragraph `block`'s resolved look (Home > Paragraph's lit buttons, the Paragraph dialog), after the edits queued before. */
+  paragraphLooks?(block: number): Promise<FastDocViewParagraphLooks | null>
   /** A find step on the edited copy, queued after the edits and saves before it (never on a copy a save replaced). */
   find?(options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep>
   /** Resolves once every edit queued before is made and its change told to the page. */

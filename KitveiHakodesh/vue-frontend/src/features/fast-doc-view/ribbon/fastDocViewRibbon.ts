@@ -18,6 +18,7 @@ import type { ContextMenuItem } from '@/components/ContextMenu.vue'
 import type ContextMenu from '@/components/ContextMenu.vue'
 import type { FastDocViewFormatting } from '../useFastDocViewFormatting'
 import type { FastDocViewClipboard } from '../useFastDocViewClipboard'
+import type { FastDocViewParagraph } from '../useFastDocViewParagraph'
 
 /** Word's tabs, in Word's order; a tab shows once a group is on it (Home first). */
 export const RIBBON_TABS = ['home', 'insert', 'layout', 'references', 'review', 'view'] as const
@@ -38,6 +39,10 @@ export interface RibbonGroupEntry extends RibbonGroupMeta { component: Component
 export type RibbonFormatting = Pick<FastDocViewFormatting, 'runLooks' | 'captureTarget' | 'looks' | 'paragraphStyle' | 'lastColor' | 'lastHighlight'
   | 'toggle' | 'applyColor' | 'applyHighlight' | 'applyFontSize' | 'applyStyle' | 'clearFormatting' | 'withKeys'
   | 'toggleStrike' | 'toggleVertAlign' | 'applyUnderlineStyle' | 'applyFontName' | 'growFont' | 'changeCase' | 'openFontDialog'>
+/** Home > Paragraph: the paragraph's look and the group's actions (a notebook not made yet hands a stand-in: useNotebookDraftRibbon). */
+export type RibbonParagraph = Pick<FastDocViewParagraph, 'looks' | 'showMarks' | 'visualAlignment' | 'align' | 'setDirection' | 'toggleBullets'
+  | 'toggleNumbering' | 'applyBullet' | 'applyNumbering' | 'applyMultilevel' | 'lastBullet' | 'lastNumber' | 'indent' | 'sort' | 'lineSpacing'
+  | 'toggleSpace' | 'lastShading' | 'shade' | 'lastBorder' | 'border' | 'borderLit' | 'openDialog' | 'withKeys'>
 /** The clipboard actions the ribbon uses. */
 export type RibbonClipboard = Pick<FastDocViewClipboard, 'pasteFromClipboard' | 'cut' | 'copy' | 'painter' | 'togglePainter' | 'withKeys'>
 
@@ -49,6 +54,8 @@ export interface FastDocViewRibbonContext {
   editing: FastDocViewRibbonEditing | null
   /** References > Footnotes: insert, go to, show the notes pane, the Footnote and Endnote dialog. */
   notes: FastDocViewRibbonNotes | null
+  /** Home > Paragraph: lists, indent, sort, marks, alignment, direction, spacing, shading, borders, the Paragraph dialog. */
+  paragraph: RibbonParagraph | null
 }
 
 export interface FastDocViewRibbonNotes {

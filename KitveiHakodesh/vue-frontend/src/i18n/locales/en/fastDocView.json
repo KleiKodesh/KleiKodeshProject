@@ -298,5 +298,95 @@
       "words": "Words only",
       "none": "None"
     }
+  },
+  "paragraphGroup": {
+    "title": "Paragraph",
+    "bullets": "Bullets",
+    "bulletLibrary": "Bullet Library",
+    "numbering": "Numbering",
+    "numberLibrary": "Numbering Library",
+    "multilevelList": "Multilevel List",
+    "none": "None",
+    "decreaseIndent": "Decrease Indent",
+    "increaseIndent": "Increase Indent",
+    "sort": "Sort",
+    "sortAscending": "Sort A to Z",
+    "sortDescending": "Sort Z to A",
+    "showMarks": "Show/Hide ¶",
+    "align": {
+      "left": "Align Left",
+      "center": "Center",
+      "right": "Align Right",
+      "justify": "Justify"
+    },
+    "rtl": "Right-to-Left Text Direction",
+    "ltr": "Left-to-Right Text Direction",
+    "lineSpacing": "Line and Paragraph Spacing",
+    "lineOptions": "Line Spacing Options...",
+    "addSpaceBefore": "Add Space Before Paragraph",
+    "removeSpaceBefore": "Remove Space Before Paragraph",
+    "addSpaceAfter": "Add Space After Paragraph",
+    "removeSpaceAfter": "Remove Space After Paragraph",
+    "shading": "Shading",
+    "shadingColors": "Shading colors",
+    "noColor": "No Color",
+    "bordersMenu": "Borders",
+    "borders": {
+      "bottom": "Bottom Border",
+      "top": "Top Border",
+      "left": "Left Border",
+      "right": "Right Border",
+      "none": "No Border",
+      "all": "All Borders",
+      "outside": "Outside Borders",
+      "inside": "Inside Horizontal Border"
+    },
+    "numberFormats": {
+      "hebrew1": "Hebrew numerals",
+      "hebrew2": "Hebrew letters",
+      "decimal": "Numbers",
+      "upperRoman": "Roman numerals",
+      "upperLetter": "Capital letters",
+      "lowerLetter": "Small letters",
+      "lowerRoman": "Small Roman numerals"
+    },
+    "multilevel": {
+      "decimal": "1. / 1.1. / 1.1.1.",
+      "outline": "1) / a) / i)",
+      "hebrew": "Hebrew / 1. / i."
+    },
+    "dialog": {
+      "title": "Paragraph",
+      "general": "General",
+      "alignment": "Alignment:",
+      "direction": "Direction:",
+      "indentation": "Indentation",
+      "beforeText": "Before text:",
+      "afterText": "After text:",
+      "special": "Special:",
+      "by": "By:",
+      "specials": {
+        "none": "(none)",
+        "firstLine": "First line",
+        "hanging": "Hanging"
+      },
+      "spacing": "Spacing",
+      "before": "Before:",
+      "after": "After:",
+      "lineSpacing": "Line spacing:",
+      "at": "At:",
+      "lines": {
+        "single": "Single",
+        "oneHalf": "1.5 lines",
+        "double": "Double",
+        "atLeast": "At least",
+        "exactly": "Exactly",
+        "multiple": "Multiple"
+      },
+      "cm": "cm",
+      "points": "pt",
+      "ok": "OK",
+      "cancel": "Cancel"
+    }
   }
 }

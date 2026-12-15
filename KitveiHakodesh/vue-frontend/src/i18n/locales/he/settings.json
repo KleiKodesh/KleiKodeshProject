@@ -508,7 +508,16 @@
     "showSearchResultsPanel": "חלונית צד: תוצאות חיפוש",
     "closeCurrentPage": "סגירת הדף הנוכחי",
     "closeAllPages": "סגירת כל הדפים",
-    "hebrewBooksSearch": "חיפוש בספרי היברו בוקס"
+    "hebrewBooksSearch": "חיפוש בספרי היברו בוקס",
+    "paraAlignLeft": "יישור לשמאל",
+    "paraAlignCenter": "מרכוז",
+    "paraAlignRight": "יישור לימין",
+    "paraJustify": "יישור לשני הצדדים",
+    "paraIndent": "הגדלת כניסה",
+    "paraOutdent": "הקטנת כניסה",
+    "paraShowMarks": "הצגה/הסתרה של סימני פסקה",
+    "paraRtl": "פסקה מימין לשמאל",
+    "paraLtr": "פסקה משמאל לימין"
   },
   "keepScreenOn": {
     "label": "השאר מסך דלוק",

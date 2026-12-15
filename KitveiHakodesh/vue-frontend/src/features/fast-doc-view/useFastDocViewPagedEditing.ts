@@ -33,7 +33,7 @@ export function useFastDocViewPagedEditing(options: {
 }) {
   const hostWindow = useHostWindow()
 
-  const copiesOf = (index: number) => [...options.host.value?.querySelectorAll<HTMLElement>(`.paged-block[data-block="${index}"]`) ?? []]
+  const copiesOf = (index: number) => [...options.host.value?.querySelectorAll<HTMLElement>(`.paged-block[data-block="${index}"]:not(:has(> .paged-endnote))`) ?? []]
   const elementOf = (node: Node | null | undefined) => node ? (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement) : null
 
   /** The part of the page's text area a rectangle is in, or false (the hidden columns beside it, or another page). */
@@ -99,6 +99,8 @@ export function useFastDocViewPagedEditing(options: {
   function pageFilled(page: HTMLElement): void {
     for (const child of page.children) if (!child.classList.contains('paged-page-body')) child.setAttribute('contenteditable', 'false')
     for (const block of page.querySelectorAll<HTMLElement>(PAGE_BLOCK)) {
+      // an endnote drawn after the text (withEndnotes: block bodyBlocks + k) is not a body paragraph: never a text root
+      if (block.querySelector(':scope > .paged-endnote')) { block.setAttribute('contenteditable', 'false'); continue }
       block.setAttribute(FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, '')
       lockDrawnPartsIfEditable(block, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)
     }
@@ -121,7 +123,14 @@ export function useFastDocViewPagedEditing(options: {
     const old = typed.root
     if (!old || old === fresh[0] || old.dataset.block !== String(typed.block) || domText(old) !== typed.text) return
     if (old.isConnected && !old.closest('.paged-page[data-retiring]')) return
+    // moving a node out of the document and back drops a selection inside it (the DOM collapses it to the parent): the
+    // caret the user is typing at is put back on the same text nodes, which move with the copy
+    const selection = hostWindow.getSelection()
+    const inOld = selection && selection.rangeCount > 0 && selection.anchorNode && selection.focusNode
+      && old.contains(selection.anchorNode) && old.contains(selection.focusNode)
+      ? [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset] as const : null
     fresh[0]!.replaceWith(old)
+    if (inOld && selection) selection.setBaseAndExtent(inOld[0], inOld[1], inOld[2], inOld[3])
   }
 
   /**
@@ -169,6 +178,10 @@ export function useFastDocViewPagedEditing(options: {
     if (!pages) return
     // only read again, nothing moved: the shown pages now, the others when shown (PagedView.blocksRefetched)
     if (refetchOnly) {
+      // a block the editor holds (typing drawn by the browser, not sent or in flight) keeps its drawing, as the cache keeps it
+      // (useFastDocViewDocument: fetched once let go - holdSent refetches it): drawn again now, the page would lose the
+      // caret and the keys typed meanwhile would go through the model (run 49455761128: 'pending' after a refetch of the typed row)
+      if (first === oldLast && options.editor()?.isBlockHeld(first)) return
       if (typedBlock >= first && typedBlock <= oldLast) { typedRedrawn = true; typedBlock = -1 }
       pages.blocksRefetched(first, oldLast)
         .catch((error: unknown) => console.error('[FastDocView] laying out the pages after a refetch failed', { first, last: oldLast, error }))

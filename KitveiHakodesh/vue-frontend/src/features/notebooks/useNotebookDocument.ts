@@ -29,9 +29,9 @@ import { typedServiceError } from '@/webview-host/serviceClient'
 import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
-  fastDocViewEdit, fastDocViewFind, fastDocViewNoteProperties, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
+  fastDocViewEdit, fastDocViewFind, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewNoteText, type FastDocViewSaveResult,
-  type FastDocViewNoteProperties, DEFAULT_NOTE_PROPERTIES,
+  type FastDocViewNoteProperties, type FastDocViewParagraphLooks, DEFAULT_NOTE_PROPERTIES,
 } from '@/webview-host/notebooksApi'
 
 export interface NotebookBlock {
@@ -339,7 +339,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const count = copy?.summary.blockCount ?? 0
     switch (action.action) {
       case 'text': case 'split': return action.block
-      case 'replace': case 'format': case 'style': case 'replaceMatches': return action.endBlock
+      case 'replace': case 'format': case 'style': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': return action.endBlock
       case 'join': return Math.max(action.block, Math.min(action.block + 1, count - 1))
       default: return -1
     }
@@ -485,6 +485,14 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     })
   }
 
+  /** Paragraph `block`'s resolved look (Home > Paragraph, the Paragraph dialog), after the edits queued before; null before the notebook is made. */
+  function paragraphLooks(block: number): Promise<FastDocViewParagraphLooks | null> {
+    return enqueue(async () => {
+      if (!summary.value) return null
+      return (await onOpenCopy((id) => fastDocViewParagraphLooks(id, block))).value
+    })
+  }
+
   function save(): Promise<void> {
     return enqueue(saveNow)
   }
@@ -595,7 +603,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   return {
     summary, hasUnsavedEdits, isLoading,
-    attach, detach, edit, drawLocally, save, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, find, settled,
+    attach, detach, edit, drawLocally, save, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, find, settled,
     filePath: () => path,
   }
 }
@@ -686,6 +694,7 @@ export function useNotebookDocument() {
       shared.value?.selectionHtml(block, offset, endBlock, endOffset) ?? Promise.resolve(''),
     noteText: (block: number, ordinal: number) => shared.value?.noteText(block, ordinal) ?? Promise.resolve({ lines: [''], noteId: -1 }),
     noteProperties: () => shared.value?.noteProperties() ?? Promise.resolve(DEFAULT_NOTE_PROPERTIES),
+    paragraphLooks: (block: number) => shared.value?.paragraphLooks(block) ?? Promise.resolve(null),
     settled: () => shared.value?.settled() ?? Promise.resolve(),
     find: (options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number) =>
       shared.value?.find(options, fromBlock, maxBlocks) ?? Promise.resolve({ hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true }),

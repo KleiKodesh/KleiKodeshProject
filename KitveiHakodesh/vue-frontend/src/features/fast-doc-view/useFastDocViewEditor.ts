@@ -22,7 +22,7 @@ import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import {
   FAST_DOC_VIEW_EDIT_REFUSED,
-  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
+  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { afterEmptyDrawnPart, cutDrawnParagraphs, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
@@ -137,8 +137,26 @@ export function useFastDocViewEditor(options: {
     if (!selection || selection.rangeCount === 0) return null
     const range = selection.getRangeAt(0)
     const start = placeOf(range.startContainer, range.startOffset)
-    const end = placeOf(range.endContainer, range.endOffset)
+    const end = placeOf(range.endContainer, range.endOffset) ?? (start ? bodyEndBefore(range.endContainer) : null)
     return start && end ? [start, end] : null
+  }
+
+  /**
+   * A selection end in the endnotes the Pages view draws after the text (not body paragraphs): the end of the last body
+   * paragraph drawn before it, as Word keeps a selection that starts in the text inside the text.
+   */
+  function bodyEndBefore(node: Node): Place | null {
+    const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
+    const endnote = element?.closest<HTMLElement>(BLOCK_ROW)
+    if (!endnote?.querySelector(':scope > .paged-endnote')) return null
+    // the document's last paragraph, drawn or not (the endnotes follow the whole body: withEndnotes)
+    const lastBlock = count() - 1
+    const lastText = lastBlock >= 0 && kindAt(lastBlock) === 'paragraph' ? textKnownHere(lastBlock) : undefined
+    if (lastText !== undefined) return { block: lastBlock, offset: lastText.length }
+    const roots = [...host.value?.querySelectorAll<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ?? []]
+    const last = roots.filter((root) => root.compareDocumentPosition(endnote) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1)
+    const row = last?.closest<HTMLElement>(BLOCK_ROW)
+    return last && row ? { block: rowBlock(row), offset: domText(last).length } : null
   }
 
   // ---- The virtual selection (Ctrl+A, Ctrl+Shift+Home / End): its ends, and the DOM selection drawn for it ----
@@ -219,7 +237,7 @@ export function useFastDocViewEditor(options: {
     const before = count()
     switch (action.action) {
       case 'text': case 'split': return { before, last: action.block }
-      case 'replace': case 'format': case 'style': case 'replaceMatches': return { before, last: action.endBlock }
+      case 'replace': case 'format': case 'style': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': return { before, last: action.endBlock }
       case 'join': {
         const last = joinLast ?? nextParagraph(action.block)
         joinLast = null
@@ -386,7 +404,8 @@ export function useFastDocViewEditor(options: {
       console.warn('[FastDocView] an IME composition was cut short with its row gone; its last shown text is sent', { block, text })
     }
     typing = null
-    if (text === sentText) return
+    // typed and taken back (nothing to send): let go as releaseSent lets go - a redraw skipped while it was held comes now
+    if (text === sentText) { if (!isBlockHeld(block)) fastDocument.refetchBlocks([block]); return }
     let start = 0
     while (start < text.length && start < sentText.length && text[start] === sentText[start]) start++
     let end = 0
@@ -1110,6 +1129,11 @@ export function useFastDocViewEditor(options: {
     // the selection is not in the text (its row was windowed away): the caret's row is brought back, the key typed there
     if (!replay.typingNow && !virtual && !selectionPlaces() && lastCaret) {
       event.preventDefault()
+      editTrail('caret lost', () => {
+        const anchor = hostWindow.getSelection()?.anchorNode
+        const element = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)
+        return { type, lastCaret, anchor: element ? `${element.tagName}.${element.className}` : null, connected: anchor?.isConnected ?? null, inHost: !!anchor && !!host.value?.contains(anchor) }
+      })
       caretSoon(lastCaret)
       replay.push({ type, data: text })
       return
@@ -1992,6 +2016,38 @@ export function useFastDocViewEditor(options: {
       console.warn('[FastDocView] the selection was not put back after formatting: its rows are not drawn', range)
   }
 
+  /**
+   * A captured selection put back whole (a note dialog closed): select all as select all; a virtual one from its ends;
+   * a range with an end row not drawn as a virtual selection over its places (the DOM shows the drawn part), as
+   * Ctrl+Shift+Home / End draws one - the keys and the clipboard then act on all of it.
+   */
+  async function selectionBack(target: CapturedSelection): Promise<void> {
+    if (target.selected) {
+      const { start, end } = target.selected
+      if (start === 'documentStart' && end === 'documentEnd') { selectAll(); return }
+      const drawnEnd = [start, end].find((edge): edge is Place => typeof edge !== 'string' && !!blockElement(edge.block))
+      selectVirtual(start, end, (selection, root) => {
+        if (!drawnEnd) { selection.selectAllChildren(root); return }
+        if (typeof start !== 'string' && typeof end !== 'string' && blockElement(start.block) && blockElement(end.block)) { selectPlaces(start, end); return }
+        placeCaret(blockElement(drawnEnd.block)!, drawnEnd.offset)
+        selection.extend(root, drawnEnd === start ? root.childNodes.length : 0)
+      })
+      return
+    }
+    const places = target.places
+    if (!places) return
+    const [start, end] = places
+    await placeCaretWhenDrawn(end)
+    if (samePlace(start, end) || selectPlaces(start, end)) return
+    // the start's row is not drawn (scrolled away): the whole range, its drawn part shown from the end back
+    selectVirtual(start, end, (selection, root) => {
+      const endElement = blockElement(end.block)
+      if (!endElement) { selection.selectAllChildren(root); return }
+      placeCaret(endElement, end.offset)
+      selection.extend(root, 0)
+    })
+  }
+
   /** restoreSelection, not awaited: a failure logged. */
   function reselect(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null): void {
     restoreSelection(target, range, before)
@@ -2135,6 +2191,16 @@ export function useFastDocViewEditor(options: {
   /** A paragraph style on every paragraph the selection touches (the caret's paragraph alone too). */
   function applyParagraphStyle(target: CapturedSelection | null, styleId: FastDocViewParagraphStyleId | null): void {
     applyFormatEdit(target, (start, end) => ({ action: 'style', block: start.block, endBlock: end.block, styleId }))
+  }
+
+  /** Home > Paragraph: paragraph properties on the paragraphs the selection touches (a caret: its paragraph, as Word). */
+  function applyParagraphFormat(target: CapturedSelection | null, format: FastDocViewParagraphFormat): void {
+    applyFormatEdit(target, (start, end) => ({ action: 'paragraph', block: start.block, endBlock: end.block, ...format }))
+  }
+
+  /** Home > Paragraph > Sort: the selected paragraphs in order of their text. */
+  function sortParagraphs(target: CapturedSelection | null, descending: boolean): void {
+    applyFormatEdit(target, (start, end) => end.block > start.block ? { action: 'sortParagraphs', block: start.block, endBlock: end.block, descending } : null)
   }
 
   session.attachEditor({ shapeOf, beforeRedraw: () => sendTyping(true), redrawn: () => {
@@ -2324,6 +2390,16 @@ export function useFastDocViewEditor(options: {
     caretToNoteReference,
     /** The caret put at `place` once its row is drawn (a dialog closed: the caret back where it was). */
     caretTo: (place: Place) => caretSoon(place),
+    /** The selection (select all and Ctrl+Shift+Home / End included; else the caret) to put back later with selectionTo. */
+    selectionOrCaret: (): CapturedSelection | null => {
+      if (virtual) return { selected: { start: virtual.start, end: virtual.end, shown: null }, places: null }
+      const places = selectionPlaces() ?? (caretPlace.value ?? lastCaret ? [caretPlace.value ?? lastCaret!, caretPlace.value ?? lastCaret!] as [Place, Place] : null)
+      return places ? { selected: null, places } : null
+    },
+    /** A selection from selectionOrCaret put back whole, its rows drawn or not (a collapsed one as the caret). */
+    selectionTo: (target: CapturedSelection) => {
+      selectionBack(target).catch((error) => console.error('[FastDocView] putting the selection back failed', { target, error }))
+    },
     /** The caret (a selection's end), else where it last was: where Next Footnote counts from. */
     caretOrLast: (): Place | null => (virtual ? null : selectionPlaces()?.[1]) ?? caretPlace.value ?? lastCaret,
     /** Select all (the context menu's too): the whole document, as a virtual selection. */
@@ -2340,6 +2416,8 @@ export function useFastDocViewEditor(options: {
     applyRunFormat,
     clearFormatting,
     applyParagraphStyle,
+    applyParagraphFormat,
+    sortParagraphs,
     /** The context menu's cut: the selection to the clipboard and removed, as one edit, in its turn after the keys before it. */
     cutSelection: () => {
       const captured = captureSelection()

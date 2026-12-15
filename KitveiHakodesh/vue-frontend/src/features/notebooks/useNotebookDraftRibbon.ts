@@ -5,13 +5,14 @@
  * notebook is made as the first key makes it, and the command runs once the editor is up (Paste: pasted - the clipboard
  * read at the click; Find: the find bar opens).
  */
-import { computed, ref, shallowRef, type Ref } from 'vue'
+import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { logged } from '@/utils/errorLog'
 import { lastColor, lastHighlight, type RunLooks } from '@/features/fast-doc-view/useFastDocViewFormatting'
 import { readClipboardContent } from '@/features/fast-doc-view/useFastDocViewClipboard'
-import type { FastDocViewRibbonContext, RibbonClipboard, RibbonFormatting } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
+import type { FastDocViewRibbonContext, RibbonClipboard, RibbonFormatting, RibbonParagraph } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
+import { BULLET_LIBRARY, NUMBER_LIBRARY } from '@/features/fast-doc-view/useFastDocViewParagraph'
 import type { FastDocViewParagraphStyleId } from '@/webview-host/notebooksApi'
 
 /** A ribbon press, run on the editor's ribbon actions once it is up. */
@@ -65,9 +66,39 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
     togglePainter: (sticky) => press((ribbon) => ribbon.clipboard?.togglePainter(sticky)),
     withKeys,
   }
+  // Home > Paragraph: every press made in the editor once the notebook is up (its first paragraph); the draft shows Word's
+  // Normal look (no list, the draft's right-to-left direction), the last library picks kept here as the editor's are
+  const paragraph: RibbonParagraph = {
+    looks: shallowRef(null),
+    showMarks: ref(false),
+    visualAlignment: () => null,
+    align: (visual) => press((ribbon) => ribbon.paragraph?.align(visual)),
+    setDirection: (rtl) => press((ribbon) => ribbon.paragraph?.setDirection(rtl)),
+    toggleBullets: () => press((ribbon) => ribbon.paragraph?.toggleBullets()),
+    toggleNumbering: () => press((ribbon) => ribbon.paragraph?.toggleNumbering()),
+    applyBullet: (bullet) => press((ribbon) => ribbon.paragraph?.applyBullet(bullet)),
+    applyNumbering: (choice) => press((ribbon) => ribbon.paragraph?.applyNumbering(choice)),
+    applyMultilevel: (scheme) => press((ribbon) => ribbon.paragraph?.applyMultilevel(scheme)),
+    lastBullet: ref<string>(BULLET_LIBRARY[0]),
+    lastNumber: ref<{ format: string; text: string }>({ format: NUMBER_LIBRARY[0].format, text: NUMBER_LIBRARY[0].text }),
+    indent: (steps) => press((ribbon) => ribbon.paragraph?.indent(steps)),
+    sort: (descending) => press((ribbon) => ribbon.paragraph?.sort(descending)),
+    lineSpacing: (multiple) => press((ribbon) => ribbon.paragraph?.lineSpacing(multiple)),
+    toggleSpace: (side) => press((ribbon) => ribbon.paragraph?.toggleSpace(side)),
+    lastShading: ref('FFFF00'),
+    shade: (fill) => press((ribbon) => ribbon.paragraph?.shade(fill)),
+    lastBorder: ref('bottom'),
+    border: (choice) => press((ribbon) => ribbon.paragraph?.border(choice)),
+    borderLit: () => false,
+    openDialog: async () => press((ribbon) => { void ribbon.paragraph?.openDialog() }),
+    withKeys: (label, id) => withKeys(label, id),
+  }
+  // Show / Hide ¶ pressed on the draft: the editor's marks shown once it is up
+  watch(paragraph.showMarks, (shown) => press((ribbon) => { if (ribbon.paragraph) ribbon.paragraph.showMarks.value = shown }))
   return {
     formatting,
     clipboard,
+    paragraph,
     editing: {
       find: () => press((ribbon) => ribbon.editing?.find()),
       replace: () => press((ribbon) => ribbon.editing?.replace()),

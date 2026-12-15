@@ -678,6 +678,116 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     }
   })
 
+  await check('notebook: ribbon Home > Paragraph (lists incl. Hebrew numbering, indent, sort, marks, align keys, direction, spacing, shading, borders, dialog)', async () => {
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    try {
+      const ribbon = (id) => page.locator(`[data-test="ribbon-${id}"]`).first()
+      await ribbon('group-paragraph').waitFor({ timeout: 10_000 })
+      const idle = () => waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
+      const steps = []
+      const step = async (name, act) => { const t0 = Date.now(); await act(); await sleep(400); await idle(); steps.push(`${name} ${Date.now() - t0} ms`) }
+      // three new paragraphs, out of order; the caret in the middle one for the caret-only commands
+      await caretToEnd()
+      for (const word of ['פסקהגגג', 'פסקהאאא', 'פסקהבבב']) { await page.keyboard.press('Enter'); await page.keyboard.type(word, { delay: 10 }) }
+      await settle()
+      await idle()
+      const selectLast3 = async () => {
+        await page.keyboard.press('End')
+        for (let i = 0; i < 2; i++) await page.keyboard.press('Shift+ArrowUp')
+        await page.keyboard.press('Shift+Home')
+        await sleep(200)
+      }
+      const blockOf = (text) => page.evaluate((t) => {
+        const el = [...document.querySelectorAll('[data-fast-doc-view-text-root] :is(p,h1,h2,h3)')].find((p) => p.textContent.includes(t))
+        if (!el) return null
+        const style = getComputedStyle(el)
+        return { align: style.textAlign, dir: style.direction, marker: el.querySelector('.list-marker')?.textContent ?? null, background: style.backgroundColor, after: getComputedStyle(el, '::after').content }
+      }, text)
+      // Sort over the three (Word: Sort A to Z)
+      await selectLast3()
+      await step('sort', async () => { await ribbon('sort').click(); await page.locator('.context-menu-item, [role="menuitem"]').filter({ hasText: /Sort A to Z|מיון בסדר עולה/ }).first().click() })
+      await waitFor('sorted in the page', async () => { const ps = await pageParagraphs(page); const i = ps.indexOf('פסקהאאא'); return i >= 0 && ps[i + 1] === 'פסקהבבב' && ps[i + 2] === 'פסקהגגג' }, 10_000)
+      // numbering library: Hebrew (hebrew1) over the selection
+      await selectLast3()
+      await step('Hebrew numbering', async () => { await ribbon('numbering-menu').click(); await page.locator('[data-test="ribbon-number-library-hebrew1:%1."]').click() })
+      await waitFor('the list labels א. ב. ג.', async () => (await blockOf('פסקהגגג'))?.marker?.includes('ג') === true, 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await blockOf('פסקהגגג'))}`) })
+      // keys with a caret: Ctrl+E centers its paragraph only, Ctrl+M indents it, Ctrl+Left Shift makes it left-to-right
+      await caretToEnd()
+      await step('Ctrl+E', () => page.keyboard.press('Control+KeyE'))
+      await waitFor('centered', async () => (await blockOf('פסקהגגג'))?.align === 'center', 10_000)
+      const others = await blockOf('פסקהאאא')
+      if (others?.align === 'center') throw new Error('Ctrl+E with a caret centered another paragraph')
+      await step('Ctrl+Shift+8', () => page.keyboard.press('Control+Shift+Digit8'))
+      const marks = (await blockOf('פסקהגגג'))?.after
+      if (!marks?.includes('\u00b6')) throw new Error(`Ctrl+Shift+8 drew no paragraph mark (::after ${marks})`)
+      await page.keyboard.press('Control+Shift+Digit8')
+      await step('Ctrl+Left Shift', async () => { await page.keyboard.down('Control'); await page.keyboard.down('ShiftLeft'); await page.keyboard.up('ShiftLeft'); await page.keyboard.up('Control') })
+      await waitFor('left-to-right', async () => (await blockOf('פסקהגגג'))?.dir === 'ltr', 10_000)
+      await step('Ctrl+Right Shift', async () => { await page.keyboard.down('Control'); await page.keyboard.down('ShiftRight'); await page.keyboard.up('ShiftRight'); await page.keyboard.up('Control') })
+      await waitFor('right-to-left again', async () => (await blockOf('פסקהגגג'))?.dir === 'rtl', 10_000)
+      // ribbon: shading, bottom border, line spacing 1.5 on the caret's paragraph
+      await step('shading', () => ribbon('shading').click())
+      await waitFor('shaded', async () => (await blockOf('פסקהגגג'))?.background === 'rgb(255, 255, 0)', 10_000)
+      await step('bottom border', () => ribbon('borders').click())
+      await step('line spacing 1.5', async () => { await ribbon('line-spacing').click(); await page.locator('.context-menu-item, [role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: /^\s*1\.5\s*$/ }).first().click() })
+      // the Paragraph dialog: 12 pt after, opened with the ribbon's launcher
+      await step('paragraph dialog', async () => {
+        await ribbon('paragraph-dialog').click()
+        await page.locator('[data-test="paragraph-dialog"]').waitFor({ timeout: 5_000 })
+        await page.locator('[data-test="paragraph-dialog-after"]').fill('12')
+        await page.locator('[data-test="paragraph-dialog-ok"]').click()
+        await page.locator('[data-test="paragraph-dialog"]').waitFor({ state: 'detached', timeout: 5_000 })
+      })
+      // bullets on the first, then one undo takes them back
+      await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp')
+      await step('bullets', () => ribbon('bullets').click())
+      await waitFor('a bullet', async () => { const m = (await blockOf('פסקהאאא'))?.marker; return !!m && !m.includes('א') }, 10_000)
+      await page.keyboard.press('Control+z')
+      await waitFor('undo: Hebrew number back', async () => (await blockOf('פסקהאאא'))?.marker?.includes('א') === true, 10_000)
+      const d = await saveAndRead((x) => /<w:shd [^>]*w:fill="FFFF00"/.test(x.documentXml) && /w:after="240"/.test(x.documentXml), 'paragraph group')
+      const para = d.documentXml.split('</w:p>').find((p) => p.includes('פסקהגגג')) ?? ''
+      const numId = para.match(/<w:numId w:val="(\d+)"/)?.[1]
+      const want = [
+        ['Hebrew list', numId && listFormat(d.numberingXml, numId) === 'hebrew1'], ['jc', /<w:jc w:val="center"\/>/.test(para)],
+        ['bidi', /<w:bidi\/>/.test(para)], ['shading', /<w:shd [^>]*w:fill="FFFF00"/.test(para)], ['bottom border', /<w:pBdr><w:bottom /.test(para)],
+        ['line 1.5', /w:line="360" w:lineRule="auto"/.test(para)], ['space after', /w:after="240"/.test(para)],
+      ].filter(([, ok]) => !ok).map(([n]) => n)
+      if (want.length) throw new Error(`the paragraph lacks ${want.join(', ')}: ${para.slice(0, 600)}`)
+      const sorted = d.paragraphs.filter((p) => p.startsWith('פסקה'))
+      if (sorted.join(',') !== 'פסקהאאא,פסקהבבב,פסקהגגג') throw new Error(`sort not saved: ${sorted.join(',')}`)
+      await shot('02c-paragraph-group')
+      // select-all center (Ctrl+A, Ctrl+E): the time to the last paragraph drawn centered, then undone
+      await page.keyboard.press('Control+KeyA')
+      const t0 = Date.now()
+      await page.keyboard.press('Control+KeyE')
+      await idle()
+      await waitFor('select-all centered', async () => (await blockOf('פסקהאאא'))?.align === 'center', 10_000)
+      const selectAllCenter = Date.now() - t0
+      result('notebook.selectAllCenterMs', selectAllCenter)
+      await page.keyboard.press('Control+z')
+      await idle()
+      // later checks type at the end: a new paragraph with no list and no paragraph formatting (Word's Enter would continue the list)
+      await caretToEnd()
+      await page.keyboard.press('Enter')
+      await settle()
+      await idle()
+      const tail = () => page.evaluate(() => {
+        const p = [...document.querySelectorAll('[data-fast-doc-view-text-root] p')].at(-1)
+        return p ? { marker: !!p.querySelector('.list-marker'), background: getComputedStyle(p).backgroundColor } : null
+      })
+      await step('no list', async () => { await ribbon('numbering-menu').click(); await page.locator('[data-test="ribbon-number-library-none"]').click() })
+      await waitFor('the last paragraph is no list item', async () => (await tail())?.marker === false, 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tail())}`) })
+      await step('clear formatting', () => ribbon('clear-formatting').click())
+      await waitFor('the last paragraph unshaded', async () => !/255, 255, 0/.test((await tail())?.background ?? ''), 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tail())}`) })
+      return `sort, Hebrew numbering (${numId}), Ctrl+E/caret only, ¶ marks, Ctrl+Left/Right Shift, shading, border, 1.5, dialog, bullets + undo - in page and docx; select-all center ${selectAllCenter} ms; ${steps.join('; ')}`
+    } finally {
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+    }
+  })
+
   await check('notebook: caret formatting (Ctrl+B at a caret: shown pressed, the next text bold in the same edit, one undo step)', async () => {
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {
@@ -865,7 +975,8 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
     await waitFor('pages drawn', () => page.evaluate(() => document.querySelectorAll('.paged-block[data-block] [data-fast-doc-view-text-root], .paged-block[data-block][data-fast-doc-view-text-root]').length > 0), 30_000)
     await shot('05-pages')
-    await page.locator('.paged-block[data-block]:visible').last().click()
+    // the last body paragraph (the endnotes drawn after the text are not text to click into)
+    await page.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible').last().click()
     await page.keyboard.press('Control+End')
     await page.keyboard.type('בעמודים', { delay: 15 })
     await settle()
@@ -978,6 +1089,82 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await shot('06-pages-typed')
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     return `key ${fmt(median(keys))} ms median, Enter relayout ${fmt(relayout)} ms`
+  })
+
+  await check('notebook: Pages view - a drag from the text into the endnotes selects up to the text\'s end (Word), and a key replaces it', async () => {
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+    let viewportBefore = null
+    try {
+    await waitFor('the endnotes drawn after the text', () => page.evaluate(() => !!document.querySelector('.paged-block[data-block] > .paged-endnote')), 30_000)
+    await page.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible').last().click()
+    await page.keyboard.press('Control+End')
+    await page.keyboard.type(' גרירה', { delay: 15 })
+    await settle()
+    const before = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
+    if (!before?.endsWith(' גרירה')) throw new Error(`the typed word: last paragraph ${JSON.stringify(before)}`)
+    // a view tall enough for the word and the endnotes after it (the next page's top) at once; put back in the finally
+    // (the page is the app's WebView2 over CDP: no Playwright viewport, so the device metrics are emulated)
+    viewportBefore = await page.context().newCDPSession(page)
+    const width = await page.evaluate(() => innerWidth)
+    await viewportBefore.send('Emulation.setDeviceMetricsOverride', { width, height: 2600, deviceScaleFactor: 0, mobile: false })
+    await settle()
+    // from inside the word (after its first letter) to the endnote's middle, with the mouse
+    const points = await page.evaluate(() => {
+      // the word's paragraph at the view's top: the endnotes after it (same page or the next) in the tall view below it
+      const roots = [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].filter((r) => (r.textContent ?? '').includes('גרירה'))
+      roots.at(-1)?.scrollIntoView({ block: 'start' })
+      // the word's second letter in a shown copy (the typed text may be split over several text nodes; a block cut by a
+      // page edge has a copy per page; hidden columns are not shown)
+      let letter = null
+      const seen = []
+      for (const root of document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')) {
+        const text = root.textContent ?? ''
+        const word = text.lastIndexOf('גרירה')
+        if (word < 0) continue
+        let skip = word + 1
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+        for (let node; (node = walker.nextNode());) {
+          if (skip >= node.data.length) { skip -= node.data.length; continue }
+          const range = document.createRange()
+          range.setStart(node, skip); range.setEnd(node, skip + 1)
+          const box = range.getBoundingClientRect()
+          seen.push({ top: Math.round(box.top), left: Math.round(box.left), width: Math.round(box.width) })
+          if (box.width > 0 && box.top >= 0 && box.bottom <= innerHeight) letter = box
+          break
+        }
+      }
+      if (!letter) return { missing: { seen, innerHeight } }
+      const note = [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => n.getBoundingClientRect()).find((r) => r.top > letter.top && r.bottom <= innerHeight)
+      if (!note) return { missing: { seen, innerHeight, endnotes: [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => Math.round(n.getBoundingClientRect().top)) } }
+      return { from: { x: letter.left + letter.width / 2, y: letter.top + letter.height / 2 }, to: { x: note.left + note.width / 2, y: note.top + Math.min(note.height / 2, 8) } }
+    })
+    if (points.missing) throw new Error(`the typed word is not shown on the pages: ${JSON.stringify(points.missing)}`)
+    await page.mouse.move(points.from.x, points.from.y)
+    await page.mouse.down()
+    await page.mouse.move(points.to.x, points.to.y, { steps: 8 })
+    await page.mouse.up()
+    await page.keyboard.type('ש', { delay: 15 })
+    // the selection ran from inside the word (after its first or second letter, as the click fell) to the text's end
+    await waitFor('the key replaced the selection up to the text\'s end', async () => {
+      const last = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
+      return last === before.slice(0, -4) + 'ש' || last === before.slice(0, -5) + 'ש' || last === before.slice(0, -3) + 'ש'
+    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: before ${JSON.stringify(before)}, now ${JSON.stringify((await pageParagraphs(page)).slice(-2))}`) })
+    if ((await pageParagraphs(page)).some((p) => p.includes('הערת סיום'))) throw new Error('endnote text drawn as a body paragraph')
+    // the test's own edits undone (Ctrl+Z, one undo step at a time, until the paragraph is as before it): the stack as it was
+    const original = before.slice(0, -' גרירה'.length)
+    const lastNow = async () => (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
+    for (let undo = 0; undo < 12 && (await lastNow()) !== original; undo++) {
+      const was = await lastNow()
+      await page.keyboard.press('Control+z')
+      await waitFor('an undo step drawn', async () => (await lastNow()) !== was, 10_000)
+    }
+    if ((await lastNow()) !== original) throw new Error(`undo did not bring the paragraph back: ${JSON.stringify(await lastNow())}, want ${JSON.stringify(original)}`)
+    return `last paragraph ${JSON.stringify(before.slice(-12))} -> replaced to the end`
+    } finally {
+      if (viewportBefore) await viewportBefore.send('Emulation.clearDeviceMetricsOverride').catch(() => {})
+      // the continuous view back whatever happened: the checks after this one start there
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    }
   })
 
   await check('notebook: Ctrl+Backspace over punctuation (VS Code word deletes)', async () => {

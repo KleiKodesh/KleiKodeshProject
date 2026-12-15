@@ -80,6 +80,25 @@ public sealed class FastDocViewEditArgs
     public bool ResetParagraphs { get; set; }
     /// <summary>"style": "Normal" or "Heading1".."Heading3" (the notebook's styles, found in the document by their Word names); null = Normal.</summary>
     public string? StyleId { get; set; }
+    /// <summary>
+    /// "paragraph" (Home > Paragraph, the Paragraph dialog): paragraph properties on paragraphs <see cref="Block"/>..<see cref="EndBlock"/>,
+    /// each null field not touched (see FastDocView's <see cref="DocxParagraphFormat"/>); one undo step. "sortParagraphs": Word's Sort
+    /// over those paragraphs (<see cref="Descending"/>).
+    /// </summary>
+    public string? Alignment { get; set; }
+    public bool? RightToLeft { get; set; }
+    public int? IndentStart { get; set; }
+    public int? IndentEnd { get; set; }
+    public int? FirstLine { get; set; }
+    public int IndentSteps { get; set; }
+    public int? SpaceBefore { get; set; }
+    public int? SpaceAfter { get; set; }
+    public int? Line { get; set; }
+    public string? LineRule { get; set; }
+    public string? Shading { get; set; }
+    public string? Borders { get; set; }
+    public string? List { get; set; }
+    public bool Descending { get; set; }
     /// <summary>"replaceMatches" (find / replace): what is found - <see cref="Query"/> as typed, or a .NET regex when <see cref="IsRegex"/>.</summary>
     public string? Query { get; set; }
     public bool MatchCase { get; set; }
@@ -151,6 +170,35 @@ public sealed class FastDocViewNoteProperties
 public sealed class FastDocViewNotePropertiesArgs
 {
     public string DocumentId { get; set; } = "";
+}
+
+/// <summary>fastDocViewParagraphLooks: paragraph <see cref="Block"/>'s resolved look.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewParagraphLooksArgs
+{
+    public string DocumentId { get; set; } = "";
+    public int Block { get; set; }
+}
+
+/// <summary>A paragraph's look in twips (alignment logical: left = start; borders by side name; list kind bullet / number or null).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewParagraphLooks
+{
+    public string Alignment { get; set; } = "left";
+    public bool RightToLeft { get; set; }
+    public int IndentStart { get; set; }
+    public int IndentEnd { get; set; }
+    public int FirstLine { get; set; }
+    public int SpaceBefore { get; set; }
+    public int SpaceAfter { get; set; }
+    public int Line { get; set; } = 240;
+    public string LineRule { get; set; } = "auto";
+    public string? Shading { get; set; }
+    public string[] Borders { get; set; } = [];
+    public string? ListKind { get; set; }
+    public string? ListFormat { get; set; }
+    public string? ListText { get; set; }
+    public int ListLevel { get; set; }
 }
 
 /// <summary>fastDocViewNoteText: the plain text of the note referenced <see cref="Ordinal"/>-th in paragraph <see cref="Block"/>.</summary>
@@ -376,6 +424,19 @@ public sealed partial class FastDocViewOpenDocuments
                         Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
+                case "paragraph":
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetFormat(args.EndBlock, new DocxParagraphFormat
+                    {
+                        Alignment = args.Alignment, RightToLeft = args.RightToLeft, IndentStart = args.IndentStart, IndentEnd = args.IndentEnd,
+                        FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
+                        Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
+                    })));
+                    caret = outcome.Changed ? args.Block : -1;
+                    break;
+                case "sortParagraphs":
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSort(args.EndBlock, args.Descending)));
+                    caret = outcome.Changed ? args.Block : -1;
+                    break;
                 case "replaceMatches":
                 {
                     var find = new DocxFindOptions(args.Query ?? "", args.MatchCase, args.WholeWord, args.IsRegex);
@@ -480,6 +541,20 @@ public sealed partial class FastDocViewOpenDocuments
         {
             DocxWindowedDocument docx = Editable(document);
             return new FastDocViewNoteText { Lines = docx.NoteText(args.Block, args.Ordinal), NoteId = docx.NoteIdAt(args.Block, args.Ordinal) };
+        });
+
+    /// <summary>A paragraph's resolved look (Home > Paragraph's lit buttons, the Paragraph dialog's values).</summary>
+    public FastDocViewParagraphLooks ParagraphLooks(FastDocViewParagraphLooksArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            DocxParagraphLooks looks = Editable(document).ParagraphLooks(args.Block);
+            return new FastDocViewParagraphLooks
+            {
+                Alignment = looks.Alignment, RightToLeft = looks.RightToLeft, IndentStart = looks.IndentStart, IndentEnd = looks.IndentEnd,
+                FirstLine = looks.FirstLine, SpaceBefore = looks.SpaceBefore, SpaceAfter = looks.SpaceAfter, Line = looks.Line, LineRule = looks.LineRule,
+                Shading = looks.Shading, Borders = looks.Borders, ListKind = looks.ListKind, ListFormat = looks.ListFormat, ListText = looks.ListText,
+                ListLevel = looks.ListLevel,
+            };
         });
 
     /// <summary>The paragraph's text as the edit offsets count it; the page edits a paragraph only when it shows this text.</summary>
