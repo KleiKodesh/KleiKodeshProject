@@ -221,10 +221,10 @@ public sealed class SemanticTokenizer
             case "Sequence":
                 foreach (JsonElement n in obj.GetProperty("normalizers").EnumerateArray()) output.AddRange(Normalizers(n));
                 break;
-            case "NFC": output.Add(s => s.Normalize(NormalizationForm.FormC)); break;
-            case "NFD": output.Add(s => s.Normalize(NormalizationForm.FormD)); break;
-            case "NFKC": output.Add(s => s.Normalize(NormalizationForm.FormKC)); break;
-            case "NFKD": output.Add(s => s.Normalize(NormalizationForm.FormKD)); break;
+            case "NFC": output.Add(s => UnicodeNormalizer.Normalize(s, NormalizationForm.FormC)); break;
+            case "NFD": output.Add(s => UnicodeNormalizer.Normalize(s, NormalizationForm.FormD)); break;
+            case "NFKC": output.Add(s => UnicodeNormalizer.Normalize(s, NormalizationForm.FormKC)); break;
+            case "NFKD": output.Add(s => UnicodeNormalizer.Normalize(s, NormalizationForm.FormKD)); break;
             case "Lowercase": output.Add(Lowercase); break;
             case "StripAccents": output.Add(StripMarks); break;
             case "Replace":
