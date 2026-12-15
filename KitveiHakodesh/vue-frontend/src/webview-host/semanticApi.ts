@@ -32,6 +32,8 @@ export interface SemanticPackStatus {
   vectors: number
   bytes: number
   problem?: string | null
+  /** Set when the tab words the problem itself (fullTextSearch.semantic.problem.*). */
+  problemCode?: string | null
 }
 
 export interface SemanticFeedbackState {

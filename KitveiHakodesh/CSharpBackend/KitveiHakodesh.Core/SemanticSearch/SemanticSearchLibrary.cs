@@ -126,7 +126,7 @@ public sealed class SemanticSearchLibrary : IDisposable
         {
             s.AvailableTag = release.Tag;
             s.AvailableBytes = release.Segment.Size;
-            s.UpdateAvailable = !pack.Fits;
+            s.UpdateAvailable = !pack.Fits && !OtzariaSemanticPack.HoldsAnotherAppsSet(dbPath);
         }
         lock (_lock) s.Ready = _searcher != null && string.Equals(_searcherDb, dbPath, StringComparison.Ordinal);
         return s;
@@ -349,6 +349,7 @@ public sealed class SemanticSearchLibrary : IDisposable
     /// <summary>Otzaria's model and the vectors of the library's version, where Otzaria keeps them.</summary>
     private async Task InstallOtzariaAsync(string dbPath, CancellationToken ct)
     {
+        OtzariaSemanticPack.RefuseAnotherAppsSet(dbPath);
         var release = await OtzariaSemanticPack.FindAsync(_http, OtzariaSemanticPack.LibraryVersion(dbPath), ct).ConfigureAwait(false);
         _otzariaRelease = release;
         if (release == null) { Report(new SemanticPackProgress { Phase = "none" }); return; }

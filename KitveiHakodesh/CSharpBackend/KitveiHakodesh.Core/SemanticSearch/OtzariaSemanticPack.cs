@@ -48,6 +48,8 @@ public static class OtzariaSemanticPack
 }
 """;
     private const long VectorsChunkingIdentity = 320260894818558297;
+    /// <summary><see cref="SemanticPackStatus.ProblemCode"/>: the installed set is of a model this app does not search with.</summary>
+    public const string OtherModelCode = "otzariaOtherModel";
     private const string VectorsTagPrefix = "vectors-qa491-windows-";
 
     /// <summary>The model release Otzaria installs (name, size, sha256).</summary>
@@ -95,13 +97,51 @@ public static class OtzariaSemanticPack
             var root = doc.RootElement;
             int version = root.GetProperty("library_version").GetInt32();
             bool ofModel = root.TryGetProperty("identity", out var id) && id.TryGetProperty("model", out var m)
-                && m.TryGetProperty("chunking_identity", out var c) && c.GetInt64() == VectorsChunkingIdentity;
+                && IsOfModel(m, VectorsIdentityJson);
             return (version, ofModel);
         }
-        catch (Exception e) when (e is IOException or JsonException or KeyNotFoundException or InvalidOperationException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or JsonException or KeyNotFoundException or InvalidOperationException or UnauthorizedAccessException or FormatException)
         {
             return (0, false);
         }
+    }
+
+    /// <summary>
+    /// Whether a set's model identity is the one of <paramref name="modelJson"/>, as the engine's install compares them:
+    /// every field equal, the model's query packages all among the set's. The chunking identity alone does not tell:
+    /// Otzaria's models share text recipes (round 2 and QA491 have the same one).
+    /// </summary>
+    internal static bool IsOfModel(JsonElement setModel, string modelJson)
+    {
+        using var doc = JsonDocument.Parse(modelJson);
+        foreach (var wanted in doc.RootElement.EnumerateObject())
+        {
+            if (!setModel.TryGetProperty(wanted.Name, out var got)) return false;
+            if (wanted.Name == "query_packages")
+            {
+                static IEnumerable<string?> Checksums(JsonElement packages) =>
+                    packages.EnumerateArray().Select(p => p.GetProperty("checksum").GetString());
+                if (Checksums(wanted.Value).Except(Checksums(got)).Any()) return false;
+            }
+            else if (!string.Equals(got.GetRawText(), wanted.Value.GetRawText(), StringComparison.Ordinal)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// True when the folder holds a vector set that is not of this app's model (or cannot be read) and the folder is
+    /// another app's: installing there would take that app off its own model, so nothing is ever installed over it.
+    /// </summary>
+    public static bool HoldsAnotherAppsSet(string dbPath) =>
+        SemanticSearchLibrary.LibraryKind(dbPath) != "own"
+        && (File.Exists(Path.Combine(VectorsDir(dbPath), "CURRENT")) || File.Exists(Path.Combine(VectorsDir(dbPath), "PREVIOUS")))
+        && !InstalledVectors(dbPath).OfModel;
+
+    /// <summary>Throws when <see cref="HoldsAnotherAppsSet"/>: asked before the download and again right before the install.</summary>
+    public static void RefuseAnotherAppsSet(string dbPath)
+    {
+        if (HoldsAnotherAppsSet(dbPath))
+            throw new InvalidOperationException("Otzaria's own vectors of another model are installed here; they are not replaced");
     }
 
     /// <summary>The pack status of an Otzaria library, in the shape the tab shows.</summary>
@@ -118,7 +158,11 @@ public static class OtzariaSemanticPack
             DbLibrary = library > 0 ? "v" + library.ToString(CultureInfo.InvariantCulture) : "",
         };
         s.Fits = s.Installed && ofModel && version == library;
-        if (version > 0 && !ofModel) s.Problem = "The installed vectors are of another Otzaria model";
+        if (HoldsAnotherAppsSet(dbPath))
+        {
+            s.Problem = "The installed vectors are of another Otzaria model";
+            s.ProblemCode = OtherModelCode;
+        }
         try { if (Directory.Exists(s.IndexDir)) s.Bytes = new DirectoryInfo(Path.Combine(s.IndexDir, "segments")).EnumerateFiles().Sum(f => f.Length); }
         catch (IOException) { }
         return s;
@@ -376,6 +420,7 @@ public static class OtzariaSemanticPack
             File.Delete(part2 + ".resume.json");
 
             p.Phase = "unpacking"; report(p);
+            RefuseAnotherAppsSet(dbPath); // the other app may have switched its model during the download
             closeVectors();
             string vectors = VectorsDir(dbPath);
             Directory.CreateDirectory(vectors);
