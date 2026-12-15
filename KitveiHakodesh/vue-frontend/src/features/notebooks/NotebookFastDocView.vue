@@ -18,6 +18,7 @@ import { t } from '@/i18n'
 import FastDocViewPage from '@/features/fast-doc-view/FastDocViewPage.vue'
 import FastDocViewRibbon from '@/features/fast-doc-view/ribbon/FastDocViewRibbon.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { rememberEditing } from '@/features/fast-doc-view/fastDocViewFileEditing'
 import { provideFileSaving } from '@/features/fast-doc-view/fastDocViewFileSaving'
 import { pickDocxSavePath } from '@/webview-host/bridge'
@@ -487,15 +488,21 @@ useEventListener(hostWindow, 'pagehide', () => {
   flushEditor().then(() => notebook.leave()).catch(reportSaveFailed)
 })
 
+const paneNavigation = usePaneNavigation()
+useEventListener(hostWindow, 'keydown', saveNow)
 function saveNow(event: KeyboardEvent) {
-  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.code !== 'KeyS') return
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.code !== 'KeyS' || event.defaultPrevented || savingAs.value) return
+  // nothing has the focus (just opened, a dialog answered): the pane that takes the page keys saves, never behind an open dialog
+  const { document } = hostWindow
+  const inside = !!rootElement.value?.contains(event.target as Node | null)
+  if (!inside && (event.target !== document.body || paneNavigation.takesKeys === false || document.querySelector('[aria-modal="true"]'))) return
   event.preventDefault()
   flushEditor().then(() => notebook.save()).catch(reportSaveFailed)
 }
 </script>
 
 <template>
-  <div class="notebook-fast-doc-view" ref="rootElement" :inert="savingAs" @keydown="saveNow" @input="noteTyped" @compositionend="noteTyped">
+  <div class="notebook-fast-doc-view" ref="rootElement" :inert="savingAs" @input="noteTyped" @compositionend="noteTyped">
     <ConfirmDialog
       v-if="askingDelete" :title="$t('notebooks.delete.title', { title: props.location.title })" :desc="$t('notebooks.delete.text')"
       :extra-label="$t('notebooks.delete.recycle')" :confirm-label="$t('notebooks.delete.permanent')" enter-action="extra" take-focus
