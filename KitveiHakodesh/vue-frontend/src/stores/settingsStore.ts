@@ -1,4 +1,3 @@
-import { allHostWindows } from '@/composables/detachedWindow/hostWindow'
 import { defineStore } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Ref } from 'vue'
@@ -136,7 +135,7 @@ const KEYS = {
   SETTINGS_FILE_SEARCH_SORT_ORDER: 'fileSearch.sortOrder',
   SETTINGS_ERROR_REPORT_EMAIL: 'errorReport.senderEmail',
 } as const
-import { getHbLocalFolderFromRegistry, setHbLocalFolderInRegistry, hasNativeChromeTabs, setPageZoom } from '@/webview-host/bridge'
+import { getHbLocalFolderFromRegistry, setHbLocalFolderInRegistry, hasAppZoom, hasNativeChromeTabs, setPageZoom } from '@/webview-host/bridge'
 import { wordLinkTargetsForOpenBook } from '@/features/book-view/lines/bookWordLinkTargets'
 import { normalizeCopyFlags } from '@/features/book-view/copyFlagExclusivity'
 import {
@@ -690,7 +689,7 @@ export const useSettingsStore = defineStore('settings', () => {
     style.setProperty('--commentary-line-height', commentaryLinePadding.value.toString())
     style.setProperty('--lines-content-max-width', readingColumnMaxWidth(linesContentMaxWidth.value))
     // The reading column's width and side padding divide by it: the app zoom scales the text, not its margins.
-    style.setProperty('--app-zoom', appZoom.value.toString())
+    style.setProperty('--app-zoom', hasAppZoom ? appZoom.value.toString() : '1')
     document.documentElement.setAttribute('data-pdf-filters', pdfPageFilters.value ? 'true' : 'false')
     applyPageNumberPlace()
     applyPdfPaperColor()
@@ -700,17 +699,13 @@ export const useSettingsStore = defineStore('settings', () => {
 
   let appliedAppZoom: number | null = null
   /**
-   * The app's zoom. In the app the host sets it as the browser's page zoom, so whatever is drawn outside
-   * #app (menus, dialogs, toasts) scales too. A plain browser has no such control: #app's CSS zoom, in every window.
+   * The app's zoom: the host sets it as the browser's page zoom, so whatever is drawn outside #app (menus,
+   * dialogs, toasts) scales too. A plain browser has none (hasAppZoom).
    */
   function applyAppZoom() {
     if (appliedAppZoom === appZoom.value) return
     appliedAppZoom = appZoom.value
-    if (setPageZoom(appZoom.value)) return
-    for (const host of allHostWindows()) {
-      const app = host.document.getElementById('app')
-      if (app) app.style.zoom = appZoom.value.toString()
-    }
+    setPageZoom(appZoom.value)
   }
 
   // ── Init ──────────────────────────────────────────────────────────────────

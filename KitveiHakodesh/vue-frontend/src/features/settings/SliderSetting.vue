@@ -20,6 +20,7 @@ const props = defineProps<{
    * put and the same size on screen while the page resizes behind it.
    */
   floatWhileDragging?: boolean
+  disabled?: boolean
 }>()
 const emit = defineEmits<{ 'update:modelValue': [number] }>()
 
@@ -73,14 +74,14 @@ function valueAt(pointerX: number): number {
 }
 
 function onPointerDown(e: PointerEvent) {
-  if (!props.floatWhileDragging || e.button !== 0) return
+  if (!props.floatWhileDragging || props.disabled || e.button !== 0) return
   const control = controlRef.value
   if (!control) return
   e.preventDefault()
   startRatio = pixelRatio()
   floatZoom.value = 1
   track = null
-  // Viewport rect after any zoom on #app: the floating copy, outside #app, sits exactly here.
+  // Viewport rect: the floating copy, outside #app, sits exactly here.
   const r = control.getBoundingClientRect()
   floatRect.value = { top: r.top, left: r.left, width: r.width, height: r.height }
   rtl = hostWindow.getComputedStyle(control).direction === 'rtl'
@@ -108,7 +109,7 @@ useEventListener(hostWindow, 'blur', endFloat)
 </script>
 
 <template>
-  <div v-if="cardStyle" class="setting-row-item card-slider">
+  <div v-if="cardStyle" class="setting-row-item card-slider" :class="{ 'is-disabled': disabled }">
     <div class="card-slider-text">
       <label class="setting-label">{{ label }}</label>
       <span v-if="hint" class="card-slider-hint">{{ hint }}</span>
@@ -127,6 +128,7 @@ useEventListener(hostWindow, 'blur', endFloat)
         :min="min"
         :max="max"
         :step="step"
+        :disabled="disabled"
         :style="{ '--fill': `${fill}%` }"
         @input="onInput"
       />
@@ -162,7 +164,7 @@ useEventListener(hostWindow, 'blur', endFloat)
     </Teleport>
   </div>
 
-  <div v-else class="setting-row setting-row-item">
+  <div v-else class="setting-row setting-row-item" :class="{ 'is-disabled': disabled }">
     <div class="setting-header">
       <label class="setting-label">{{ label }}<HintIcon v-if="hint" :hint="hint" /></label>
       <span class="value">{{ display }}</span>
@@ -174,12 +176,20 @@ useEventListener(hostWindow, 'blur', endFloat)
       :min="min"
       :max="max"
       :step="step"
+      :disabled="disabled"
       @input="onInput"
     />
   </div>
 </template>
 
 <style scoped>
+.is-disabled {
+  opacity: 0.4;
+}
+.is-disabled input {
+  pointer-events: none;
+}
+
 /* ── Settings page ── */
 .card-slider {
   display: flex;
@@ -215,7 +225,7 @@ useEventListener(hostWindow, 'blur', endFloat)
   min-width: 200px;
 }
 /* While dragging, the in-page control keeps its space but is hidden; the floating copy
-   (teleported to <body>, outside the app zoom) is what the user sees and drags. */
+   (teleported to <body>, outside #app) is what the user sees and drags. */
 .card-slider-control.lifted {
   visibility: hidden;
 }

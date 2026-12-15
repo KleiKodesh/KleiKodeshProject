@@ -1399,14 +1399,12 @@ export function setTheme(
   }).catch(logged('bridge: setTheme'))
 }
 
-/**
- * The app zoom, for the host to set as the browser's own page zoom on every window of this page
- * (AppViewerZoom.cs). False outside the app: there is no host to do it.
- */
-export function setPageZoom(zoom: number): boolean {
-  if (typeof window.__webviewAction !== 'function') return false
-  action('setPageZoom', { zoom }).catch(logged('bridge: setPageZoom'))
-  return true
+/** The host can zoom the page (desktop app, Word pane). A plain browser has no app zoom: only its own Ctrl+Plus. */
+export const hasAppZoom = hasHostBridge
+
+/** The app zoom, for the host to set as the browser's own page zoom on every window of this page (AppViewerZoom.cs). */
+export function setPageZoom(zoom: number): void {
+  if (hasAppZoom) action('setPageZoom', { zoom }).catch(logged('bridge: setPageZoom'))
 }
 
 // ── Native chrome tabs mirror ────────────────────────────────────────────────

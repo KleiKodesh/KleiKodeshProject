@@ -106,8 +106,6 @@ export function openDetachedWindow(
   mountElement.id = 'app'
   mountElement.style.cssText =
     'position:fixed;inset:0;display:flex;flex-direction:column;background:var(--bg-primary);color:var(--text-primary)'
-  // A plain browser's app zoom (in the app the host zooms the window). After cssText, which replaces the whole style.
-  mountElement.style.zoom = window.document.getElementById('app')?.style.zoom ?? ''
   popupDocument.body.appendChild(mountElement)
 
   let closedByUs = false

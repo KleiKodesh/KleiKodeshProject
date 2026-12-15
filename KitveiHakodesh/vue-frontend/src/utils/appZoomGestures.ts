@@ -1,5 +1,6 @@
 import { getActivePinia } from 'pinia'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { hasAppZoom } from '@/webview-host/bridge'
 
 /** The settings page's app zoom range and step (SettingsPageThemeAndApplicationSection's slider). */
 const APP_ZOOM_MIN = 0.5
@@ -17,9 +18,10 @@ function setAppZoom(next: number): void {
  * Zoom gestures (Ctrl+wheel, trackpad pinch, Ctrl+±/0) that no view handled itself - book view, search
  * results, PDF and the like zoom their own content and cancel the event - change the app zoom from
  * the settings page, so the browser never zooms the page on its own. Views listen on their element
- * or document, which runs before this window-level listener.
+ * or document, which runs before this window-level listener. A plain browser has no app zoom: its own zoom is left to work.
  */
 export function installAppZoomGestures(host: Window): void {
+  if (!hasAppZoom) return
   host.addEventListener('wheel', (event) => {
     if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || !getActivePinia()) return
     event.preventDefault()

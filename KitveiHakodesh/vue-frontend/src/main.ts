@@ -46,7 +46,7 @@ performance.mark('kh:main')
 installErrorConsole(window)
 onDetachedWindowOpened(installErrorConsole)
 
-// Zoom gestures no view handled zoom the whole app (the settings page's zoom), never the browser's own.
+// Zoom gestures no view handled zoom the whole app (the settings page's zoom), never the browser's own (a plain browser: its own).
 installAppZoomGestures(window)
 onDetachedWindowOpened(installAppZoomGestures)
 

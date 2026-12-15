@@ -9,7 +9,7 @@ import ToggleGroup from './ToggleGroup.vue'
 import ThemePicker from './ThemePicker.vue'
 import ThemeBackgroundTintSlider from './ThemeBackgroundTintSlider.vue'
 import UiLanguageToggle from './UiLanguageToggle.vue'
-import { hasNativeChromeTabs } from '@/webview-host/bridge'
+import { hasAppZoom, hasNativeChromeTabs } from '@/webview-host/bridge'
 
 const settings = useSettingsStore()
 const { appZoom, newTabPage, scrollbarsHidden, showRecentlyOpened, showFrequentFolders, selectionToolbarEnabled } = storeToRefs(settings)
@@ -60,8 +60,10 @@ function applyDarkMode(value: boolean) {
       id="nav-app-zoom"
       :data-nav-label="$t('settings.theme.zoom')"
       :label="$t('settings.theme.zoom')"
-      v-model="appZoom"
+      :model-value="hasAppZoom ? appZoom : 1"
+      :disabled="!hasAppZoom"
       float-while-dragging
+      @update:model-value="appZoom = $event"
       :min="0.5"
       :max="1.5"
       :step="0.05"
