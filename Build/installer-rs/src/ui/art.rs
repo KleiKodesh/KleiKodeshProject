@@ -6,6 +6,7 @@ use crate::i18n::Text;
 
 pub const KLEIKODESH_LOGO: &[u8] = include_bytes!("../../images/kleikodesh-logo.png");
 pub const TUTOR_LOGO: &[u8] = include_bytes!("../../images/tutor.png");
+pub const OTZARIA_LOGO: &[u8] = include_bytes!("../../images/otzaria.png");
 
 /// One screenshot in its four looks: Hebrew light, Hebrew dark, English light, English dark.
 pub type Shot = [&'static [u8]; 4];
@@ -45,7 +46,7 @@ pub static ADDIN_SLIDES: [Slide; 8] = [
 
 /// Kitvei Hakodesh's gallery.
 pub static KITVEI_SLIDES: [Slide; 9] = [
-    Slide { title: Text::new("מבית אוצריא", "By Otzaria"), shot: shot!("kitvei-home") },
+    Slide { title: Text::new("ספריה תורנית מבית אוצריא", "A Torah library by Otzaria"), shot: shot!("kitvei-home") },
     Slide { title: Text::new("עיון בספר", "Reading a book"), shot: shot!("kitvei-book") },
     Slide { title: Text::new("חיפוש בכל הספרייה", "Search the whole library"), shot: shot!("kitvei-search") },
     Slide { title: Text::new("חיפוש קבצים במחשב", "Find files on this computer"), shot: shot!("kitvei-filesearch") },

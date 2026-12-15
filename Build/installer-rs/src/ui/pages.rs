@@ -334,7 +334,21 @@ impl<'a> P<'a> {
                 c.image(R::new(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0), png, 255, Some((r, 6.0)));
             })
             .opacity(if selected { 1.0 } else { 0.45 });
-        let caption = t_(caption, 12.0, t.muted).align(self.start()).elide().node();
+        // Kitvei Hakodesh's first caption says it is by Otzaria: their logo goes beside it, and the
+        // text is a little smaller so the whole sentence fits the card.
+        let by_otzaria = id == "kitvei" && at == 0;
+        let caption_size = match (by_otzaria, app.updating) {
+            (true, true) => 10.0,
+            (true, false) => 11.5,
+            _ => 12.0,
+        };
+        let caption = t_(caption, caption_size, t.muted).align(self.start()).elide();
+        let caption = if by_otzaria {
+            let logo = Node::sized(16.0, 16.0).paint(|c, r| c.image(r, art::OTZARIA_LOGO, 255, None));
+            Node::hbox(3.0, NONE, Align::Stretch, self.row(vec![self.vcenter(logo), caption.vcenter().node().hstretch(1.0)]))
+        } else {
+            caption.node()
+        };
         // Gallery position: the current dot is long (its width animates in 150 ms).
         let progress = if app.animate { (app.gallery_moved.elapsed().as_secs_f32() / 0.15).min(1.0) } else { 1.0 };
         let prev = (at + slides.len() - 1) % slides.len();
