@@ -94,6 +94,22 @@ export function useFastDocViewPagedEditing(options: {
     }
   }
   useEventListener(hostWindow.document, 'selectionchange', showCaret)
+  // A page typed into taken out of the document (its replacement drawn, the old one let go): the DOM collapses the caret to
+  // the scroller's content, outside every block - put back on the typed row at once, before the next key looks for it
+  // (else that key finds no caret and goes through the model: run 49468951366, 'caret lost' at windowed-scroller-content)
+  // Only that collapse: a collapsed caret on the scroller's content itself, no mouse button down (a click or drag of the
+  // user's own, select all on the host root and the virtual selections are left alone).
+  let buttonsDown = 0
+  useEventListener(hostWindow.document, 'pointerdown', (event: PointerEvent) => { buttonsDown = event.buttons }, { capture: true })
+  useEventListener(hostWindow.document, 'pointerup', (event: PointerEvent) => { buttonsDown = event.buttons }, { capture: true })
+  useEventListener(hostWindow.document, 'selectionchange', () => {
+    const selection = hostWindow.getSelection()
+    const anchor = selection?.anchorNode
+    const root = options.host.value
+    if (buttonsDown || !selection?.isCollapsed || !anchor || anchor === root || !root?.contains(anchor)) return
+    if (!(anchor as Element).classList?.contains('windowed-scroller-content')) return
+    options.editor()?.keepCaret()
+  })
 
   /** A page drawn: its blocks are text roots, the rest locked; the caret put back if its page was the one drawn again. */
   function pageFilled(page: HTMLElement): void {
