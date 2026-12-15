@@ -652,7 +652,16 @@ export function useFastDocViewEditor(options: {
       const collapsed = start.block === end.block && start.offset === end.offset
       if (!collapsed && type.startsWith('delete')) return replace(start, end, '')
       switch (type) {
-        case 'insertText': case 'insertReplacementText': return replace(start, end, data)
+        case 'insertText': case 'insertReplacementText': {
+          if (!collapsed || /[\r\n]/.test(data)) { modelTypedTo = null; return replace(start, end, data) }
+          // VS Code's typing merge: replayed keys typed on one after another are one undo step; a caret format set
+          // here meanwhile (Ctrl+B right after them) goes on this text, in the same edit
+          const pendingFormat = caretFormatAt(start)
+          if (pendingFormat) caretFormat = null
+          const after = await replace(start, end, data, undefined, { ...continuingTyping(start, data), ...(pendingFormat ? caretFormatFields(pendingFormat) : {}) })
+          typedInModel(after, data)
+          return after
+        }
         case 'insertFromPaste': case 'insertFromDrop': return insertLines(start, end, data)
         case 'insertLineBreak': return replace(start, end, '\n')
         case 'insertParagraph': return replaceLines(start, end, ['', ''])
@@ -663,7 +672,7 @@ export function useFastDocViewEditor(options: {
           console.warn('[FastDocView] a queued input of an unknown kind was dropped', type)
           return null
       }
-    })
+    }, type === 'insertText' || type === 'insertReplacementText')
   }
   const replay = new FastDocViewInputReplay<FastDocViewReplayedInput>(() => startPending || awaitingCaret > 0 || pendingInputs > 0, () => new Promise((resolve) => hostWindow.requestAnimationFrame(resolve)), typeReplayed)
 
