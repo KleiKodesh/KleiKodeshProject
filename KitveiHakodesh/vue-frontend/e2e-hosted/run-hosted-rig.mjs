@@ -78,7 +78,8 @@ const requireAll = flag('--require-all')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
 const apiBigPdf = option('--big-pdf', null)
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kh-hosted-rig-'))
+// the long path: a runner's temp folder is named in the short form (RUNNER~1), which the service refuses for a file to open
+const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'kh-hosted-rig-')))
 const serviceBuildDir = aot
   ? path.join(root, 'aot-service')
   : path.resolve(option('--service-dir', path.join(backendDir, 'KitveiHakodeshService', 'bin', 'Release', 'net10.0-windows')))
