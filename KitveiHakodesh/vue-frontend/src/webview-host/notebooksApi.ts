@@ -165,8 +165,8 @@ export type FastDocViewParagraphStyleId = 'Normal' | 'Heading1' | 'Heading2' | '
 /**
  * Paragraph properties (w:pPr), twips. alignment: ST_Jc 'left' | 'center' | 'right' | 'both', logical (left = the paragraph's start,
  * as the renderer reads w:jc), '' removes it. indentSteps: Increase (+1) / Decrease (-1) Indent (a list item changes level).
- * firstLine: negative = hanging. shading: RRGGBB, '' removes. borders: 'none' or sides with + / -, e.g. 'bottom+,top-' (left = start).
- * list: 'none', 'bullet:<char>', 'number:<ST_NumberFormat>:<lvlText>', 'multilevel:decimal|outline|hebrew'.
+ * firstLine: negative = hanging. shading: RRGGBB, '' removes. borders: 'none' or sides with + / -, e.g. 'bottom+,top-' (left / right: the physical sides).
+ * list: 'none', 'bullet:<char>', 'number:<ST_NumberFormat>:<lvlText>' ('continue:' before it joins any number list above), 'multilevel:decimal|outline|hebrew'.
  */
 export interface FastDocViewParagraphFormat {
   alignment?: 'left' | 'center' | 'right' | 'both' | ''

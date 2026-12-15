@@ -6,7 +6,8 @@
  * Shift) are matched on the editing host, as the Font group's.
  *
  * Alignment: Word's buttons are visual (Align Left draws the text at the left); w:jc is logical as the renderer reads it (left =
- * the paragraph's start), so a right-to-left paragraph's Align Right writes 'left'. Borders' left / right likewise.
+ * the paragraph's start), so a right-to-left paragraph's Align Right writes 'left'. Borders' left / right are the physical sides
+ * in a right-to-left paragraph too (measured in Word, FastDocView NOTES "Home > Paragraph").
  */
 import { ref, shallowRef, watch, type Ref } from 'vue'
 import { useDebounceFn, useEventListener } from '@vueuse/core'
@@ -15,6 +16,7 @@ import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { logged } from '@/utils/errorLog'
 import type { FastDocViewParagraphFormat, FastDocViewParagraphLooks } from '@/webview-host/notebooksApi'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
+import { useFastDocViewSpaceMarks } from './useFastDocViewSpaceMarks'
 import './fastDocViewMarks.css'
 
 export type FastDocViewParagraphEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
@@ -47,7 +49,7 @@ export const NUMBER_LIBRARY = [
 export const MULTILEVEL_LIBRARY = [
   { scheme: 'decimal', sample: ['1.', '1.1.', '1.1.1.'] },
   { scheme: 'outline', sample: ['1)', 'a)', 'i)'] },
-  { scheme: 'hebrew', sample: ['א.', '1.', 'i.'] },
+  { scheme: 'hebrew', sample: ['א.', 'א.1.', 'א.1.א.'] },
 ] as const
 /** Word's Line and Paragraph Spacing menu. */
 export const LINE_SPACINGS = [1, 1.15, 1.5, 2, 2.5, 3] as const
@@ -66,9 +68,10 @@ export function useFastDocViewParagraph(options: {
 
   /** The look of the paragraph the selection starts in. */
   const looks = shallowRef<FastDocViewParagraphLooks | null>(null)
-  /** Show / hide ¶ (Ctrl+Shift+8): the paragraph marks drawn. */
+  /** Show / hide ¶ (Ctrl+Shift+8): the paragraph marks, spaces and tabs drawn. */
   const showMarks = ref(false)
   watch([showMarks, host], ([shown, element]) => element?.classList.toggle('fdv-show-marks', shown), { immediate: true })
+  useFastDocViewSpaceMarks(host, showMarks)
 
   let asked = 0
   const refresh = useDebounceFn(async () => {
@@ -117,14 +120,15 @@ export function useFastDocViewParagraph(options: {
 
   function setDirection(rtl: boolean) { apply({ rightToLeft: rtl }) }
 
-  /** Bullets / Numbering pressed: a list item of that kind loses it (Word's toggle), any other paragraph gets the last list used. */
+  /** Bullets / Numbering pressed: a list item of that kind loses it (Word's toggle), any other paragraph gets the last list used
+   *  (Numbering joins the number list of the paragraph above, as Word's button). */
   const lastBullet = ref<string>(BULLET_LIBRARY[0])
   const lastNumber = ref<{ format: string; text: string }>({ format: NUMBER_LIBRARY[0].format, text: NUMBER_LIBRARY[0].text })
   function toggleBullets() {
     apply({ list: looks.value?.listKind === 'bullet' ? 'none' : `bullet:${lastBullet.value}` })
   }
   function toggleNumbering() {
-    apply({ list: looks.value?.listKind === 'number' ? 'none' : `number:${lastNumber.value.format}:${lastNumber.value.text}` })
+    apply({ list: looks.value?.listKind === 'number' ? 'none' : `continue:number:${lastNumber.value.format}:${lastNumber.value.text}` })
   }
   function applyBullet(bullet: string | null) {
     if (bullet) lastBullet.value = bullet
@@ -143,7 +147,8 @@ export function useFastDocViewParagraph(options: {
   }
 
   function lineSpacing(multiple: number) { apply({ line: Math.round(240 * multiple), lineRule: 'auto' }) }
-  /** Add / Remove Space Before / After Paragraph: 12 pt added, or the space taken away (Word's amount from memory, not checked). */
+  /** Add / Remove Space Before / After Paragraph: 12 pt added, or the space taken away (before: Word's
+   *  OpenOrCloseUp, measured; after: no source found for Word's amount). */
   function toggleSpace(side: 'before' | 'after') {
     const has = side === 'before' ? (looks.value?.spaceBefore ?? 0) > 0 : (looks.value?.spaceAfter ?? 0) > 0
     apply(side === 'before' ? { spaceBefore: has ? 0 : 240 } : { spaceAfter: has ? 0 : 240 })
@@ -155,12 +160,11 @@ export function useFastDocViewParagraph(options: {
     apply({ shading: fill })
   }
 
-  /** A border choice made logical (left / right are visual on the button) and toggled from the paragraph's sides. */
+  /** A border choice, toggled from the paragraph's sides. */
   const lastBorder = ref<BorderChoice>('bottom')
   function border(choice: BorderChoice) {
     lastBorder.value = choice
     const has = new Set(looks.value?.borders ?? [])
-    const logical = (side: 'left' | 'right') => (side === 'left') !== rightToLeft() ? 'left' : 'right'
     const sides = (names: string[], on: boolean) => names.map((name) => `${name}${on ? '+' : '-'}`).join(',')
     switch (choice) {
       case 'none': return apply({ borders: 'none' })
@@ -170,21 +174,16 @@ export function useFastDocViewParagraph(options: {
         return apply({ borders: sides(outside, !outside.every((side) => has.has(side))) })
       }
       case 'inside': return apply({ borders: sides(['between'], !has.has('between')) })
-      default: {
-        const side = choice === 'left' || choice === 'right' ? logical(choice) : choice
-        return apply({ borders: sides([side], !has.has(side)) })
-      }
+      default: return apply({ borders: sides([choice], !has.has(choice)) })
     }
   }
   function borderLit(choice: BorderChoice): boolean {
     const has = new Set(looks.value?.borders ?? [])
-    const logical = (side: 'left' | 'right') => (side === 'left') !== rightToLeft() ? 'left' : 'right'
     switch (choice) {
       case 'none': return has.size === 0
       case 'all': return ['top', 'bottom', 'left', 'right', 'between'].every((side) => has.has(side))
       case 'outside': return ['top', 'bottom', 'left', 'right'].every((side) => has.has(side))
       case 'inside': return has.has('between')
-      case 'left': case 'right': return has.has(logical(choice))
       default: return has.has(choice)
     }
   }

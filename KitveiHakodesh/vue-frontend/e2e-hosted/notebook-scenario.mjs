@@ -701,7 +701,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
         const el = [...document.querySelectorAll('[data-fast-doc-view-text-root] :is(p,h1,h2,h3)')].find((p) => p.textContent.includes(t))
         if (!el) return null
         const style = getComputedStyle(el)
-        return { align: style.textAlign, dir: style.direction, marker: el.querySelector('.list-marker')?.textContent ?? null, background: style.backgroundColor, after: getComputedStyle(el, '::after').content }
+        return { align: style.textAlign, dir: style.direction, marker: el.querySelector('.list-marker')?.textContent ?? null, background: style.backgroundColor }
       }, text)
       // Sort over the three (Word: Sort A to Z)
       await selectLast3()
@@ -719,9 +719,27 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       const others = await blockOf('פסקהאאא')
       if (others?.align === 'center') throw new Error('Ctrl+E with a caret centered another paragraph')
       await step('Ctrl+Shift+8', () => page.keyboard.press('Control+Shift+Digit8'))
-      const marks = (await blockOf('פסקהגגג'))?.after
-      if (!marks?.includes('\u00b6')) throw new Error(`Ctrl+Shift+8 drew no paragraph mark (::after ${marks})`)
+      const pilcrow = () => page.evaluate(() => decodeURIComponent(getComputedStyle([...document.querySelectorAll('[data-fast-doc-view-text-root]')].find((r) => r.textContent.includes('פסקהגגג')).parentElement, '::after').maskImage).includes('\u00b6'))
+      await waitFor('Ctrl+Shift+8: the paragraph mark drawn', pilcrow, 10_000)
+      // spaces and a tab drawn too (a mask over the block), the text, the caret and the DOM inside the paragraph as they were
+      const spaced = ' רווח\tועוד'
+      await page.keyboard.type(' רווח', { delay: 10 })
+      await page.keyboard.insertText('\t')
+      await page.keyboard.type('ועוד', { delay: 10 })
+      await settle(); await idle()
+      const spaces = () => page.evaluate(() => {
+        const root = [...document.querySelectorAll('[data-fast-doc-view-text-root]')].find((r) => r.textContent.includes('ועוד'))
+        if (!root) return null
+        const mask = decodeURIComponent(getComputedStyle(root.parentElement, '::after').maskImage)
+        return { drawn: (mask.match(/h0/g) ?? []).length, tabs: (mask.match(/H[-\d.]+m/g) ?? []).length, html: root.innerHTML, text: root.textContent }
+      })
+      const withMarks = await waitFor('the spaces drawn', async () => { const s = await spaces(); return s?.drawn === 1 && s.tabs === 1 ? s : null }, 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await spaces())?.slice(0, 600)}`) })
       await page.keyboard.press('Control+Shift+Digit8')
+      await waitFor('the space marks gone', async () => (await spaces())?.drawn === 0, 10_000)
+      if ((await spaces()).html !== withMarks.html) throw new Error('the marks changed the paragraph\'s own HTML')
+      for (let i = 0; i < spaced.length; i++) await page.keyboard.press('Backspace')
+      await settle(); await idle()
       await step('Ctrl+Left Shift', async () => { await page.keyboard.down('Control'); await page.keyboard.down('ShiftLeft'); await page.keyboard.up('ShiftLeft'); await page.keyboard.up('Control') })
       await waitFor('left-to-right', async () => (await blockOf('פסקהגגג'))?.dir === 'ltr', 10_000)
       await step('Ctrl+Right Shift', async () => { await page.keyboard.down('Control'); await page.keyboard.down('ShiftRight'); await page.keyboard.up('ShiftRight'); await page.keyboard.up('Control') })
@@ -785,6 +803,77 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       return `sort, Hebrew numbering (${numId}), Ctrl+E/caret only, ¶ marks, Ctrl+Left/Right Shift, shading, border, 1.5, dialog, bullets + undo - in page and docx; select-all center ${selectAllCenter} ms; ${steps.join('; ')}`
     } finally {
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+    }
+  })
+
+  await check('notebook: Ctrl+R in the editor aligns right and never reloads the page (a real OS key: the browser\'s own accelerators see it)', async () => {
+    if (!process.env.CI) return { notChecked: 'a real OS key is pressed on the CI runner only' }
+    await caretToEnd()
+    const aligned = () => page.evaluate(() => { const n = getSelection()?.anchorNode; const p = (n?.nodeType === 3 ? n.parentElement : n)?.closest?.('p,h1,h2,h3'); return p ? { align: getComputedStyle(p).textAlign, dir: getComputedStyle(p).direction } : null })
+    const before = await aligned()
+    const idle = () => waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
+    let undos = 0
+    try {
+    if (before?.align !== 'center') { undos = 1; await page.keyboard.press('Control+KeyE'); await idle() }
+    await waitFor('centered first', async () => (await aligned())?.align === 'center', 10_000)
+    await page.evaluate(() => {
+      window.__ctrlRKeys = []
+      const note = (e) => { if (e.code === 'KeyR') setTimeout(() => window.__ctrlRKeys?.push({ ctrl: e.ctrlKey, prevented: e.defaultPrevented }), 0) }
+      window.addEventListener('keydown', note, { capture: true })
+      window.__ctrlROff = () => window.removeEventListener('keydown', note, { capture: true })
+    })
+    const ps = `
+Add-Type @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class K {
+  public delegate bool P(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(P p, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  public struct R { public int l, t, r, b; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+}
+'@
+$ids = @(Get-Process | Where-Object { $_.ProcessName -like 'KitveiHakodesh*' -or $_.ProcessName -eq 'msedgewebview2' } | ForEach-Object { [uint32]$_.Id })
+$script:best = [IntPtr]::Zero; $script:area = 0
+[void][K]::EnumWindows({ param($h, $l) $p = 0; [void][K]::GetWindowThreadProcessId($h, [ref]$p); if ([K]::IsWindowVisible($h) -and $ids -contains $p) { $r = New-Object K+R; [void][K]::GetWindowRect($h, [ref]$r); $a = ($r.r - $r.l) * ($r.b - $r.t); if ($a -gt $script:area) { $script:area = $a; $script:best = $h } }; $true }, [IntPtr]::Zero)
+[K]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero); [K]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+$set = [K]::SetForegroundWindow($script:best); Start-Sleep -Milliseconds 500
+$name = New-Object Text.StringBuilder 200; [void][K]::GetWindowText([K]::GetForegroundWindow(), $name, 200)
+if ([K]::GetForegroundWindow() -eq $script:best) {
+  [K]::keybd_event(0x11, 0x1D, 0, [UIntPtr]::Zero); [K]::keybd_event(0x52, 0x13, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60
+  [K]::keybd_event(0x52, 0x13, 2, [UIntPtr]::Zero); [K]::keybd_event(0x11, 0x1D, 2, [UIntPtr]::Zero)
+}
+"window $($script:best) area $($script:area) set $set foreground '$name' same $([K]::GetForegroundWindow() -eq $script:best)"`
+    const sent = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 60_000 })
+    await sleep(3000)
+    const keys = await page.evaluate(() => window.__ctrlRKeys ?? null)
+    const how = `${(sent.stdout ?? '').trim()} ${(sent.stderr ?? '').trim().slice(0, 300)}; keys ${JSON.stringify(keys)}`
+    if (keys === null) throw new Error(`Ctrl+R reloaded the page: ${how}`)
+    if (!keys.some((k) => k.ctrl)) return { notChecked: `the OS key did not reach the page: ${how}` }
+    if (!keys.every((k) => k.prevented)) throw new Error(`the editor let the key through: ${how}`)
+    await waitFor('no longer centered', async () => { const a = await aligned(); return !!a && a.align !== 'center' }, 10_000)
+    undos++
+    await waitFor('aligned to the visual right', async () => {
+      const a = await aligned()
+      return a?.align === 'right' || a?.align === (a?.dir === 'rtl' ? 'start' : 'end')
+    }, 10_000)
+    return how
+    } finally {
+      // back to how the paragraph was: each alignment made is undone
+      try {
+        await page.evaluate(() => window.__ctrlROff?.())
+        for (let i = 0; i < undos; i++) {
+          await idle()
+          await page.keyboard.press('Control+z')
+          await sleep(400)
+        }
+        await idle()
+      } catch (e) { log(`Ctrl+R check: not put back: ${e.message}`) }      // never over the check's own error
     }
   })
 
@@ -1064,6 +1153,12 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     await page.keyboard.type('בעמודים', { delay: 15 })
     await settle()
     if (!(await pageParagraphs(page)).some((p) => p.endsWith('בעמודים'))) throw new Error(`page: ${JSON.stringify(await pageParagraphs(page))}`)
+    // Show ¶ on the pages: the spaces of the page's text drawn over the page
+    const pageMarks = () => page.evaluate(() => [...document.querySelectorAll('.paged-page')].reduce((n, p) => n + (decodeURIComponent(getComputedStyle(p, '::after').maskImage).match(/h0/g) ?? []).length, 0))
+    await page.keyboard.press('Control+Shift+Digit8')
+    await waitFor('the spaces drawn on the pages', async () => (await pageMarks()) > 0, 10_000)
+    await page.keyboard.press('Control+Shift+Digit8')
+    await waitFor('the pages\' space marks gone', async () => (await pageMarks()) === 0, 10_000)
     // Enter -> the new block on a page, timed inside the page: from the keydown to the frame after the pages show it
     await page.evaluate(() => {
       const highest = () => Math.max(...[...document.querySelectorAll('.paged-block[data-block]')].map((x) => Number(x.dataset.block)))
