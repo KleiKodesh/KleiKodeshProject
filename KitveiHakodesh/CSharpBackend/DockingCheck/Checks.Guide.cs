@@ -257,7 +257,7 @@ namespace DockingCheck
         private void Buttons(string c, bool tab, TabWindow source, TabWindow target)
         {
             Rectangle frame = Frame(target);
-            var sample = new Point(frame.Left + 60, frame.Bottom - 60);
+            var sample = new Point(frame.Right - 60, frame.Bottom - 60); // the dragged window covers the left part
             Desktop.Clear();
             Raise(target);
             Color plain = PixelAt(sample);
