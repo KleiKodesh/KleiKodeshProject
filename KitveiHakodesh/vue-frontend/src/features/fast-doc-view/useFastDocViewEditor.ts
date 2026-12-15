@@ -584,9 +584,8 @@ export function useFastDocViewEditor(options: {
       else console.warn('[FastDocView] a queued format key was dropped: formatting is not supported here yet', input.type)
       return
     }
-    // Typed through the page only when the editing host has the focus and the caret is in its text: with the focus in
-    // another editable (the find box, the note editor) execCommand would type there too. Otherwise the key goes to the
-    // model at the caret's last place (VS Code types into the model, whatever the DOM does); none known: dropped, told.
+    // Typed at the drawn caret only when the editing host has the focus and the caret is in its text (the focus in the
+    // find box or the note editor: not that box's caret). Otherwise the key goes to the model at the caret's last place (VS Code types into the model, whatever the DOM does); none known: dropped, told.
     // A key that waited for an edit goes where that edit left the model's caret (VS Code: the model's cursor, not the
     // drawing's, which may lag a redraw behind); resolved when its own turn comes, after the inputs queued before it.
     if (modelCaretFor(caretMoves) && input.type !== 'deleteByCut') {
@@ -613,28 +612,17 @@ export function useFastDocViewEditor(options: {
       })
       return
     }
-    const selection = hostWindow.getSelection()
-    if ((input.type === 'deleteWordBackward' || input.type === 'deleteWordForward') && selection?.isCollapsed)
-      selection.modify('extend', input.type === 'deleteWordBackward' ? 'backward' : 'forward', 'word')
-    const command = input.type === 'insertParagraph' ? 'insertParagraph'
-      : input.type === 'insertLineBreak' ? 'insertLineBreak'
-        : input.type === 'deleteContentBackward' || input.type === 'deleteWordBackward' ? 'delete'
-          : input.type === 'deleteContentForward' || input.type === 'deleteWordForward' ? 'forwardDelete'
-            : input.type === 'insertText' || input.type === 'insertReplacementText' ? 'insertText' : null
-    // execCommand is how a page types at the caret: the browser fires beforeinput, the editor handles it as a key
-    // (a cut replayed is not: the clipboard is the user's at that moment only)
+    // a cut replayed is not typed: the clipboard is the user's at that moment only
     if (input.type === 'deleteByCut') {
       // the cut event queues its own captured range (below); a bare one cuts the selection now, queued in order
       const captured = captureSelection()
       if (captured) copyCaptured(captured, true).catch((error) => console.error('[FastDocView] a queued cut failed', error))
       return
     }
-    if (!command) { console.warn('[FastDocView] a queued input of an unknown kind was dropped', input.type); return }
-    replayReachedEditor = false
-    hostWindow.document.execCommand(command, false, input.data ?? '')
-    if (replayReachedEditor) return
-    // the browser typed nothing (no editable selection after all): the key goes to the model at the caret's place
-    typeReplayedIntoModel(input, selectionPlaces() ?? places)
+    // VS Code: a replayed key edits the model at the place read now, before anything draws it. Never execCommand: Chromium
+    // fires no beforeinput for it, so the browser drew the key unseen and the place read after it was one past the model
+    // (run 49450731951: a key sent at offset 4 of a 3-character paragraph)
+    typeReplayedIntoModel(input, places)
   }
 
   /** A replayed key typed as a model edit over [start, end) (no page typing): text, Enter, the deletes, word deletes too. */
@@ -1108,10 +1096,7 @@ export function useFastDocViewEditor(options: {
     })
   }
 
-  /** A replayed key's execCommand reached onBeforeInput (else the browser typed nothing and the replay types it itself). */
-  let replayReachedEditor = false
   function onBeforeInput(event: InputEvent) {
-    if (replay.typingNow) replayReachedEditor = true
     if (event.isComposing || event.inputType === 'insertCompositionText') return
     const type = event.inputType
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
