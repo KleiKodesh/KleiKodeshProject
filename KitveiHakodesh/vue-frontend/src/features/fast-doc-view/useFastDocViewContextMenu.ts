@@ -66,17 +66,17 @@ export function useFastDocViewContextMenu(options: {
 
   const items: ContextMenuItem[] = [
     ...(options.editing ? [
-      { label: t('bookView.edit.cut'), icon: IconCut20Regular, hideInToolbar: true, action: options.editing.cut, shortcut: 'Ctrl+X' },
-      { label: t('bookView.edit.paste'), icon: IconClipboardPaste20Regular, hideInToolbar: true, action: onPaste, shortcut: 'Ctrl+V' },
+      { label: t('bookView.edit.cut'), icon: IconCut20Regular, action: options.editing.cut, shortcut: 'Ctrl+X' },
+      { label: t('bookView.edit.paste'), icon: IconClipboardPaste20Regular, action: onPaste, shortcut: 'Ctrl+V' },
     ] as ContextMenuItem[] : []),
-    { label: t('bookView.selectAll'), icon: IconSlideTextCursor20Regular, hideInToolbar: true, action: options.selectAllInContainer, shortcut: 'Ctrl+A' },
+    { label: t('bookView.selectAll'), icon: IconSlideTextCursor20Regular, action: options.selectAllInContainer, shortcut: 'Ctrl+A' },
     { label: t('bookView.copy.copy'), icon: IconCopy20Regular, action: onCopy, shortcut: 'Ctrl+C' },
     { label: t('bookView.copy.intoWord'), icon: IconDocumentArrowRight20Regular, action: onPasteIntoWord, shortcut: 'Ctrl+Shift+V' },
     { label: t('bookView.copy.toSearch'), icon: IconSearch20Regular, action: onSearchInRepository, shortcut: 'Ctrl+Shift+C' },
     { type: 'separator' },
     {
       type: 'submenu',
-      label: t('bookView.copy.options'), icon: IconOptions20Regular,
+      label: t('bookView.copy.options'), icon: IconOptions20Regular, iconRow: true,
       items: [
         ...copyCleanMenuItems(),
       ],

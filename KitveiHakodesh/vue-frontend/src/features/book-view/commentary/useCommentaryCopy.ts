@@ -674,7 +674,7 @@ export function useCommentaryCopy(
   const annotationRow: ContextMenuItem = {
     type: 'component',
     component: BookViewAnnotationMenuRow,
-    toolbar: { icon: IconHighlight20Regular, label: t('bookView.annotation.highlight') },
+    iconRow: true, icon: IconHighlight20Regular, label: t('bookView.annotation.highlight'), needsSelection: true,
     props: {
       onHighlight: applyHighlightFromSelection,
       onClearHighlight: clearHighlightFromSelection,
@@ -686,23 +686,25 @@ export function useCommentaryCopy(
   const addNoteRow: ContextMenuItem = {
     type: 'component',
     component: BookViewAddNoteMenuRow,
-    toolbar: { icon: IconComment20Regular, label: t('bookView.annotation.addNote'), action: addNoteFromSelection },
+    iconRow: true, icon: IconComment20Regular, label: t('bookView.annotation.addNote'), needsSelection: true, action: addNoteFromSelection,
     props: { onAddNote: addNoteFromSelection },
   }
 
   const contextMenuItems: ContextMenuItem[] = [
-    { label: t('bookView.selectAll'), icon: IconSlideTextCursor20Regular, hideInToolbar: true, action: selectAllInContainer, shortcut: 'Ctrl+A' },
+    { label: t('bookView.selectAll'), icon: IconSlideTextCursor20Regular, action: selectAllInContainer, shortcut: 'Ctrl+A' },
     { label: t('bookView.copy.copy'), icon: IconCopy20Regular, action: onCopy, shortcut: 'Ctrl+C' },
     { label: t('bookView.copy.intoWord'), icon: IconDocumentArrowRight20Regular, action: onPasteIntoWord, shortcut: 'Ctrl+Shift+V' },
     { label: t('bookView.copy.toSearch'), icon: IconSearch20Regular, action: onSearchInRepository, shortcut: 'Ctrl+Shift+C' },
-    ...(onCopyLineLink ? [{ label: t('bookView.copy.link'), icon: IconLink20Regular, action: onCopyLineLink }] : []),
+    // The icon row, in this order.
+    annotationRow,
     // No Ctrl+Shift+D label: that key bookmarks the base book, not the commentary.
-    ...(onCreateBookmark ? [{ label: t('bookView.bookmarks.add'), icon: IconBookmarkAdd20Regular, action: onCreateBookmark }] : []),
+    ...(onCreateBookmark ? [{ label: t('bookView.bookmarks.add'), icon: IconBookmarkAdd20Regular, iconRow: true, action: onCreateBookmark }] : []),
     addNoteRow,
-    { type: 'separator' },
+    ...(onCopyLineLink ? [{ label: t('bookView.copy.link'), icon: IconLink20Regular, iconRow: true, action: onCopyLineLink }] : []),
+    { label: t('bookView.report.title'), icon: IconFlag20Regular, iconRow: true, action: onReportError ?? (() => {}) },
     {
       type: 'submenu',
-      label: t('bookView.copy.options'), icon: IconOptions20Regular,
+      label: t('bookView.copy.options'), icon: IconOptions20Regular, iconRow: true,
       items: [
         // Independent checkboxes — all can be active simultaneously
         {
@@ -741,10 +743,6 @@ export function useCommentaryCopy(
         ...copyCleanMenuItems(),
       ],
     },
-    { type: 'separator' },
-    { label: t('bookView.report.title'), icon: IconFlag20Regular, hideInToolbar: true, action: onReportError ?? (() => {}) },
-    { type: 'separator' },
-    annotationRow,
   ]
 
   return {

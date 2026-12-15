@@ -109,6 +109,6 @@ onBeforeUnmount(() => hostWindow.document.removeEventListener('contextmenu', onC
 </script>
 
 <template>
-  <ContextMenu ref="menuRef" :items="items" />
-  <SelectionToolbar fallback :items="items" :menu="menuRef" />
+  <ContextMenu ref="menuRef" :items="items" pin-buttons />
+  <SelectionToolbar fallback :menu="menuRef" />
 </template>

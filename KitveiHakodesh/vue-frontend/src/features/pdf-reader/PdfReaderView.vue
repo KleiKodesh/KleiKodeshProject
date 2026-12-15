@@ -744,7 +744,9 @@ const contextMenu = usePdfReaderContextMenu(container, contextMenuRef, {
   searchInLibrary: (q) => paneNavigation.openBookTarget({ route: '/search', title: t('bookView.copy.searchTabTitle', { query: q }), searchQuery: q }),
   searchInCatalog: (q) => useHostSearchStore().openCatalogSearch(q),
   noteAtSelection: notes.noteAtSelection,
+  noteAtPoint: notes.noteAtPoint,
   highlightSelection: highlightFromMenu,
+  addBookmark: () => addBookmark(),
   deleteHighlightsAt,
 })
 // Add a bookmark at the current place (toolbar button, Ctrl+Shift+D): the app's dropdown
@@ -1025,14 +1027,12 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       @rerun="ocr.rerunWithForce"
       @update:script="pdfOcrStore.setScript"
     />
-    <ContextMenu ref="contextMenuRef" :items="contextMenu.items.value" />
+    <ContextMenu ref="contextMenuRef" :items="contextMenu.items.value" pin-buttons />
     <SelectionToolbar
       :container="container"
-      :items="contextMenu.items.value"
       :menu="contextMenuRef"
       :is-blocked="() => ocr.isActive.value || editing.mode.value !== AnnotationEditorType.NONE"
       :prepare="contextMenu.prepareForSelection"
-      :max-buttons="5"
     />
     <PdfPasswordDialog
       v-if="pdf.passwordRequest.value"

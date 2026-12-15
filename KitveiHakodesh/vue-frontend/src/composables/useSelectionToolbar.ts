@@ -3,37 +3,20 @@ import { useEventListener, unrefElement, type MaybeElementRef } from '@vueuse/co
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { anyContextMenuOpen } from '@/composables/openContextMenus'
-import type { ContextMenuItem, ContextMenuTextItem, ContextMenuComponentItem } from '@/components/ContextMenu.vue'
 
 /** Marks a container that has its own selection toolbar; the app-wide fallback stays out of it. */
 export const SELECTION_TOOLBAR_OWNER_ATTRIBUTE = 'data-selection-toolbar'
 
-/** How many icon items of the context menu become toolbar buttons (the rest sit under "more"). */
-export const SELECTION_TOOLBAR_MAX_BUTTONS = 4
-
-const GAP_PX = 6
+const GAP_PX = 1
 const VIEWPORT_MARGIN_PX = 4
 
 // Keys that end a keyboard selection (Shift+arrows, Shift+Home/End, Ctrl+A).
 const SELECTION_KEYS = new Set(['Shift', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'a', 'A'])
 
-/** A toolbar button: a text item runs its action, a component item opens its component in a panel. */
-export type SelectionToolbarButton = ContextMenuTextItem | (ContextMenuComponentItem & { toolbar: NonNullable<ContextMenuComponentItem['toolbar']> })
-
-/** The context menu's icon text items and toolbar-enabled component rows - the toolbar's buttons, in menu order. */
-export function selectionToolbarButtons(items: ContextMenuItem[], maxButtons = SELECTION_TOOLBAR_MAX_BUTTONS): SelectionToolbarButton[] {
-  return items
-    .filter((item): item is SelectionToolbarButton => {
-      if (item.type === 'component') return !!item.toolbar
-      return (item.type === undefined || item.type === 'text') && !!item.icon && !item.hideInToolbar
-    })
-    .slice(0, maxButtons)
-}
-
 /**
- * A floating bar above the text selection (a "bubble menu"): shows when a mouse or keyboard
+ * The dot at the text selection's starting corner (SelectionToolbar.vue): shows when a mouse or keyboard
  * selection ends inside `container`, hides when the selection collapses, on scroll, Escape,
- * a press outside the bar, or when a right-click menu opens.
+ * a press outside the dot, or when a right-click menu opens.
  *
  * `container` null = the app-wide fallback: any page selection outside a container that has its
  * own toolbar, outside editable fields.
@@ -110,23 +93,17 @@ export function useSelectionToolbar(options: {
     const bar = options.toolbar.value
     if (!bar) return
     const { width, height } = bar.getBoundingClientRect()
-    // Above the selection's first line, centered on it; no room above → beside the selection
-    // (left of it, where a Hebrew line ends; else right of it), level with its first line.
-    const firstLine = rects.reduce((best, rect) => (rect.top < best.top ? rect : best))
-    const selLeft = Math.min(...rects.map((rect) => rect.left))
-    const selRight = Math.max(...rects.map((rect) => rect.right))
+    // A dot on the top corner where the selection starts: the right in Hebrew, the left in English.
+    const firstRect = rects.reduce((best, rect) => (rect.top < best.top ? rect : best))
+    const firstLine = rects.filter((rect) => rect.top < firstRect.bottom)
+    const startNode = range.startContainer
+    const startElement = startNode instanceof Element ? startNode : startNode.parentElement
+    const rtl = !!startElement && hostWindow.getComputedStyle(startElement).direction === 'rtl'
+    const corner = rtl ? Math.max(...firstLine.map((rect) => rect.right)) : Math.min(...firstLine.map((rect) => rect.left))
     const maxLeft = hostWindow.innerWidth - VIEWPORT_MARGIN_PX - width
     const maxTop = hostWindow.innerHeight - VIEWPORT_MARGIN_PX - height
-    const above = firstLine.top - GAP_PX - height
-    if (above >= VIEWPORT_MARGIN_PX) {
-      const centered = firstLine.left + firstLine.width / 2 - width / 2
-      left.value = Math.max(VIEWPORT_MARGIN_PX, Math.min(centered, maxLeft))
-      top.value = above
-    } else {
-      const leftSide = selLeft - GAP_PX - width
-      left.value = leftSide >= VIEWPORT_MARGIN_PX ? leftSide : Math.max(VIEWPORT_MARGIN_PX, Math.min(selRight + GAP_PX, maxLeft))
-      top.value = Math.max(VIEWPORT_MARGIN_PX, Math.min(firstLine.top, maxTop))
-    }
+    left.value = Math.max(VIEWPORT_MARGIN_PX, Math.min(corner - width / 2, maxLeft))
+    top.value = Math.max(VIEWPORT_MARGIN_PX, Math.min(firstRect.top - GAP_PX - height, maxTop))
     placed.value = true
   }
 
@@ -167,5 +144,5 @@ export function useSelectionToolbar(options: {
     selection.addRange(savedRange)
   }
 
-  return { visible, style, hide, restoreSelection }
+  return { visible, style, show: showForSelection, hide, restoreSelection }
 }

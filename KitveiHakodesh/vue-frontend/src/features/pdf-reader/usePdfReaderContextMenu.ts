@@ -1,5 +1,5 @@
 import { IconComment20Regular } from '@iconify-prerendered/vue-fluent'
-import { IconCopy20Regular, IconDocumentArrowRight20Regular, IconSearch20Regular, IconLibrary20Regular, IconImageCopy20Regular, IconHighlight20Regular, IconDelete20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconCopy20Regular, IconDocumentArrowRight20Regular, IconSearch20Regular, IconLibrary20Regular, IconImageCopy20Regular, IconHighlight20Regular, IconDelete20Regular, IconBookmarkAdd20Regular } from '@iconify-prerendered/vue-fluent'
 import { t } from '@/i18n'
 import { shallowRef, onScopeDispose, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
@@ -16,7 +16,7 @@ import { logged } from '@/utils/errorLog'
 
 /**
  * The PDF view's right-click / long-press menu (the old viewer's items): copy, copy into Word,
- * search the selection in the library / catalog, add a note on it, copy the page as an image.
+ * search the selection in the library / catalog, add a note (on it, or at the click point), copy the page as an image.
  * Copies (menu and Ctrl+C) go out as RTL Word-friendly text with the word gaps of OCR'd pages.
  */
 export function usePdfReaderContextMenu(
@@ -33,6 +33,10 @@ export function usePdfReaderContextMenu(
     deleteHighlightsAt: (rects: DOMRect[]) => (() => void) | null
     /** "Add note" for the selection as it is now: a note at its end (usePdfNotes), no highlight; null = none. */
     noteAtSelection: () => (() => void) | null
+    /** "Add note" with nothing selected: a note at the click point; null = no page there. */
+    noteAtPoint: (x: number, y: number) => (() => void) | null
+    /** The toolbar's "add bookmark": at the current place. */
+    addBookmark: () => void
   },
 ) {
   const hostWindow = useHostWindow()
@@ -80,23 +84,22 @@ export function usePdfReaderContextMenu(
     else options.searchInLibrary(query)
   }
 
-  // The book view's order: the copy actions, then add note. Selection bar: copy,
-  // add note, highlight; copy into Word, copy as image and the two searches stay in the menu only.
-  function buildItems(text: string, deleteHighlights: (() => void) | null = null): ContextMenuItem[] {
+  // The book view's order: the copy and search actions listed, then the icon row.
+  function buildItems(text: string, deleteHighlights: (() => void) | null, addNote: (() => void) | null): ContextMenuItem[] {
     const hasText = !!text.trim()
     const list: ContextMenuItem[] = []
     if (hasText) {
       list.push({ label: t('pdfReader.menu.copy'), icon: IconCopy20Regular, action: () => void copySelection(), shortcut: 'Ctrl+C' })
-      list.push({ label: t('pdfReader.menu.copyIntoWord'), icon: IconDocumentArrowRight20Regular, hideInToolbar: true, action: () => copyIntoWord(text), shortcut: 'Ctrl+Shift+V' })
-      list.push({ label: t('pdfReader.menu.searchInLibrary'), icon: IconSearch20Regular, hideInToolbar: true, action: () => searchSelection(text), shortcut: 'Ctrl+Shift+C' })
-      list.push({ label: t('pdfReader.menu.searchInCatalog'), icon: IconLibrary20Regular, hideInToolbar: true, action: () => searchSelection(text, true) })
+      list.push({ label: t('pdfReader.menu.copyIntoWord'), icon: IconDocumentArrowRight20Regular, action: () => copyIntoWord(text), shortcut: 'Ctrl+Shift+V' })
+      list.push({ label: t('pdfReader.menu.searchInLibrary'), icon: IconSearch20Regular, action: () => searchSelection(text), shortcut: 'Ctrl+Shift+C' })
+      list.push({ label: t('pdfReader.menu.searchInCatalog'), icon: IconLibrary20Regular, action: () => searchSelection(text, true) })
     }
-    list.push({ label: t('pdfReader.menu.copyPageAsImage'), icon: IconImageCopy20Regular, hideInToolbar: true, action: options.copyPageAsImage })
-    // Read where the selection ends now: clicking the menu may clear it.
-    const addNote = hasText ? options.noteAtSelection() : null
-    if (addNote) list.push({ label: t('pdfReader.notes.add'), icon: IconComment20Regular, action: addNote })
-    if (hasText) list.push({ label: t('pdfReader.edit.highlight'), icon: IconHighlight20Regular, action: options.highlightSelection })
-    if (deleteHighlights) list.push({ label: t('pdfReader.menu.deleteHighlight'), icon: IconDelete20Regular, hideInToolbar: true, action: deleteHighlights })
+    // The icon row, in the book view's order: highlight, bookmark, note, then the rest.
+    if (hasText) list.push({ label: t('pdfReader.edit.highlight'), icon: IconHighlight20Regular, iconRow: true, action: options.highlightSelection })
+    list.push({ label: t('pdfReader.panel.addBookmarkShort'), title: t('pdfReader.panel.addBookmark'), icon: IconBookmarkAdd20Regular, iconRow: true, action: options.addBookmark, shortcut: 'Ctrl+Shift+D' })
+    if (addNote) list.push({ label: t('pdfReader.notes.add'), icon: IconComment20Regular, iconRow: true, action: addNote })
+    list.push({ label: t('pdfReader.menu.copyPageAsImage'), icon: IconImageCopy20Regular, iconRow: true, action: options.copyPageAsImage })
+    if (deleteHighlights) list.push({ label: t('pdfReader.menu.deleteHighlight'), icon: IconDelete20Regular, iconRow: true, action: deleteHighlights })
     return list
   }
 
@@ -111,7 +114,9 @@ export function usePdfReaderContextMenu(
     capturedText = selectedText()
     // Read before the menu opens: the click point (a zero-size box) and the selection.
     const deleteHighlights = options.deleteHighlightsAt([new DOMRect(x, y, 0, 0), ...selectionRects()])
-    items.value = buildItems(capturedText, deleteHighlights)
+    // Read where the selection ends now: clicking the menu may clear it.
+    const addNote = capturedText.trim() ? options.noteAtSelection() : options.noteAtPoint(x, y)
+    items.value = buildItems(capturedText, deleteHighlights, addNote)
     void menuRef.value?.showAtPosition(x, y)
   }
 
@@ -126,11 +131,11 @@ export function usePdfReaderContextMenu(
     if (!options.isBlocked()) openAt(e.clientX, e.clientY)
   })
 
-  /** Builds the items for the selection as it is now (the selection toolbar, before it shows). */
+  /** Builds the items for the selection as it is now (the selection dot, before it shows). */
   function prepareForSelection() {
     capturedText = selectedText()
-    // Its "more" opens this same list: offer "Delete highlight" for highlights the selection touches.
-    items.value = buildItems(capturedText, options.deleteHighlightsAt(selectionRects()))
+    // The dot opens this same list: offer "Delete highlight" for highlights the selection touches.
+    items.value = buildItems(capturedText, options.deleteHighlightsAt(selectionRects()), options.noteAtSelection())
   }
 
   return { items, selectedText, copyIntoWord, searchSelection, prepareForSelection }

@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { ref, computed, nextTick, watch, onBeforeUnmount } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import { trackContextMenuOpen } from '@/composables/openContextMenus'
 import { IconChevronLeft16Regular, IconChevronRight16Regular } from '@iconify-prerendered/vue-fluent'
 import { useDropdownClose } from '@/composables/useDropdownClose'
+import SelectionBarButton from '@/components/SelectionBarButton.vue'
 
+/** `iconRow`: in a `pinButtons` menu, an icon in the bottom row instead of a listed row (needs an icon). */
 export interface ContextMenuTextItem {
   type?: 'text'
   label: string
@@ -16,8 +19,9 @@ export interface ContextMenuTextItem {
   disabled?: boolean
   /** Optional icon shown before the label. */
   icon?: import('vue').Component
-  /** Not offered as a button on the selection toolbar (it stays in the menu). */
-  hideInToolbar?: boolean
+  iconRow?: boolean
+  /** Acts on the selected text: greyed out in the icon row when nothing is selected. */
+  needsSelection?: boolean
   /** A step you repeat (zoom): the menu stays open after the action. */
   keepOpen?: boolean
   /** A small button at the row's end (delete, rename); runs on its own, the menu stays open. */
@@ -51,12 +55,12 @@ export interface ContextMenuComponentItem {
   type: 'component'
   component: import('vue').Component
   props?: Record<string, unknown>
-  /**
-   * Offered on the selection toolbar as this icon button. With `action` the button runs it
-   * directly (the bar only shows with a selection); without, it opens the same component in
-   * a small panel (e.g. highlight's colour choices).
-   */
-  toolbar?: { icon: import('vue').Component; label: string; action?: () => void }
+  iconRow?: boolean
+  /** In the icon row: its icon and tooltip. Pressing runs `action`; without one the component unfolds under the icons. */
+  icon?: import('vue').Component
+  label?: string
+  action?: () => void
+  needsSelection?: boolean
 }
 
 // Items a submenu may contain — one level of nesting only, so no submenus (and no
@@ -70,6 +74,7 @@ export type ContextMenuLeafItem =
 export interface ContextMenuSubmenuItem {
   type: 'submenu'
   label: string
+  iconRow?: boolean
   /** Optional icon shown before the label. */
   icon?: import('vue').Component
   /** Shown greyed out; it does not open. */
@@ -93,21 +98,51 @@ const props = defineProps<{
    * back row naming it), like pressing that dropdown on the toolbar. Otherwise a side flyout.
    */
   drillIn?: boolean
+  /**
+   * A text menu (opened by right-click or by the selection dot): its `iconRow` items go into a row of
+   * icons at the bottom; the others stay listed with their labels.
+   */
+  pinButtons?: boolean
 }>()
+
+const PINNED_BUTTON_PITCH_PX = 25 // SelectionBarButton's 24px + the row's 1px gap
+const PINNED_ROW_PADDING_PX = 10
+type PinnedItem = ContextMenuTextItem | ContextMenuComponentItem | ContextMenuSubmenuItem
+const pinned = computed<PinnedItem[]>(() => {
+  // A short menu (up to 3 items) is a plain list.
+  if (!props.pinButtons || props.items.filter((item) => item.type !== 'separator').length <= 3) return []
+  const candidates = props.items.filter((item): item is PinnedItem => 'iconRow' in item && !!item.iconRow && !!item.icon)
+  // A row of one icon is no row: it stays in the list.
+  return candidates.length > 1 ? candidates : []
+})
+/** The listed items: without the pinned ones, nor the separators they leave at an edge or doubled. */
+const rows = computed<ContextMenuItem[]>(() => {
+  if (pinned.value.length === 0) return props.items
+  const taken = new Set<ContextMenuItem>(pinned.value)
+  const rest = props.items.filter((item) => !taken.has(item))
+  return rest.filter((item, index) => item.type !== 'separator'
+    || (index > 0 && rest[index - 1]!.type !== 'separator' && rest.slice(index).some((next) => next.type !== 'separator')))
+})
 
 const visible = ref(false)
 const x = ref(0)
 const y = ref(0)
 const menuRef = ref<HTMLElement>()
-const menuStyle = computed(() => ({ left: `${x.value}px`, top: `${y.value}px` }))
+const menuStyle = computed(() => ({
+  left: `${x.value}px`,
+  top: `${y.value}px`,
+  // The icons widen a menu too narrow for them (140px: the CSS minimum).
+  ...(pinned.value.length === 0 ? {} : { minWidth: `${Math.max(140, pinned.value.length * PINNED_BUTTON_PITCH_PX + PINNED_ROW_PADDING_PX)}px` }),
+}))
 
-// App-wide open count: the selection toolbar stays hidden while any menu is open.
+// App-wide open count: the selection dot stays hidden while any menu is open.
 watch(visible, (open) => trackContextMenuOpen(open), { flush: 'sync' })
 onBeforeUnmount(() => { if (visible.value) trackContextMenuOpen(false) })
 
 // Saved selection range at the time the menu opened — restored before executing
 // any action so that copy operations can read the user's original text selection.
 let _savedRange: Range | null = null
+const hasSelection = ref(false)
 
 const hostWindow = useHostWindow()
 
@@ -118,6 +153,7 @@ function saveSelection(): void {
   } else {
     _savedRange = null
   }
+  hasSelection.value = _savedRange !== null
 }
 
 function restoreSelection(): void {
@@ -133,7 +169,12 @@ function restoreSelection(): void {
 // One submenu can be open at a time. It opens on hover (and on click/tap, for
 // touch — openSubmenu is idempotent so the tap's mouseenter+click pair is safe)
 // and closes when the pointer enters any other row or the menu hides.
+// By its index in `items` (not in the listed rows): it holds while the items are rebuilt in the same order.
 const openSubmenuIndex = ref<number | null>(null)
+const openPanelItem = computed(() => {
+  const item = openSubmenuIndex.value == null ? null : props.items[openSubmenuIndex.value]
+  return item?.type === 'submenu' || item?.type === 'component' ? item : null
+})
 // Function ref, NOT a template ref attribute — inside v-for Vue binds `ref="..."`
 // as an array, which would silently break the measurement below.
 const submenuElement = ref<HTMLElement | null>(null)
@@ -184,7 +225,7 @@ function closeSubmenu(): void {
 // ── Drill-in (drillIn): one submenu shown in place of the list, with a back row ──
 const drilledIndex = ref<number | null>(null)
 const drilledItem = computed(() =>
-  drilledIndex.value == null ? null : ((props.items[drilledIndex.value] as ContextMenuSubmenuItem | undefined) ?? null))
+  drilledIndex.value == null ? null : ((rows.value[drilledIndex.value] as ContextMenuSubmenuItem | undefined) ?? null))
 // Where the menu was asked to open: re-placed from here when its size changes on drilling.
 let anchorX = 0
 let anchorY = 0
@@ -204,7 +245,7 @@ async function refit(): Promise<void> {
   y.value = placeAlong(anchorY, anchorY, rect.height, hostWindow.innerHeight)
 }
 function drillInto(index: number): void {
-  const item = props.items[index] as ContextMenuSubmenuItem
+  const item = rows.value[index] as ContextMenuSubmenuItem
   if (item.disabled) return
   item.onOpen?.()
   drilledIndex.value = index
@@ -216,17 +257,26 @@ function drillBack(): void {
 }
 function onSubmenuRow(index: number, row: EventTarget | null): void {
   if (props.drillIn) drillInto(index)
-  else void openSubmenu(index, row)
+  else void openSubmenu(rows.value[index] as ContextMenuSubmenuItem, row)
 }
 
-async function openSubmenu(index: number, row: EventTarget | null): Promise<void> {
+/** `atIcon`: opened from the icon row - attached to its icon, under the menu or above the icon, not beside the menu. */
+async function openSubmenu(item: ContextMenuSubmenuItem | ContextMenuComponentItem, row: EventTarget | null, atIcon = false): Promise<void> {
+  const index = props.items.indexOf(item)
   if (openSubmenuIndex.value === index) return
-  const item = props.items[index] as ContextMenuSubmenuItem
-  if (item.disabled) return
-  item.onOpen?.()
+  if (item.type === 'submenu') {
+    if (item.disabled) return
+    item.onOpen?.()
+  }
   openSubmenuIndex.value = index
   submenuPlaced.value = false
   await nextTick()
+  if (item.type === 'component') {
+    // It unfolds inside the menu, under the icons: the menu moves up only when it no longer fits.
+    const overflow = (menuRef.value?.getBoundingClientRect().bottom ?? 0) + VIEWPORT_MARGIN - hostWindow.innerHeight
+    if (overflow > 0) y.value = Math.max(VIEWPORT_MARGIN, y.value - overflow)
+    return
+  }
   const panel = submenuElement.value
   if (!panel || !menuRef.value || !(row instanceof HTMLElement)) return
 
@@ -238,6 +288,12 @@ async function openSubmenu(index: number, row: EventTarget | null): Promise<void
   // Downward from the row; no room → upward, its bottom on the row's bottom; else clamped.
   const top = placeAlong(rowRect.top + SUBMENU_TOP_OFFSET, rowRect.bottom - SUBMENU_TOP_OFFSET, height, hostWindow.innerHeight)
 
+  if (atIcon) {
+    submenuLeftPx.value = placeAlong(rowRect.left, rowRect.right, width, hostWindow.innerWidth, isRtl())
+    submenuTopPx.value = placeAlong(menuRect.bottom - 1, rowRect.top, height, hostWindow.innerHeight)
+    submenuPlaced.value = true
+    return
+  }
   submenuLeftPx.value = left
   submenuTopPx.value = top
   submenuPlaced.value = true
@@ -260,8 +316,13 @@ async function show(event: MouseEvent) {
  * `anchorRight`: the right edge of the button the menu hangs from. In a right-to-left layout the
  * menu then lines its RIGHT edge up with the button's (clientX is the button's left edge, the
  * left-to-right alignment); without it, or in left-to-right, clientX is the menu's left edge.
+ * `dot`: opened by the selection dot - the menu covers it whichever way it opens (`bottom`: the dot's lower
+ * edge). `onLeave`: by hover - the menu closes once the pointer is off it (and its submenu), then calls this.
  */
-async function showAtPosition(clientX: number, clientY: number, anchorRight?: number) {
+async function showAtPosition(clientX: number, clientY: number, anchorRight?: number, dot?: { bottom: number; onLeave?: () => void }) {
+  cancelLeave()
+  leaveCallback = dot?.onLeave
+  clickableFrom = leaveCallback ? performance.now() + HOVER_CLICK_GUARD_MS : 0
   saveSelection()
   closeSubmenu()
   drilledIndex.value = null
@@ -278,12 +339,48 @@ async function showAtPosition(clientX: number, clientY: number, anchorRight?: nu
     // scrolls only when it is taller than the whole window).
     const rect = menuRef.value.getBoundingClientRect()
     const left = leftEdgeFor(rect.width)
-    x.value = placeAlong(left, left, rect.width, hostWindow.innerWidth)
-    y.value = placeAlong(clientY, clientY, rect.height, hostWindow.innerHeight)
+    x.value = placeAlong(left, dot ? anchorRight! : left, rect.width, hostWindow.innerWidth)
+    y.value = placeAlong(clientY, dot?.bottom ?? clientY, rect.height, hostWindow.innerHeight)
   }
 }
 
+// ── Opened by hover: closes when the pointer leaves ──
+// Long enough to cross from the menu to its submenu.
+const LEAVE_CLOSE_MS = 300
+let leaveCallback: (() => void) | undefined
+let leaveTimer: number | undefined
+function cancelLeave(): void {
+  hostWindow.clearTimeout(leaveTimer)
+  leaveTimer = undefined
+}
+function startLeave(): void {
+  if (!leaveCallback || leaveTimer !== undefined) return
+  leaveTimer = hostWindow.setTimeout(() => {
+    leaveTimer = undefined
+    if (!visible.value) return
+    const callback = leaveCallback
+    hide()
+    callback?.()
+  }, LEAVE_CLOSE_MS)
+}
+// A pointer that never entered the menu fires no pointerleave: its first move outside counts as leaving.
+useEventListener(hostWindow.document, 'pointermove', (event: PointerEvent) => {
+  if (!visible.value || !leaveCallback) return
+  const target = event.target as Node | null
+  if (menuRef.value?.contains(target) || submenuElement.value?.contains(target)) cancelLeave()
+  else startLeave()
+}, { capture: true, passive: true })
+
+// The menu appears under a pointer that aimed at the dot: a click meant for the dot must not run a row.
+const HOVER_CLICK_GUARD_MS = 400
+let clickableFrom = 0
+function guardClick(event: MouseEvent): void {
+  if (performance.now() < clickableFrom) event.stopPropagation()
+}
+onBeforeUnmount(cancelLeave)
+
 function hide() {
+  cancelPanelSwap()
   closeSubmenu()
   drilledIndex.value = null
   visible.value = false
@@ -294,6 +391,53 @@ function runItem(item: ContextMenuTextItem) {
   restoreSelection()
   item.action()
   if (!item.keepOpen) hide()
+}
+
+function isPinnedDisabled(item: PinnedItem): boolean {
+  if (item.type !== 'submenu' && item.needsSelection && !hasSelection.value) return true
+  return item.type !== 'component' && !!item.disabled
+}
+
+/** A submenu (a panel at its icon), or a component without its own action (highlight's colours: a row under the icons). */
+function opensPanel(item: PinnedItem): boolean {
+  return item.type === 'submenu' || (item.type === 'component' && !item.action)
+}
+
+// Hovering copy options while the colours are open: only a pointer resting there swaps them, not one crossing it.
+const PANEL_SWAP_MS = 250
+let panelSwapTimer: number | undefined
+function cancelPanelSwap(): void {
+  hostWindow.clearTimeout(panelSwapTimer)
+}
+onBeforeUnmount(cancelPanelSwap)
+
+function enterPinned(item: PinnedItem, button: EventTarget | null): void {
+  const coloursOpen = openPanelItem.value?.type === 'component'
+  if (!opensPanel(item) || isPinnedDisabled(item)) {
+    if (!coloursOpen) closeSubmenu()
+    return
+  }
+  const panel = item as ContextMenuSubmenuItem | ContextMenuComponentItem
+  if (coloursOpen && item.type === 'submenu') panelSwapTimer = hostWindow.setTimeout(() => void openSubmenu(panel, button, true), PANEL_SWAP_MS)
+  else void openSubmenu(panel, button, true)
+}
+
+function pressPinned(item: PinnedItem, button: EventTarget | null): void {
+  cancelPanelSwap()
+  if (opensPanel(item)) { void openSubmenu(item as ContextMenuSubmenuItem | ContextMenuComponentItem, button, true); return }
+  if (item.type === 'component') {
+    restoreSelection()
+    item.action?.()
+    hide()
+    return
+  }
+  runItem(item as ContextMenuTextItem)
+}
+
+/** A menu with pinned buttons shows shortcuts in the tooltip only: in the rows they would widen it past its icons. */
+function rowTooltip(item: ContextMenuTextItem): string | undefined {
+  if (!props.pinButtons || !item.shortcut) return item.title
+  return `${item.title ?? item.label} (${item.shortcut})`
 }
 
 function toggleCheckbox(item: ContextMenuCheckboxItem) {
@@ -307,7 +451,7 @@ defineExpose({ show, showAtPosition, hide, isOpen: () => visible.value })
 
 <template>
   <Teleport :to="hostWindow.document.body">
-    <div v-if="visible" ref="menuRef" class="context-menu" :class="{ 'drill-in': drillIn, 'drilled-form': !!drilledItem?.component }" :style="menuStyle" @click.stop @mousedown.prevent @scroll="closeSubmenu">
+    <div v-if="visible" ref="menuRef" class="context-menu" :class="{ 'drill-in': drillIn, 'drilled-form': !!drilledItem?.component }" :style="menuStyle" @click.stop @mousedown.prevent @scroll="closeSubmenu" @click.capture="guardClick" @pointerenter="cancelLeave" @pointerleave="startLeave">
       <!-- Drilled into a submenu: a back row naming it, then its items in place of the list. -->
       <template v-if="drilledItem">
         <!-- Sticky: the way back stays in view however far the list scrolls. -->
@@ -333,17 +477,17 @@ defineExpose({ show, showAtPosition, hide, isOpen: () => visible.value })
             <span v-else class="checkbox-mark">{{ (child as ContextMenuCheckboxItem).checked ? '✓' : '' }}</span>
             <span class="item-label">{{ (child as ContextMenuCheckboxItem).label }}</span>
           </div>
-          <div v-else class="context-menu-item" :class="{ disabled: (child as ContextMenuTextItem).disabled }" :aria-disabled="(child as ContextMenuTextItem).disabled || undefined" :title="(child as ContextMenuTextItem).title" @click="runItem(child as ContextMenuTextItem)">
+          <div v-else class="context-menu-item" :class="{ disabled: (child as ContextMenuTextItem).disabled }" :aria-disabled="(child as ContextMenuTextItem).disabled || undefined" :title="rowTooltip(child as ContextMenuTextItem)" @click="runItem(child as ContextMenuTextItem)">
             <component :is="(child as ContextMenuTextItem).icon" v-if="(child as ContextMenuTextItem).icon" class="item-icon" />
             <span class="item-label">{{ (child as ContextMenuTextItem).label }}</span>
-            <span v-if="(child as ContextMenuTextItem).shortcut" class="item-shortcut">{{ (child as ContextMenuTextItem).shortcut }}</span>
+            <span v-if="(child as ContextMenuTextItem).shortcut && !pinButtons" class="item-shortcut">{{ (child as ContextMenuTextItem).shortcut }}</span>
             <button v-if="(child as ContextMenuTextItem).endAction" type="button" class="item-end-action" :title="(child as ContextMenuTextItem).endAction!.title" @click.stop="(child as ContextMenuTextItem).endAction!.action()">
               <component :is="(child as ContextMenuTextItem).endAction!.icon" />
             </button>
           </div>
         </template>
       </template>
-      <template v-for="(item, index) in items" v-else :key="index">
+      <template v-for="(item, index) in rows" v-else :key="index">
         <div v-if="item.type === 'separator'" class="context-menu-separator" />
         <div v-else-if="item.type === 'heading'" class="context-menu-heading">{{ (item as ContextMenuHeadingItem).label }}</div>
         <component
@@ -373,35 +517,56 @@ defineExpose({ show, showAtPosition, hide, isOpen: () => visible.value })
         <div
           v-else-if="item.type === 'submenu'"
           class="context-menu-item context-menu-submenu-parent"
-          :class="{ open: openSubmenuIndex === index, disabled: (item as ContextMenuSubmenuItem).disabled }"
-          @mouseenter="!drillIn && openSubmenu(index, $event.currentTarget)"
+          :class="{ open: openPanelItem === item, disabled: (item as ContextMenuSubmenuItem).disabled }"
+          @mouseenter="!drillIn && openSubmenu(item as ContextMenuSubmenuItem, $event.currentTarget)"
           @click="onSubmenuRow(index, $event.currentTarget)"
         >
           <component :is="(item as ContextMenuSubmenuItem).icon" v-if="(item as ContextMenuSubmenuItem).icon" class="item-icon" />
           <span class="item-label">{{ (item as ContextMenuSubmenuItem).label }}</span>
           <span class="submenu-chevron"><IconChevronLeft16Regular class="dir-icon" /></span>
         </div>
-        <div v-else class="context-menu-item" :class="{ disabled: (item as ContextMenuTextItem).disabled }" :aria-disabled="(item as ContextMenuTextItem).disabled || undefined" :title="(item as ContextMenuTextItem).title" @click="runItem(item as ContextMenuTextItem)" @mouseenter="closeSubmenu">
+        <div v-else class="context-menu-item" :class="{ disabled: (item as ContextMenuTextItem).disabled }" :aria-disabled="(item as ContextMenuTextItem).disabled || undefined" :title="rowTooltip(item as ContextMenuTextItem)" @click="runItem(item as ContextMenuTextItem)" @mouseenter="closeSubmenu">
           <component :is="(item as ContextMenuTextItem).icon" v-if="(item as ContextMenuTextItem).icon" class="item-icon" />
           <span class="item-label">{{ (item as ContextMenuTextItem).label }}</span>
-          <span v-if="(item as ContextMenuTextItem).shortcut" class="item-shortcut">{{ (item as ContextMenuTextItem).shortcut }}</span>
+          <span v-if="(item as ContextMenuTextItem).shortcut && !pinButtons" class="item-shortcut">{{ (item as ContextMenuTextItem).shortcut }}</span>
           <button v-if="(item as ContextMenuTextItem).endAction" type="button" class="item-end-action" :title="(item as ContextMenuTextItem).endAction!.title" @click.stop="(item as ContextMenuTextItem).endAction!.action()">
             <component :is="(item as ContextMenuTextItem).endAction!.icon" />
           </button>
         </div>
       </template>
+      <!-- The pinned buttons. Sticky: they stay in view however far the list scrolls. -->
+      <div v-if="pinned.length > 0 && !drilledItem" class="context-menu-pinned">
+        <div v-if="rows.length > 0" class="context-menu-separator" />
+        <div class="context-menu-pinned-buttons" role="toolbar">
+          <SelectionBarButton
+            v-for="(item, index) in pinned"
+            :key="index"
+            :icon="item.icon!"
+            :label="item.label!"
+            :tooltip="item.type === 'component' || item.type === 'submenu' ? item.label : rowTooltip(item)"
+            :open="openPanelItem === item"
+            :disabled="isPinnedDisabled(item)"
+            @mouseenter="enterPinned(item, $event.currentTarget)"
+            @mouseleave="cancelPanelSwap"
+            @click="pressPinned(item, $event.currentTarget)"
+          />
+        </div>
+        <component :is="openPanelItem.component" v-if="openPanelItem?.type === 'component'" v-bind="openPanelItem.props ?? {}" @close="hide" />
+      </div>
     </div>
     <template v-if="visible">
-      <template v-for="(item, index) in items" :key="index">
+      <template v-if="openPanelItem?.type === 'submenu'">
         <div
-          v-if="openSubmenuIndex === index"
+          :key="openSubmenuIndex!"
           :ref="setSubmenuElement"
           class="context-menu submenu-panel"
           :style="submenuStyle"
+          @pointerenter="cancelLeave"
+          @pointerleave="startLeave"
           @click.stop
           @mousedown.prevent
         >
-          <template v-for="(child, childIndex) in (item as ContextMenuSubmenuItem).items" :key="childIndex">
+          <template v-for="(child, childIndex) in openPanelItem.items" :key="childIndex">
             <div v-if="child.type === 'separator'" class="context-menu-separator" />
             <div v-else-if="child.type === 'heading'" class="context-menu-heading">{{ (child as ContextMenuHeadingItem).label }}</div>
             <div
@@ -419,10 +584,10 @@ defineExpose({ show, showAtPosition, hide, isOpen: () => visible.value })
               <span v-else class="checkbox-mark">{{ (child as ContextMenuCheckboxItem).checked ? '✓' : '' }}</span>
               <span class="item-label">{{ (child as ContextMenuCheckboxItem).label }}</span>
             </div>
-            <div v-else class="context-menu-item" :class="{ disabled: (child as ContextMenuTextItem).disabled }" :title="(child as ContextMenuTextItem).title" @click.stop="runItem(child as ContextMenuTextItem)">
+            <div v-else class="context-menu-item" :class="{ disabled: (child as ContextMenuTextItem).disabled }" :title="rowTooltip(child as ContextMenuTextItem)" @click.stop="runItem(child as ContextMenuTextItem)">
               <component :is="(child as ContextMenuTextItem).icon" v-if="(child as ContextMenuTextItem).icon" class="item-icon" />
               <span class="item-label">{{ (child as ContextMenuTextItem).label }}</span>
-              <span v-if="(child as ContextMenuTextItem).shortcut" class="item-shortcut">{{ (child as ContextMenuTextItem).shortcut }}</span>
+              <span v-if="(child as ContextMenuTextItem).shortcut && !pinButtons" class="item-shortcut">{{ (child as ContextMenuTextItem).shortcut }}</span>
               <button v-if="(child as ContextMenuTextItem).endAction" type="button" class="item-end-action" :title="(child as ContextMenuTextItem).endAction!.title" @click.stop="(child as ContextMenuTextItem).endAction!.action()">
                 <component :is="(child as ContextMenuTextItem).endAction!.icon" />
               </button>
@@ -575,6 +740,21 @@ defineExpose({ show, showAtPosition, hide, isOpen: () => visible.value })
 }
 .context-menu-back {
   font-weight: 600;
+}
+.context-menu-pinned-buttons {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  box-sizing: border-box;
+  height: var(--context-menu-row-height);
+  /* From the row start, the icons under the listed rows' icons (a button holds 5px around its icon). */
+  padding-inline: calc(var(--context-menu-row-padding-inline) - 5px);
+}
+.context-menu-pinned {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--bg-secondary);
 }
 .context-menu-back-header {
   position: sticky;

@@ -1850,7 +1850,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           @apply="paragraph.applyDialog" @close="paragraph.closeDialog"
         />
         <!-- the text's context menu: both views (the Pages view shows it while editing) -->
-        <ContextMenu ref="contextMenuRef" :items="contextMenuItems" />
+        <ContextMenu ref="contextMenuRef" :items="contextMenuItems" :pin-buttons="!isEditable" />
         <!-- the book view's floating search bar (same component, same behaviour) -->
         <ReadingSearchBar
           :class="{ 'no-separators': !!editor }"
@@ -1973,7 +1973,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
               @click="onContentClick"
             >
               <!-- editing (a notebook): no selection toolbar over the text being edited -->
-              <SelectionToolbar v-if="!isEditable" :container="scrollerElement" :items="contextMenu.items" :menu="contextMenuRef" />
+              <SelectionToolbar v-if="!isEditable" :container="scrollerElement" :menu="contextMenuRef" />
               <WordLinkTooltip
                 v-if="noteTooltip"
                 :key="`note-${noteTooltip.id}`"

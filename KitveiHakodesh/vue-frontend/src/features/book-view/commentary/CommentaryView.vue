@@ -942,8 +942,8 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
       panels once). data-commentary-slot itself exists so Ctrl+F and text
       selection can tell the two panels apart; both carry .commentary-view.
     -->
-    <ContextMenu ref="contextMenuRef" :items="contextMenuItems" />
-    <SelectionToolbar :container="windowedScroller?.scrollerElement ?? null" :items="contextMenuItems" :menu="contextMenuRef" :max-buttons="8" />
+    <ContextMenu ref="contextMenuRef" :items="contextMenuItems" pin-buttons />
+    <SelectionToolbar :container="windowedScroller?.scrollerElement ?? null" :menu="contextMenuRef" />
     <BookViewErrorReportDialog
       v-if="commentaryErrorReportTarget"
       :selected-text="commentaryErrorReportTarget.selectedText"

@@ -25,14 +25,12 @@ function setMenu(menu: unknown) {
 </script>
 
 <template>
-  <ContextMenu :ref="setMenu" :items="interactions.overlays.value.contextMenuItems" />
+  <ContextMenu :ref="setMenu" :items="interactions.overlays.value.contextMenuItems" pin-buttons />
   <!-- Not while the add-note tool is armed: its selection makes a note, not a menu. -->
   <SelectionToolbar
     v-if="!noteToolArmed"
     :container="container"
-    :items="interactions.overlays.value.contextMenuItems"
     :menu="interactions.contextMenuRef.value"
-    :max-buttons="7"
   />
   <template v-for="o in [interactions.overlays.value]" :key="0">
     <BookViewErrorReportDialog
