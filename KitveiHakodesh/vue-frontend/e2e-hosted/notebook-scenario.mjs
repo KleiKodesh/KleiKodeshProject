@@ -767,6 +767,21 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       result('notebook.selectAllCenterMs', selectAllCenter)
       await page.keyboard.press('Control+z')
       await idle()
+      // later checks type at the end: a new paragraph with no list and no paragraph formatting (Word's Enter would continue the list)
+      await caretToEnd()
+      await page.keyboard.press('Enter')
+      await settle()
+      await idle()
+      const tail = () => page.evaluate(() => {
+        const p = [...document.querySelectorAll('[data-fast-doc-view-text-root] p')].at(-1)
+        return p ? { marker: !!p.querySelector('.list-marker'), background: getComputedStyle(p).backgroundColor } : null
+      })
+      await step('no list', async () => { await ribbon('numbering-menu').click(); await page.locator('[data-test="ribbon-number-library-none"]').click() })
+      await waitFor('the last paragraph is no list item', async () => (await tail())?.marker === false, 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tail())}`) })
+      await step('clear formatting', () => ribbon('clear-formatting').click())
+      await waitFor('the last paragraph unshaded', async () => !/255, 255, 0/.test((await tail())?.background ?? ''), 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tail())}`) })
       return `sort, Hebrew numbering (${numId}), Ctrl+E/caret only, ¶ marks, Ctrl+Left/Right Shift, shading, border, 1.5, dialog, bullets + undo - in page and docx; select-all center ${selectAllCenter} ms; ${steps.join('; ')}`
     } finally {
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
