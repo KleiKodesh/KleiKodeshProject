@@ -42,6 +42,8 @@
     "pickLine": "Select a line to view commentaries",
     "book": "Show another book's commentaries in this panel",
     "goToCommentator": "Go to commentator",
+    "chooseCommentator": "Choose commentator",
+    "typeToFilter": "Type...",
     "linkedBook": "Commentaries of: {title}",
     "ownBook": "Showing this book's commentaries. Pick a book to show its commentaries instead.",
     "noBookLinked": "No book chosen. Pick the book whose commentaries to show.",

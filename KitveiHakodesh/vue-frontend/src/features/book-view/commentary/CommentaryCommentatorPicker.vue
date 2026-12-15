@@ -40,7 +40,7 @@ function sectionPath(g: CommentaryGroup): string {
   const sub = g.subSectionLabel && g.subSectionLabel !== section ? g.subSectionLabel : ''
   return [section, sub].filter(Boolean).map(displayCommentaryLabel).join(' · ')
 }
-/** The current commentator's title: the box's placeholder and tooltip. */
+/** The current commentator's title: the box's tooltip. */
 const activeTitle = computed(() => props.groups[props.activeIndex]?.bookTitle ?? '')
 
 /**
@@ -187,7 +187,7 @@ const listStyle = computed(() => ({
       role="combobox"
       :aria-expanded="isOpen"
       aria-autocomplete="list"
-      :placeholder="activeTitle || $t('bookView.commentary.goToCommentator')"
+      :placeholder="isOpen ? $t('bookView.commentary.typeToFilter') : $t('bookView.commentary.chooseCommentator')"
       @click="open"
       @input="onInput"
       @keydown="onKeydown"
@@ -225,7 +225,7 @@ const listStyle = computed(() => ({
   min-width: 0;
 }
 .picker-input {
-  /* As wide as its text (what is typed, else the current commentator), at least 70px. */
+  /* As wide as its text (what is typed, else the placeholder), at least 70px. */
   field-sizing: content;
   /* Shrinks as a flex item (never a % of the wrapper, whose width is the box's own: that loop
      made it flicker while resizing). */
@@ -236,12 +236,16 @@ const listStyle = computed(() => ({
   padding-inline: 6px 18px;
   border: 1px solid transparent;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--hover-bg) 55%, transparent);
+  background: none;
   color: var(--text-primary);
   font-family: inherit;
   font-size: 11px;
   outline: none;
 }
+.picker:not(.open) .picker-input { cursor: pointer; }
+.picker:not(.open) .picker-input:hover { background: var(--hover-bg); }
+.picker:not(.open) .picker-input:active,
+.picker.open .picker-input { background: var(--active-bg, var(--hover-bg)); }
 .picker.open .picker-input { border-color: var(--accent-color); }
 .picker-input::placeholder {
   color: var(--text-secondary);
