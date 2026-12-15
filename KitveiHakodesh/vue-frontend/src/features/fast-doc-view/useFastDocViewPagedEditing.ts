@@ -11,7 +11,7 @@
  * After an edit only the pages from the edited one on are laid out again (PagedView.blocksChanged); the page typed into
  * stays as the browser drew it while its start and size stay, and a page drawn again gets the caret back.
  */
-import { onScopeDispose, type Ref } from 'vue'
+import { onScopeDispose, watch, type Ref } from 'vue'
 import { useEventListener, useThrottleFn } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { domOffset, domPosition, domText } from '@/features/notebooks/notebookDomText'
@@ -130,14 +130,25 @@ export function useFastDocViewPagedEditing(options: {
       hostWindow.getSelection()?.setBaseAndExtent(from.node, from.offset, last, last.childNodes.length)
     })
   }, { capture: true })
-  useEventListener(hostWindow.document, 'selectionchange', () => {
+  function caretBackFromRemovedPage(): void {
     const selection = hostWindow.getSelection()
     const anchor = selection?.anchorNode
     const root = options.host.value
     if (buttonsDown || !selection?.isCollapsed || !anchor || anchor === root || !root?.contains(anchor)) return
     if (!(anchor as Element).classList?.contains('windowed-scroller-content')) return
     options.editor()?.keepCaret()
+  }
+  useEventListener(hostWindow.document, 'selectionchange', caretBackFromRemovedPage)
+  // selectionchange is a task of its own and may come after the next key: the page's removal is seen at once too (a
+  // mutation record is delivered in the same task, before any input event)
+  const removals = new MutationObserver((records) => {
+    if (records.some((record) => record.removedNodes.length > 0)) caretBackFromRemovedPage()
   })
+  watch(options.host, (element) => {
+    removals.disconnect()
+    if (element) removals.observe(element, { childList: true, subtree: true })
+  }, { immediate: true })
+  onScopeDispose(() => removals.disconnect())
 
   /** A page drawn: its blocks are text roots, the rest locked; the caret put back if its page was the one drawn again. */
   function pageFilled(page: HTMLElement): void {

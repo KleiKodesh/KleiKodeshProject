@@ -1245,9 +1245,10 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const original = before.slice(0, -' גרירה'.length)
     const lastNow = async () => (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
     for (let undo = 0; undo < 12 && (await lastNow()) !== original; undo++) {
-      const was = await lastNow()
+      // an undo step may change only what the last paragraph does not show (a selection's other part): any page change
+      const was = JSON.stringify(await pageParagraphs(page))
       await page.keyboard.press('Control+z')
-      await waitFor('an undo step drawn', async () => (await lastNow()) !== was, 10_000)
+      await waitFor('an undo step drawn', async () => JSON.stringify(await pageParagraphs(page)) !== was, 3_000).catch(() => {})
     }
     if ((await lastNow()) !== original) throw new Error(`undo did not bring the paragraph back: ${JSON.stringify(await lastNow())}, want ${JSON.stringify(original)}`)
     return `last paragraph ${JSON.stringify(before.slice(-12))} -> replaced to the end`
