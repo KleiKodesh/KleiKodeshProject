@@ -26,14 +26,16 @@ const PARTS = {
 }
 
 /** The scenario in parts, each on the page of one start of the app: the rig kills and starts it again between them. */
-export function fileEditingScenario({ check, waitFor, root, frontendDir }) {
+export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir }) {
   const folder = path.join(root, 'own-files')
   const scratch = path.join(root, 'own-files-scratch')
   for (const dir of [folder, scratch]) fs.mkdirSync(dir, { recursive: true })
-  const locales = ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, 'fastDocView.json'), 'utf8')))
+  const localesOf = (name) => ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, name), 'utf8')))
+  const locales = localesOf('fastDocView.json')
+  const notebookLocales = localesOf('notebooks.json')
   /** A text of the page in either language; `whole`: nothing after it ("Save", not "Save As"). */
-  const textOf = (pick, whole = false) =>
-    new RegExp(`^\\s*(?:${locales.map((l) => pick(l).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})${whole ? '\\s*$' : ''}`)
+  const textOf = (pick, whole = false, of = locales) =>
+    new RegExp(`^\\s*(?:${of.map((l) => pick(l).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})${whole ? '\\s*$' : ''}`)
 
   const makeDocx = (name) => {
     const file = path.join(folder, name)
@@ -123,6 +125,10 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir }) {
     return 'none'
   }
 
+  const changed = { file: path.join(folder, 'שונה.docx'), edit: 'שלי', outside: 'מבחוץ' }
+  /** The journals and originals kept for unsaved edits. */
+  const journals = path.join(dataDir, 'FastDocViewEditJournals')
+  const keptForRecovery = () => fs.existsSync(journals) ? fs.readdirSync(journals) : []
   const crash = { file: path.join(folder, 'קריסה.docx'), first: 'לפניקריסה', second: 'שני' }
 
   async function beforeCrash(page, consoleErrors) {
@@ -343,6 +349,16 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir }) {
       return hasWord ? 'through Word' : 'no Word here: the failure told, the rest with Word\'s answer played'
     })
 
+    await check('own file: an unsaved edit in a file another program will change; its original is kept', async () => {
+      makeDocx(path.basename(changed.file))
+      await d.open(changed.file)
+      await waitFor('the file for reading', async () => !(await d.isEditing()) && await d.shownText() === BASE, 30_000)
+      await d.startEditing()
+      await d.type(changed.edit)
+      await waitFor('the original kept', () => keptForRecovery().some((name) => name.endsWith('.original.docx')), 15_000)
+        .catch((e) => { throw new Error(`${e.message}; kept: ${keptForRecovery()}`) })
+      return 'kept'
+    })
     await check('own file: an unsaved edit waits for the app to die', async () => {
       makeDocx(path.basename(crash.file))
       await d.open(crash.file)
@@ -364,6 +380,28 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir }) {
 
   async function afterCrash(page) {
     const d = driver(page)
+    await check('own file: changed in another program after the crash: the unsaved version is a separate file, the file stays as changed', async () => {
+      const kept = keptForRecovery().length
+      writeDocxParts(changed.file, { ...PARTS, 'word/document.xml': PARTS['word/document.xml'].replace(BASE, `${BASE} ${changed.outside}`) }, scratch)
+      const id = await waitFor('the tab back after the start', () => d.tabOf(changed.file), 30_000)
+      await d.show(id)
+      await page.getByText(textOf((l) => l.rescued.title, false, notebookLocales)).first().waitFor({ timeout: 60_000 })
+      const copy = changed.file.replace('.docx', ' (my version).docx')
+      must(savedText(copy) === BASE + changed.edit, `the separate file holds "${savedText(copy)}"`)
+      must(savedText(changed.file) === `${BASE} ${changed.outside}`, `the file holds "${savedText(changed.file)}"`)
+      must(keptForRecovery().length === kept - 2, `the journal and the original are still kept: ${keptForRecovery()}`)
+      await d.answer('extra')
+      const copyTab = await waitFor('the separate file in a tab', () => d.tabOf(copy), 15_000)
+      await d.shows(changed.edit, 'the separate file')
+      await d.closeTab(copyTab)
+      await d.closed(copyTab)
+      await d.show(id)
+      await d.shows(changed.outside, 'the file')
+      await d.noDialog('the file again')
+      await d.closeTab(id)
+      await d.closed(id)
+      return path.basename(copy)
+    })
     await check('own file: the app and the service died: the unsaved edit is offered; restored, it waits for a save', async () => {
       await askedAgain(page, d)
       await d.answer('extra')

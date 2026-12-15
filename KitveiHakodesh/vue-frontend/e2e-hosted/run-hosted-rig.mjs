@@ -447,7 +447,7 @@ async function main() {
     KH_TEST_CDP_PORT: String(port), KH_TEST_PROFILE_DIR: profile, KHS_PIPE_NAME: pipeName, KHS_APP_ROOT: appRoot,
   }
   startProcess('host', hostExe, noFileLaunch ? [] : [api ? launchPdf : textDoc], hostEnv)
-  const ownFiles = fileEditing ? fileEditingScenario({ check, waitFor, root, frontendDir }) : null
+  const ownFiles = fileEditing ? fileEditingScenario({ check, waitFor, root, frontendDir, dataDir: serviceBuildDir }) : null
   await attachAndRun(port, async (page, consoleErrors) => {
     if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log })
     else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })

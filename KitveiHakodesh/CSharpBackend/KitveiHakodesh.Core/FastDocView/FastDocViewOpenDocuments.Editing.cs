@@ -339,6 +339,8 @@ public sealed class FastDocViewEditResult
     public bool Recovered { get; set; }
     /// <summary>"start": unsaved edits of an earlier session could not be applied (the file was changed outside since) and were dropped.</summary>
     public bool DroppedEdits { get; set; }
+    /// <summary>"start": unsaved edits of an earlier session whose file was changed outside since were saved as this separate file.</summary>
+    public string? RescuedPath { get; set; }
     /// <summary>"format": runs left unformatted (inside links, content controls, ...: not formatted yet); the page tells the user.</summary>
     public int UnformattedRuns { get; set; }
     /// <summary>"format": tables in the range, left unformatted (not formatted yet); the page tells the user.</summary>
@@ -468,8 +470,49 @@ public sealed partial class FastDocViewOpenDocuments
             // copy takes the document over, and the journal brings back what the old one had not saved. Only copies being
             // edited are closed: read-only copies of the file belong to other views (shared tabs) and stay open.
             _documents.CloseOtherEditingCopiesOf(args.DocumentId);
-            return ApplyEditAction(args);
+            bool unreadable = false;
+            string? rescued = Use(args.DocumentId, document => Editable(document).IsEditing) ? null : RescueEdits(path, out unreadable);
+            FastDocViewEditResult started = ApplyEditAction(args);
+            started.RescuedPath = rescued;
+            started.DroppedEdits |= unreadable;
+            return started;
         }
+    }
+
+    /// <summary>Where a rescued version goes when the document's own folder cannot be written.</summary>
+    private static string RescuedEditsDirectory => Path.Combine(AppFileLocator.DataRoot, "FastDocViewRescuedEdits");
+
+    /// <summary>
+    /// Unsaved edits of an earlier session whose file was changed outside since (in Word, after a crash): made again from the
+    /// original kept with the journal and saved beside the document; the new file's path, null when there was nothing to
+    /// rescue. <paramref name="unreadable"/>: the edits cannot be made again (a damaged original), they are dropped. Any other
+    /// failure (the copy cannot be written, no memory) stops the start, with everything kept for the next one.
+    /// </summary>
+    private static string? RescueEdits(string path, out bool unreadable)
+    {
+        string? written = null;
+        unreadable = false;
+        try
+        {
+            DocxWindowedDocument.RescueEdits(EditJournalDirectory, path, docx =>
+            {
+                try { written = SaveEditsBeside(docx, Path.GetDirectoryName(path)!, path).Path; }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FastDocViewFileBusyException)
+                {
+                    HandledErrorLog.Report("Rescued edits: the document's folder cannot be written", exception);
+                    Directory.CreateDirectory(RescuedEditsDirectory);
+                    written = SaveEditsBeside(docx, RescuedEditsDirectory, path).Path;
+                }
+            }, new WordIndexPolicy { CacheDirectory = IndexCacheDirectory });
+        }
+        // the version is saved, only the journal's files could not be deleted: told all the same
+        catch (Exception exception) when (written is not null) { HandledErrorLog.Report("Rescued edits: deleting the journal", exception); }
+        catch (InvalidDataException exception)
+        {
+            HandledErrorLog.Report("Rescued edits", exception);
+            unreadable = true;
+        }
+        return written;
     }
 
     private FastDocViewEditResult ApplyEditAction(FastDocViewEditArgs args)
@@ -659,7 +702,12 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "undo": caret = docx.Undo() ?? -1; break;
                 case "redo": caret = docx.Redo() ?? -1; break;
-                case "flush": docx.FlushJournalToDisk(); break;
+                case "flush":
+                    docx.FlushJournalToDisk();
+                    // the edits are safe in the journal already: an original that cannot be copied now is tried at the next flush
+                    try { docx.KeepOriginal(); }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { HandledErrorLog.Report("Keeping the original of an edited document", exception); }
+                    break;
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
             }
             return new FastDocViewEditResult
@@ -859,25 +907,30 @@ public sealed partial class FastDocViewOpenDocuments
             DocxWindowedDocument docx = Editable(document);
             string path = Path.GetFullPath(docx.FilePath);
             if (args.TargetPath is { Length: > 0 } target) return SaveAs(docx, path, Path.GetFullPath(target));
-            string folder = Path.GetDirectoryName(path)!;
-            string name = Path.GetFileNameWithoutExtension(path);
-            string extension = Path.GetExtension(path);
-            for (int number = 1; ; number++)
-            {
-                string copy = Path.Combine(folder, name + (number == 1 ? " (my version)" : $" (my version {number})") + extension);
-                if (File.Exists(copy)) continue;
-                try
-                {
-                    bool textOnly = docx.SaveEditsAsCopy(copy);
-                    return new FastDocViewSaveCopyResult { Path = copy, TextOnly = textOnly };
-                }
-                catch (IOException exception) when (FastDocViewFileBusyException.IsBusy(exception))
-                {
-                    throw new FastDocViewFileBusyException(exception.Message, exception);      // the page tries again
-                }
-                catch (IOException) when (File.Exists(copy) && number < 1000) { }      // taken in between: the next name
-            }
+            return SaveEditsBeside(docx, Path.GetDirectoryName(path)!, path);
         });
+
+    /// <summary>The held edited version as a new file in <paramref name="folder"/>, named after <paramref name="path"/>.</summary>
+    private static FastDocViewSaveCopyResult SaveEditsBeside(DocxWindowedDocument docx, string folder, string path)
+    {
+        string name = Path.GetFileNameWithoutExtension(path);
+        string extension = Path.GetExtension(path);
+        for (int number = 1; ; number++)
+        {
+            string copy = Path.Combine(folder, name + (number == 1 ? " (my version)" : $" (my version {number})") + extension);
+            if (File.Exists(copy)) continue;
+            try
+            {
+                bool textOnly = docx.SaveEditsAsCopy(copy);
+                return new FastDocViewSaveCopyResult { Path = copy, TextOnly = textOnly };
+            }
+            catch (IOException exception) when (FastDocViewFileBusyException.IsBusy(exception))
+            {
+                throw new FastDocViewFileBusyException(exception.Message, exception);      // the page tries again
+            }
+            catch (IOException) when (File.Exists(copy) && number < 1000) { }      // taken in between: the next name
+        }
+    }
 
     /// <summary>Save As: written beside the target first, then moved over it, so a failed write leaves a file there as it was.</summary>
     private static FastDocViewSaveCopyResult SaveAs(DocxWindowedDocument docx, string path, string target)

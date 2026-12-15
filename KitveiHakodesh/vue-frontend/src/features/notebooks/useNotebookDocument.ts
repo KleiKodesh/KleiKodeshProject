@@ -76,8 +76,11 @@ const isFileBusy = (error: unknown) => messageOf(error).includes(FAST_DOC_VIEW_F
 /** What a view tells its user about the shared notebook. */
 /** 'recovered': a file of the user's own opened with edits an earlier session did not save. */
 /** 'fileBusyNotSaved': a save the user asked for was refused, and none is tried again by itself (AutoSave off). */
-export type NotebookNotice = 'droppedEdits' | 'fileBusy' | 'fileBusyNotSaved' | 'recovered'
+/** 'rescuedEdits': unsaved edits of an earlier session, saved as a separate file (its path told): this file was changed outside since. */
+export type NotebookNotice = 'droppedEdits' | 'rescuedEdits' | 'fileBusy' | 'fileBusyNotSaved' | 'recovered'
 const JOURNAL_TO_DISK_AFTER_MS = 1000
+/** Typing that never pauses is forced to the disk all the same. */
+const JOURNAL_TO_DISK_AT_MOST_MS = 5000
 
 /** One window's view of a notebook: the blocks it draws, and what it does before they are drawn again. */
 interface NotebookView {
@@ -89,7 +92,7 @@ interface NotebookView {
   keepMineOverChangedFile: () => boolean
   /** The user's version could not go over the file: saved beside it as `path` (or that failed too), then dropped here. */
   keptAsCopy: (kept: { path: string; textOnly: boolean } | { error: unknown }) => void
-  notify: (notice: NotebookNotice) => void
+  notify: (notice: NotebookNotice, path?: string) => void
   /** The notebook was deleted (from any window): the view leaves it. */
   deleted: () => void
   /** Edits this view drew that the file does not hold yet: its blocks are ahead of the file by these. */
@@ -104,6 +107,9 @@ interface NotebookView {
   redrawn?: () => void
 }
 
+
+/** Files whose unsaved edits were saved as a separate file (its path), not told yet: kept when the file's views go away. */
+const rescuedPaths = new Map<string, string>()
 
 let nextKey = 0
 const block = (kind: string, html: string): NotebookBlock => ({ kind, html, key: nextKey++ })
@@ -204,6 +210,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
         }
       }
       if (summary.value) {
+        tellRescued(view)
         const { value } = await onOpenCopy((id) => fastDocViewEdit(id, { action: 'flush' }))     // the service may have restarted meanwhile
         await reloadBlocks(value.blockCount, [view])
         if (askingRecovered && views.size === 1) view.notify('recovered')      // left unanswered: asked again
@@ -331,6 +338,12 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   /** The first view, which speaks for the notebook (asks, tells). */
   const firstView = () => (views.values().next().value as NotebookView | undefined) ?? (location.filePath ? lastView : undefined)
 
+  /** Told again to a view that comes after, until a user answers. */
+  function tellRescued(view: NotebookView | undefined): void {
+    const rescued = path ? rescuedPaths.get(path) : undefined
+    if (rescued) view?.notify('rescuedEdits', rescued)
+  }
+
   async function openFile(filePath: string): Promise<{ recovered: boolean }> {
     const previous = copy
     // a stale copy (changed on disk, service restarted): the open below must not attach to it
@@ -342,6 +355,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     summary.value = opened.summary
     const started = await fastDocViewEdit(opened.documentId, { action: 'start' })
     if (started.droppedEdits) firstView()?.notify('droppedEdits')
+    if (started.rescuedPath) rescuedPaths.set(filePath, started.rescuedPath)
+    tellRescued(firstView())
     // the journal replayed edits: views of the copy that opened before draw them
     if (started.hasEdits) opened.noteContentChanged({ kind: 'all', blockCount: started.blockCount })
     hasUnsavedEdits.value = started.hasEdits
@@ -741,7 +756,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   }
   const scheduleJournalToDisk = useDebounceFn(() => {
     void enqueue(journalToDisk).catch((error) => console.error('[notebooks] writing the edit journal to the disk failed', error))
-  }, JOURNAL_TO_DISK_AFTER_MS)
+  }, JOURNAL_TO_DISK_AFTER_MS, { maxWait: JOURNAL_TO_DISK_AT_MOST_MS })
 
   /**
    * A view found the copy `documentId` gone or changed on disk (a block read failed): the notebook brings it back, as
@@ -804,6 +819,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   return {
     summary, hasUnsavedEdits, isLoading,
     isUserFile: !!location.filePath, savesByItself, hasUnsaved, noteTyped, keepRecovered,
+    /** The user was told where the rescued edits are. */
+    rescuedTold: () => { if (path) rescuedPaths.delete(path) },
     attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, find, findPlaces, settled,
     filePath: () => path,
   }
@@ -889,6 +906,7 @@ export function useNotebookDocument() {
     revertToFile: () => shared.value?.revertToFile() ?? Promise.resolve(),
     leave: () => shared.value?.leave() ?? Promise.resolve(),
     keepRecovered: () => shared.value?.keepRecovered(),
+    rescuedTold: () => shared.value?.rescuedTold(),
     noteTyped: (composing: boolean) => shared.value?.noteTyped(composing),
     remove: (permanent: boolean) => shared.value?.remove(permanent) ?? Promise.resolve(),
     paragraphText: (index: number) => current().paragraphText(view, index),
@@ -923,6 +941,6 @@ export function useNotebookDocument() {
       view.keptAsCopy = keptAsCopy
     },
     onDeleted: (handler: () => void) => { view.deleted = handler },
-    onNotice: (handler: (notice: NotebookNotice) => void) => { view.notify = handler },
+    onNotice: (handler: (notice: NotebookNotice, path?: string) => void) => { view.notify = handler },
   }
 }
