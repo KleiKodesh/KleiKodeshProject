@@ -19,12 +19,6 @@ namespace KitveiHakodeshLib
         private static readonly Color _darkBg  = Color.FromArgb(0x1a, 0x1a, 0x1a);
         private static readonly Color _lightBg = SystemColors.Control;
 
-        /// <summary>
-        /// Where docked windows' pictures wait while minimized (the group's taskbar preview):
-        /// the app root's window-pictures\ folder - beside the app, never elsewhere.
-        /// </summary>
-        public static string WindowPicturesFolder => KitveiHakodesh.Core.Common.AppRootFolder.Subfolder("window-pictures");
-
         private void _InitSplash()
         {
             Image logo = null;

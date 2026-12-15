@@ -19,7 +19,7 @@ namespace KitveiHakodeshLib.AppWindow
         /// <summary>The window currently hosting this tab, or null when the tab is detached.</summary>
         public FluentChromeTabsForm Owner { get; internal set; }
 
-        /// <summary>The tab's caption (shown on the drag ghost and the docked group's taskbar entry).</summary>
+        /// <summary>The tab's caption (shown on the drag ghost).</summary>
         public string Title
         {
             get { return _title; }
@@ -29,7 +29,7 @@ namespace KitveiHakodeshLib.AppWindow
         /// <summary>The page's longer text for this tab (e.g. a full breadcrumb path).</summary>
         public string ListTitle { get; set; }
 
-        /// <summary>Optional 16x16 icon (drag ghost, docked group's taskbar entry).</summary>
+        /// <summary>Optional 16x16 icon (drag ghost).</summary>
         public Image Icon { get; set; }
 
         /// <summary>Arbitrary user data associated with the tab (the page's tab id).</summary>

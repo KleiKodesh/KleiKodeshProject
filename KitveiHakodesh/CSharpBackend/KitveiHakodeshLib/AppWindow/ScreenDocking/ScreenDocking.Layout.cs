@@ -340,7 +340,7 @@ namespace KitveiHakodeshLib.AppWindow
                 LetGo(b);
             }
             SnapGroups.Remove(group);
-            UpdateGroupTaskbarEntries();
+            UpdateCompactCaptions();
             UpdateGapFillers();
         }
 
@@ -358,7 +358,7 @@ namespace KitveiHakodeshLib.AppWindow
             slot.Split = 0.5;
             SetSquareCorners(window, false);
             if (!restoreSize) PreDockBounds.Remove(window);
-            if (group.Slots[0].IsEmpty && group.Slots[1].IsEmpty) { SnapGroups.Remove(group); UpdateGroupTaskbarEntries(); UpdateGapFillers(); return true; }
+            if (group.Slots[0].IsEmpty && group.Slots[1].IsEmpty) { SnapGroups.Remove(group); UpdateCompactCaptions(); UpdateGapFillers(); return true; }
             FillEmptiedHalf(group);
             LayoutGroup(group);
             // Not while the other is only minimized: it gets its place back on restore.
@@ -380,7 +380,7 @@ namespace KitveiHakodeshLib.AppWindow
             foreach (var place in MinimizedPlaces.Values)
                 if (place.Key != null && place.Key.DeviceName == group.ScreenName) return;
             ReleaseGroup(group);
-            UpdateGroupTaskbarEntries();
+            UpdateCompactCaptions();
         }
 
         // A half left empty while the other half holds two quarters: those two become the two
@@ -398,6 +398,24 @@ namespace KitveiHakodeshLib.AppWindow
             group.Slots[1].A = b; group.Slots[1].B = null; group.Slots[1].Split = 0.5;
         }
 
+        /// <summary>A window docked beside another shows only close in its title bar; the rest go into its "more" menu.</summary>
+        private static void UpdateCompactCaptions()
+        {
+            var compact = new HashSet<Form>();
+            foreach (SnapGroup group in SnapGroups)
+            {
+                var docked = new List<Form>();
+                foreach (SnapSlot slot in group.Slots)
+                {
+                    if (slot.A != null && !slot.A.IsDisposed) docked.Add(slot.A);
+                    if (slot.B != null && !slot.B.IsDisposed) docked.Add(slot.B);
+                }
+                if (docked.Count >= 2) compact.UnionWith(docked);
+            }
+            foreach (Form window in AllAppWindows())
+                if (window is FluentChromeTabsForm tabs && !tabs.IsDisposed) tabs.CompactCaption = compact.Contains(tabs);
+        }
+
         private static void LayoutGroup(SnapGroup group)
         {
             for (int i = 0; i < 2; i++)
@@ -407,7 +425,7 @@ namespace KitveiHakodeshLib.AppWindow
                 Place(slot.B, RectOf(group, i, 1));
             }
             KeepGroupShadowsHidden(group);
-            UpdateGroupTaskbarEntries(); // the group's own taskbar entry (ScreenDocking.GroupTaskbar.cs)
+            UpdateCompactCaptions();
             UpdateGapFillers(); // the strips behind its lines (ScreenDocking.GapFiller.cs)
         }
 

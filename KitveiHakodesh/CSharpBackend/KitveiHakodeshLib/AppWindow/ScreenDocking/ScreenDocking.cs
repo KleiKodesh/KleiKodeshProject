@@ -67,10 +67,8 @@ namespace KitveiHakodeshLib.AppWindow
         private static void Join(Form window)
         {
             window.Activated += (s, e) => KeepUpperBelowLower(window);
-            // A new handle, or a window shown again, gets its taskbar button back from Windows:
-            // a group member loses it again (ScreenDocking.GroupTaskbar.cs).
-            window.HandleCreated += (s, e) => UpdateMemberTaskbarButtons();
-            window.VisibleChanged += (s, e) => { if (window.Visible) UpdateMemberTaskbarButtons(); };
+            // Its taskbar button stays while docked: Windows pairs snapped windows (the shared
+            // resize handle between them) only when each has its own button.
             window.FormClosed += (s, e) =>
             {
                 Forget(window);
@@ -167,9 +165,7 @@ namespace KitveiHakodeshLib.AppWindow
         // takes a docked window out, and the window order keeps shadows hidden.
         internal static void BeforeWindowMessage(Form window, ref Message m)
         {
-            const int WM_SIZING = 0x0214, WM_MOVING = 0x0216, WM_WINDOWPOSCHANGING = 0x0046, WM_SYSCOMMAND = 0x0112, SC_MINIMIZE = 0xF020;
-            // About to be minimized: its picture for the group's taskbar preview (ScreenDocking.GroupTaskbar.cs).
-            if (m.Msg == WM_SYSCOMMAND && (m.WParam.ToInt32() & 0xFFF0) == SC_MINIMIZE) RememberPicture(window);
+            const int WM_SIZING = 0x0214, WM_MOVING = 0x0216, WM_WINDOWPOSCHANGING = 0x0046;
             if (m.LParam == IntPtr.Zero) return;
             if (m.Msg == WM_WINDOWPOSCHANGING)
             {
