@@ -35,7 +35,7 @@ namespace KleiKodesh.Ribbon
         {
             { "Klei_Kodesh3", new Entry("כלי קודש", "Klei Kodesh", "ארגז כלים לעורך התורני", "Tools for Torah writing") },
             { "KleiKodesh_Main", new Entry("כלי קודש", "Klei Kodesh", null, null) },
-            { "KitveiHakodesh", new Entry("כתבי הקודש", "Kitvei Hakodesh", "תוסף לוורד עבור מאגר הספרים - זית", "Word add-in for the Zayit seforim library") },
+            { "KitveiHakodesh", new Entry("כתבי הקודש", "Kitvei Hakodesh", "מבית אוצריא. תוסף לוורד עבור מאגר הספרים של אוצריא או של זית", "By Otzaria. Word add-in for the Otzaria or Zayit seforim library") },
             { "Kiwix", new Entry("ספריית קיוויקס", "Kiwix Library", "גישה לספרים ואנציקלופדיות במצב לא מקוון דרך קיוויקס", "Offline access to books and encyclopedias through Kiwix") },
             { "WebSites", new Entry("דרך האתרים", "Websites", "פתיחת אתרים ייעודיים לעורך התורני - בתוך וורד", "Websites for Torah writing - inside Word") },
             { "DocDesign", new Entry("עיצוב תורני", "Torah Design", "כלים לעיצוב ספרי קודש", "Tools for laying out seforim") },
