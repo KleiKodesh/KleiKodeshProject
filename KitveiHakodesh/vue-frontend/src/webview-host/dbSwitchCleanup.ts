@@ -35,13 +35,47 @@ import {
  */
 export const DB_SWITCH_LS_KEY = '__pendingDbSwitch'
 
+/** Held by the switching page from before the flag goes up until the page is gone: a flag with no holder is from a page that died. */
+const SWITCH_LOCK = 'kitvei-hakodesh.dbSwitch'
+const locks = () => (typeof navigator === 'undefined' ? undefined : (navigator as { locks?: LockManager }).locks)
+
+/** This page switches the library: resolves once the others can tell. Never released here; the browser does it with the page.
+ *  The wait is limited: a Word pane put to sleep while holding it must not stop the switch. */
+export function holdDbSwitch(): Promise<void> {
+  const manager = locks()
+  if (!manager) return Promise.resolve()
+  return new Promise((resolve) => {
+    setTimeout(resolve, 2000)
+    manager.request(SWITCH_LOCK, () => { resolve(); return new Promise<never>(() => {}) }).catch(() => resolve())
+  })
+}
+
+/** Resolves when no page holds the switch any more: it finished, or died. Never resolves where the browser has no locks. */
+export function dbSwitchReleased(): Promise<void> {
+  const manager = locks()
+  return manager ? manager.request(SWITCH_LOCK, () => {}).then(() => {}) : new Promise(() => {})
+}
+
+/** Runs `work` holding the lock; false, without running it, when another page switches or finishes a wipe right now. */
+async function ifNobodySwitches(work: () => Promise<void>): Promise<boolean> {
+  const manager = locks()
+  if (manager) return manager.request(SWITCH_LOCK, { ifAvailable: true }, async (lock) => { if (lock) await work(); return lock !== null })
+  if (dbSwitchMsLeft() > 0) return false
+  await work()
+  return true
+}
+
+/** This page started while another switched, or finished a wipe: it is sealed, and reloads when that is over (wipesInOtherPages). */
+let startedDuringSwitch = false
+export const didStartDuringSwitch = (): boolean => startedDuringSwitch
+
 /** How long a switch may take, the service's restart included. The flag holds its start time; an older one is from a page that died. */
 const SWITCH_MAX_MS = 120_000
 /** Value of a flag whose wipe is owed to the next start, whatever the time. */
 const WIPE_OWED = '1'
 
-/** How much longer a switch running in ANOTHER page may take; 0 = none is running. */
-export function dbSwitchMsLeft(): number {
+/** How much longer a switch may take, by its flag alone (a browser without locks); 0 = none is running. */
+function dbSwitchMsLeft(): number {
   const age = Date.now() - Number(lsGetRaw(DB_SWITCH_LS_KEY) ?? 0)
   return age >= 0 && age < SWITCH_MAX_MS ? SWITCH_MAX_MS - age : 0
 }
@@ -110,7 +144,7 @@ export async function clearStaleBookData(reloadFollows = true): Promise<void> {
   // Sealed BEFORE the drops, not after: the stores owning this data hold in-memory
   // copies and re-persist them on any mutation, so a watcher firing mid-wipe would
   // recreate a database that had just been deleted. See sealDatabase.
-  STALE_DATABASES.forEach(sealDatabase)
+  // Not on the recovery path: a seal is never lifted, and the session that follows must save.
   if (reloadFollows) sealForDbSwitch()
   await Promise.all([
     // Recents (address bar dropdown + home page cards): pruned, not dropped — keeps the
@@ -153,15 +187,19 @@ function scheduleDbSwitchCleanup(): void {
  */
 export async function checkAndExecPendingDbSwitchCleanup(): Promise<void> {
   if (lsGetRaw(DB_SWITCH_LS_KEY) === null) return
-  // Another page is switching right now: the flag is its own to take down. This page saves nothing of the old library and
-  // reloads when that happens (followWipesInOtherPages).
-  if (dbSwitchMsLeft() > 0) { sealForDbSwitch(); return }
-  try {
-    await clearStaleBookData(false)
-  } catch {
-    // Drop the flag so a persistently failing wipe cannot stall every launch —
-    // booting with stale recent books beats not booting at all. The seal still
-    // holds for this session, so nothing stale that survived can be written back.
-    lsDeleteRaw(DB_SWITCH_LS_KEY)
-  }
+  // Holding the lock, so the other pages wait for the end of it instead of starting a wipe of their own.
+  const mine = await ifNobodySwitches(async () => {
+    if (lsGetRaw(DB_SWITCH_LS_KEY) === null) return   // another page finished it meanwhile
+    try {
+      await clearStaleBookData(false)
+    } catch {
+      // Drop the flag so a persistently failing wipe cannot stall every launch —
+      // booting with stale recent books beats not booting at all. Sealed for this
+      // session, so nothing stale that survived can be written back.
+      sealForDbSwitch()
+      lsDeleteRaw(DB_SWITCH_LS_KEY)
+    }
+  })
+  // The flag is the other page's to take down. This page saves nothing of the old library and reloads when that happens.
+  if (!mine) { startedDuringSwitch = true; sealForDbSwitch() }
 }

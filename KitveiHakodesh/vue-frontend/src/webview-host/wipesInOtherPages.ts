@@ -1,7 +1,7 @@
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useTabStore } from '@/stores/tabStore'
 import { RESET_LS_KEY, sealForReset } from '@/features/settings/appResetState'
-import { DB_SWITCH_LS_KEY, dbSwitchMsLeft, sealForDbSwitch } from './dbSwitchCleanup'
+import { DB_SWITCH_LS_KEY, dbSwitchReleased, didStartDuringSwitch, sealForDbSwitch } from './dbSwitchCleanup'
 
 /**
  * A full reset or a library switch done in ANOTHER page on this profile (the Word pane / the desktop app). Both raise a flag
@@ -30,14 +30,18 @@ const WIPES: Record<string, () => void> = {
 }
 
 export function followWipesInOtherPages(): void {
-  // Started in the middle of a switch (the start sealed this page): the same wait, for what is left of it.
-  const left = dbSwitchMsLeft()
-  if (left > 0) setTimeout(reloadWhenSafe, left)
+  // Started in the middle of a switch (the start sealed this page): the same wait.
+  if (didStartDuringSwitch()) {
+    setTimeout(reloadWhenSafe, GIVE_UP_MS)
+    void dbSwitchReleased().then(reloadWhenSafe)
+  }
   window.addEventListener('storage', (e) => {
     const seal = e.key === null ? undefined : WIPES[e.key]
     if (!seal) return
     if (e.newValue === null) { reloadWhenSafe(); return }
     seal()
     setTimeout(reloadWhenSafe, GIVE_UP_MS)
+    // The switching page is gone, with or without taking its flag down: no need to wait for the time to run out.
+    if (e.key === DB_SWITCH_LS_KEY) void dbSwitchReleased().then(reloadWhenSafe)
   })
 }
