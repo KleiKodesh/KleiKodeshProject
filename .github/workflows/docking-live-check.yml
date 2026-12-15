@@ -1,0 +1,126 @@
+name: Docking live check
+
+# Screen docking (drop zones, guide, snapping) with a real mouse on the runner's own desktop, against
+# plain windows snapped by Windows itself: KitveiHakodesh/CSharpBackend/DockingCheck. One PASS/FAIL
+# table with numbers at the end of the log; the guide's pictures are in the log too (PNG-BASE64 lines).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 10
+        with:
+          submodules: false
+          sparse-checkout: |
+            KitveiHakodesh/CSharpBackend/DockingCheck
+            KitveiHakodesh/CSharpBackend/KitveiHakodeshLib/AppWindow
+            KitveiHakodesh/CSharpBackend/KitveiHakodeshLib/TitleBar
+            KitveiHakodesh/CSharpBackend/KitveiHakodeshDesktopApp
+            KitveiHakodesh/WinSnap
+
+      - name: WinSnap submodule only
+        timeout-minutes: 5
+        run: git submodule update --init --depth 1 KitveiHakodesh/WinSnap
+
+      - uses: actions/setup-dotnet@v4
+        timeout-minutes: 10
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build
+        timeout-minutes: 10
+        run: dotnet build KitveiHakodesh/CSharpBackend/DockingCheck -c Debug -o "$env:RUNNER_TEMP/check"
+
+      - name: Can it run here (mouse, title-bar drag, native edge snap)
+        id: self
+        timeout-minutes: 5
+        working-directory: ${{ runner.temp }}/check
+        run: |
+          $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          Write-Host "image=${{ matrix.os }} build=$($cv.CurrentBuild).$($cv.UBR) explorer=$(@(Get-Process explorer -ErrorAction SilentlyContinue).Count)"
+          ./DockingCheck.exe selfcheck | Out-Host
+          $code = $LASTEXITCODE
+          if ($code -eq 2) { Write-Host '::warning::CANNOT-RUN on ${{ matrix.os }}: the reason is in the log'; "run=no" >> $env:GITHUB_OUTPUT; exit 0 }
+          "run=$(if ($code -eq 0) { 'yes' } else { 'no' })" >> $env:GITHUB_OUTPUT
+          exit $code
+
+      # Failures are counted in the table: a step here is red only when the run itself broke (hung).
+      - name: A control (plain windows, Windows' own snap)
+        if: steps.self.outputs.run == 'yes'
+        timeout-minutes: 16
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}/check
+        run: |
+          ./DockingCheck.exe control | Out-Host
+          if ($LASTEXITCODE -eq 3) { exit 1 } else { exit 0 }
+
+      - name: A and B ours
+        if: steps.self.outputs.run == 'yes'
+        timeout-minutes: 16
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}/check
+        run: |
+          ./DockingCheck.exe ours | Out-Host
+          if ($LASTEXITCODE -eq 3) { exit 1 } else { exit 0 }
+
+      - name: A and B mimic (KITVEI_SNAP_MIMIC, Windows' snap off)
+        if: steps.self.outputs.run == 'yes'
+        timeout-minutes: 16
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}/check
+        run: |
+          ./DockingCheck.exe mimic | Out-Host
+          if ($LASTEXITCODE -eq 3) { exit 1 } else { exit 0 }
+
+      - name: C guide (tab drags, window drags)
+        if: steps.self.outputs.run == 'yes'
+        timeout-minutes: 16
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}/check
+        run: |
+          ./DockingCheck.exe guide | Out-Host
+          if ($LASTEXITCODE -eq 3) { exit 1 } else { exit 0 }
+
+      - name: D Windows' snap setting off
+        if: steps.self.outputs.run == 'yes'
+        timeout-minutes: 6
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}/check
+        run: |
+          ./DockingCheck.exe snapoff | Out-Host
+          if ($LASTEXITCODE -eq 3) { exit 1 } else { exit 0 }
+
+      - name: RESULT TABLE
+        if: always() && steps.self.outputs.run == 'yes'
+        timeout-minutes: 2
+        working-directory: ${{ runner.temp }}/check
+        run: |
+          ./DockingCheck.exe compare | Tee-Object -Variable table | Out-Host
+          $code = $LASTEXITCODE
+          @('### ${{ matrix.os }}', '') + $table | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          exit $code
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        timeout-minutes: 5
+        with:
+          name: docking-live-check-${{ matrix.os }}
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/check/shots
+            ${{ runner.temp }}/check/results-*.txt
