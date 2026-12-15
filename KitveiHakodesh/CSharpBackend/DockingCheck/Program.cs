@@ -106,7 +106,6 @@ namespace DockingCheck
         {
             Report.Note("screen " + Win.TryResolution(1920, 1080));
             Thread.Sleep(1500);
-            int self = System.Diagnostics.Process.GetCurrentProcess().Id;
             // First-sign-in setup ("Microsoft account"), full screen above everything on a fresh machine.
             foreach (string name in new[] { "WWAHost", "UserOOBEBroker" })
                 foreach (var setup in System.Diagnostics.Process.GetProcessesByName(name))
@@ -116,6 +115,16 @@ namespace DockingCheck
                         catch (Exception ex) { Report.Note("sign-in setup not closed: " + name + ": " + ex.Message); }
                     }
             Thread.Sleep(500);
+            Clear();
+            Thread.Sleep(500);
+            Screen screen = Screen.PrimaryScreen;
+            Report.Note("Windows " + Environment.OSVersion.Version + ", screen " + screen.Bounds + ", work area " + screen.WorkingArea);
+        }
+
+        /// <summary>Puts other programs' windows away; a fresh machine opens some at any time.</summary>
+        public static void Clear()
+        {
+            int self = System.Diagnostics.Process.GetCurrentProcess().Id;
             foreach (IntPtr h in Win.ZOrder())
             {
                 if (!Win.IsWindowVisible(h) || Win.IsIconic(h) || Win.IsCloaked(h) || Win.ProcessOf(h) == self) continue;
@@ -126,17 +135,15 @@ namespace DockingCheck
                 Win.ShowWindow(h, 7);
                 if (!Win.IsIconic(h)) Win.ShowWindow(h, 0); // some cannot be minimized
             }
-            Thread.Sleep(500);
-            Screen screen = Screen.PrimaryScreen;
             // A fresh Windows 11 signs in with Start open over the whole screen; it is not in the list above.
-            var middle = new Point(screen.Bounds.Width / 2, screen.Bounds.Height / 2);
+            Rectangle all = Screen.PrimaryScreen.Bounds;
+            var middle = new Point(all.Width / 2, all.Height / 2);
             for (int i = 0; i < 5 && Win.ClassOf(Win.RootAt(middle)) == "Windows.UI.Core.CoreWindow"; i++)
             {
                 Report.Note("closed with Escape: " + Win.Describe(Win.RootAt(middle)));
                 Win.Tap(Win.VK_ESCAPE);
                 Thread.Sleep(1000);
             }
-            Report.Note("Windows " + Environment.OSVersion.Version + ", screen " + screen.Bounds + ", work area " + screen.WorkingArea);
         }
     }
 

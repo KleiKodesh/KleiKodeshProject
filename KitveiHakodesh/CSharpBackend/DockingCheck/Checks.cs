@@ -146,6 +146,7 @@ namespace DockingCheck
 
         private void Grab(Form form)
         {
+            Desktop.Clear();
             Raise(form);
             Win.Glide(Caption(form), 8);
             Wait(150);
@@ -199,6 +200,7 @@ namespace DockingCheck
         /// <summary>Drags an edge of a window (l, r, t, b), held at that share of the screen along it.</summary>
         private void DragEdge(Form form, char side, int by, double along)
         {
+            Desktop.Clear();
             foreach (Form other in _open)
                 if (other != form && !other.IsDisposed && !Win.IsIconic(H(other))) Raise(other);
             Raise(form);

@@ -24,8 +24,12 @@ namespace KitveiHakodeshLib.AppWindow
 
             public void Snap(Form window, Rectangle zone)
             {
-                if (window != null && !window.IsDisposed && window.IsHandleCreated) Snap(window, zone, FreeBounds(window));
+                if (window != null && !window.IsDisposed && window.IsHandleCreated) Snap(window, zone, FreeBeforeDrag(window));
             }
+
+            /// <summary>The free place to remember for a window about to be snapped. Dragged here by its title bar: where the drag began, as Windows remembers it.</summary>
+            public Rectangle FreeBeforeDrag(Form window)
+                => _moved == window && !_moving && window.Bounds == _movedTo ? _movedFree : FreeBounds(window);
 
             public void Snap(Form window, Rectangle zone, Rectangle free)
             {
@@ -95,13 +99,32 @@ namespace KitveiHakodeshLib.AppWindow
             public void Forget(Form window)
             {
                 if (_sized == window) { _sized = null; _sizedFrames = null; }
+                if (_moved == window) { _moved = null; _moving = false; }
                 if (_entries.Remove(window)) SetSquareCorners(window, false);
             }
 
             public string Describe(Form window) => IsOwn(window) ? "mimic" : IsSnapped(window) ? "snapped" : "free";
 
+            // The last title-bar move: the window, its free place as it began, where it ended.
+            private Form _moved;
+            private bool _moving;
+            private Rectangle _movedFree, _movedTo;
+
+            /// <summary>The record serves the drop that ends the move (already queued), not a later snap.</summary>
+            public void ForgetMoveAfterDrop(Form window)
+            {
+                if (_moved != window || window.IsDisposed || !window.IsHandleCreated) return;
+                window.BeginInvoke(new Action(() => { if (_moved == window && !_moving) _moved = null; }));
+            }
+
             public void OnMoving(Form window, ref RECT proposed)
             {
+                if (!_moving || _moved != window)
+                {
+                    _moved = window;
+                    _moving = true;
+                    _movedFree = FreeBounds(window);
+                }
                 if (!IsOwn(window)) return; // Windows gives back the size of one it snapped
                 // The entry stays: away from its zone it counts no more, and Escape puts the window back into it.
                 Rectangle free = _entries[window].Free;
@@ -145,9 +168,14 @@ namespace KitveiHakodeshLib.AppWindow
                 if (edge == WMSZ_BOTTOM || edge == WMSZ_BOTTOMLEFT || edge == WMSZ_BOTTOMRIGHT) proposed.Bottom = LimitEdge(window, false, from.Bottom, proposed.Bottom - inBottom) + inBottom;
             }
 
-            /// <summary>The dragged edge was let go: the windows sharing it take it up.</summary>
+            /// <summary>A move ended, or the dragged edge was let go: then the windows sharing it take it up.</summary>
             public void OnSized(Form window)
             {
+                if (_moved == window && _moving)
+                {
+                    _moving = false;
+                    _movedTo = window.Bounds;
+                }
                 if (_sized != window) return;
                 Dictionary<Form, Rectangle> began = _sizedFrames, frames = new Dictionary<Form, Rectangle>(began);
                 _sized = null;
