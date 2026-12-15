@@ -83,7 +83,6 @@ namespace KitveiHakodeshLib.AppWindow
             SetWindowPos(_guideShade.Handle, above, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
         }
 
-        private const int WS_EX_TOPMOST = 0x8;
 
         /// <summary>The see-through gray over the window the guide is for. Never takes focus or clicks.</summary>
         private sealed class GuideShade : Form
@@ -137,7 +136,6 @@ namespace KitveiHakodeshLib.AppWindow
                 FormBorderStyle = FormBorderStyle.None;
                 ShowInTaskbar = false;
                 StartPosition = FormStartPosition.Manual;
-                TopMost = true;
             }
 
             public static int SizeFor(int dpi) => (int)((Tile * 3 + Gap * 2 + Padding96 * 2) * (dpi / 96f));
@@ -183,7 +181,7 @@ namespace KitveiHakodeshLib.AppWindow
                 get
                 {
                     CreateParams cp = base.CreateParams;
-                    cp.ExStyle |= WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
+                    cp.ExStyle |= WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED;
                     return cp;
                 }
             }

@@ -421,11 +421,12 @@ namespace DockingCheck
                                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                                 g.DrawImage(shot, new Rectangle(Point.Empty, small.Size));
                             }
-                            small.Save(stream, ImageFormat.Png);
+                            small.Save(stream, area == _screen ? ImageFormat.Jpeg : ImageFormat.Png); // the whole screen: far too large as PNG
                             if (stream.Length * 4 / 3 >= 20000) continue;
                             Console.WriteLine("PNG-BASE64 " + name + " " + small.Width + "x" + small.Height + " " + Convert.ToBase64String(stream.ToArray()));
                             return;
                         }
+                    Report.Note("picture " + name + " too large for the log, it is in the artifact only");
                 }
             }
             catch (Exception ex) { Report.Note("no picture " + name + ": " + ex.Message); }

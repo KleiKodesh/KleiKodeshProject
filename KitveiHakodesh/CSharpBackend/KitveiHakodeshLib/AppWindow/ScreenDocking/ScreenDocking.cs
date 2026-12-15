@@ -166,7 +166,11 @@ namespace KitveiHakodeshLib.AppWindow
         {
             const int WM_MOVING = 0x0216, WM_EXITSIZEMOVE = 0x0232, WM_WINDOWPOSCHANGED = 0x0047;
             if (m.Msg == WM_MOVING) OnWindowMoving(window);
-            else if (m.Msg == WM_EXITSIZEMOVE) OnWindowMoveEnded(window);
+            else if (m.Msg == WM_EXITSIZEMOVE)
+            {
+                Placer.OnSized(window);
+                OnWindowMoveEnded(window);
+            }
             else if (m.Msg == WM_WINDOWPOSCHANGED) UpdateCompactCaptionsSoon(window);
         }
     }

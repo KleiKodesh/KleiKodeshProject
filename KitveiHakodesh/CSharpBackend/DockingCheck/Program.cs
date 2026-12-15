@@ -107,14 +107,24 @@ namespace DockingCheck
             Report.Note("screen " + Win.TryResolution(1920, 1080));
             Thread.Sleep(1500);
             int self = System.Diagnostics.Process.GetCurrentProcess().Id;
+            // First-sign-in setup ("Microsoft account"), full screen above everything on a fresh machine.
+            foreach (string name in new[] { "WWAHost", "UserOOBEBroker" })
+                foreach (var setup in System.Diagnostics.Process.GetProcessesByName(name))
+                    using (setup)
+                    {
+                        try { setup.Kill(); Report.Note("sign-in setup closed: " + name); }
+                        catch (Exception ex) { Report.Note("sign-in setup not closed: " + name + ": " + ex.Message); }
+                    }
+            Thread.Sleep(500);
             foreach (IntPtr h in Win.ZOrder())
             {
                 if (!Win.IsWindowVisible(h) || Win.IsIconic(h) || Win.IsCloaked(h) || Win.ProcessOf(h) == self) continue;
                 string cls = Win.ClassOf(h);
                 Rectangle r = Win.Frame(h);
                 if (r.Width < 50 || r.Height < 50 || cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd") continue;
-                Report.Note("other window minimized: " + cls + " \"" + Win.TitleOf(h) + "\" " + r);
+                Report.Note("other window put away: " + Win.Describe(h));
                 Win.ShowWindow(h, 7);
+                if (!Win.IsIconic(h)) Win.ShowWindow(h, 0); // some cannot be minimized
             }
             Thread.Sleep(500);
             Screen screen = Screen.PrimaryScreen;

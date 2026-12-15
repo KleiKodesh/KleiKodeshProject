@@ -187,6 +187,9 @@ namespace KitveiHakodeshLib.AppWindow
         [DllImport("user32.dll")]
         internal static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
 
+        [DllImport("user32.dll")]
+        internal static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
+
         /// <summary>A window that hides nothing: the mouse passes through it (an overlay), or it is cloaked (another virtual desktop, a suspended app).</summary>
         public static bool IsSeeThrough(IntPtr hwnd)
         {

@@ -74,6 +74,7 @@ namespace KitveiHakodeshLib.AppWindow
 
             // Windows does its own; these are for the windows it could not snap.
             public void OnSizing(Form window, int edge, ref RECT proposed) => Mimic.OnSizing(window, edge, ref proposed);
+            public void OnSized(Form window) => Mimic.OnSized(window);
             public void OnMoving(Form window, ref RECT proposed) => Mimic.OnMoving(window, ref proposed);
             public void Forget(Form window) => Mimic.Forget(window);
 
