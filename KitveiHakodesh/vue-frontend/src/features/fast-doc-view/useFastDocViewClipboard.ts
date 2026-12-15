@@ -50,6 +50,24 @@ export interface FastDocViewCopiedFormat {
   style: FastDocViewParagraphStyleId
 }
 
+/** What a paste reads: the clipboard's HTML (a rich paste) and its plain text. */
+export interface ClipboardContent { html: string | null; text: string }
+
+/** The system clipboard's content, read in `hostWindow` (at the press that asked, while the click's focus holds). */
+export async function readClipboardContent(hostWindow: Window): Promise<ClipboardContent> {
+  const clipboard = hostWindow.navigator.clipboard
+  try {
+    const content: ClipboardContent = { html: null, text: '' }
+    for (const item of await clipboard.read()) {
+      if (item.types.includes('text/html')) content.html = await (await item.getType('text/html')).text()
+      if (item.types.includes('text/plain')) content.text = await (await item.getType('text/plain')).text()
+    }
+    return content
+  } catch {
+    return { html: null, text: await clipboard.readText() }
+  }
+}
+
 export function useFastDocViewClipboard(options: {
   editor: Editor
   formatting: FastDocViewFormatting
@@ -62,7 +80,6 @@ export function useFastDocViewClipboard(options: {
 
   // ── Paste ──
 
-  interface ClipboardContent { html: string | null; text: string }
   /** The last paste, while its options can still change it (VS Code's PostEditWidget: until the caret moves). */
   interface LastPaste { content: ClipboardContent; option: FastDocViewPasteOption; start: Place; end: Place }
   const lastPaste = shallowRef<LastPaste | null>(null)
@@ -162,18 +179,9 @@ export function useFastDocViewClipboard(options: {
   }, { capture: true })
 
   /** The ribbon's / menu's paste: the window's clipboard read (no paste event), HTML included where it has it. */
-  async function pasteFromClipboard(option?: FastDocViewPasteOption): Promise<void> {
-    const clipboard = hostWindow.navigator.clipboard
-    let content: ClipboardContent = { html: null, text: '' }
-    try {
-      const items = await clipboard.read()
-      for (const item of items) {
-        if (item.types.includes('text/html')) content.html = await (await item.getType('text/html')).text()
-        if (item.types.includes('text/plain')) content.text = await (await item.getType('text/plain')).text()
-      }
-    } catch {
-      content = { html: null, text: await clipboard.readText() }
-    }
+  /** `read`: the content already read (a press on a notebook not made yet read it at the click); else read now. */
+  async function pasteFromClipboard(option?: FastDocViewPasteOption, read?: ClipboardContent): Promise<void> {
+    const content = read ?? await readClipboardContent(hostWindow)
     if (!content.text && !content.html) return
     dismissOptions()
     await paste(content, option ?? (content.html ? 'keepSource' : 'textOnly'))

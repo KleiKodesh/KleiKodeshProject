@@ -1,20 +1,27 @@
 /**
  * The ribbon of a notebook not made yet (NotebookFastDocView's draft): the same ribbon as the editor's, shown at once.
- * Its state is the empty notebook's (nothing pressed, Normal style); every press is handed to `press` as a command on
- * the editor's own ribbon actions: the notebook is made as the first key makes it, and the command runs once the
- * editor is up (Bold pressed: the caret's typing is bold; Paste: pasted; Find: the find bar opens).
+ * Bold / italic / underline are the draft's own (Word's: pressed at the caret, the text typed next has them - `looks`,
+ * read by the draft's typing). Every other press is handed to `press` as a command on the editor's own ribbon actions: the
+ * notebook is made as the first key makes it, and the command runs once the editor is up (Paste: pasted - the clipboard
+ * read at the click; Find: the find bar opens).
  */
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, type Ref } from 'vue'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { logged } from '@/utils/errorLog'
 import { lastColor, lastHighlight } from '@/features/fast-doc-view/useFastDocViewFormatting'
+import { readClipboardContent } from '@/features/fast-doc-view/useFastDocViewClipboard'
 import type { FastDocViewRibbonContext, RibbonClipboard, RibbonFormatting } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
 import type { FastDocViewParagraphStyleId } from '@/webview-host/notebooksApi'
 
 /** A ribbon press, run on the editor's ribbon actions once it is up. */
 export type NotebookRibbonCommand = (ribbon: FastDocViewRibbonContext) => void
 
-export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) => void): FastDocViewRibbonContext {
+/** The draft's typing look (Word's caret formatting). */
+export interface NotebookDraftLooks { bold: boolean; italic: boolean; underline: boolean }
+
+export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) => void, looks: Ref<NotebookDraftLooks>): FastDocViewRibbonContext {
+  const hostWindow = useHostWindow()
   const shortcuts = useShortcutsStore()
   const withKeys = (label: string, id: string) => {
     const keys = shortcuts.textFor(id)
@@ -24,11 +31,11 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
   const formatting: RibbonFormatting = {
     runLooks: shallowRef<{ sizePt: number | null; color: string | null; highlight: string | null }>({ sizePt: null, color: null, highlight: null }),
     captureTarget: () => null,
-    looks: ref({ bold: false, italic: false, underline: false }),
+    looks,
     paragraphStyle: computed<FastDocViewParagraphStyleId>(() => 'Normal'),
     lastColor,
     lastHighlight,
-    toggle: (field) => press((ribbon) => ribbon.formatting.toggle(field)),
+    toggle: (field) => { looks.value = { ...looks.value, [field]: !looks.value[field] } },
     applyColor: (color) => press((ribbon) => ribbon.formatting.applyColor(color)),
     applyHighlight: (highlight) => press((ribbon) => ribbon.formatting.applyHighlight(highlight)),
     // the draft has no selection to keep: the size goes to the editor's caret
@@ -38,9 +45,11 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
     withKeys,
   }
   const clipboard: RibbonClipboard = {
-    pasteFromClipboard: (option) => {
-      press((ribbon) => { void ribbon.clipboard?.pasteFromClipboard(option).catch(logged('notebook draft ribbon: paste')) })
-      return Promise.resolve()
+    // read at the click (the press's focus and gesture), pasted by the editor once it is up; an empty clipboard makes nothing
+    pasteFromClipboard: async (option) => {
+      const content = await readClipboardContent(hostWindow)
+      if (!content.text && !content.html) return
+      press((ribbon) => { void ribbon.clipboard?.pasteFromClipboard(option, content).catch(logged('notebook draft ribbon: paste')) })
     },
     cut: () => press((ribbon) => { void ribbon.clipboard?.cut() }),
     copy: () => press((ribbon) => ribbon.clipboard?.copy()),

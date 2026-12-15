@@ -19,7 +19,8 @@ import FastDocViewPage from '@/features/fast-doc-view/FastDocViewPage.vue'
 import FastDocViewRibbon from '@/features/fast-doc-view/ribbon/FastDocViewRibbon.vue'
 import type { FastDocViewRibbonContext } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { useNotebookDraftRibbon, type NotebookRibbonCommand } from './useNotebookDraftRibbon'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
+import { useNotebookDraftRibbon, type NotebookDraftLooks, type NotebookRibbonCommand } from './useNotebookDraftRibbon'
 import type { FastDocViewEditingSession, FastDocViewEditorHooks } from '@/features/fast-doc-view/fastDocViewEditing'
 import { useNotebookDocument, type NotebookLocation } from './useNotebookDocument'
 import { useNotebookNotices } from './useNotebookNotices'
@@ -37,6 +38,12 @@ const session = shallowRef<FastDocViewEditingSession | null>(null)
 // ---- A notebook not made yet: typed as plain lines at their end, each input one edit in order; the first makes the file ----
 
 const draft = ref<string[]>([''])
+/** The draft's lines as drawn: runs of one look each (B/I/U pressed on the ribbon or by their keys, as Word's caret formatting). */
+interface DraftRun { text: string; looks: NotebookDraftLooks }
+const draftRuns = ref<DraftRun[][]>([[]])
+const draftLooks = ref<NotebookDraftLooks>({ bold: false, italic: false, underline: false })
+/** Formatted text was typed: every later text says its look outright (plain text typed after bold would take the bold run's). */
+let draftFormatted = false
 /** Bumped after an IME composed in the draft: its lines are drawn anew (the IME changed the DOM Vue draws). */
 const draftKey = ref(0)
 const draftElement = ref<HTMLElement | null>(null)
@@ -58,7 +65,7 @@ let draftComposing = false
 // ---- The ribbon over the draft: its presses make the notebook, then run on the editor's ribbon once it is up ----
 
 const settingsStore = useSettingsStore()
-const draftRibbon = useNotebookDraftRibbon(pressRibbon)
+const draftRibbon = useNotebookDraftRibbon(pressRibbon, draftLooks)
 const pressedMeanwhile: NotebookRibbonCommand[] = []
 /** The page's ribbon actions (set by the page) and whether its editor took the notebook over: presses run then. */
 let pageRibbon: FastDocViewRibbonContext | null = null
@@ -71,8 +78,9 @@ function pressRibbon(command: NotebookRibbonCommand) {
   }
   pressedMeanwhile.push(command)
   if (session.value || pendingDraftEdits > 0) return          // being made / handed over: run when the editor is up
-  // nothing typed yet: the notebook made as the first key makes it (an empty edit), then handed over the same way
-  if (!notebook.summary.value || !notebook.filePath()) sendDraftEdit({ action: 'text', block: 0, offset: 0, length: 0, text: '' })
+  // nothing typed yet: the notebook made as the first key makes it ("start": the file made and opened, no edit and no
+  // undo step), then handed over the same way
+  if (!notebook.summary.value || !notebook.filePath()) sendDraftEdit({ action: 'start' })
   else showMadeNotebook()
 }
 function runPressed(commands: NotebookRibbonCommand[]) {
@@ -138,6 +146,9 @@ watch(() => [props.location.folder, props.location.title, props.location.categor
   editorHooks = null
   session.value = null
   draft.value = ['']
+  draftRuns.value = [[]]
+  draftLooks.value = { bold: false, italic: false, underline: false }
+  draftFormatted = false
   endHandOver()
   typedMeanwhile.length = 0
   pressedMeanwhile.length = 0
@@ -179,12 +190,33 @@ function typeIntoDraft(text: string) {
       const last = draft.value.length - 1
       sendDraftEdit({ action: 'split', block: last, offset: draft.value[last]!.length })
       draft.value.push('')
+      draftRuns.value.push([])
     }
     if (!line) return
     const last = draft.value.length - 1
-    sendDraftEdit({ action: 'text', block: last, offset: draft.value[last]!.length, length: 0, text: line })
+    const offset = draft.value[last]!.length
+    const looks = { ...draftLooks.value }
+    if (looks.bold || looks.italic || looks.underline) draftFormatted = true
+    // formatted: written with its look in the same edit (one undo step, as a plain key), never formatted afterwards
+    if (draftFormatted) sendDraftEdit({ action: 'replace', block: last, offset, endBlock: last, endOffset: offset, lines: [line], paragraphs: [{ runs: [{ text: line, ...looks }] }] })
+    else sendDraftEdit({ action: 'text', block: last, offset, length: 0, text: line })
     draft.value[last] += line
+    const runs = draftRuns.value[last]!
+    const end = runs.at(-1)
+    if (end && end.looks.bold === looks.bold && end.looks.italic === looks.italic && end.looks.underline === looks.underline) end.text += line
+    else runs.push({ text: line, looks })
   })
+}
+/** The draft's last `size` characters gone from its drawn runs. */
+function trimDraftRuns(line: number, size: number) {
+  const runs = draftRuns.value[line]!
+  while (size > 0 && runs.length) {
+    const end = runs.at(-1)!
+    const cut = Math.min(size, end.text.length)
+    end.text = end.text.slice(0, end.text.length - cut)
+    size -= cut
+    if (!end.text) runs.pop()
+  }
 }
 
 function onDraftInput(event: InputEvent) {
@@ -205,12 +237,24 @@ function onDraftInput(event: InputEvent) {
   else if (type === 'deleteContentBackward' && lines[last]!.length === 0 && last > 0) {
     sendDraftEdit({ action: 'join', block: last - 1 })
     lines.pop()
+    draftRuns.value.pop()
   } else if (type === 'deleteContentBackward' && lines[last]!.length > 0) {
     const size = LOW_SURROGATE.test(lines[last]!.at(-1)!) ? 2 : 1
     sendDraftEdit({ action: 'text', block: last, offset: lines[last]!.length - size, length: size, text: '' })
     lines[last] = lines[last]!.slice(0, -size)
+    trimDraftRuns(last, size)
   }
   nextTick(caretToDraftEnd).catch((error) => console.error('[Notebooks] placing the draft caret failed', error))
+}
+const shortcuts = useShortcutsStore()
+const DRAFT_FORMAT_KEYS = ['doc.format.bold', 'doc.format.italic', 'doc.format.underline'] as const
+/** Ctrl+B / I / U in the draft: the typing look, as the ribbon's buttons (the keys the editor takes for them). */
+function onDraftFormatKey(event: KeyboardEvent) {
+  const id = shortcuts.which(event, DRAFT_FORMAT_KEYS)
+  if (!id) return
+  event.preventDefault()
+  event.stopPropagation()
+  draftRibbon.formatting.toggle(id === 'doc.format.bold' ? 'bold' : id === 'doc.format.italic' ? 'italic' : 'underline')
 }
 function onDraftCompositionStart() {
   draftComposing = true
@@ -317,7 +361,10 @@ function saveNow(event: KeyboardEvent) {
       @beforeinput="onDraftInput"
       @compositionstart="onDraftCompositionStart"
       @compositionend="onDraftCompositionEnd"
-    ><p v-for="(line, index) in draft" :key="`${draftKey}-${index}`">{{ line || '\u200b' }}</p></div>
+      @keydown="onDraftFormatKey"
+    ><p v-for="(runs, index) in draftRuns" :key="`${draftKey}-${index}`"><template v-if="runs.length"><span
+      v-for="(run, at) in runs" :key="at" :class="{ 'draft-bold': run.looks.bold, 'draft-italic': run.looks.italic, 'draft-underline': run.looks.underline }"
+    >{{ run.text }}</span></template><template v-else>{{ '\u200b' }}</template></p></div>
   </div>
 </template>
 
@@ -351,6 +398,9 @@ function saveNow(event: KeyboardEvent) {
 .notebook-draft p {
   margin: 0;
 }
+.draft-bold { font-weight: bold; }
+.draft-italic { font-style: italic; }
+.draft-underline { text-decoration: underline; }
 .notebook-draft.is-empty::before {
   content: attr(data-placeholder);
   position: absolute;
