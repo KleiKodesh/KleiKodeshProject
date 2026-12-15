@@ -1361,11 +1361,14 @@ onScopeDispose(fastDocument.onNotesChanged(() => fastNotes.reload()))
 
 // ── Footnotes in editing mode: insert (doc.insertFootnote), and the note editor (a new note, a clicked reference) ──
 /** The note the editor is open on: its paragraph, its place among the paragraph's references, its number and text. */
+/** The caret when a note dialog (the note editor, Footnote and Endnote) opened: put back when it closes - focusing the text alone puts it at the start. */
+let noteDialogCaret: { block: number; offset: number } | null = null
 const noteEditing = ref<{ block: number; ordinal: number; noteId: number; number: number; lines: string[] } | null>(null)
 let noteEditorRequest = 0
 async function openNoteEditor(block: number, ordinal: number, number: number) {
   if (!props.editing) return
   const request = ++noteEditorRequest
+  noteDialogCaret = editor?.caretOrLast() ?? null
   try {
     const { lines, noteId } = await props.editing.noteText(block, ordinal)
     if (request === noteEditorRequest) noteEditing.value = { block, ordinal, noteId, number, lines }
@@ -1377,11 +1380,11 @@ function saveNoteEditor(lines: string[]) {
   const open = noteEditing.value
   noteEditing.value = null
   if (open && editor) editor.setNoteText(open.block, open.ordinal, open.noteId, lines)
-  editingHost.value?.focus()
+  backToText()
 }
 function closeNoteEditor() {
   noteEditing.value = null
-  editingHost.value?.focus()
+  backToText()
 }
 /** A reference mark clicked while editing: its paragraph and place among the paragraph's references (body order). */
 function editNoteOfReference(element: HTMLElement) {
@@ -1442,8 +1445,6 @@ async function noteBlockOf(kind: FastDocViewNoteKind, fromBlock: number, forward
 
 /** The Footnote and Endnote dialog, open on the document's values (the ribbon's launcher). */
 const noteDialog = ref<FastDocViewNoteProperties | null>(null)
-/** The caret when the dialog opened: put back when it closes (focusing the text alone would put it at the start). */
-let noteDialogCaret: { block: number; offset: number } | null = null
 async function openNoteDialog() {
   if (!props.editing?.noteProperties) return
   noteDialogCaret = editor?.caretOrLast() ?? null
