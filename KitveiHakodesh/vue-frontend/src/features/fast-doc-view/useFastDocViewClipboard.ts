@@ -58,7 +58,9 @@ export async function readClipboardContent(hostWindow: Window): Promise<Clipboar
   const clipboard = hostWindow.navigator.clipboard
   try {
     const content: ClipboardContent = { html: null, text: '' }
-    for (const item of await clipboard.read()) {
+    // unsanitized: Chromium's cleaned HTML has lost Word's style sheet (this HTML is only parsed, never put in the page)
+    const read = clipboard.read.bind(clipboard) as (options?: { unsanitized: string[] }) => Promise<ClipboardItems>
+    for (const item of await read({ unsanitized: ['text/html'] }).catch(() => read())) {
       if (item.types.includes('text/html')) content.html = await (await item.getType('text/html')).text()
       if (item.types.includes('text/plain')) content.text = await (await item.getType('text/plain')).text()
     }

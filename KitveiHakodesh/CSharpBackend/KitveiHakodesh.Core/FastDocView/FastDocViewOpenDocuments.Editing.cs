@@ -124,7 +124,7 @@ public sealed class FastDocViewEditArgs
 }
 
 /// <summary>
-/// A rich paste's paragraph: its runs, its mark's style ("Heading1".."Heading6", "Normal"; null keeps the destination's) and its
+/// A rich paste's paragraph: its runs, its mark's style ("Heading1".."Heading6", "Normal", or any style's Word name; null keeps the destination's) and its
 /// list (<see cref="ListKind"/> "bullet" / "number", null: not a list item; <see cref="ListLevel"/> 0-8).
 /// </summary>
 [MessagePackObject(keyAsPropertyName: true)]
@@ -132,8 +132,38 @@ public sealed class FastDocViewPastedParagraph
 {
     public FastDocViewPastedRun[] Runs { get; set; } = [];
     public string? StyleId { get; set; }
+    /// <summary>The look of the style <see cref="StyleId"/> names, for a document that lacks it: on one paragraph of the paste, for all of that style.</summary>
+    public FastDocViewPastedStyle? Style { get; set; }
     public string? ListKind { get; set; }
     public int ListLevel { get; set; }
+}
+
+/// <summary>A paragraph style a paste brings: its Word name and what of its look differs from Normal's (twips, half-points, RRGGBB; <see cref="Alignment"/> as w:jc).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPastedStyle
+{
+    public string Name { get; set; } = "";
+    /// <summary>Shown in Home > Styles (w:qFormat).</summary>
+    public bool Gallery { get; set; }
+    public bool? Bold { get; set; }
+    public bool? Italic { get; set; }
+    public bool? Underline { get; set; }
+    public string? Color { get; set; }
+    public string? Shading { get; set; }
+    public string? FontName { get; set; }
+    public string? BidiFontName { get; set; }
+    public int? SizeHalfPoints { get; set; }
+    public int? BidiSizeHalfPoints { get; set; }
+    public string? Alignment { get; set; }
+    public int? SpaceBefore { get; set; }
+    public int? SpaceAfter { get; set; }
+    public int? IndentStart { get; set; }
+    public int? IndentEnd { get; set; }
+    public int? FirstLine { get; set; }
+    public int? Line { get; set; }
+    public string? LineRule { get; set; }
+    /// <summary>0-8: a heading of level 1-9.</summary>
+    public int? OutlineLevel { get; set; }
 }
 
 /// <summary>A rich paste's run: its text and formatting (as "format"; <see cref="ClearFormat"/>: the direct formatting it joins dropped first).</summary>
@@ -461,11 +491,19 @@ public sealed partial class FastDocViewOpenDocuments
                     string[] lines = args.Lines is { Length: > 0 } given ? given : [""];
                     if (args.Paragraphs is { Length: > 0 } pastedParagraphs)
                     {
+                        // the styles the paste brings, for a document that lacks them: each definition once, with its first paragraph
+                        // (the document has the style from then on)
+                        var brought = new Dictionary<string, FastDocViewPastedStyle>(StringComparer.OrdinalIgnoreCase);
+                        foreach (FastDocViewPastedParagraph paragraph in pastedParagraphs)
+                            if (paragraph is { StyleId: { } id, Style: { } look }) brought[id] = look;
+                        var defined = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        string? DefinitionOf(string? id) => id is null || !defined.Add(id) ? null : Notebooks.NotebookTemplate.StyleDefinition(id, docx.DefaultParagraphStyleId)
+                            ?? (brought.TryGetValue(id, out FastDocViewPastedStyle? look) ? Notebooks.PastedStyleDefinition.Of(id, look, docx.DefaultParagraphStyleId) : null);
                         var pasted = Array.ConvertAll(pastedParagraphs, paragraph => new DocxPastedParagraph(
                             Array.ConvertAll(paragraph.Runs, run => new DocxPastedRun(run.Text,
                                 run.ClearFormat || run.Bold is not null || run.Italic is not null || run.Underline is not null || run.Color is not null || run.Highlight is not null || run.FontSizeHalfPoints is not null
                                     ? new DocxRunFormat(run.Bold, run.Italic, run.Underline, run.Color, run.Highlight, run.FontSizeHalfPoints, run.ClearFormat) : null)),
-                            paragraph.StyleId is null ? null : Notebooks.NotebookTemplate.StyleName(paragraph.StyleId), Notebooks.NotebookTemplate.StyleDefinition(paragraph.StyleId, docx.DefaultParagraphStyleId),
+                            paragraph.StyleId is null ? null : Notebooks.NotebookTemplate.StyleName(paragraph.StyleId), DefinitionOf(paragraph.StyleId),
                             paragraph.ListKind, paragraph.ListLevel));
                         lines = Array.ConvertAll(pasted, paragraph => paragraph.Text);
                         docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted));

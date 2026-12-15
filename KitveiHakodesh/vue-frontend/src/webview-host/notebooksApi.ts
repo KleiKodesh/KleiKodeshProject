@@ -156,13 +156,42 @@ export interface FastDocViewPastedRun extends FastDocViewRunFormat {
  */
 export interface FastDocViewPastedParagraph {
   runs: FastDocViewPastedRun[]
-  styleId?: FastDocViewPastedStyleId
+  /** A notebook style's id, or any style's Word name. */
+  styleId?: FastDocViewPastedStyleId | string
+  /** The look of the style `styleId` names, for a notebook that lacks it: on the style's first paragraph of the paste. */
+  style?: FastDocViewPastedStyle
   listKind?: 'bullet' | 'number'
   listLevel?: number
 }
 
-/** The styles a rich paste brings: the notebook's own, and Word's heading 4-6 (an HTML h4-h6; the service adds the style when missing). */
-export type FastDocViewPastedStyleId = FastDocViewParagraphStyleId | 'Heading4' | 'Heading5' | 'Heading6'
+/** A paragraph style a paste brings: its Word name and what of its look differs from Normal's (twips, half-points, RRGGBB; alignment as w:jc). */
+export interface FastDocViewPastedStyle {
+  name: string
+  /** Shown in Home > Styles. */
+  gallery: boolean
+  bold?: boolean
+  italic?: boolean
+  underline?: boolean
+  color?: string
+  shading?: string
+  fontName?: string
+  bidiFontName?: string
+  sizeHalfPoints?: number
+  bidiSizeHalfPoints?: number
+  alignment?: 'left' | 'center' | 'right' | 'both'
+  spaceBefore?: number
+  spaceAfter?: number
+  indentStart?: number
+  indentEnd?: number
+  firstLine?: number
+  line?: number
+  lineRule?: 'auto' | 'exact' | 'atLeast'
+  /** 0-8: a heading of level 1-9. */
+  outlineLevel?: number
+}
+
+/** The styles a rich paste brings by id: the notebook's own, and Word's Title, Subtitle and heading 4-6 (the service adds the style when missing). */
+export type FastDocViewPastedStyleId = FastDocViewParagraphStyleId | 'Title' | 'Subtitle' | 'Heading4' | 'Heading5' | 'Heading6'
 
 /**
  * What find / replace looks for, read as the in-document search reads it: one plain word a substring (niqqud ignored), several
