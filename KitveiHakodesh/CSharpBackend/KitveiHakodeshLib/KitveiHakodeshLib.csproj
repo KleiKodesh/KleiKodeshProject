@@ -297,6 +297,9 @@
 <EmbeddedResource Include="SplashSayings.txt">
       <LogicalName>SplashSayings.txt</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="OtzariaLogo.png">
+      <LogicalName>OtzariaLogo.png</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="..\..\..\KleiKodeshVsto\Resources\KitveiHakodesh.png">
       <Link>KitveiHakodesh.png</Link>
       <LogicalName>KitveiHakodesh.png</LogicalName>
