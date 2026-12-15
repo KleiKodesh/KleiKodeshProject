@@ -2,6 +2,8 @@
 rem Runs once, elevated, at the end of the unattended Windows setup (docking-vm-check.yml).
 mkdir C:\OEM\out
 ver > C:\OEM\out\windows.txt
+rem check = app: the published setup, before .NET 4.8 is here.
+if exist C:\OEM\run-app.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File C:\OEM\run-app.ps1 before > C:\OEM\out\log-app-before.txt 2>&1
 rem An old image does not know the authority that signed .NET 4.8's setup.
 certutil -addstore -f Root C:\OEM\root2011.cer > C:\OEM\out\install.txt 2>&1
 C:\OEM\ndp48.exe /q /norestart /log C:\OEM\out\ndp48.htm

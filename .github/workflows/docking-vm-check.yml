@@ -4,8 +4,10 @@
 #   windows-8.1  Windows 8.1 Enterprise
 #   windows-10   Windows 10 Enterprise 22H2
 # Windows 8.0 has no .NET Framework 4.8, so the app cannot run there.
+# check = app runs the latest published setup and portable app there instead (vm/run-app.ps1): does the
+# setup notice a missing .NET 4.8, and does the app itself start. Read the log: it has no pass mark.
 name: Docking VM check
-run-name: Docking VM check (${{ inputs.windows }})
+run-name: Docking VM check (${{ inputs.windows }}, ${{ inputs.check }})
 
 on:
   workflow_dispatch:
@@ -15,6 +17,11 @@ on:
         type: choice
         options: [all, windows-7, windows-8.1, windows-10]
         default: all
+      check:
+        description: What to run there
+        type: choice
+        options: [docking, app]
+        default: docking
 
 permissions:
   contents: read
@@ -52,12 +59,39 @@ jobs:
           ls -l /dev/kvm
           df -h / | tail -1
 
+      - name: The published setup and app
+        if: inputs.check == 'app'
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p vm/oem/app/portable vm/release
+          gh release download -R "$GITHUB_REPOSITORY" -p 'KleiKodeshSetup-*.exe' -p 'KitveiHakodeshPortable-*.zip' -D vm/release
+          ls -l vm/release
+          mv vm/release/KleiKodeshSetup-*.exe vm/oem/app/KleiKodeshSetup.exe
+          # A plain name for the app's exe: the Hebrew one may not survive the way into the machine.
+          python3 - <<'P'
+          import glob, os, zipfile
+          to = 'vm/oem/app/portable'
+          zipfile.ZipFile(glob.glob('vm/release/*.zip')[0]).extractall(to)
+          for name in os.listdir(to):
+              if name.startswith('כתבי הקודש.exe'): os.rename(os.path.join(to, name), os.path.join(to, name.replace('כתבי הקודש', 'KitveiHakodesh')))
+          assert os.path.exists(to + '/KitveiHakodesh.exe'), os.listdir(to)
+          P
+          curl -fL --no-progress-meter --retry 5 -o vm/oem/app/vstor_redist.exe https://download.microsoft.com/download/5/d/2/5d24f8f8-efbb-4b63-aa33-3785e3104713/vstor_redist.exe
+          curl -fL --no-progress-meter --retry 5 -o vm/oem/app/MicrosoftEdgeWebview2Setup.exe 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
+
       - name: Build
         timeout-minutes: 10
         run: |
           mkdir -p vm/oem/check vm/storage vm/shared
           dotnet build KitveiHakodesh/CSharpBackend/DockingCheck -c Debug -p:EnableWindowsTargeting=true -o vm/oem/check
           for f in install.bat run.cmd; do sed 's/\r$//; s/$/\r/' "KitveiHakodesh/CSharpBackend/DockingCheck/vm/$f" > "vm/oem/$f"; done
+          if [ "${{ inputs.check }}" = app ]; then
+            rm -r vm/oem/check
+            sed 's/\r$//; s/$/\r/' KitveiHakodesh/CSharpBackend/DockingCheck/vm/run-app.cmd > vm/oem/run.cmd
+            sed 's/\r$//; s/$/\r/' KitveiHakodesh/CSharpBackend/DockingCheck/vm/run-app.ps1 > vm/oem/run-app.ps1
+          fi
           chmod 777 vm/storage vm/shared
 
       - name: Microsoft's Windows image and .NET 4.8
@@ -102,7 +136,17 @@ jobs:
           P
           }
           for minute in $(seq 1 95); do
-            sleep 60
+            for part in 1 2 3 4 5 6; do
+              sleep 10
+              # The machine asks for a picture.
+              for f in vm/shared/shot-*.txt; do
+                [ -f "$f" ] || continue
+                name=$(basename "$f" .txt)
+                grep -qx "$name" shots.txt 2>/dev/null && continue
+                echo "$name" >> shots.txt
+                shot "$name"
+              done
+            done
             [ -f vm/shared/done.txt ] && { echo "done after $minute minutes"; exit 0; }
             [ "$(docker inspect -f '{{.State.Running}}' windows)" = true ] || { echo "the virtual machine stopped"; docker logs --tail 60 windows; exit 1; }
             if [ $((minute % 8)) = 0 ]; then echo "minute $minute, results: $(ls vm/shared | tr "\n" " ") $(docker logs --tail 1 windows 2>&1 | cut -c1-200)"; shot "minute-$minute"; fi
@@ -121,6 +165,13 @@ jobs:
           for f in windows.txt install.txt log-selfcheck.txt log-control.txt log-ours.txt log-mimic.txt log-guide.txt log-snapoff.txt log-probe.txt; do
             [ -f "$f" ] && { echo "::group::$f"; tr -d '\r' < "$f"; echo "::endgroup::"; }
           done
+          if [ "${{ inputs.check }}" = app ]; then
+            for f in app-steps.txt log-app-before.txt log-app-run.txt setup-*.txt applog-*.txt events.txt; do
+              [ -f "$f" ] && { echo "::group::$f"; tr -d '\r\000' < "$f" | tail -n 250; echo "::endgroup::"; }
+            done
+            grep -q '  end' app-steps.txt || { echo "the app check did not run to its end"; exit 1; }
+            exit 0
+          fi
           [ -f table.txt ] || { echo "no table: the check did not run to its end"; exit 1; }
           tr -d '\r' < table.txt
           grep -q '^TOTAL: .* 0 failed' table.txt
