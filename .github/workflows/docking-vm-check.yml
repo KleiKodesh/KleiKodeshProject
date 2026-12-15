@@ -79,6 +79,8 @@ jobs:
           assert os.path.exists(to + '/KitveiHakodesh.exe'), os.listdir(to)
           P
           curl -fL --no-progress-meter --retry 5 -o vm/oem/app/vstor_redist.exe https://download.microsoft.com/download/5/d/2/5d24f8f8-efbb-4b63-aa33-3785e3104713/vstor_redist.exe
+          # 14.29 is of the last line that supports Windows 7.
+          curl -fL --no-progress-meter --retry 5 -o vm/oem/app/vc_redist.x64.exe https://aka.ms/vs/16/release/vc_redist.x64.exe
           curl -fL --no-progress-meter --retry 5 -o vm/oem/app/MicrosoftEdgeWebview2Setup.exe 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
 
       - name: Build
