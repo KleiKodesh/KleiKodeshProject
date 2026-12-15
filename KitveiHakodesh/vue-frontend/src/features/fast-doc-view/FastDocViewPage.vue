@@ -1736,7 +1736,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
     <template #default="{ toggle, open, canUseSidePanel }">
     <div class="fast-doc-view-frame reading-frame" :class="`toolbar-at-${toolbarPosition}`">
     <!-- a notebook's ribbon is its toolbar: the reading toolbar is drawn in its More tab -->
-    <FastDocViewRibbon v-if="formatting" ref="ribbonRef" navigate :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" :paragraph="paragraph" :styles="styles" :table="ribbonTable" />
+    <FastDocViewRibbon v-if="formatting" ref="ribbonRef" navigate :side-open="tocVisible" @toggle-side="toggleToc" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" :paragraph="paragraph" :styles="styles" :table="ribbonTable" />
     <Teleport v-if="!formatting || ribbonRef?.navigateHost" :to="ribbonRef?.navigateHost" :disabled="!formatting">
     <FastDocViewToolbar
       v-if="formatting || toolbarVisible"

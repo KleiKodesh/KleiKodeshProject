@@ -13,9 +13,11 @@ import FastDocViewRibbonGroup from './FastDocViewRibbonGroup.vue'
 import { provideRibbonContext, ribbonGroups, RIBBON_TABS, useRibbonTab, type FastDocViewRibbonEditing, type FastDocViewRibbonNotes, type FastDocViewRibbonTable, type RibbonClipboard, type RibbonParagraph, type RibbonFormatting, type RibbonTabId } from './fastDocViewRibbon'
 import type { FastDocViewStyles } from '../useFastDocViewStyles'
 import { provideRibbonOverflow } from './ribbonOverflow'
+import IconWord from './IconWord.vue'
 import './ribbon.css'
 
-const props = defineProps<{ /** The page has its reading toolbar for the More tab (a notebook not made yet has none). */ navigate?: boolean; formatting: RibbonFormatting; clipboard: RibbonClipboard | null; editing: FastDocViewRibbonEditing | null; notes?: FastDocViewRibbonNotes | null; paragraph?: RibbonParagraph | null; styles?: FastDocViewStyles | null; table?: FastDocViewRibbonTable | null }>()
+const props = defineProps<{ /** The side panel is open: its button, first in the tab strip, is lit. */ sideOpen?: boolean; /** The page has its reading toolbar for the More tab (a notebook not made yet has none). */ navigate?: boolean; formatting: RibbonFormatting; clipboard: RibbonClipboard | null; editing: FastDocViewRibbonEditing | null; notes?: FastDocViewRibbonNotes | null; paragraph?: RibbonParagraph | null; styles?: FastDocViewStyles | null; table?: FastDocViewRibbonTable | null }>()
+const emit = defineEmits<{ toggleSide: [button: HTMLElement] }>()
 provideRibbonContext({ formatting: props.formatting, clipboard: props.clipboard, editing: props.editing, notes: props.notes ?? null, paragraph: props.paragraph ?? null, styles: props.styles ?? null, table: props.table ?? null })
 
 const groups = ribbonGroups()
@@ -30,7 +32,7 @@ function openTab(tab: RibbonTabId) {
   open.value = true
 }
 const navigateHost = ref<HTMLElement | null>(null)
-/** At the strip's end: the side panel's button over the toolbar's "more" (the toolbar teleports them there). */
+/** At the strip's end: the toolbar's "more" (the toolbar teleports it there). */
 const navigateEndHost = ref<HTMLElement | null>(null)
 defineExpose({ navigateHost, navigateEndHost })
 
@@ -45,6 +47,7 @@ function keepFocusInText(event: MouseEvent) {
 <template>
   <div class="fdv-ribbon" dir="rtl" data-test="ribbon" @mousedown="keepFocusInText">
     <div class="fdv-ribbon-tabs" role="tablist" :aria-label="$t('fastDocView.ribbon.title')">
+      <button v-if="navigate" class="fdv-ribbon-side" :class="{ active: sideOpen }" :aria-pressed="!!sideOpen" :title="$t('fastDocView.toc')" data-test="ribbon-toc" @click="emit('toggleSide', $event.currentTarget as HTMLElement)"><IconWord class="dir-icon-ltr" name="sideBar" /></button>
       <button
         v-for="tab in tabs"
         :key="tab"
@@ -100,12 +103,17 @@ function keepFocusInText(event: MouseEvent) {
 .fdv-ribbon-tab.selected {
   box-shadow: inset 0 -2px 0 var(--accent-color);
 }
+/* the side panel's button, at the strip's right edge before the tabs */
+.fdv-ribbon-side { display: flex; align-items: center; justify-content: center; width: 26px; height: 22px; padding: 0; border-radius: 4px; color: var(--text-primary); }
+.fdv-ribbon-side:hover { background: color-mix(in srgb, var(--text-primary) 7%, transparent); }
+.fdv-ribbon-side.active { background: color-mix(in srgb, var(--text-primary) 8%, transparent); }
 .fdv-ribbon-fold { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; margin-inline-start: auto; border-radius: 4px; color: var(--text-primary); }
 .fdv-ribbon-fold:hover { background: color-mix(in srgb, var(--text-primary) 7%, transparent); }
 .two-rows { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 26px); justify-items: start; }
 .two-rows + .two-rows, .two-rows + .navigate-group { margin-inline-start: 4px; padding-inline-start: 5px; border-inline-start: 1px solid var(--border-color); }
 .navigate-group { flex: 0 1 auto; min-width: 0; } /* as wide as the toolbar asks (its whole length), less when the window is narrow */
 .navigate-end { display: flex; flex-shrink: 0; align-self: stretch; margin-inline-start: 4px; padding-inline-start: 3px; border-inline-start: 1px solid var(--border-color); }
+.navigate-end:not(:has(button)) { visibility: hidden; } /* its place kept: the toolbar's room does not change when "more" appears */
 .navigate-host { display: flex; flex: 0 1 auto; min-width: 0; }
 .fdv-ribbon-groups {
   display: flex;

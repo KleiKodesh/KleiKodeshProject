@@ -71,9 +71,9 @@ function openBorders(event: MouseEvent) {
 <style scoped>
 .more-buttons { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 26px); justify-items: start; gap: 1px; }
 .color-main { flex-direction: column; gap: 1px; }
-.color-main svg { height: 16px !important; }
+.color-main svg { height: 14px !important; }
 .color-bar {
-  width: 16px;
+  width: 14px;
   height: 4px;
   border-radius: 1px;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 20%, transparent);

@@ -776,10 +776,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       </div>
     </div>
     <!-- "more": out of the flex flow, pinned to the toolbar's far end; shown once something collapsed
-         (this toolbar has no row that lives only in "more"). In the ribbon: under the side panel's button, only while something does not fit. -->
+         (this toolbar has no row that lives only in "more"). In the ribbon: only while something does not fit. -->
     <Teleport :to="moreHost ?? undefined" :disabled="!moreHost">
     <div class="tb-more-column" :class="{ 'in-ribbon': embedded }">
-    <button v-if="embedded" :class="{ active: tocVisible }" :title="$t('fastDocView.toc')" data-test="ribbon-toc" @click="onToggleToc"><IconWord class="dir-icon-ltr" name="sideBar" /></button>
     <button
       v-if="!embedded || hasToolbarOverflow"
       ref="overflowButtonEl"
@@ -802,7 +801,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
 .tb-row, .tb-part, .tb-more-column { display: contents; }
 .embedded .tb-part { display: flex; flex-direction: column; align-items: stretch; gap: 1px; }
 
-.tb-more-column.in-ribbon { --toolbar-button-size: 26px; display: flex; flex-direction: column; gap: 1px; margin-inline-start: 2px; }
+.tb-more-column.in-ribbon { --toolbar-button-size: 26px; min-width: 26px; display: flex; flex-direction: column; gap: 1px; margin-inline-start: 2px; }
 .embedded .number-box { margin-inline: 4px; }
 .embedded .ribbon-part-empty { display: none !important; }
 .embedded .ribbon-part-line { margin-inline-start: 4px; padding-inline-start: 4px; border-inline-start: 1px solid var(--border-color); }

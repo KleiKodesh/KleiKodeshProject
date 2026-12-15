@@ -20,8 +20,8 @@
 }
 .fdv-ribbon .ribbon-button svg,
 .fdv-ribbon .ribbon-split-main svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
 }
 .fdv-ribbon .ribbon-button:hover,
 .fdv-ribbon .ribbon-split-main:hover,
@@ -88,6 +88,6 @@
 /* the ribbon's own icons keep their drawn size in every control (the shared dropdowns have a smaller one); in a menu the menu's */
 .fdv-ribbon .icon-word:not(.item-icon) {
   flex-shrink: 0;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
 }
