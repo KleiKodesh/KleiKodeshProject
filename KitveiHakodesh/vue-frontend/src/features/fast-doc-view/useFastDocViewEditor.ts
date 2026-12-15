@@ -2066,6 +2066,7 @@ export function useFastDocViewEditor(options: {
    * the keys queued meanwhile are typed after; a key that fails is logged and the next ones still go.
    */
   async function handOver(start: Place, blockShown: boolean): Promise<void> {
+    let caretPlaced = false
     try {
       await nextTick()
       for (let tries = 0; blockShown && tries < 600; tries++) {
@@ -2086,10 +2087,10 @@ export function useFastDocViewEditor(options: {
       startPending = false
       if (!blockShown) return
       const text = kindAt(at.block) === 'paragraph' ? await session.paragraphText(at.block) : undefined
-      await placeCaretWhenDrawn(at, text)
+      caretPlaced = await placeCaretWhenDrawn(at, text)
     } finally {
       startPending = false
-      try { session.handedOver?.() } catch (error) { console.error('[FastDocView] the end of a hand-over could not be told', error) }
+      try { session.handedOver?.(caretPlaced) } catch (error) { console.error('[FastDocView] the end of a hand-over could not be told', error) }
     }
   }
 

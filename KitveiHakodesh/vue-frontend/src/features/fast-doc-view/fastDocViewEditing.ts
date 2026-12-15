@@ -46,8 +46,8 @@ export interface FastDocViewEditingSession {
   takeTypedMeanwhile?(): { type: string; data: string | null }[]
   /** The page's ribbon actions (formatting, clipboard, find), once the page is set up: ribbon presses made before the editor was up run on them. */
   ribbonReady?(ribbon: FastDocViewRibbonContext): void
-  /** The hand-over of a notebook just made ended (keys typed meanwhile replayed, the caret placed, or it failed). */
-  handedOver?(): void
+  /** The hand-over of a notebook just made ended; `caretPlaced`: the keys typed meanwhile replayed and the caret placed (false: it failed). */
+  handedOver?(caretPlaced: boolean): void
   /** Step 5: formatting (bold, styles...) - an input the editor does not make itself goes here when present. */
   format?(inputType: string): void
 }
