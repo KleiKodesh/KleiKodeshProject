@@ -14,7 +14,7 @@ import type { useFastDocViewEditor } from './useFastDocViewEditor'
 import { grownFontSize } from './fastDocViewFontChoices'
 
 export type FastDocViewFormatEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
-  'captureFormatTarget' | 'caretFormatHere' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
+  'captureFormatTarget' | 'caretFormatHere' | 'caretFormatVersion' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
 
 /** The last colour / highlight used, for every notebook of the session (as Word's split buttons). */
 export const lastColor = ref('C00000')
@@ -127,6 +127,7 @@ export function useFastDocViewFormatting(options: {
   const refreshLooksSoon = useThrottleFn(refreshLooks, 80, true)
   useEventListener(hostWindow.document, 'selectionchange', refreshLooksSoon)
   watch(options.contentVersion, () => nextTick(refreshLooks))
+  watch(editor.caretFormatVersion, () => nextTick(refreshLooks))
   watch(options.barShown, (shown) => { if (shown) void nextTick(refreshLooks) })
 
   /** A style just applied, shown until the outline (asked again a moment after edits) catches up. */

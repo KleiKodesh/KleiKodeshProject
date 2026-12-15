@@ -1868,7 +1868,11 @@ export function useFastDocViewEditor(options: {
   /** What the formatting bar acts on, taken before its control takes the focus: the selection, else the caret. */
   function captureFormatTarget(): CapturedSelection | null {
     if (virtual) return { selected: virtual, places: null }
-    const places = selectionPlaces() ?? (lastCaret ? [lastCaret, lastCaret] as [Place, Place] : null)
+    let places = selectionPlaces() ?? (lastCaret ? [lastCaret, lastCaret] as [Place, Place] : null)
+    // a caret while keys still wait in the model (Ctrl+B right after typing): the caret is where they end (the model's
+    // caret, VS Code), not where the drawing has it now
+    const queuedCaret = modelCaretFor(caretMoves)
+    if (queuedCaret && places && samePlace(places[0], places[1])) places = [queuedCaret, queuedCaret]
     return places ? { selected: null, places } : null
   }
 
@@ -2059,22 +2063,45 @@ export function useFastDocViewEditor(options: {
    * edit; shown pressed on the ribbon (selectionLooks). Dropped once the caret moves elsewhere or the text is typed (the
    * text after it joins that run and takes its formatting).
    */
-  let caretFormat: { at: Place; format: FastDocViewRunFormat; clear: boolean } | null = null
+  let caretFormat: { at: Place; format: FastDocViewRunFormat; clear: boolean; moves: number } | null = null
   const samePlace = (a: Place, b: Place) => a.block === b.block && a.offset === b.offset
   /** The caret format for a caret at `at` (null: none, or it was set at another place). */
   const caretFormatAt = (at: Place | null | undefined) => (at && caretFormat && samePlace(caretFormat.at, at) ? caretFormat : null)
   useEventListener(hostWindow.document, 'selectionchange', () => {
     if (!caretFormat) return
+    // keys still queued before it (no user move since): their redraws move the drawn caret on to the format's place
+    if (pendingInputs > 0 && caretFormat.moves === caretMoves) return
     const places = selectionPlaces()
     if (places && (!samePlace(places[0], caretFormat.at) || !samePlace(places[1], caretFormat.at))) caretFormat = null
   })
+  /** Bumped when a caret format is set after the keys queued before it: the ribbon reads its looks again. */
+  const caretFormatVersion = ref(0)
   /** A run format set at a collapsed caret: kept for the next typed text (true), or the target is not a caret (false). */
   function setCaretFormat(target: CapturedSelection | null, format: FastDocViewRunFormat, clear: boolean): boolean {
     const caret = !target?.selected && target?.places ? target.places : null
     if (!caret || !samePlace(caret[0], caret[1])) return false
-    const before = clear ? null : caretFormatAt(caret[0])
-    caretFormat = { at: caret[0], format: { ...before?.format, ...format }, clear: before?.clear ?? clear }
+    // keys still queued (Ctrl+B right after typing): set where they leave the caret, in turn after them (VS Code runs a
+    // command on the model's cursor once the edits before it are in)
+    if (pendingInputs > 0 || awaitingCaret > 0 || replay.pending) {
+      const moves = caretMoves
+      inTurn(() => {
+        inputs = inputs.then(() => {
+          if (caretMoves !== moves) return      // the user moved the caret since: dropped, as Word drops it
+          const now = captureFormatTarget()?.places
+          if (!now || !samePlace(now[0], now[1])) return
+          placeCaretFormat(now[0], format, clear)
+          caretFormatVersion.value++
+        })
+      })
+      return true
+    }
+    placeCaretFormat(caret[0], format, clear)
     return true
+  }
+  function placeCaretFormat(at: Place, format: FastDocViewRunFormat, clear: boolean): void {
+    const caret = [at, at] as const
+    const before = clear ? null : caretFormatAt(caret[0])
+    caretFormat = { at: caret[0], format: { ...before?.format, ...format }, clear: before?.clear ?? clear, moves: caretMoves }
   }
   /** The caret format at the caret now (a collapsed selection at its place), for the ribbon to show. */
   function caretFormatHere(): { format: FastDocViewRunFormat; clear: boolean } | null {
@@ -2215,7 +2242,7 @@ export function useFastDocViewEditor(options: {
       }
       if (hostWindow.document.activeElement !== host.value) console.warn('[FastDocView] the editor of a notebook just made did not get the focus')
       // the draft's pressed looks (Bold pressed, nothing typed with it yet): the caret format at the start caret
-      if (session.startFormat) caretFormat = { at: start, format: session.startFormat, clear: false }
+      if (session.startFormat) caretFormat = { at: start, format: session.startFormat, clear: false, moves: caretMoves }
       const typed = session.takeTypedMeanwhile?.() ?? []
       let at: Place = start
       for (const input of typed) {
@@ -2299,6 +2326,7 @@ export function useFastDocViewEditor(options: {
     caretBlock: computed(() => caretPlace.value?.block ?? null),
     captureFormatTarget,
     caretFormatHere,
+    caretFormatVersion,
     firstTextInSelection,
     selectionLooks,
     applyRunFormat,
