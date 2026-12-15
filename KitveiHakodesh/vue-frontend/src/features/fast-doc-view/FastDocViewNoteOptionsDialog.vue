@@ -22,9 +22,17 @@ const POSITIONS: Record<FastDocViewNoteKind, FastDocViewNotePosition[]> = { foot
 const RESTARTS: Record<FastDocViewNoteKind, FastDocViewNoteRestart[]> = { footnote: ['continuous', 'eachSect', 'eachPage'], endnote: ['continuous', 'eachSect'] }
 
 const kind = ref<FastDocViewNoteKind>('footnote')
+/** A value the dialog cannot offer for its kind (another writer's endnote restarting each page): Word's default shown instead. */
+function offered(kind: FastDocViewNoteKind, value: FastDocViewNoteKindProperties): FastDocViewNoteKindProperties {
+  return {
+    ...value,
+    position: POSITIONS[kind].includes(value.position) ? value.position : POSITIONS[kind][kind === 'footnote' ? 0 : 1]!,
+    restart: RESTARTS[kind].includes(value.restart) ? value.restart : 'continuous',
+  }
+}
 const forms = reactive<Record<FastDocViewNoteKind, FastDocViewNoteKindProperties>>({
-  footnote: { ...props.properties.footnote },
-  endnote: { ...props.properties.endnote },
+  footnote: offered('footnote', props.properties.footnote),
+  endnote: offered('endnote', props.properties.endnote),
 })
 const form = computed(() => forms[kind.value])
 /** A format the document uses that this list lacks stays offered as it is. */

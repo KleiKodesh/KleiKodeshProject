@@ -1412,7 +1412,10 @@ async function goToNote(kind: FastDocViewNoteKind, forward: boolean) {
   if (from.block >= 0 && editor.caretToNoteReferenceInRow(from, kind, forward)) return
   const block = await noteBlockOf(kind, from.block, forward)
   if (block === null) { showToast(t('fastDocView.footnotesGroup.noMore')); return }
-  await editor.caretToNoteReference(block, kind, forward)
+  if (!await editor.caretToNoteReference(block, kind, forward)) {
+    console.warn('[FastDocView] Next / Previous note: the block found holds no mark of that kind, or was not drawn', { kind, block })
+    showToast(t('fastDocView.footnotesGroup.noMore'))
+  }
 }
 /** The first block after (before) `fromBlock` holding a reference of `kind`, or null. */
 async function noteBlockOf(kind: FastDocViewNoteKind, fromBlock: number, forward: boolean): Promise<number | null> {

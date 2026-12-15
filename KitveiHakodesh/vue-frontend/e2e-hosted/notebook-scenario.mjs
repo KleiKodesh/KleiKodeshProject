@@ -774,10 +774,11 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     const editor = page.locator('textarea.note-editor-text')
     await editor.waitFor({ timeout: 10_000 })
     await editor.fill('הערת סיום לבדיקה')
-    await page.locator('.dlg-btn.primary').click()
+    await page.locator('.dlg-card').filter({ has: editor }).locator('.dlg-btn.primary').click()
     await waitFor('an endnote reference "i" in the text', async () => (await references('endnote')).includes('i'), 10_000)
       .catch(async (e) => { throw new Error(`${e.message}: endnotes ${JSON.stringify(await references('endnote'))}`) })
     const footnotesBefore = await references('footnote')
+    if (footnotesBefore.length === 0 || footnotesBefore[0] === 'א') throw new Error(`no decimal footnote before the dialog (the footnote check comes first): ${JSON.stringify(footnotesBefore)}`)
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {
       await page.locator('[data-test="ribbon-tab-references"]').click()
@@ -802,11 +803,11 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       }), 10_000)
       // one Ctrl+Z takes the dialog's change back
       await page.keyboard.press('Control+z')
-      await waitFor('undo: the footnote numbers back to 1', async () => (await references('footnote'))[0] === '1', 10_000)
+      await waitFor('undo: the footnote numbers back as before', async () => (await references('footnote'))[0] === footnotesBefore[0], 10_000)
         .catch(async (e) => { throw new Error(`${e.message}: footnotes ${JSON.stringify(await references('footnote'))}`) })
       await page.keyboard.press('Control+y')
       await waitFor('redo: Hebrew again', async () => (await references('footnote'))[0] === 'א', 10_000)
-      return `endnote "i" in page; footnotes ${JSON.stringify(footnotesBefore)} -> Hebrew; endnotes.xml ${d.endnotesXml.length} chars; settings footnotePr ${/<w:footnotePr>.*?<\/w:footnotePr>/.exec(d.settingsXml)?.[0] ?? 'none (no settings part)'}`
+      return `endnote "i" in page; footnotes ${JSON.stringify(footnotesBefore)} -> Hebrew; endnotes.xml ${d.endnotesXml.length} chars; settings footnotePr ${/<w:footnotePr>.*?<\/w:footnotePr>/s.exec(d.settingsXml)?.[0] ?? 'none (no settings part)'}`
     } finally {
       await page.locator('[data-test="ribbon-tab-home"]').click().catch(() => {})
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
