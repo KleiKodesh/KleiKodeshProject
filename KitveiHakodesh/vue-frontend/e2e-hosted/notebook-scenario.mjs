@@ -701,7 +701,7 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
         const el = [...document.querySelectorAll('[data-fast-doc-view-text-root] :is(p,h1,h2,h3)')].find((p) => p.textContent.includes(t))
         if (!el) return null
         const style = getComputedStyle(el)
-        return { align: style.textAlign, dir: style.direction, marker: el.querySelector('.list-marker')?.textContent ?? null, background: style.backgroundColor, after: getComputedStyle(el, '::after').content }
+        return { align: style.textAlign, dir: style.direction, marker: el.querySelector('.list-marker')?.textContent ?? null, background: style.backgroundColor }
       }, text)
       // Sort over the three (Word: Sort A to Z)
       await selectLast3()
@@ -719,9 +719,27 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       const others = await blockOf('פסקהאאא')
       if (others?.align === 'center') throw new Error('Ctrl+E with a caret centered another paragraph')
       await step('Ctrl+Shift+8', () => page.keyboard.press('Control+Shift+Digit8'))
-      const marks = (await blockOf('פסקהגגג'))?.after
-      if (!marks?.includes('\u00b6')) throw new Error(`Ctrl+Shift+8 drew no paragraph mark (::after ${marks})`)
+      const pilcrow = () => page.evaluate(() => decodeURIComponent(getComputedStyle([...document.querySelectorAll('[data-fast-doc-view-text-root]')].find((r) => r.textContent.includes('פסקהגגג')).parentElement, '::after').maskImage).includes('\u00b6'))
+      await waitFor('Ctrl+Shift+8: the paragraph mark drawn', pilcrow, 10_000)
+      // spaces and a tab drawn too (a mask over the block), the text, the caret and the DOM inside the paragraph as they were
+      const spaced = ' רווח\tועוד'
+      await page.keyboard.type(' רווח', { delay: 10 })
+      await page.keyboard.insertText('\t')
+      await page.keyboard.type('ועוד', { delay: 10 })
+      await settle(); await idle()
+      const spaces = () => page.evaluate(() => {
+        const root = [...document.querySelectorAll('[data-fast-doc-view-text-root]')].find((r) => r.textContent.includes('ועוד'))
+        if (!root) return null
+        const mask = decodeURIComponent(getComputedStyle(root.parentElement, '::after').maskImage)
+        return { drawn: (mask.match(/h0/g) ?? []).length, tabs: (mask.match(/H[-\d.]+m/g) ?? []).length, html: root.innerHTML, text: root.textContent }
+      })
+      const withMarks = await waitFor('the spaces drawn', async () => { const s = await spaces(); return s?.drawn === 1 && s.tabs === 1 ? s : null }, 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await spaces())?.slice(0, 600)}`) })
       await page.keyboard.press('Control+Shift+Digit8')
+      await waitFor('the space marks gone', async () => (await spaces())?.drawn === 0, 10_000)
+      if ((await spaces()).html !== withMarks.html) throw new Error('the marks changed the paragraph\'s own HTML')
+      for (let i = 0; i < spaced.length; i++) await page.keyboard.press('Backspace')
+      await settle(); await idle()
       await step('Ctrl+Left Shift', async () => { await page.keyboard.down('Control'); await page.keyboard.down('ShiftLeft'); await page.keyboard.up('ShiftLeft'); await page.keyboard.up('Control') })
       await waitFor('left-to-right', async () => (await blockOf('פסקהגגג'))?.dir === 'ltr', 10_000)
       await step('Ctrl+Right Shift', async () => { await page.keyboard.down('Control'); await page.keyboard.down('ShiftRight'); await page.keyboard.up('ShiftRight'); await page.keyboard.up('Control') })
@@ -785,6 +803,83 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       return `sort, Hebrew numbering (${numId}), Ctrl+E/caret only, ¶ marks, Ctrl+Left/Right Shift, shading, border, 1.5, dialog, bullets + undo - in page and docx; select-all center ${selectAllCenter} ms; ${steps.join('; ')}`
     } finally {
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+    }
+  })
+
+  await check('notebook: Ctrl+R in the editor aligns right and never reloads the page (a real OS key: the browser\'s own accelerators see it)', async () => {
+    if (!process.env.CI) return { notChecked: 'a real OS key is pressed on the CI runner only' }
+    await caretToEnd()
+    const aligned = () => page.evaluate(() => { const n = getSelection()?.anchorNode; const p = (n?.nodeType === 3 ? n.parentElement : n)?.closest?.('p,h1,h2,h3'); return p ? { align: getComputedStyle(p).textAlign, dir: getComputedStyle(p).direction } : null })
+    const before = await aligned()
+    const idle = () => waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
+    let undos = 0
+    try {
+    if (before?.align !== 'center') { undos = 1; await page.keyboard.press('Control+KeyE'); await idle() }
+    await waitFor('centered first', async () => (await aligned())?.align === 'center', 10_000)
+    await page.evaluate(() => {
+      window.__ctrlRKeys = []
+      const note = (e) => { if (e.code === 'KeyR') setTimeout(() => window.__ctrlRKeys?.push({ ctrl: e.ctrlKey, prevented: e.defaultPrevented }), 0) }
+      window.addEventListener('keydown', note, { capture: true })
+      window.__ctrlROff = () => window.removeEventListener('keydown', note, { capture: true })
+    })
+    // the app's process has a Hebrew name: the only one on the runner
+    const ps = `
+Add-Type @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class K {
+  public delegate bool P(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(P p, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  public struct R { public int l, t, r, b; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+}
+'@
+$script:best = [IntPtr]::Zero; $script:area = 0; $script:seen = @()
+[void][K]::EnumWindows({ param($h, $l)
+  if ([K]::IsWindowVisible($h)) {
+    $p = 0; [void][K]::GetWindowThreadProcessId($h, [ref]$p); $r = New-Object K+R; [void][K]::GetWindowRect($h, [ref]$r)
+    $a = ($r.r - $r.l) * ($r.b - $r.t); $n = (Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName
+    if ($a -gt 0) { $script:seen += "$h $n $($r.l),$($r.t) $($r.r - $r.l)x$($r.b - $r.t)" }
+    if ($n -match '[^ -~]' -and $a -gt $script:area) { $script:area = $a; $script:best = $h }
+  }; $true }, [IntPtr]::Zero)
+[K]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero); [K]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+$set = [K]::SetForegroundWindow($script:best); Start-Sleep -Milliseconds 500
+$name = New-Object Text.StringBuilder 200; [void][K]::GetWindowText([K]::GetForegroundWindow(), $name, 200)
+if ([K]::GetForegroundWindow() -eq $script:best) {
+  [K]::keybd_event(0x11, 0x1D, 0, [UIntPtr]::Zero); [K]::keybd_event(0x52, 0x13, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60
+  [K]::keybd_event(0x52, 0x13, 2, [UIntPtr]::Zero); [K]::keybd_event(0x11, 0x1D, 2, [UIntPtr]::Zero)
+}
+"window $($script:best) area $($script:area) set $set foreground '$name' same $([K]::GetForegroundWindow() -eq $script:best) is $([K]::GetForegroundWindow()); windows: $($script:seen -join ' | ')"`
+    const sent = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 60_000 })
+    await sleep(3000)
+    const keys = await page.evaluate(() => window.__ctrlRKeys ?? null)
+    const how = `page at ${JSON.stringify(await page.evaluate(() => [screenX, screenY, outerWidth, outerHeight, document.visibilityState, document.hasFocus()]).catch(() => null))}; ${(sent.stdout ?? '').trim()} ${(sent.stderr ?? '').trim().slice(0, 300)}; keys ${JSON.stringify(keys)}`
+    if (keys === null) throw new Error(`Ctrl+R reloaded the page: ${how}`)
+    if (!keys.some((k) => k.ctrl)) return { notChecked: `the OS key did not reach the page: ${how}` }
+    if (!keys.every((k) => k.prevented)) throw new Error(`the editor let the key through: ${how}`)
+    await waitFor('no longer centered', async () => { const a = await aligned(); return !!a && a.align !== 'center' }, 10_000)
+    undos++
+    await waitFor('aligned to the visual right', async () => {
+      const a = await aligned()
+      return a?.align === 'right' || a?.align === (a?.dir === 'rtl' ? 'start' : 'end')
+    }, 10_000)
+    return how
+    } finally {
+      // back to how the paragraph was: each alignment made is undone
+      try {
+        await page.evaluate(() => window.__ctrlROff?.())
+        for (let i = 0; i < undos; i++) {
+          await idle()
+          await page.keyboard.press('Control+z')
+          await sleep(400)
+        }
+        await idle()
+      } catch (e) { log(`Ctrl+R check: not put back: ${e.message}`) }      // never over the check's own error
     }
   })
 
@@ -1113,6 +1208,12 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       })
       throw new Error(`page: ${JSON.stringify(shown)}; caret ${JSON.stringify(caret)}`)
     }
+    // Show ¶ on the pages: the spaces of the page's text drawn over the page
+    const pageMarks = () => page.evaluate(() => [...document.querySelectorAll('.paged-page')].reduce((n, p) => n + (decodeURIComponent(getComputedStyle(p, '::after').maskImage).match(/h0/g) ?? []).length, 0))
+    await page.keyboard.press('Control+Shift+Digit8')
+    await waitFor('the spaces drawn on the pages', async () => (await pageMarks()) > 0, 10_000)
+    await page.keyboard.press('Control+Shift+Digit8')
+    await waitFor('the pages\' space marks gone', async () => (await pageMarks()) === 0, 10_000)
     // a Pages relayout of the row while a key is still in flight, then the next key: both land in order, the caret after them
     const caretNow = () => page.evaluate(() => {
       const sel = getSelection(); const n = sel?.anchorNode; const el = n && (n.nodeType === 1 ? n : n.parentElement)
@@ -1176,84 +1277,101 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
 
   await check('notebook: Pages view - a drag from the text into the endnotes selects up to the text\'s end (Word), and a key replaces it', async () => {
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
-    try {
-    await waitFor('the endnotes drawn after the text', () => page.evaluate(() => !!document.querySelector('.paged-block[data-block] > .paged-endnote')), 30_000)
-    await page.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible').last().click()
-    await page.keyboard.press('Control+End')
-    await page.keyboard.type(' גרירה', { delay: 15 })
-    await settle()
-    const before = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
-    if (!before?.endsWith(' גרירה')) throw new Error(`the typed word: last paragraph ${JSON.stringify(before)}`)
-    // the word's paragraph scrolled near the view's top through the Pages view's own scroller (scrollIntoView does not move
-    // it); the endnotes follow right after it
-    await page.evaluate(() => {
-      const root = [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].filter((r) => (r.textContent ?? '').includes('גרירה')).at(-1)
-      const scroller = root?.closest('.paged-view-scroll')
-      if (root && scroller) scroller.scrollTop += root.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 120
-    })
-    await settle()
-    // from inside the word (after its first letter) to the endnote's middle, with the mouse
-    const points = await page.evaluate(() => {
-      // the word's paragraph at the view's top: the endnotes after it (same page or the next) in the tall view below it
-      // the word's second letter in a shown copy (the typed text may be split over several text nodes; a block cut by a
-      // page edge has a copy per page; hidden columns are not shown)
-      let letter = null
-      const seen = []
-      for (const root of document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')) {
-        const text = root.textContent ?? ''
-        const word = text.lastIndexOf('גרירה')
-        if (word < 0) continue
-        let skip = word + 1
-        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-        for (let node; (node = walker.nextNode());) {
-          if (skip >= node.data.length) { skip -= node.data.length; continue }
-          const range = document.createRange()
-          range.setStart(node, skip); range.setEnd(node, skip + 1)
-          const box = range.getBoundingClientRect()
-          seen.push({ top: Math.round(box.top), left: Math.round(box.left), width: Math.round(box.width) })
-          if (box.width > 0 && box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth) letter = box
-          break
-        }
-      }
-      if (!letter) return { missing: { seen, innerHeight } }
-      const note = [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => n.getBoundingClientRect()).find((r) => r.top > letter.top && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth)
-      if (!note) return { missing: { seen, innerHeight, endnotes: [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => Math.round(n.getBoundingClientRect().top)) } }
-      return { from: { x: letter.left + letter.width / 2, y: letter.top + letter.height / 2 }, to: { x: note.left + note.width / 2, y: note.top + Math.min(note.height / 2, 8) } }
-    })
-    if (points.missing) throw new Error(`the typed word is not shown on the pages: ${JSON.stringify(points.missing)}`)
-    const hit = await page.evaluate((p) => {
-      const at = (x, y) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName}.${e.className}[${e.closest('[data-block]')?.dataset.block ?? '-'}]` : null }
-      return { from: at(p.from.x, p.from.y), to: at(p.to.x, p.to.y) }
-    }, points)
-    await page.mouse.move(points.from.x, points.from.y)
-    await page.mouse.down()
-    await page.mouse.move(points.to.x, points.to.y, { steps: 8 })
-    await page.mouse.up()
-    const dragged = await page.evaluate(() => {
-      const selection = getSelection()
-      const where = (node) => { const element = node?.nodeType === 1 ? node : node?.parentElement; return element ? `${element.tagName}.${element.className}[${element.closest('[data-block]')?.dataset.block ?? '-'}]` : null }
-      return { text: selection?.toString().slice(0, 40), collapsed: selection?.isCollapsed, anchor: where(selection?.anchorNode), focus: where(selection?.focusNode), active: document.activeElement?.className }
-    })
-    await page.keyboard.type('ש', { delay: 15 })
-    // the selection ran from inside the word (after its first or second letter, as the click fell) to the text's end
-    await waitFor('the key replaced the selection up to the text\'s end', async () => {
-      const last = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
-      return last === before.slice(0, -4) + 'ש' || last === before.slice(0, -5) + 'ש' || last === before.slice(0, -3) + 'ש'
-    }, 15_000).catch(async (e) => { throw new Error(`${e.message}: before ${JSON.stringify(before)}, now ${JSON.stringify((await pageParagraphs(page)).slice(-2))}; the drag ${JSON.stringify(points)} over ${JSON.stringify(hit)} selected ${JSON.stringify(dragged)}`) })
-    if ((await pageParagraphs(page)).some((p) => p.includes('הערת סיום'))) throw new Error('endnote text drawn as a body paragraph')
-    // the test's own edits undone (Ctrl+Z, one undo step at a time, until the paragraph is as before it): the stack as it was
-    const original = before.slice(0, -' גרירה'.length)
     const lastNow = async () => (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
-    // never past the test's own steps: the paragraphs before it stay (an undo that takes one away went too far)
-    const countBefore = (await pageParagraphs(page)).filter((p) => p.trim()).length
-    for (let undo = 0; undo < 12 && (await lastNow()) !== original && (await pageParagraphs(page)).filter((p) => p.trim()).length >= countBefore; undo++) {
-      // an undo step may change only what the last paragraph does not show (a selection's other part): any page change
-      const was = JSON.stringify(await pageParagraphs(page))
-      await page.keyboard.press('Control+z')
-      await waitFor('an undo step drawn', async () => JSON.stringify(await pageParagraphs(page)) !== was, 3_000).catch(() => {})
+    // the document's own count, not the drawn blocks' (the last page may not be drawn)
+    const blockCount = async () => (await fdv()).blockCount
+    let original = null, blocksBefore = -1
+    /** The test's own edits undone, a step at a time: its paragraph's Enter is the first of them, so never a step past it. */
+    const undoOwnEdits = async () => {
+      for (let undo = 0; undo < 12 && (await blockCount()) > blocksBefore; undo++) {
+        const state = async () => `${await blockCount()} ${await lastNow()}`
+        const was = await state()
+        await page.keyboard.press('Control+z')
+        await waitFor('an undo step drawn', async () => (await state()) !== was, 10_000)
+        await settle()      // the text can change on the page before the count does
+      }
+      await waitFor('the document as before the check', async () => (await blockCount()) === blocksBefore && (await lastNow()) === original, 10_000)
     }
-    if ((await lastNow()) !== original) throw new Error(`undo did not bring the paragraph back: ${JSON.stringify(await lastNow())}, want ${JSON.stringify(original)}`)
-    return `last paragraph ${JSON.stringify(before.slice(-12))} -> replaced to the end`
+    try {
+      await waitFor('the endnotes drawn after the text', () => page.evaluate(() => !!document.querySelector('.paged-block[data-block] > .paged-endnote')), 30_000)
+      await page.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible').last().click()
+      await page.keyboard.press('Control+End')
+      await settle()
+      original = await lastNow()
+      blocksBefore = await blockCount()
+      // a paragraph of the test's own (an Enter ends the typing step before it)
+      await page.keyboard.press('Enter')
+      await waitFor('the new paragraph', async () => (await blockCount()) > blocksBefore, 10_000)
+      await settle()
+      await page.keyboard.type('קטע גרירה', { delay: 15 })
+      await settle()
+      const before = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
+      if (before !== 'קטע גרירה') throw new Error(`the typed word: last paragraph ${JSON.stringify(before)}`)
+      // the word's paragraph scrolled near the view's top through the Pages view's own scroller (scrollIntoView does not move
+      // it); the endnotes follow right after it
+      await page.evaluate(() => {
+        const root = [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].filter((r) => (r.textContent ?? '').includes('גרירה')).at(-1)
+        const scroller = root?.closest('.paged-view-scroll')
+        if (root && scroller) scroller.scrollTop += root.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 120
+      })
+      await settle()
+      // from inside the word (after its first letter) to the endnote's middle, with the mouse
+      const points = await page.evaluate(() => {
+        // the word's second letter in a shown copy (the typed text may be split over several text nodes; a block cut by a
+        // page edge has a copy per page; hidden columns are not shown)
+        let letter = null
+        const seen = []
+        for (const root of document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')) {
+          const text = root.textContent ?? ''
+          const word = text.lastIndexOf('גרירה')
+          if (word < 0) continue
+          let skip = word + 1
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+          for (let node; (node = walker.nextNode());) {
+            if (skip >= node.data.length) { skip -= node.data.length; continue }
+            const range = document.createRange()
+            range.setStart(node, skip); range.setEnd(node, skip + 1)
+            const box = range.getBoundingClientRect()
+            seen.push({ top: Math.round(box.top), left: Math.round(box.left), width: Math.round(box.width) })
+            if (box.width > 0 && box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth) letter = box
+            break
+          }
+        }
+        if (!letter) return { missing: { seen, innerHeight } }
+        const note = [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => n.getBoundingClientRect()).find((r) => r.top > letter.top && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth)
+        if (!note) return { missing: { seen, innerHeight, endnotes: [...document.querySelectorAll('.paged-block[data-block] > .paged-endnote')].map((n) => Math.round(n.getBoundingClientRect().top)) } }
+        return { from: { x: letter.left + letter.width / 2, y: letter.top + letter.height / 2 }, to: { x: note.left + note.width / 2, y: note.top + Math.min(note.height / 2, 8) } }
+      })
+      if (points.missing) throw new Error(`the typed word or the endnote after it is not shown on the pages: ${JSON.stringify(points.missing)}`)
+      const hit = await page.evaluate((p) => {
+        const at = (x, y) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName}.${e.className}[${e.closest('[data-block]')?.dataset.block ?? '-'}]` : null }
+        return { from: at(p.from.x, p.from.y), to: at(p.to.x, p.to.y), onEndnote: !!document.elementFromPoint(p.to.x, p.to.y)?.closest('.paged-endnote') }
+      }, points)
+      if (!hit.onEndnote) throw new Error(`the drag would not end on an endnote: ${JSON.stringify({ points, hit })}`)
+      await page.mouse.move(points.from.x, points.from.y)
+      await page.mouse.down()
+      await page.mouse.move(points.to.x, points.to.y, { steps: 8 })
+      await page.mouse.up()
+      const dragged = await page.evaluate(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))      // the selection is set a frame after the button is up
+        const selection = getSelection()
+        const where = (node) => { const element = node?.nodeType === 1 ? node : node?.parentElement; return element ? `${element.tagName}.${element.className}[${element.closest('[data-block]')?.dataset.block ?? '-'}]` : null }
+        return { text: selection?.toString().slice(0, 40), collapsed: selection?.isCollapsed, anchor: where(selection?.anchorNode), focus: where(selection?.focusNode), active: document.activeElement?.className }
+      })
+      await page.keyboard.type('ש', { delay: 15 })
+      // the selection ran from inside the word (after its first or second letter, as the click fell) to the text's end
+      await waitFor('the key replaced the selection up to the text\'s end', async () => {
+        const last = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
+        return last === before.slice(0, -4) + 'ש' || last === before.slice(0, -3) + 'ש'
+      }, 15_000).catch(async (e) => { throw new Error(`${e.message}: before ${JSON.stringify(before)}, now ${JSON.stringify((await pageParagraphs(page)).slice(-2))}; the drag ${JSON.stringify(points)} over ${JSON.stringify(hit)} selected ${JSON.stringify(dragged)}`) })
+      if ((await pageParagraphs(page)).some((p) => p.includes('הערת סיום'))) throw new Error('endnote text drawn as a body paragraph')
+      await waitFor('the endnotes still there after the key', () => page.evaluate(() => !!document.querySelector('.paged-block[data-block] > .paged-endnote')), 10_000)
+      await undoOwnEdits()
+      return `last paragraph ${JSON.stringify(before.slice(-12))} -> replaced to the end`
+    } catch (error) {
+      // the checks after this one read the document: its edits taken back here too
+      if (blocksBefore >= 0) await undoOwnEdits().catch((e) => log(`drag check clean-up: ${e.message}`))
+      throw error
     } finally {
       // the continuous view back whatever happened: the checks after this one start there
       await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))

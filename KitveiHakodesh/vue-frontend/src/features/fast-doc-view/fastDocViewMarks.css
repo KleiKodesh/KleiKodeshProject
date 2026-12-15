@@ -1,13 +1,18 @@
 /*
- * Home > Paragraph > Show / Hide ¶ (Ctrl+Shift+8, useFastDocViewParagraph): every paragraph's mark drawn after its text, as
- * Word draws it (a drawn-only pseudo element: never text, never selected or copied). Spaces and tabs are not marked (not done).
+ * Home > Paragraph > Show / Hide ¶ (Ctrl+Shift+8, useFastDocViewParagraph): paragraph marks (¶), spaces (·), non-breaking
+ * spaces (°) and tabs (an arrow), one mask over each drawn block (a page, in the Pages view): never text, never selected or
+ * copied, no line wraps differently. The shapes are measured by useFastDocViewSpaceMarks, whose own style sheet holds the mask.
  */
-.fdv-show-marks .fast-doc-view-block-text :is(p, h1, h2, h3, h4, h5, h6)::after {
-  content: '\00B6';
-  color: color-mix(in srgb, var(--accent-color) 70%, var(--text-primary));
+.fdv-show-marks .fast-doc-view-block[data-fdv-space-marks] {
+  position: relative;
+}
+.fdv-show-marks [data-fdv-space-marks]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--accent-color) 70%, var(--text-primary));
   opacity: 0.7;
-  font-weight: normal;
-  font-style: normal;
-  text-decoration: none;
   pointer-events: none;
+  mask-repeat: no-repeat;
+  mask-size: 100% 100%;
 }
