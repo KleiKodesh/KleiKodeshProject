@@ -678,6 +678,36 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
     }
   })
 
+  await check('notebook: caret formatting (Ctrl+B at a caret: shown pressed, the next text bold in the same edit, one undo step)', async () => {
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    try {
+      await caretToEnd()
+      await page.keyboard.press('Enter')
+      await page.keyboard.press('Control+Space')        // start plain (Enter keeps the last run's look)
+      await settle()
+      const before = await pageParagraphs(page)
+      await page.keyboard.type('לפניהסמן', { delay: 15 })
+      await page.keyboard.press('Control+b'); await sleep(300)
+      const pressed = await page.locator('[data-test="ribbon-bold"]').first().getAttribute('aria-pressed')
+      if (pressed !== 'true') throw new Error(`Bold at a caret is not shown pressed (aria-pressed ${pressed})`)
+      await page.keyboard.type('מודגשבסמן', { delay: 15 })
+      await settle()
+      const d = await saveAndRead((x) => x.paragraphs.some((p) => p.endsWith('לפניהסמןמודגשבסמן')), 'caret format')
+      const boldRun = runPropertiesOf(d.documentXml, 'מודגשבסמן'), plainRun = runPropertiesOf(d.documentXml, 'לפניהסמן')
+      if (!boldRun || !toggleOn(boldRun, 'b')) throw new Error(`the text typed after Ctrl+B at the caret is not bold: <w:rPr>${boldRun}</w:rPr>`)
+      if (plainRun && toggleOn(plainRun, 'b')) throw new Error(`the text before the caret became bold: <w:rPr>${plainRun}</w:rPr>`)
+      // VS Code's typing merge: the plain and the bold typing are one undo step
+      await page.keyboard.press('Control+z')
+      await waitFor('one undo takes back the plain and the bold typing', async () => JSON.stringify(await pageParagraphs(page)) === JSON.stringify(before), 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageParagraphs(page))} want ${JSON.stringify(before)}`) })
+      await page.keyboard.press('Control+y')
+      await settle()
+      return 'Bold shown pressed at the caret; the next text bold in the docx, the text before plain; one undo step'
+    } finally {
+      await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
+    }
+  })
+
   await check('notebook: find & replace, Replace All is one undo step', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')

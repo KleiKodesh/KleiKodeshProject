@@ -293,7 +293,11 @@ public sealed partial class FastDocViewOpenDocuments
                     docx.DiscardJournal();
                     break;
                 case "text":
-                    docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat));
+                    // a caret format (Word: Bold pressed at a caret): the typed text gets it in the same edit
+                    DocxRunFormat? typedFormat = args.Bold is not null || args.Italic is not null || args.Underline is not null || args.Color is not null
+                                                 || args.Highlight is not null || args.FontSizeHalfPoints is not null
+                        ? new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints) : null;
+                    docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat));
                     caret = args.Block;
                     break;
                 case "replace":
