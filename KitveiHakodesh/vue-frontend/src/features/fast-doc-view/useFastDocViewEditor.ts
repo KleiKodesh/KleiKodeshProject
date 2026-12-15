@@ -541,7 +541,15 @@ export function useFastDocViewEditor(options: {
     if (start.block !== end.block) return refuse('several blocks')
     // the drawing lost typing still buffered or in flight (a relayout drew the copy): never typed on - the model path
     // sends the typing first and types this key at the typing's caret
-    if (lostTypingCaret()) return refuse('lost typing')
+    if (lostTypingCaret()) {
+      editTrail('lost typing', () => {
+        const block = typedCaret?.block
+        const page = lastTypedInto?.closest<HTMLElement>('.paged-page')
+        return { block, typedInto: lastTypedInto && domText(lastTypedInto), connected: lastTypedInto?.isConnected ?? null, retiring: page?.dataset.retiring ?? null,
+          copies: [...host.value?.querySelectorAll<HTMLElement>(`.paged-block[data-block="${block}"]`) ?? []].map((copy) => domText(copy)) }
+      })
+      return refuse('lost typing')
+    }
     const kind: TypingKind | null =
       type === 'insertText' || type === 'insertCompositionText' ? 'insert'
         : type === 'deleteContentBackward' || type === 'deleteContentForward' || type === 'deleteWordBackward' || type === 'deleteWordForward' ? 'delete'
@@ -1133,7 +1141,7 @@ export function useFastDocViewEditor(options: {
       editTrail('caret lost', () => {
         const anchor = hostWindow.getSelection()?.anchorNode
         const element = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)
-        return { type, lastCaret, anchor: element ? `${element.tagName}.${element.className}` : null, connected: anchor?.isConnected ?? null, inHost: !!anchor && !!host.value?.contains(anchor) }
+        return { type, lastCaret, anchor: element ? `${element.tagName}.${element.className}` : null, connected: anchor?.isConnected ?? null, inHost: !!anchor && !!host.value?.contains(anchor), rowDrawn: !!lastCaret && !!blockElement(lastCaret.block), copies: lastCaret ? host.value?.querySelectorAll(`.paged-block[data-block="${lastCaret.block}"]`).length : null }
       })
       caretSoon(lastCaret)
       replay.push({ type, data: text })
