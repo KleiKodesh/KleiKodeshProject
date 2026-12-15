@@ -96,5 +96,5 @@
 .fdv-ribbon.single-row .text-rows { flex-direction: row; align-items: center; }
 .fdv-ribbon.single-row .main-rows .text-row { justify-content: flex-start; }
 .fdv-ribbon.single-row .more-buttons { grid-template-rows: var(--ribbon-button-size); }
-.fdv-ribbon.single-row .table-group { grid-template: var(--ribbon-button-size) / none; grid-auto-flow: column; }
+.fdv-ribbon.single-row .table-rows { flex-direction: row; align-items: center; }
 .fdv-ribbon.single-row .ribbon-overflow-column { flex-direction: row; align-items: center; align-self: center; }

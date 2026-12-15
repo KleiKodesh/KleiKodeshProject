@@ -73,7 +73,7 @@ export interface FastDocViewReplayedInput {
 }
 
 /** The refusal reasons the page names (DocxEditRefusal); any other is 'Other'. ChangedOutside: a big file changed on disk during edits. */
-const EDIT_REFUSAL_REASONS = ['Field', 'TrackedChange', 'Style', 'StyleName', 'ChangedOutside'] as const
+const EDIT_REFUSAL_REASONS = ['Field', 'TrackedChange', 'Style', 'StyleName', 'ChangedOutside', 'NotRectangle', 'TooManyColumns'] as const
 export function editRefusalReason(told: unknown): (typeof EDIT_REFUSAL_REASONS)[number] | 'Other' {
   return (EDIT_REFUSAL_REASONS as readonly unknown[]).includes(told) ? told as (typeof EDIT_REFUSAL_REASONS)[number] : 'Other'
 }
@@ -1112,9 +1112,29 @@ export function useFastDocViewEditor(options: {
   const isInTable = ref(false)
   /** The selection reaches over more than one of its cells (Merge Cells). */
   const isOverCells = ref(false)
-  function selectionIsOverCells(): boolean {
+  /** The selection was made by a triple click (a paragraph; dragged on: several), not changed by a key since. */
+  let isParagraphClicked = false
+  /**
+   * What the table commands act on. A triple click's selection may end at the start of the paragraph after (the next cell's,
+   * seen as a selection of two cells): the end goes back to the end of the paragraph before. VS Code's line commands leave
+   * out a last line the selection only touches at its start too (shiftCommand.ts getEditOperations: endColumn === 1).
+   * Only after such a click: Shift+Down into an empty cell ends at its start and means that cell.
+   */
+  function tableRange(places: [Place, Place]): [Place, Place] {
+    const [start, end] = places
+    if (!isParagraphClicked || samePlace(start, end)) return places
+    const element = end.offset > 0 ? blockElement(end.block) : null
+    if (element && crossesCellParagraph(domText(element).charAt(end.offset - 1))) return [start, { block: end.block, offset: end.offset - 1 }]
+    const previous = end.offset === 0 ? previousParagraph(end.block) : -1
+    const before = previous >= start.block ? blockElement(previous) : null
+    return before ? [start, { block: previous, offset: domText(before).length }] : places
+  }
+  function selectionIsOverCells(places: [Place, Place], range: [Place, Place]): boolean {
     const selection = hostWindow.getSelection()
-    if (!selection || selection.isCollapsed) return false
+    if (!selection || selection.rangeCount === 0 || samePlace(...range)) return false
+    const drawn = selection.getRangeAt(0)
+    const showing = range === places ? null : elementShowing(range[1])
+    const endNode = range === places ? drawn.endContainer : showing && domPosition(showing, range[1].offset)?.node
     // the cells around an end, the outermost first, by their place in the block (a table over two pages is drawn on each): the table's, the cell's
     const cellsOf = (node: Node | null | undefined) => {
       const cells: [number, number][] = []
@@ -1124,7 +1144,7 @@ export function useFastDocViewEditor(options: {
       for (; cell && root?.contains(cell); cell = cell.parentElement?.closest('td')) cells.unshift([all.indexOf(cell.closest('table')!.querySelector('td')!), all.indexOf(cell)])
       return cells
     }
-    const from = cellsOf(selection.anchorNode), to = cellsOf(selection.focusNode)
+    const from = cellsOf(drawn.startContainer), to = cellsOf(endNode)
     const apart = from.findIndex((cell, depth) => cell[1] !== to[depth]?.[1])
     return apart >= 0 && from[apart]![0] === to[apart]?.[0]      // two cells of one table (not two tables in one cell)
   }
@@ -1208,8 +1228,9 @@ export function useFastDocViewEditor(options: {
     if (caretPlace.value) lastCaret = caretPlace.value
     // (the selection gone to a field of the ribbon leaves it as it was)
     if (places) {
-      isInTable.value = places[0].block === places[1].block && kindAt(places[0].block) === 'table'
-      isOverCells.value = isInTable.value && selectionIsOverCells()
+      const range = tableRange(places)
+      isInTable.value = range[0].block === range[1].block && kindAt(range[0].block) === 'table'
+      isOverCells.value = isInTable.value && selectionIsOverCells(places, range)
     }
     // the caret's paragraph text fetched ahead, so the first key typed there is drawn by the page too
     if (places && places[0].block === places[1].block && session.knownText(places[0].block) === undefined
@@ -1813,9 +1834,10 @@ export function useFastDocViewEditor(options: {
     const isBehind = !target.selected && (pendingInputs > 0 || awaitingCaret > 0 || replay.pending)
     // (captureFormatTarget took the model's caret, an offset in the file's text, when it knew one)
     const capturedModel = isBehind && modelCaretFor(moves) !== null && samePlace(target.places![0], target.places![1])
+    const captured = target.places && tableRange(target.places)
     inTurn(() => run(async () => {
       try {
-        let places = target.places ?? await rangeOf(target.selected)
+        let places = captured ?? await rangeOf(target.selected)
         if (!places) return null
         let fromModel = capturedModel
         // keys were queued before the command: the caret or selection is what they left, not what was drawn at the click
@@ -1828,11 +1850,11 @@ export function useFastDocViewEditor(options: {
           const isLonger = !!typedTo && !!drawn && domText(drawn) !== await session.paragraphText(typedTo.block) && isDrawnAsFetched(typedTo.block, domText(drawn))
           const shown = isUntouched ? selectionPlaces() : null
           if (typedTo && !isLonger) { places = [typedTo, typedTo]; fromModel = true }
-          else if (shown) { places = shown; fromModel = false }
+          else if (shown) { places = tableRange(shown); fromModel = false }
         }
         return await edit(places[0], places[1], fromModel)
       } catch (error) {
-        const refusal = formatRefusal(error)
+        const refusal = formatRefusal(error, 'refusedTable')
         if (!refusal) throw error
         showToast(refusal, { variant: 'error', duration: 6000 })
         return null
@@ -2426,7 +2448,8 @@ export function useFastDocViewEditor(options: {
   const listenOn = () => host.value?.parentElement ?? null
   useEventListener(listenOn, 'keydown', onKeyDown, { capture: true })
   // a left click selects anew; a right click (the context menu) keeps the selection
-  useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; if (event.button === 0) virtual = null })
+  useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; if (event.button === 0) { virtual = null; isParagraphClicked = event.detail >= 3 } })
+  useEventListener(listenOn, 'keydown', (event: KeyboardEvent) => { if (NAVIGATION_KEYS.has(event.key) || event.key === 'Tab') isParagraphClicked = false }, { capture: true })
   // VS Code sets the cursor from the mouse explicitly: a click or touch puts the caret where it lands, queued keys follow it
   useEventListener(host, 'pointerdown', () => { selectionActs++; userMovedCaret() })
   useEventListener(host, 'beforeinput', onBeforeInput as (event: Event) => void)
@@ -2592,12 +2615,12 @@ export function useFastDocViewEditor(options: {
     return { bold: Number(style.fontWeight) >= 600, italic: style.fontStyle === 'italic', underline }
   }
 
-  /** The service refused a format / style edit: its reason shown; other errors go on to the usual message. */
-  function formatRefusal(error: unknown): string | null {
+  /** The service refused a format / style / table edit: its reason shown; other errors go on to the usual message. */
+  function formatRefusal(error: unknown, message: 'refused' | 'refusedTable' = 'refused'): string | null {
     const typed = typedServiceError(error)
     if (typed?.code !== FAST_DOC_VIEW_EDIT_REFUSED) return null
     const reason = editRefusalReason(typed.data.reason)
-    return t('fastDocView.formatBar.refused', { reason: t(`fastDocView.formatBar.refusedReason.${reason}`) })
+    return t(`fastDocView.formatBar.${message}`, { reason: t(`fastDocView.formatBar.refusedReason.${reason}`) })
   }
 
   /** Counts the user's edits, caret moves and clicks in the text: a selection put back after formatting never overrides one. */

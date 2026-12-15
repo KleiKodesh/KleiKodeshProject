@@ -1503,7 +1503,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return t0
   }
 
-  const tableButton = (id) => page.locator(`[data-test="ribbon-table-${id}"]:not([disabled])`).click({ timeout: 10_000 })
+  const tableButton = async (id) => { await ribbonControl(`table-${id}`); await page.locator(`[data-test="ribbon-table-${id}"]:not([disabled])`).click({ timeout: 10_000 }) }
 
   /** A click in a cell of the last drawn table, the caret in it. */
   async function clickCell(row, column, columns, rows) {
@@ -1598,6 +1598,28 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await page.keyboard.press('Control+z')
     await tableIs(filled, `${view}: the split undone`)
     await editorIdle('the split undone')
+    // a triple click selects one cell's paragraph: the commands take that cell only
+    const tripleClick = async (row, column) => {
+      await clickCell(row, column, 3, 3)
+      const cells = page.locator('[data-fast-doc-view-text-root] table:not(.paged-repeated-header) td:visible')
+      await cells.nth((await cells.count()) - 9 + row * 3 + column).click({ clickCount: 3 })
+      await waitFor('the cell\'s text selected', () => page.evaluate(() => !getSelection().isCollapsed), 10_000)
+      await settle()
+    }
+    await tripleClick(0, 0)
+    await ribbonControl('table-merge-cells')
+    if (await page.locator('[data-test="ribbon-table-merge-cells"]:not([disabled])').count()) throw new Error(`${view}: Merge Cells is on after a triple click in one cell`)
+    await splitInto('1x2')
+    await tableIs([[r0[0], '', r0[1], r0[2]], r1, r2], `${view}: the triple-clicked cell split`)
+    await page.keyboard.press('Control+z')
+    await tableIs(filled, `${view}: its split undone`)
+    await editorIdle('its split undone')
+    await tripleClick(0, 0)
+    await tableButton('delete-column')
+    await tableIs(filled.map((row) => row.slice(1)), `${view}: the triple-clicked cell's column deleted, not the next`)
+    await page.keyboard.press('Control+z')
+    await tableIs(filled, `${view}: the column back`)
+    await editorIdle('the column back')
     for (const [id, ms] of Object.entries(times)) result(`table.${view}.${id}-to-drawn.ms`, ms)
   }
 

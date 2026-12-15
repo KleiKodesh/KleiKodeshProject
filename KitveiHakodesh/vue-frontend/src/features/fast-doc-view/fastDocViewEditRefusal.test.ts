@@ -12,7 +12,7 @@ describe('an edit refusal names its reason', () => {
     expect(editRefusalReason(undefined)).toBe('Other')
   })
   it('every named reason has its he and en text', () => {
-    for (const reason of ['Field', 'TrackedChange', 'Style', 'ChangedOutside', 'Other']) {
+    for (const reason of ['Field', 'TrackedChange', 'Style', 'StyleName', 'ChangedOutside', 'NotRectangle', 'TooManyColumns', 'Other']) {
       expect((he as any).formatBar.refusedReason[reason]).toBeTruthy()
       expect((en as any).formatBar.refusedReason[reason]).toBeTruthy()
     }
