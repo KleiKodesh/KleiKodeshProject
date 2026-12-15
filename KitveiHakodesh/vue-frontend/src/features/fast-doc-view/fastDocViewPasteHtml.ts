@@ -12,11 +12,12 @@
  *
  * Walked once, linear in the HTML: block elements end a paragraph, <br> is a line break ('\n', as the editor's Shift+Enter),
  * table cells are joined by a tab, white space collapses as HTML shows it (not inside <pre> / white-space: pre).
- * Headings h1-h6 are Word's heading 1-6. List items keep their list: an <li> its parent <ul> (bullets) / <ol> (numbers) at its
+ * Headings h1-h6 are Word's heading 1-6; every other style comes by its class (fastDocViewPasteStyles.ts). List items keep their list: an <li> its parent <ul> (bullets) / <ol> (numbers) at its
  * nesting depth, and Word's own list paragraphs (`mso-list: lN levelM lfoK`, their label in a `mso-list: Ignore` span that is
  * not text) by the label's look - the service makes them docx lists.
  */
-import type { FastDocViewHighlight, FastDocViewPastedParagraph, FastDocViewPastedRun, FastDocViewPastedStyleId } from '@/webview-host/notebooksApi'
+import { declaration, readPasteStyleSheet, type PasteStyleSheet } from './fastDocViewPasteStyles'
+import type { FastDocViewHighlight, FastDocViewPastedParagraph, FastDocViewPastedRun, FastDocViewPastedStyle } from '@/webview-host/notebooksApi'
 
 export type FastDocViewPasteOption = 'keepSource' | 'merge' | 'textOnly'
 
@@ -83,13 +84,7 @@ function halfPointsOf(css: string): number | null {
   return half >= 2 && half <= 3277 ? half : null
 }
 
-/** One style declaration's value (inline `style` attribute; Word's mso-* included). */
-function declaration(style: string, name: string): string | null {
-  const match = new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([^;]+)`, 'i').exec(style)
-  return match ? match[1]!.trim() : null
-}
-
-function lookOf(element: Element, parent: RunLook): RunLook | null {
+function lookOf(element: Element, parent: RunLook, sheet: PasteStyleSheet): RunLook | null {
   const look = { ...parent }
   const tag = element.tagName.toUpperCase()
   if (tag === 'B' || tag === 'STRONG') look.bold = true
@@ -102,7 +97,8 @@ function lookOf(element: Element, parent: RunLook): RunLook | null {
     const hex = color ? cssColorToHex(color) : null
     if (hex) look.color = hex
   }
-  const style = element.getAttribute('style')
+  // its own declarations first: they win over its character style's
+  const style = (element.getAttribute('style') ?? '') + (tag === 'SPAN' ? sheet.inlineCss(element) : '')
   if (style) {
     if (/display\s*:\s*none|mso-hide\s*:\s*all|visibility\s*:\s*hidden/i.test(style)) return null
     const weight = declaration(style, 'font-weight')
@@ -136,7 +132,9 @@ function lookOf(element: Element, parent: RunLook): RunLook | null {
 }
 
 interface PasteList { kind: 'bullet' | 'number'; level: number }
-interface PasteParagraph { runs: { text: string; look: RunLook }[]; styleId?: FastDocViewPastedStyleId; list?: PasteList }
+/** A block's style: a notebook style's id or a Word name, and the look the HTML gives that name. */
+interface BlockStyle { id: string; brought?: FastDocViewPastedStyle }
+interface PasteParagraph { runs: { text: string; look: RunLook }[]; style?: BlockStyle; list?: PasteList }
 
 /** A label Word writes before a numbered item ("1.", "a)", "iv.", "(3)", Hebrew letters...); anything else is a bullet. */
 const NUMBER_LABEL = /^\(?[\p{L}\p{N}]{1,6}[.)\]]/u
@@ -152,6 +150,7 @@ function msoListLevel(style: string | null): number | null {
 /** The clipboard HTML as paragraphs of runs (each with its whole look); empty when it holds no text. */
 export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
   const paragraphs: PasteParagraph[] = []
+  const sheet = readPasteStyleSheet(document, cssColorToHex)
   let current: PasteParagraph = { runs: [] }
   let open = false            // the current paragraph holds something (text, a <br>)
   let pendingSpace = false    // collapsed white space waiting for the next text in the paragraph
@@ -190,26 +189,27 @@ export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
     }
     if (trailing) pendingSpace = true
   }
-  function walk(node: Node, look: RunLook, styleId: FastDocViewPastedStyleId | undefined, list: PasteList | undefined, depth: number) {
+  function walk(node: Node, look: RunLook, style: BlockStyle | undefined, list: PasteList | undefined, depth: number) {
     if (node.nodeType === 3) { addText((node as Text).data, look); return }
     if (node.nodeType !== 1) return
     const element = node as Element
     const tag = element.tagName.toUpperCase()
     // Word's own elements (o:p holds an &nbsp; that only keeps an empty paragraph open; v:shape...) are not text
     if (SKIPPED_TAGS.has(tag) || tag.includes(':')) return
-    const own = lookOf(element, look)
+    const own = lookOf(element, look, sheet)
     if (!own) return
     if (tag === 'BR') { add('\n', look); pendingSpace = false; return }
     if (tag === 'TD' || tag === 'TH') {
       if (element.previousElementSibling) { add('\t', look); pendingSpace = false } // an empty cell keeps its tab: the columns stay
-      for (const child of element.childNodes) walk(child, own, styleId, list, depth)
+      for (const child of element.childNodes) walk(child, own, style, list, depth)
       return
     }
     // Word's list label (bullet / number, then its spacing) is drawn by the list, not text
     if (/mso-list\s*:\s*ignore/i.test(element.getAttribute('style') ?? '')) return
     const block = BLOCK_TAGS.has(tag)
     const heading = /^H([1-6])$/.exec(tag)
-    const blockStyle: FastDocViewPastedStyleId | undefined = heading ? `Heading${heading[1]}` as FastDocViewPastedStyleId : block && tag !== 'TR' ? undefined : styleId
+    const named = block && !heading ? sheet.paragraphStyle(element) : undefined
+    const blockStyle: BlockStyle | undefined = heading ? { id: `Heading${heading[1]}` } : named ? { id: named.name, brought: named } : block && tag !== 'TR' ? undefined : style
     // a list's items are one deeper than the list they are in; an <li> outside a list is a bullet
     const listDepth = tag === 'UL' || tag === 'OL' ? depth + 1 : depth
     // a list starts its items afresh; any other block inside an item (<li><p>...</p></li>) is that item
@@ -225,11 +225,11 @@ export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
       }
     }
     if (block) endParagraph()
-    if (block) { current.styleId = blockStyle; current.list = blockList }
+    if (block) { current.style = blockStyle; current.list = blockList }
     for (const child of element.childNodes) {
       walk(child, own, blockStyle, blockList, listDepth)
       // text after a nested block (<li>a<ul>...</ul>c</li>) is still this block's: its style and list again
-      if (block && child.nodeType === 1 && BLOCK_TAGS.has((child as Element).tagName.toUpperCase()) && !open) { current.styleId = blockStyle; current.list = blockList }
+      if (block && child.nodeType === 1 && BLOCK_TAGS.has((child as Element).tagName.toUpperCase()) && !open) { current.style = blockStyle; current.list = blockList }
     }
     if (block) {
       // an empty <p> (Word's empty paragraph: <p><o:p>&nbsp;</o:p></p>) is a paragraph of its own
@@ -264,6 +264,7 @@ function sameLook(a: RunLook, b: RunLook): boolean {
 
 /** The paragraphs as one rich paste's: Keep Source Formatting (every property, styles) or Merge Formatting (emphasis only). */
 export function pastedParagraphs(paragraphs: PasteParagraph[], option: Exclude<FastDocViewPasteOption, 'textOnly'>): FastDocViewPastedParagraph[] {
+  const sent = new Set<FastDocViewPastedStyle>()       // a style's look goes once, with its first paragraph
   return paragraphs.map((paragraph) => {
     const runs: FastDocViewPastedRun[] = paragraph.runs.map(({ text, look }) => {
       if (option === 'merge') {
@@ -284,7 +285,11 @@ export function pastedParagraphs(paragraphs: PasteParagraph[], option: Exclude<F
     })
     // a list item stays one with either option (Word's Merge Formatting keeps the list too - from memory, not checked)
     const list = paragraph.list ? { listKind: paragraph.list.kind, listLevel: paragraph.list.level } : {}
-    return option === 'keepSource' ? { runs, styleId: paragraph.styleId ?? 'Normal', ...list } : { runs, ...list }
+    if (option === 'merge') return { runs, ...list }
+    const brought = paragraph.style?.brought
+    const style = brought && !sent.has(brought) ? { style: brought } : {}
+    if (brought) sent.add(brought)
+    return { runs, styleId: paragraph.style?.id ?? 'Normal', ...style, ...list }
   })
 }
 

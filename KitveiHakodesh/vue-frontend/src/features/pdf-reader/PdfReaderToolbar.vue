@@ -318,19 +318,23 @@ function boxWidth(key: 'pages' | 'zoom'): number {
   if (pageBoxW.value > 0) lastPageBoxW = pageBoxW.value
   return 2 + lastPageBoxW / TOOLBAR_BUTTON_SIZE
 }
+/**
+ * Whether a control exists on this bar now (save only while there is something to save...). The fit count and
+ * the drawing both ask this: a button drawn but not counted runs the row off the bar.
+ */
+const isPresent = (k: OverflowKey): boolean => !onThisBar(k) ? false : k === 'related' ? sourceBookId.value != null
+    : k === 'back-to-text' ? canGoBackToText.value : k === 'commentaries' ? commentaryButtons.value.length > 0 : k === 'file-location' ? !!props.filePath : k === 'save' ? !!props.canSave : true
 const { hasToolbarOverflow, overflowedInToolbarOrder, toolbarButtonVisible: groupedShown } = useGroupedToolbar(
   toolbarEl,
   TOOLBAR_ITEMS,
   OVERFLOW_ORDER,
-  // Save only while there is something to save: no room is kept for a button not drawn.
-  (k) => !onThisBar(k) ? false : k === 'related' ? sourceBookId.value != null
-    : k === 'back-to-text' ? canGoBackToText.value : k === 'commentaries' ? commentaryButtons.value.length > 0 : k === 'file-location' ? !!props.filePath : k === 'save' ? !!props.canSave : true,
+  isPresent,
   isVertical,
   // The file and layout controls live only in "more", so its button is always drawn and always takes its room.
   () => MORE_ONLY_KEYS.size > 0,
 )
-/** Whether a control is drawn on this bar now: it belongs here and has not collapsed. */
-const shown = (k: OverflowKey) => onThisBar(k) && groupedShown(k)
+/** Whether a control is drawn on this bar now: it is present and has not collapsed. */
+const shown = (k: OverflowKey) => isPresent(k) && groupedShown(k)
 // "Navigation: table of contents, bookmarks, comments, thumbnails, search results" - what the side panel holds.
 const sidePanelTitle = computed(() =>
   `${t('pdfReader.sidePanel')}: ${['outline', 'bookmarks', 'comments', 'thumbnails', 'search'].map((m) => t(`pdfReader.panel.${m}`)).join(', ')}`)

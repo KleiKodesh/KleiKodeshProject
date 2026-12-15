@@ -4,13 +4,19 @@
  * Paragraph), lit in the gallery. A pick puts the style on every paragraph the selection touches (a caret: its paragraph): one
  * edit, one undo step. Clear Formatting is among the font controls.
  */
-import { computed, shallowRef, watch, type ComputedRef, type ShallowRef } from 'vue'
+import { computed, shallowRef, watch, type ComputedRef, type Ref, type ShallowRef } from 'vue'
 import { logged } from '@/utils/errorLog'
 import type { FastDocViewQuickStyle } from '@/webview-host/notebooksApi'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 import type { FastDocViewParagraph } from './useFastDocViewParagraph'
 
-export type FastDocViewStylesEditor = Pick<ReturnType<typeof useFastDocViewEditor>, 'captureFormatTarget' | 'applyParagraphStyle'>
+export type FastDocViewStylesEditor = Pick<ReturnType<typeof useFastDocViewEditor>, 'captureFormatTarget' | 'applyParagraphStyle' | 'createParagraphStyle' | 'caretFormatHere' | 'selectionOrCaret' | 'selectionTo'>
+/** The selection a new style is made from, the format pending at its caret, and the selection to put back when its dialog is cancelled. */
+export interface FastDocViewStyleTarget {
+  target: ReturnType<FastDocViewStylesEditor['captureFormatTarget']>
+  pending: ReturnType<FastDocViewStylesEditor['caretFormatHere']>
+  back: ReturnType<FastDocViewStylesEditor['selectionOrCaret']>
+}
 
 export interface FastDocViewStyles {
   /** The gallery, in Word's order (empty until read). */
@@ -19,6 +25,12 @@ export interface FastDocViewStyles {
   current: ComputedRef<FastDocViewQuickStyle | null>
   /** The style on the paragraphs the selection touches. */
   apply(style: FastDocViewQuickStyle): void
+  /** The selection now, for `create` (taken before its dialog gets the focus). */
+  captureTarget(): FastDocViewStyleTarget | null
+  /** The dialog cancelled: the focus and the selection back in the text. */
+  restore(target: FastDocViewStyleTarget | null): void
+  /** Word's Create a Style: a style of this name with the look of the target's first text, put on its paragraphs. */
+  create(name: string, target: FastDocViewStyleTarget | null): void
 }
 
 /** The notebook's own styles: the gallery of a notebook not made yet (NotebookTemplate: Normal, Heading 1-3, Title and Subtitle in its look). */
@@ -41,6 +53,8 @@ export function galleryEntryOf(gallery: FastDocViewQuickStyle[], styleId: string
 export function useFastDocViewStyles(options: {
   editor: FastDocViewStylesEditor
   paragraph: Pick<FastDocViewParagraph, 'looks' | 'refresh'>
+  /** The editing host: takes the focus back from the new style's dialog. */
+  host: Ref<HTMLElement | null>
   /** The document's gallery (the session's), null when unknown. */
   quickStyles: (() => Promise<FastDocViewQuickStyle[] | null>) | undefined
 }): FastDocViewStyles {
@@ -78,8 +92,21 @@ export function useFastDocViewStyles(options: {
     void paragraph.refresh()
   }
 
+  function create(name: string, from: FastDocViewStyleTarget | null) {
+    editor.createParagraphStyle(from?.target ?? null, name, from?.pending ?? null)
+    void refresh()      // queued after the edit
+    void paragraph.refresh()
+  }
+
+  const captureTarget = (): FastDocViewStyleTarget => ({ target: editor.captureFormatTarget(), pending: editor.caretFormatHere(), back: editor.selectionOrCaret() })
+  function restore(from: FastDocViewStyleTarget | null) {
+    if (!from) return
+    options.host.value?.focus({ preventScroll: true })
+    if (from.back) editor.selectionTo(from.back)      // focusing the text alone puts the caret at its start
+  }
+
   void refresh()
-  return { gallery, current, apply }
+  return { gallery, current, apply, captureTarget, restore, create }
 }
 
 /** Word's built-in names (w:name, case ignored) with their i18n key under fastDocView.stylesGroup.names. */

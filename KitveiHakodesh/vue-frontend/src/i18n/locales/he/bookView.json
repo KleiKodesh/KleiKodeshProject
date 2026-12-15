@@ -36,11 +36,14 @@
     "nextCommentary": "מפרש הבא",
     "nextSection": "קטע הבא",
     "noneForLine": "אין מפרשים לשורה זו",
+    "openThisBook": "פתח ספר זה",
     "openBookHint": "לחיצה כפולה או Ctrl+לחיצה (או לחיצה ממושכת במסך מגע) לפתיחת הספר",
     "openBookHintNewTab": "לחיצה כפולה או Ctrl+לחיצה (או לחיצה ממושכת במסך מגע) לפתיחת הספר בלשונית חדשה",
     "pickLine": "בחר שורה לצפייה במפרשים",
     "book": "הצגת המפרשים של ספר אחר בחלונית",
     "goToCommentator": "מעבר למפרש",
+    "chooseCommentator": "בחר מפרש",
+    "typeToFilter": "הקלד...",
     "linkedBook": "מפרשי: {title}",
     "ownBook": "מוצגים מפרשי הספר הנוכחי. בחר ספר כדי להציג את מפרשיו.",
     "noBookLinked": "לא נבחר ספר. בחר את הספר שמפרשיו יוצגו.",
@@ -399,5 +402,11 @@
   "edit": {
     "cut": "גזור",
     "paste": "הדבק"
+  },
+  "paragraphLinks": {
+    "commentators": "מפרשים על פסקה זו",
+    "links": "קישורים",
+    "showAll": "הצג הכל בחלונית",
+    "loading": "טוען…"
   }
 }

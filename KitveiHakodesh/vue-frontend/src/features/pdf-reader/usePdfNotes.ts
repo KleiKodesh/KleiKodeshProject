@@ -299,6 +299,12 @@ export function usePdfNotes(pdf: PdfScroller, container: Ref<HTMLElement | null>
     }
   }
 
+  /** "Add note" at window point (x, y), for a menu opened with nothing selected; null when no page is there. */
+  function noteAtPoint(x: number, y: number): (() => void) | null {
+    const page = hostWindow.document.elementFromPoint(x, y)?.closest<HTMLElement>('.page')
+    return page && container.value?.contains(page) ? () => placeAt(page, x, y) : null
+  }
+
   // ---- the card and the box ----
   function bubbleKey(e: Event): string | null {
     return (e.target as HTMLElement | null)?.closest<HTMLElement>('.kk-note-bubble')?.dataset.noteKey ?? null
@@ -395,7 +401,7 @@ export function usePdfNotes(pdf: PdfScroller, container: Ref<HTMLElement | null>
 
   return {
     notes: visible, dirty, noteMode, setNoteMode, toggleNoteMode, draft, box, card, layoutTick,
-    loadAll, noteAtSelection, pin, openEdit, closeBox, deleteNote, noteOf, bubbleEl, stage,
+    loadAll, noteAtSelection, noteAtPoint, pin, openEdit, closeBox, deleteNote, noteOf, bubbleEl, stage,
     closeCard: () => { card.value = null },
   }
 }

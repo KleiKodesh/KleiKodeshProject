@@ -34,7 +34,12 @@ const OPEN_TAB: InjectionKey<Ref<RibbonTabId>> = Symbol('fastDocViewRibbonTab')
 export const provideRibbonTab = () => provide(OPEN_TAB, ref<RibbonTabId>('home'))
 export const useRibbonTab = (): Ref<RibbonTabId> => inject(OPEN_TAB, () => ref<RibbonTabId>('home'), true)
 
-/** Delete Notebook (More): given by the notebook's view, to its ribbons; none for a document that is no notebook. */
+/** The ribbon is one row (Word's single-line ribbon): set by FastDocViewRibbon, read by the controls drawn differently there. */
+const SINGLE_ROW: InjectionKey<Readonly<Ref<boolean>>> = Symbol('fastDocViewRibbonSingleRow')
+export const provideRibbonSingleRow = (singleRow: Readonly<Ref<boolean>>) => provide(SINGLE_ROW, singleRow)
+export const useRibbonSingleRow = (): Readonly<Ref<boolean>> => inject(SINGLE_ROW, () => ref(false), true)
+
+/** Delete Notebook (File): given by the notebook's view, to its ribbons; none for a document that is no notebook. */
 export interface NotebookDelete {
   /** The notebook has a file to delete. */
   available: Readonly<Ref<boolean>>

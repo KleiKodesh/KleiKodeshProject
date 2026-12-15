@@ -32,10 +32,13 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             "SOURCE" => "SOURCE",
             "TARGUM" => "TARGUM",
-            "COMMENTARY" or "SUPER_COMMENTARY" or "PARSHANUT" or "MIDRASH" => "COMMENTARY",
+            // Every text that depends on its base text (comments on, expounds, annotates it).
+            "COMMENTARY" or "SUPER_COMMENTARY" or "PARSHANUT" or "MIDRASH"
+                or "DIBUR_HAMATCHIL" or "ELUCIDATION" or "EXPLICATION" or "FOOTNOTES" => "COMMENTARY",
             "REFERENCE" or "MISHNAH_IN_TALMUD" => "REFERENCE",
             "EIN_MISHPAT" => "EIN_MISHPAT",
-            "MESORAH_HASHAS" => "MESORAH_HASHAS",
+            // Older DBs spell it MESORAH_HASHAS, newer ones MESORAT_HASHAS.
+            "MESORAH_HASHAS" or "MESORAT_HASHAS" => "MESORAH_HASHAS",
             _ => "OTHER",
         };
 

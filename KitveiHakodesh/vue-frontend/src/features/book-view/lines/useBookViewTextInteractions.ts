@@ -34,6 +34,7 @@ import { useNoteHoverBubble } from './useNoteHoverBubble'
 import { useWordLinkAnchors } from './useWordLinkAnchors'
 import { createLineDecorationsBatch } from './lineDecorationsBatch'
 import { useCopyExportData } from './useCopyExportData'
+import { useParagraphLinksMenu } from './useParagraphLinksMenu'
 import type { Note } from './useBookViewNotes'
 
 export interface BookViewTextInteractionsOptions {
@@ -65,6 +66,12 @@ export interface BookViewTextInteractionsOptions {
   getTocPath?: (entry: TocEntry) => string
   onCtrlF: () => void
   onCreateBookmark: () => void
+  /** "Commentaries on this paragraph": show this commentator in the commentary panel, on this line. */
+  onShowCommentator?: (lineId: number, commentaryBookId: number) => void
+  /** Show the commentary panel on this line. */
+  onShowAllCommentaries?: (lineId: number) => void
+  /** "Links": open a linked book at a line. */
+  onOpenLink?: (bookId: number, lineIndex: number | undefined, title: string) => void
   /** A highlight or note was made, changed or removed (a view that keeps its drawn text draws it again). */
   onAnnotationsChanged?: () => void
 }
@@ -223,6 +230,16 @@ export function useBookViewTextInteractions(o: BookViewTextInteractionsOptions) 
     resolveWordLinkTarget,
     readLines: o.readLines,
   })
+  // After the search rows (the 5 listed rows before the icon row): the line's commentators and links.
+  const paragraphLinks = useParagraphLinksMenu({
+    bookId: o.bookId,
+    scrollerEl,
+    lines: o.lines,
+    onShowCommentator: o.onShowCommentator,
+    onShowAllCommentaries: o.onShowAllCommentaries,
+    onOpenLink: o.onOpenLink,
+  })
+  contextMenuItems.splice(5, 0, paragraphLinks.commentatorsItem, paragraphLinks.linksItem)
   useScopedCopy(scrollerEl, () => [], isSelectAll, buildFormattedHtml, () => ensureCopyAllowed(o.protection(), selectedLineCount()))
   useContextMenuLongPress(scrollerEl, (event) => {
     contextMenuRef.value?.showAtPosition(event.clientX, event.clientY)

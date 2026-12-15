@@ -119,7 +119,7 @@ const {
   activeMatchCount, activeMatchIdx, contentSearch,
   onLinesScrolled, onLinesMoveEnd, onTocSelect, onAltTocSelect,
   onLineSelected, onNavigateSection, navigateToAdjacentTocSection, stepLine,
-  openBookTarget,
+  openBookTarget, showCommentatorOnLine, openLinkedBook,
   openContentSearch, openCommentarySearch, toggleSearch,
   onQueryChange, onSearchNext, onSearchPrev, onModeChange,
   toggleTocPanel, closeSidePanel,
@@ -713,6 +713,9 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
               :get-alt-toc-paths="getAltTocPaths"
               :alt-toc-label-map="altTocLabelMap"
               @create-bookmark="createBookmark"
+              @show-commentator="showCommentatorOnLine"
+              @show-all-commentaries="showCommentatorOnLine"
+              @open-link="openLinkedBook"
               @ctrl-f="openContentSearch"
             />
             <BookViewLinesContent
@@ -722,6 +725,9 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
               ref="linesContentRef"
               v-model:note-tool-armed="noteToolArmed"
               @create-bookmark="createBookmark"
+              @show-commentator="showCommentatorOnLine"
+              @show-all-commentaries="showCommentatorOnLine"
+              @open-link="openLinkedBook"
               :lines="lines"
               :lines-revision="linesRevision"
               :ensure-lines="ensureLines"

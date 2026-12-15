@@ -10,11 +10,7 @@
   "copy": "העתק",
   "copyIntoWord": "העתק לתוך וורד",
   "selectionToolbar": {
-    "label": "פעולות על הטקסט המסומן",
-    "more": "אפשרויות נוספות",
-    "hide": "הסתר תפריט",
-    "hideAlways": "הסתר תמיד",
-    "hideInThisBook": "הסתר בספר זה"
+    "label": "פעולות על הטקסט המסומן"
   },
   "service": {
     "notRunningTitle": "שירות כתבי הקודש אינו מגיב",

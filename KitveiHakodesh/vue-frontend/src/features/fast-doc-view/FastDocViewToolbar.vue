@@ -17,7 +17,6 @@ import {
   IconDocumentMargins20Filled,
   IconMoreHorizontal24Regular,
   IconInfo20Regular,
-  IconDelete20Regular,
   IconArrowDown20Regular,
   IconArrowUp20Regular,
   IconChevronDown12Regular,
@@ -30,6 +29,7 @@ import {
   IconSquareShadow20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import { revealFileInFolder } from '@/webview-host/bridge'
+import { useSettingsStore } from '@/stores/settingsStore'
 import PdfIconDropdown from '@/features/pdf-reader/PdfIconDropdown.vue'
 import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import IconPagedViewContinuous from '@/components/pagedView/IconPagedViewContinuous.vue'
@@ -45,7 +45,6 @@ import ConversionActionButton, { type ConversionActionState } from '@/components
 import { computed, ref, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
-import { useNotebookDelete } from './ribbon/fastDocViewRibbon'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import BookViewCleanTextCombo from '@/features/book-view/BookViewCleanTextCombo.vue'
@@ -107,8 +106,6 @@ const props = defineProps<{
   readAloudOpen?: boolean
   /** Drawn inside the notebook ribbon's More tab: three groups of two rows there, not docked to an edge and not dragged. */
   embedded?: boolean
-  /** In the ribbon: where the side panel's button and "more" are drawn (the strip's end). */
-  moreHost?: HTMLElement | null
   /** The commentary panels around the document (DocumentCommentaryShell): their buttons. */
   commentaryPanels?: CommentaryPanelsControls | null
 }>()
@@ -143,7 +140,6 @@ const emit = defineEmits<{
   /** The ribbon's Next Footnote and its menu. */
   goToNote: [kind: 'footnote' | 'endnote', forward: boolean]
   /** The ribbon's Delete Notebook: the page asks (it keeps the caret). */
-  deleteNotebook: []
   goToNextLine: []
   goToPreviousLine: []
   navigateToPreviousSection: []
@@ -221,7 +217,6 @@ function onToggleToc(event: MouseEvent) {
 }
 const { t } = useI18n()
 /** The notebook's delete question (its view gives it); none for a document that is no notebook. */
-const notebookDelete = useNotebookDelete()
 const shortcuts = useShortcutsStore()
 const replaceTitle = computed(() => { const keys = shortcuts.textFor('doc.replace'); return t('fastDocView.editingGroup.replace') + (keys ? ` (${keys})` : '') })
 /** The commentary panels' buttons, as the PDF toolbar's (right, bottom, left). */
@@ -233,7 +228,7 @@ const commentaryButtons = computed(() => commentaryPanelButtons(props.commentary
 type FastDocToolbarKey =
   | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view' | 'page-box' | 'pages-fit' | 'pages-paper'
   | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app' | 'read-aloud' | 'commentaries'
-  | 'next-note' | 'show-in-folder' | 'details' | 'delete-notebook'
+  | 'next-note'
 const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // START (as the PDF's): the side panel, then the layout (pages view and its fit / scroll / spread
   // dropdowns in the PDF toolbar's order), then how the text looks.
@@ -262,18 +257,15 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'open-in-default-app', group: 'open', zone: 'end' },
   { key: 'clean-text', group: 'view', zone: 'end' },
   // the ribbon only (elsewhere the first two are always rows at the end of "more")
-  { key: 'show-in-folder', group: 'open', zone: 'end' },
-  { key: 'details', group: 'open', zone: 'end' },
-  { key: 'delete-notebook', group: 'open', zone: 'end' },
 ]
 /** First key = first to collapse into "more": other ways to open first, reading navigation last. */
 const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
   'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'pages-paper', 'pages-fit', 'pages-view', 'notes-sync', 'clean-text',
   'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'commentaries', 'section-jump', 'line-step', 'toc',
 ]
-/** The same in the ribbon: the file's buttons first, then how the page looks, the notes; moving about, zoom and find stay longest. */
+/** The same in the ribbon (the file's own commands are in its File menu): read aloud first, then how the page looks, the notes; moving about, zoom and find stay longest. */
 const RIBBON_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
-  'details', 'show-in-folder', 'delete-notebook', 'open-in-default-app', 'read-aloud', 'ignore-margins', 'pages-paper', 'clean-text', 'pages-view',
+  'open-in-default-app', 'read-aloud', 'ignore-margins', 'pages-paper', 'clean-text', 'pages-view',
   'notes-sync', 'pages-fit', 'next-note', 'section-jump', 'notes', 'page-box', 'zoom', 'search', 'line-step',
 ]
 /** What the bar carries - navigation, search, zoom, the side panel and the notes pane. */
@@ -289,32 +281,35 @@ const RIBBON_PARTS: [RibbonPart, 'wrap' | 'rows', FastDocToolbarKey[][]][] = [
   ['layout', 'wrap', [['pages-view', 'ignore-margins', 'pages-paper', 'clean-text']]],
   ['move', 'rows', [['section-jump', 'line-step', 'page-box', 'next-note'], ['search', 'pages-fit', 'zoom']]],
   ['notes', 'rows', [['notes'], ['notes-sync']]],
-  ['file', 'wrap', [['read-aloud', 'open-in-default-app', 'show-in-folder', 'details', 'delete-notebook']]],
+  ['file', 'wrap', [['read-aloud']]],      // the file's own commands are in the ribbon's File menu (the page's fileMenuItems)
 ]
 /** Pixels in the ribbon (26px buttons; the page box grows with the page count's digits), where not one button. */
 const RIBBON_WIDTHS: Partial<Record<FastDocToolbarKey, number>> = {
   search: 57, 'pages-paper': 78, 'section-jump': 52, 'line-step': 52, zoom: 112, notes: 46, 'next-note': 43,
 }
 const RIBBON_PART_LINE = 9
-/** What useToolbarOverflow takes off a bar's length for its edges and "more": given back in the ribbon. */
-const ROOM_FOR_MORE = 34
 const ribbonWidthOf = (key: FastDocToolbarKey) => key === 'page-box' ? 75 + 7 * String(props.pageCount ?? 1).length : RIBBON_WIDTHS[key] ?? 26
+/** In the ribbon's single-line layout: every part one row. */
+const settingsStore = useSettingsStore()
+const singleRow = computed(() => !!props.embedded && settingsStore.fastDocViewRibbonLayout === 'single')
 const widthOfRow = (row: readonly FastDocToolbarKey[], shown: readonly FastDocToolbarKey[]) => row.reduce((sum, key) => sum + (shown.includes(key) ? ribbonWidthOf(key) : 0), 0)
 /** The columns a wrapped part needs for two rows. */
-const wrappedColumns = (row: readonly FastDocToolbarKey[], shown: readonly FastDocToolbarKey[]) => Math.ceil(widthOfRow(row, shown) / 26 / 2)
+const wrappedColumns = (row: readonly FastDocToolbarKey[], shown: readonly FastDocToolbarKey[]) => Math.ceil(widthOfRow(row, shown) / 26 / (singleRow.value ? 1 : 2))
 function ribbonLength(shown: readonly FastDocToolbarKey[]): number {
   const parts = RIBBON_PARTS
-    .map(([, kind, rows]) => kind === 'wrap' ? 26 * wrappedColumns(rows[0]!, shown) : Math.max(...rows.map((row) => widthOfRow(row, shown))))
+    .map(([, kind, rows]) => kind === 'wrap' ? 26 * wrappedColumns(rows[0]!, shown)
+      : singleRow.value ? rows.reduce((sum, row) => sum + widthOfRow(row, shown), 0) : Math.max(...rows.map((row) => widthOfRow(row, shown))))
     .filter((width) => width > 0)
-  return parts.reduce((sum, width) => sum + width, 0) + RIBBON_PART_LINE * Math.max(0, parts.length - 1)
+  // in one row the 1px gaps between controls and the 4px between a part's rows count too (in two rows the bar's slack holds them)
+  const gaps = singleRow.value ? shown.length + 4 * RIBBON_PARTS.filter(([, kind]) => kind === 'rows').length : 0
+  return parts.reduce((sum, width) => sum + width, 0) + RIBBON_PART_LINE * Math.max(0, parts.length - 1) + gaps
 }
 /** Read aloud lives in its own panel (ReadAloudPanel, shared with the book view); this button opens and closes it. */
 const readAloudSupported = typeof window !== 'undefined' && 'speechSynthesis' in window
 /** Must match each control's v-if, or the fit counts room for a control that is not drawn. */
 function isPresent(key: FastDocToolbarKey): boolean {
-  if (key === 'show-in-folder') return !!props.embedded && !!props.filePath
-  if (key === 'details' || key === 'next-note') return !!props.embedded
-  if (key === 'delete-notebook') return !!props.embedded && !!notebookDelete
+  if (key === 'open-in-default-app' && props.embedded) return false
+  if (key === 'next-note') return !!props.embedded
   if (key === 'toc' && props.embedded) return false // always shown, over "more"
   if (!onThisBar(key)) return false
   if (key === 'page-box' || key === 'pages-fit') return props.pagesView
@@ -327,14 +322,14 @@ const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(comput
 const isVerticalToolbar = computed(() => toolbarPosition.value === 'left' || toolbarPosition.value === 'right')
 const { hasToolbarOverflow, overflowGroupStarts, overflowedInToolbarOrder, toolbarButtonVisible } = useGroupedToolbar(
   toolbarEl, TOOLBAR_ITEMS, props.embedded ? RIBBON_OVERFLOW_ORDER : TOOLBAR_OVERFLOW_ORDER, isPresent, isVerticalToolbar,
-  () => !!props.embedded, () => props.embedded ? (shown) => ribbonLength(shown) - ROOM_FOR_MORE : null, // in the ribbon "more" is outside the bar (moreHost)
+  () => false, () => props.embedded ? (shown) => ribbonLength(shown) : null, // in the ribbon "more" is in the bar, right after its last control
 )
 /** In the ribbon the bar asks for the room all its controls take (and the fit's margin, not shown: taken back while all fit); a narrow window gives it less. */
 const ribbonWidth = computed(() => props.embedded ? { width: `${ribbonLength(TOOLBAR_ITEMS.map((item) => item.key).filter(isPresent)) + 6}px`, flex: '0 1 auto', marginInlineEnd: hasToolbarOverflow.value ? '0' : '-6px' } : undefined)
 const shownParts = computed(() => RIBBON_PARTS.filter(([, , rows]) => rows.some((row) => row.some((key) => isPresent(key) && toolbarButtonVisible(key)))).map(([part]) => part))
 /** A wrapped part's columns for what it shows now. */
 function partColumns(part: RibbonPart) {
-  if (!props.embedded) return undefined
+  if (!props.embedded || singleRow.value) return undefined
   const row = RIBBON_PARTS.find(([name]) => name === part)![2][0]!
   return { gridTemplateColumns: `repeat(${wrappedColumns(row, row.filter((key) => isPresent(key) && toolbarButtonVisible(key)))}, 26px)` }
 }
@@ -470,15 +465,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       case 'next-note':
         items.push(...noteMenuItems.value)
         break
-      case 'show-in-folder':
-        items.push({ icon: drawn('folder', IconFolderOpen20Regular), label: t('components.openFileLocation'), action: () => { if (props.filePath) void revealFileInFolder(props.filePath) } })
-        break
-      case 'details':
-        items.push({ icon: drawn('details', IconInfo20Regular), label: t('fastDocView.details'), action: () => emit('showDetails') })
-        break
-      case 'delete-notebook':
-        items.push({ icon: drawn('delete', IconDelete20Regular), label: t('notebooks.delete.button'), disabled: !notebookDelete?.available.value, action: () => emit('deleteNotebook') })
-        break
       case 'open-in-default-app':
         items.push({ icon: drawn('wordDocument', WordDocumentGlyph), label: t('fastDocView.openInDefaultApp'), action: () => emit('openInDefaultApp') })
         break
@@ -501,7 +487,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     class="fast-doc-view-toolbar reading-toolbar has-zones"
     :style="ribbonWidth"
     dir="rtl"
-    :class="[`toolbar-${toolbarPosition}`, { dragging: isDragging, embedded }, 'has-overflow']"
+    :class="[`toolbar-${toolbarPosition}`, { dragging: isDragging, embedded, 'single-row': singleRow }, 'has-overflow']"
     :title="isOverBackground ? $t('bookView.toolbar.dragHint') : undefined">
     <ToolbarDropPreview :active="isDragging" :style-obj="dropPreviewStyle" />
 
@@ -760,6 +746,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       </ConversionActionButton>
       <!-- The file in whatever program the system opens it with (shell open, in the user's own process). -->
       <button
+        v-if="!embedded"
         v-bind="collapseAttrs('open-in-default-app')"
         class="fast-doc-view-open-in-default-app"
         :title="$t('fastDocView.openInDefaultApp')"
@@ -767,19 +754,13 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       >
         <component :is="drawn('wordDocument', WordDocumentGlyph)" />
       </button>
-      <template v-if="embedded">
-        <button v-if="filePath" v-bind="collapseAttrs('show-in-folder')" :title="$t('components.openFileLocation')" data-test="ribbon-show-in-folder" @click="revealFileInFolder(filePath)"><component :is="drawn('folder', IconFolderOpen20Regular)" /></button>
-        <button v-bind="collapseAttrs('details')" :title="$t('fastDocView.details')" data-test="ribbon-details" @click="emit('showDetails')"><component :is="drawn('details', IconInfo20Regular)" /></button>
-        <button v-if="notebookDelete" v-bind="collapseAttrs('delete-notebook')" :disabled="!notebookDelete.available.value" :title="$t('notebooks.delete.button')" data-test="ribbon-delete-notebook" @click="emit('deleteNotebook')"><component :is="drawn('delete', IconDelete20Regular)" /></button>
-      </template>
       </div>
       </div>
     </div>
     <!-- "more": out of the flex flow, pinned to the toolbar's far end; shown once something collapsed
-         (this toolbar has no row that lives only in "more"). In the ribbon: under the side panel's button, only while something does not fit. -->
-    <Teleport :to="moreHost ?? undefined" :disabled="!moreHost">
-    <div class="tb-more-column" :class="{ 'in-ribbon': embedded }">
-    <button v-if="embedded" :class="{ active: tocVisible }" :title="$t('fastDocView.toc')" data-test="ribbon-toc" @click="onToggleToc"><IconWord class="dir-icon-ltr" name="sideBar" /></button>
+         (this toolbar has no row that lives only in "more"). In the ribbon: only while something does not fit, right after
+         the last control shown (in the bar's own row: the room left over lies after it, at the ribbon's end). -->
+    <div class="tb-more-column" :class="{ 'in-ribbon': embedded, 'single-row': singleRow }">
     <button
       v-if="!embedded || hasToolbarOverflow"
       ref="overflowButtonEl"
@@ -791,7 +772,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       <component :is="drawn('more', IconMoreHorizontal24Regular)" />
     </button>
     </div>
-    </Teleport>
     <!-- The toolbar's "more" menu: the PDF toolbar's ContextMenu, items built from data (moreItems). -->
     <ContextMenu :ref="more.menuRef" :items="moreItems" drill-in />
   </div>
@@ -800,9 +780,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
 <style scoped>
 /* the two rows of a group in the ribbon; on the docked bar no box of their own */
 .tb-row, .tb-part, .tb-more-column { display: contents; }
-.embedded .tb-part { display: flex; flex-direction: column; align-items: stretch; gap: 1px; }
+.embedded .tb-part { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
 
-.tb-more-column.in-ribbon { --toolbar-button-size: 26px; display: flex; flex-direction: column; gap: 1px; margin-inline-start: 2px; }
+.tb-more-column.in-ribbon { --toolbar-button-size: 26px; min-width: 26px; display: flex; flex-direction: column; gap: 4px; margin-inline-start: 2px; }
 .embedded .number-box { margin-inline: 4px; }
 .embedded .ribbon-part-empty { display: none !important; }
 .embedded .ribbon-part-line { margin-inline-start: 4px; padding-inline-start: 4px; border-inline-start: 1px solid var(--border-color); }
@@ -812,20 +792,28 @@ const moreItems = computed<ContextMenuItem[]>(() => {
   justify-content: flex-start;
   align-items: stretch;
   min-width: 0;
-  height: 53px;
+  height: 56px;
   padding: 0;
   cursor: default;
   touch-action: auto;
 }
 .reading-toolbar.embedded::after { display: none; }
+/* the ribbon's single-line layout: each part one row */
+.reading-toolbar.embedded.single-row.has-zones.toolbar-top { height: 26px; align-items: center; }
+.reading-toolbar.embedded.single-row .tb-zone { flex-direction: row; align-items: center; gap: 1px; }
+.reading-toolbar.embedded.single-row .tb-zone-start,
+.reading-toolbar.embedded.single-row .ribbon-wrap { display: flex; flex-direction: row; align-items: center; gap: 1px; }
+.embedded.single-row .tb-part { flex-direction: row; align-items: center; }
+.reading-toolbar.embedded.single-row .tb-row { justify-content: flex-start; gap: 1px; }
+.tb-more-column.in-ribbon.single-row { flex-direction: row; align-items: center; }
 .reading-toolbar.embedded.has-zones.toolbar-top { background: none; } /* it reaches 6px past its controls, over the next line (ribbonWidth) */
-.reading-toolbar.embedded .tb-zone { flex: 0 0 auto; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 1px; min-width: 0; }
+.reading-toolbar.embedded .tb-zone { flex: 0 0 auto; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; min-width: 0; }
 .reading-toolbar.embedded .tb-zone-end { flex-direction: row; align-items: stretch; gap: 0; }
-/* both rows of a part reach its two edges */
-.reading-toolbar.embedded .tb-row { display: flex; align-items: center; justify-content: space-between; height: 26px; }
+/* each row packed from the start: the part as wide as its longer row, no gaps spread between buttons */
+.reading-toolbar.embedded .tb-row { display: flex; align-items: center; justify-content: flex-start; gap: 1px; height: 26px; }
 /* a part that is one run of buttons, from the right, wrapped into the second row (partColumns) */
 .reading-toolbar.embedded .tb-zone-start,
-.reading-toolbar.embedded .ribbon-wrap { display: grid; align-content: start; justify-content: start; gap: 1px 0; }
+.reading-toolbar.embedded .ribbon-wrap { display: grid; align-content: start; justify-content: start; gap: 4px 0; }
 .reading-toolbar.embedded .tb-zone-start .tb-row,
 .reading-toolbar.embedded .ribbon-wrap .tb-row,
 .reading-toolbar.embedded .tb-zone-start .fdv-dropdown-host { display: contents; }

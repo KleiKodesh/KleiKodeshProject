@@ -6,7 +6,7 @@ The book view's main text: a `WindowedScroller` (the vue-windowed-scroller packa
 
 **BookViewLinesContent.vue** - the main text, rendered through `WindowedScroller.vue` (vue-windowed-scroller): the scroller asks for each range of lines (`ensureLines`) before mounting it, so no row is ever a placeholder, and it is created AT the saved line (`initialIndex`, read once at creation) — never opened at the top and moved. Handles line selection, scroll position persistence, and communicates the selected line to the commentary panel. Any change to how lines are rendered or selected belongs here.
 
-**BookViewAnnotationMenuRow.vue** - context menu row for highlight color selection and note editing. Uses `HIGHLIGHT_COLORS_LIST` from `bookViewAnnotationColors.ts`. Shows color swatches, an edit button for existing notes, and an eraser to clear highlights.
+**BookViewAnnotationMenuRow.vue** - the highlight colours, unfolded under the context menu's icon row by its marker icon. Uses `HIGHLIGHT_COLORS_LIST` from `bookViewAnnotationColors.ts`. Color swatches and an eraser to clear highlights.
 
 **BookViewNoteBubble.vue** - editable note bubble anchored to a note marker in the scroller. Positioned relative to the marker's DOMRect with smart viewport-edge flip.
 

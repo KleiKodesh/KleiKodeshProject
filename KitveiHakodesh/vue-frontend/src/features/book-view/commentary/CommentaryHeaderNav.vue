@@ -4,8 +4,6 @@ import CommentaryCommentatorPicker from './CommentaryCommentatorPicker.vue'
 import {
   IconChevronDown20Regular,
   IconChevronUp20Regular,
-  IconChevronLeft20Regular,
-  IconChevronRight20Regular,
   IconFilter20Regular,
   IconMinimize20Regular,
   IconSearch20Regular,
@@ -71,9 +69,9 @@ const contentWidth = computed(() => {
   return el.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
 })
 // The three at the left edge (close, pop-out, search) go first, then the rest.
-type OverflowKey = 'close' | 'detach' | 'search' | 'follow' | 'sync' | 'sections' | 'groups'
-const COLLAPSE_ORDER: OverflowKey[] = ['close', 'detach', 'search', 'follow', 'sync', 'sections', 'groups']
-const ITEM_WIDTH: Record<OverflowKey, number> = { close: 26, detach: 26, search: 26, follow: 26, sync: 26, sections: 52, groups: 52 }
+type OverflowKey = 'close' | 'detach' | 'search' | 'follow' | 'sync' | 'groups'
+const COLLAPSE_ORDER: OverflowKey[] = ['close', 'detach', 'search', 'follow', 'sync', 'groups']
+const ITEM_WIDTH: Record<OverflowKey, number> = { close: 26, detach: 26, search: 26, follow: 26, sync: 26, groups: 52 }
 // The commentator list keeps up to 160px before any button gives way: its name matters more than them.
 // A short name needs less: reserve only its real width, so buttons do not collapse beside empty room.
 const LIST_RESERVE = 160
@@ -124,10 +122,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     { icon: IconChevronUp20Regular, label: t('bookView.commentary.prevCommentary'), disabled: !hasPrevious.value, action: () => navigateToGroup(props.activeIndex - 1) },
     { icon: IconChevronDown20Regular, label: t('bookView.commentary.nextCommentary'), disabled: !hasNext.value, action: () => navigateToGroup(props.activeIndex + 1) },
   ])
-  if (collapsed.has('sections')) group([
-    { icon: IconChevronRight20Regular, label: t('bookView.commentary.prevSection'), disabled: activeBookId.value == null, action: () => navigateSection('prev') },
-    { icon: IconChevronLeft20Regular, label: t('bookView.commentary.nextSection'), disabled: activeBookId.value == null, action: () => navigateSection('next') },
-  ])
   if (collapsed.has('follow')) group([{ icon: props.followsBook ? IconLink20Regular : IconLinkDismiss20Regular, label: props.followsBook ? t('bookView.commentary.followBookStop') : t('bookView.commentary.followBookStart'), action: () => emit('toggle-follows-book') }])
   if (collapsed.has('sync')) group([{ type: 'submenu', icon: syncIcon.value, label: t('bookView.commentary.sync'), items: syncMenuItems.value }])
   if (collapsed.has('search')) group([{ icon: IconSearch20Regular, label: t('bookView.toolbar.search'), action: () => emit('toggle-search') }])
@@ -169,11 +163,6 @@ function navigateToGroup(index: number) {
   props.scrollToGroupIndex(index)
 }
 const hasPrevious = computed(() => props.activeIndex > 0)
-/** The book of the commentator the picker shows (null: none). */
-const activeBookId = computed(() => props.groups[props.activeIndex]?.bookId ?? null)
-function navigateSection(direction: 'next' | 'prev') {
-  if (activeBookId.value != null) emit('navigate-section', direction, activeBookId.value)
-}
 const hasNext = computed(
   () => props.activeIndex !== -1 && props.activeIndex < props.groups.length - 1,
 )
@@ -181,7 +170,7 @@ const hasNext = computed(
 
 <template>
   <!-- Always RTL, even in English UI: it sits over Hebrew text. Right to left: filter,
-       previous/next commentator | commentator list | previous/next section | sync, follow, search, more, pop-out, close (far left). -->
+       previous/next commentator | commentator list | sync, follow, search, more, pop-out, close (far left). -->
   <div ref="navEl" class="nav" dir="rtl">
     <button
       ref="filterBtnRef"
@@ -212,24 +201,6 @@ const hasNext = computed(
     </template>
     <!-- The commentator picker: shows the current one; type to sort this line's commentators. -->
     <CommentaryCommentatorPicker ref="pickerRef" class="commentator-picker" :groups="groups" :active-index="activeIndex" :load-names="ensureGroupDetails" @pick="navigateToGroup" />
-    <template v-if="!collapsedKeys.has('sections')">
-    <button
-      class="btn c-pointer hover-bg"
-      :disabled="activeBookId == null"
-      :title="$t('bookView.commentary.prevSection')"
-      @click="navigateSection('prev')"
-    >
-      <IconChevronRight20Regular />
-    </button>
-    <button
-      class="btn c-pointer hover-bg"
-      :disabled="activeBookId == null"
-      :title="$t('bookView.commentary.nextSection')"
-      @click="navigateSection('next')"
-    >
-      <IconChevronLeft20Regular />
-    </button>
-    </template>
     <button
       v-if="!collapsedKeys.has('sync')"
       ref="syncBtnRef"

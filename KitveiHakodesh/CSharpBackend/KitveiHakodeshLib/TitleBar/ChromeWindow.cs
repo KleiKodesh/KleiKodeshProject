@@ -10,7 +10,7 @@ namespace OfficePaneChrome
     /// <summary>
     /// A window with its own title bar, ported from Kitvei Hakodesh's FluentChromeTabsForm (NonClient,
     /// Metrics, caption-button painting): a real resizable frame whose caption is reclaimed as client space
-    /// (WM_NCCALCSIZE + DwmExtendFrameIntoClientArea), so Windows keeps resizing, shadow, snap and the
+    /// (WM_NCCALCSIZE; a 1px DwmExtendFrameIntoClientArea on Windows 10 only), so Windows keeps resizing, shadow, snap and the
     /// Windows 11 snap-layouts flyout on maximise, while the title bar is drawn here.
     ///
     ///   - per-monitor DPI read from the window itself (Control.DeviceDpi can stay 96 in .NET Framework);
@@ -171,8 +171,14 @@ namespace OfficePaneChrome
             base.OnHandleCreated(e);
             _effectiveDpi = 0;
             ApplyDwmDarkMode();
-            var margins = new Native.MARGINS { Top = 1 };          // keeps DWM's subtle frame line above the title
-            Native.DwmExtendFrameIntoClientArea(Handle, ref margins);
+            // Windows 10: a 1px top extension keeps DWM's subtle frame line above the title. Not on Windows 11:
+            // DWM draws the border itself there, and any frame extension stops the Snap Layouts flyout over
+            // the maximize button (as in FluentChromeTabsForm.OnHandleCreated).
+            if (Environment.OSVersion.Version.Build < 22000)
+            {
+                var margins = new Native.MARGINS { Top = 1 };
+                Native.DwmExtendFrameIntoClientArea(Handle, ref margins);
+            }
             Native.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020 /*NOSIZE|NOMOVE|NOZORDER|NOACTIVATE|FRAMECHANGED*/);
             UpdateMetrics();
         }

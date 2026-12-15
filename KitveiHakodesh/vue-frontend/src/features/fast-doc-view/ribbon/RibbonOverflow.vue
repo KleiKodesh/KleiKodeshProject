@@ -82,7 +82,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 <style scoped>
 .ribbon-section { display: flex; align-items: center; }
 .ribbon-section + .ribbon-section { margin-inline-start: 4px; padding-inline-start: 4px; border-inline-start: 1px solid var(--border-color); }
-.ribbon-overflow-column { margin-inline-start: 3px; padding-inline-start: 2px; border-inline-start: 1px solid var(--border-color); display: flex; flex-direction: column; justify-content: flex-start; align-self: stretch; gap: 1px; }
+.ribbon-overflow-column { margin-inline-start: 3px; padding-inline-start: 2px; border-inline-start: 1px solid var(--border-color); display: flex; flex-direction: column; justify-content: flex-start; align-self: stretch; gap: 4px; }
 .ribbon-overflow { position: relative; display: flex; align-items: center; }
 .ribbon-button.open { background: color-mix(in srgb, var(--text-primary) 10%, transparent); }
 .ribbon-overflow-panel {

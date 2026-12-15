@@ -20,8 +20,8 @@
 }
 .fdv-ribbon .ribbon-button svg,
 .fdv-ribbon .ribbon-split-main svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
 }
 .fdv-ribbon .ribbon-button:hover,
 .fdv-ribbon .ribbon-split-main:hover,
@@ -88,6 +88,13 @@
 /* the ribbon's own icons keep their drawn size in every control (the shared dropdowns have a smaller one); in a menu the menu's */
 .fdv-ribbon .icon-word:not(.item-icon) {
   flex-shrink: 0;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
 }
+
+/* Word's single-line ribbon (FastDocViewRibbon .single-row): every two-row stack drawn as one row, in the same order */
+.fdv-ribbon.single-row .text-rows { flex-direction: row; align-items: center; }
+.fdv-ribbon.single-row .main-rows .text-row { justify-content: flex-start; }
+.fdv-ribbon.single-row .more-buttons { grid-template-rows: var(--ribbon-button-size); }
+.fdv-ribbon.single-row .table-group { grid-template: var(--ribbon-button-size) / none; grid-auto-flow: column; }
+.fdv-ribbon.single-row .ribbon-overflow-column { flex-direction: row; align-items: center; align-self: center; }

@@ -65,7 +65,7 @@ function openGrid(event: MouseEvent, isSplit: boolean) {
 
 <style scoped>
 /* the ribbon's two rows (FastDocViewRibbon.vue .two-rows) */
-.table-group { display: grid; grid-template: repeat(2, 26px) / repeat(7, auto); align-items: center; justify-items: start; }
+.table-group { display: grid; grid-template: repeat(2, 26px) / repeat(7, auto); row-gap: 4px; align-items: center; justify-items: start; }
 .fdv-ribbon .insert-table, .fdv-ribbon .split-cell { width: auto; padding: 0 4px; gap: 2px; }
 .fdv-ribbon .arrow { width: 10px; height: 10px; opacity: 0.75; }
 .ribbon-button:disabled { opacity: 0.4; pointer-events: none; }

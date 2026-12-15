@@ -36,11 +36,14 @@
     "nextCommentary": "Next commentary",
     "nextSection": "Next section",
     "noneForLine": "No commentaries for this line",
+    "openThisBook": "Open this book",
     "openBookHint": "Double-click or Ctrl+click (or long-press on touch) to open the book",
     "openBookHintNewTab": "Double-click or Ctrl+click (or long-press on touch) to open the book in a new tab",
     "pickLine": "Select a line to view commentaries",
     "book": "Show another book's commentaries in this panel",
     "goToCommentator": "Go to commentator",
+    "chooseCommentator": "Choose commentator",
+    "typeToFilter": "Type...",
     "linkedBook": "Commentaries of: {title}",
     "ownBook": "Showing this book's commentaries. Pick a book to show its commentaries instead.",
     "noBookLinked": "No book chosen. Pick the book whose commentaries to show.",
@@ -399,5 +402,11 @@
   "edit": {
     "cut": "Cut",
     "paste": "Paste"
+  },
+  "paragraphLinks": {
+    "commentators": "Commentaries on this paragraph",
+    "links": "Links",
+    "showAll": "Show all in panel",
+    "loading": "Loading…"
   }
 }

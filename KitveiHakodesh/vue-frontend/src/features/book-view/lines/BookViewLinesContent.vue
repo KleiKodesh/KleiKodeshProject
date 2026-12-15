@@ -46,6 +46,9 @@ const emit = defineEmits<{
   lineSelected: [lineId: number, isCtrlClick: boolean]
   'ctrl-f': []
   createBookmark: []
+  showCommentator: [lineId: number, commentaryBookId: number]
+  showAllCommentaries: [lineId: number]
+  openLink: [bookId: number, lineIndex: number | undefined, title: string]
   /** The "add note" tool armed / disarmed (a note dropped, Esc). */
   'update:noteToolArmed': [armed: boolean]
 }>()
@@ -248,6 +251,9 @@ const interactions = useBookViewTextInteractions({
   getTocPath: props.getTocPath,
   onCtrlF: () => emit('ctrl-f'),
   onCreateBookmark: () => emit('createBookmark'),
+  onShowCommentator: (lineId, commentaryBookId) => emit('showCommentator', lineId, commentaryBookId),
+  onShowAllCommentaries: (lineId) => emit('showAllCommentaries', lineId),
+  onOpenLink: (bookId, lineIndex, title) => emit('openLink', bookId, lineIndex, title),
 })
 const {
   contextMenuRef,
