@@ -503,7 +503,7 @@ async function main() {
   }
 }
 
-/** Asks every visible window of process `pid` to close (WM_CLOSE, what its X sends). */
+/** Asks every visible window of process `pid` to close as its X does (WM_SYSCOMMAND / SC_CLOSE; a bare WM_CLOSE is Task Manager's to WinForms, and is never held). */
 function closeWindowsOf(pid) {
   const ps = `Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices;
@@ -518,7 +518,7 @@ public static class RigWindows {
     int asked = 0;
     EnumWindows((window, data) => {
       uint pid; GetWindowThreadProcessId(window, out pid);
-      if (pid == wanted && IsWindowVisible(window) && GetWindow(window, 4) == IntPtr.Zero) { PostMessage(window, 0x10, IntPtr.Zero, IntPtr.Zero); asked++; }
+      if (pid == wanted && IsWindowVisible(window) && GetWindow(window, 4) == IntPtr.Zero) { PostMessage(window, 0x112, (IntPtr)0xF060, IntPtr.Zero); asked++; }
       return true;
     }, IntPtr.Zero);
     return asked;

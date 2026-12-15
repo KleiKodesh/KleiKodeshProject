@@ -128,12 +128,12 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       return waitFor(what, () => { try { last = savedText(file) } catch (e) { last = String(e); return false } return last.includes(text) }, 20_000, 400)
         .catch((e) => { throw new Error(`${e.message}; the file holds "${last}"`) })
     }
-    return { tab, tabOf, show, open, shows, shownText, isEditing, drawn, pressEdit, startEditing, stopEditing, type, unsaved, nothingUnsaved, fileMenu, closeTab, closed, answer, noDialog, answerHost, onDisk }
+    return { tab, tabOf, show, open, shows, shownText, isEditing, drawn, pressEdit, startEditing, stopEditing, type, unsaved, nothingUnsaved, fileMenu, closeTab, closed, answer, noDialog, answerHost, onDisk, idle }
   }
 
   const noErrors = (consoleErrors) => {
     // expected here: no library, no Hebrew spelling dictionary in the runner's Windows, and the conversion that must fail with no Word
-    const errors = consoleErrors.filter((e) => !/ResizeObserver loop completed|no seforim database is configured|no spell checking dictionary|converting to \.docx failed/.test(e))
+    const errors = consoleErrors.filter((e) => !/ResizeObserver loop completed|no seforim database is configured|no spell checking dictionary|converting to \.docx failed|convertFileToDocx failed/.test(e))
     must(errors.length === 0, errors.join(' | '))
     return 'none'
   }
@@ -238,6 +238,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await d.startEditing()
       await page.locator('[data-fast-doc-view-text-root]:visible').last().click()
       await page.keyboard.press('Control+End')
+      await d.idle()                                     // a key before the caret is placed waits in the editor, with no input event
       await page.evaluate((i) => { document.addEventListener('input', () => queueMicrotask(() => window.__khTest.tabStore.closeTab(i, false, true)), { once: true }) }, tab)
       await page.keyboard.type('ך')
       await d.answer('extra')
