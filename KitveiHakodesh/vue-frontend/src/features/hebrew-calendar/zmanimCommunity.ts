@@ -4,6 +4,7 @@ import { ref, watch } from 'vue'
 import { listCommunities, primaryZmanim, ZMAN_GROUPS, type ZmanGroup, type ZmanName } from 'kleikodesh-zmanim'
 import { uiLanguage } from '@/i18n'
 import { lsDelete, lsGet, lsSet } from '@/utils/persistence'
+import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 import { JERUSALEM_ID } from './zmanimPlaces'
 
 const KEY = 'zmanim.community'
@@ -23,7 +24,13 @@ export function setCommunity(id: string) {
   chosenCommunity.value = id
   if (id) lsSet(KEY, id)
   else lsDelete(KEY)
+  announceSharedChange(KEY)
 }
+// The Word pane and the desktop app share the choice.
+onSharedChange(KEY, () => {
+  const stored = lsGet<unknown>(KEY)
+  chosenCommunity.value = typeof stored === 'string' ? stored : ''
+}, (key) => key === KEY)
 
 /**
  * The primary line per group for a chosen community value at a place.

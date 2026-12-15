@@ -31,6 +31,7 @@
  */
 import { defineStore } from 'pinia'
 import { idbGet, idbSet, idbDelete, idbDeleteByPrefix, idbUpdate } from '@/utils/persistence'
+import { withSharedLock } from '@/webview-host/sharedData'
 import type { FullTextSearchResult } from '@/features/full-text-search/fullTextSearchTypes'
 import { logged } from '@/utils/errorLog'
 
@@ -240,8 +241,9 @@ function chunkKey(id: number, index: number) {
 }
 
 async function nextId(): Promise<number> {
-  const id = (await idbGet<number>(NEXT_ID_KEY)) ?? 1
-  await idbSet(NEXT_ID_KEY, id + 1)
+  // One transaction: the Word pane and the desktop app may start a search at the same moment.
+  let id = 1
+  await idbUpdate<number>(NEXT_ID_KEY, (next) => (id = next ?? 1) + 1)
   return id
 }
 
@@ -281,11 +283,11 @@ async function deleteEntry(key: string): Promise<void> {
 /**
  * Every read-modify-write of the LRU lists and the pins runs on this one chain, so two of
  * them never interleave: no lost LRU slot, no display list drifting out of step, and no
- * eviction that misses a pin made a moment earlier. Never nest a serial() inside another.
+ * eviction that misses a pin made a moment earlier - in this page or another one (the lock). Never nest a serial() inside another.
  */
 let lruChain: Promise<unknown> = Promise.resolve()
 function serial<T>(work: () => Promise<T>): Promise<T> {
-  const run = lruChain.then(work)
+  const run = lruChain.then(() => withSharedLock('search-cache', work))
   lruChain = run.catch(logged('searchCacheStore: serial'))
   return run
 }

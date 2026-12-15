@@ -19,6 +19,7 @@ vi.mock('@/utils/persistence', () => {
   const data = new Map<string, unknown>([['roots', [{ kind: 'computer', path: 'R:\\docs', title: 'docs', volume: VOLUME }]]])
   return { dbGet: async (_db: string, key: string) => data.get(key) ?? null, dbUpdate: async (_db: string, key: string, change: (v: unknown) => unknown) => { data.set(key, change(data.get(key) ?? null)) } }
 })
+vi.mock('@/webview-host/sharedData', () => ({ announceSharedChange: () => {}, onSharedChange: () => () => {} }))
 vi.mock('@/webview-host/bridge', () => ({
   claimDefaultUserSpaceFolders: async () => [],
   userSpaceRootTitles: async (folders: string[]) => folders.map(() => ''),

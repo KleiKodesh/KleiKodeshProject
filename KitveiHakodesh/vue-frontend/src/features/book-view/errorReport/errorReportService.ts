@@ -10,6 +10,7 @@
 import { ref, computed, readonly, watch } from 'vue'
 import { useOnline } from '@vueuse/core'
 import { lsGet, lsSet, registerLocalStorageReclaimer } from '@/utils/persistence'
+import { announceSharedChange, onSharedChange, withSharedLock } from '@/webview-host/sharedData'
 import {
   ERROR_REPORT_SCHEMA_VERSION,
   encodeErrorReportBody,
@@ -25,6 +26,8 @@ import {
 
 /** Namespaced `area.name` like every other key in this app — see utils/persistence. */
 const PENDING_REPORTS_KEY = 'errorReport.pending'
+/** The queue and the sent list, as announced to the other pages. */
+const SHARED_NAME = 'errorReport'
 
 /**
  * What a send attempt concluded.
@@ -103,6 +106,18 @@ const pendingReports = ref<ErrorReportPayload[]>(trimPendingReports(readPendingR
 
 function savePendingReports(): void {
   lsSet(PENDING_REPORTS_KEY, pendingReports.value)
+  const stored = new Set(readPendingReports().map((p) => p.report_id))
+  unsavedIds = new Set(pendingReports.value.map((p) => p.report_id).filter((id) => !stored.has(id)))
+  announceSharedChange(SHARED_NAME)
+}
+/** Reports only this page holds, as the last save did not land (localStorage full). One that WAS stored and is gone was sent by another page. */
+let unsavedIds = new Set<string>()
+
+/** The stored queue: the Word pane and the desktop app share it, so every change starts from it. */
+function readStoredPending(): void {
+  const stored = trimPendingReports(readPendingReports())
+  stored.push(...pendingReports.value.filter((p) => unsavedIds.has(p.report_id) && !stored.some((s) => s.report_id === p.report_id)))
+  if (JSON.stringify(stored) !== JSON.stringify(pendingReports.value)) pendingReports.value = stored
 }
 // The load dropped or trimmed something: write the queue back now, not on the next enqueue.
 if (pendingReports.value.length !== storedReportCount) savePendingReports()
@@ -117,6 +132,7 @@ registerLocalStorageReclaimer(() => {
 function enqueue(payload: ErrorReportPayload): void {
   // Keyed by report_id, so re-queueing a report that already failed once replaces it
   // rather than piling up a copy per retry.
+  readStoredPending()
   const existing = pendingReports.value.findIndex((p) => p.report_id === payload.report_id)
   if (existing >= 0) pendingReports.value[existing] = payload
   else pendingReports.value.push(payload)
@@ -125,6 +141,7 @@ function enqueue(payload: ErrorReportPayload): void {
 }
 
 function dequeue(reportId: string): void {
+  readStoredPending()
   pendingReports.value = pendingReports.value.filter((p) => p.report_id !== reportId)
   savePendingReports()
 }
@@ -181,6 +198,16 @@ registerLocalStorageReclaimer(() => {
   lsSet(SENT_HISTORY_KEY, sentHistory.value)
 })
 
+/** What the other pages sent or cleared, read again before each change here. */
+function readStoredSent(): void {
+  const stored = readSentHistory()
+  if (JSON.stringify(stored) !== JSON.stringify(sentHistory.value)) sentHistory.value = stored
+  sentTotal.value = Math.max(Number(lsGet<number>(SENT_TOTAL_KEY)) || 0, 0)
+}
+
+onSharedChange(SHARED_NAME, () => { readStoredPending(); readStoredSent() },
+  (key) => key === PENDING_REPORTS_KEY || key === SENT_HISTORY_KEY || key === SENT_TOTAL_KEY)
+
 /** Newest first. Returns the running total after a successful send. */
 function recordSent(payload: ErrorReportPayload, status: SentErrorReportEntry['status']): number {
   const entry: SentErrorReportEntry = {
@@ -193,6 +220,7 @@ function recordSent(payload: ErrorReportPayload, status: SentErrorReportEntry['s
     sent_at: new Date().toISOString(),
     status,
   }
+  readStoredSent()
   sentHistory.value = [entry, ...sentHistory.value.filter((e) => e.report_id !== entry.report_id)]
     .slice(0, MAX_SENT_HISTORY)
   lsSet(SENT_HISTORY_KEY, sentHistory.value)
@@ -200,6 +228,7 @@ function recordSent(payload: ErrorReportPayload, status: SentErrorReportEntry['s
     sentTotal.value += 1
     lsSet(SENT_TOTAL_KEY, sentTotal.value)
   }
+  announceSharedChange(SHARED_NAME)
   return sentTotal.value
 }
 
@@ -336,6 +365,14 @@ export function updatePendingErrorReport(
 
 /** Send one saved report now (also the way to resend one the server refused under its old id). */
 export async function sendPendingErrorReport(reportId: string): Promise<ErrorReportResult | null> {
+  return withSharedLock(sendLock(reportId), () => sendPendingNow(reportId), { ifFree: true })
+}
+
+/** One report is sent by one page at a time (Word pane / desktop app), so it never goes out twice. */
+const sendLock = (reportId: string) => `errorReport.send.${reportId}`
+
+async function sendPendingNow(reportId: string): Promise<ErrorReportResult | null> {
+  readStoredPending()   // another page may have sent it already
   const report = pendingReports.value.find((p) => p.report_id === reportId)
   if (!report) return null
   if (inFlight.has(reportId)) return null
@@ -352,6 +389,7 @@ export async function sendPendingErrorReport(reportId: string): Promise<ErrorRep
 export function clearSentErrorReportHistory(): void {
   sentHistory.value = []
   lsSet(SENT_HISTORY_KEY, sentHistory.value)
+  announceSharedChange(SHARED_NAME)
 }
 
 let flushing = false
@@ -371,55 +409,64 @@ export async function flushPendingErrorReports(): Promise<void> {
   if (flushing || !hasErrorReportEndpoint()) return
   flushing = true
   try {
+    readStoredPending()
     const sweepable = pendingReports.value
       .filter((p) => !p.manualResendOnly)
       .slice(0, MAX_FLUSH_PER_RUN)
-    for (const payload of sweepable) {
-      if (inFlight.has(payload.report_id)) continue
-      let posted: Awaited<ReturnType<typeof postReport>>
-      inFlight.add(payload.report_id)
-      try {
-        posted = await postReport(payload)
-      } catch (err) {
-        // A report that cannot even be built into a request never will be: drop it, or it
-        // throws again on every flush and holds up the reports behind it.
-        console.warn('[errorReport] dropping a queued report that cannot be sent:', err)
-        dequeue(payload.report_id)
-        continue
-      } finally {
-        inFlight.delete(payload.report_id)
-      }
-      const { sent, outcome, needsManualResend } = posted
-      // Edited while this send was in flight: the old text went out; keep the edit saved.
-      const edited = pendingReports.value.find((p) => p.report_id === payload.report_id) !== payload
-      if (edited && outcome !== 'queued') {
-        if (outcome === 'sent' || outcome === 'duplicate') recordSent(sent, outcome)
-        // The kept edit needs its own id: the server already has this one with the old text.
-        const kept = pendingReports.value.find((p) => p.report_id === payload.report_id)
-        if (kept) {
-          dequeue(payload.report_id)
-          enqueue(reissueReportId(kept))
-        }
-        continue
-      }
-      // A reissued id replaces the queued entry rather than joining it, so a report
-      // that keeps failing transiently does not accumulate one copy per 409.
-      if (needsManualResend) {
-        dequeue(payload.report_id)
-        enqueue({ ...sent, manualResendOnly: true })
-      } else if (outcome === 'queued') {
-        if (sent.report_id !== payload.report_id) {
-          dequeue(payload.report_id)
-          enqueue(sent)
-        }
-      } else {
-        dequeue(payload.report_id)
-        dequeue(sent.report_id)
-        recordSent(sent, outcome === 'rejected' ? 'rejected' : outcome)
-      }
-    }
+    for (const { report_id } of sweepable)
+      await withSharedLock(sendLock(report_id), () => flushOne(report_id), { ifFree: true })
   } finally {
     flushing = false
+  }
+}
+
+/** Sends one queued report and settles its place in the queue. */
+async function flushOne(reportId: string): Promise<void> {
+  readStoredPending()   // another page may have sent it already
+  const payload = pendingReports.value.find((p) => p.report_id === reportId)
+  if (!payload || payload.manualResendOnly || inFlight.has(reportId)) return
+  const sentAs = JSON.stringify(payload)
+  let posted: Awaited<ReturnType<typeof postReport>>
+  inFlight.add(payload.report_id)
+  try {
+    posted = await postReport(payload)
+  } catch (err) {
+    // A report that cannot even be built into a request never will be: drop it, or it
+    // throws again on every flush and holds up the reports behind it.
+    console.warn('[errorReport] dropping a queued report that cannot be sent:', err)
+    dequeue(payload.report_id)
+    return
+  } finally {
+    inFlight.delete(payload.report_id)
+  }
+  const { sent, outcome, needsManualResend } = posted
+  readStoredPending()
+  // Edited while this send was in flight: the old text went out; keep the edit saved.
+  const edited = JSON.stringify(pendingReports.value.find((p) => p.report_id === payload.report_id)) !== sentAs
+  if (edited && outcome !== 'queued') {
+    if (outcome === 'sent' || outcome === 'duplicate') recordSent(sent, outcome)
+    // The kept edit needs its own id: the server already has this one with the old text.
+    const kept = pendingReports.value.find((p) => p.report_id === payload.report_id)
+    if (kept) {
+      dequeue(payload.report_id)
+      enqueue(reissueReportId(kept))
+    }
+    return
+  }
+  // A reissued id replaces the queued entry rather than joining it, so a report
+  // that keeps failing transiently does not accumulate one copy per 409.
+  if (needsManualResend) {
+    dequeue(payload.report_id)
+    enqueue({ ...sent, manualResendOnly: true })
+  } else if (outcome === 'queued') {
+    if (sent.report_id !== payload.report_id) {
+      dequeue(payload.report_id)
+      enqueue(sent)
+    }
+  } else {
+    dequeue(payload.report_id)
+    dequeue(sent.report_id)
+    recordSent(sent, outcome === 'rejected' ? 'rejected' : outcome)
   }
 }
 

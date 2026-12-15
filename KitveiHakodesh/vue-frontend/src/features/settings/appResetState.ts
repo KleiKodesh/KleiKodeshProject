@@ -17,7 +17,7 @@ export const resetting = ref(false)
  * Marks a reset as started, so a crash mid-wipe can be recovered on the next boot.
  * Unprefixed on purpose: it must be readable before anything else initialises.
  */
-const RESET_LS_KEY = '__pendingReset'
+export const RESET_LS_KEY = '__pendingReset'
 
 /**
  * Full app reset: wipe every local database and localStorage key, then reset the
@@ -102,6 +102,12 @@ const DRIVER_OWNED_DATABASES = [
   'app-recently-opened',
 ]
 
+/** This page saves nothing more until it reloads: what is being wiped must not be written back from memory. */
+export function sealForReset(): void {
+  for (const name of DRIVER_OWNED_DATABASES) sealDatabase(name)
+  sealLocalStorageKeys('')
+}
+
 async function clearAllLocalStorage(): Promise<void> {
   // This store owns its own IDB handle, and a handle must be closed before
   // deleteDatabase or it stalls on onblocked. Imported lazily so a reset never
@@ -112,8 +118,7 @@ async function clearAllLocalStorage(): Promise<void> {
   const { resetFrequentFoldersCache } = await import('@/stores/frequentFoldersStore')
   // Sealed BEFORE the drops: coalesced persistence writes flush on unload, and a
   // watcher firing mid-wipe would otherwise recreate what was just deleted.
-  for (const name of DRIVER_OWNED_DATABASES) sealDatabase(name)
-  sealLocalStorageKeys('')
+  sealForReset()
   resetFrequentFoldersCache()
   await Promise.all([
     ...DRIVER_OWNED_DATABASES.map((name) => dropDatabase(name)),

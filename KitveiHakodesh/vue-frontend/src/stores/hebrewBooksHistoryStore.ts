@@ -8,7 +8,9 @@
  * IDB is only touched on the initial load and on every write.
  */
 import { plainForStorage } from '@/utils/persistence'
+import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 import { defineStore } from 'pinia'
+import { ref } from 'vue'
 import type { HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
 
 // ── IDB setup ─────────────────────────────────────────────────────────────────
@@ -35,6 +37,8 @@ function openDb(): Promise<IDBDatabase> {
     }
     req.onsuccess = () => {
       _db = req.result
+      // Another page deletes this database (a reset there): an open connection would block it.
+      _db.onversionchange = () => { _db?.close(); _db = null }
       resolve(_db)
     }
     req.onerror = () => reject(req.error)
@@ -54,6 +58,7 @@ async function idbLoadAll(): Promise<HbHistoryEntry[]> {
 async function idbPut(entry: HbHistoryEntry): Promise<void> {
   const db = await openDb()
   const tx = db.transaction('history', 'readwrite')
+  tx.oncomplete = () => announceSharedChange(HB_HISTORY_DB)
   const store = tx.objectStore('history')
   store.put(plainForStorage(entry))
   const countReq = store.count()
@@ -99,9 +104,24 @@ function ensureLoaded(): Promise<HbHistoryEntry[]> {
   return _loadPromise
 }
 
+/** Bumped when another page (Word pane / desktop app) added to the history: a view showing it asks for it again. */
+export const hebrewBooksHistoryRevision = ref(0)
+
+async function reloadStored(): Promise<void> {
+  if (_cache === null) return
+  const before = _cache
+  const stored = await idbLoadAll()
+  // A book opened here meanwhile may not be in what was read: the cache stays.
+  if (_cache !== before || JSON.stringify(stored) === JSON.stringify(before)) return
+  _cache = stored
+  hebrewBooksHistoryRevision.value++
+}
+
 // ── Store ─────────────────────────────────────────────────────────────────────
 
 export const useHebrewBooksHistoryStore = defineStore('hebrewBooksHistory', () => {
+  onSharedChange(HB_HISTORY_DB, reloadStored)
+
   /**
    * Returns the history sorted newest-first.
    * Synchronous from memory after the first call; one IDB read on first call.

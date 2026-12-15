@@ -12,8 +12,9 @@
  * same table, so a fixed row and a user row can never both own a key.
  */
 import { defineStore } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { lsGet, lsSet } from '@/utils/persistence'
+import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 import { t } from '@/i18n'
 import { comboFromEvent, comboText, isFunctionKey, isWellFormedCombo, makeCombo, parseCombo, type Combo } from './shortcutCombo'
 import { ACTIVE_SHORTCUTS, SHORTCUTS_BY_ID, scopesOverlap, type ShortcutDef, type ShortcutScope } from './shortcutRegistry'
@@ -49,7 +50,18 @@ export interface ShortcutConflict { def: ShortcutDef; combo: Combo }
 
 export const useShortcutsStore = defineStore('shortcuts', () => {
   const overrides = ref<Overrides>(sanitize(lsGet(STORAGE_KEY)))
-  watch(overrides, (value) => lsSet(STORAGE_KEY, value), { deep: true })
+
+  /** The stored changes: the Word pane and the desktop app share them, so every change here starts from these. */
+  function readStored(): void {
+    const stored = sanitize(lsGet(STORAGE_KEY))
+    if (JSON.stringify(stored) !== JSON.stringify(overrides.value)) overrides.value = stored
+  }
+  function save(next: Overrides): void {
+    overrides.value = next
+    lsSet(STORAGE_KEY, next)
+    announceSharedChange(STORAGE_KEY)
+  }
+  onSharedChange(STORAGE_KEY, readStored, (key) => key === STORAGE_KEY)
 
   /** Settings is recording a new combination: every shortcut handler stands aside. */
   const capturing = ref(false)
@@ -127,12 +139,13 @@ export const useShortcutsStore = defineStore('shortcuts', () => {
     const next = { ...overrides.value }
     if (sameCombos(combos, def.defaults)) delete next[id]
     else next[id] = combos
-    overrides.value = next
+    save(next)
   }
 
   /** Give `id` exactly this combination; the changeable rows it collided with lose it (the
    *  caller asked the user first, and refused a fixed collision). */
   function assign(id: string, combo: Combo): void {
+    readStored()
     for (const { def } of conflictsFor(id, combo)) {
       if (!def.fixed) write(def.id, combosFor(def.id).filter((c) => c !== combo))
     }
@@ -140,6 +153,7 @@ export const useShortcutsStore = defineStore('shortcuts', () => {
   }
 
   function clear(id: string): void {
+    readStored()
     write(id, [])
   }
 
@@ -148,6 +162,7 @@ export const useShortcutsStore = defineStore('shortcuts', () => {
    * (taking them back silently would break a change made on purpose). Returns them.
    */
   function reset(id: string): ShortcutConflict[] {
+    readStored()
     const def = SHORTCUTS_BY_ID.get(id)
     if (!def || !isOverridden(id)) return []
     const taken: ShortcutConflict[] = []
@@ -161,7 +176,7 @@ export const useShortcutsStore = defineStore('shortcuts', () => {
   }
 
   function resetAll(): void {
-    overrides.value = {}
+    save({})
   }
 
   /** The keys of shortcut `id` as text for tooltips and menus ("Ctrl+Shift+1"), '' when it has none. */

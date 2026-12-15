@@ -22,6 +22,7 @@ jobs:
         run: |
           dotnet run -c Debug --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --otzaria-notes-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --userdb-carryover-selftest
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --shared-data-selftest
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - name: Type check the frontend

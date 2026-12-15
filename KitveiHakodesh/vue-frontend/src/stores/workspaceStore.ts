@@ -3,6 +3,7 @@ import { ref, computed, toRaw } from 'vue'
 import { useSearchCacheStore } from './searchCacheStore'
 import { deleteRecentLocations } from './recentLocations'
 import { lsGet, lsSet, lsDelete, lsKeys, idbTabsDeleteByPrefix, idbDeleteByPrefix } from '@/utils/persistence'
+import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 import { windowId, windowScopedId } from './windowScope'
 import { t } from '@/i18n'
 
@@ -143,8 +144,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   // stored, never from this window's copy alone.
   function reloadSharedList() {
     const saved = lsGet<WorkspaceList>(KEYS.SETTINGS_WORKSPACES)
-    if (saved && saved.workspaces.length > 0) workspaces.value = saved.workspaces
+    if (saved && saved.workspaces.length > 0 && JSON.stringify(saved.workspaces) !== JSON.stringify(workspaces.value)) workspaces.value = saved.workspaces
   }
+  // One added, renamed or deleted in another page (Word pane / desktop app) shows in this page's menu.
+  onSharedChange(KEYS.SETTINGS_WORKSPACES, reloadSharedList, (key) => key === KEYS.SETTINGS_WORKSPACES)
 
   /**
    * Whether the workspace still exists in the list every window shares. Read from storage,
@@ -164,6 +167,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       activeId: windowId ? (stored?.activeId ?? activeId.value) : activeId.value,
     })
     if (windowId) lsSet<string>(KEYS.windowActive(windowId), activeId.value)
+    announceSharedChange(KEYS.SETTINGS_WORKSPACES)
   }
 
   /**

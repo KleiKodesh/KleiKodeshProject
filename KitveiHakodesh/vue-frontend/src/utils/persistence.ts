@@ -42,6 +42,16 @@ const STORE = 'data'
 
 const LS_PREFIX = 'kitvei-hakodesh.'
 
+/** The unprefixed name of a raw localStorage key of this app; null for a key outside its namespace. */
+export function lsKeyOfRaw(rawKey: string): string | null {
+  return rawKey.startsWith(LS_PREFIX) ? rawKey.slice(LS_PREFIX.length) : null
+}
+
+/** Whether the key is stored at all: lsGet answers null both for a missing key and for a stored null. */
+export function lsHas(key: string): boolean {
+  try { return localStorage.getItem(LS_PREFIX + key) !== null } catch { return false }
+}
+
 export function lsGet<T>(key: string): T | null {
   try {
     const raw = localStorage.getItem(LS_PREFIX + key)
@@ -79,11 +89,11 @@ function isQuotaError(err: unknown): boolean {
     && (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED')
 }
 
-/** setItem with one reclaim-and-retry on a full quota, and a once-per-key warning on failure. */
-function setItemOrReclaim(fullKey: string, raw: string): void {
+/** setItem with one reclaim-and-retry on a full quota, and a once-per-key warning on failure. Returns whether it was saved. */
+function setItemOrReclaim(fullKey: string, raw: string): boolean {
   try {
     localStorage.setItem(fullKey, raw)
-    return
+    return true
   } catch (err) {
     // A reclaimer's own write can hit the quota too: it must not start another round.
     if (isQuotaError(err) && !_reclaiming) {
@@ -94,21 +104,23 @@ function setItemOrReclaim(fullKey: string, raw: string): void {
       _reclaiming = false
       try {
         localStorage.setItem(fullKey, raw)
-        return
+        return true
       } catch (retryErr) { err = retryErr }
     }
     if (!_warnedLsKeys.has(fullKey)) {
       _warnedLsKeys.add(fullKey)
       console.warn(`[persistence] localStorage write failed for "${fullKey}" (${raw.length} chars):`, err)
     }
+    return false
   }
 }
 
-export function lsSet<T>(key: string, value: T): void {
-  if (_sealedLsPrefixes.some((prefix) => key.startsWith(prefix))) return
+/** Returns whether the value was saved (false: localStorage full, or sealed). */
+export function lsSet<T>(key: string, value: T): boolean {
+  if (_sealedLsPrefixes.some((prefix) => key.startsWith(prefix))) return false
   let raw: string
-  try { raw = JSON.stringify(value) } catch { return }
-  setItemOrReclaim(LS_PREFIX + key, raw)
+  try { raw = JSON.stringify(value) } catch { return false }
+  return setItemOrReclaim(LS_PREFIX + key, raw)
 }
 
 export function lsDelete(key: string): void {
@@ -192,7 +204,13 @@ function openDb(name: string): Promise<IDBDatabase> {
         reject(new Error(`database ${name} was dropped while opening`))
         return
       }
-      handles[name] = req.result
+      const opened = req.result
+      // Another page deletes this database (a reset there): an open connection would block it.
+      opened.onversionchange = () => {
+        opened.close()
+        if (handles[name] === opened) handles[name] = null
+      }
+      handles[name] = opened
       resolve(req.result)
     }
     req.onerror = () => reject(req.error)

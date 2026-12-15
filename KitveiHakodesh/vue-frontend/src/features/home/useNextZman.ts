@@ -1,9 +1,10 @@
 import { ref, shallowRef, computed, onMounted, type Ref } from 'vue'
 import { t } from '@/i18n'
-import { useIntervalFn } from '@vueuse/core'
+import { tryOnScopeDispose, useIntervalFn } from '@vueuse/core'
 import { ZMAN_NAMES } from 'kleikodesh-zmanim'
 import { OPTIONAL_ZMANIM, zmanLabelKey, type CalendarZmanim } from '@/features/hebrew-calendar/calendarTypes'
 import { lsSet } from '@/utils/persistence'
+import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 import { isCandleLine, useShownZmanNames } from '@/features/hebrew-calendar/zmanimShown'
 import { savedPlaceId, ZMANIM_CITY_KEY } from '@/features/hebrew-calendar/useZmanim'
 import type { DayTimedZmanim, Place, RoundSign } from '@/features/hebrew-calendar/zmanimPlaces'
@@ -234,11 +235,21 @@ export function useNextZman(shownDay?: Ref<Date | null>) {
   /** Switch place: saved like the settings page choice, zmanim recomputed now. */
   async function setCity(id: number) {
     lsSet(KEYS.SETTINGS_ZMANIM_CITY, id)
+    announceSharedChange(KEYS.SETTINGS_ZMANIM_CITY)
+    await showPlace(id)
+  }
+  async function showPlace(id: number) {
     const { loadPlace } = await import('@/features/hebrew-calendar/zmanimPlaces')
     city.value = await loadPlace(id)
     cachedDayKey = ''
     now.value = new Date()
   }
+
+  // The Word pane and the desktop app share the place: one picked in another page shows here.
+  tryOnScopeDispose(onSharedChange(KEYS.SETTINGS_ZMANIM_CITY, async () => {
+    const id = savedPlaceId()
+    if (id !== undefined && city.value && id !== city.value.id) await showPlace(id)
+  }, (key) => key === KEYS.SETTINGS_ZMANIM_CITY))
 
   return { next, displayTime, tzeit, rows, city, now, setCity }
 }

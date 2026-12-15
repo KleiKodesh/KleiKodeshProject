@@ -1,7 +1,7 @@
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { t } from '@/i18n'
 import { useDebounceFn } from '@vueuse/core'
-import { useHebrewBooksHistoryStore } from '@/stores/hebrewBooksHistoryStore'
+import { useHebrewBooksHistoryStore, hebrewBooksHistoryRevision } from '@/stores/hebrewBooksHistoryStore'
 import { searchHbCatalog, getHbPdfUrl, type HebrewBook } from './hebrewBooksCatalog'
 import { useLocalFileStore } from '@/stores/localFileStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -95,6 +95,9 @@ export function useHebrewBooks() {
       if (mine === searchGeneration) isSearching.value = false
     }
   }, 200)
+
+  // A book opened in another page (Word pane / desktop app): the history list shown follows.
+  watch(hebrewBooksHistoryRevision, () => { if (!searchTerm.value.trim()) void runSearch('') })
 
   function search(term: string) {
     searchTerm.value = term

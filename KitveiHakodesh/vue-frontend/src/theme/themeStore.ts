@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import { lsGet, lsSet } from '@/utils/persistence'
+import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 
 /** Disk name for the theme preference. Nothing else reads it. */
 const KEYS = { SETTINGS_THEME: 'app.theme' } as const
@@ -22,12 +23,27 @@ export const useThemeStore = defineStore('theme', () => {
   /** How strongly the theme's background color shows, % of the designed tint; see tintTheme. */
   const backgroundTint = ref(BACKGROUND_TINT_DEFAULT)
 
+  const current = (): Required<ThemeState> => ({
+    themePreset: themePreset.value, readingBackground: readingBackground.value, backgroundTint: backgroundTint.value,
+  })
+  /** The choices as this page last read or saved them: what differs from them is this page's own change. */
+  let synced = current()
+
   // Synchronous — theme is in localStorage
-  function init() {
+  function readStored() {
     const saved = lsGet<ThemeState>(KEYS.SETTINGS_THEME)
-    if (saved?.themePreset && getTheme(saved.themePreset)) themePreset.value = saved.themePreset
-    if (saved?.readingBackground) readingBackground.value = saved.readingBackground
-    if (typeof saved?.backgroundTint === 'number') backgroundTint.value = saved.backgroundTint
+    // Nothing stored = the defaults (first start, or another page reset the settings).
+    themePreset.value = saved?.themePreset && getTheme(saved.themePreset) ? saved.themePreset : 'default-light'
+    readingBackground.value = saved?.readingBackground || 'default'
+    backgroundTint.value = typeof saved?.backgroundTint === 'number' ? saved.backgroundTint : BACKGROUND_TINT_DEFAULT
+    synced = current()
+  }
+
+  function init() {
+    readStored()
+    // The Word pane and the desktop app share the theme: a change in one shows in the other.
+    // Not over a change of this page that is not stored (yet, or because localStorage is full).
+    onSharedChange(KEYS.SETTINGS_THEME, () => { if (JSON.stringify(current()) === JSON.stringify(synced)) readStored() }, (key) => key === KEYS.SETTINGS_THEME)
 
     // If the C# host injected a persisted dark mode value, use it to override
     // the localStorage theme on startup. This ensures the Vue theme always
@@ -109,11 +125,14 @@ export const useThemeStore = defineStore('theme', () => {
   apply()
 
   watch([themePreset, readingBackground, backgroundTint], () => {
-    lsSet<ThemeState>(KEYS.SETTINGS_THEME, {
-      themePreset: themePreset.value,
-      readingBackground: readingBackground.value,
-      backgroundTint: backgroundTint.value,
-    })
+    // Only what changed here is saved, over what is stored; nothing when the change came from there (readStored).
+    const now = current()
+    const mine = (Object.keys(now) as (keyof ThemeState)[]).filter((k) => now[k] !== synced[k])
+    if (mine.length) {
+      const saved = lsSet<ThemeState>(KEYS.SETTINGS_THEME, { ...now, ...lsGet<ThemeState>(KEYS.SETTINGS_THEME), ...Object.fromEntries(mine.map((k) => [k, now[k]])) })
+      if (saved !== false) synced = now
+      announceSharedChange(KEYS.SETTINGS_THEME)
+    }
     apply()
     syncHostTheme()
   })

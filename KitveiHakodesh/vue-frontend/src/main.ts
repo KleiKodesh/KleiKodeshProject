@@ -28,6 +28,7 @@ import { useLocalFileStore } from './stores/localFileStore'
 import { useHostSearchStore } from './stores/hostSearchStore'
 import { checkAndExecPendingReset } from './features/settings/appResetState'
 import { checkAndExecPendingDbSwitchCleanup } from './webview-host/dbSwitchCleanup'
+import { followWipesInOtherPages } from './webview-host/wipesInOtherPages'
 import { installBrowserPersistenceFlush, installHostPersistenceFlush } from './webview-host/persistenceFlush'
 import { whenStartupContentDrawn } from './webview-host/serviceIdle'
 import { installTabMoveHost, markLocalFileRestoreReady } from './webview-host/tabMove'
@@ -57,6 +58,9 @@ await checkAndExecPendingReset()
 // stay above the store init below: it finishes the wipe in place, so the stores then
 // read the cleaned state on this boot rather than needing another reload.
 await checkAndExecPendingDbSwitchCleanup()
+
+// A reset or library switch done in the other page (Word pane / desktop app): stop saving, then start clean.
+followWipesInOtherPages()
 
 // Before any store or view exists: hide / reload / close flush every pending
 // persistence write from here, position captures first (persistenceFlush.ts).

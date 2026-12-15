@@ -1,4 +1,5 @@
-import { idbGet, idbSet, idbDelete, idbDeleteByPrefix } from '@/utils/persistence'
+import { idbGet, idbSet, idbDelete, idbDeleteByPrefix, idbUpdate } from '@/utils/persistence'
+import { withSharedLock } from '@/webview-host/sharedData'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import type { FolderSearchChunk } from './folderSearchResults'
 import type { FolderChangeMarker, FolderTextSearchScope } from '@/webview-host/bridge'
@@ -105,15 +106,16 @@ function pointTab(tabId: string, hash: string | null): void {
 const active = new Map<string, FolderSearchCacheMeta>()
 
 async function nextId(): Promise<number> {
-  const id = ((await idbGet<number>(NEXT_ID_KEY)) ?? 0) + 1
-  await idbSet(NEXT_ID_KEY, id)
+  // One transaction: the Word pane and the desktop app may start a search at the same moment.
+  let id = 1
+  await idbUpdate<number>(NEXT_ID_KEY, (last) => (id = (last ?? 0) + 1))
   return id
 }
 
 /** The search was used: first in the list; the ones beyond MAX_SEARCHES are deleted with their chunks. */
 function touch(key: string): void {
   const hash = hashOf(key)
-  enqueue(async () => {
+  enqueue(() => withSharedLock('folder-search-cache', async () => {
     const list = ((await idbGet<string[]>(LRU_KEY)) ?? []).filter((h) => h !== hash)
     list.unshift(hash)
     const inUse = new Set([...active.values()].map((m) => hashOf(m.key)))
@@ -125,7 +127,7 @@ function touch(key: string): void {
       await idbDelete(metaKey(dropped))
     }
     await idbSet(LRU_KEY, list)
-  })
+  }))
 }
 
 function writeMeta(meta: FolderSearchCacheMeta): void {

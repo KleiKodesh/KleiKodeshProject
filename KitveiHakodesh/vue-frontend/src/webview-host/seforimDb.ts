@@ -86,12 +86,15 @@ export async function onDbPathChanged(previousPath: string, newPath: string) {
   const ownLibrary = await import('./ownLibraryOffer')
   const freeOwnLibrary = switched && (await ownLibrary.askToFreeOwnLibrary(previousPath, newPath))
   // Awaited, not fire-and-forget: reloading mid-wipe would leave stale data behind.
+  let wiped = true
   if (switched) {
     const { clearStaleBookData } = await import('./dbSwitchCleanup')
-    await clearStaleBookData()
+    try { await clearStaleBookData() } catch (e) { wiped = false; console.error('[seforimDb] wipe after a library switch failed, left to the reload:', e) }
   }
   const { waitForServiceRestart } = await import('./bridge')
-  await waitForServiceRestart()
+  try { await waitForServiceRestart() } finally {
+    if (switched) (await import('./dbSwitchCleanup')).finishDbSwitch(wiped)
+  }
   if (freeOwnLibrary) await ownLibrary.freeOwnLibrary()
   window.location.reload()
 }

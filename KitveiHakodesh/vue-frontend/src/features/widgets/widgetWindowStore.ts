@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { lsGet, lsSet } from '@/utils/persistence'
+import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 
 /**
  * Widgets & tools: small tools (dictionary, calendar, halachic units, and the home date
@@ -79,19 +80,33 @@ export const useWidgetWindowStore = defineStore('widgetWindows', () => {
   // ── User-added widgets ──────────────────────────────────────────────────────
   const customWidgets = ref<CustomWidget[]>(lsGet<CustomWidget[]>(CUSTOM_WIDGETS_KEY) ?? [])
 
+  /** The stored list: the Word pane and the desktop app share it, so every change starts from it. A removed widget's window closes. */
+  function readStored(): void {
+    const stored = lsGet<CustomWidget[]>(CUSTOM_WIDGETS_KEY) ?? []
+    if (JSON.stringify(stored) === JSON.stringify(customWidgets.value)) return
+    for (const gone of customWidgets.value) if (!stored.some((w) => w.id === gone.id)) close(gone.id)
+    customWidgets.value = stored
+  }
+  function save(next: CustomWidget[]): void {
+    customWidgets.value = next
+    lsSet(CUSTOM_WIDGETS_KEY, next)
+    announceSharedChange(CUSTOM_WIDGETS_KEY)
+  }
+  onSharedChange(CUSTOM_WIDGETS_KEY, readStored, (key) => key === CUSTOM_WIDGETS_KEY)
+
   function addCustom(filePath: string): CustomWidget {
+    readStored()
     const existing = customWidgets.value.find((w) => w.filePath === filePath)
     if (existing) return existing
     const widget: CustomWidget = { id: `custom:${Date.now().toString(36)}`, name: widgetNameFromPath(filePath), filePath }
-    customWidgets.value = [...customWidgets.value, widget]
-    lsSet(CUSTOM_WIDGETS_KEY, customWidgets.value)
+    save([...customWidgets.value, widget])
     return widget
   }
 
   function removeCustom(id: CustomWidgetId): void {
     close(id)
-    customWidgets.value = customWidgets.value.filter((w) => w.id !== id)
-    lsSet(CUSTOM_WIDGETS_KEY, customWidgets.value)
+    readStored()
+    save(customWidgets.value.filter((w) => w.id !== id))
   }
 
   return { windows, open, toggle, focus, close, isOpen, customWidgets, addCustom, removeCustom }
