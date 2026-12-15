@@ -17,7 +17,7 @@ const VOLUME = vi.hoisted(() => ({ volumeId: '{0a0a0a0a-0000-4000-8000-000000000
 
 vi.mock('@/utils/persistence', () => {
   const data = new Map<string, unknown>([['roots', [{ kind: 'computer', path: 'R:\\docs', title: 'docs', volume: VOLUME }]]])
-  return { dbGet: async (_db: string, key: string) => data.get(key) ?? null, dbSet: async (_db: string, key: string, v: unknown) => { data.set(key, v) } }
+  return { dbGet: async (_db: string, key: string) => data.get(key) ?? null, dbUpdate: async (_db: string, key: string, change: (v: unknown) => unknown) => { data.set(key, change(data.get(key) ?? null)) } }
 })
 vi.mock('@/webview-host/bridge', () => ({
   claimDefaultUserSpaceFolders: async () => [],

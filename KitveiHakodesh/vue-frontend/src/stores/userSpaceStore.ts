@@ -4,17 +4,22 @@
  * user opens it (the catalog folder by folder from Core, the computer from the service), so a
  * root never goes stale and the stored list stays a handful of tiny records.
  *
+ * The Word pane and the desktop app are two pages on one browser profile, so both write this list. Every change is therefore
+ * applied to what is STORED (one transaction, `dbUpdate`), never written as this page's whole copy, and the page takes the
+ * stored list back after each change and whenever one of its windows gets the focus.
+ *
  * Only this store may access the `app-user-space` IDB database.
  */
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { dbGet, dbSet } from '@/utils/persistence'
+import { dbGet, dbUpdate } from '@/utils/persistence'
 import { folderDisplayName } from '@/utils/filePath'
 import {
   addUserSpaceVolumeFolders, checkUserSpaceFolder, claimDefaultUserSpaceFolders, removeUserSpaceVolumeFolder, resolveUserSpaceVolumeFolders, userSpaceRootTitles,
   userSpaceVolumesStream, type UserSpaceFolderReason, type UserSpaceVolumeRef,
 } from '@/webview-host/bridge'
 import { logError, logged } from '@/utils/errorLog'
+import { allHostWindows, onDetachedWindowOpened } from '@/composables/detachedWindow/hostWindow'
 
 export type UserSpaceRoot =
   | { kind: 'catalog'; categoryId: number; title: string }
@@ -111,8 +116,7 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     offline.value = gone
     volumesKnown.value = true
     if (moved.size) {
-      roots.value = roots.value.map((r) => (moved.has(userSpaceRootKey(r)) && r.kind === 'computer' ? { ...r, path: moved.get(userSpaceRootKey(r))! } : r))
-      persist()
+      changeRoots((list) => list.map((r) => (moved.has(userSpaceRootKey(r)) && r.kind === 'computer' ? { ...r, path: moved.get(userSpaceRootKey(r))! } : r)))
     }
   }
 
@@ -179,8 +183,46 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
         loading = null
         void resolveRootTitles()
         watchVolumes()
+        watchFocus()
       })
     return loading
+  }
+
+  /** Takes the stored list when it differs from this page's (the other page changed it). */
+  function takeRoots(stored: UserSpaceRoot[]) {
+    if (JSON.stringify(stored) === JSON.stringify(roots.value)) return
+    const known = new Set(roots.value.map(userSpaceRootKey))
+    roots.value = stored
+    void resolveRootTitles()
+    // a root kept by drive identity that this page has not asked about: is its drive connected, and under which letter
+    if (stored.some((r) => r.kind === 'computer' && r.volume && !known.has(userSpaceRootKey(r)))) void refreshVolumes()
+  }
+
+  /** Picks up what the other page (Word pane / desktop app) changed. Keeps this page's copy when the read fails. Never throws. */
+  async function reloadStored(): Promise<void> {
+    if (!loaded.value || loadFailed) return
+    const before = changes
+    try {
+      const [stored, added, removed] = await Promise.all([
+        dbGet<UserSpaceRoot[]>(USER_SPACE_DB, ROOTS_KEY),
+        dbGet<string[]>(USER_SPACE_DB, DEFAULTS_ADDED_KEY),
+        dbGet<string[]>(USER_SPACE_DB, DEFAULTS_REMOVED_KEY),
+      ])
+      // A change of this page made meanwhile, or still being written: what was read may lack it.
+      if (changes !== before || writing > 0) return
+      defaultsAdded = added ?? []
+      removedFolders = removed ?? []
+      takeRoots(stored ?? [])
+    } catch (e) { logError('userSpaceStore: reloadStored', e) }
+  }
+
+  let focusWatched = false
+  function watchFocus() {
+    if (focusWatched || typeof window === 'undefined') return
+    focusWatched = true
+    const listen = (w: Window) => w.addEventListener('focus', () => { void reloadStored() })
+    allHostWindows().forEach(listen)
+    onDetachedWindowOpened(listen)
   }
 
   /** Asks Core for the names of the computer roots it has not been asked about yet. Never throws. */
@@ -204,26 +246,49 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     return own && root.title === folderDisplayName(root.path) ? own : root.title
   }
 
-  function persist() {
-    dbSet(USER_SPACE_DB, ROOTS_KEY, roots.value.map((r) => (r.kind === 'computer' && r.volume ? { ...r, volume: { ...r.volume } } : { ...r })))
-      .catch(logged('userSpaceStore: roots.value.map'))
+  /** Changes made by this page so far, and those whose write has not landed yet (see reloadStored). */
+  let changes = 0
+  let writing = 0
+
+  /** One change of a stored list, applied inside one transaction to what is stored now. Never throws. */
+  async function changeStored<T>(key: string, change: (stored: T[]) => T[]): Promise<T[] | null> {
+    changes++
+    writing++
+    let result: T[] | null = null
+    try {
+      await dbUpdate<T[]>(USER_SPACE_DB, key, (stored) => (result = change(stored ?? [])))
+      return result
+    } catch (e) {
+      logError(`userSpaceStore: changeStored ${key}`, e)
+      return null
+    } finally { writing-- }
   }
 
-  function forgetRemoval(path: string) {
-    if (!removedFolders.includes(path)) return
-    removedFolders = removedFolders.filter((p) => p !== path)
-    dbSet(USER_SPACE_DB, DEFAULTS_REMOVED_KEY, [...removedFolders]).catch(logged('userSpaceStore: dbSet'))
+  /** Changes the roots here at once and in storage; `change` runs on both lists, so it must not assume they are the same. */
+  function changeRoots(change: (list: UserSpaceRoot[]) => UserSpaceRoot[]) {
+    roots.value = change(roots.value)
+    const mine = changes + 1
+    void changeStored<UserSpaceRoot>(ROOTS_KEY, change).then((stored) => {
+      if (stored && rootsChange === mine) takeRoots(stored)   // a later change takes the list itself
+    })
+    rootsChange = mine
+  }
+  let rootsChange = 0
+
+  function setRemoved(path: string, removed: boolean) {
+    const change = (list: string[]) => (removed ? [...new Set([...list, path])] : list.filter((p) => p !== path))
+    removedFolders = change(removedFolders)
+    void changeStored<string>(DEFAULTS_REMOVED_KEY, change)
   }
 
   /** Adds a root at the end. False when it is already there. */
   function add(root: UserSpaceRoot): boolean {
     const key = userSpaceRootKey(root)
     if (roots.value.some((r) => userSpaceRootKey(r) === key)) return false
-    roots.value = [...roots.value, root]
-    persist()
+    changeRoots((list) => (list.some((r) => userSpaceRootKey(r) === key) ? list : [...list, root]))
     if (root.kind === 'computer' && root.volume) addVolumeFolders([root.volume])
     if (root.kind === 'computer') {
-      forgetRemoval(root.path.toLowerCase())   // added again on purpose: no longer a removed folder
+      setRemoved(root.path.toLowerCase(), false)   // added again on purpose: no longer a removed folder
       void resolveRootTitles()
     }
     return true
@@ -253,6 +318,7 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     await ensureLoaded()
     const rejected: { folder: string; reason: UserSpaceFolderReason }[] = []
     if (loadFailed) return rejected
+    await reloadStored()   // a default the user removed in the other page stays removed
     let found: string[]
     try {
       found = await claimDefaultUserSpaceFolders()
@@ -282,18 +348,17 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
       if (!defaultsAdded.includes(key)) defaultsAdded = [...defaultsAdded, key]
       changed = true
     }
-    if (changed) dbSet(USER_SPACE_DB, DEFAULTS_ADDED_KEY, [...defaultsAdded]).catch(logged('userSpaceStore: dbSet'))
+    if (changed) {
+      const mine = defaultsAdded
+      void changeStored<string>(DEFAULTS_ADDED_KEY, (list) => [...new Set([...list, ...mine])])
+    }
     return rejected
   }
 
   function remove(key: string) {
     const gone = roots.value.find((r) => userSpaceRootKey(r) === key)
-    if (gone?.kind === 'computer' && !removedFolders.includes(gone.path.toLowerCase())) {
-      removedFolders = [...removedFolders, gone.path.toLowerCase()]
-      dbSet(USER_SPACE_DB, DEFAULTS_REMOVED_KEY, [...removedFolders]).catch(logged('userSpaceStore: dbSet'))
-    }
-    roots.value = roots.value.filter((r) => userSpaceRootKey(r) !== key)
-    persist()
+    if (gone?.kind === 'computer') setRemoved(gone.path.toLowerCase(), true)
+    changeRoots((list) => list.filter((r) => userSpaceRootKey(r) !== key))
     const goneVolume = gone ? volumeOf(gone) : null
     if (goneVolume && !loadFailed) removeUserSpaceVolumeFolder(goneVolume).catch(logged('userSpaceStore: removeUserSpaceVolumeFolder'))
     if (gone) legacyVolumes.delete(userSpaceRootKey(gone))
@@ -301,14 +366,15 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
 
   /** Moves a root to another root's place (the user dragged it there). */
   function move(fromKey: string, toKey: string) {
-    const list = [...roots.value]
-    const from = list.findIndex((r) => userSpaceRootKey(r) === fromKey)
-    const to = list.findIndex((r) => userSpaceRootKey(r) === toKey)
-    if (from < 0 || to < 0 || from === to) return
-    const [moved] = list.splice(from, 1)
-    list.splice(to, 0, moved!)
-    roots.value = list
-    persist()
+    changeRoots((current) => {
+      const from = current.findIndex((r) => userSpaceRootKey(r) === fromKey)
+      const to = current.findIndex((r) => userSpaceRootKey(r) === toKey)
+      if (from < 0 || to < 0 || from === to) return current
+      const list = [...current]
+      const [moved] = list.splice(from, 1)
+      list.splice(to, 0, moved!)
+      return list
+    })
   }
 
   /** True when a computer-folder root holds `folderPath` (the root itself or a folder inside it). */
@@ -322,5 +388,5 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     })
   }
 
-  return { roots, loaded, ensureLoaded, holdsFolder, rootTitle, isConnected, isOffline, addCatalogCategory, addWholeCatalog, addComputerFolder, claimDefaultFolders, remove, move }
+  return { roots, loaded, ensureLoaded, reloadStored, holdsFolder, rootTitle, isConnected, isOffline, addCatalogCategory, addWholeCatalog, addComputerFolder, claimDefaultFolders, remove, move }
 })
