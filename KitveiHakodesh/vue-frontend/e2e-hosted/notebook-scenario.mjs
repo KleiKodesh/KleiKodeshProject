@@ -1017,11 +1017,15 @@ export async function runNotebookChecks({ page, check, waitFor, root, consoleErr
       return last === before.slice(0, -4) + 'ש' || last === before.slice(0, -5) + 'ש' || last === before.slice(0, -3) + 'ש'
     }, 15_000).catch(async (e) => { throw new Error(`${e.message}: before ${JSON.stringify(before)}, now ${JSON.stringify((await pageParagraphs(page)).slice(-2))}`) })
     if ((await pageParagraphs(page)).some((p) => p.includes('הערת סיום'))) throw new Error('endnote text drawn as a body paragraph')
-    // the paragraph back as it was before the test: its added letters taken back with Backspace (the caret is after the key)
+    // the test's own edits undone (Ctrl+Z, one undo step at a time, until the paragraph is as before it): the stack as it was
     const original = before.slice(0, -' גרירה'.length)
-    const now = (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
-    for (let i = 0; i < now.length - original.length; i++) await page.keyboard.press('Backspace')
-    await waitFor('the paragraph as before the test', async () => (await pageParagraphs(page)).filter((p) => p.trim()).at(-1) === original, 15_000)
+    const lastNow = async () => (await pageParagraphs(page)).filter((p) => p.trim()).at(-1)
+    for (let undo = 0; undo < 12 && (await lastNow()) !== original; undo++) {
+      const was = await lastNow()
+      await page.keyboard.press('Control+z')
+      await waitFor('an undo step drawn', async () => (await lastNow()) !== was, 10_000)
+    }
+    if ((await lastNow()) !== original) throw new Error(`undo did not bring the paragraph back: ${JSON.stringify(await lastNow())}, want ${JSON.stringify(original)}`)
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     return `last paragraph ${JSON.stringify(before.slice(-12))} -> replaced to the end`
   })

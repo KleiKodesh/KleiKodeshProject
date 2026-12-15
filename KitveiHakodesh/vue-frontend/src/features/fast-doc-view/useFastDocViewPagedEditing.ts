@@ -171,6 +171,10 @@ export function useFastDocViewPagedEditing(options: {
     if (!pages) return
     // only read again, nothing moved: the shown pages now, the others when shown (PagedView.blocksRefetched)
     if (refetchOnly) {
+      // a block the editor holds (typing drawn by the browser, not sent or in flight) keeps its drawing, as the cache keeps it
+      // (useFastDocViewDocument: fetched once let go - holdSent refetches it): drawn again now, the page would lose the
+      // caret and the keys typed meanwhile would go through the model (run 49455761128: 'pending' after a refetch of the typed row)
+      if (first === oldLast && options.editor()?.isBlockHeld(first)) return
       if (typedBlock >= first && typedBlock <= oldLast) { typedRedrawn = true; typedBlock = -1 }
       pages.blocksRefetched(first, oldLast)
         .catch((error: unknown) => console.error('[FastDocView] laying out the pages after a refetch failed', { first, last: oldLast, error }))

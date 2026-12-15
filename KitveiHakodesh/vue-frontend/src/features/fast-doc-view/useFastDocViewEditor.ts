@@ -2010,6 +2010,38 @@ export function useFastDocViewEditor(options: {
       console.warn('[FastDocView] the selection was not put back after formatting: its rows are not drawn', range)
   }
 
+  /**
+   * A captured selection put back whole (a note dialog closed): select all as select all; a virtual one from its ends;
+   * a range with an end row not drawn as a virtual selection over its places (the DOM shows the drawn part), as
+   * Ctrl+Shift+Home / End draws one - the keys and the clipboard then act on all of it.
+   */
+  async function selectionBack(target: CapturedSelection): Promise<void> {
+    if (target.selected) {
+      const { start, end } = target.selected
+      if (start === 'documentStart' && end === 'documentEnd') { selectAll(); return }
+      const drawnEnd = [start, end].find((edge): edge is Place => typeof edge !== 'string' && !!blockElement(edge.block))
+      selectVirtual(start, end, (selection, root) => {
+        if (!drawnEnd) { selection.selectAllChildren(root); return }
+        if (typeof start !== 'string' && typeof end !== 'string' && blockElement(start.block) && blockElement(end.block)) { selectPlaces(start, end); return }
+        placeCaret(blockElement(drawnEnd.block)!, drawnEnd.offset)
+        selection.extend(root, drawnEnd === start ? root.childNodes.length : 0)
+      })
+      return
+    }
+    const places = target.places
+    if (!places) return
+    const [start, end] = places
+    await placeCaretWhenDrawn(end)
+    if (samePlace(start, end) || selectPlaces(start, end)) return
+    // the start's row is not drawn (scrolled away): the whole range, its drawn part shown from the end back
+    selectVirtual(start, end, (selection, root) => {
+      const endElement = blockElement(end.block)
+      if (!endElement) { selection.selectAllChildren(root); return }
+      placeCaret(endElement, end.offset)
+      selection.extend(root, 0)
+    })
+  }
+
   /** restoreSelection, not awaited: a failure logged. */
   function reselect(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null): void {
     restoreSelection(target, range, before)
@@ -2342,20 +2374,15 @@ export function useFastDocViewEditor(options: {
     caretToNoteReference,
     /** The caret put at `place` once its row is drawn (a dialog closed: the caret back where it was). */
     caretTo: (place: Place) => caretSoon(place),
-    /** The selection (or the caret, both ends alike) to put back later with selectionTo. */
-    selectionOrCaret: (): [Place, Place] | null => {
-      const places = virtual ? null : selectionPlaces()
-      if (places) return places
-      const caret = caretPlace.value ?? lastCaret
-      return caret ? [caret, caret] : null
+    /** The selection (select all and Ctrl+Shift+Home / End included; else the caret) to put back later with selectionTo. */
+    selectionOrCaret: (): CapturedSelection | null => {
+      if (virtual) return { selected: { start: virtual.start, end: virtual.end, shown: null }, places: null }
+      const places = selectionPlaces() ?? (caretPlace.value ?? lastCaret ? [caretPlace.value ?? lastCaret!, caretPlace.value ?? lastCaret!] as [Place, Place] : null)
+      return places ? { selected: null, places } : null
     },
-    /** A selection from selectionOrCaret put back once its rows are drawn (a collapsed one as the caret). */
-    selectionTo: (range: [Place, Place]) => {
-      const [start, end] = range
-      if (start.block === end.block && start.offset === end.offset) { caretSoon(end); return }
-      placeCaretWhenDrawn(end)
-        .then(() => { if (!selectPlaces(start, end)) console.warn('[FastDocView] the selection was not put back: its rows are not drawn', range) })
-        .catch((error) => console.error('[FastDocView] putting the selection back failed', { range, error }))
+    /** A selection from selectionOrCaret put back whole, its rows drawn or not (a collapsed one as the caret). */
+    selectionTo: (target: CapturedSelection) => {
+      selectionBack(target).catch((error) => console.error('[FastDocView] putting the selection back failed', { target, error }))
     },
     /** The caret (a selection's end), else where it last was: where Next Footnote counts from. */
     caretOrLast: (): Place | null => (virtual ? null : selectionPlaces()?.[1]) ?? caretPlace.value ?? lastCaret,

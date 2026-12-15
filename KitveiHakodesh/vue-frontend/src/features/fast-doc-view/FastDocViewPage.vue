@@ -1362,7 +1362,7 @@ onScopeDispose(fastDocument.onNotesChanged(() => fastNotes.reload()))
 // ── Footnotes in editing mode: insert (doc.insertFootnote), and the note editor (a new note, a clicked reference) ──
 /** The note the editor is open on: its paragraph, its place among the paragraph's references, its number and text. */
 /** The selection (or caret) when a note dialog (the note editor, Footnote and Endnote) opened: put back when it closes - focusing the text alone puts it at the start. */
-let noteDialogCaret: [{ block: number; offset: number }, { block: number; offset: number }] | null = null
+let noteDialogCaret: ReturnType<NonNullable<typeof editor>['selectionOrCaret']> = null
 const noteEditing = ref<{ block: number; ordinal: number; noteId: number; number: number; lines: string[] } | null>(null)
 let noteEditorRequest = 0
 async function openNoteEditor(block: number, ordinal: number, number: number) {
