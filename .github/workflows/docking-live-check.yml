@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm, windows-2025]
+        os: [windows-11-arm, windows-2025, windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
@@ -48,7 +48,8 @@ jobs:
 
       # The Windows 11 image opens a WSL terminal every few minutes, in front of everything and in the
       # middle of a drag. On this throwaway machine wsl.exe starts a program that shows nothing.
-      # Not on windows-2025: the runner itself lives in a terminal there and went down with it.
+      # Only on windows-11-arm: the others showed no such popups, and on windows-2025 the runner itself
+      # lives in a terminal and went down with it.
       - name: No WSL terminal popping up
         if: matrix.os == 'windows-11-arm'
         timeout-minutes: 2
