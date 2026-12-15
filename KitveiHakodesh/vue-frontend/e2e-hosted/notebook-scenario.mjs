@@ -996,6 +996,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       await page.keyboard.type(`1. ${texts[0]}`, { delay: 15 })
       for (const text of [texts[1], texts[2]]) { await page.keyboard.press('Enter'); await page.keyboard.type(text, { delay: 15 }) }
       await page.keyboard.press('Enter')
+      // at once: the new item has no label drawn yet, and this Enter must end the list all the same
       await page.keyboard.press('Enter')
       await page.keyboard.type(texts[3], { delay: 15 })
       await page.keyboard.press('Enter')
@@ -2085,7 +2086,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       await waitFor('the find box focused', () => page.evaluate(() => document.activeElement?.tagName === 'INPUT' && !!document.activeElement.closest('.fast-doc-view-main')), 5_000)
         .catch(async (e) => { throw new Error(`${e.message}: focus on ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200))}`) })
       await page.keyboard.press('Enter')
-      await settle()
+      await sleep(700)      // (not settle: the gate holds the paste, the editor is not idle)
       await page.keyboard.press('Escape')
       pendingAtKey = (await fdv())?.editorPendingInputs
       await page.keyboard.type('ש')
@@ -2874,29 +2875,37 @@ $z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
     })
     const want = async (what, second, more = () => true) => {
       let last = null
+      let idle = null
       await waitFor(what, async () => {
         last = await rows()
+        idle = (await fdv())?.editorIdle
         return last && (await fdv())?.editorIdle === true && last[0].item && last[1]?.text === '' && last[1].break && last[1].item === second && last[2]?.text === 'אחרי המעבר' && !last[2].break && more(last)
-      }, 15_000).catch((e) => { throw new Error(`${e.message}: rows ${JSON.stringify(last)}`) })
+      }, 15_000).catch((e) => { throw new Error(`${e.message}: idle ${idle}, rows ${JSON.stringify(last)}, trail ${trail.slice(-25).join(' | ')}`) })
     }
     const seen = async () => JSON.stringify({ paragraphs: await pageParagraphs(page), rows: await rows(), pages: await page.evaluate(() => document.querySelectorAll('.paged-block[data-block]').length) })
     // drawn first: the view switch is the shown notebook's own (a notebook opens in the Pages view)
     await waitFor('the section notebook drawn', async () => (await pageParagraphs(page)).includes('לפני המעבר'), 30_000)
       .catch(async (e) => { throw new Error(`${e.message}: ${await seen()}`) })
+    const trail = []
+    page.on('console', (message) => { if (message.text().includes('[edit-trail]')) trail.push(message.text().slice(13, 260)) })
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     await waitFor('its continuous view drawn', async () => (await rows())?.length >= 3, 30_000)
       .catch(async (e) => { throw new Error(`${e.message}: ${await seen()}`) })
-    const at = await page.evaluate(() => {
-      const all = [...document.querySelectorAll('[data-index]')].filter((row) => row.offsetParent)
-      const box = all[all.findIndex((row) => row.textContent.includes('לפני המעבר')) + 1].querySelector('[data-fast-doc-view-text-root]').getBoundingClientRect()
-      return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
-    })
-    await page.mouse.click(at.x, at.y)
-    await want('the caret in the empty item', true, (r) => r[1].caret)
-    await page.keyboard.press('Enter')
-    await want('Enter: no list item, the break in the same paragraph, no paragraph added', false, (r) => r[1].caret)
-    await page.keyboard.press('Control+z')
-    await want('undo: the item again', true)
+    // a click on the item's own line, then one on the break's line (the caret is then beside the paragraph)
+    for (const part of ['.list-marker', '.section-break']) {
+      const at = await page.evaluate((selector) => {
+        const all = [...document.querySelectorAll('[data-index]')].filter((row) => row.offsetParent)
+        const root = all[all.findIndex((row) => row.textContent.includes('לפני המעבר')) + 1].querySelector('[data-fast-doc-view-text-root]')
+        const box = root.getBoundingClientRect(), line = root.querySelector(selector).getBoundingClientRect()
+        return { x: box.left + box.width / 2, y: line.top + line.height / 2 }
+      }, part)
+      await page.mouse.click(at.x, at.y)
+      await want(`${part} clicked: the caret in the empty item`, true, (r) => r[1].caret)
+      await page.keyboard.press('Enter')
+      await want(`${part} clicked, Enter: no list item, the break in the same paragraph, no paragraph added`, false, (r) => r[1].caret)
+      await page.keyboard.press('Control+z')
+      await want('undo: the item again', true)
+    }
     await page.keyboard.press('Control+y')
     await want('redo', false)
     await page.keyboard.press('Control+s')

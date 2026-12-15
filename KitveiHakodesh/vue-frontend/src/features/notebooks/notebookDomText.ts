@@ -180,6 +180,9 @@ function drawnParagraph(block: Element): Element | null {
   return children.length === 1 && children[0]!.nodeType === Node.ELEMENT_NODE ? children[0] as Element : null
 }
 
+/** On a list item the page's own Enter made, until it is drawn from the file with its label. */
+export const UNLABELLED_ITEM_ATTRIBUTE = 'data-unlabelled-item'
+
 /**
  * Enter drawn by the page: the HTML of the two paragraphs a block's drawing becomes when split at text offset `offset`
  * (the second a copy of the paragraph element with the content after the place, its formatting kept), or null when the
@@ -197,6 +200,8 @@ export function splitDrawnParagraph(block: HTMLElement, offset: number): [string
   const second = paragraph.cloneNode(false) as Element
   second.removeAttribute('id')
   second.append(range.extractContents())
+  // a new list item has no label until the file draws it: the keys typed meanwhile know it by this (a half of a half keeps it)
+  if (paragraph.querySelector('.list-marker')) second.setAttribute(UNLABELLED_ITEM_ATTRIBUTE, '')
   return [paragraph.outerHTML, second.outerHTML]
 }
 

@@ -25,7 +25,7 @@ import {
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
-import { afterEmptyDrawnPart, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from '@/features/notebooks/notebookDomText'
+import { afterEmptyDrawnPart, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { typedServiceError } from '@/webview-host/serviceClient'
@@ -432,6 +432,31 @@ export function useFastDocViewEditor(options: {
   /** The last Tab over a selection (`acts`: userActs at its key), until the selection is back. */
   let levelTabs: { tabs: LevelTabs; acts: number } | null = null
   /**
+   * Waits until the drawn rows `blocks` show the labels of the file as it is now (several level changes may be on their
+   * way: the first redraw is not the last, and a later one would take the selection with it); a key or a click ends it.
+   * `before`: their drawings when the keys were pressed; a label that stays as it was (a plain paragraph, a bullet) tells
+   * nothing, so the drawing must change too - up to a second, as it may not (an item at its last level).
+   * A row not drawn is brought into view first; a virtual selection (select all) waits for its drawn ends only.
+   */
+  async function levelsDrawn(target: CapturedSelection, blocks: number[], before: (string | null)[], acts: number): Promise<void> {
+    // (the Pages view's clean text may draw a label without its period)
+    const label = (element: Element | null) => (element?.querySelector('.list-marker')?.textContent ?? '').replace(/\./g, '')
+    const isDrawn = (block: number) => {
+      const element = blockElement(block)
+      if (!element) return !!target.selected
+      const html = fastDocument.isBlockFresh(block) ? fastDocument.blockAt(block)?.html : undefined
+      if (html === undefined) return false
+      const held = hostWindow.document.createElement('template')      // inert: no picture in it loads
+      held.innerHTML = html
+      return label(element) === label(held.content.firstElementChild)
+    }
+    for (let tries = 0; tries < 300 && userActs === acts; tries++) {
+      await nextFrame()
+      if (blocks.every(isDrawn) && (tries >= 60 || drawingsOf(blocks).some((html, index) => html !== null && html !== before[index]))) return
+      if (tries === 0 && !target.selected && !blockElement(blocks[0]!)) options.revealIndex(blocks[0]!)
+    }
+  }
+  /**
    * Tab / Shift+Tab over a selection of several paragraphs, or of one item from its start: every list item in it moves a
    * level, one edit and one undo step, the selection kept; plain paragraphs between stay (LibreOffice docnum.cxx
    * SwDoc::NumUpDown changes the nodes with a list rule alone; what Word does with them: no source found). An item at its
@@ -445,18 +470,16 @@ export function useFastDocViewEditor(options: {
     if (last > start.block && ((end.offset === 0 && target.selected?.end !== 'documentEnd') || kindAt(last) === 'other')) last = Math.max(start.block, previousParagraph(last))
     // a table alone has no item to move (the service refuses it)
     if (last === start.block && (kindAt(last) ?? 'paragraph') !== 'paragraph') return false
-    const drawn = drawingsOf([start.block, end.block])
-    let before: (string | null)[] | null = null
+    const before = drawingsOf([start.block, end.block])
     try {
       const result = await editHere({ action: 'paragraph', block: start.block, offset: 0, endBlock: last, endOffset: 0, indentSteps: steps, listItemsOnly: true })
       if (!result.hasListItem) return false
-      if (result.caretBlock >= 0) before = drawn
     } catch (error) {
       const refusal = formatRefusal(error)
       if (!refusal) throw error
       showToast(refusal, { variant: 'error', duration: 6000 })
     }
-    void restoreSelection(target, range, before, acts)
+    void levelsDrawn(target, [start.block, end.block], before, acts).then(() => restoreSelection(target, range, null, acts))
       .catch((error) => console.error('[FastDocView] putting the selection back after a list level change failed', { range, error }))
       .finally(() => { if (levelTabs?.acts === acts) levelTabs = null })      // a later Tab keeps it
     return true
@@ -517,7 +540,7 @@ export function useFastDocViewEditor(options: {
   function isListItemKey(type: string, at: Place): boolean {
     if (at.offset !== 0 || (type !== 'insertParagraph' && type !== 'deleteContentBackward' && type !== 'deleteWordBackward')) return false
     const element = blockElement(at.block)
-    if (!element?.querySelector('.list-marker')) return false
+    if (!element?.querySelector(`.list-marker, [${UNLABELLED_ITEM_ATTRIBUTE}]`)) return false
     return type !== 'insertParagraph' || ((typing?.block === at.block ? typing.text : textKnownHere(at.block) ?? domText(element)) === '' && showsOnlyItsLabel(element))
   }
   /** A marker the page's last key completed, made a list once the browser drew the key (onInput). */
@@ -1135,6 +1158,22 @@ export function useFastDocViewEditor(options: {
     if (!paragraph) return false
     placeCaret(paragraph, 0)
     return true
+  }
+
+  /**
+   * A caret beside the section break an empty list item ends with (a click on its line: it is drawn after the paragraph)
+   * goes into the item: from beside it the browser makes Enter a line break. On Enter only: an arrow may stop there.
+   */
+  function caretOffItemsBreak(): void {
+    const selection = hostWindow.getSelection()
+    const anchor = selection?.anchorNode
+    if (!selection?.isCollapsed || !anchor || composing.value || !host.value?.contains(anchor)) return
+    const element = anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement
+    const row = element?.closest<HTMLElement>(BLOCK_ROW)
+    const root = row && rowTextRoot(row)
+    const paragraph = root?.querySelector('.list-marker')?.closest<HTMLElement>(PARAGRAPH_SELECTOR)
+    if (!root || !paragraph || paragraph.contains(anchor) || !root.querySelector('.section-break')) return
+    if (kindAt(rowBlock(row)) === 'paragraph' && showsOnlyItsLabel(root)) placeCaret(paragraph, 0)
   }
 
   useEventListener(hostWindow.document, 'selectionchange', () => {
@@ -2241,6 +2280,7 @@ export function useFastDocViewEditor(options: {
   }
 
   function onKeyDown(event: KeyboardEvent) {
+    if (event.key === 'Enter' && !event.shiftKey) caretOffItemsBreak()
     caretOutOfLabel(!NAVIGATION_KEYS.has(event.key))      // (a key may come before the last move's selectionchange ran)
     // the keys that move the caret or the selection, or edit without a beforeinput (typing counts in onBeforeInput): Ctrl+S,
     // Ctrl+C, Escape or a modifier alone leave a selection waiting to be put back after a format
