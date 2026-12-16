@@ -63,6 +63,7 @@ import { domPosition } from '@/features/notebooks/notebookDomText'
 import type { WindowedScrollerApi, WindowedScrollerMoveSource } from 'vue-windowed-scroller'
 import { slotForSearchMode, type CommentarySlot, type SearchMode } from '@/components/readingSearchModes'
 import { useFastDocViewSearch, type FastDocViewMatch } from './useFastDocViewSearch'
+import { documentSearchLanguage } from '@/utils/searchLanguage'
 import { useFastDocViewSearchResults } from './useFastDocViewSearchResults'
 import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
 import { useFastDocViewCopy } from './useFastDocViewCopy'
@@ -448,6 +449,11 @@ const searchVisible = ref(false)
 // A folder search's hit opens with its query in the bar (fastDocViewPendingSearch): while the bar still holds that text, the search reads
 // the same query language (wildcards, fuzzy words, several words) the folder search did, and the text marks the words it matched.
 const openedSearch = ref<{ query: string; maxWordDistance: number; requireOrdered: boolean } | null>(null)
+/** How a query is read: the opened query by its own search's rules; in a reader, typed operators in the query language too. Null: as it stands. */
+function searchLanguage(text: string) {
+  const opened = openedSearch.value && text.trim() === openedSearch.value.query ? openedSearch.value : null
+  return isEditable ? opened : documentSearchLanguage(text, opened)
+}
 /** Editing mode: the bar is VS Code's find and replace (useVsCodeFind) - but a notebook opened from a search result reads its query as that search did. */
 const usesVsCodeFind = computed(() => isEditable && !openedSearch.value)
 /** Editing mode's find / replace in the app's own syntax (made below, once the search and its shown state exist): the text search's step source. */
@@ -456,7 +462,8 @@ const search = useFastDocViewSearch({
   api: fastDocViewApi,
   documentId: () => fastDocument.summary.value?.documentId,
   currentBlock: () => pagesView.value ? pagedView.value?.topBlock() ?? 0 : windowedScroller.value?.readFirstVisible(0)?.index ?? 0,
-  language: (text) => (openedSearch.value && text.trim() === openedSearch.value.query ? openedSearch.value : null),
+  language: searchLanguage,
+  phrase: !isEditable,
   isIndexComplete: () => fastDocument.isIndexComplete.value,
   reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
   isActive: () => !usesVsCodeFind.value,
@@ -472,7 +479,8 @@ const notesSearch = useFastDocViewSearch({
   documentId: () => fastDocument.summary.value?.documentId,
   currentBlock: () => notesPaneRef.value?.windowedScroller()?.readFirstVisible(0)?.index ?? 0,
   scope: 'notes',
-  language: (text) => (openedSearch.value && text.trim() === openedSearch.value.query ? openedSearch.value : null),
+  language: searchLanguage,
+  phrase: !isEditable,
   isIndexComplete: () => fastDocument.isIndexComplete.value,
   reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
 })
@@ -485,6 +493,16 @@ watch([() => search.query.value, () => notesSearch.query.value], ([text, notesTe
   const opened = openedSearch.value
   if (opened && text.trim() !== opened.query && notesText.trim() !== opened.query) openedSearch.value = null
 })
+/** The reader moves the search between the text and the notes: the opened query is no longer read by its own search's rules. */
+function moveSearch(mode: SearchMode) {
+  const isMoved = (slotForSearchMode(mode) != null) !== isNotesSearch.value
+  if (isMoved && !isEditable && openedSearch.value) {
+    const left = activeSearch.value
+    openedSearch.value = null
+    void left.refresh()      // its results, should the reader move back
+  }
+  searchMode.value = mode
+}
 /** The search bar's slot for the notes pane: where it sits (bottom, right, left). */
 const notesSearchSlot = computed<CommentarySlot>(() =>
   effectiveNotesPlace.value === 'right' ? 'side' : effectiveNotesPlace.value === 'left' ? 'side-left' : 'bottom')
@@ -1156,7 +1174,7 @@ function toggleSearchPanel() {
 }
 /** The side bar's box and keys work on the text search: the bar is aimed there first (it keeps the query). */
 function aimSearchAtText() {
-  searchMode.value = 'content'
+  moveSearch('content')
 }
 function onSideQueryChange(query: string) {
   aimSearchAtText()
@@ -2215,7 +2233,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :panel-placeholder="$t('fastDocView.searchNotesPlaceholder')"
           :query="activeSearch.query.value"
           @close="closeSearch"
-          @mode-change="searchMode = $event"
+          @mode-change="moveSearch"
           @query-change="activeSearch.query.value = $event"
           @next="onSearchStep('forward')"
           @prev="onSearchStep('backward')"
@@ -2381,6 +2399,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
               :with-picture-sources="pictures.withPictureSources"
               :search-query="searchVisible && isNotesSearch ? notesSearch.query.value : ''"
               :search-words="notesSearch.isLanguageSearch.value ? notesSearch.markWords.value : null"
+              :search-phrase="!isEditable"
               @close="notesVisible = false"
               @go-to-reference="goToNoteReference"
               @click-text="editNoteInPane"

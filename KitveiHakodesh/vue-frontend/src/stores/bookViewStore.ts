@@ -82,6 +82,13 @@ export interface DocumentGuard {
   discard: () => Promise<void>
 }
 
+/** A library search's query as it opened a book, with that search's rules. */
+export interface OpenedLibrarySearch {
+  query: string
+  maxWordDistance: number
+  requireOrdered: boolean
+}
+
 export const useBookViewStore = defineStore('bookView', () => {
   const tabStore = useTabStore()
 
@@ -272,6 +279,16 @@ export const useBookViewStore = defineStore('bookView', () => {
     if (value) searchQueryByTabId.value.set(tabId, value)
     else searchQueryByTabId.value.delete(tabId)
   }
+  // The library search's query a tab's book was opened with, and that search's word distance / order: the in-book
+  // search reads the query by them until the reader edits it (useBookView). Same lifetime as the query above.
+  const openedLibrarySearchByTabId = new Map<string, OpenedLibrarySearch>()
+  function getOpenedLibrarySearch(tabId: string): OpenedLibrarySearch | null {
+    return openedLibrarySearchByTabId.get(tabId) ?? null
+  }
+  function setOpenedLibrarySearch(tabId: string, value: OpenedLibrarySearch | null) {
+    if (value) openedLibrarySearchByTabId.set(tabId, value)
+    else openedLibrarySearchByTabId.delete(tabId)
+  }
   // Keyed by tab AND panel: the two commentary panels search independently, so one
   // shared query would make reopening the bar show the other panel's search.
   function commentaryQueryKey(tabId: string, slot: CommentarySlot): string {
@@ -314,6 +331,9 @@ export const useBookViewStore = defineStore('bookView', () => {
       }
       for (const tabId of searchQueryByTabId.value.keys()) {
         if (!idSet.has(tabId)) searchQueryByTabId.value.delete(tabId)
+      }
+      for (const tabId of openedLibrarySearchByTabId.keys()) {
+        if (!idSet.has(tabId)) openedLibrarySearchByTabId.delete(tabId)
       }
       for (const key of commentarySearchQueryByTabId.value.keys()) {
         // Keys are `${tabId}::${slot}` - liveness is decided by the tab part alone.
@@ -620,6 +640,8 @@ export const useBookViewStore = defineStore('bookView', () => {
     setCommentaryZoom,
     getSearchQuery,
     setSearchQuery,
+    getOpenedLibrarySearch,
+    setOpenedLibrarySearch,
     getCommentarySearchQuery,
     setCommentarySearchQuery,
     init,

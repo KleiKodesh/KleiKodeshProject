@@ -24,7 +24,7 @@ import { peekBookViewState } from '@/stores/tabStatePersistence'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
-import { highlightSearchMatches, highlightSearchWords } from '@/utils/searchMatchHighlight'
+import { highlightSearchPhrase, highlightSearchWords } from '@/utils/searchMatchHighlight'
 import { ZOOM_CONFIG, PAGES_ZOOM_MIN, useZoomHandler } from '@/composables/useZoom'
 import type { ReadAloudWordMark } from '@/composables/readAloud/readAloudWordMark'
 import { useBookViewLineRenderer } from '../lines/useBookViewLineRenderer'
@@ -299,7 +299,7 @@ async function openSource(): Promise<PagedDocumentSource> {
     weights: new Int32Array(0),
     renderBlocks: renderLines,
     markForDisplay: (_block, html) => !props.searchQuery?.trim() ? html
-      : props.searchWords ? highlightSearchWords(html, props.searchWords) : highlightSearchMatches(html, props.searchQuery),
+      : props.searchWords ? highlightSearchWords(html, props.searchWords) : highlightSearchPhrase(html, props.searchQuery),
   }
 }
 

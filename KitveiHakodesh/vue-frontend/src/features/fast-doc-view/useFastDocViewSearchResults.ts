@@ -147,7 +147,7 @@ export function useFastDocViewSearchResults(options: {
     const words = options.words?.() ?? null
     const known = marked.get(block)
     if (known && known.html === html && known.query === query && known.words === words) return known.marked
-    const result = highlightFastDocViewSearchMatches(html, query, words)
+    const result = highlightFastDocViewSearchMatches(html, query, words, { phrase: true })
     marked.delete(block)
     marked.set(block, { html, query, words, marked: result })
     for (const key of marked.keys()) {

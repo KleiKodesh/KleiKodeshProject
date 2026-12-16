@@ -63,6 +63,8 @@ export function useBookViewSearchPanel(
   userScrollTick: import('vue').Ref<number>,
   /** A panel with a find bar of its own (it is in its own window): this bar leaves its search alone. */
   hasOwnFindBar: (slot: CommentarySlot) => boolean = () => false,
+  /** The reader changed the search text (typed, emptied, filled from a selection) or moved the search to another panel. */
+  onReaderChange: () => void = () => {},
 ) {
   const hostWindow = useHostWindow()
   const searchVisible = ref(false)
@@ -156,6 +158,7 @@ export function useBookViewSearchPanel(
     const prefill = selectionPrefill()
     if (!prefill) return
     clearFullTextSearchHighlights()
+    if (prefill !== target.query.value.trim()) onReaderChange()
     target.query.value = prefill
   }
 
@@ -216,6 +219,8 @@ export function useBookViewSearchPanel(
     if (query.trim()) {
       clearFullTextSearchHighlights()
     }
+    // the bar also reports a text it was given: only another text is an edit
+    if (query.trim() !== activeSearch.value.query.value.trim()) onReaderChange()
     activeSearch.value.query.value = query
     owedStep = null // a step asked of the previous query does not carry to this one
     searchNavigationState[searchMode.value] = false
@@ -243,6 +248,8 @@ export function useBookViewSearchPanel(
     if (owed.mode === searchMode.value && searchVisible.value) stepSearch(owed.direction)
   })
   watch([searchMode, searchVisible], () => { owedStep = null })
+  // However the search is moved (the bar's mode, Ctrl+F in a panel): sync, so a search carried over already runs by the new rules.
+  watch(searchMode, () => onReaderChange(), { flush: 'sync' })
 
   function stepSearch(direction: 'forward' | 'backward') {
     const search = activeSearch.value

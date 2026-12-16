@@ -62,7 +62,7 @@ export function useFastDocViewBlockHtml(options: FastDocViewBlockHtmlOptions) {
     // the picture sources last (never searched or cleaned).
     // Editable text is drawn as the file holds it (no clean text, no divine-name censoring): typed offsets count the real text.
     const html = editable ? block.html ?? '' : fastDocViewDisplayHtml(block.html ?? '')
-    const marked = query ? highlightFastDocViewSearchMatches(html, query, words) : html
+    const marked = query ? highlightFastDocViewSearchMatches(html, query, words, { phrase: true }) : html
     // The word being read aloud, as the book view marks it in its line.
     const spoken = word ? markReadAloudWord(marked, word) : marked
     const pictured = options.pictures.withPictureSources(spoken)

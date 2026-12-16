@@ -1,15 +1,14 @@
 import { ref, shallowRef, computed, watch, onScopeDispose, readonly } from 'vue'
-import { removeDiacriticsForSearch } from '@/utils/hebrewTextProcessing'
 import { commentarySearch } from '@/webview-host/seforimApi'
 import type { CommentaryPanelListArgs } from '@/webview-host/queries.types'
-import { needsSearchLanguage } from '@/utils/searchLanguage'
-import { useSettingsStore } from '@/stores/settingsStore'
+import { TYPED_SEARCH_LANGUAGE, hasSearchOperators } from '@/utils/searchLanguage'
+import { searchPhraseWords } from '@/utils/searchPhrase'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
 import type { CommentaryGroup } from './useCommentary'
 import { logged } from '@/utils/errorLog'
 
 /**
- * The commentary panel's search: every occurrence of the query as a SUBSTRING of the
+ * The commentary panel's search: every place the typed words stand in order, next to each other (part of a word is enough), in the
  * panel's lines (diacritics and markup ignored), in panel order.
  *
  * Core does the whole search (commentarySearch) over the held list's lines: it reads the list's
@@ -30,7 +29,6 @@ export function useCommentarySearch(
   /** What the held list was loaded for (null: no list): the search runs over that list in Core. */
   listArgs: () => CommentaryPanelListArgs | null = () => null,
 ) {
-  const settings = useSettingsStore()
   const query = ref('')
   // The query a search runs for, settled: a keystroke waits DEBOUNCE_MS for the next one,
   // a lone character SINGLE_CHAR_DEBOUNCE_MS (it is almost always the start of a word).
@@ -48,7 +46,7 @@ export function useCommentarySearch(
   const matches = shallowRef<SearchMatchIndex>(SearchMatchIndex.EMPTY)
   /** The query the current results are FOR - what the panel is highlighted with, on the result rows only. */
   const resultsQuery = ref('')
-  /** The words the query language matched (the panel marks these, never the typed text); null for a substring search. */
+  /** The words the query language matched (the panel marks these, never the typed text); null for a plain search. */
   const resultsWords = shallowRef<readonly string[] | null>(null)
 
   let currentSearchToken = 0
@@ -75,7 +73,7 @@ export function useCommentarySearch(
   async function runSearch(searchQuery: string) {
     const token = ++currentSearchToken
     const isStale = () => token !== currentSearchToken
-    const needle = removeDiacriticsForSearch(searchQuery.trim())
+    const needle = searchPhraseWords(searchQuery).join(' ')
     const args = listArgs()
     if (!needle || !args || !groups().length) {
       matches.value = SearchMatchIndex.EMPTY
@@ -84,14 +82,13 @@ export function useCommentarySearch(
       currentMatchIdx.value = 0
       return
     }
-    const language = needsSearchLanguage(searchQuery)
+    const language = hasSearchOperators(searchQuery)
     const narrowing = language ? null : await narrowingFor(needle)
     if (isStale()) return
     if (narrowing && !narrowing.length) { lastSearch = { needle, flatIndexes: [] }; publish(SearchMatchIndex.EMPTY, searchQuery); return }
     const request = commentarySearch(args, searchQuery, {
       language,
-      maxWordDistance: settings.searchMaxWordDistance,
-      requireOrdered: settings.searchRequireOrdered,
+      ...TYPED_SEARCH_LANGUAGE,
       withinRows: narrowing,
     }).catch(logged('useCommentarySearch: commentarySearch', null))
     const pending = { needle, answer: request.then((answer) => (answer && !answer.language ? answer.rows : null)) }
@@ -180,7 +177,7 @@ export function useCommentarySearch(
      * window, 50-100 ms per keystroke, delaying the next keystroke and the search behind it.
      */
     highlightQuery: readonly(resultsQuery),
-    /** The words to mark instead of `highlightQuery` when the query language answered (null: the query as a substring). */
+    /** The words to mark instead of `highlightQuery` when the query language answered (null: the query's phrase). */
     highlightWords: computed(() => resultsWords.value),
     /** The results: the rows the panel is highlighted on (`has`), and the match navigation. A computed, not readonly(): readonly would deep-proxy the typed arrays. */
     matches: computed(() => matches.value),

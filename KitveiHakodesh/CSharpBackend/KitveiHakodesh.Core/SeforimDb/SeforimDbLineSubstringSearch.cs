@@ -7,7 +7,8 @@ namespace KitveiHakodesh.Core.SeforimDb
 {
     /// <summary>
     /// The in-book and commentary-panel search, whole: every line inside the given (book,
-    /// first lineIndex, last lineIndex) ranges that holds the query as a SUBSTRING, with its
+    /// first lineIndex, last lineIndex) ranges that holds the query as a SUBSTRING (several words:
+    /// in order, next to each other - <see cref="SeforimDbLineTextScan.PhraseWords"/>), with its
     /// occurrence count — numbers only, nothing kept.
     ///
     /// ONE matcher decides what matches and how often (<see cref="SeforimDbLineTextScan"/>:
@@ -56,8 +57,10 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
             if (string.IsNullOrWhiteSpace(query) || asTuples.Count == 0) return new List<SeforimDbLineTextScan.RangeHit>();
             // The query normalized and its KMP matcher built ONCE, for whichever path reads the lines.
-            string needle = SeforimDbLineTextScan.NormalizeQuery(query);
-            var matcher = new SeforimDbLineTextScan.Matcher(needle);
+            // Several words are matched in order, next to each other, whatever punctuation stands between them.
+            string[] words = SeforimDbLineTextScan.PhraseWords(query);
+            string needle = string.Join(" ", words);
+            var matcher = new SeforimDbLineTextScan.Matcher(words);
             if (matcher.IsEmpty) return new List<SeforimDbLineTextScan.RangeHit>();
 
             // A single character expands to most of the dictionary: the index takes seconds just
@@ -70,7 +73,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 // list built and thrown away). With several ranges per book (a commentary panel) the span count
                 // over-states the wanted lines, so the exact share check below decides instead.
                 var cappedAtSource = OneRangePerBook(ranges) ? maxCandidates : long.MaxValue;
-                var candidates = index.LinesSearch(query, ranges, cappedAtSource, ct);
+                var candidates = index.LinesSearch(words.Length > 1 ? needle : query, ranges, cappedAtSource, ct);
                 if (candidates.Answered && candidates.LineIds.Length <= maxCandidates)
                     return Confirm(queries, matcher, candidates, ct);
             }

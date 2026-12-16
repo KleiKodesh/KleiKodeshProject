@@ -154,7 +154,7 @@ function reopenOnFailure<T>(call: () => Promise<T>): Promise<T> {
 
 function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renumber(first: number, oldLast: number, newLast: number): void } {
   const source = {
-    markForDisplay: (_block: number, html: string) => props.highlight?.query.trim() ? highlightFastDocViewSearchMatches(html, props.highlight.query, props.highlight.words) : html,
+    markForDisplay: (_block: number, html: string) => props.highlight?.query.trim() ? highlightFastDocViewSearchMatches(html, props.highlight.query, props.highlight.words, { phrase: true }) : html,
     stylesheet: '',                                            // the page's own scoped stylesheet applies (scopeId)
     isRightToLeft: props.summary.isRightToLeft,
     sections: [] as PagedSection[],

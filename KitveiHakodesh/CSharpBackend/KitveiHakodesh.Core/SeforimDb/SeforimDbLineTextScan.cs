@@ -13,7 +13,9 @@ namespace KitveiHakodesh.Core.SeforimDb
     /// counts per line must equal the frontend's, because Enter walks occurrences by number.
     ///
     /// One pass per line: the HTML is walked once and each kept character feeds a KMP
-    /// automaton; no stripped copy is built and nothing is kept past the call.
+    /// automaton; no stripped copy is built and nothing is kept past the call. A query of several
+    /// words (in order, next to each other: <see cref="PhraseWords"/>) gathers the line's text in the
+    /// matcher's reused buffer first. The page's side of it: vue-frontend searchPhrase.ts.
     /// </summary>
     public static class SeforimDbLineTextScan
     {
@@ -38,9 +40,57 @@ namespace KitveiHakodesh.Core.SeforimDb
             return sb.ToString();
         }
 
-        /// <summary>A matcher for one normalized needle, reusable across lines.</summary>
+        /// <summary>
+        /// A plain query's words, normalized: matched IN ORDER, each directly after the previous (only spaces,
+        /// punctuation, an entity or a line-breaking tag between them). Punctuation on the sides where words meet is
+        /// dropped; the query's outer ends stay as typed. Mirror of searchPhraseWords (vue-frontend searchPhrase.ts).
+        /// </summary>
+        public static string[] PhraseWords(string query)
+        {
+            string needle = NormalizeQuery(query).Trim();
+            if (needle.Length == 0) return Array.Empty<string>();
+            string[] tokens = needle.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length == 1) return tokens;
+            var words = new List<string>(tokens.Length);
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                string token = tokens[i];
+                int start = 0, end = token.Length;
+                if (i > 0) while (start < end && !IsWordCharacter(token[start])) start++;
+                // a geresh that closes a word belongs to it (an abbreviation)
+                if (i < tokens.Length - 1) while (end > start && !IsWordCharacter(token[end - 1]) && token[end - 1] != '\'') end--;
+                bool hasLetter = false;
+                for (int at = start; at < end && !hasLetter; at++) hasLetter = IsWordCharacter(token[at]);
+                if (hasLetter) words.Add(token.Substring(start, end - start));
+            }
+            return words.Count > 0 ? words.ToArray() : new[] { needle };
+        }
+
+        private static bool IsWordCharacter(char c) => char.IsLetter(c) || char.IsNumber(c);
+
+        /// <summary>Tags that end a line of text (inline tags separate nothing).</summary>
+        private static readonly HashSet<string> LineBreakTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "br", "p", "div", "li", "ul", "ol", "tr", "td", "th", "table", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "blockquote", "dd", "dt",
+        };
+
+        private static bool IsLineBreakTag(string html, int open, int close)
+        {
+            int start = open + 1;
+            if (start < close && html[start] == '/') start++;
+            int end = start;
+            while (end < close && char.IsAsciiLetterOrDigit(html[end])) end++;
+            return end > start && LineBreakTags.Contains(html.Substring(start, end - start));
+        }
+
+        /// <summary>A matcher for one query, reusable across lines: one normalized needle (a KMP pass, nothing
+        /// buffered), or several words next to each other (<see cref="PhraseWords"/>: the line's text is gathered, then read).</summary>
         public sealed class Matcher
         {
+            private readonly string[]? _words;      // several words; null: the one needle
+            private char[] _text = Array.Empty<char>();
+            private int _length;
+            private readonly List<int> _breaks = new List<int>();   // text positions a line-breaking tag stands before, ascending
             private readonly string _needle;
             private readonly int[] _fail;
             private int _state;
@@ -52,27 +102,85 @@ namespace KitveiHakodesh.Core.SeforimDb
                 _fail = BuildFailure(normalizedNeedle);
             }
 
-            private Matcher(string normalizedNeedle, int[] fail) { _needle = normalizedNeedle; _fail = fail; }
+            /// <summary>A matcher of a plain query's words (<see cref="PhraseWords"/>).</summary>
+            public Matcher(string[] words) : this(string.Join(" ", words))
+            {
+                if (words.Length > 1) { _words = words; _text = new char[1024]; }
+            }
+
+            private Matcher(string normalizedNeedle, int[] fail, string[]? words)
+            {
+                _needle = normalizedNeedle; _fail = fail; _words = words;
+                if (words != null) _text = new char[1024];
+            }
 
             /// <summary>A matcher of the same needle sharing the built failure table, with its own state:
             /// one per thread when pieces are scanned in parallel (the state is not thread-safe).</summary>
-            public Matcher CloneForThread() => new Matcher(_needle, _fail);
+            public Matcher CloneForThread() => new Matcher(_needle, _fail, _words);
 
             public bool IsEmpty => _needle.Length == 0;
 
-            public void Reset() { _state = 0; Count = 0; }
+            public void Reset() { _state = 0; Count = 0; _length = 0; _breaks.Clear(); }
 
             /// <summary>Feeds one normalized character.</summary>
             public void Feed(char c)
             {
+                if (_words != null)
+                {
+                    if (_length == _text.Length) Array.Resize(ref _text, _length * 2);
+                    _text[_length++] = c;
+                    return;
+                }
                 while (_state > 0 && _needle[_state] != c) _state = _fail[_state - 1];
                 if (_needle[_state] == c) _state++;
                 if (_state == _needle.Length)
                 {
                     Count++;
-                    // Overlapping occurrences count, as indexOf(needle, at + 1) does.
-                    _state = _fail[_state - 1];
+                    // Occurrences never overlap: the page marks them so, and Enter walks the marks by number.
+                    _state = 0;
                 }
+            }
+
+            /// <summary>A line-breaking tag stands here.</summary>
+            public void FeedLineBreak() { if (_words != null) _breaks.Add(_length); }
+
+            /// <summary>The line is fed: counts the phrases (a single needle was counted while fed).</summary>
+            public void Finish()
+            {
+                if (_words == null) return;
+                ReadOnlySpan<char> text = _text.AsSpan(0, _length);
+                ReadOnlySpan<char> first = _words[0].AsSpan();
+                int from = 0;
+                while (from < text.Length)
+                {
+                    int at = text.Slice(from).IndexOf(first);
+                    if (at < 0) return;
+                    at += from;
+                    int end = PhraseEnd(text, at + first.Length);
+                    if (end >= 0) Count++;
+                    from = end < 0 ? at + 1 : end;
+                }
+            }
+
+            /// <summary>Where the words after the first end, read from the first word's end; -1 when they do not follow.</summary>
+            private int PhraseEnd(ReadOnlySpan<char> text, int position)
+            {
+                for (int w = 1; w < _words!.Length; w++)
+                {
+                    bool separated = false;
+                    for (; ; position++)
+                    {
+                        if (_breaks.Count > 0 && _breaks.BinarySearch(position) >= 0) separated = true;
+                        if (position >= text.Length) return -1;
+                        char c = text[position];
+                        if (IsWordCharacter(c)) break;
+                        // a quote mark alone does not part two words (it stands inside an abbreviation)
+                        if (c != '"' && c != '\'') separated = true;
+                    }
+                    if (!separated || !text.Slice(position).StartsWith(_words[w].AsSpan())) return -1;
+                    position += _words[w].Length;
+                }
+                return position;
             }
 
             private static int[] BuildFailure(string p)
@@ -100,6 +208,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 {
                     int close = html.IndexOf('>', i + 1);
                     if (close < 0) break;
+                    if (IsLineBreakTag(html, i, close)) matcher.FeedLineBreak();
                     i = close + 1;
                     continue;
                 }
@@ -127,6 +236,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 if (!IsIgnoredMark(ch)) matcher.Feed(FoldChar(ch));
                 i++;
             }
+            matcher.Finish();
             return matcher.Count;
         }
 
@@ -190,6 +300,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             matcher.Reset();
             foreach (char ch in searchText) matcher.Feed(ch);
+            matcher.Finish();
             return matcher.Count;
         }
 

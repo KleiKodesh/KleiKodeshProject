@@ -263,17 +263,16 @@ watch([tocVisible, sideMode], ([open, mode]) => pdf.viewHistory.saveSidePanel(op
 pdf.viewHistory.onRestoreCursorTool((tool) => (handTool.enabled.value = tool === CursorTool.HAND))
 watch(handTool.enabled, (on) => pdf.viewHistory.saveCursorTool(on ? CursorTool.HAND : CursorTool.SELECT), { flush: 'sync' })
 const comments = usePdfComments(pdf, computed(() => tocVisible.value && sideMode.value === 'comments'), notes)
+/** The folder search's query this PDF was opened with, read by that search's rules until the reader edits it. */
+const openedSearch = ref<{ query: string; maxWordDistance: number; requireOrdered: boolean } | null>(null)
 /**
  * The in-document search: done wholly in the service (usePdfDocumentSearch - PDFium, its index beside the app), as
- * FastDocView's; pdf.js only marks the matches on the pages it draws. One plain word: a substring; several words or
- * operator signs: the library search's query language (a folder search's hit opened here keeps that search's options).
+ * FastDocView's; pdf.js only marks the matches on the pages it draws. The typed words are matched in order, next to each
+ * other; operators, and a folder search's query opened here, in the library search's query language.
  */
 const docSearch = usePdfDocumentSearch(pdf, {
   filePath: () => props.filePath ?? props.searchPath ?? null,
-  languageOptions: (text) =>
-    props.initialSearch && props.initialSearch.query.trim() === text.trim()
-      ? props.initialSearch
-      : { maxWordDistance: settingsStore.searchMaxWordDistance, requireOrdered: settingsStore.searchRequireOrdered },
+  openedSearchLanguage: (text) => (openedSearch.value?.query.trim() === text.trim() ? openedSearch.value : null),
 })
 const searchResults = usePdfSearchResults(pdf, docSearch)
 const bookmarksOwner = computed(() => pdfBookmarksKey(props.filePath || props.url || ''))
@@ -407,20 +406,26 @@ function onOrganizerSaved() {
 const searchVisible = ref(false)
 const query = docSearch.query
 function onQueryChange(q: string) {
+  // the bar also reports a text it was given: only another text is an edit
+  if (q.trim() !== query.value.trim()) openedSearch.value = null
   query.value = q
 }
+let takenSearch: typeof props.initialSearch = null
 // A folder search's hit opened here: its query in the open bar (like FastDocView), once the document is loaded.
 watch(
   () => [props.initialSearch, pdf.pdfDocument.value] as const,
   ([search, doc]) => {
-    if (!search || !doc || query.value === search.query) return
+    // once: the document read again (a save) does not bring back a query the reader changed
+    if (!search || !doc || search === takenSearch) return
+    takenSearch = search
     searchVisible.value = true
-    onQueryChange(search.query)
+    openedSearch.value = { ...search }
+    query.value = search.query
   },
   { immediate: true },
 )
 // The bar's text and open state survive a tab switch (issue #416); put back once the document is loaded.
-const findBar = useTabFindBar({ tabId: props.tabId, documentKey: props.filePath ?? props.url, query, visible: searchVisible })
+const findBar = useTabFindBar({ tabId: props.tabId, documentKey: props.filePath ?? props.url, query, visible: searchVisible, language: openedSearch })
 const stopFindBarRestore = watch(() => pdf.pdfDocument.value, (doc) => {
   if (!doc) return
   if (!props.initialSearch) findBar.restore()
@@ -428,6 +433,7 @@ const stopFindBarRestore = watch(() => pdf.pdfDocument.value, (doc) => {
 }, { immediate: true })
 function closeSearch() {
   searchVisible.value = false
+  openedSearch.value = null
   docSearch.clear()
   container.value?.focus({ preventScroll: true })
 }

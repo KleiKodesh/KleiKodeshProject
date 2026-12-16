@@ -2,9 +2,9 @@ import { computed, watch } from 'vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useBookCleanTextOptions } from '../useBookCleanTextOptions'
 import { useBookFont } from '../useBookFont'
-import { removeDiacriticsForSearch, stripHtmlForSearch, isSearchIgnoredMark, cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
+import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
-import { highlightSearchWords } from '@/utils/searchMatchHighlight'
+import { highlightSearchPhrase, highlightSearchWords } from '@/utils/searchMatchHighlight'
 import { censorDivineNames } from '@/utils/censorDivineNames'
 import { applyUserHighlights, applyUserNoteMarkers, setCurrentMark, annotationOffsetLength, contentInAnnotationOffsetSpace } from '../lines/useBookViewLineRenderer'
 import { applyWordLinkAnchors, wordLinkAnchorsSig } from '../lines/wordLinkAnchors'
@@ -82,78 +82,6 @@ export function useCommentaryRender(
     return `${highlightsSig}|${notesSig}|${anchorsSig}|${lineNotesKey}`
   }
 
-  function highlightMatches(
-    content: string,
-    query: string,
-  ): string {
-    const q = removeDiacriticsForSearch(query.trim())
-    if (!q) return content
-
-    const stripped = stripHtmlForSearch(content)
-    if (!stripped.includes(q)) return content
-
-    const matchStarts = new Set<number>()
-    let idx = 0
-    while ((idx = stripped.indexOf(q, idx)) !== -1) {
-      matchStarts.add(idx)
-      idx++
-    }
-
-    const out: string[] = []
-    let strippedPos = 0,
-      inTag2 = false,
-      inMatch = false,
-      matchCount = 0
-    let i = 0
-    while (i < content.length) {
-      const ch = content[i]!
-      if (ch === '<') { inTag2 = true; out.push(ch); i++; continue }
-      if (ch === '>') { inTag2 = false; out.push(ch); i++; continue }
-      if (inTag2) { out.push(ch); i++; continue }
-
-      if (ch === '&') {
-        let entityEnd = -1
-        for (let j = i + 1; j < content.length && j <= i + 12; j++) {
-          const c = content[j]!
-          if (c === ';') { entityEnd = j; break }
-          if (c === ' ' || c === '\t' || c === '\n' || c === '<') break
-        }
-        if (entityEnd !== -1) {
-          if (!inMatch && matchStarts.has(strippedPos)) {
-            out.push('<mark class="search-match">')
-            inMatch = true
-            matchCount = 0
-          }
-          for (let j = i; j <= entityEnd; j++) out.push(content[j]!)
-          i = entityEnd + 1
-          if (inMatch && ++matchCount === q.length) {
-            out.push('</mark>')
-            inMatch = false
-          }
-          strippedPos++
-          continue
-        }
-      }
-
-      const isDiacritic = isSearchIgnoredMark(ch)
-      if (!isDiacritic && matchStarts.has(strippedPos) && !inMatch) {
-        out.push('<mark class="search-match">')
-        inMatch = true
-        matchCount = 0
-      }
-      out.push(ch)
-      if (!isDiacritic) {
-        if (inMatch && ++matchCount === q.length) {
-          out.push('</mark>')
-          inMatch = false
-        }
-        strippedPos++
-      }
-      i++
-    }
-    return out.join('')
-  }
-
   function renderContent(
     content: string,
     flatIndex: number,
@@ -213,7 +141,7 @@ export function useCommentaryRender(
       if (lineNotes.length) result = applyUserNoteMarkers(result, lineNotes)
     }
 
-    if (rowQuery) result = rowWords ? highlightSearchWords(result, rowWords) : highlightMatches(result, searchQuery!)
+    if (rowQuery) result = rowWords ? highlightSearchWords(result, rowWords) : highlightSearchPhrase(result, searchQuery!)
 
     // Inline notes without a marker: one empty end-of-line marker, after every offset walk.
     if (lineId != null) result = appendUnmarkedNotesMarker(result, getLineNotesForLine?.(lineId) ?? [])

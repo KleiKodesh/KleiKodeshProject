@@ -4,7 +4,7 @@ import { WindowedScroller } from 'vue-windowed-scroller'
 import type { FastDocViewIndexedNote } from './useFastDocViewNotes'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
-import { highlightSearchMatches, highlightSearchWords } from '@/utils/searchMatchHighlight'
+import { highlightSearchMatches, highlightSearchPhrase, highlightSearchWords } from '@/utils/searchMatchHighlight'
 import type { WindowedScrollerApi } from 'vue-windowed-scroller'
 import { vFastDocViewTabs } from './fastDocViewTabs'
 
@@ -38,6 +38,8 @@ const props = defineProps<{
   searchQuery?: string
   /** The words a query language matched in the notes (marked instead of the typed query); null = a substring search. */
   searchWords?: readonly string[] | null
+  /** The query is matched as a phrase (useFastDocViewSearch's `phrase`); else literally. */
+  searchPhrase?: boolean
 }>()
 const emit = defineEmits<{
   goToReference: [note: FastDocViewIndexedNote]
@@ -107,6 +109,7 @@ function bodyHtml(note: FastDocViewIndexedNote, title: string): string {
   // the picture sources last (never searched).
   const html = !props.searchQuery?.trim() ? cleaned
     : props.searchWords ? highlightSearchWords(cleaned, props.searchWords, { ignoreCase: true })
+    : props.searchPhrase ? highlightSearchPhrase(cleaned, props.searchQuery, { ignoreCase: true, withinLine: true })
     : highlightSearchMatches(cleaned, props.searchQuery, { ignoreCase: true })
   return props.withPictureSources ? props.withPictureSources(html) : html
 }

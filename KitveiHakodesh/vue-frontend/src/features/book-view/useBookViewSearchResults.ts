@@ -2,7 +2,7 @@ import { computed, ref, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ftsSnippetTexts, getLinesByIndexes, getTocPathsForLines } from '@/webview-host/seforimApi'
 import { plainTextOfRaw } from '@/features/full-text-search/fullTextSearchSnippets'
-import { highlightSearchMatches, highlightSearchWords } from '@/utils/searchMatchHighlight'
+import { highlightSearchPhrase, highlightSearchWords } from '@/utils/searchMatchHighlight'
 import { SNIPPET_SHORT_CHARS, plainTextOfHtml, snippetFromMarkedHtml } from '@/utils/searchSnippet'
 import type { SearchMatchIndex } from '@/utils/searchMatchIndex'
 import type { ReaderSearchSnippet } from '@/components/sideBar/readerSideBarTypes'
@@ -138,7 +138,7 @@ export function useBookViewSearchResults(options: {
     if (marked === undefined) {
       // Language mode marks the matched words (as the line renderer does), never the typed query.
       const words = options.resultsWords.value
-      marked = words ? highlightSearchWords(info.content, words) : highlightSearchMatches(info.content, options.resultsQuery.value)
+      marked = words ? highlightSearchWords(info.content, words) : highlightSearchPhrase(info.content, options.resultsQuery.value)
       markedCache.set(match.row, marked)
     }
     return snippetFromMarkedHtml(marked, match.occurrence, info.context)

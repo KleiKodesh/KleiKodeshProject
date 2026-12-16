@@ -298,17 +298,17 @@ public sealed class Dispatcher(
                 case "fastDocViewSearch":
                 {
                     var a = MsgPack.De<FastDocViewSearchArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Search(a.DocumentId, a.Query, a.MatchCase, a.FromBlock, a.MaxBlocks, a.Language, a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered)));
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Search(a.DocumentId, a.Query, a.MatchCase, a.FromBlock, a.MaxBlocks, a.Language, a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered, a.Phrase)));
                 }
                 case "fastDocViewSearchBlocks":
                 {
                     var a = MsgPack.De<FastDocViewSearchBlocksArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SearchBlocks(a.DocumentId, a.Query, a.MatchCase, a.Blocks ?? [])));
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SearchBlocks(a.DocumentId, a.Query, a.MatchCase, a.Blocks ?? [], a.Phrase)));
                 }
                 case "fastDocViewSearchNotes":
                 {
                     var a = MsgPack.De<FastDocViewSearchNotesArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SearchNotes(a.DocumentId, a.Query, a.MatchCase, a.FromNote, a.MaxNotes, a.Language, a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered)));
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SearchNotes(a.DocumentId, a.Query, a.MatchCase, a.FromNote, a.MaxNotes, a.Language, a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered, a.Phrase)));
                 }
                 case "fastDocViewBookmark":
                 {

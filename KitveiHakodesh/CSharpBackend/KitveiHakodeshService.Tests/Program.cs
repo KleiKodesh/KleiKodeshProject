@@ -78,6 +78,7 @@ for (int i = 0; i < args.Length; i++)
         case "--dict-lookup": return KitveiHakodeshService.Tests.DictionaryLookupCheck.Run(args.Skip(i + 1).ToArray());
         case "--toratemet-realcheck": return KitveiHakodeshService.Tests.ToratEmetNamesCheck.RealCheck();
         case "--toratemet-selftest": return KitveiHakodeshService.Tests.ToratEmetNamesCheck.Run() == 0 ? 0 : 1;
+        case "--line-phrase-selftest": return KitveiHakodeshService.Tests.LinePhraseMatchCheck.Run(args[++i]) == 0 ? 0 : 1;
         case "--userspace-selftest": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Run() == 0 ? 0 : 1;
         case "--userspace-bench": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Bench(args[++i], args[++i], args.Skip(i + 1).ToArray());
         case "--files-golden": return KitveiHakodeshService.Tests.FilesGoldenRig.Run(args[++i], args[++i], args[++i]);

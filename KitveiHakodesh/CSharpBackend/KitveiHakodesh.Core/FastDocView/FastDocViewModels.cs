@@ -133,6 +133,8 @@ public sealed class FastDocViewSearchBlocksArgs
     public string Query { get; set; } = "";
     public bool MatchCase { get; set; }
     public int[] Blocks { get; set; } = [];
+    /// <summary>As on <see cref="FastDocViewSearchArgs"/>.</summary>
+    public bool Phrase { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -146,6 +148,9 @@ public sealed class FastDocViewSearchArgs
     /// <summary>Read the query in the library search's language (wildcards, fuzzy words, several words...) instead of as a
     /// substring - a folder search's hit opened with its query. A single plain word stays a substring either way.</summary>
     public bool Language { get; set; }
+    /// <summary>Plain text of several words: in order, next to each other, whatever punctuation stands between them (the reader's
+    /// search; false = the typed text literally, as the editing mode asks).</summary>
+    public bool Phrase { get; set; }
     /// <summary>The language's word distance (null = no limit) and word order.</summary>
     public int? MaxWordDistance { get; set; }
     public bool RequireOrdered { get; set; }
@@ -160,6 +165,8 @@ public sealed class FastDocViewSearchNotesArgs
     public bool MatchCase { get; set; }
     public int FromNote { get; set; }
     public int MaxNotes { get; set; }
+    /// <summary>As on <see cref="FastDocViewSearchArgs"/>.</summary>
+    public bool Phrase { get; set; }
     /// <summary>As on <see cref="FastDocViewSearchArgs"/>: read the query in the library search's language.</summary>
     public bool Language { get; set; }
     public int? MaxWordDistance { get; set; }

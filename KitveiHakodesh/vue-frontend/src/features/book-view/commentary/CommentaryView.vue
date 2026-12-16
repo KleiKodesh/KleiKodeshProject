@@ -1371,12 +1371,14 @@ html[data-fixed-line-height='true'] .line :deep(.word-link-marker) {
 .line-no-text {
   color: var(--text-secondary);
 }
-.line :deep(mark.search-match) {
+.line :deep(mark.search-match),
+.line :deep(mark.search-match-continued) {
   background: rgba(255, 165, 0, 0.4);
   color: inherit;
   border-radius: 2px;
 }
-.line :deep(mark.search-match.current) {
+.line :deep(mark.search-match.current),
+.line :deep(mark.search-match-continued.current) {
   background: rgba(255, 165, 0, 0.9);
   color: #000;
 }

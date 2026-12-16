@@ -1,4 +1,5 @@
 import { removeDiacriticsForSearch, stripHtmlForSearch, isSearchIgnoredMark } from '@/utils/hebrewTextProcessing'
+import { findSearchPhrase, type SearchPhraseOptions } from '@/utils/searchPhrase'
 
 /**
  * Wraps every occurrence of `query` in an HTML fragment in <mark class="search-match">, with the
@@ -25,6 +26,16 @@ export function highlightSearchWords(
   options: { ignoreCase?: boolean } = {},
 ): string {
   return highlightNeedles(content, words, true, options)
+}
+
+/**
+ * The same marking for an in-document search's plain query (book, commentary, FastDocView's reader): its words in order, next to each other
+ * (searchPhrase.ts), ONE match per phrase. A match that crosses a tag is marked in parts (the later ones
+ * SEARCH_MATCH_CONTINUED_CLASS), so the HTML stays well nested and the whole phrase is marked.
+ */
+export function highlightSearchPhrase(content: string, query: string, options: SearchPhraseOptions & { splitAtTags?: boolean } = {}): string {
+  const matchLengths = findSearchPhrase(content, query, options)
+  return matchLengths.size ? markMatches(content, matchLengths, options.splitAtTags ?? true) : content
 }
 
 const WORD_CHARACTER = /[\p{L}\p{N}]/u
@@ -59,17 +70,41 @@ function highlightNeedles(
       idx++
     }
   }
-  if (!matchLengths.size) return content
+  return matchLengths.size ? markMatches(content, matchLengths, false) : content
+}
+
+/** `content` with each match (start in the stripped text -> length) in a <mark>; `splitAtTags`: a mark never spans a tag. */
+function markMatches(content: string, matchLengths: ReadonlyMap<number, number>, splitAtTags: boolean): string {
   let matchLength = 0
+  // Split marks: which match is open (its number), where its first <mark> is in `out`, and whether a tag closed its mark.
+  let matchNumber = -1
+  let firstMarkAt = 0
+  let markSuspended = false
 
   const out: string[] = []
   let strippedPos = 0,
     inTag2 = false,
     inMatch = false,
     matchStrippedCount = 0
+  const openMark = () => {
+    matchNumber++
+    firstMarkAt = out.length
+    out.push('<mark class="search-match">')
+    inMatch = true
+    matchStrippedCount = 0
+    matchLength = matchLengths.get(strippedPos)!
+  }
+  /** Before a kept character of a match whose mark a tag closed: the match goes on in a mark of its own. */
+  const resumeMark = () => {
+    if (!markSuspended) return
+    markSuspended = false
+    out[firstMarkAt] = `<mark class="search-match" data-search-part="${matchNumber}">`
+    out.push(`<mark class="${SEARCH_MATCH_CONTINUED_CLASS}" data-search-part="${matchNumber}">`)
+  }
   let i = 0
   while (i < content.length) {
     const ch = content[i]!
+    if (ch === '<' && splitAtTags && inMatch && !markSuspended) { out.push('</mark>'); markSuspended = true }
     if (ch === '<') { inTag2 = true; out.push(ch); i++; continue }
     if (ch === '>') { inTag2 = false; out.push(ch); i++; continue }
     if (inTag2) { out.push(ch); i++; continue }
@@ -84,12 +119,8 @@ function highlightNeedles(
       }
       if (entityEnd !== -1) {
         // Real entity — emit it atomically, never open/close a mark inside it.
-        if (!inMatch && matchLengths.has(strippedPos)) {
-          out.push('<mark class="search-match">')
-          inMatch = true
-          matchStrippedCount = 0
-          matchLength = matchLengths.get(strippedPos)!
-        }
+        if (!inMatch && matchLengths.has(strippedPos)) openMark()
+        else resumeMark()
         for (let j = i; j <= entityEnd; j++) out.push(content[j]!)
         i = entityEnd + 1
         if (inMatch && ++matchStrippedCount === matchLength) {
@@ -103,12 +134,8 @@ function highlightNeedles(
     }
 
     const isDiacritic = isSearchIgnoredMark(ch)
-    if (!isDiacritic && matchLengths.has(strippedPos) && !inMatch) {
-      out.push('<mark class="search-match">')
-      inMatch = true
-      matchStrippedCount = 0
-      matchLength = matchLengths.get(strippedPos)!
-    }
+    if (!isDiacritic && matchLengths.has(strippedPos) && !inMatch) openMark()
+    else resumeMark()
     out.push(ch)
     if (!isDiacritic) {
       if (inMatch && ++matchStrippedCount === matchLength) {
@@ -123,8 +150,9 @@ function highlightNeedles(
 }
 
 /**
- * A match's later part where it had to be split (the FastDocView page's phonetic guides, read guide first but drawn base
- * first): not counted as a match; it shares its first mark's `data-search-part` and is current with it.
+ * A match's later part where it had to be split: at a tag inside it (highlightSearchPhrase), or in the FastDocView page's phonetic
+ * guides, read guide first but drawn base first. Not counted as a match; it shares its first mark's `data-search-part` and is
+ * current with it.
  */
 export const SEARCH_MATCH_CONTINUED_CLASS = 'search-match-continued'
 

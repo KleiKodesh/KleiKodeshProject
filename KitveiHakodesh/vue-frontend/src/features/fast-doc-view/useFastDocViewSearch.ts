@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { FastDocViewApi, FastDocViewSearchLanguage, FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
+import { searchPhraseWords } from '@/utils/searchPhrase'
 
 /** Blocks the service scans per search call (it stops sooner at the end of the known blocks): the service's own
  * cap (FastDocViewOpenDocuments.MaxBlocksPerSearch), so a scan takes as few round trips as the service allows. */
@@ -31,6 +32,8 @@ export interface FastDocViewSearchOptions {
   isIndexComplete?: () => boolean
   /** The query language's options for this query text (a folder search's hit opened with its query), or null for the plain substring search. */
   language?: (text: string) => FastDocViewSearchLanguage | null
+  /** Plain text of several words: matched in order, next to each other, whatever punctuation is between (searchPhrase.ts). Omitted: literally as typed. */
+  phrase?: boolean
   /** A failed step: reopens on a "source changed" error (true), else false - useFastDocViewDocument's reopenIfSourceChanged. */
   reopenIfSourceChanged?: (caught: unknown, documentId: string) => Promise<boolean>
   /**
@@ -95,8 +98,8 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
   const searchStep = (documentId: string, text: string, from: number, max: number) =>
     options.stepper ? options.stepper(documentId, text, from, max)
     : options.scope === 'notes'
-      ? options.api.searchNotes(documentId, text, false, from, max, options.language?.(text) ?? null)
-      : options.api.search(documentId, text, false, from, max, options.language?.(text) ?? null)
+      ? options.api.searchNotes(documentId, text, false, from, max, options.language?.(text) ?? null, options.phrase)
+      : options.api.search(documentId, text, false, from, max, options.language?.(text) ?? null, options.phrase)
 
   /** A step's matched words joined to those found so far; a new list is published only when a word was new. */
   function noteWords(step: FastDocViewSearchStep): FastDocViewSearchStep {
@@ -244,6 +247,9 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
     return runs
   }
 
+  /** The text as it is matched: a text that contains the previous one's can only match where that one did. */
+  const matchedText = (text: string) => options.phrase ? searchPhraseWords(text).join(' ') : text.trim()
+
   async function run(text: string) {
     const previousRun = lastFullRun
     lastFullRun = null
@@ -277,7 +283,7 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
     const isFinal = options.isIndexComplete?.() ?? true
     // Typed on from a finished plain search: only its hit blocks can match the longer text.
     const narrowedBlocks = previousRun && isPlain && isFinal && previousRun.documentId === documentId && text.trim() !== previousRun.text.trim() &&
-      text.includes(previousRun.text.trim()) ? previousRun.hitBlocks : null
+      matchedText(previousRun.text) !== '' && matchedText(text).includes(matchedText(previousRun.text)) ? previousRun.hitBlocks : null
     const narrowedRuns = narrowedBlocks && !searchBlocks ? blockRuns(narrowedBlocks) : null
     if (narrowedBlocks && (searchBlocks || narrowedRuns!.length <= MAX_NARROWED_RUNS)) {
       try {
@@ -294,7 +300,7 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
         if (searchBlocks) {
           // the previous hit blocks, however widely spread: one block-list call per BLOCK_LIST_MAX blocks
           for (let first = 0; first < narrowedBlocks.length; first += BLOCK_LIST_MAX) {
-            const step = await searchBlocks(documentId, text, false, narrowedBlocks.slice(first, first + BLOCK_LIST_MAX))
+            const step = await searchBlocks(documentId, text, false, narrowedBlocks.slice(first, first + BLOCK_LIST_MAX), options.phrase)
             if (!isCurrent()) return
             take(step)
           }

@@ -1,4 +1,4 @@
-import { highlightSearchMatches, highlightSearchWords, SEARCH_MATCH_CONTINUED_CLASS } from '@/utils/searchMatchHighlight'
+import { highlightSearchMatches, highlightSearchPhrase, highlightSearchWords, SEARCH_MATCH_CONTINUED_CLASS } from '@/utils/searchMatchHighlight'
 
 /**
  * The class FastDocView gives the span holding a phonetic guide's rest after its comma, on the base line
@@ -45,7 +45,7 @@ const HEAD_MARK = '<mark class="search-match">'
  * unmarked (and with a ruby, closes the ruby early). The first marks are numbered in reading order, which setCurrentMark
  * follows, since the page order of guide and base differs.
  */
-export function highlightFastDocViewSearchMatches(html: string, query: string, words: readonly string[] | null = null): string {
+export function highlightFastDocViewSearchMatches(html: string, query: string, words: readonly string[] | null = null, options: { phrase?: boolean } = {}): string {
   const unshown: string[] = []
   const visible = html.includes(UNSHOWN_ATTRIBUTE) ? withoutUnshown(html, unshown) : html
   const shown = visible.includes(VISIBILITY_ATTRIBUTE) ? withoutInvisibleText(visible, unshown) : visible
@@ -58,7 +58,10 @@ export function highlightFastDocViewSearchMatches(html: string, query: string, w
     return `<ruby>${guide}${SPLIT}${COMMA_OPEN},${COMMA_CLOSE}${rest}${HIDDEN(hidden.length - 1)}</ruby>`
   })
   // `words` (not null): the words a query language matched (wildcards, fuzzy...), marked instead of the typed text - none yet, none marked
-  const marked = words ? highlightSearchWords(reading, words, { ignoreCase: true }) : highlightSearchMatches(reading, query, { ignoreCase: true })
+  // `phrase`: the typed words in order, next to each other, as the document's own search finds them; else the text literally
+  const marked = words ? highlightSearchWords(reading, words, { ignoreCase: true })
+    : options.phrase ? highlightSearchPhrase(reading, query, { ignoreCase: true, withinLine: true, splitAtTags: false })
+    : highlightSearchMatches(reading, query, { ignoreCase: true })
   if (marked === reading) return html
 
   const placed = splitMarksAtTags(marked)

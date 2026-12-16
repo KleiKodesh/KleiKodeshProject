@@ -2,7 +2,7 @@ import { computed } from 'vue'
 import { reanchorNotesByQuote } from './noteReanchor'
 import { removeDiacriticsForSearch, stripHtmlForSearch, isSearchIgnoredMark } from '@/utils/hebrewTextProcessing'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
-import { highlightSearchMatches as highlightMatches, highlightSearchWords } from '@/utils/searchMatchHighlight'
+import { highlightSearchPhrase, highlightSearchWords } from '@/utils/searchMatchHighlight'
 import { censorDivineNames } from '@/utils/censorDivineNames'
 import { argbToCssColor, highlightColorToThemeColor } from '../lines/bookViewAnnotationColors'
 import { applyWordLinkAnchors, wordLinkAnchorsSig } from './wordLinkAnchors'
@@ -658,7 +658,7 @@ export function useBookViewLineRenderer(
     }
 
     const lineQuery = searchQueryFor(lineIndex)
-    if (lineQuery && !snippetMarked) content = p.searchWords ? highlightSearchWords(content, p.searchWords) : highlightMatches(content, lineQuery)
+    if (lineQuery && !snippetMarked) content = p.searchWords ? highlightSearchWords(content, p.searchWords) : highlightSearchPhrase(content, lineQuery)
 
     // Inline notes without a marker in the text get one empty marker at the line's end,
     // AFTER every offset walk: it holds no text, so no offset before it moves.

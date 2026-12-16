@@ -1,13 +1,15 @@
 import { ref, shallowRef, computed, watch, onScopeDispose, readonly } from 'vue'
-import { removeDiacriticsForSearch } from '@/utils/hebrewTextProcessing'
 import { cancelLinesSubstringSearch, linesLanguageSearch, linesSubstringSearch, type LinesSearchLanguageOptions } from '@/webview-host/seforimApi'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
 import { logged } from '@/utils/errorLog'
-import { needsSearchLanguage } from '@/utils/searchLanguage'
+import { documentSearchLanguage } from '@/utils/searchLanguage'
+import { searchPhraseWords } from '@/utils/searchPhrase'
 
 /**
- * In-book search: every occurrence of the query as a SUBSTRING of the book's text
- * (diacritics and markup ignored), in reading order.
+ * In-book search: every place the typed words stand IN ORDER, next to each other, in the book's text
+ * (part of a word is enough; diacritics, markup and the punctuation between words ignored), in reading order.
+ * Two queries go to the library search's query language instead: a library search's own query, opened with its
+ * result and not edited since (that search's rules, or the opened line might not match), and text with operators.
  *
  * The service does the whole search (linesSubstringSearch): it narrows with the full-text
  * index when it can and confirms or scans the text natively, with the same normalization
@@ -33,8 +35,8 @@ export function useBookViewSearch(options: {
   /** The book's line count — how far a search reaches. */
   lineCount: () => number
   currentLineIndex: () => number
-  /** The query language's word distance / order for this text (a library search's hit opened with its query uses that search's options). */
-  language?: (text: string) => LinesSearchLanguageOptions
+  /** The library search's word distance / order when this text is the query it opened the book with, unedited; else null. */
+  openedSearchLanguage?: (text: string) => LinesSearchLanguageOptions | null
 }) {
   const query = ref('')
   // The query a search runs for, settled: a keystroke waits DEBOUNCE_MS for the next one,
@@ -131,7 +133,8 @@ export function useBookViewSearch(options: {
   async function runScan(scanQuery: string) {
     const token = ++currentScanToken
     const isStale = () => token !== currentScanToken
-    const needle = removeDiacriticsForSearch(scanQuery.trim())
+    // The words as they are matched: a query whose words contain the previous one's can be narrowed from it.
+    const needle = searchPhraseWords(scanQuery).join(' ')
     const bookId = options.bookId()
     const total = options.lineCount()
 
@@ -147,10 +150,11 @@ export function useBookViewSearch(options: {
     const versionId = options.activeVersionId() ?? 0
     cancelStaleWholeSearch({ key, needle })
 
-    // Several words or operator signs: the library search's query language over the whole
-    // book (the service answers the lines, their matched-word counts and the matched words).
-    if (needsSearchLanguage(scanQuery)) {
-      const answer = await linesLanguageSearch(scanQuery, [{ bookId, firstLineIndex: 0, lastLineIndex: total - 1 }], versionId, options.language?.(scanQuery) ?? {})
+    // The library search's query language over the whole book (the service answers the lines,
+    // their matched-word counts and the matched words).
+    const language = documentSearchLanguage(scanQuery, options.openedSearchLanguage?.(scanQuery) ?? null)
+    if (language) {
+      const answer = await linesLanguageSearch(scanQuery, [{ bookId, firstLineIndex: 0, lastLineIndex: total - 1 }], versionId, language)
         .catch(logged('useBookViewSearch: linesLanguageSearch', null))
       if (isStale() || !answer) return
       if (answer.language) {
@@ -259,7 +263,7 @@ export function useBookViewSearch(options: {
      * search behind it.
      */
     highlightQuery: readonly(resultsQuery),
-    /** The words to mark instead of `highlightQuery` when the query language answered (null: mark the query as a substring). */
+    /** The words to mark instead of `highlightQuery` when the query language answered (null: mark the query's phrase). */
     highlightWords: computed(() => resultsWords.value),
     /** The results: the lines the text is highlighted on (`has`), and the match navigation. */
     // A computed, not readonly(): readonly would wrap the typed arrays in a deep proxy.

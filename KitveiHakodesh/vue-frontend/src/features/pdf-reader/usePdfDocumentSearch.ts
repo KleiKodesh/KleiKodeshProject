@@ -1,7 +1,8 @@
 import { ref, watch } from 'vue'
 import { useFastDocViewSearch } from '@/features/fast-doc-view/useFastDocViewSearch'
 import type { FastDocViewApi, FastDocViewSearchLanguage } from '@/webview-host/fastDocViewApi'
-import { needsSearchLanguage } from '@/utils/searchLanguage'
+import { documentSearchLanguage } from '@/utils/searchLanguage'
+import { searchPhrasePattern, searchPhraseWords } from '@/utils/searchPhrase'
 import { logged } from '@/utils/errorLog'
 import { pdfDocumentSearchApi } from './pdfDocumentSearch'
 import type { PdfScroller } from './usePdfScroller'
@@ -13,6 +14,8 @@ export interface PdfMatchMarks {
   ensurePageMatches(pageIndex: number): Promise<boolean>
   selectMatch(pageIndex: number, occurrence: number): Promise<void>
   clearMatches(): void
+  /** Finds the query in one page's text; pdf.js calls it per page, and it may be replaced. */
+  match(query: string | string[], pageContent: string, pageIndex: number): { index: number; length: number }[] | undefined
   readonly pageMatches: number[][]
   readonly pageMatchesLength: number[][]
 }
@@ -20,8 +23,8 @@ export interface PdfMatchMarks {
 export interface PdfDocumentSearchOptions {
   /** The PDF's file on disk (the service reads it); null: no search (nothing to read). */
   filePath: () => string | null
-  /** The query language's options for this text (several words or operator signs), as the book view reads it. */
-  languageOptions: (text: string) => FastDocViewSearchLanguage
+  /** The folder search's options when this text is the query it opened the PDF with, unedited; else null. */
+  openedSearchLanguage: (text: string) => FastDocViewSearchLanguage | null
 }
 
 /**
@@ -37,10 +40,23 @@ export function usePdfDocumentSearch(pdf: PdfScroller, options: PdfDocumentSearc
     api: pdfDocumentSearchApi as FastDocViewApi,
     documentId: options.filePath,
     currentBlock: () => Math.max(0, pdf.pageNumber.value - 1),
-    language: (text) => (needsSearchLanguage(text) ? options.languageOptions(text) : null),
+    language: (text) => documentSearchLanguage(text, options.openedSearchLanguage(text)),
+    phrase: true,
     // the service's page cap per step (PdfDocumentSearch.MaxPagesPerStep)
     blocksPerStep: 500,
   })
+
+  /** The words of a plain search of several, marked as the service matched them: in order, next to each other, one mark per match. */
+  let markedPhrase: RegExp | null = null
+  /** The typed text as the service matched it: one word alone loses the punctuation typed after it ("word -"). */
+  const plainQueryOf = (text: string) => {
+    const words = searchPhraseWords(text)
+    return words.length === 1 ? words[0]! : text.trim()
+  }
+  const matchQuery = marks.match.bind(marks)
+  marks.match = (query, pageContent, pageIndex) => markedPhrase
+    ? Array.from(pageContent.matchAll(markedPhrase), (found) => ({ index: found.index, length: found[0].length }))
+    : matchQuery(query, pageContent, pageIndex)
 
   /** Bumped whenever the controller is given a new search to mark (its found matches start over). */
   const marksGeneration = ref(0)
@@ -60,12 +76,13 @@ export function usePdfDocumentSearch(pdf: PdfScroller, options: PdfDocumentSearc
       }
       // A language search marks the words it matched (a step may add some); a plain one the typed text.
       // the query the shown results belong to, never the text still being typed
-      const query: string | string[] = isLanguage ? [...words] : search.resultsQuery.value.trim()
+      const query: string | string[] = isLanguage ? [...words] : plainQueryOf(search.resultsQuery.value)
       const key = JSON.stringify(query)
       const rows = Array.from(matches.rows)
       if (key !== shownKey) {
         shownKey = key
         shownPages = new Set(rows)
+        markedPhrase = typeof query === 'string' ? searchPhrasePattern(query) : null
         marks.showMatches({ query, pages: rows, entireWord: isLanguage })
         marksGeneration.value++
         return

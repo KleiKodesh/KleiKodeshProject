@@ -40,9 +40,10 @@ public sealed class PdfDocumentSearchResult
 /// <summary>
 /// The PDF reader's in-document search, in the service: the page texts are read with PDFium step by step (nothing saved
 /// or kept), never from the reader's pdf.js, so a search never competes with
-/// drawing the pages. One plain word: every occurrence as a substring, with the book view's normalization
-/// (<see cref="SeforimDbLineTextScan"/>); several words or operator signs: the library search's query language, the same
-/// compiled query as the folder search and FastDocView (<see cref="UserSpaceFolderSearchQuery"/>).
+/// drawing the pages. Plain text: every place its words stand in order, next to each other (one word: a substring), matched as
+/// the book view matches (<see cref="SeforimDbLineTextScan.PhraseWords"/>); asked for (<see cref="PdfDocumentSearchArgs.Language"/>:
+/// operators, or a folder search's query opened with its hit): the library search's query language, the same compiled query
+/// as the folder search and FastDocView (<see cref="UserSpaceFolderSearchQuery"/>).
 /// </summary>
 public static class PdfDocumentSearch
 {
@@ -65,9 +66,7 @@ public static class PdfDocumentSearch
         UserSpaceFolderSearchQuery? compiled = language
             ? UserSpaceFolderSearchQuery.TryCompile(query ?? "", maxWordDistance, requireOrdered, collectWords: true)
             : null;
-        string needle = compiled is null ? SeforimDbLineTextScan.NormalizeQuery(query ?? "") : "";
-        if (!matchCase) needle = needle.ToLowerInvariant();
-        SeforimDbLineTextScan.Matcher? matcher = needle.Length > 0 ? new SeforimDbLineTextScan.Matcher(needle) : null;
+        SeforimDbLineTextScan.Matcher? matcher = compiled is null ? PlainMatcher(query, matchCase) : null;
 
         // Pages in small reads, the step ending after StepBudgetMs: the first answer (the page in view) comes back at once.
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -105,6 +104,14 @@ public static class PdfDocumentSearch
         };
     }
 
+    /// <summary>The matcher of plain text (its words in order, next to each other); null when there is nothing to match.</summary>
+    private static SeforimDbLineTextScan.Matcher? PlainMatcher(string? query, bool matchCase)
+    {
+        string[] words = SeforimDbLineTextScan.PhraseWords(query ?? "");
+        if (!matchCase) for (int i = 0; i < words.Length; i++) words[i] = words[i].ToLowerInvariant();
+        return words.Length > 0 ? new SeforimDbLineTextScan.Matcher(words) : null;
+    }
+
     /// <summary>
     /// A plain search over the listed 0-based pages only (ascending; others skipped): a query typed on from a finished
     /// search can match only on the previous query's hit pages, so only those are read again. One call, all listed pages.
@@ -112,13 +119,10 @@ public static class PdfDocumentSearch
     public static PdfDocumentSearchResult SearchPages(string path, string query, bool matchCase, int[] pages, CancellationToken cancel = default)
     {
         int pageCount = PdfiumOpenFiles.Use(path, PdfiumNative.GetPageCount);
-        string needle = SeforimDbLineTextScan.NormalizeQuery(query ?? "");
-        if (!matchCase) needle = needle.ToLowerInvariant();
         var hits = new List<int>();
         var counts = new List<int>();
-        if (needle.Length > 0)
+        if (PlainMatcher(query, matchCase) is { } matcher)
         {
-            var matcher = new SeforimDbLineTextScan.Matcher(needle);
             var listed = new List<int>(pages.Length);
             foreach (int page in pages)
                 if (page >= 0 && page < pageCount && (listed.Count == 0 || page > listed[^1])) listed.Add(page);

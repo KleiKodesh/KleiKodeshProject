@@ -17,6 +17,7 @@ interface PdfDocumentSearchResult {
  * pages with PDFium per step and keeps nothing. pdf.js never reads page text for it - the reader only marks the words
  * on the pages it draws. Shaped as FastDocView's search API (a page is a "block"), so useFastDocViewSearch drives it:
  * the same steps, count, Enter / Shift+Enter and syntax; a query typed on searches only the previous hit pages.
+ * Plain text is always matched as a phrase here (searchPhrase.ts).
  * `documentId` is the PDF's file path.
  */
 export const pdfDocumentSearchApi: Pick<FastDocViewApi, 'search' | 'searchBlocks' | 'searchNotes'> = {

@@ -201,12 +201,13 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     /// normalisation): scans up to <paramref name="maxBlocks"/> blocks from <paramref name="fromBlock"/>. The blocks'
     /// own text only - the notes are searched separately (<see cref="SearchNotes"/>).</summary>
     public FastDocViewSearchResult Search(string documentId, string query, bool matchCase, int fromBlock, int maxBlocks,
-        bool language = false, int maxWordDistance = int.MaxValue, bool requireOrdered = false) =>
+        bool language = false, int maxWordDistance = int.MaxValue, bool requireOrdered = false, bool phrase = false) =>
         Use(documentId, document =>
         {
             // The library search's query language, as the folder search read it (UserSpaceFolderSearchQuery); null for a single plain word.
             UserSpace.UserSpaceFolderSearchQuery? words = language ? CompiledQuery(documentId, "blocks", query ?? "", maxWordDistance, requireOrdered) : null;
-            WordDocumentSearchBatch batch = document.Search(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase, Query: words),
+            (string text, IWordSearchQuery? plain) = phrase && words is null ? WordPhraseSearchQuery.Read(query ?? "", matchCase) : (query ?? "", null);
+            WordDocumentSearchBatch batch = document.Search(text, new WordDocumentSearchOptions(MatchCase: matchCase, Query: words ?? plain),
                                                             Math.Max(0, fromBlock), Math.Clamp(maxBlocks, 1, MaxBlocksPerSearch));
             return new FastDocViewSearchResult { HitBlocks = batch.HitBlocks, HitCounts = batch.HitCounts, NextBlock = batch.NextBlock, ReachedEnd = batch.ReachedEnd,
                                                  ProvisionalBlocks = batch.ProvisionalBlocks, Words = words?.TakeWords() ?? [], Language = words is not null };
@@ -217,11 +218,12 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
 
     /// <summary>A plain search over the listed blocks only (ascending, at most <see cref="MaxBlocksPerBlockListSearch"/>): the
     /// previous query's hit blocks, for a query typed on from it - however widely they are spread, one call.</summary>
-    public FastDocViewSearchResult SearchBlocks(string documentId, string query, bool matchCase, int[] blocks) =>
+    public FastDocViewSearchResult SearchBlocks(string documentId, string query, bool matchCase, int[] blocks, bool phrase = false) =>
         Use(documentId, document =>
         {
             int[] listed = blocks.Length > MaxBlocksPerBlockListSearch ? blocks[..MaxBlocksPerBlockListSearch] : blocks;
-            WordDocumentSearchBatch batch = document.SearchBlocks(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase), listed);
+            (string text, IWordSearchQuery? plain) = phrase ? WordPhraseSearchQuery.Read(query ?? "", matchCase) : (query ?? "", null);
+            WordDocumentSearchBatch batch = document.SearchBlocks(text, new WordDocumentSearchOptions(MatchCase: matchCase, Query: plain), listed);
             return new FastDocViewSearchResult { HitBlocks = batch.HitBlocks, HitCounts = batch.HitCounts, NextBlock = batch.NextBlock, ReachedEnd = batch.ReachedEnd,
                                                  ProvisionalBlocks = batch.ProvisionalBlocks, Words = [], Language = false };
         });
@@ -232,11 +234,12 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     /// <paramref name="fromNote"/>, in the notes pane's order. The result's blocks are note indexes.
     /// </summary>
     public FastDocViewSearchResult SearchNotes(string documentId, string query, bool matchCase, int fromNote, int maxNotes,
-        bool language = false, int maxWordDistance = int.MaxValue, bool requireOrdered = false) =>
+        bool language = false, int maxWordDistance = int.MaxValue, bool requireOrdered = false, bool phrase = false) =>
         Use(documentId, document =>
         {
             UserSpace.UserSpaceFolderSearchQuery? words = language ? CompiledQuery(documentId, "notes", query ?? "", maxWordDistance, requireOrdered) : null;
-            WordDocumentSearchBatch batch = document.SearchNotes(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase, Query: words),
+            (string text, IWordSearchQuery? plain) = phrase && words is null ? WordPhraseSearchQuery.Read(query ?? "", matchCase) : (query ?? "", null);
+            WordDocumentSearchBatch batch = document.SearchNotes(text, new WordDocumentSearchOptions(MatchCase: matchCase, Query: words ?? plain),
                                                                  Math.Max(0, fromNote), Math.Clamp(maxNotes, 1, MaxBlocksPerSearch));
             return new FastDocViewSearchResult { HitBlocks = batch.HitBlocks, HitCounts = batch.HitCounts, NextBlock = batch.NextBlock, ReachedEnd = batch.ReachedEnd,
                                                  ProvisionalBlocks = batch.ProvisionalBlocks, Words = words?.TakeWords() ?? [], Language = words is not null };

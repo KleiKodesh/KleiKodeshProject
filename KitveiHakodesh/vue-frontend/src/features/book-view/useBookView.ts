@@ -505,10 +505,10 @@ export function useBookView(
     activeVersionId: () => activeVersionId.value,
     lineCount: () => lines.value.length,
     currentLineIndex: () => currentFullLineIndex.value,
-    // The opened library search's query keeps that search's options; any other text the current settings'.
-    language: (text) => text.trim() === openedSearchQuery
-      ? openedSearchLanguage
-      : { maxWordDistance: settingsStore.searchMaxWordDistance, requireOrdered: settingsStore.searchRequireOrdered },
+    openedSearchLanguage: (text) => {
+      const opened = bookViewStore.getOpenedLibrarySearch(tabId)
+      return opened?.query === text.trim() ? opened : null
+    },
   })
 
   const searchPanel = useBookViewSearchPanel(
@@ -529,6 +529,8 @@ export function useBookView(
     },
     userScrollTick,
     (slot) => panels[slot].detachment.isDetached.value,
+    // Any edit, or moving the search to another panel, ends the opened library search's rules for good.
+    () => bookViewStore.setOpenedLibrarySearch(tabId, null),
   )
 
   // In-session search query: restore the last query for this tab (kept in the
@@ -543,6 +545,7 @@ export function useBookView(
   if (openedSearchQuery) {
     contentSearch.query.value = openedSearchQuery
     bookViewStore.setSearchQuery(tabId, openedSearchQuery)
+    bookViewStore.setOpenedLibrarySearch(tabId, { query: openedSearchQuery, ...openedSearchLanguage })
     searchPanel.searchMode.value = 'content'
     searchPanel.searchVisible.value = true
   }
