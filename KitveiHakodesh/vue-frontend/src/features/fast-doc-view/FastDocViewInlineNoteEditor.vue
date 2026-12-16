@@ -192,6 +192,9 @@ function keepInView(view: HTMLElement, viewRect: DOMRect): void {
 /** The first caret where the note was clicked; else it is at the text's end already. */
 function caretToStart(): void {
   if (!props.clickedAt || !field.value) return
+  // the focus went elsewhere meanwhile (the find bar): not taken back
+  const active = hostWindow.document.activeElement
+  if (active && active !== hostWindow.document.body && active !== field.value) return
   const at = hostWindow.document.caretRangeFromPoint?.(props.clickedAt.x, props.clickedAt.y)
   const clicked = at && model.placeOf(at.startContainer, at.startOffset)
   if (clicked) model.focus([clicked, clicked])

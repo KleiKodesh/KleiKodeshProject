@@ -2260,20 +2260,21 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
 
   await check('notebook: find in the Pages view lands the caret on the match', async () => {
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
-    await waitFor('pages drawn', () => page.evaluate(() => document.querySelectorAll('.paged-block[data-block]').length > 0), 30_000)
-    await page.locator('.paged-block[data-block]:visible').last().click()
-    await page.keyboard.press('Control+f')
-    const input = page.locator(FIND_INPUT).first()
-    await input.waitFor({ timeout: 5_000 })
-    await input.fill('שנייה')
-    await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'שנייה' && !st.isSearching && st.matchCount === 1 }, 15_000)
-      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await fdv()).search)}`) })
-    await input.press('Enter')
-    await settle()
-    await page.keyboard.press('Escape')
-    await page.keyboard.type('ז')
-    const norm = async () => (await pageParagraphs(page)).map((p) => p.replace(/\u00a0/g, ' '))
     try {
+      await waitFor('pages drawn', () => page.evaluate(() => document.querySelectorAll('.paged-block[data-block]').length > 0), 30_000)
+      // the last block is an endnote: its editor is still opening when the find takes the keys (they must not go into the note)
+      await page.locator('.paged-block[data-block]:visible').last().click()
+      await page.keyboard.press('Control+f')
+      const input = page.locator(FIND_INPUT).first()
+      await input.waitFor({ timeout: 5_000 })
+      await input.fill('שנייה')
+      await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'שנייה' && !st.isSearching && st.matchCount === 1 }, 15_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await fdv()).search)}`) })
+      await input.press('Enter')
+      await settle()
+      await page.keyboard.press('Escape')
+      await page.keyboard.type('ז')
+      const norm = async () => (await pageParagraphs(page)).map((p) => p.replace(/\u00a0/g, ' '))
       await waitFor('the key replaced the found word on the pages', async () => (await norm()).includes('שורה ז'), 15_000)
         .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await norm())}`) })
       await saveAndRead((d) => d.paragraphs.includes('שורה ז'), 'Pages-view find landing')
@@ -2977,7 +2978,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await page.locator(REPLACE_INPUT).fill('ש')
     // no match: Replace All is disabled (nothing to replace); were it enabled, a click must change nothing either
     const replaceAll = page.locator(REPLACE_ALL)
-    const disabled = await replaceAll.isDisabled()
+    const disabled = await replaceAll.getAttribute('aria-disabled') === 'true'
     if (!disabled) { await replaceAll.click(); await sleep(800) }
     if (!(await pageParagraphs(page)).includes('אבגדהו')) throw new Error(`replace changed part of the mark: ${JSON.stringify(await pageParagraphs(page))}`)
     // Replace over the WHOLE custom mark: as typing over it, the mark goes with its note reference (DocxParagraphSearch.ReplacePlaces)

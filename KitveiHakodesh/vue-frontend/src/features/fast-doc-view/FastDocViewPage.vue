@@ -494,6 +494,8 @@ const activeSearch = computed(() => (isNotesSearch.value ? notesSearch : search)
 const searchKeepsFocus = ref(false)
 function openSearch() {
   if (usesVsCodeFind.value && !isNotesSearch.value) { openVsCodeFind('find'); return }
+  findEntries++
+  noteEditorRequest++      // a note still opening does not take the focus from the bar
   searchKeepsFocus.value = false
   searchVisible.value = true
 }
@@ -1013,6 +1015,7 @@ useEventListener(() => hostWindow.document, 'selectionchange', () => {
  */
 function openVsCodeFind(kind: 'find' | 'replace') {
   if (!vsCodeFind || !editor) return
+  leaveNoteForFind()
   const isFresh = !vsCodeFindShown.value
   const held = editor.holdSelection()
   const wasFindFocused = vsCodeFindBar.value?.isFindFocused() ?? false
@@ -1032,6 +1035,8 @@ function openVsCodeFind(kind: 'find' | 'replace') {
 }
 /** The bar takes the focus from the text. */
 function enterVsCodeFind() {
+  findEntries++
+  noteEditorRequest++      // a note still opening does not take it back
   if (!editor || !editingHost.value?.contains(hostWindow.document.activeElement)) return
   editor.holdSelection()
   void vsCodeFind?.takeStartPosition()
@@ -1550,6 +1555,8 @@ interface EditedNote {
 }
 const noteEditing = shallowRef<EditedNote | null>(null)
 let noteEditorRequest = 0
+/** Counts the find taking the keys: a note being inserted then does not open over it. */
+let findEntries = 0
 /** The note's index among all the notes, null while the list is being read again or does not have it. */
 function noteIndexOf(note: EditedNote): number | null {
   const index = fastNotes.firstNoteAtOrAfter(note.block) + note.ordinal
@@ -1637,9 +1644,11 @@ function closeNoteEditor() {
 }
 /** The focus is in the note being typed in (its field is drawn outside the page). */
 const isTypingInNote = () => !!noteEditing.value && !!inlineNoteEditor.value?.element?.contains(hostWindow.document.activeElement)
-/** The find is the text's: its keys pressed in a note go back to the text first. */
+/** The find is the text's: its keys pressed in a note go back to the text first, and a note still opening does not take the focus from its bar. */
 function leaveNoteForFind() {
+  findEntries++
   if (isTypingInNote()) closeNoteEditor()
+  else noteEditorRequest++
 }
 /** The notes whose edits are still sent, also after they were left: each keeps the block of its reference. */
 const notesSending = new Map<EditedNote, number>()
@@ -1730,7 +1739,8 @@ function editNoteOfReference(element: HTMLElement) {
 }
 /** A footnote / endnote at the caret, the typing then in it. */
 function insertNoteAtCaret(kind: FastDocViewNoteKind) {
-  typing?.insertNote((block, ordinal) => { void openNoteEditor(block, ordinal, kind) }, kind)
+  const entries = findEntries
+  typing?.insertNote((block, ordinal) => { if (entries === findEntries) void openNoteEditor(block, ordinal, kind) }, kind)
 }
 // doc.insertFootnote (Ctrl+Alt+F) / doc.insertEndnote (Ctrl+Alt+D), Word's keys, in the text
 useEventListener(editingHost, 'keydown', (event: KeyboardEvent) => {

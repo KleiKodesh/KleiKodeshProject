@@ -3,7 +3,7 @@
  * The notebook's find and replace bar: VS Code's find widget (src/vs/editor/contrib/find/browser/findWidget.ts) - its fields,
  * toggles, buttons, count and keys. What they do: useVsCodeFind.ts.
  */
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   IconArrowDown16Regular, IconArrowUp16Regular, IconChevronDown16Regular, IconChevronLeft16Regular, IconDismiss16Regular, IconLayoutRowTwoFocusBottom20Filled,
@@ -91,6 +91,10 @@ function walkHistory(event: KeyboardEvent, name: 'find' | 'replace', set: (text:
   void nextTick(() => element.setSelectionRange(element.value.length, element.value.length))
 }
 
+// aria-disabled, never `disabled`: a button disabled while it has the focus (Replace All at work) drops it, and the bar's next key is lost
+const hasMatches = computed(() => !!props.query && props.find.matchCount.value > 0)
+const canReplace = computed(() => !!props.query && !props.find.isReplacing.value)
+const canScope = computed(() => !!props.find.scope.value || props.hasSelection)
 const isPlain = (event: KeyboardEvent) => !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
 function onFindKeydown(event: KeyboardEvent) {
   if (event.isComposing) return
@@ -190,11 +194,11 @@ defineExpose({
             <div v-if="find.error.value" class="find-error" role="alert" dir="ltr">{{ find.error.value }}</div>
           </div>
           <span class="find-count" :class="{ 'nothing-found': isNothingFound() }" role="status" data-test="find-count">{{ countText() }}</span>
-          <button class="find-button" :disabled="!query || find.matchCount.value === 0" :title="titled('previous', 'doc.find.previous')" data-test="find-previous" @click="find.step('backward')"><IconArrowUp16Regular /></button>
-          <button class="find-button" :disabled="!query || find.matchCount.value === 0" :title="titled('next', 'doc.find.next')" data-test="find-next" @click="find.step('forward')"><IconArrowDown16Regular /></button>
+          <button class="find-button" :aria-disabled="!hasMatches || undefined" :tabindex="hasMatches ? 0 : -1" :title="titled('previous', 'doc.find.previous')" data-test="find-previous" @click="hasMatches && find.step('backward')"><IconArrowUp16Regular /></button>
+          <button class="find-button" :aria-disabled="!hasMatches || undefined" :tabindex="hasMatches ? 0 : -1" :title="titled('next', 'doc.find.next')" data-test="find-next" @click="hasMatches && find.step('forward')"><IconArrowDown16Regular /></button>
           <button
-            class="find-button" :class="{ on: !!find.scope.value }" :aria-pressed="!!find.scope.value" :disabled="!find.scope.value && !hasSelection"
-            :title="titled('inSelection', 'doc.find.inSelection')" data-test="find-in-selection" @click="find.toggleScope()"
+            class="find-button" :class="{ on: !!find.scope.value }" :aria-pressed="!!find.scope.value" :aria-disabled="!canScope || undefined" :tabindex="canScope ? 0 : -1"
+            :title="titled('inSelection', 'doc.find.inSelection')" data-test="find-in-selection" @click="canScope && find.toggleScope()"
           ><span class="selection-lines" aria-hidden="true" /></button>
           <button v-if="canSearchNotes" class="find-button" :title="$t('fastDocView.searchNotesPlaceholder')" data-test="find-notes" @click="emit('searchNotes')"><IconLayoutRowTwoFocusBottom20Filled /></button>
           <button class="find-button" :title="$t('fastDocView.findReplace.close')" data-test="find-close" @click="emit('close')"><IconDismiss16Regular /></button>
@@ -210,8 +214,8 @@ defineExpose({
               :title="titled('preserveCase', 'doc.find.preserveCase')" @click="find.toggle('preserveCase', true)"
             >AB</button>
           </div>
-          <button class="replace-button" :disabled="!query || find.isReplacing.value" :title="titled('replace', 'doc.find.replaceOne')" data-test="replace-one" @click="find.replaceOne()">{{ $t('fastDocView.findReplace.replace') }}</button>
-          <button class="replace-button" :disabled="!query || find.isReplacing.value" :title="titled('replaceAll', 'doc.find.replaceAll')" data-test="replace-all" @click="find.replaceAll()">{{ $t('fastDocView.findReplace.replaceAll') }}</button>
+          <button class="replace-button" :aria-disabled="!canReplace || undefined" :tabindex="canReplace ? 0 : -1" :title="titled('replace', 'doc.find.replaceOne')" data-test="replace-one" @click="canReplace && find.replaceOne()">{{ $t('fastDocView.findReplace.replace') }}</button>
+          <button class="replace-button" :aria-disabled="!canReplace || undefined" :tabindex="canReplace ? 0 : -1" :title="titled('replaceAll', 'doc.find.replaceAll')" data-test="replace-all" @click="canReplace && find.replaceAll()">{{ $t('fastDocView.findReplace.replaceAll') }}</button>
         </div>
       </div>
     </div>
@@ -289,7 +293,7 @@ defineExpose({
 .find-option { width: 20px; height: 20px; margin-block: 1px; }
 .find-option svg, .find-button svg { width: 16px; height: 16px; }
 .find-option.on, .find-button.on { color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 18%, transparent); }
-.find-button:disabled, .replace-button:disabled { opacity: 0.3; cursor: default; }
+.find-button[aria-disabled], .replace-button[aria-disabled] { opacity: 0.3; cursor: default; }
 .expand { height: auto; width: 18px; }
 [dir='ltr'] .closed-chevron { transform: scaleX(-1); }
 /* VS Code's "find in selection" icon: three lines of text */
