@@ -794,6 +794,7 @@ onMounted(async () => {
   }
   tocState.value = fileState?.fastDocViewToc
   if (saved?.fastDocViewTocVisible) tocVisible.value = true
+  if (fileState?.fastDocViewPendingSearch?.query) tocKeepsFocus.value = true
   if (saved?.fastDocViewNotesVisible != null) notesVisible.value = saved.fastDocViewNotesVisible
   if (saved?.fastDocViewNotesSync != null) notesSync.value = saved.fastDocViewNotesSync
   if (saved?.fastDocViewNotesPlace) notesPlace.value = saved.fastDocViewNotesPlace
@@ -870,6 +871,8 @@ const pageElement = ref<HTMLElement | null>(null)
 useFastDocViewEmbeddedFonts(fastDocViewApi, () => fastDocument.summary.value?.documentId, () => fastDocument.summary.value?.stylesheet,
   () => pageElement.value?.ownerDocument.fonts ?? document.fonts)
 const tocVisible = ref(false)
+/** A search result opened here: a contents panel restored beside it leaves the focus alone, until the reader opens or switches it. */
+const tocKeepsFocus = ref(false)
 // Kept per tab, as the book view keeps its TOC panel open across tab switches and restarts.
 watch(tocVisible, (visible) => void patchTabState({ fastDocViewTocVisible: visible || undefined }))
 // The TOC's search text, expanded headings and scroll, kept per tab as the book view's
@@ -964,6 +967,7 @@ const shownSideMode = computed<FastDocViewSideMode>({
 // The TOC tab unmounts when another tab is shown: its state is kept, as on close.
 watch(() => shownSideMode.value, (mode, previous) => { if (previous === 'toc' && mode !== 'toc') snapshotTocState() }, { flush: 'sync' })
 const sideSearchShown = computed(() => tocVisible.value && sideMode.value === 'search')
+watch([tocVisible, sideMode], () => { tocKeepsFocus.value = false }, { flush: 'sync' })
 /** The text's search marks show: the bar open on the text, or the side bar's search tab. */
 /** What the Pages view marks: the query (and the words a query language matched) while the text search is shown. */
 const pagedHighlight = computed(() => !isEditable && search.resultsQuery.value.trim() && contentSearchShown.value
@@ -2166,7 +2170,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
         @close="tocVisible = false"
       >
         <template #default="{ mode }">
-          <FastDocViewToc v-if="mode === 'toc'" ref="tocRef" :saved-state="tocState" :outline="outline" :active-node-id="activeOutlineNodeId" :is-right-to-left="isRightToLeft" @select="onOutlineSelect" />
+          <FastDocViewToc v-if="mode === 'toc'" ref="tocRef" :keep-focus="tocKeepsFocus" :saved-state="tocState" :outline="outline" :active-node-id="activeOutlineNodeId" :is-right-to-left="isRightToLeft" @select="onOutlineSelect" />
           <!-- the Pages view's page thumbnails (each drawing carries the document stylesheet's scope attribute itself) -->
           <PagedThumbnails
             v-else-if="mode === 'thumbnails' && pagesView && pagedView?.thumbnailSource()"

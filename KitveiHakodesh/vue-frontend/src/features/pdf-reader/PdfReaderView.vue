@@ -96,7 +96,7 @@ const props = defineProps<{
   /** Opens at this 1-based page (an indexed folder search's PDF hit), when given. */
   initialPage?: number | null
   /** A folder search's query to open the search bar with (its PDF hit), read with that search's options. */
-  initialSearch?: { query: string; maxWordDistance: number; requireOrdered: boolean } | null
+  initialSearch?: { query: string; maxWordDistance: number; requireOrdered: boolean; keepFocus?: boolean } | null
   /** The /pdf-view tab showing this view: registers it for the title bar and the close / leave guards. */
   tabId?: string | null
   /** The commentary panels around this PDF (PdfReaderPage): the toolbar's buttons for them. */
@@ -255,9 +255,15 @@ const onSideModeChosen = () => {}
 const hasOutline = () => outline.nodes.value.length > 0 || outlineEdit.canEdit.value || outlineEdit.generating.value
 // The panel's open state and mode are part of the file's saved view (usePdfViewHistory).
 // Only the open state is per file; the mode is the shared last-used one (above).
+let isRestoringSidePanel = false
 pdf.viewHistory.onRestoreSidePanel((open) => {
+  isRestoringSidePanel = true
   tocVisible.value = open
+  isRestoringSidePanel = false
 })
+/** A search result opened here: a contents panel restored beside it leaves the focus alone, until the reader opens or switches it. */
+const tocKeepsFocus = ref(false)
+watch([tocVisible, sideMode], () => { if (!isRestoringSidePanel) tocKeepsFocus.value = false }, { flush: 'sync' })
 watch([tocVisible, sideMode], ([open, mode]) => pdf.viewHistory.saveSidePanel(open, mode), { flush: 'sync' })
 // The hand tool is part of the file's saved view too, as in the old viewer (select 0 / hand 1).
 pdf.viewHistory.onRestoreCursorTool((tool) => (handTool.enabled.value = tool === CursorTool.HAND))
@@ -404,6 +410,8 @@ function onOrganizerSaved() {
 
 // Search: the book view's ReadingSearchBar, driving the service's search (docSearch).
 const searchVisible = ref(false)
+/** The bar was opened by a hit from the side panel: it shows without taking the focus (the panel keeps it). */
+const searchKeepsFocus = ref(false)
 const query = docSearch.query
 function onQueryChange(q: string) {
   // the bar also reports a text it was given: only another text is an edit
@@ -418,8 +426,10 @@ watch(
     // once: the document read again (a save) does not bring back a query the reader changed
     if (!search || !doc || search === takenSearch) return
     takenSearch = search
+    searchKeepsFocus.value = !!search.keepFocus
+    tocKeepsFocus.value = true
     searchVisible.value = true
-    openedSearch.value = { ...search }
+    openedSearch.value = { query: search.query, maxWordDistance: search.maxWordDistance, requireOrdered: search.requireOrdered }
     query.value = search.query
   },
   { immediate: true },
@@ -433,6 +443,7 @@ const stopFindBarRestore = watch(() => pdf.pdfDocument.value, (doc) => {
 }, { immediate: true })
 function closeSearch() {
   searchVisible.value = false
+  searchKeepsFocus.value = false      // opened again by the reader: it takes the focus
   openedSearch.value = null
   docSearch.clear()
   container.value?.focus({ preventScroll: true })
@@ -445,7 +456,11 @@ function toggleSearch() {
 function openSearchWithSelection() {
   const selected = contextMenu.selectedText().trim().replace(/\s+/g, ' ')
   if (selected && selected.length <= 200 && selected !== query.value) onQueryChange(selected)
-  if (searchVisible.value) root.value?.querySelector<HTMLInputElement>('.search-input')?.select()
+  if (searchVisible.value) {
+    const input = root.value?.querySelector<HTMLInputElement>('.search-bar .search-input')
+    input?.focus()
+    input?.select()
+  }
   searchVisible.value = true
 }
 /** F3 / Shift+F3: the next / previous match of the current query. */
@@ -941,7 +956,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       @close="tocVisible = false"
     >
         <template v-if="sideMode === 'outline'">
-          <PdfReaderToc v-if="hasOutline()" :outline="outline.nodes.value" :active-node-id="outline.activeNodeId.value" :edit="outlineEdit" @select="onOutlineSelect" />
+          <PdfReaderToc v-if="hasOutline()" :keep-focus="tocKeepsFocus" :outline="outline.nodes.value" :active-node-id="outline.activeNodeId.value" :edit="outlineEdit" @select="onOutlineSelect" />
           <div v-else class="pdf-side-empty">{{ $t('pdfReader.panel.noOutline') }}</div>
         </template>
         <SideBarBookmarks
@@ -972,6 +987,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
         />
         <PdfReaderThumbnails
           v-else-if="pdf.pdfDocument.value"
+          :keep-focus="tocKeepsFocus"
           :document="pdf.pdfDocument.value"
           :page-number="pdf.pageNumber.value"
           :rotation="pdf.rotation.value"
@@ -987,6 +1003,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       <ReadingSearchBar
         history-key="pdf-reader-search"
         :visible="searchVisible"
+        :keep-focus="searchKeepsFocus"
         :toolbar-position="toolbarPosition"
         :match-count="query.trim() && !docSearch.isSearching.value && docSearch.matchCount.value === 0 ? 0 : docSearch.matchCount.value || -1"
         :current-match="docSearch.currentMatch.value"

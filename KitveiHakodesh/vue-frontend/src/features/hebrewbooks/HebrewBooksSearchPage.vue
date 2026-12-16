@@ -262,9 +262,10 @@ async function openHit(path: string, page: number, _isNote = false, isPdfPage = 
     openInNewTab = searchResultOpensNewTab(openInNewTab)
     const name = path.substring(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
     const title = pathDisplay.titleOf(path, false) || bookNumber(path)
+    const searched = folderSearch.searchedWith()
     const pdf = {
       route: '/pdf-view' as const, title, localFileName: name, localFilePath: path,
-      pdfInitialPage: isPdfPage ? page : 1, pdfInitialSearch: folderSearch.searchedWith() ?? undefined,
+      pdfInitialPage: isPdfPage ? page : 1, pdfInitialSearch: searched ? { ...searched, keepFocus: inSidePanel } : undefined,
     }
     const pdfTabId = inSidePanel || openInNewTab
       ? paneNavigation.openTab(pdf).id

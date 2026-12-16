@@ -120,7 +120,7 @@ const {
   onLinesScrolled, onLinesMoveEnd, onTocSelect, onAltTocSelect,
   onLineSelected, onNavigateSection, navigateToAdjacentTocSection, stepLine,
   openBookTarget, showCommentatorOnLine, openLinkedBook,
-  openContentSearch, openCommentarySearch, toggleSearch,
+  openContentSearch, closeSearch, openCommentarySearch, toggleSearch, tocKeepsFocus,
   onQueryChange, onSearchNext, onSearchPrev, onModeChange,
   toggleTocPanel, closeSidePanel,
   toggleSearchPanel, sideMode, onSideQueryChange, onSideStep, selectContentMatch,
@@ -590,6 +590,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                   <BookViewTocTree
                     v-if="mode === 'toc'"
                     ref="tocTreeRef"
+                    :keep-focus="tocKeepsFocus"
                     :active-toc-entry-id="activeTocEntryId"
                     :active-alt-toc-entry-id="activeAltTocEntryId"
                     :toc-entries="tocEntries"
@@ -617,6 +618,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                   />
                   <PagedThumbnails
                     v-else-if="mode === 'thumbnails' && pagesView && pagesViewRef?.thumbnailSource()"
+                    :keep-focus="tocKeepsFocus"
                     :page-count="pageInfo.total"
                     :laid-out-count="pageInfo.laidOut"
                     :page-number="pageInfo.page"
@@ -787,7 +789,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
             :open-commentary-slots="searchableCommentarySlots"
             :mode="searchMode"
             :query="activeSearchQuery"
-            @close="searchVisible = false"
+            @close="closeSearch"
             @query-change="onQueryChange"
             @next="onSearchNext"
             @prev="onSearchPrev"

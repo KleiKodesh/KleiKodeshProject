@@ -38,6 +38,8 @@ const props = defineProps<{
   labelOf?: (n: number) => string
   /** Page selection and the Manage menu; without it the panel only shows the pages. */
   edits?: PdfPageEdits
+  /** Restored beside a search result just opened: the panel shows without taking the focus. */
+  keepFocus?: boolean
 }>()
 const emit = defineEmits<{ select: [pageNumber: number] }>()
 
@@ -141,6 +143,7 @@ function openManage(event: MouseEvent) {
 }
 
 function onOpened() {
+  if (props.keepFocus) return
   scroller.value?.scrollerElement?.focus({ preventScroll: true })
 }
 </script>

@@ -87,7 +87,7 @@ watch(
 )
 
 // One-shot search (tab.pdfInitialSearch, a folder search's query with its PDF hit): taken off the tab like the page.
-const initialSearch = ref<{ query: string; maxWordDistance: number; requireOrdered: boolean } | null>(null)
+const initialSearch = ref<{ query: string; maxWordDistance: number; requireOrdered: boolean; keepFocus?: boolean } | null>(null)
 watch(
   () => [paneNavigation.activeTab.id, url.value, paneNavigation.activeTab.pdfInitialSearch] as const,
   ([tabId, fileUrl, search], previous) => {

@@ -10,21 +10,22 @@ import SidePanelSearchBar from './SidePanelSearchBar.vue'
  * the FastDocView outline both use it, so they look the same by construction. `query` is the
  * search box's model; arrow keys / Tab in the box ask the page to focus the list (`focusList`).
  */
-const props = withDefaults(defineProps<{ loading?: boolean; error?: string | null; dir?: 'rtl' | 'ltr'; resettable?: boolean }>(), { dir: 'rtl' })
+const props = withDefaults(defineProps<{ loading?: boolean; error?: string | null; dir?: 'rtl' | 'ltr'; resettable?: boolean; keepFocus?: boolean }>(), { dir: 'rtl' })
 const query = defineModel<string>('query', { default: '' })
 // `reset` (only with `resettable`): the reset button in the search box - collapse the tree(s).
 const emit = defineEmits<{ focusList: []; reset: [] }>()
 
 const searchRef = ref<HTMLInputElement | null>(null)
 // The panel mounts fresh each time it opens (v-if), so onMounted focuses the box; the watcher
-// covers a TOC whose data arrives after mount.
+// covers a TOC whose data arrives after mount. `keepFocus`: the panel was restored, not opened by the reader, and the
+// focus belongs elsewhere (a search result just opened).
 onMounted(() => {
-  if (!props.loading) nextTick(() => searchRef.value?.focus({ preventScroll: true }))
+  if (!props.loading && !props.keepFocus) nextTick(() => searchRef.value?.focus({ preventScroll: true }))
 })
 watch(
   () => props.loading,
   (busy) => {
-    if (!busy) nextTick(() => searchRef.value?.focus({ preventScroll: true }))
+    if (!busy && !props.keepFocus) nextTick(() => searchRef.value?.focus({ preventScroll: true }))
   },
 )
 </script>

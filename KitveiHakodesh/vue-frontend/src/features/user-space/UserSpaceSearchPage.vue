@@ -253,7 +253,7 @@ async function openHitTab(path: string, blockIndex: number, isNote: boolean, isP
     // The same rule as a document: the current tab (Back returns to the results) or a new tab, as the toggle and Ctrl / ⌘ say.
     // The search's query goes in the PDF's search bar, so the hit shows marked (the bar reads the same query language).
     const searched = folderSearch.searchedWith()
-    const pdf = { route: '/pdf-view' as const, title, localFileName: name, localFilePath: path, pdfInitialPage: blockIndex, pdfInitialSearch: searched ?? undefined }
+    const pdf = { route: '/pdf-view' as const, title, localFileName: name, localFilePath: path, pdfInitialPage: blockIndex, pdfInitialSearch: searched ? { ...searched, keepFocus: inSidePanel } : undefined }
     const pdfTabId = openInNewTab
       ? paneNavigation.openTab(pdf).id
       : (tabStore.updateTab(paneNavigation.openTargetTabId, { ...pdf, localFileVirtualUrl: undefined, isOtzariaAddin: false }), paneNavigation.openTargetTabId)

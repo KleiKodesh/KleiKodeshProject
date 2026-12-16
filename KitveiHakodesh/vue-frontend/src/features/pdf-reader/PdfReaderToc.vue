@@ -28,7 +28,7 @@ import type { OutlineDropPosition, PdfOutlineEdit } from './usePdfOutlineEdit'
  * - drag a row: top quarter = before, bottom quarter = after, middle = into
  * - Alt+Up/Down move among siblings, Alt+Left/Right nest deeper / out (RTL, like Left expands)
  */
-const props = defineProps<{ outline: PdfOutlineNode[]; activeNodeId?: number; edit?: PdfOutlineEdit }>()
+const props = defineProps<{ outline: PdfOutlineNode[]; activeNodeId?: number; edit?: PdfOutlineEdit; keepFocus?: boolean }>()
 const emit = defineEmits<{ select: [node: PdfOutlineNode] }>()
 
 const { t } = useI18n()
@@ -319,7 +319,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 </script>
 
 <template>
-  <TocTreeLayout v-model:query="query" :data-ctrlb-enabled="!locked && edit ? '' : undefined" @focus-list="focusList" @keydown="onKeydown">
+  <TocTreeLayout v-model:query="query" :keep-focus="keepFocus" :data-ctrlb-enabled="!locked && edit ? '' : undefined" @focus-list="focusList" @keydown="onKeydown">
     <div v-if="generating" class="header-scan-progress" role="progressbar" :aria-valuenow="progressPercent" aria-valuemin="0" aria-valuemax="100">
       <span class="header-scan-label">{{ $t('pdfReader.outline.fromHeadersBusy') }} {{ edit?.progress.value?.done ?? 0 }} / {{ edit?.progress.value?.total ?? 0 }}</span>
       <span class="header-scan-track"><span class="header-scan-fill" :style="{ width: `${progressPercent}%` }" /></span>

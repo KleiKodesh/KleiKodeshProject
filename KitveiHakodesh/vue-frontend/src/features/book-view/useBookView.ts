@@ -21,7 +21,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
  */
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { createCommentaryUserAnnotations } from './commentary/commentaryUserAnnotations'
-import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, inject } from 'vue'
+import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, inject, nextTick } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
@@ -125,12 +125,13 @@ export function useBookView(
   // A library search's hit: its query opens in the search bar (marked through the bar, dismissed
   // by closing it), read with that search's word distance and order. One-shot: consumed here.
   const openedSearchQuery = paneNavigation.activeTab.searchHighlightQuery?.trim() ?? ''
+  const openedSearchKeepsFocus = paneNavigation.activeTab.searchHighlightKeepFocus ?? false
   const openedSearchLanguage = {
     maxWordDistance: paneNavigation.activeTab.searchHighlightMaxWordDistance ?? settingsStore.searchMaxWordDistance,
     requireOrdered: paneNavigation.activeTab.searchHighlightRequireOrdered ?? settingsStore.searchRequireOrdered,
   }
   if (openedSearchQuery)
-    paneNavigation.updateActiveTab({ searchHighlightQuery: undefined, searchHighlightMaxWordDistance: undefined, searchHighlightRequireOrdered: undefined })
+    paneNavigation.updateActiveTab({ searchHighlightQuery: undefined, searchHighlightMaxWordDistance: undefined, searchHighlightRequireOrdered: undefined, searchHighlightKeepFocus: undefined })
   const searchHighlightOffset = paneNavigation.activeTab.searchHighlightOffset
   const searchHighlightMarks = paneNavigation.activeTab.searchHighlightMarks
   const searchHighlightTerms = paneNavigation.activeTab.searchHighlightTerms
@@ -548,6 +549,7 @@ export function useBookView(
     bookViewStore.setOpenedLibrarySearch(tabId, { query: openedSearchQuery, ...openedSearchLanguage })
     searchPanel.searchMode.value = 'content'
     searchPanel.searchVisible.value = true
+    searchPanel.setShownWithoutFocus(openedSearchKeepsFocus)
   }
   watch(contentSearch.query, (q) => bookViewStore.setSearchQuery(tabId, q))
   // The query is kept above; the bar's open state survives a tab switch too (issue #416).
@@ -563,6 +565,10 @@ export function useBookView(
   // ── Side panel (the TOC; each panel owns its own filter tree) ─────────────
 
   const sidePanel = useBookViewSidePanel(toolbarRef)
+  /** A search result opened here: a contents panel restored beside it leaves the focus alone, until the reader opens or switches it. */
+  const tocKeepsFocus = ref(!!openedSearchQuery)
+  let isSessionRestored = false
+  watch([sidePanel.tocVisible, sidePanel.mode], () => { if (isSessionRestored) tocKeepsFocus.value = false }, { flush: 'sync' })
 
   // ── TOC navigation + keyboard shortcuts ──────────────────────────────────
 
@@ -874,7 +880,11 @@ export function useBookView(
   let unmounted = false
 
   onMounted(async () => {
+    // A library search's hit opens with its bar already showing, so the bar's own focus-on-show never fires: the caret goes
+    // in it here, before the lines open (they take the focus only when no input has it). From the side panel the focus stays in the panel.
+    if (openedSearchQuery && !openedSearchKeepsFocus) void nextTick(() => searchBarRef()?.focus())
     await restoreSession()
+    isSessionRestored = true
     if (unmounted) return // tab closed while restore awaited IndexedDB
     // after the session restore: a commentary search comes back only when its panel is open again
     if (!openedSearchQuery) findBar.restore()
@@ -1004,6 +1014,8 @@ export function useBookView(
     showCommentatorOnLine,
     openLinkedBook,
     openContentSearch: searchPanel.openContentSearch,
+    closeSearch: searchPanel.closeSearch,
+    tocKeepsFocus,
     openCommentarySearch: searchPanel.openCommentarySearch,
     toggleSearch: searchPanel.toggleSearch,
     onQueryChange: searchPanel.onQueryChange,

@@ -162,12 +162,26 @@ export function useBookViewSearchPanel(
     target.query.value = prefill
   }
 
+  // The bar was shown by a result opened from the side panel, which kept the focus: the first Ctrl+F goes into it.
+  let isShownWithoutFocus = false
+  function setShownWithoutFocus(value: boolean) {
+    isShownWithoutFocus = value
+  }
+  watch(searchVisible, (visible) => { if (!visible) isShownWithoutFocus = false }, { flush: 'sync' })
+
+  /** Closes the bar; a search of the book text gives the keys back to the text. */
+  function closeSearch() {
+    const wasContent = searchMode.value === 'content'
+    searchVisible.value = false
+    if (wasContent) nextTick(() => linesContentRef()?.focusScroller())
+  }
+
   function openContentSearch() {
-    if (searchVisible.value && searchMode.value === 'content') {
-      searchVisible.value = false
-      nextTick(() => linesContentRef()?.focusScroller())
+    if (searchVisible.value && searchMode.value === 'content' && !isShownWithoutFocus) {
+      closeSearch()
       return
     }
+    isShownWithoutFocus = false
     searchVisible.value = true
     searchMode.value = 'content'
     searchNavigationState.content = false
@@ -301,6 +315,8 @@ export function useBookViewSearchPanel(
     activeMatchCount,
     activeMatchIdx,
     openContentSearch,
+    closeSearch,
+    setShownWithoutFocus,
     openCommentarySearch,
     toggleSearch,
     onModeChange,

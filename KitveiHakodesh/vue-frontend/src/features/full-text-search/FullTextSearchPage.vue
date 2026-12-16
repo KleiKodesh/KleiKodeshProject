@@ -10,6 +10,7 @@ import { useFullTextSearchPanelsClose } from './useFullTextSearchPanelsClose'
 import { useFullTextSearchFilters, parseSearchQuery } from './useFullTextSearchFilters'
 import { useFullTextSearchIndexingStatus, watchFullTextSearchIndexStatus, type IndexBookOrder } from './useFullTextSearchIndexingStatus'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useTabStore } from '@/stores/tabStore'
 import { searchCachePinOwner } from '@/stores/tabStatePersistence'
 import { navigatesDestinationsInPlace } from '@/webview-host/bridge'
@@ -51,7 +52,9 @@ const scrollMirrorKey = `search.scroll:${useWorkspaceStore().storageId}:${tabId}
 // In the rail's side panel the results start smaller: a narrow companion column beside the
 // book. Still the reader's to change (Ctrl+wheel / Ctrl+±).
 const SIDE_PANEL_RESULTS_ZOOM = 85
-const defaultZoom = useIsInNavSidePanel() ? SIDE_PANEL_RESULTS_ZOOM : ZOOM_CONFIG.DEFAULT
+const inSidePanel = useIsInNavSidePanel()
+const hostWindow = useHostWindow()
+const defaultZoom = inSidePanel ? SIDE_PANEL_RESULTS_ZOOM : ZOOM_CONFIG.DEFAULT
 const zoom = ref<number>(defaultZoom)
 const isSearchActive = computed(() => paneNavigation.activeTab?.route === '/search')
 
@@ -152,6 +155,11 @@ const {
 )
 
 const searchBarRef = ref<InstanceType<typeof FullTextSearchBar> | null>(null)
+/** Opens a result. In the side panel the reader keeps working in the results: the focus goes back to the search field. */
+async function openResult(...args: Parameters<typeof handleResultClick>) {
+  await handleResultClick(...args)
+  if (inSidePanel) void nextTick(() => hostWindow.requestAnimationFrame(() => searchBarRef.value?.focus({ silent: true })))
+}
 // A click anywhere in the page focuses the search field (silently: no recents popup), so the
 // results' keyboard navigation works after a click - in a tab and in the rail's side panel.
 const layoutRef = ref<InstanceType<typeof FullTextSearchLayout> | null>(null)
@@ -361,7 +369,7 @@ watch(
 )
 
 // Combobox model: the arrows move the results highlight and Enter opens the
-// highlighted result — through the same handleResultClick a click goes through. The
+// highlighted result — through the same openResult a click goes through. The
 // bar forwards its keydown here, and the window handler below covers the rest of the
 // page; the bar is a sibling of the list, so either hop goes through this parent.
 function onResultsKeydown(event: KeyboardEvent): boolean {
@@ -617,7 +625,7 @@ onBeforeUnmount(() => {
         :initial-scroll-index="initialScrollIndex"
         :initial-scroll-offset="initialScrollOffset"
         :zoom="zoom"
-        @result-click="handleResultClick"
+        @result-click="openResult"
         @save-scroll="onSaveScroll"
       />
     </template>

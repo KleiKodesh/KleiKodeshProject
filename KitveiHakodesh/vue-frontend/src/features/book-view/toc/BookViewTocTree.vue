@@ -22,6 +22,8 @@ const props = defineProps<{
    * is created at its saved row with its saved expanded ids, the search box with its query.
    */
   initialState?: TocPersistState | null
+  /** Restored beside a search result just opened: the panel shows without taking the focus (TocTreeLayout). */
+  keepFocus?: boolean
 }>()
 
 const emit = defineEmits<{ select: [TocEntry]; altSelect: [TocEntry] }>()
@@ -121,6 +123,7 @@ defineExpose({ snapshotState })
     v-model:query="searchQuery"
     :loading="loading"
     :error="error"
+    :keep-focus="keepFocus"
     resettable
     @focus-list="focusTocList"
     @reset="resetTrees"

@@ -3,6 +3,7 @@ import { searchResultOpensNewTab } from '@/composables/useOpenInNewTab'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { filterBooksBySelection, getLinePosition, type BookSelectionRule, type BookCategoryChain } from '@/webview-host/seforimApi'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
+import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import { useTabStore } from '@/stores/tabStore'
 import { useCatalogFilter } from './useCatalogFilter'
 import { searchBookTitleIds } from '../book-catalog/bookTitleSearch'
@@ -53,6 +54,7 @@ export function useFullTextSearchFilters(
   const paneNavigation = usePaneNavigation()
   const tabStore = useTabStore()
   const settings = useSettingsStore()
+  const inSidePanel = useIsInNavSidePanel()
 
   const searchQuery = ref('')
   const isFilterOpen = ref(false)
@@ -487,6 +489,7 @@ export function useFullTextSearchFilters(
           : executedQuery(),
         searchHighlightMaxWordDistance: maxWordDistance(),
         searchHighlightRequireOrdered: settings.searchRequireOrdered,
+        searchHighlightKeepFocus: inSidePanel || undefined,
         // The snippet's first marked word, in the line's raw text: the view lands there.
         // A footnote hit's offsets count in the note, not the line it opens.
         searchHighlightOffset: noteIndexOf(result.lineId) == null ? result.snippetMarks?.[0] : undefined,

@@ -18,6 +18,8 @@ const props = defineProps<{
   /** The page at the top of the Pages view (1-based). */
   pageNumber: number
   source: PagedThumbnailSource
+  /** Restored beside a search result just opened: the panel shows without taking the focus. */
+  keepFocus?: boolean
 }>()
 const emit = defineEmits<{ select: [pageNumber: number] }>()
 
@@ -46,6 +48,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 function onOpened() {
+  if (props.keepFocus) return
   scroller.value?.scrollerElement?.focus({ preventScroll: true })
 }
 </script>

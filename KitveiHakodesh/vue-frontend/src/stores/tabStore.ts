@@ -113,7 +113,8 @@ export interface Tab {
   pdfInitialPage?: number
   // A folder search's query, put in the PDF's search bar once when its hit opens (marked through the bar, dismissed by
   // closing it), with that search's word distance and order. One-shot like pdfInitialPage. Not persisted.
-  pdfInitialSearch?: { query: string; maxWordDistance: number; requireOrdered: boolean }
+  // keepFocus: opened from the side panel, which keeps the focus.
+  pdfInitialSearch?: { query: string; maxWordDistance: number; requireOrdered: boolean; keepFocus?: boolean }
   // Persisted - a /pdf-view tab opened as a scanned edition of a text book: that book, so the PDF's toolbar offers
   // its related books; and its top line when the PDF opened (where a related book opens when the book is not beside it).
   // Dropped when the tab leaves the PDF view.
@@ -142,6 +143,8 @@ export interface Tab {
   searchHighlightQuery?: string
   searchHighlightMaxWordDistance?: number
   searchHighlightRequireOrdered?: boolean
+  /** Opened from the side panel: the focus stays there, not in the search bar. */
+  searchHighlightKeepFocus?: boolean
   // Where in the line's raw text the clicked result's snippet sits (its first marked
   // word): the view lands there, not at the line's first mark - in a long line the
   // search words can appear pages apart.
@@ -306,6 +309,7 @@ const POSITION_FIELDS = [
   'searchHighlightQuery',
   'searchHighlightMaxWordDistance',
   'searchHighlightRequireOrdered',
+  'searchHighlightKeepFocus',
   'searchHighlightOffset',
   'searchHighlightMarks',
   'searchHighlightTerms',

@@ -28,6 +28,8 @@ const props = defineProps<{
   isRightToLeft: boolean
   /** The panel's state when it last closed / the tab was saved - applied on mount, as the book view's TOC restoreState. */
   savedState?: FastDocViewTocState
+  /** Restored beside a search result just opened: the panel shows without taking the focus (TocTreeLayout). */
+  keepFocus?: boolean
 }>()
 const emit = defineEmits<{ select: [node: FastDocViewOutlineNode] }>()
 
@@ -77,7 +79,7 @@ defineExpose({ snapshotState })
 
 <template>
   <!-- the document's direction applies to its heading rows only; the panel chrome and search box follow the app -->
-  <TocTreeLayout v-model:query="query" @focus-list="focusList">
+  <TocTreeLayout v-model:query="query" :keep-focus="keepFocus" @focus-list="focusList">
     <TocTreeSection
       ref="sectionRef"
       class="fast-doc-view-toc-section"
