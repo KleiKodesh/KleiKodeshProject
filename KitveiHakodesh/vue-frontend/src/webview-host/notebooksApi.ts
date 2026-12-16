@@ -400,8 +400,8 @@ export async function fastDocViewNoteText(documentId: string, block: number, ord
 }
 
 /** The paragraph's text as edit offsets count it (its runs' texts; a tab '\t', a line break '\n'). */
-export async function fastDocViewParagraphText(documentId: string, block: number): Promise<string> {
-  return (await serviceCall<string>('fastDocViewParagraphText', { documentId, block })) ?? ''
+export async function fastDocViewParagraphText(documentId: string, block: number, keepsCodes = false): Promise<string> {
+  return (await serviceCall<string>('fastDocViewParagraphText', { documentId, block, keepsCodes })) ?? ''
 }
 
 /**

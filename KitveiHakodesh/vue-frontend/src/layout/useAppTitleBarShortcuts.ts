@@ -129,6 +129,9 @@ export function useAppTitleBarShortcuts(options: {
   const DOC_IDS = ['doc.notes', 'doc.toc', 'doc.searchPanel'] as const
   /** Reader keys this handler answers; while another view is active they are still swallowed. */
   const READER_IDS: readonly string[] = [...BOOK_IDS, ...DOC_IDS]
+  /** The notebook find's keys that act only while its bar shows (FastDocViewPage). */
+  const FIND_BAR_KEYS: readonly string[] = ['doc.find.previous', 'doc.find.matchCase', 'doc.find.wholeWord', 'doc.find.regex', 'doc.find.inSelection',
+    'doc.find.preserveCase', 'doc.find.replaceOne', 'doc.find.replaceAll']
   const APP_IDS = [
     ...WIDGET_ITEMS.map((w) => `widget.${w.id}`),
     'view.fullscreen', 'view.scrollbars', 'view.readingMode', 'view.keepScreenOn',
@@ -364,10 +367,21 @@ export function useAppTitleBarShortcuts(options: {
     return shortcuts.isOrphanedDefault(e)
   }
 
-  /** A text-editing key (bold, headings...) typed in an edited document (FastDocView editing): the editor's own handler takes it. */
+  /**
+   * A text-editing key (bold, headings...) typed in an edited document (FastDocView editing), or a find key anywhere in its
+   * page while its find bar shows: the page's own handler takes it. The find's toggles (Alt+W...) are the app's while no bar shows.
+   */
   function isTextEditingKey(e: KeyboardEvent): boolean {
-    if (shortcuts.capturing || !(e.target as Element | null)?.closest?.('.fast-doc-view-scroller[contenteditable="true"]')) return false
-    return shortcuts.idsFor(e).some((id) => SHORTCUTS_BY_ID.get(id)?.scope === 'docEditing')
+    const target = e.target as Element | null
+    if (shortcuts.capturing || !target?.closest) return false
+    const isInText = !!target.closest('.fast-doc-view-scroller[contenteditable="true"]')
+    const isFindShown = !!target.closest('.fast-doc-view')?.querySelector('[data-doc-find-bar]')
+      || !!target.closest('[data-doc-find-shown]')      // a note's editor, drawn outside its page
+    if (!isInText && !isFindShown) return false
+    return shortcuts.idsFor(e).some((id) => {
+      if (id === 'doc.find' || id === 'doc.replace' || id.startsWith('doc.find.')) return isFindShown || (isInText && !FIND_BAR_KEYS.includes(id))
+      return isInText && SHORTCUTS_BY_ID.get(id)?.scope === 'docEditing'
+    })
   }
 
   useEventListener(hostWindow, 'keydown',

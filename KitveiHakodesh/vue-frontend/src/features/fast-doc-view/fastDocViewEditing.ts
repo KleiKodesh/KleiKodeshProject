@@ -22,8 +22,9 @@ export interface FastDocViewEditingSession {
   edit(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown }, madeBy?: unknown): Promise<FastDocViewEditResult>
   /** The page drew an Enter, a join or a delete over paragraphs: the paragraph texts it now knows (by block). */
   drawLocally(first: number, removed: number, texts: [number, string][]): void
-  /** A paragraph's text as edit offsets count it (after the edits queued before), and the same when known at once. */
-  paragraphText(block: number): Promise<string>
+  /** A paragraph's text as edit offsets count it (after the edits queued before), and the same when known at once.
+   * Refused for a field or a tracked deletion in it, unless `keepsCodes` (an edit of the look: they count no text). */
+  paragraphText(block: number, keepsCodes?: boolean): Promise<string>
   knownText(block: number): string | undefined
   save(): Promise<void>
   /** Typing drawn outside the page's own element (a note's field) and not sent yet; `composing`: an IME holds it. */

@@ -27,6 +27,8 @@ const props = defineProps<{
   isRevealing: () => boolean
   /** No input now. */
   locked: boolean
+  /** The page's find bar shows: its keys are the find's here too (useAppTitleBarShortcuts). */
+  isFindShown?: boolean
 }>()
 const emit = defineEmits<{
   /** Esc, or the note is gone (an undo): back to the text. */
@@ -244,7 +246,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport :to="hostWindow.document.body">
-    <div class="inline-note-view" :style="viewStyle" :inert="locked">
+    <div class="inline-note-view" :style="viewStyle" :inert="locked" :data-doc-find-shown="isFindShown || undefined">
       <div class="inline-note" :class="{ 'inline-note--away': !isDrawn || !place, 'inline-note--pane': isInPane }" :style="boxStyle" :data-fast-doc-view-root="rootId">
         <div
           ref="field"

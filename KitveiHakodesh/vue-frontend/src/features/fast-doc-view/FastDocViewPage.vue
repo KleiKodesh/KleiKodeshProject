@@ -2122,6 +2122,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       :root-id="contentRootId"
       :prepare-html="pictures.withPictureSources"
       :locked="editing?.isLocked?.() ?? false"
+      :is-find-shown="vsCodeFindShown"
       @close="closeNoteEditor"
       @missing="noteNotDrawn"
       @menu="contextMenuRef?.showAtPosition($event.clientX, $event.clientY)"

@@ -443,6 +443,8 @@ public sealed class FastDocViewParagraphTextArgs
 {
     public string DocumentId { get; set; } = "";
     public int Block { get; set; }
+    /// <summary>For an edit of the look: a paragraph holding a field or a tracked deletion is told too (those count no text), not refused.</summary>
+    public bool KeepsCodes { get; set; }
 }
 
 public sealed partial class FastDocViewOpenDocuments
@@ -924,11 +926,11 @@ public sealed partial class FastDocViewOpenDocuments
         });
 
     /// <summary>The paragraph's text as the edit offsets count it; the page edits a paragraph only when it shows this text.</summary>
-    public string ParagraphText(string documentId, int block) =>
+    public string ParagraphText(string documentId, int block, bool keepsCodes = false) =>
         Use(documentId, document =>
         {
             // a table the editor does not model: told by its code, so the page still copies it whole
-            try { return Editable(document).ParagraphText(block); }
+            try { return Editable(document).ParagraphText(block, keepsCodes); }
             catch (DocxEditRefusedException exception) { throw new FastDocViewEditRefusedException(exception); }
         });
 

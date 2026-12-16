@@ -157,7 +157,7 @@ defineExpose({
 <template>
   <Transition name="find-bar">
     <div
-      v-if="visible" ref="root" class="find-bar" :class="{ 'bottom-anchored': toolbarPosition === 'bottom' }" data-test="vscode-find-bar"
+      v-if="visible" ref="root" class="find-bar" :class="{ 'bottom-anchored': toolbarPosition === 'bottom' }" data-test="vscode-find-bar" data-doc-find-bar
       @pointerdown.capture="emit('enter')" @focusin="onFocusIn"
     >
       <button

@@ -467,11 +467,13 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   }
 
   /** The paragraph's text as the service counts edit offsets ('' for a notebook not made yet), after the edits queued before it. */
-  function paragraphText(view: NotebookView, index: number): Promise<string> {
+  function paragraphText(view: NotebookView, index: number, keepsCodes = false): Promise<string> {
     const known = knownText(view, index)
     if (known !== undefined) return Promise.resolve(known)
     return enqueue(async () => {
       if (!summary.value) return ''
+      // not cached: a text typed over must be the one the service refuses for a field
+      if (keepsCodes) return (await onOpenCopy((id) => fastDocViewParagraphText(id, index, true))).value
       // another view's drawn edits still to come: the cache holds its texts, so the file is asked (and not cached)
       if (othersAhead(view)) return (await onOpenCopy((id) => fastDocViewParagraphText(id, index))).value
       let text = paragraphTexts.get(index)
@@ -919,7 +921,7 @@ export function useNotebookDocument() {
     rescuedTold: () => shared.value?.rescuedTold(),
     noteTyped: (composing: boolean) => shared.value?.noteTyped(composing),
     remove: (permanent: boolean) => shared.value?.remove(permanent) ?? Promise.resolve(),
-    paragraphText: (index: number) => current().paragraphText(view, index),
+    paragraphText: (index: number, keepsCodes?: boolean) => current().paragraphText(view, index, keepsCodes),
     knownText: (index: number) => shared.value?.knownText(view, index),
     reloadAll: () => shared.value?.reloadAll() ?? Promise.resolve(),
     filePath: () => shared.value?.filePath() ?? null,

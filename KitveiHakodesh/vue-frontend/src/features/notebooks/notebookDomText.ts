@@ -83,6 +83,111 @@ export function sameCellParagraph(from: string, to: string, offset: number): num
   return cellParagraphIn(from, to, offset)?.offset ?? null
 }
 
+/** A field's drawing (a page number, a date): no text in the drawing, its saved result in the file's. */
+const FIELD_PART = '[data-field], [class^="field-"], [class*=" field-"]'
+const isFieldPart = (node: Node): node is Element => lockedText(node) === '' && (node as Element).matches(FIELD_PART)
+
+/** How many field parts come before a drawn place: text offsets alone do not tell the two sides of one. */
+export function fieldPartsBefore(root: Element, node: Node, offset: number): number {
+  const parts = [...root.querySelectorAll(FIELD_PART)].filter((part) => isFieldPart(part) && lockedAncestor(root, part) === part)
+  if (parts.length === 0) return 0
+  const locked = lockedAncestor(root, node)
+  const at = root.ownerDocument.createRange()
+  at.setStart(node, offset)
+  return parts.filter((part) => part === locked ? offset > 0 : at.comparePoint(part.parentNode!, indexOf(part) + 1) <= 0).length
+}
+
+function linkOf(root: Node, node: Node): Element | null {
+  const link = (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest('a') ?? null
+  return link && link !== root && root.contains(link) ? link : null
+}
+
+/** Text drawn as the file holds it, or (`part`) a field or a link, whose text in the file is another or none. */
+interface DrawnPiece { text: string; part: 'field' | 'link' | null; start: number; fields: number; inFile: { start: number; end: number } | null }
+
+/**
+ * A drawing lined up with the file's `text` of the same paragraph or table, where fields and links read otherwise: the
+ * plain text between them is found in the file's, in order, and only where it fits in one way.
+ */
+export function alignDrawing(root: Element, text: string): {
+  /** The drawn place in `text`; `fields`: fieldPartsBefore. Null: inside a link, or not known for certain. */
+  placeAt(offset: number, fields?: number): number | null
+  /** A link whose text the file's does not count is drawn in from..to. */
+  hasLinkIn(from: number, to: number): boolean
+} {
+  const paragraphs: DrawnPiece[][] = []
+  let length = 0, fields = 0, link: Element | null = null
+  const open = (part: DrawnPiece['part']) => {
+    paragraphs.at(-1)!.push({ text: '', part, start: length, fields, inFile: null })
+  }
+  // a paragraph starts and ends with plain text, empty too
+  const endParagraph = () => { if (paragraphs.at(-1)!.at(-1)!.part) open(null) }
+  const startParagraph = () => { paragraphs.push([]); link = null; open(null) }
+  const add = (more: string) => { paragraphs.at(-1)!.at(-1)!.text += more; length += more.length }
+  startParagraph()
+  walk(root, (node) => {
+    const own = isOwnTextNode(node) ? (node as Text).data : node.nodeName === 'BR' ? '\n' : lockedText(node)
+    if (own === null) return false
+    const isField = isFieldPart(node)
+    if (own === '' && !isField) return false
+    const inLink = linkOf(root, node)
+    if (inLink !== link) {
+      if (link && inLink) open(null)      // between two links
+      link = inLink
+      open(inLink ? 'link' : null)
+    }
+    if (isField) { open('field'); fields++; open(inLink ? 'link' : null) }
+    else add(own)
+    return false
+  }, undefined, () => { endParagraph(); length++; startParagraph(); return false })
+  endParagraph()
+
+  const inFile = text.split(/[\r\x07]/)
+  if (inFile.length === paragraphs.length) {
+    let start = 0
+    paragraphs.forEach((pieces, index) => { fit(pieces, inFile[index]!, start); start += inFile[index]!.length + 1 })
+  }
+  const pieces = paragraphs.flat()
+  return {
+    placeAt(offset, before) {
+      const piece = pieces.find((one) => !one.part && offset >= one.start && offset <= one.start + one.text.length && (before === undefined || one.fields === Math.min(before, fields)))
+      return piece?.inFile ? piece.inFile.start + offset - piece.start : null
+    },
+    hasLinkIn: (from, to) => pieces.some((one) => one.part === 'link' && one.text !== '' && one.start >= from && one.start + one.text.length <= to
+      && !!one.inFile && one.inFile.start === one.inFile.end),
+  }
+}
+
+/** Where each of a paragraph's pieces is in its `text` of the file (at `base`): plain ones where they fit in one way, a part between them. */
+function fit(pieces: DrawnPiece[], text: string, base: number): void {
+  const plain = pieces.filter((piece) => !piece.part)
+  const first: number[] = [], last: number[] = []
+  let at = 0
+  for (let i = 0; i < plain.length; i++) {
+    const found = i === 0 ? (text.startsWith(plain[0]!.text) ? 0 : -1) : text.indexOf(plain[i]!.text, at)
+    if (found < 0) return
+    first.push(found)
+    at = found + plain[i]!.text.length
+  }
+  let end = text.length
+  for (let i = plain.length - 1; i >= 0; i--) {
+    const from = end - plain[i]!.text.length
+    const found = from < 0 ? -1 : i === plain.length - 1 ? (text.endsWith(plain[i]!.text) ? from : -1) : text.lastIndexOf(plain[i]!.text, from)
+    if (found < 0) return
+    last[i] = end = found
+  }
+  // the first is at the start and the last at the end; they may not overlap
+  if (last[0] !== 0 && plain.length === 1) return
+  first[plain.length - 1] = last[plain.length - 1]!
+  last[0] = 0
+  if (plain.length > 1 && plain[0]!.text.length > last[1]!) return
+  plain.forEach((piece, i) => { if (first[i] === last[i]) piece.inFile = { start: base + first[i]!, end: base + first[i]! + piece.text.length } })
+  pieces.forEach((piece, i) => {
+    const before = pieces[i - 1]?.inFile, after = pieces[i + 1]?.inFile
+    if (piece.part && before && after) piece.inFile = { start: before.end, end: after.start }
+  })
+}
+
 /** The block's text: every text node in order, a <br> as '\n'. */
 export function domText(root: Node): string {
   let text = ''

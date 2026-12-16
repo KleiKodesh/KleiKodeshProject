@@ -240,7 +240,7 @@ public sealed class Dispatcher(
                 case "fastDocViewParagraphText":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewParagraphTextArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.ParagraphText(a.DocumentId, a.Block)));
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.ParagraphText(a.DocumentId, a.Block, a.KeepsCodes)));
                 }
                 case "fastDocViewParagraphLooks":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.ParagraphLooks(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewParagraphLooksArgs>(req.Args))));
