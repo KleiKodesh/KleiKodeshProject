@@ -86,10 +86,13 @@ VS Code-grade performance.
   Custom Highlight API; visible rows only, debounced.
 - Perf (50k paragraphs): key 1.8-3.8 ms, Enter 3.7, join 3.3, undo ~3, paste 1 MB 40-65 ms, 10 MB 230-410 ms,
   select-all delete 105-240 ms, save after 10k edits 26-52 ms. NOT reached: select-all bold 220-550 ms (< 150).
-- Find & replace (Ctrl+F / Ctrl+H; the query read as the app's search reads it, no case / whole word / regex options,
-  user 2026-12-15; which several-word matches a replace takes: FtsTextQuery.MatchSpans) on VS Code's model; Core search in 2000-block
-  steps; visible matches only; Replace All = one edit / one undo step.
-- Footnotes (Ctrl+Alt+F, note editor, delete with reference, renumbering, undo/redo, journal, real
+- Find & replace (Ctrl+F / Ctrl+H) is VS Code's exactly, its syntax and results (user 2026-12-16): vsCodeFind.ts (port of
+  its search and replacePattern), useVsCodeFind.ts (findModel), VsCodeFindBar.vue. The page matches with JavaScript RegExp;
+  the service hands over texts in bounded steps (fastDocViewFindTexts) and makes one edit, one undo step (replaceEach).
+  A line = a paragraph. Passed over: matches across a note mark or between a paragraph and a table. An expression that can
+  cross lines holds the whole text while it matches. The app's own syntax (useFastDocViewFindReplace.ts) stays only for a
+  notebook opened from a search result.
+- Footnotes (Ctrl+Alt+F, typed where they stand, delete with reference, renumbering, undo/redo, journal, real
   footnotes.xml + w:footnotePr), FastDocView c6df27c0.
 - Not tried live yet: find & replace, footnotes, spelling UI, Pages-view editing.
 

@@ -260,7 +260,7 @@ export function useFastDocViewFormatting(options: {
     editor.applyParagraphStyle(target, style === 'Normal' ? null : style)
     // shown at once (the outline catches up a moment later and replaces it, a refused edit included)
     const block = target?.places?.[0].block ?? selectionBlock.value
-    if (block != null && target) appliedStyle.value = { block, style }
+    if (block != null && block >= 0 && target) appliedStyle.value = { block, style }
   }
 
   /** Word's Ctrl+Space (character formatting) or Home > Font eraser (`all`: the paragraphs reset to Normal too). */
@@ -270,7 +270,7 @@ export function useFastDocViewFormatting(options: {
     refreshLooks()
     // the paragraph shown as Normal at once (the outline catches up, as applyStyle)
     const block = target?.places?.[0].block ?? selectionBlock.value
-    if (all && block != null && target) appliedStyle.value = { block, style: 'Normal' }
+    if (all && block != null && block >= 0 && target) appliedStyle.value = { block, style: 'Normal' }
   }
 
   const ACTIONS: Record<FormatShortcutId, () => void> = {

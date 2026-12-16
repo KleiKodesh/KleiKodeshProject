@@ -62,6 +62,8 @@ export interface TextDialogChanges { run: FastDocViewRunFormat; paragraph: FastD
 export function useFastDocViewParagraph(options: {
   editor: FastDocViewParagraphEditor
   host: Ref<HTMLElement | null>
+  /** The text the marks are drawn in (the host, also while a note is typed in). */
+  marksHost: Ref<HTMLElement | null>
   /** The look of paragraph `block` (the session's; in a table its cell paragraph at `offset`), null when unknown. */
   looksOf: ((block: number, offset: number) => Promise<FastDocViewParagraphLooks | null>) | undefined
   /** Changes when the drawn content changes (an edit redrawn): the look is read again. */
@@ -75,8 +77,8 @@ export function useFastDocViewParagraph(options: {
   const looks = shallowRef<FastDocViewParagraphLooks | null>(null)
   /** Show / hide ¶ (Ctrl+Shift+8): the paragraph marks, spaces and tabs drawn. */
   const showMarks = ref(false)
-  watch([showMarks, host], ([shown, element]) => element?.classList.toggle('fdv-show-marks', shown), { immediate: true })
-  useFastDocViewSpaceMarks(host, showMarks)
+  watch([showMarks, options.marksHost], ([shown, element]) => element?.classList.toggle('fdv-show-marks', shown), { immediate: true })
+  useFastDocViewSpaceMarks(options.marksHost, showMarks)
 
   let asked = 0
   const refresh = useDebounceFn(async () => {

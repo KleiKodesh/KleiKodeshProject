@@ -250,6 +250,7 @@ function createEndnotes() {
       positions = [...kinds].map((kind, index) => kind === 1 ? index : -1).filter(index => index >= 0)
     },
     count: () => positions.length,
+    positions: () => positions,
     async render(first: number, count: number) {
       const wanted = positions.slice(first, first + count)
       // the runs of consecutive notes, asked together (the page's notes cache), then their pictures together
@@ -288,7 +289,7 @@ let lastRefresh = 0
 watch(() => [props.summary.knownBlockCount, props.summary.isIndexComplete] as const, async ([, complete], [, wasComplete]) => {
   if (!source) return
   const now = Date.now()
-  if (complete && !wasComplete) await Promise.all([source.refresh(), endnotes?.load()]).catch(logged('FastDocViewPagedView: refresh'))
+  if (complete && !wasComplete) await Promise.all([source.refresh(), afterNotes(async () => endnotes?.load())]).catch(logged('FastDocViewPagedView: refresh'))
   else if (now - lastRefresh > 2000) { lastRefresh = now; await source.refresh().catch(logged('FastDocViewPagedView: refresh')) }
   indexChanged?.()
 })
@@ -300,7 +301,39 @@ onBeforeUnmount(() => {
 })
 
 const host = ref<InstanceType<typeof PagedViewHost> | null>(null)
+
+/** One change of the notes after the other: each counts the endnotes the one before left. */
+let notesDone: Promise<unknown> = Promise.resolve()
+function afterNotes(work: () => Promise<void>): Promise<void> {
+  const done = notesDone.then(work)
+  notesDone = done.catch(() => undefined)
+  return done
+}
+
+/**
+ * An edit changed the notes: the endnotes after the text are drawn again. 'text': what they say; 'list': a note made or
+ * deleted too - which notes are endnotes is read again, and the blocks they are drawn as follow.
+ */
+async function notesChanged(kind: 'list' | 'text'): Promise<void> {
+  if (!source || !endnotes || !source.isIndexComplete()) return
+  const before = endnotes.count()
+  if (kind === 'list') await endnotes.load()
+  const body = source.knownBlockCount(), now = endnotes.count()
+  if (now === before) {
+    if (now > 0) await host.value?.blocksRefetched(body, body + now - 1)
+  // from the body's last block: with no endnote before (or left) there is no endnote block to name
+  } else await host.value?.blocksChanged(body - 1, body - 1 + before, body - 1 + now)
+}
+
 defineExpose({
+  notesChanged: (kind: 'list' | 'text') => { afterNotes(() => notesChanged(kind)).catch(logged('FastDocViewPagedView: notes changed')) },
+  /** The block note `noteIndex` (body order) is drawn as after the text, or null when it is no endnote. */
+  endnoteBlock: (noteIndex: number): number | null => {
+    const at = source && endnotes ? endnotes.positions().indexOf(noteIndex) : -1
+    return at < 0 ? null : source!.knownBlockCount() + at
+  },
+  /** The note (body order) drawn as block `block` after the text, or null. */
+  noteOfEndnoteBlock: (block: number): number | null => source && endnotes ? endnotes.positions()[block - source.knownBlockCount()] ?? null : null,
   jumpToBlock: (block: number) => host.value?.jumpToBlock(block),
   goToPage: (page: number) => host.value?.goToPage(page),
   thumbnailSource: () => host.value?.thumbnailSource(),

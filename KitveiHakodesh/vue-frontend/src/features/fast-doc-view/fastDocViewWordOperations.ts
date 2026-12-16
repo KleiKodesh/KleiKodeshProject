@@ -21,7 +21,7 @@ import { lineAround } from '@/features/notebooks/notebookDomText'
 import { EXTEND_FORMAT, HEBREW_LETTER } from './unicodeWordBreak'
 
 /** VS Code's default editor.wordSeparators (core/wordHelper.ts USUAL_WORD_SEPARATORS). */
-const USUAL_WORD_SEPARATORS = '`~!@#$%^&*()-=+[{]}\\|;:\'",.<>/?'
+export const USUAL_WORD_SEPARATORS = '`~!@#$%^&*()-=+[{]}\\|;:\'",.<>/?'
 
 const enum CharClass { Regular, Whitespace, WordSeparator }
 const enum WordType { None, Regular, Separator }

@@ -1,0 +1,273 @@
+/**
+ * VS Code's find and replace over lines of text, ported as it is (microsoft/vscode, MIT License, Copyright (c) Microsoft
+ * Corporation), so a notebook's find gives the very results VS Code gives:
+ * - src/vs/editor/common/model/textModelSearch.ts: parseSearchRequest, isMultilineRegexSource, Searcher, isValidMatch
+ * - src/vs/base/common/strings.ts: createRegExp, escapeRegExpCharacters
+ * - src/vs/editor/contrib/find/browser/replacePattern.ts: parseReplaceString, ReplacePattern
+ * - src/vs/base/common/search.ts: buildReplaceStringWithCasePreserved
+ *
+ * It runs in the page, not in the service, because the expressions are JavaScript's: .NET's engine reads some of them otherwise.
+ */
+import { USUAL_WORD_SEPARATORS } from './fastDocViewWordOperations'
+
+/** What the find box holds, with its toggles. */
+export interface VsCodeFindOptions {
+  query: string
+  matchCase: boolean
+  wholeWord: boolean
+  isRegex: boolean
+}
+
+/** A query made ready; `simple`: found with indexOf (a plain text whose letter case is settled). */
+export interface VsCodeSearch {
+  regex: RegExp
+  wholeWord: boolean
+  simple: string | null
+  /** Matched over the lines joined with \n, not line by line. */
+  multiline: boolean
+  /** A text every match has in it, case aside (texts without it need not be read); null: none known. */
+  containing: string | null
+}
+
+export const escapeRegExpCharacters = (value: string) => value.replace(/[\\{}*+?|^$.[\]()]/g, '\\$&')
+
+/** strings.ts / textModelSearch.ts isMultilineRegexSource: a line feed, or \n, \r, \W in the expression. */
+export function isMultilineRegexSource(source: string): boolean {
+  for (let i = 0; i < source.length; i++) {
+    if (source[i] === '\n') return true
+    if (source[i] !== '\\') continue
+    i++
+    const next = source[i]
+    if (next === 'n' || next === 'r' || next === 'W') return true
+  }
+  return false
+}
+
+/** The search for `options`; null for an empty query or an expression that does not parse (nothing is found). */
+export function parseSearch(options: VsCodeFindOptions): VsCodeSearch | null {
+  const { query, isRegex, matchCase, wholeWord } = options
+  if (query === '') return null
+  const multiline = isRegex ? isMultilineRegexSource(query) : query.includes('\n')
+  let regex: RegExp
+  try {
+    regex = new RegExp(isRegex ? query : escapeRegExpCharacters(query), `g${matchCase ? '' : 'i'}${multiline ? 'm' : ''}u`)
+  } catch {
+    return null
+  }
+  const isCaseSettled = matchCase || query.toLowerCase() === query.toUpperCase()
+  const containing = isRegex || multiline ? null : isCaseSettled ? query : longestUnfolded(query)
+  return { regex, wholeWord, multiline, simple: !isRegex && !multiline && isCaseSettled ? query : null, containing }
+}
+
+/** The longest piece of `query` whose letters the service compares, case aside, as a JavaScript expression does: k and s have a third form there (the Kelvin sign, the long s), other scripts' letters more. */
+function longestUnfolded(query: string): string | null {
+  let longest = ''
+  for (const piece of query.match(/[ -jl-rt-~\u0590-\u05ff]+/gi) ?? []) {
+    for (const part of piece.split(/[ks]/i)) if (part.length > longest.length) longest = part
+  }
+  return longest || null
+}
+
+/** Why an expression does not parse (findInput's validation message), or null. */
+export function regexError(options: VsCodeFindOptions): string | null {
+  if (!options.isRegex || !options.query) return null
+  try {
+    new RegExp(options.query, 'gu')
+    return null
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+/** The default editor.wordSeparators, the whitespace class (space, tab) and the line ends. */
+const SEPARATORS = new Set([...USUAL_WORD_SEPARATORS, ' ', '\t', '\r', '\n'])
+const isSeparatorAt = (text: string, at: number) => SEPARATORS.has(text.charAt(at))
+
+/** textModelSearch.ts isValidMatch: the whole-word test. */
+export function isWholeWordMatch(text: string, start: number, length: number): boolean {
+  const end = start + length
+  const left = start === 0 || isSeparatorAt(text, start - 1) || (length > 0 && isSeparatorAt(text, start))
+  const right = end === text.length || isSeparatorAt(text, end) || (length > 0 && isSeparatorAt(text, end - 1))
+  return left && right
+}
+
+/** textModelSearch.ts Searcher: the matches of one text, one after the other. */
+export class Searcher {
+  private previousStart = -1
+  private previousLength = 0
+  constructor(private readonly search: VsCodeSearch) {}
+
+  reset(lastIndex: number) {
+    this.search.regex.lastIndex = lastIndex
+    this.previousStart = -1
+    this.previousLength = 0
+  }
+
+  next(text: string): RegExpExecArray | null {
+    const { regex, wholeWord } = this.search
+    for (;;) {
+      if (this.previousStart + this.previousLength === text.length) return null      // the end of the text reached
+      const match = regex.exec(text)
+      if (!match) return null
+      const start = match.index
+      const length = match[0].length
+      if (start === this.previousStart && length === this.previousLength) {
+        if (length > 0) return null      // the same range twice
+        // an empty match does not move lastIndex: past one character (two units for a surrogate pair)
+        regex.lastIndex += (text.codePointAt(regex.lastIndex) ?? 0) > 0xffff ? 2 : 1
+        continue
+      }
+      this.previousStart = start
+      this.previousLength = length
+      if (!wholeWord || isWholeWordMatch(text, start, length)) return match
+    }
+  }
+}
+
+/** One match in a text; `groups` (the match, then its groups) only when asked for. */
+export interface VsCodeMatch {
+  start: number
+  length: number
+  groups: string[] | null
+}
+
+/** Every match in `text`, at most `limit` (_findMatchesInLine, or _doFindMatchesMultiline when `text` is the joined lines). */
+export function matchesIn(search: VsCodeSearch, text: string, withGroups = false, limit = Infinity): VsCodeMatch[] {
+  const found: VsCodeMatch[] = []
+  if (!withGroups && search.simple !== null) {
+    const { simple, wholeWord } = search
+    for (let at = text.indexOf(simple); at !== -1 && found.length < limit; at = text.indexOf(simple, at + simple.length))
+      if (!wholeWord || isWholeWordMatch(text, at, simple.length)) found.push({ start: at, length: simple.length, groups: null })
+    return found
+  }
+  const searcher = new Searcher(search)
+  searcher.reset(0)
+  while (found.length < limit) {
+    const match = searcher.next(text)
+    if (!match) break
+    found.push({ start: match.index, length: match[0].length, groups: withGroups ? [...match] : null })
+  }
+  return found
+}
+
+// ── the replace text ──
+
+type CaseOperation = 'u' | 'U' | 'l' | 'L'
+/** A fixed text, or a group of the match with the case operators written before it. */
+type ReplacePiece = string | { group: number; caseOperations: CaseOperation[] }
+
+export class ReplacePattern {
+  private constructor(private readonly pieces: ReplacePiece[]) {}
+
+  static fromStaticValue(value: string) { return new ReplacePattern([value]) }
+  static parse(source: string) { return new ReplacePattern(parsePieces(source)) }
+
+  /** The one fixed text, or null when a group of the match is in it. */
+  private get staticValue(): string | null {
+    if (this.pieces.length === 0) return ''
+    const only = this.pieces[0]!
+    return this.pieces.length === 1 && typeof only === 'string' ? only : null
+  }
+  /** The text depends on the match's groups. */
+  get hasReplacementPatterns() { return this.staticValue === null }
+
+  build(groups: string[] | null, preserveCase = false): string {
+    const fixed = this.staticValue
+    // as VS Code: preserve case works on a fixed text only
+    if (fixed !== null) return preserveCase ? withCasePreserved(groups, fixed) : fixed
+    return this.pieces.map((piece) => (typeof piece === 'string' ? piece : withCaseOperations(substitute(piece.group, groups), piece.caseOperations))).join('')
+  }
+}
+
+function withCaseOperations(text: string, operations: CaseOperation[]): string {
+  let result = ''
+  let at = 0
+  for (let i = 0; i < text.length; i++) {
+    const operation = operations[at]
+    if (!operation) return result + text.slice(i)
+    result += operation === 'u' || operation === 'U' ? text.charAt(i).toUpperCase() : text.charAt(i).toLowerCase()
+    if (operation === 'u' || operation === 'l') at++
+  }
+  return result
+}
+
+/** $12 with one group reads as group 1 and "2"; a group past the last stays as written. */
+function substitute(group: number, groups: string[] | null): string {
+  if (groups === null) return ''
+  if (group === 0) return groups[0] ?? ''
+  let remainder = ''
+  while (group > 0) {
+    if (group < groups.length) return (groups[group] || '') + remainder
+    remainder = String(group % 10) + remainder
+    group = Math.floor(group / 10)
+  }
+  return '$' + remainder
+}
+
+/** parseReplaceString: \n \t \\ \u \U \l \L $$ $& $0 $1..$99; everything else stays as written. */
+function parsePieces(source: string): ReplacePiece[] {
+  const pieces: ReplacePiece[] = []
+  let operations: CaseOperation[] = []
+  let fixed = ''
+  let last = 0
+  const emitFixed = (upTo: number, value: string, next: number) => {
+    fixed += source.slice(last, upTo) + value
+    last = next
+  }
+  const emitGroup = (upTo: number, group: number, next: number) => {
+    emitFixed(upTo, '', next)
+    if (fixed) pieces.push(fixed)
+    fixed = ''
+    pieces.push({ group, caseOperations: operations })
+    operations = []
+  }
+  const isDigit = (char: string | undefined) => char !== undefined && char >= '0' && char <= '9'
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i]
+    if (char !== '\\' && char !== '$') continue
+    const start = i
+    const next = source[++i]
+    if (next === undefined) break
+    if (char === '\\') {
+      if (next === '\\') emitFixed(start, '\\', i + 1)
+      else if (next === 'n') emitFixed(start, '\n', i + 1)
+      else if (next === 't') emitFixed(start, '\t', i + 1)
+      else if (next === 'u' || next === 'U' || next === 'l' || next === 'L') {
+        emitFixed(start, '', i + 1)
+        operations.push(next)
+      }
+    } else if (next === '$') emitFixed(start, '$', i + 1)
+    else if (next === '0' || next === '&') emitGroup(start, 0, i + 1)
+    else if (isDigit(next)) {
+      let group = Number(next)
+      if (isDigit(source[i + 1])) group = group * 10 + Number(source[++i])
+      emitGroup(start, group, i + 1)
+    }
+  }
+  emitFixed(source.length, '', source.length)
+  if (fixed) pieces.push(fixed)
+  return pieces
+}
+
+// ── preserve case (search.ts) ──
+
+function withCasePreserved(groups: string[] | null, pattern: string): string {
+  const match = groups?.[0]
+  if (!match) return pattern
+  const splitsAlike = (char: string) =>
+    match.includes(char) && pattern.includes(char) && match.split(char).length === pattern.split(char).length
+  const hyphens = splitsAlike('-')
+  const underscores = splitsAlike('_')
+  if (hyphens !== underscores) {
+    const char = hyphens ? '-' : '_'
+    const parts = match.split(char)
+    return pattern.split(char).map((part, i) => withCasePreserved([parts[i]!], part)).join(char)
+  }
+  if (match.toUpperCase() === match) return pattern.toUpperCase()
+  if (match.toLowerCase() === match) return pattern.toLowerCase()
+  const first = match.charAt(0)
+  if (!pattern) return pattern
+  if (first.toLowerCase() !== first) return pattern.charAt(0).toUpperCase() + pattern.slice(1)
+  if (first.toUpperCase() !== first) return pattern.charAt(0).toLowerCase() + pattern.slice(1)
+  return pattern
+}

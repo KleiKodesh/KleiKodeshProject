@@ -41,12 +41,12 @@ interface SharedOpen {
  */
 export type FastDocViewContentChange =
   /** `origin`: the view that drew the edit itself (it knows the change already) */
-  /** `notesChanged`: the notes changed too (made, deleted, renumbered, a note's text): the notes are listed again */
+  /** `notesChanged`: the notes changed too (made, deleted, renumbered): the notes are listed again; 'text': only what a note says, the list is the same */
   /** `madeBy`: the view whose editor made the edit, drawn or not (its own splices move its editor's places) */
   /** `renumbersLists`: list items changed (a level, a list): the blocks after may show other numbers, though none moved */
-  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean; renumbersLists?: boolean }
+  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean }
   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
-  | { kind: 'all'; blockCount: number; notesChanged?: boolean; origin?: unknown; drawnShift?: number }
+  | { kind: 'all'; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; drawnShift?: number }
 
 /** One holder's hold on a shared copy. */
 export interface SharedOpenHandle {

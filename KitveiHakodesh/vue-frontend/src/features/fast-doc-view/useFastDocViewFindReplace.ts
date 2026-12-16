@@ -1,5 +1,6 @@
 /**
- * Find / replace in editing mode (notebooks), following VS Code's find model (microsoft/vscode, src/vs/editor/contrib/find/
+ * Find / replace with the APP'S OWN search syntax, for a notebook opened from a search result with its query (a notebook's find
+ * is otherwise VS Code's: useVsCodeFind.ts). It follows VS Code's find model (microsoft/vscode, src/vs/editor/contrib/find/
  * browser/findModel.ts, findDecorations.ts, replaceAllCommand.ts, replacePattern.ts; src/vs/editor/common/model/
  * textModelSearch.ts), with its model in the service:
  *
@@ -26,15 +27,11 @@ import { domPosition, domText } from '@/features/notebooks/notebookDomText'
 import { fastDocViewFind, fastDocViewFindPlaces, type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewFoundPlaces } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchLanguage, FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import { BLOCK_ROW, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
+import { FIND_CURRENT_HIGHLIGHT, FIND_HIGHLIGHT, useFindHighlights } from './fastDocViewFindHighlights'
 import type { FastDocViewMatch, useFastDocViewSearch } from './useFastDocViewSearch'
 
-/** The highlights' names (styled in FastDocViewPage: `::highlight(...)`). */
-export const FIND_HIGHLIGHT = 'fast-doc-view-find'
-export const FIND_CURRENT_HIGHLIGHT = 'fast-doc-view-find-current'
 /** The search runs again this long after the text changed under it (findModel.ts: _updateDecorationsScheduler, 100 ms). */
 const REFRESH_AFTER_EDIT_MS = 100
-
-interface SharedHighlight { add(range: Range): unknown; delete(range: Range): boolean }
 
 export function useFastDocViewFindReplace(options: {
   search: ReturnType<typeof useFastDocViewSearch>
@@ -83,26 +80,7 @@ export function useFastDocViewFindReplace(options: {
   const countIn = (block: number) => search.matches.value.firstAtOrAfter(block + 1) - search.matches.value.firstAtOrAfter(block)
 
   // ── highlights of the mounted rows ──
-  const highlights = new Map<string, SharedHighlight>()
-  let ownRanges = new Map<string, Range[]>()
-  function highlightNamed(name: string): SharedHighlight | null {
-    const known = highlights.get(name)
-    if (known) return known
-    const registry = (hostWindow as unknown as { CSS?: { highlights?: Map<string, SharedHighlight> } }).CSS?.highlights
-    const HighlightClass = (hostWindow as unknown as { Highlight?: new () => SharedHighlight }).Highlight
-    if (!registry || !HighlightClass) return null
-    const highlight = registry.get(name) ?? new HighlightClass()
-    registry.set(name, highlight)
-    highlights.set(name, highlight)
-    return highlight
-  }
-  function setRanges(name: string, ranges: Range[]) {
-    const highlight = highlightNamed(name)
-    if (!highlight) return
-    for (const range of ownRanges.get(name) ?? []) highlight.delete(range)
-    for (const range of ranges) highlight.add(range)
-    ownRanges.set(name, ranges)
-  }
+  const { setRanges, rangesIn: before } = useFindHighlights(hostWindow)
 
   /** Counts up with each drawing asked for: an older answer of the service is dropped. */
   let drawing = 0
@@ -120,7 +98,6 @@ export function useFastDocViewFindReplace(options: {
     const places = await placesOf([...new Set(rows.map(rowBlock))])
     if (mine !== drawing) return
     const byBlock = new Map(places.map((place) => [place.block, place]))
-    const before = (name: string, root: HTMLElement) => (ownRanges.get(name) ?? []).filter((range) => root.contains(range.startContainer))
     const all: Range[] = []
     const current: Range[] = []
     const currentMatch = search.currentMatchAsBlock()
@@ -154,11 +131,7 @@ export function useFastDocViewFindReplace(options: {
   watch([() => search.matches.value, () => search.currentMatch.value, () => options.shown()], () => drawSoon())
   // rows mounting / unmounting, a paragraph drawn again
   useMutationObserver(options.host, () => drawSoon(), { childList: true, subtree: true, characterData: true })
-  onScopeDispose(() => {
-    drawing++
-    for (const name of [...ownRanges.keys()]) setRanges(name, [])
-    ownRanges = new Map()
-  })
+  onScopeDispose(() => { drawing++ })
 
   // ── the text changed under the search: searched again after a pause (never during this composable's own replace) ──
   let isStale = false

@@ -35,7 +35,7 @@ export interface FastDocViewEditResult {
   hasListItem?: boolean
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
   noteVersion?: number
-  /** 'insertNote': the new reference's place among the paragraph's note references (the note editor opens on it) */
+  /** 'insertNote': the new reference's place among the paragraph's note references (typed there) */
   noteOrdinal?: number
 }
 
@@ -100,12 +100,17 @@ export type FastDocViewEditAction =
    * together in the typed order; one word always) becomes `text`, or with `occurrence` >= 0 only that match of paragraph `block`; one undo step
    */
   | ({ action: 'replaceMatches'; block: number; endBlock: number; text: string; occurrence: number } & FastDocViewFindOptions)
+  /**
+   * the editor's own find / replace (useVsCodeFind): `places` holds four numbers a change - block, offset, end block, end offset -
+   * ascending, as the text was before any of them; `replacements` a text each, or one for all ('\n': a new paragraph); one undo step
+   */
+  | { action: 'replaceEach'; block: number; endBlock: number; places: number[]; replacements: string[] }
   /** a footnote (Ctrl+Alt+F) or an endnote (Ctrl+Alt+D) at `offset` of paragraph `block`: its reference and a new empty note, one undo step */
   | { action: 'insertNote'; block: number; offset: number; noteKind?: FastDocViewNoteKind }
   /** Word's "Footnote and Endnote" dialog, whole document: every section's notes of `noteKind` get these properties, one undo step */
   | ({ action: 'noteProperties'; noteKind: FastDocViewNoteKind } & FastDocViewNoteKindPropertiesFields)
-  /** the note referenced `ordinal`-th in paragraph `block` (body order, both kinds) gets the plain text `lines`, one note paragraph each */
-  | { action: 'noteText'; block: number; ordinal: number; lines: string[]; noteId: number }
+  /** the note referenced `ordinal`-th in paragraph `block` (body order, both kinds) edited where it is drawn: `noteEdits` in order, one undo step */
+  | { action: 'note'; block: number; ordinal: number; noteId: number; noteEdits: FastDocViewNoteEdit[] }
   /** that reference deleted, and its note with it */
   | { action: 'deleteNote'; block: number; ordinal: number }
   /** Insert > Table: rows x columns empty cells at `offset` (a paragraph is split there; in a cell: a table in it); caretBlock / caretOffset: its first cell */
@@ -114,6 +119,11 @@ export type FastDocViewEditAction =
   | { action: 'table'; block: number; offset: number; endOffset: number; command: FastDocViewTableCommand }
   /** the cell at [offset, endOffset) of table `block` made rows x columns cells, its text in the first; several cells are merged first (one undo step) */
   | { action: 'splitCell'; block: number; offset: number; endOffset: number; rows: number; columns: number }
+
+/** An edit inside a note: the body's own, its blocks counting the note's paragraphs from 0 (no lists, styles or tables). */
+export type FastDocViewNoteEdit =
+  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[] }
+  | Extract<FastDocViewEditAction, { action: 'format' | 'paragraph' }>
 
 /** insertRowBelow: an empty row like the selection's last one, below it. */
 /** Columns go in the table's own order: in a right-to-left table "before" is at the right. */
@@ -273,8 +283,9 @@ export interface FastDocViewParagraphLooks {
 }
 
 /** In a table: its cell paragraph at `offset`. null: the block has no paragraph to edit (a note drawn after the text). */
-export async function fastDocViewParagraphLooks(documentId: string, block: number, offset = 0): Promise<FastDocViewParagraphLooks | null> {
-  return (await serviceCall<FastDocViewParagraphLooks>('fastDocViewParagraphLooks', { documentId, block, offset })) ?? null
+/** `noteOrdinal`: a paragraph of the note referenced there in `block` instead, `offset` its number in the note. */
+export async function fastDocViewParagraphLooks(documentId: string, block: number, offset = 0, noteOrdinal = -1): Promise<FastDocViewParagraphLooks | null> {
+  return (await serviceCall<FastDocViewParagraphLooks>('fastDocViewParagraphLooks', { documentId, block, offset, noteOrdinal })) ?? null
 }
 
 /**
@@ -353,20 +364,39 @@ export async function fastDocViewFind(documentId: string, options: FastDocViewFi
     ?? { hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true }
 }
 
+/** Consecutive blocks' texts as edit offsets count them (null: no text to edit, or not the text asked for) and their note marks' spans ([start, end, ...], null: none). */
+export interface FastDocViewFindTexts {
+  texts: (string | null)[]
+  marks: (number[] | null)[]
+  nextBlock: number
+  reachedEnd: boolean
+}
+
+/** One bounded step of the page's own find: the texts of up to `maxBlocks` blocks (the service caps it at 2000) from `fromBlock`; with `containing` only those that have it (case aside). */
+export async function fastDocViewFindTexts(documentId: string, fromBlock: number, maxBlocks: number, containing?: string): Promise<FastDocViewFindTexts> {
+  return (await serviceCall<FastDocViewFindTexts>('fastDocViewFindTexts', { documentId, fromBlock, maxBlocks, containing })) ?? { texts: [], marks: [], nextBlock: -1, reachedEnd: true }
+}
+
 /** Where a find's matches are in the paragraphs `blocks` (the shown rows, 500 at most): the matches fastDocViewFind counts. */
 export async function fastDocViewFindPlaces(documentId: string, options: FastDocViewFindOptions, blocks: readonly number[]): Promise<FastDocViewFoundPlaces[]> {
   return (await serviceCall<FastDocViewFoundPlaces[]>('fastDocViewFindPlaces', { documentId, ...options, blocks: [...blocks] })) ?? []
 }
 
-/** The plain text of the note referenced `ordinal`-th in paragraph `block`, one line per note paragraph (the note editor's text). */
+/** The note referenced `ordinal`-th in paragraph `block`, for typing in it where it is drawn. */
 export interface FastDocViewNoteText {
-  lines: string[]
-  /** The note's id: sent back with its new text (refused when the reference points at another note by then). */
+  /** The note's id: sent back with its edits (refused when the reference points at another note by then). */
   noteId: number
+  /** The note as it is drawn. */
+  html: string
+  /** Its own paragraphs' texts, as FastDocViewNoteEdit offsets count them; null: a paragraph that is not edited. */
+  paragraphs: (string | null)[]
 }
 
+/** No note (a notebook not made yet). */
+export const NO_NOTE_TEXT: FastDocViewNoteText = { noteId: -1, html: '', paragraphs: [] }
+
 export async function fastDocViewNoteText(documentId: string, block: number, ordinal: number): Promise<FastDocViewNoteText> {
-  return (await serviceCall<FastDocViewNoteText>('fastDocViewNoteText', { documentId, block, ordinal })) ?? { lines: [''], noteId: -1 }
+  return (await serviceCall<FastDocViewNoteText>('fastDocViewNoteText', { documentId, block, ordinal })) ?? NO_NOTE_TEXT
 }
 
 /** The paragraph's text as edit offsets count it (its runs' texts; a tab '\t', a line break '\n'). */

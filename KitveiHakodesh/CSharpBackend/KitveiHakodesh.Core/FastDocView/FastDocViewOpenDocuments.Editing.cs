@@ -20,7 +20,7 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// or an endnote when <see cref="NoteKind"/> is "endnote", at <see cref="Offset"/> of <see cref="Block"/>), "noteProperties"
 /// (Word's "Footnote and Endnote" dialog: the <see cref="NoteKind"/> notes of every section get <see cref="NotePosition"/>,
 /// <see cref="NoteFormat"/>, <see cref="NoteStart"/>, <see cref="NoteRestart"/>; one undo step), "noteText" (note reference <see cref="Ordinal"/> of <see cref="Block"/>
-/// gets the plain text <see cref="Lines"/>), "deleteNote" (that reference and its note deleted), "insertTable" (<see cref="Rows"/> x
+/// gets the plain text <see cref="Lines"/>), "note" (that note edited in place by <see cref="NoteEdits"/>, one undo step), "deleteNote" (that reference and its note deleted), "insertTable" (<see cref="Rows"/> x
 /// <see cref="Columns"/> empty cells at <see cref="Offset"/> of <see cref="Block"/>), "splitCell" (the cell made <see cref="Rows"/> x <see cref="Columns"/> cells), "table" (<see cref="Command"/> on the innermost
 /// table at <see cref="Offset"/>..<see cref="EndOffset"/> of table <see cref="Block"/>; one undo step each). A table block's text is its
 /// cells' paragraphs (FastDocView DocxTableText): every place above may be in a cell.
@@ -117,10 +117,19 @@ public sealed class FastDocViewEditArgs
     public bool RequireOrdered { get; set; }
     /// <summary>"replaceMatches": the new text (<see cref="Text"/>); -1 every match in <see cref="Block"/>..<see cref="EndBlock"/>, else only match number <see cref="Occurrence"/> of <see cref="Block"/>.</summary>
     public int Occurrence { get; set; } = -1;
-    /// <summary>"noteText" / "deleteNote": which note reference of paragraph <see cref="Block"/> (body order, from 0).</summary>
+    /// <summary>"replaceEach" (the editor's own find / replace): four numbers a change - block, offset, end block, end offset - ascending, as the text was before any of them.</summary>
+    public int[]? Places { get; set; }
+    /// <summary>"replaceEach": the new text of each change, or one text for all of them; a '\n' in it starts a new paragraph, a U+2028 is a line break inside one.</summary>
+    public string[]? Replacements { get; set; }
+    /// <summary>"noteText" / "note" / "deleteNote": which note reference of paragraph <see cref="Block"/> (body order, from 0).</summary>
     public int Ordinal { get; set; }
-    /// <summary>"noteText": the note the editor was opened on (<see cref="FastDocViewNoteText.NoteId"/>); refused when the reference now points elsewhere. -1: not checked.</summary>
+    /// <summary>"noteText" / "note": the note the editor was opened on (<see cref="FastDocViewNoteText.NoteId"/>); refused when the reference now points elsewhere. -1: not checked.</summary>
     public int NoteId { get; set; } = -1;
+    /// <summary>
+    /// "note": the edits made in order inside the note <see cref="Ordinal"/> of paragraph <see cref="Block"/>: "replace" (<see cref="Lines"/>),
+    /// "format" or "paragraph", their blocks counting the note's own paragraphs from 0.
+    /// </summary>
+    public FastDocViewEditArgs[]? NoteEdits { get; set; }
     /// <summary>"insertTable": the new table's size; "splitCell": the cells to make of the one at [Offset, EndOffset).</summary>
     public int Rows { get; set; }
     public int Columns { get; set; }
@@ -189,8 +198,11 @@ public sealed class FastDocViewPastedRun
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewNoteText
 {
-    public string[] Lines { get; set; } = [];
     public int NoteId { get; set; }
+    /// <summary>The note as it is drawn, to edit in place.</summary>
+    public string Html { get; set; } = "";
+    /// <summary>The note's own paragraphs' texts as the "note" edit's offsets count them; null for one that is not edited (it holds a field's code or a tracked deletion).</summary>
+    public string?[] Paragraphs { get; set; } = [];
 }
 
 /// <summary>One note kind's properties as the document's last section has them (Word's "Footnote and Endnote" dialog).</summary>
@@ -225,6 +237,8 @@ public sealed class FastDocViewParagraphLooksArgs
     public string DocumentId { get; set; } = "";
     public int Block { get; set; }
     public int Offset { get; set; }
+    /// <summary>A paragraph of a note: the note's reference in <see cref="Block"/>, and <see cref="Offset"/> the paragraph's number in it. -1: the body's.</summary>
+    public int NoteOrdinal { get; set; } = -1;
 }
 
 /// <summary>A paragraph's look in twips (alignment logical: left = start; borders by side name; list kind bullet / number or null).</summary>
@@ -301,6 +315,27 @@ public sealed class FastDocViewFindArgs
     public bool RequireOrdered { get; set; }
     public int FromBlock { get; set; }
     public int MaxBlocks { get; set; }
+}
+
+/// <summary>fastDocViewFindTexts: the texts of up to <see cref="MaxBlocks"/> blocks from <see cref="FromBlock"/>, for the page's own find.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewFindTextsArgs
+{
+    public string DocumentId { get; set; } = "";
+    public int FromBlock { get; set; }
+    public int MaxBlocks { get; set; }
+    /// <summary>A text every match holds (case aside): blocks without it are answered null, their texts not sent. Null: every text.</summary>
+    public string? Containing { get; set; }
+}
+
+/// <summary>The texts of consecutive blocks (FastDocView DocxFindTexts): null for a block without text to edit; its note marks as [start, end, ...], null for none.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewFindTexts
+{
+    public string?[] Texts { get; set; } = [];
+    public int[]?[] Marks { get; set; } = [];
+    public int NextBlock { get; set; }
+    public bool ReachedEnd { get; set; }
 }
 
 /// <summary>fastDocViewFindPlaces: the places of a find's matches in the paragraphs the page shows (<see cref="Blocks"/>, at most <see cref="FastDocViewOpenDocuments.MaxBlocksPerFindPlaces"/>).</summary>
@@ -522,6 +557,24 @@ public sealed partial class FastDocViewOpenDocuments
         catch (global::FastDocView.Docx.DocxPlaceOutsideParagraphException exception) { throw new FastDocViewPlaceOutsideParagraphException(exception); }
     }
 
+    /// <summary>The "format" edit of <paramref name="args"/> (the body's blocks, or a note's paragraphs).</summary>
+    private static DocxParagraphFormatRange FormatEditOf(FastDocViewEditArgs args) => new(args.Offset, args.EndBlock, args.EndOffset,
+        new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints, args.ClearFormat)
+        {
+            UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
+            ChangeCase = args.ChangeCase, GrowSteps = args.GrowSteps, GrowBaseHalfPoints = args.GrowBaseHalfPoints,
+        },
+        args.ResetParagraphs);
+
+    /// <summary>The "paragraph" edit of <paramref name="args"/> (the body's blocks, or a note's paragraphs).</summary>
+    private static DocxParagraphSetFormat ParagraphEditOf(FastDocViewEditArgs args) => new(args.EndBlock, new DocxParagraphFormat
+    {
+        Alignment = args.Alignment, RightToLeft = args.RightToLeft, IndentStart = args.IndentStart, IndentEnd = args.IndentEnd,
+        FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, ListItemsOnly = args.ListItemsOnly, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
+        Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
+        DeleteTextStart = args.DeleteTextStart,
+    }, args.Offset, args.EndOffset);
+
     private FastDocViewEditResult ApplyEditActionCore(FastDocViewEditArgs args)
     {
         FastDocViewEditResult edited = Use(args.DocumentId, document =>
@@ -577,13 +630,7 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = args.Block + lines.Length - 1;
                     break;
                 case "format":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphFormatRange(args.Offset, args.EndBlock, args.EndOffset,
-                        new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints, args.ClearFormat)
-                        {
-                            UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
-                            ChangeCase = args.ChangeCase, GrowSteps = args.GrowSteps, GrowBaseHalfPoints = args.GrowBaseHalfPoints,
-                        },
-                        args.ResetParagraphs)));
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, FormatEditOf(args)));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "style":
@@ -613,13 +660,7 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = -1;
                     break;
                 case "paragraph":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetFormat(args.EndBlock, new DocxParagraphFormat
-                    {
-                        Alignment = args.Alignment, RightToLeft = args.RightToLeft, IndentStart = args.IndentStart, IndentEnd = args.IndentEnd,
-                        FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, ListItemsOnly = args.ListItemsOnly, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
-                        Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
-                        DeleteTextStart = args.DeleteTextStart,
-                    }, args.Offset, args.EndOffset)));
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, ParagraphEditOf(args)));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "sortParagraphs":
@@ -631,6 +672,19 @@ public sealed partial class FastDocViewOpenDocuments
                     DocxParagraphSearch find = ParagraphSearch(args.DocumentId, args.Query, args.MaxWordDistance, args.RequireOrdered, out _);
                     int endBlock = args.Occurrence >= 0 ? args.Block : args.EndBlock;
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceFound(endBlock, find, args.Text ?? "", args.Occurrence)));
+                    caret = outcome.Changed ? args.Block : -1;
+                    break;
+                }
+                case "replaceEach":
+                {
+                    int[] places = args.Places ?? [];
+                    string[] texts = args.Replacements ?? [""];
+                    if (places.Length % 4 != 0 || (texts.Length != 1 && texts.Length != places.Length / 4) || Array.IndexOf(texts, null) >= 0)
+                        throw new ArgumentException("replaceEach: the places and the texts do not match.", nameof(args));
+                    var changes = new DocxTextChange[places.Length / 4];
+                    for (int i = 0; i < changes.Length; i++)
+                        changes[i] = new DocxTextChange(places[4 * i], places[4 * i + 1], places[4 * i + 2], places[4 * i + 3], texts.Length == 1 ? texts[0] : texts[i]);
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceEach(args.EndBlock, changes)));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 }
@@ -655,6 +709,17 @@ public sealed partial class FastDocViewOpenDocuments
                 }
                 case "noteText":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetNoteText(args.Ordinal, args.Lines is { Length: > 0 } noteLines ? noteLines : [""], args.NoteId)));
+                    caret = outcome.Changed ? args.Block : -1;
+                    break;
+                case "note":
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphEditNote(args.Ordinal,
+                        Array.ConvertAll(args.NoteEdits ?? [], step => new DocxNoteStep(step.Block, step.Action switch
+                        {
+                            "replace" => new DocxParagraphReplaceRange(step.Offset, step.EndBlock, step.EndOffset, step.Lines is { Length: > 0 } typed ? typed : [""]),
+                            "format" => FormatEditOf(step),
+                            "paragraph" => ParagraphEditOf(step),
+                            _ => throw new ArgumentException($"A note does not take the edit '{step.Action}'.", nameof(args)),
+                        })), args.NoteId)));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "deleteNote":
@@ -736,6 +801,14 @@ public sealed partial class FastDocViewOpenDocuments
                                                  ProvisionalBlocks = [], Words = words?.TakeWords() ?? [], Language = words is not null };
         });
 
+    /// <summary>One bounded step of the page's own find (VS Code's matching runs there): the blocks' texts, nothing searched here.</summary>
+    public FastDocViewFindTexts FindTexts(FastDocViewFindTextsArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            DocxFindTexts found = Editable(document).FindTexts(args.FromBlock, Math.Min(Math.Max(0, args.MaxBlocks), MaxBlocksPerSearch), args.Containing is { Length: > 0 } containing ? containing : null);
+            return new FastDocViewFindTexts { Texts = found.Texts, Marks = found.Marks, NextBlock = found.NextBlock, ReachedEnd = found.ReachedEnd };
+        });
+
     /// <summary>Paragraphs one <see cref="FindPlaces"/> call takes at most: the rows a page shows.</summary>
     public const int MaxBlocksPerFindPlaces = 500;
 
@@ -787,7 +860,8 @@ public sealed partial class FastDocViewOpenDocuments
         Use(args.DocumentId, document =>
         {
             DocxWindowedDocument docx = Editable(document);
-            return new FastDocViewNoteText { Lines = docx.NoteText(args.Block, args.Ordinal), NoteId = docx.NoteIdAt(args.Block, args.Ordinal) };
+            (string html, string?[] paragraphs, int noteId) = docx.NoteForEditing(args.Block, args.Ordinal);
+            return new FastDocViewNoteText { NoteId = noteId, Html = html, Paragraphs = paragraphs };
         });
 
     /// <summary>
@@ -798,7 +872,7 @@ public sealed partial class FastDocViewOpenDocuments
         Use(args.DocumentId, document =>
         {
             DocxParagraphLooks looks;
-            try { looks = Editable(document).ParagraphLooks(args.Block, args.Offset); }
+            try { looks = args.NoteOrdinal >= 0 ? Editable(document).NoteParagraphLooks(args.Block, args.NoteOrdinal, args.Offset) : Editable(document).ParagraphLooks(args.Block, args.Offset); }
             catch (DocxEditRefusedException) { return null; }
             return new FastDocViewParagraphLooks
             {

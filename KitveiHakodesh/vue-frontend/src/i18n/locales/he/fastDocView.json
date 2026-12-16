@@ -128,7 +128,20 @@
   "pageNumberHebrew": "מספר עברי (א, ב, ג)",
   "findReplace": {
     "replacePlaceholder": "החלף ב...",
-    "replace": "החלף (Enter)",
+    "find": "חיפוש",
+    "noResults": "אין תוצאות",
+    "position": "{position} מתוך {count}",
+    "toggleReplace": "הצגה / הסתרה של ההחלפה",
+    "matchCase": "התאמת אותיות גדולות וקטנות",
+    "wholeWord": "מילה שלמה בלבד",
+    "regex": "ביטוי רגולרי",
+    "previous": "התוצאה הקודמת",
+    "next": "התוצאה הבאה",
+    "inSelection": "חיפוש בטקסט המסומן",
+    "close": "סגירה (Escape)",
+    "preserveCase": "שמירת אותיות גדולות וקטנות",
+    "replace": "החלפה",
+    "replaceTitle": "החלף (Enter)",
     "replaceAll": "החלף הכול",
     "replaceAllTitle": "החלף הכול (Ctrl+Enter)",
     "replacedAll": "הוחלפו {count}",
@@ -195,12 +208,7 @@
     }
   },
   "noteEditor": {
-    "title": "הערת שוליים {number}",
-    "titleNew": "הערת שוליים",
-    "placeholder": "נוסח ההערה",
-    "save": "שמירה",
-    "cancel": "ביטול",
-    "hint": "Ctrl+Enter שומר"
+    "label": "הערה"
   },
   "ribbon": {
     "undo": "ביטול (Ctrl+Z)",

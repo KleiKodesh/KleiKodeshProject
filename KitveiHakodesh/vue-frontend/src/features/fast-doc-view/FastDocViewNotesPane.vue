@@ -39,7 +39,12 @@ const props = defineProps<{
   /** The words a query language matched in the notes (marked instead of the typed query); null = a substring search. */
   searchWords?: readonly string[] | null
 }>()
-const emit = defineEmits<{ goToReference: [note: FastDocViewIndexedNote]; close: [] }>()
+const emit = defineEmits<{
+  goToReference: [note: FastDocViewIndexedNote]
+  /** A note's text clicked (editing mode types there). */
+  clickText: [note: FastDocViewIndexedNote, event: MouseEvent]
+  close: []
+}>()
 
 const scroller = ref<InstanceType<typeof WindowedScroller> | null>(null)
 const pane = ref<HTMLElement | null>(null)
@@ -106,7 +111,10 @@ function bodyHtml(note: FastDocViewIndexedNote, title: string): string {
   return props.withPictureSources ? props.withPictureSources(html) : html
 }
 function onBodyActivate(event: Event, note: FastDocViewIndexedNote) {
-  if (!(event.target as HTMLElement | null)?.closest?.('.note-mark')) return
+  if (!(event.target as HTMLElement | null)?.closest?.('.note-mark')) {
+    if (event.type === 'click') emit('clickText', note, event as MouseEvent)
+    return
+  }
   event.preventDefault()
   emit('goToReference', note)
 }

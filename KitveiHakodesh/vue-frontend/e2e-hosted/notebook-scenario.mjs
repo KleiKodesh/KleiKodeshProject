@@ -22,6 +22,22 @@ const max = (xs) => xs.reduce((a, b) => Math.max(a, b), 0)
 const fmt = (x) => Number.isFinite(x) ? x.toFixed(1) : 'n/a'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+/** The notebook's find bar (VsCodeFindBar.vue). */
+const FIND_INPUT = '.fast-doc-view-main [data-test="find-input"]'
+const REPLACE_INPUT = '.fast-doc-view-main [data-test="replace-input"]'
+const REPLACE_ALL = '.fast-doc-view-main [data-test="replace-all"]'
+/** A note typed where it stands (FastDocViewInlineNoteEditor.vue). */
+const NOTE_FIELD = '.inline-note-text'
+/** Types in the note just put in, and goes back to the text. */
+async function typeNote(page, text) {
+  await page.locator(NOTE_FIELD).waitFor({ timeout: 10_000 })
+  await page.waitForFunction((field) => document.activeElement?.matches(field), NOTE_FIELD, { timeout: 10_000 })
+  await page.keyboard.type(text)
+  await page.waitForFunction(([field, want]) => document.querySelector(field)?.textContent.replace(/\u00a0/g, ' ').includes(want), [NOTE_FIELD, text], { timeout: 10_000 })
+  await page.keyboard.press('Escape')
+  await page.locator(NOTE_FIELD).waitFor({ state: 'detached', timeout: 10_000 })
+}
+
 /** The paragraphs the page shows, in block order (one copy per block; drawn-only parts left out). */
 export const pageParagraphs = (page) => page.evaluate(() => {
   const byBlock = new Map()
@@ -1334,16 +1350,16 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     // the find opened at once, the last word still in the typing buffer: the find must see it (3 matches)
     const t0 = Date.now()
     await page.keyboard.press('Control+h')
-    const input = page.locator('.fast-doc-view-main .search-bar .search-inner > input').first()
+    const input = page.locator(FIND_INPUT).first()
     await input.waitFor({ timeout: 5_000 })
     await input.fill('תפוח')
     const s = await waitFor('3 matches', async () => { const st = (await fdv()).search; return !st.isSearching && st.matchCount === 3 ? st : false }, 15_000)
       .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await fdv()).search)}`) })
     const findMs = Date.now() - t0
     const beforeReplace = await pageParagraphs(page)
-    await page.locator('.replace-input').fill('אגס')
+    await page.locator(REPLACE_INPUT).fill('אגס')
     const t1 = Date.now()
-    await page.locator('button.replace-all').click()
+    await page.locator(REPLACE_ALL).click()
     await waitFor('replaced', async () => { const p = await pageParagraphs(page); return p.includes('אגס ועוד אגס') && p.includes('גם כאן אגס') }, 15_000)
     const replaceMs = Date.now() - t1
     result('find.3matches.ms', findMs); result('replaceAll.ms', replaceMs)
@@ -1371,57 +1387,82 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return `${s.matchCount} matches in ${findMs} ms, Replace All ${replaceMs} ms, one Ctrl+Z restored all`
   })
 
-  await check('notebook: find & replace reads the query as the app search does (niqqud, maqaf, several words, signs)', async () => {
+  await check('notebook: find & replace has VS Code\'s syntax (toggles, expressions, groups, line ends, in selection, keys)', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')
-    const lines = ['סְגַלְגַּל בהיר', 'כחלחל־ירקרק ישן', 'כחלחל ירקרק חדש', 'כחלחל גדול לצד ירקרק']
+    const lines = ['Kav kav KAV kavim', 'ראשון, שני', 'שלישי, רביעי', 'סְגַלְגַּל בהיר']
     await page.evaluate((text) => window.__fastDocViewTest.pastePlain(text), lines.join('\n'))
     await settle()
     const norm = async () => (await pageParagraphs(page)).map((p) => p.replace(/\u00a0/g, ' '))
-    await waitFor('the lines drawn', async () => { const p = await norm(); return lines.every((line) => p.includes(line)) }, 15_000)
-      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await norm()).slice(-6))}`) })
+    const shows = (what, want) => waitFor(what, async () => { const p = await norm(); return want.every((line) => p.includes(line)) }, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await norm()).slice(-8))} want ${JSON.stringify(want)}`) })
+    await shows('the lines drawn', lines)
     await page.keyboard.press('Control+h')
-    const input = page.locator('.fast-doc-view-main .search-bar .search-inner > input').first()
+    const input = page.locator(FIND_INPUT).first()
     await input.waitFor({ timeout: 5_000 })
     const highlights = () => page.evaluate(() => ['fast-doc-view-find', 'fast-doc-view-find-current'].flatMap((name) => [...CSS.highlights?.get(name) ?? []].map((range) => range.toString())).sort())
-    // the service's count, and the very places the page highlights
-    const find = async (query, places) => {
-      await input.fill(query)
-      const st = await waitFor(`find "${query}"`, async () => { const s = (await fdv()).search; return !s.isSearching && s.resultsQuery === query ? s : false }, 15_000)
+    // the count, and the very places the page highlights
+    const found = async (query, places) => {
       const want = JSON.stringify([...places].sort())
-      await waitFor('its highlights', async () => JSON.stringify(await highlights()) === want, 5_000).catch(() => undefined)
-      const shown = JSON.stringify(await highlights())
-      if (st.matchCount !== places.length || shown !== want) throw new Error(`"${query}": service ${st.matchCount}, page ${shown}, want ${want}`)
+      await waitFor(`"${query}" found`, async () => {
+        const st = (await fdv()).search
+        return !st.isSearching && st.resultsQuery === query && st.matchCount === places.length && JSON.stringify(await highlights()) === want
+      }, 15_000).catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await fdv()).search)}, page ${JSON.stringify(await highlights())}, want ${want}`) })
     }
     const replaceAll = async (text, want) => {
-      await page.locator('.replace-input').fill(text)
-      await page.locator('button.replace-all').click()
-      await waitFor(`replaced by "${text}"`, async () => { const p = await norm(); return want.every((line) => p.includes(line)) }, 15_000)
-        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await norm()).slice(-6))} want ${JSON.stringify(want)}`) })
+      await page.locator(REPLACE_INPUT).fill(text)
+      await page.locator(REPLACE_ALL).click()
+      await shows(`replaced by "${text}"`, want)
     }
-    await find('סגלגל', ['סְגַלְגַּל'])
-    await replaceAll('עגול', ['עגול בהיר'])
-    await find('כחלחל ירקרק', ['כחלחל־ירקרק', 'כחלחל ירקרק', 'כחלחל', 'ירקרק'])
-    await replaceAll('טורקיז', ['טורקיז ישן', 'טורקיז חדש', lines[3]])
-    // what is left stands apart: shown, never replaced
-    await find('כחלחל ירקרק', ['כחלחל', 'ירקרק'])
-    const before = JSON.stringify(await norm())
-    await page.locator('button.replace-all').click()
-    await sleep(1000)
-    if (JSON.stringify(await norm()) !== before) throw new Error(`words apart were replaced: ${JSON.stringify((await norm()).slice(-6))}`)
-    await find('טורק*', ['טורקיז', 'טורקיז'])
+    await input.fill('kav')
+    await found('kav', ['Kav', 'kav', 'KAV', 'kav'])
+    await input.press('Alt+c')
+    await found('kav', ['kav', 'kav'])
+    await input.press('Alt+w')
+    await found('kav', ['kav'])
+    await input.press('Alt+c')
+    await found('kav', ['Kav', 'kav', 'KAV'])
+    // preserve case
+    await page.keyboard.press('Alt+p')
+    await replaceAll('tav', ['Tav tav TAV kavim'])
+    await page.keyboard.press('Alt+p')
+    await input.press('Alt+w')
+    // vowel signs are letters of the text, as in VS Code
+    await input.fill('סגלגל')
+    await found('סגלגל', [])
+    // expressions: groups, one line at a time
+    await input.press('Alt+r')
+    await input.fill('^(ר[^,]*|ש[^,]*), (.*)$')
+    await found('^(ר[^,]*|ש[^,]*), (.*)$', ['ראשון, שני', 'שלישי, רביעי'])
+    await replaceAll('$2 - $1', ['שני - ראשון', 'רביעי - שלישי'])
+    // a line end in the replacement makes a paragraph, and one found joins them again
+    const blocks = (await fdv()).blockCount
+    await input.fill('שני - ראשון')
+    await found('שני - ראשון', ['שני - ראשון'])
+    await replaceAll('שני\\nראשון', ['שני', 'ראשון'])
+    if ((await fdv()).blockCount !== blocks + 1) throw new Error(`blocks ${blocks} -> ${(await fdv()).blockCount}, want one more`)
+    await input.fill('שני\\nראשון')
+    await replaceAll('שני-ראשון', ['שני-ראשון'])
+    await input.fill('(')
+    await waitFor('the expression\'s error told', () => page.evaluate(() => !!document.querySelector('.find-error')?.textContent), 5_000)
+    await input.press('Alt+r')
+    // Replace: the first press selects the match, the second replaces it
+    await input.fill('tav')
+    await waitFor('tav selected', () => page.evaluate(() => [...CSS.highlights?.get('fast-doc-view-find-current') ?? []].length === 1), 5_000)
+    await page.locator(REPLACE_INPUT).fill('x')
+    await page.locator(REPLACE_INPUT).press('Enter')
+    await waitFor('one match replaced', async () => (await norm()).some((p) => /^(x tav TAV|Tav x TAV|Tav tav x) kavim$/.test(p)), 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify((await norm()).slice(-8))}`) })
     await page.keyboard.press('Escape')
-    await saveAndRead((d) => ['עגול בהיר', 'טורקיז ישן', 'טורקיז חדש', lines[3]].every((line) => d.paragraphs.includes(line)), 'the replaced words')
-    return 'niqqud and maqaf folded, words together replaced as one, words apart only shown, a pattern found; page highlights = service places'
+    await waitFor('the bar closed, the text focused', () => page.evaluate(() => !document.querySelector('[data-test="find-input"]') && document.activeElement?.isContentEditable), 5_000)
+    await saveAndRead((d) => ['שני-ראשון', 'רביעי - שלישי', lines[3]].every((line) => d.paragraphs.includes(line)), 'the replaced lines')
+    return 'case, whole word, preserve case, expressions with groups, line ends both ways, the error told, Replace one match'
   })
 
   await check('notebook: footnote (Ctrl+Alt+F), page and docx', async () => {
     await caretToEnd()
     await page.keyboard.press('Control+Alt+f')
-    const editor = page.locator('textarea.note-editor-text')
-    await editor.waitFor({ timeout: 10_000 })
-    await editor.fill('הערה ראשונה לבדיקה')
-    await page.locator('.dlg-btn.primary').click()
+    await typeNote(page, 'הערה ראשונה לבדיקה')
     await waitFor('a note reference in the text', () => page.evaluate(() => document.querySelectorAll('[data-fast-doc-view-text-root] .note-reference').length > 0), 10_000)
     const d = await saveAndRead((x) => x.footnotesXml.includes('הערה ראשונה לבדיקה') && x.documentXml.includes('w:footnoteReference'), 'footnote')
     await shot('04-footnote')
@@ -1432,10 +1473,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     const references = (kind) => page.evaluate((k) => [...document.querySelectorAll(`[data-fast-doc-view-text-root] .note-reference[data-note-kind="${k}"]`)].map((e) => e.textContent), kind)
     await caretToEnd()
     await page.keyboard.press('Control+Alt+d')
-    const editor = page.locator('textarea.note-editor-text')
-    await editor.waitFor({ timeout: 10_000 })
-    await editor.fill('הערת סיום לבדיקה')
-    await page.locator('.dlg-card').filter({ has: editor }).locator('.dlg-btn.primary').click()
+    await typeNote(page, 'הערת סיום לבדיקה')
     await waitFor('an endnote reference "i" in the text', async () => (await references('endnote')).includes('i'), 10_000)
       .catch(async (e) => { throw new Error(`${e.message}: endnotes ${JSON.stringify(await references('endnote'))}`) })
     const footnotesBefore = await references('footnote')
@@ -2137,7 +2175,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return `pending inputs at the click: ${pendingAtClick}; exactly the paragraphs expected; the key went to the clicked paragraph`
   })
 
-  await check('notebook: a find landing right after a queued edit, then a key, types at the find landing', async () => {
+  await check('notebook: the find bar closed right after a queued edit, then a key, types at the caret', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')
     await page.keyboard.type('יעד ענבלים כאן', { delay: 15 })
@@ -2147,7 +2185,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     const nonEmpty = async () => (await pageParagraphs(page)).map((p) => p.replace(/\u00a0/g, ' ')).filter((x) => x.trim())
     // the find first (a search waits for the queued edits, so it is run before the paste is held back)
     await page.keyboard.press('Control+f')
-    const input = page.locator('.fast-doc-view-main .search-bar .search-inner > input').first()
+    const input = page.locator(FIND_INPUT).first()
     await input.waitFor({ timeout: 5_000 })
     await input.fill('ענבלים')
     await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'ענבלים' && !st.isSearching && st.matchCount === 1 }, 15_000)
@@ -2167,7 +2205,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       await page.keyboard.press('Control+f')
       await input.waitFor({ timeout: 5_000 })
       // the step is the find box's own Enter: the box must hold the focus (else the Enter would be the text's)
-      await waitFor('the find box focused', () => page.evaluate(() => document.activeElement?.tagName === 'INPUT' && !!document.activeElement.closest('.fast-doc-view-main')), 5_000)
+      await waitFor('the find box focused', () => page.evaluate(() => document.activeElement?.matches('[data-test="find-input"]')), 5_000)
         .catch(async (e) => { throw new Error(`${e.message}: focus on ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200))}`) })
       await page.keyboard.press('Enter')
       await sleep(700)      // (not settle: the gate holds the paste, the editor is not idle)
@@ -2178,11 +2216,11 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       await page.evaluate(() => { window.__fdvEditGate = undefined; window.__fdvReleaseEdits?.() })
     }
     if (!(pendingAtKey > 0)) throw new Error(`the paste was not pending at the key (pending inputs ${pendingAtKey}): the race was not raced`)
-    await waitFor('the key replaced the found word, the paste at the end', async () => {
+    await waitFor('the found word kept, the key after the paste at the end', async () => {
       const p = await nonEmpty()
-      return p.includes('יעד ש כאן') && p.some((x) => x.endsWith('מוצמד'))
+      return p.includes('יעד ענבלים כאן') && p.some((x) => x.endsWith('מוצמדש'))
     }, 15_000).catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await nonEmpty())}`) })
-    return `pending inputs at the key: ${pendingAtKey}; the key replaced the find's match`
+    return `pending inputs at the key: ${pendingAtKey}; the bar closed before the find was made: the key went to the caret`
   })
 
   await check('notebook: the Pages view opened while a save is out is drawn (the save gives the document a new id under it)', async () => {
@@ -2225,7 +2263,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await waitFor('pages drawn', () => page.evaluate(() => document.querySelectorAll('.paged-block[data-block]').length > 0), 30_000)
     await page.locator('.paged-block[data-block]:visible').last().click()
     await page.keyboard.press('Control+f')
-    const input = page.locator('.fast-doc-view-main .search-bar .search-inner > input').first()
+    const input = page.locator(FIND_INPUT).first()
     await input.waitFor({ timeout: 5_000 })
     await input.fill('שנייה')
     await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'שנייה' && !st.isSearching && st.matchCount === 1 }, 15_000)
@@ -2254,7 +2292,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await waitFor('the tab paragraph drawn', async () => (await norm()).includes('טאב\tבגד צהוב'), 15_000)
       .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify((await norm()).slice(-4))}`) })
     await page.keyboard.press('Control+f')
-    const input = page.locator('.fast-doc-view-main .search-bar .search-inner > input').first()
+    const input = page.locator(FIND_INPUT).first()
     await input.waitFor({ timeout: 5_000 })
     await input.fill('צהוב')
     await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'צהוב' && !st.isSearching && st.matchCount === 1 }, 15_000)
@@ -2664,7 +2702,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await sleep(500)
     await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
     await page.keyboard.press('Control+f')
-    const input = page.locator('.fast-doc-view-main .search-bar .search-inner > input').first()
+    const input = page.locator(FIND_INPUT).first()
     await input.waitFor({ timeout: 5_000 })
     await input.fill('שורה 45000')
     await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'שורה 45000' && !st.isSearching && st.matchCount === 1 }, 30_000)
@@ -2676,7 +2714,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       if (!range || range.toString() !== 'שורה 45000') return false
       const box = range.getBoundingClientRect()
       const view = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])').getBoundingClientRect()
-      const focusInBar = document.activeElement?.tagName === 'INPUT'
+      const focusInBar = !!document.activeElement?.matches('[data-test="find-input"]')
       return box.height > 0 && box.top >= view.top && box.bottom <= view.bottom && focusInBar ? { top: box.top - view.top, height: view.height } : false
     }), 15_000).catch(async (e) => { throw new Error(`${e.message}: trail in the page log above`) })
     const matchBlock = await page.evaluate(() => {
@@ -2864,7 +2902,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await sleep(300)
     const findOnce = async () => {
       await page.keyboard.press('Control+f')
-      const input = page.locator('.fast-doc-view-main .search-bar .search-inner > input').first()
+      const input = page.locator(FIND_INPUT).first()
       await input.waitFor({ timeout: 5_000 })
       await input.fill('כתום')
       await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'כתום' && !st.isSearching && st.matchCount === 1 }, 15_000)
@@ -2918,7 +2956,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     if (!/class="note-reference"[^>]*data-note-mark-length="2"/.test(marked ?? '')) throw new Error(`the custom mark's length is not drawn: ${marked}`)
     await caretToEnd()
     await page.keyboard.press('Control+h')
-    const input = page.locator('.fast-doc-view-main .search-bar .search-inner > input').first()
+    const input = page.locator(FIND_INPUT).first()
     await input.waitFor({ timeout: 5_000 })
     const counted = {}
     // a positive control first: the page has drawn its highlights before the 0-match queries are trusted
@@ -2936,16 +2974,16 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     // Replace All over part of the mark changes nothing
     await input.fill('ג')
     await waitFor('find "ג" settled', async () => { const s = (await fdv()).search; return !s.isSearching && s.resultsQuery === 'ג' }, 15_000)
-    await page.locator('.replace-input').fill('ש')
+    await page.locator(REPLACE_INPUT).fill('ש')
     // no match: Replace All is disabled (nothing to replace); were it enabled, a click must change nothing either
-    const replaceAll = page.locator('button.replace-all')
+    const replaceAll = page.locator(REPLACE_ALL)
     const disabled = await replaceAll.isDisabled()
     if (!disabled) { await replaceAll.click(); await sleep(800) }
     if (!(await pageParagraphs(page)).includes('אבגדהו')) throw new Error(`replace changed part of the mark: ${JSON.stringify(await pageParagraphs(page))}`)
     // Replace over the WHOLE custom mark: as typing over it, the mark goes with its note reference (DocxParagraphSearch.ReplacePlaces)
     await input.fill('גד')
     await waitFor('find "גד" settled', async () => { const s = (await fdv()).search; return !s.isSearching && s.resultsQuery === 'גד' && s.matchCount === 1 }, 15_000)
-    await page.locator('.replace-input').fill('ש')
+    await page.locator(REPLACE_INPUT).fill('ש')
     await replaceAll.click()
     await waitFor('the whole mark replaced', async () => (await pageParagraphs(page)).includes('אבשהו'), 15_000)
       .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await pageParagraphs(page))}`) })

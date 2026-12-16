@@ -22,12 +22,13 @@ import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import {
   FAST_DOC_VIEW_EDIT_REFUSED,
-  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
+  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { afterEmptyDrawnPart, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
+import { drawnLooksOf, firstTextInSelectionOf } from './fastDocViewSelectionLooks'
 import { typedServiceError } from '@/webview-host/serviceClient'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, type FastDocViewEditingSession } from './fastDocViewEditing'
@@ -92,6 +93,8 @@ export function useFastDocViewEditor(options: {
   revealIndex: (index: number) => void
   /** Lands on a row anywhere in the document (Ctrl+Home / End). */
   scrollToIndex: (index: number, align: 'start' | 'end') => void
+  /** A note being typed in: its text not sent yet goes as an edit now (a close or save comes next); resolves once all of it is sent. */
+  beforeFlush?: () => Promise<void> | undefined
 }) {
   const { session, fastDocument, host } = options
   const hostWindow = useHostWindow()
@@ -254,10 +257,11 @@ export function useFastDocViewEditor(options: {
   function shapeOf(action: FastDocViewEditAction): { before: number; last: number } {
     const before = count()
     switch (action.action) {
-      case 'text': case 'split': case 'insertTable': case 'splitCell': return { before, last: action.block }
+      // a note: its paragraph's page alone (the endnotes after the text are drawn again by notesChanged)
+      case 'text': case 'split': case 'insertTable': case 'splitCell': case 'note': return { before, last: action.block }
       // a table deleted (its last rows or columns too): the block after takes its place
       case 'table': return { before, last: action.command.startsWith('delete') ? Math.min(action.block + 1, before - 1) : action.block }
-      case 'replace': case 'format': case 'style': case 'createStyle': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': return { before, last: action.endBlock }
+      case 'replace': case 'format': case 'style': case 'createStyle': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': case 'replaceEach': return { before, last: action.endBlock }
       case 'join': {
         const last = joinLast ?? nextParagraph(action.block)
         joinLast = null
@@ -1351,6 +1355,7 @@ export function useFastDocViewEditor(options: {
     if (pendingInputs === 0) modelCaret = null
     if (landedSelection) drawInactiveSelection(null)
     landedSelection = null
+    isSelectionFound = false
   }
 
   /**
@@ -1362,6 +1367,16 @@ export function useFastDocViewEditor(options: {
    * the text gets the focus back; with the focus in the text it is set at once. Keys queued meanwhile go to the match.
    */
   let landedSelection: [Place, Place] | null = null
+  /** The held selection's caret is at its start. */
+  let isHeldBackward = false
+  function isSelectedBackward(): boolean {
+    const selection = hostWindow.getSelection()
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return false
+    const range = selection.getRangeAt(0)
+    return selection.focusNode === range.startContainer && selection.focusOffset === range.startOffset
+  }
+  /** The selection is where a find put it: VS Code's cursor moved by the program, not by the user (CursorChangeReason.Explicit). */
+  let isSelectionFound = false
   const INACTIVE_SELECTION = 'fast-doc-view-inactive-selection'
   function drawInactiveSelection(places: [Place, Place] | null): void {
     const registry = (hostWindow as unknown as { CSS?: { highlights?: Map<string, unknown> } }).CSS?.highlights
@@ -1380,6 +1395,8 @@ export function useFastDocViewEditor(options: {
   }
   function landOnMatch(places: [Place, Place]): void {
     userMovedCaret()
+    isSelectionFound = true
+    isHeldBackward = false
     lastCaret = places[1]
     if (hostWindow.document.activeElement === host.value) {
       if (selectPlaces(places[0], places[1])) return
@@ -1387,6 +1404,28 @@ export function useFastDocViewEditor(options: {
     }
     landedSelection = places
     drawInactiveSelection(places)
+  }
+  /**
+   * The find bar takes the focus: the DOM selection goes with it, so the text's selection is kept and drawn inactive until the
+   * text gets the focus back. Returns it (null: none in the text, or all of it is selected).
+   */
+  function holdSelection(): [Place, Place] | null {
+    if (landedSelection || virtual) return landedSelection
+    const places = selectionPlaces()
+    if (!places) return null
+    landedSelection = places
+    isHeldBackward = isSelectedBackward()
+    lastCaret = places[1]
+    drawInactiveSelection(places)
+    return places
+  }
+  /** The selection for find / replace, active or held, `active`: its caret's end; the caret's last place when there is none. */
+  async function findSelection(): Promise<{ start: Place; end: Place; active?: Place } | null> {
+    if (virtual) return { start: await placeOfEdge(virtual.start), end: await placeOfEdge(virtual.end) }
+    const places = landedSelection ?? selectionPlaces()
+    if (places) return { start: places[0], end: places[1], active: (landedSelection ? isHeldBackward : isSelectedBackward()) ? places[0] : places[1] }
+    const caret = caretPlace.value ?? lastCaret
+    return caret ? { start: caret, end: caret } : null
   }
   useEventListener(host, 'focus', () => {
     const places = landedSelection
@@ -1924,13 +1963,16 @@ export function useFastDocViewEditor(options: {
     const places = virtual ? null : selectionPlaces()
     const at = places?.[1] ?? caretPlace.value ?? lastCaret
     if (!at) return
+    let made = -1
     run(async () => {
       if (kindAt(at.block) !== 'paragraph') throw new RefusedEdit()
       await checkEditable(at.block)
       const result = await editHere({ action: 'insertNote', block: at.block, offset: at.offset, noteKind: kind })
-      if (result.noteOrdinal !== undefined && result.noteOrdinal >= 0) inserted(at.block, result.noteOrdinal)
+      made = result.noteOrdinal ?? -1
       return at
     })
+    // once the caret is back in the text drawn again: placed later, it would take the focus from the note
+    void inputs.then(() => { if (made >= 0) inserted(at.block, made) })
   }
 
   /** Word's "Footnote and Endnote" dialog applied: the notes of `kind` in every section get `value` - one undo step, in its turn. */
@@ -1993,11 +2035,34 @@ export function useFastDocViewEditor(options: {
     return false
   }
 
-  /** The note referenced `ordinal`-th in paragraph `block` gets `lines` as its text (the note editor's save): one undo step, in its turn. */
-  function setNoteText(block: number, ordinal: number, noteId: number, lines: string[]): void {
-    run(async () => {
-      await editHere({ action: 'noteText', block, ordinal, lines, noteId })
-      return null
+  /**
+   * Edits inside a note (useFastDocViewNoteField), one undo step, in their turn; the body's caret is left alone. `note`: read
+   * when the turn comes (an edit before it may have moved the paragraph). False: not made, the reason shown.
+   */
+  function editNote(note: () => { block: number; ordinal: number; noteId: number }, noteEdits: FastDocViewNoteEdit[]): Promise<boolean> {
+    return new Promise((resolve) => {
+      run(async () => {
+        try {
+          const result = await editHere({ action: 'note', ...note(), noteEdits })
+          if (result.unformattedRuns > 0) showToast(t('fastDocView.formatBar.partlyFormatted'), { duration: 6000 })
+          resolve(true)
+        } catch (error) {
+          resolve(false)
+          const refusal = formatRefusal(error)
+          if (!refusal) throw error
+          showToast(refusal, { variant: 'error', duration: 6000 })
+        }
+        return null
+      })
+    })
+  }
+  /** Undo / redo pressed while a note is typed in: the document's own steps, the body's caret left alone. */
+  function undoInNote(redo: boolean): Promise<boolean> {
+    return new Promise((resolve) => {
+      run(async () => {
+        try { await editHere({ action: redo ? 'redo' : 'undo' }); resolve(true) } catch (error) { resolve(false); throw error }
+        return null
+      })
     })
   }
 
@@ -2479,8 +2544,9 @@ export function useFastDocViewEditor(options: {
     if (hostWindow.document.visibilityState === 'hidden') stopFrameWaits(false)
     composing.value = false
     sendTyping()
+    const noteSent = options.beforeFlush?.()
     // the edits still running, not their carets (a caret waits for frames, which stop in a hidden or closing window)
-    return Promise.all([editsDone, flushWaitingKeys()]).then(() => undefined)
+    return Promise.all([editsDone, flushWaitingKeys(), noteSent?.then(() => editsDone)]).then(() => undefined)
   }
 
   /**
@@ -2590,20 +2656,7 @@ export function useFastDocViewEditor(options: {
    * boundary at its start skipped), or the caret's element when it is collapsed.
    */
   function firstTextInSelection(): Element | null {
-    const selection = hostWindow.getSelection()
-    const root = host.value
-    if (!selection || selection.rangeCount === 0 || !root) return null
-    const range = selection.getRangeAt(0)
-    const start = range.startContainer
-    const parentOf = (node: Node) => node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
-    if (range.collapsed) return parentOf(start)
-    if (start.nodeType === Node.TEXT_NODE && range.startOffset < (start as Text).data.length) return start.parentElement
-    const walker = hostWindow.document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node === start || !(node as Text).data.length || !range.intersectsNode(node)) continue
-      if (range.comparePoint(node, 0) >= 0) return node.parentElement
-    }
-    return parentOf(start)
+    return firstTextInSelectionOf(hostWindow, host.value)
   }
 
   /** How the selection's first character looks now (the bar toggles bold / italic / underline from it). */
@@ -2616,13 +2669,7 @@ export function useFastDocViewEditor(options: {
     return { bold: pending.format.bold ?? base.bold, italic: pending.format.italic ?? base.italic, underline: pending.format.underline ?? base.underline }
   }
   function drawnLooks(): { bold: boolean; italic: boolean; underline: boolean } {
-    const element = firstTextInSelection()
-    if (!element || !host.value?.contains(element)) return { bold: false, italic: false, underline: false }
-    const style = hostWindow.getComputedStyle(element)
-    let underline = false
-    for (let at: Element | null = element; at && at !== host.value; at = at.parentElement)
-      if (hostWindow.getComputedStyle(at).textDecorationLine.includes('underline')) { underline = true; break }
-    return { bold: Number(style.fontWeight) >= 600, italic: style.fontStyle === 'italic', underline }
+    return drawnLooksOf(hostWindow, host.value)
   }
 
   /** The service refused a format / style / table edit: its reason shown; other errors go on to the usual message. */
@@ -2996,7 +3043,7 @@ export function useFastDocViewEditor(options: {
     applyFormatEdit(target, (start, end) => end.block > start.block ? { action: 'sortParagraphs', block: start.block, endBlock: end.block, descending } : null)
   }
 
-  session.attachEditor({ shapeOf, beforeRedraw: () => sendTyping(true), redrawn: () => {
+  session.attachEditor({ shapeOf, beforeRedraw: () => { void options.beforeFlush?.(); sendTyping(true) }, redrawn: () => {
     // every block drawn from the file again: a flight still out is not in that drawing - unknown until it lands
     // (never dropped: its key would then be typed on the stale drawing)
     sentInFlight.allUnknown()
@@ -3174,6 +3221,9 @@ export function useFastDocViewEditor(options: {
     /** No key waiting (a caret landing, keys queued for replay, an edit running): the test hook's settle flag. */
     inputIdle: () => !startPending && awaitingCaret === 0 && !replay.pending && pendingInputs === 0,
     landOnMatch,
+    holdSelection,
+    findSelection,
+    isSelectionFound: () => isSelectionFound,
     userMovedCaret,
     /** Inputs queued and not done yet (the live test's proof that a race was raced). */
     pendingInputs: () => pendingInputs,
@@ -3190,7 +3240,8 @@ export function useFastDocViewEditor(options: {
     splitCell,
     isInTable,
     isOverCells,
-    setNoteText,
+    editNote,
+    undoInNote,
     setNoteProperties,
     caretToNoteReferenceInRow,
     caretToNoteReference,
@@ -3257,7 +3308,7 @@ export function useFastDocViewEditor(options: {
      * typing sent before it and the edits running (one undo step); resolves with the edit's result. The caret is not
      * moved. Not queued behind keys waiting for their caret (those may be dropped, and this must always settle).
      */
-    replaceMatches: (action: Extract<FastDocViewEditAction, { action: 'replaceMatches' }>): Promise<FastDocViewEditResult> =>
+    replaceMatches: (action: Extract<FastDocViewEditAction, { action: 'replaceMatches' | 'replaceEach' }>): Promise<FastDocViewEditResult> =>
       new Promise((resolve, reject) => {
         run(async () => {
           try { resolve(await editHere(action)) } catch (error) { reject(error) }

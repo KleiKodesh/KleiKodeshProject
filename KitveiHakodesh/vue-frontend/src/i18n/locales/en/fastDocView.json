@@ -128,7 +128,20 @@
   "pageNumberHebrew": "Hebrew numerals (א, ב, ג)",
   "findReplace": {
     "replacePlaceholder": "Replace",
-    "replace": "Replace (Enter)",
+    "find": "Find",
+    "noResults": "No results",
+    "position": "{position} of {count}",
+    "toggleReplace": "Toggle replace",
+    "matchCase": "Match case",
+    "wholeWord": "Match whole word",
+    "regex": "Use regular expression",
+    "previous": "Previous match",
+    "next": "Next match",
+    "inSelection": "Find in selection",
+    "close": "Close (Escape)",
+    "preserveCase": "Preserve case",
+    "replace": "Replace",
+    "replaceTitle": "Replace (Enter)",
     "replaceAll": "Replace all",
     "replaceAllTitle": "Replace all (Ctrl+Enter)",
     "replacedAll": "Replaced {count}",
@@ -195,12 +208,7 @@
     }
   },
   "noteEditor": {
-    "title": "Footnote {number}",
-    "titleNew": "Footnote",
-    "placeholder": "The footnote's text",
-    "save": "Save",
-    "cancel": "Cancel",
-    "hint": "Ctrl+Enter saves"
+    "label": "Note"
   },
   "ribbon": {
     "undo": "Undo (Ctrl+Z)",

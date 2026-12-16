@@ -22,7 +22,7 @@
  * (edtwin.cxx MouseButtonUp: bNoParagraphFormats = HasSelection && IsSelOnePara && !IsSelFullPara). Ctrl+Shift+C / Ctrl+Shift+V
  * copy / apply the formatting without the brush, as Word.
  */
-import { computed, ref, shallowRef, type Ref } from 'vue'
+import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
@@ -290,6 +290,7 @@ export function useFastDocViewClipboard(options: {
     lonelyControl = false
   }, { capture: true })
   useEventListener(host, 'pointerdown', () => { if (lastPaste.value) dismissOptions() })
+  watch(host, () => { if (lastPaste.value) dismissOptions() })      // a note opened or left: its paste is not the text's
 
   const optionsShown = computed(() => !!lastPaste.value && !!optionsAnchor.value)
 

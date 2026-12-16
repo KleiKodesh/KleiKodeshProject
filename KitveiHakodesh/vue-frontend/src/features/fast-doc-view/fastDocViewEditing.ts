@@ -1,4 +1,4 @@
-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
 
@@ -26,24 +26,30 @@ export interface FastDocViewEditingSession {
   paragraphText(block: number): Promise<string>
   knownText(block: number): string | undefined
   save(): Promise<void>
+  /** Typing drawn outside the page's own element (a note's field) and not sent yet; `composing`: an IME holds it. */
+  noteTyped?(composing: boolean): void
+  /** No input now (the file is being written under another name). Reactive. */
+  isLocked?(): boolean
   /** Draws every view from the file again (after a drawn edit failed, an IME changed the DOM). */
   reloadAll(): Promise<void>
   /** The text between two places (copy / cut over a selection whose rows are not all drawn), after the edits queued before. */
   selectionText(block: number, offset: number, endBlock: number, endOffset: number): Promise<string>
   /** The same range as clipboard HTML (paragraphs, headings, lists, run formatting inline), after the edits queued before. */
   selectionHtml?(block: number, offset: number, endBlock: number, endOffset: number): Promise<string>
-  /** The plain text of the note referenced `ordinal`-th in paragraph `block`, after the edits queued before (the note editor). */
+  /** The note referenced `ordinal`-th in paragraph `block` as it is edited in place, after the edits queued before. */
   noteText(block: number, ordinal: number): Promise<FastDocViewNoteText>
   /** The footnote and endnote properties (Word's "Footnote and Endnote" dialog), after the edits queued before. */
   noteProperties?(): Promise<FastDocViewNoteProperties>
-  /** Paragraph `block`'s resolved look (in a table: its cell paragraph at `offset`; Home > Paragraph's lit buttons, the Paragraph dialog), after the edits queued before. */
-  paragraphLooks?(block: number, offset?: number): Promise<FastDocViewParagraphLooks | null>
+  /** Paragraph `block`'s resolved look (in a table: its cell paragraph at `offset`; with `noteOrdinal` paragraph `offset` of that note of `block`; Home > Paragraph's lit buttons, the Paragraph dialog), after the edits queued before. */
+  paragraphLooks?(block: number, offset?: number, noteOrdinal?: number): Promise<FastDocViewParagraphLooks | null>
   /** Home > Styles' gallery (the document's Quick Styles), after the edits queued before; null before the notebook is made. */
   quickStyles?(): Promise<FastDocViewQuickStyle[] | null>
   /** A find step on the edited copy, queued after the edits and saves before it (never on a copy a save replaced). */
   find?(options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep>
   /** Where the find's matches are in the paragraphs `blocks` (the shown ones), queued as `find`. */
   findPlaces?(options: FastDocViewFindOptions, blocks: readonly number[]): Promise<FastDocViewFoundPlaces[]>
+  /** Consecutive blocks' texts for the editor's own find (useVsCodeFind), queued as `find`. */
+  findTexts?(fromBlock: number, maxBlocks: number, containing?: string): Promise<FastDocViewFindTexts>
   /** Resolves once every edit queued before is made and its change told to the page. */
   settled(): Promise<void>
   /** The copy `documentId` failed a read (gone, changed on disk): the owner brings it back. */

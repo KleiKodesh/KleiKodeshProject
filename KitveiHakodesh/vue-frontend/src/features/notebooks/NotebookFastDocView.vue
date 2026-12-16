@@ -151,17 +151,20 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     paragraphText: (block) => notebook.paragraphText(block),
     knownText: (block) => notebook.knownText(block),
     save: () => notebook.save().catch(reportSaveFailed),
+    noteTyped: (composing) => notebook.noteTyped(composing),
+    isLocked: () => savingAs.value,
     reloadAll: () => notebook.reloadAll(),
     recoverCopy: (documentId) => notebook.recover(documentId),
     selectionText: (block, offset, endBlock, endOffset) => notebook.selectionText(block, offset, endBlock, endOffset),
     selectionHtml: (block, offset, endBlock, endOffset) => notebook.selectionHtml(block, offset, endBlock, endOffset),
     noteText: (block, ordinal) => notebook.noteText(block, ordinal),
     noteProperties: () => notebook.noteProperties(),
-    paragraphLooks: (block, offset) => notebook.paragraphLooks(block, offset),
+    paragraphLooks: (block, offset, noteOrdinal) => notebook.paragraphLooks(block, offset, noteOrdinal),
     quickStyles: () => notebook.quickStyles(),
     settled: () => notebook.settled(),
     find: (options, fromBlock, maxBlocks) => notebook.find(options, fromBlock, maxBlocks),
     findPlaces: (options, blocks) => notebook.findPlaces(options, blocks),
+    findTexts: (fromBlock, maxBlocks, containing) => notebook.findTexts(fromBlock, maxBlocks, containing),
     attachEditor: (editor) => {
       editorHooks = editor
       notebook.attachDrawer(editor)

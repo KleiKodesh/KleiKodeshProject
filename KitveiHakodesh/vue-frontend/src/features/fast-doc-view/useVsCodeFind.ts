@@ -1,0 +1,666 @@
+/**
+ * Find and replace in a notebook exactly as VS Code's (microsoft/vscode, MIT License): the find model of
+ * src/vs/editor/contrib/find/browser/findModel.ts over findDecorations.ts, with its state (findState.ts) and what its
+ * controller does (findController.ts). Matching and the replace text: vsCodeFind.ts; places and lines: vsCodeFindPlaces.ts.
+ *
+ * - The document stays windowed: the service hands over the paragraphs' texts in bounded steps, each matched and dropped. Only an
+ *   expression that can match a line end needs the whole text at once (its matches may start and end anywhere): that text is held
+ *   while it is matched, then dropped.
+ * - The matches are kept as places, at most MATCHES_LIMIT (VS Code's own limit); past it next / previous are searched from the
+ *   selection on, and Replace All searches the document again for all of them.
+ * - A replace is one service edit (`replaceEach`): one undo step.
+ */
+import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
+import { useDebounceFn, useMutationObserver } from '@vueuse/core'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { domPosition, domText } from '@/features/notebooks/notebookDomText'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewFindTexts } from '@/webview-host/notebooksApi'
+import { SearchMatchIndex } from '@/utils/searchMatchIndex'
+import type { ReaderSearchSnippet } from '@/components/sideBar/readerSideBarTypes'
+import { BLOCK_ROW, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
+import { FIND_CURRENT_HIGHLIGHT, FIND_HIGHLIGHT, FIND_SCOPE_HIGHLIGHT, useFindHighlights } from './fastDocViewFindHighlights'
+import { USUAL_WORD_SEPARATORS } from './fastDocViewWordOperations'
+import { escapeRegExpCharacters, parseSearch, regexError, ReplacePattern, type VsCodeSearch } from './vsCodeFind'
+import {
+  comparePlaces, edgeAfterTyping, FoundPlaces, isEmptyRange, isTableText, JoinedBlocks, lineBounds, linesText, matchesInBlock, nextInBlock,
+  placeAfterChanges, samePlace, sameRange, type FindBlock, type FindChange, type FindMatch, type FindPlace, type FindRange,
+} from './vsCodeFindPlaces'
+
+/** findModel.ts MATCHES_LIMIT. */
+export const MATCHES_LIMIT = 19999
+/** findModel.ts _updateDecorationsScheduler. */
+const RESEARCH_AFTER_EDIT_MS = 100
+/** findController.ts _updateHistoryDelayer. */
+const HISTORY_DELAY_MS = 500
+const HISTORY_LIMIT = 100
+/** Blocks asked of the service per step (its own cap). */
+const BLOCKS_PER_STEP = 2000
+const SNIPPET_CHARS = 90
+const SNIPPET_TEXTS = 200
+
+// VS Code keeps the toggles for every editor of its window; here for every notebook, as long as the app runs
+const matchCase = ref(false)
+const wholeWord = ref(false)
+const isRegex = ref(false)
+const preserveCase = ref(false)
+const findHistory: string[] = []
+const replaceHistory: string[] = []
+
+/** base/common/history.ts: the newest last, a repeated text moved there. */
+function remember(history: string[], text: string) {
+  if (!text) return
+  const known = history.indexOf(text)
+  if (known >= 0) history.splice(known, 1)
+  history.push(text)
+  if (history.length > HISTORY_LIMIT) history.shift()
+}
+
+type ReplaceEachAction = Extract<FastDocViewEditAction, { action: 'replaceEach' }>
+/** The find text or the document changed while something ran on it: what was begun is dropped. */
+class Superseded extends Error {}
+
+export function useVsCodeFind(options: {
+  /** The find box's text (shared with the app's own search, which reads it when a notebook was opened from a search result). */
+  query: Ref<string>
+  /** The find is on screen and reads the query VS Code's way. */
+  isActive: () => boolean
+  documentId: () => string | null | undefined
+  blockCount: () => number
+  host: Ref<HTMLElement | null>
+  /** The texts of up to `maxBlocks` blocks, after the edits queued before; with `containing` a block without it (case aside) may come as null. */
+  texts: (fromBlock: number, maxBlocks: number, containing?: string) => Promise<FastDocViewFindTexts>
+  /** The editor's selection, shown active or not, `active`: the end its caret is at (none told: the end); null: none yet. */
+  selection: () => Promise<(FindRange & { active?: FindPlace }) | null>
+  /** The selection put on `range`, and with `reveal` brought into view. */
+  select: (range: FindRange, reveal: boolean) => Promise<void>
+  /** The selection is where a find put it (not moved by the user since). */
+  isSelectionFound: () => boolean
+  replaceEach: (action: ReplaceEachAction) => Promise<FastDocViewEditResult>
+  /** The focus is in the text: a search made again after a change there moves nothing. */
+  isTextFocused?: () => boolean
+  /** The typing so far is sent, and every edit made is told (onBlocksChanged called). */
+  settled: () => Promise<void>
+  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number) => void) => () => void
+  onError: (what: string, error: unknown) => void
+}) {
+  const { query } = options
+  const hostWindow = useHostWindow()
+  const replaceText = ref('')
+  const isReplaceVisible = ref(false)
+  const isReplacing = ref(false)
+  const isSearching = ref(false)
+  const found = shallowRef(FoundPlaces.EMPTY)
+  /** 1-based; 0: not known (VS Code shows "?"). */
+  const position = ref(0)
+  const currentMatch = shallowRef<FindRange | null>(null)
+  const scope = shallowRef<(FindRange & { startText: string; endText: string }) | null>(null)
+  /** The query `found` belongs to. */
+  const resultsQuery = ref('')
+  const matchCount = computed(() => found.value.count)
+  const isLimited = computed(() => matchCount.value >= MATCHES_LIMIT)
+
+  const optionsNow = () => ({ query: query.value, matchCase: matchCase.value, wholeWord: wholeWord.value, isRegex: isRegex.value })
+  const error = computed(() => regexError(optionsNow()))
+
+  // ── reading ──
+  let generation = 0
+  /** Counts the document's changes: an answer read across one is of no text that ever was. */
+  let textVersion = 0
+  /** The text as it is now: false once it changes. */
+  const textUnchanged = () => {
+    const version = textVersion
+    return () => version === textVersion
+  }
+
+  /** The blocks first..last in order, a step at a time; `visit` returning false ends it. */
+  async function eachBlock(first: number, last: number, isCurrent: () => boolean, visit: (block: number, content: FindBlock) => boolean | void, containing: string | null = null): Promise<void> {
+    for (let from = first; from <= last;) {
+      const step = await options.texts(from, Math.min(BLOCKS_PER_STEP, last - from + 1), containing ?? undefined)
+      if (!isCurrent()) throw new Superseded()
+      for (let i = 0; i < step.texts.length; i++)
+        if (visit(from + i, { text: step.texts[i] ?? null, marks: step.marks[i] ?? null }) === false) return
+      if (step.reachedEnd || step.nextBlock <= from) return
+      from = step.nextBlock
+    }
+  }
+  const textOf = async (block: number) => (await options.texts(block, 1)).texts[0] ?? ''
+  const searchRange = (): FindRange =>
+    scope.value ?? { start: { block: 0, offset: 0 }, end: { block: Math.max(0, options.blockCount() - 1), offset: Infinity } }
+
+  /** Every match in the scope (or the document), in order, at most `limit`. */
+  async function allMatches(search: VsCodeSearch, withGroups: boolean, limit: number, isCurrent: () => boolean): Promise<FindMatch[]> {
+    const { start, end } = searchRange()
+    const to = (block: number) => (block === end.block ? end.offset : Infinity)
+    if (search.multiline) {
+      const joined = new JoinedBlocks(start.block, start.offset)
+      await eachBlock(start.block, end.block, isCurrent, (block, content) => joined.add(content, to(block)))
+      return joined.matches(search, withGroups, limit)
+    }
+    const matches: FindMatch[] = []
+    await eachBlock(start.block, end.block, isCurrent, (block, content) => {
+      for (const match of matchesInBlock(search, block, content, block === start.block ? start.offset : 0, to(block), withGroups, limit - matches.length)) matches.push(match)
+      return matches.length < limit
+    }, search.containing)
+    return matches
+  }
+
+  /** _getNextMatch: searched from `after` on, around the end, inside the scope. */
+  async function searchNext(search: VsCodeSearch, after: FindPlace, isCurrent: () => boolean): Promise<FindMatch | null> {
+    const { start, end } = searchRange()
+    const from = comparePlaces(after, start) < 0 || comparePlaces(end, after) < 0 ? start : after
+    const to = (block: number) => (block === end.block ? end.offset : Infinity)
+    if (search.multiline) {
+      const nextFrom = async (place: FindPlace) => {
+        const joined = new JoinedBlocks(place.block)
+        await eachBlock(place.block, end.block, isCurrent, (_, content) => joined.add(content))
+        const match = joined.next(search, place.offset)
+        return match && comparePlaces(match.end, end) > 0 ? null : match
+      }
+      return (await nextFrom(from)) ?? (samePlace(from, start) ? null : nextFrom(start))
+    }
+    const look = async (place: FindPlace, last: number): Promise<FindMatch | null> => {
+      const hit: { match: FindMatch | null } = { match: null }
+      await eachBlock(place.block, last, isCurrent, (block, content) => {
+        hit.match = nextInBlock(search, block, content, block === place.block ? place.offset : 0, to(block))
+        return !hit.match
+      }, search.containing)
+      return hit.match
+    }
+    return (await look(from, end.block)) ?? (samePlace(from, start) ? null : look(start, from.block))
+  }
+
+  /** findPreviousMatch: the last match that ends at or before `before`, around the start, inside the scope (read backward in steps). */
+  async function searchPrevious(search: VsCodeSearch, before: FindPlace, isCurrent: () => boolean): Promise<FindMatch | null> {
+    const { start, end } = searchRange()
+    const from = comparePlaces(before, start) < 0 || comparePlaces(end, before) < 0 ? end : before
+    if (search.multiline) {
+      const lastUpTo = async (place: FindPlace) => {
+        const joined = new JoinedBlocks(start.block, start.offset)
+        await eachBlock(start.block, place.block, isCurrent, (block, content) => joined.add(content, block === place.block ? place.offset : Infinity))
+        return joined.matches(search, false, Infinity).at(-1) ?? null
+      }
+      return (await lastUpTo(from)) ?? (samePlace(from, end) ? null : lastUpTo(end))
+    }
+    const look = async (place: FindPlace, first: number): Promise<FindMatch | null> => {
+      for (let last = place.block; last >= first; last -= BLOCKS_PER_STEP) {
+        const hit: { match: FindMatch | null } = { match: null }
+        await eachBlock(Math.max(first, last - BLOCKS_PER_STEP + 1), last, isCurrent, (block, content) => {
+          const lowest = block === start.block ? start.offset : 0
+          const highest = block === place.block ? place.offset : block === end.block ? end.offset : Infinity
+          hit.match = matchesInBlock(search, block, content, lowest, highest, false, Infinity).at(-1) ?? hit.match
+        }, search.containing)
+        if (hit.match) return hit.match
+      }
+      return null
+    }
+    return (await look(from, start.block)) ?? (samePlace(from, end) ? null : look(end, from.block))
+  }
+
+  // ── the find model ──
+  /** findDecorations.ts _startPosition: where typing in the find box searches from. */
+  let startPosition: FindPlace = { block: 0, offset: 0 }
+  /** The user moved the selection, or with `isFresh` the find starts (or the text changed): setStartPosition. */
+  async function takeStartPosition(isFresh = false) {
+    if (!isFresh && options.isSelectionFound()) return      // the find put the selection there: not a move of the user's
+    currentMatch.value = null
+    if (!isFresh) owesMove = false      // the user put the selection elsewhere
+    const selection = await options.selection()
+    if (selection) startPosition = selection.active ?? selection.end
+  }
+  /** The text took the focus: a search still running moves nothing there. */
+  const dropMove = () => { owesMove = false }
+  const selectionNow = async (): Promise<FindRange & { active?: FindPlace }> => (await options.selection()) ?? { start: startPosition, end: startPosition }
+
+  /** The text changed and is not searched again yet. */
+  let isStale = false
+  /** A search that is to move the selection has not yet: cut short by a change of the text, the next one moves it. */
+  let owesMove = false
+  /** The search now running, for what must not act on results being replaced. */
+  let running: Promise<void> = Promise.resolve()
+
+  /** research: searched again, and with `moveCursor` the next match from the start position selected. */
+  function research(moveCursor: boolean): Promise<void> {
+    const mine = ++generation
+    isStale = false
+    owesMove = moveCursor
+    const work = run(mine).catch((caught: unknown) => {
+      if (!(caught instanceof Superseded)) { options.onError('search', caught); return }
+      if (mine !== generation || !options.isActive()) return
+      // the document changed under it (typing sent meanwhile)
+      isStale = true
+      void researchSoon()
+    }).finally(() => { if (mine === generation) isSearching.value = false })
+    return (running = work)
+  }
+  async function run(mine: number): Promise<void> {
+    const isSameText = textUnchanged()
+    const isCurrent = () => mine === generation && isSameText()
+    const search = options.isActive() ? parseSearch(optionsNow()) : null
+    if (!search || !options.documentId()) {
+      publish([], '')
+      owesMove = false
+      return
+    }
+    isSearching.value = true
+    const searched = query.value
+    await widenScope(isCurrent)
+    // a document longer than one step: the match to show does not wait for the count
+    if (owesMove && !search.multiline && options.blockCount() > BLOCKS_PER_STEP) {
+      const first = await searchNext(search, startPosition, isCurrent)
+      if (first && owesMove && !isEmptyRange(first)) {
+        await setCurrent(first)
+        if (mine === generation) owesMove = false
+      }
+    }
+    const matches = await allMatches(search, false, MATCHES_LIMIT, isCurrent)
+    publish(matches, searched)
+    const selection = await options.selection()
+    if (!isCurrent()) throw new Superseded()
+    if (selection) {
+      const index = found.value.touching(selection)
+      if (found.value.indexOf(selection) >= 0) currentMatch.value = { start: selection.start, end: selection.end }
+      // getCurrentMatchesPosition, else the count of the matches before the selection (0 is "?")
+      position.value = index >= 0 ? index + 1 : found.value.countBefore(selection.start)
+    }
+    if (!owesMove) return
+    await moveToNext(startPosition, isCurrent, () => owesMove)
+    if (mine === generation) owesMove = false
+  }
+  function publish(matches: readonly FindRange[], forQuery: string) {
+    found.value = FoundPlaces.of(matches)
+    resultsQuery.value = forQuery
+    position.value = 0
+    currentMatch.value = null
+  }
+  /** _setCurrentFindMatch. */
+  async function setCurrent(match: FindRange): Promise<void> {
+    // the bar closed while it was looked for: the text is the user's again, its selection stays
+    if (!options.isActive()) throw new Superseded()
+    const range = { start: match.start, end: match.end }
+    position.value = found.value.indexOf(range) + 1
+    await options.select(range, true)
+    // after it: the selection moving is told as the user's until the find has put it there
+    currentMatch.value = range
+  }
+
+  /** _nextSearchPosition / _prevSearchPosition: one character on (a line on with ^ or $), around the document's end. */
+  async function oneOn(place: FindPlace, direction: 1 | -1): Promise<FindPlace> {
+    const usesLineStops = isRegex.value && /[\^$]/.test(query.value)
+    const text = await textOf(place.block)
+    const line = lineBounds(text, place.offset)
+    const isAtEdge = direction > 0 ? place.offset >= line.end : place.offset <= line.start
+    if (!usesLineStops && !isAtEdge) return { block: place.block, offset: place.offset + direction }
+    const count = options.blockCount()
+    if (direction > 0) return line.end < text.length ? { block: place.block, offset: line.end + 1 } : { block: (place.block + 1) % count, offset: 0 }
+    if (line.start > 0) return { block: place.block, offset: line.start - 1 }
+    const previous = (place.block - 1 + count) % count
+    return { block: previous, offset: (await textOf(previous)).length }
+  }
+
+  const isEmptyAt = (match: FindRange | null, place: FindPlace) => !!match && isEmptyRange(match) && samePlace(match.start, place)
+  async function moveToNext(after: FindPlace, isCurrent: () => boolean, mayMove = () => true): Promise<void> {
+    const look = async (place: FindPlace): Promise<FindRange | null> => {
+      if (!isLimited.value) return found.value.after(place)
+      const search = parseSearch(optionsNow())
+      return search ? searchNext(search, place, isCurrent) : null
+    }
+    if (matchCount.value === 0) return
+    let match = await look(after)
+    if (isEmptyAt(match, after)) match = await look(await oneOn(after, 1))
+    if (!isCurrent()) throw new Superseded()
+    if (match && mayMove()) await setCurrent(match)
+  }
+  async function moveToPrevious(before: FindPlace, isCurrent: () => boolean): Promise<void> {
+    const look = async (place: FindPlace): Promise<FindRange | null> => {
+      if (!isLimited.value) return found.value.before(place)
+      const search = parseSearch(optionsNow())
+      return search ? searchPrevious(search, place, isCurrent) : null
+    }
+    if (matchCount.value === 0) return
+    let match = await look(before)
+    if (isEmptyAt(match, before)) match = await look(await oneOn(before, -1))
+    if (!isCurrent()) throw new Superseded()
+    if (match) await setCurrent(match)
+  }
+
+  /** The text may change under a command (typing sent meanwhile): nothing is done yet then, it starts over. */
+  const COMMAND_TRIES = 5
+  /** User commands one after the other: each starts from where the one before left the selection. */
+  let commands: Promise<unknown> = Promise.resolve()
+  function command(what: string, work: () => Promise<void>): Promise<void> {
+    const attempt = async () => {
+      for (let tries = 1; ; tries++) {
+        try { return await work() } catch (caught) {
+          if (!(caught instanceof Superseded)) throw caught
+          if (!options.isActive()) return
+          if (tries === COMMAND_TRIES) throw caught
+        }
+      }
+    }
+    const done = commands.then(attempt).catch((caught: unknown) => options.onError(what, caught))
+    commands = done
+    return done
+  }
+  /** The results are those of the box and of the text as they are now. */
+  async function upToDate(): Promise<void> {
+    await options.settled()
+    for (;;) {
+      if (isStale) void research(owesMove)
+      const seen = running
+      await seen
+      if (!isStale && seen === running) return
+    }
+  }
+
+  const step = (direction: 'forward' | 'backward') => command('find', async () => {
+    // matchFindAction: an empty find box is filled from the text first
+    const seeded = query.value ? null : await selectionText(true)
+    if (seeded) setQueryFromText(seeded)
+    await upToDate()
+    const selection = await selectionNow()
+    if (direction === 'forward') await moveToNext(selection.end, textUnchanged())
+    else await moveToPrevious(selection.start, textUnchanged())
+  })
+  /** moveToMatch (a side bar row). */
+  const goTo = (index: number) => command('find', async () => {
+    const match = found.value.at(index)
+    if (match) await setCurrent(match)
+  })
+
+  // ── replace ──
+  const replacePattern = () => (isRegex.value ? ReplacePattern.parse(replaceText.value) : ReplacePattern.fromStaticValue(replaceText.value))
+  /** The edit being made: its own block changes never search again by themselves (_ignoreModelContentChanged). */
+  let isApplying = false
+  async function apply(changes: readonly FindChange[], selectionAfter: FindRange | null): Promise<void> {
+    const places: number[] = []
+    for (const { start, end } of changes) places.push(start.block, start.offset, end.block, end.offset)
+    const first = changes[0]!
+    const isOneText = changes.every((change) => change.text === first.text)
+    isApplying = true
+    try {
+      await options.replaceEach({
+        action: 'replaceEach', block: first.start.block, endBlock: changes[changes.length - 1]!.end.block, places,
+        replacements: isOneText ? [first.text] : changes.map((change) => change.text),
+      })
+      await options.settled()
+      if (selectionAfter) await options.select(selectionAfter, false)
+    } finally { isApplying = false }
+  }
+  const replacing = (what: string, work: () => Promise<void>) => command(what, async () => {
+    isReplacing.value = true
+    try { await work() } finally { isReplacing.value = false }
+  })
+
+  /** replace: the match the selection sits on is replaced and the next one selected; else the next match is only selected. */
+  const replaceOne = () => replacing('replace', async () => {
+    await upToDate()
+    const search = parseSearch(optionsNow())
+    if (!search || matchCount.value === 0) return
+    const selection = await selectionNow()
+    const match = await searchNext(search, selection.start, textUnchanged())
+    if (!match) return
+    if (!sameRange(match, selection)) {
+      startPosition = selection.active ?? selection.end
+      await setCurrent(match)
+      return
+    }
+    const change = { start: match.start, end: match.end, text: replacePattern().build(match.groups, preserveCase.value) }
+    const isTable = isTableText(await textOf(match.start.block))
+    const end = placeAfterChanges(match.end, [change], () => isTable)
+    await apply([change], { start: end, end })
+    // where the replaced text ends, kept inside its line as VS Code's positions are
+    const lineEnd = change.text.search(/[\n\u2028]/)
+    startPosition = { block: match.start.block, offset: match.start.offset + (lineEnd < 0 ? change.text.length : lineEnd) }
+    await research(true)
+  })
+
+  /** replaceAll: every match in the scope (also past the limit), one edit; the selection stays on its text. */
+  const replaceAll = () => replacing('replace all', async () => {
+    await upToDate()
+    const search = parseSearch(optionsNow())
+    if (!search || matchCount.value === 0) return
+    const selection = await options.selection()
+    const pattern = replacePattern()
+    const isSameText = textUnchanged()
+    const matches = await allMatches(search, pattern.hasReplacementPatterns || preserveCase.value, Infinity, isSameText)
+    if (matches.length === 0) return
+    const changes = matches.map((match) => ({ start: match.start, end: match.end, text: pattern.build(match.groups, preserveCase.value) }))
+    // a line end put in a table's cell makes no new block
+    const tables = new Set<number>()
+    if (selection)
+      for (const block of new Set(changes.filter((change) => change.text.includes('\n')).map((change) => change.start.block)))
+        if (isTableText(await textOf(block))) tables.add(block)
+    if (!isSameText()) throw new Superseded()
+    const after = (place: FindPlace) => placeAfterChanges(place, changes, (block) => tables.has(block))
+    await apply(changes, selection && { start: after(selection.start), end: after(selection.end) })
+    await research(false)
+  })
+
+  // ── find in selection ──
+  /** The scope kept on its text as the text changes; over several lines it is whole lines (research). */
+  async function widenScope(isCurrent: () => boolean) {
+    const now = scope.value
+    if (!now) return
+    const last = Math.max(0, options.blockCount() - 1)
+    const start = { ...now.start, block: Math.min(now.start.block, last) }
+    const end = { ...now.end, block: Math.min(now.end.block, last) }
+    const startText = await textOf(start.block)
+    const endText = end.block === start.block ? startText : await textOf(end.block)
+    if (!isCurrent()) throw new Superseded()
+    start.offset = Math.min(startText.length, edgeAfterTyping(start.offset, false, now.startText, startText))
+    end.offset = Math.min(endText.length, edgeAfterTyping(end.offset, true, now.endText, endText))
+    if (start.block !== end.block || linesText(startText).slice(start.offset, end.offset).includes('\n')) {
+      start.offset = lineBounds(startText, start.offset).start
+      end.offset = lineBounds(endText, end.offset).end
+    }
+    scope.value = { start, end: comparePlaces(end, start) < 0 ? start : end, startText, endText }
+  }
+  /** toggleSearchScope. */
+  const toggleScope = () => command('find in selection', async () => {
+    if (scope.value) scope.value = null
+    else {
+      const selection = await options.selection()
+      if (!selection || isEmptyRange(selection)) return
+      const end = { ...selection.end }
+      // a selection that ends at a line's start ends with the line before
+      const endsBefore = end.offset === 0 && end.block > selection.start.block
+      if (endsBefore) end.block--
+      const startText = await textOf(selection.start.block)
+      const endText = await textOf(end.block)
+      if (endsBefore) end.offset = endText.length
+      else if (end.offset > 0 && linesText(endText)[end.offset - 1] === '\n') end.offset--
+      if (samePlace(selection.start, end)) return
+      scope.value = { start: selection.start, end, startText, endText }
+    }
+    await research(true)
+  })
+
+  // ── the text changed under the find: searched again after a pause ──
+  const researchSoon = useDebounceFn(() => {
+    if (!isStale || isApplying) return
+    if (options.isActive()) void research(owesMove && !options.isTextFocused?.())
+  }, RESEARCH_AFTER_EDIT_MS)
+  onScopeDispose(options.onBlocksChanged((first, oldLast, newLast) => {
+    textVersion++
+    snippets.clear()
+    const now = scope.value
+    const delta = newLast - oldLast
+    if (now && delta !== 0) {
+      const moved = (block: number) => (block > oldLast ? block + delta : block > newLast && block >= first ? Math.max(first, newLast) : block)
+      const isEndGrown = now.end.block === oldLast && now.end.block > now.start.block
+      scope.value = { ...now, start: { ...now.start, block: moved(now.start.block) }, end: { ...now.end, block: isEndGrown ? Math.max(first, newLast) : moved(now.end.block) } }
+    }
+    if (isApplying || !options.isActive()) return
+    isStale = true
+    if (!owesMove) takeStartPosition(true).catch((caught: unknown) => options.onError('search', caught))
+    void researchSoon()
+  }))
+  onScopeDispose(() => { generation++; textVersion++ })
+
+  // ── the box and its toggles ──
+  let isOwnQueryChange = false
+  /** The find box typed in: searched at once, the next match from the start position selected. */
+  function typeQuery(text: string) {
+    if (text === query.value) return
+    isOwnQueryChange = true
+    query.value = text
+    isOwnQueryChange = false
+    void research(true)
+  }
+  // set from elsewhere (the side bar's box, the bar of a tab shown again, a new copy of the file): searched, nothing moves
+  watch([query, () => options.isActive(), options.documentId], () => { if (!isOwnQueryChange) void research(false) }, { flush: 'sync' })
+  const toggles = { matchCase, wholeWord, isRegex, preserveCase }
+  let isOwnToggle = false
+  /** `moveCursor`: pressed in the bar (its keys change the toggle alone). */
+  function toggle(name: keyof typeof toggles, moveCursor: boolean) {
+    isOwnToggle = true
+    toggles[name].value = !toggles[name].value
+    isOwnToggle = false
+    if (name !== 'preserveCase') void research(moveCursor || owesMove)
+  }
+  // toggled in another notebook
+  watch([matchCase, wholeWord, isRegex], () => { if (!isOwnToggle && options.isActive()) void research(owesMove) }, { flush: 'sync' })
+
+  const rememberSoon = useDebounceFn(() => { remember(findHistory, query.value); remember(replaceHistory, replaceText.value) }, HISTORY_DELAY_MS)
+  watch([query, replaceText], () => { if (options.isActive()) void rememberSoon() })
+
+  // ── seeding from the text ──
+  /** getSelectionSearchString 'single': the selection inside one line, or the word at the caret (`orWord`); null: neither. */
+  async function selectionText(orWord: boolean): Promise<string | null> {
+    const selection = await options.selection()
+    if (!selection || selection.start.block !== selection.end.block) return null
+    const text = linesText(await textOf(selection.start.block))
+    if (!isEmptyRange(selection)) {
+      const selected = text.slice(selection.start.offset, selection.end.offset)
+      return selected.includes('\n') ? null : selected
+    }
+    if (!orWord) return null
+    const line = lineBounds(text, selection.start.offset)
+    return wordAt(text.slice(line.start, line.end), selection.start.offset - line.start)
+  }
+  const setQueryFromText = (text: string) => { query.value = isRegex.value ? escapeRegExpCharacters(text) : text }
+  /** Ctrl+F / Ctrl+H: the start position taken (`isFresh`: the bar was closed), and the find box filled from the text; false when it was not (typed in meanwhile too). */
+  async function seed(orWord: boolean, isFresh = false): Promise<boolean> {
+    const before = query.value
+    await takeStartPosition(isFresh)
+    const text = await selectionText(orWord)
+    if (!text || query.value !== before) return false
+    setQueryFromText(text)
+    return true
+  }
+  /** Ctrl+F3: the selection, or the word at the caret, looked for. */
+  const stepToSelectionText = (direction: 'forward' | 'backward') => {
+    void command('find', async () => {
+      const text = await selectionText(true)
+      if (text) setQueryFromText(text)
+    })
+    return step(direction)
+  }
+
+  function close() {
+    scope.value = null
+    isReplaceVisible.value = false
+  }
+
+  // ── the drawn rows ──
+  const { setRanges, rangesIn } = useFindHighlights(hostWindow)
+  /** What a row was last drawn from: while its text differs and no new results are in, it was typed in. */
+  const drawnFrom = new WeakMap<HTMLElement, { found: FoundPlaces; length: number }>()
+  function rangeIn(root: HTMLElement, block: number, range: FindRange, length: number): Range | null {
+    const from = domPosition(root, range.start.block < block ? 0 : range.start.offset)
+    const to = domPosition(root, range.end.block > block ? length : Math.min(length, range.end.offset))
+    if (!from || !to) return null
+    const drawn = root.ownerDocument.createRange()
+    drawn.setStart(from.node, from.offset)
+    drawn.setEnd(to.node, to.offset)
+    return drawn
+  }
+  function draw() {
+    const all: Range[] = []
+    const current: Range[] = []
+    const scoped: Range[] = []
+    const now = found.value
+    if (options.isActive() && (now.count > 0 || scope.value)) {
+      for (const row of options.host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []) {
+        const block = rowBlock(row)
+        const root = rowTextRoot(row)
+        if (!root) continue
+        const [from, to] = now.indexesIn(block)
+        const inScope = scope.value && scope.value.start.block <= block && block <= scope.value.end.block ? scope.value : null
+        if (from >= to && !inScope) continue
+        const length = domText(root).length
+        const before = drawnFrom.get(root)
+        // typed in and not searched again yet: the marks stay on their letters (live ranges)
+        if (before && before.found === now && before.length !== length) {
+          all.push(...rangesIn(FIND_HIGHLIGHT, root))
+          current.push(...rangesIn(FIND_CURRENT_HIGHLIGHT, root))
+          scoped.push(...rangesIn(FIND_SCOPE_HIGHLIGHT, root))
+          continue
+        }
+        drawnFrom.set(root, { found: now, length })
+        if (inScope) {
+          const range = rangeIn(root, block, inScope, length)
+          if (range) scoped.push(range)
+        }
+        for (let i = from; i < to; i++) {
+          const match = now.at(i)!
+          const range = rangeIn(root, block, match, length)
+          if (range) (currentMatch.value && sameRange(currentMatch.value, match) ? current : all).push(range)
+        }
+      }
+    }
+    setRanges(FIND_HIGHLIGHT, all)
+    setRanges(FIND_CURRENT_HIGHLIGHT, current)
+    setRanges(FIND_SCOPE_HIGHLIGHT, scoped)
+  }
+  const drawSoon = useDebounceFn(draw, 30, { maxWait: 100 })
+  watch([found, currentMatch, scope, () => options.isActive()], () => void drawSoon())
+  useMutationObserver(options.host, () => void drawSoon(), { childList: true, subtree: true, characterData: true })
+
+  // ── the side bar's rows ──
+  const matches = computed(() => {
+    const { rows, counts } = found.value.rowCounts()
+    return SearchMatchIndex.fromRowCounts(rows, counts)
+  })
+  const snippets = new Map<number, string>()
+  const snippetsAsked = new Set<number>()
+  const snippetVersion = ref(0)
+  function askSnippet(block: number) {
+    if (snippetsAsked.has(block)) return
+    snippetsAsked.add(block)
+    const isSameText = textUnchanged()
+    textOf(block).then((text) => {
+      if (isSameText()) snippets.set(block, linesText(text))
+      for (const old of snippets.keys()) {
+        if (snippets.size <= SNIPPET_TEXTS) break
+        snippets.delete(old)
+      }
+      snippetVersion.value++
+    }).catch((caught: unknown) => console.error('[FastDocView] reading a find result failed', { block, caught }))
+      .finally(() => snippetsAsked.delete(block))
+  }
+  function snippetOf(index: number): ReaderSearchSnippet | null {
+    void snippetVersion.value
+    const match = found.value.at(index)
+    if (!match) return null
+    const { block, offset } = match.start
+    const text = snippets.get(block)
+    if (text === undefined) { askSnippet(block); return null }
+    const end = match.end.block === block ? match.end.offset : text.length
+    return { before: text.slice(Math.max(0, offset - SNIPPET_CHARS), offset), match: text.slice(offset, end), after: text.slice(end, end + SNIPPET_CHARS) }
+  }
+
+  return {
+    matchCase, wholeWord, isRegex, preserveCase, replaceText, isReplaceVisible, isReplacing, isSearching, error,
+    matchCount, isLimited, position, currentMatch, scope, resultsQuery, matches, snippetOf, snippetVersion,
+    findHistory, replaceHistory, typeQuery, toggle, toggleScope, step, goTo, replaceOne, replaceAll, seed, stepToSelectionText, takeStartPosition, dropMove, close,
+  }
+}
+
+/** getWordAtPosition with the default word pattern: the word holding or touching `offset`, or null. */
+export function wordAt(text: string, offset: number): string | null {
+  const separators = escapeRegExpCharacters(USUAL_WORD_SEPARATORS).replace(/-/g, '\\-')
+  for (const match of text.matchAll(new RegExp(`(-?\\d*\\.\\d\\w*)|([^${separators}\\s]+)`, 'g')))
+    if (match.index <= offset && offset <= match.index + match[0].length) return match[0]
+  return null
+}

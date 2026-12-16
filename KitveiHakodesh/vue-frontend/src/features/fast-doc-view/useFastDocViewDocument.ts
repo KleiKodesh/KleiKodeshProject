@@ -273,7 +273,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   /** Told when the whole content changed (the 'all' change: reopened, replaced) - not a splice. */
   const wholeChangeListeners = new Set<() => void>()
   /** Told when another holder's edit changed the notes (FastDocViewContentChange.notesChanged): the notes are listed again. */
-  const notesChangedListeners = new Set<() => void>()
+  const notesChangedListeners = new Set<(kind: 'list' | 'text') => void>()
   /**
    * Told whenever blocks change, for a view that lays them out itself (the Pages view): blocks [first, oldLast] are
    * [first, newLast] now. `typedHere`: this view's own typing in one paragraph, already drawn by the browser.
@@ -301,7 +301,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (copy !== held || !summary.value) return
     contentEpoch++
     // first: the note list starts its refresh before the blocks are fetched again (the Pages view waits for it)
-    if (change.notesChanged) for (const listener of [...notesChangedListeners]) listener()
+    if (change.notesChanged) for (const listener of [...notesChangedListeners]) listener(change.notesChanged === 'text' ? 'text' : 'list')
     const countBefore = blockCount.value
     if (change.kind === 'all') {
       cache.markStaleWhere(() => true)
@@ -947,7 +947,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     refetchBlocks,
     refetchRange,
     /** Editing mode: told when another holder's edit changed the notes (the note list is read again). Returns the unsubscribe. */
-    onNotesChanged: (listener: () => void) => {
+    onNotesChanged: (listener: (kind: 'list' | 'text') => void) => {
       notesChangedListeners.add(listener)
       return () => notesChangedListeners.delete(listener)
     },
