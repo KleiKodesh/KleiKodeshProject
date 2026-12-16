@@ -3,14 +3,13 @@ import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import {
   IconChevronDown16Regular,
   IconChevronLeft16Regular,
-  IconFolder20Filled,
-  IconFolderOpen20Filled,
   IconDelete16Regular,
   IconArrowMove20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import { useResizeObserver } from '@vueuse/core'
 import { useFolderReorder } from './useFolderReorder'
 import BookGlyph from '@/components/BookGlyph.vue'
+import FolderGlyph from '@/components/FolderGlyph.vue'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import { fileIcon, fileTitle, fileTooltip } from './fsItemFileIcon'
 import FileRowSide from './FileRowSide.vue'
@@ -255,7 +254,7 @@ function selectRow(index: number, event?: MouseEvent) {
         @click="onStuckClick(index)"
       >
         <span class="chevron"><IconChevronDown16Regular /></span>
-        <span class="icon folder-icon"><IconFolderOpen20Filled /></span>
+        <span class="icon folder-icon"><FolderGlyph v-if="rows[index]!.kind === 'folder'" :folder-id="(rows[index] as { node: CategoryNode }).node.id" open /></span>
         <span class="title">{{ getTitle(rows[index]!) }}</span>
       </div>
     </div>
@@ -286,10 +285,7 @@ function selectRow(index: number, event?: MouseEvent) {
           <component :is="fileIcon(row.file).icon20" />
         </span>
         <span v-else class="icon" :class="row.kind === 'folder' ? 'folder-icon' : 'book-icon'">
-          <template v-if="row.kind === 'folder'">
-            <IconFolderOpen20Filled v-if="row.expanded" />
-            <IconFolder20Filled v-else />
-          </template>
+          <FolderGlyph v-if="row.kind === 'folder'" :folder-id="row.node.id" :open="row.expanded" />
           <BookGlyph v-else :book-id="row.book.id" />
         </span>
         <span class="title" data-testid="tree-title">{{ getTitle(row) }}</span>

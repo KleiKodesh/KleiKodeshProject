@@ -3,7 +3,7 @@ import { t } from '@/i18n'
 import { ref, computed, watch, markRaw } from 'vue'
 import { IconFolder20Filled } from '@iconify-prerendered/vue-fluent'
 import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
-import { extensionLibraryIcon } from '@/components/extensionLibraryIcons'
+import { extensionFolderIcon, extensionLibraryIcon } from '@/components/extensionLibraryIcons'
 import { isExtensionLibraryId } from '@/utils/extensionLibrary'
 import HomeSuggestionCard from '@/features/home/HomeSuggestionCard.vue'
 import type { HomeSuggestionCard as CardData } from '@/features/home/homeSuggestionCard'
@@ -86,7 +86,7 @@ const cards = computed((): CardData[] =>
     path: getSecondaryLine(item),
     info: getInfo(item) || undefined,
     tooltipExtra: item.kind === 'file' ? item.file.path : item.kind === 'book' ? item.book.library?.trim() || undefined : undefined,
-    icon: item.kind === 'folder' ? FOLDER_ICON : item.kind === 'file' ? markRaw(fileIcon(item.file).icon20)
+    icon: item.kind === 'folder' ? (isExtensionLibraryId(item.node.id) ? extensionFolderIcon(item.node.id) : FOLDER_ICON) : item.kind === 'file' ? markRaw(fileIcon(item.file).icon20)
       : asNotebooks ? NOTEBOOK_ICON : isExtensionLibraryId(item.book.id) ? extensionLibraryIcon(item.book.id) : BOOK_ICON,
     color: item.kind === 'folder' ? documentIcon('folder').color : item.kind === 'file' ? fileIcon(item.file).color
       : asNotebooks ? NOTEBOOK.color : '#B5451B',
