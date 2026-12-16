@@ -85,6 +85,12 @@ const cardStyle = useSettingsCardStyle()
 .card-row.wrap .setting-control {
   flex-wrap: wrap;
 }
+/* Narrow page: a wide control wraps under its label, so it starts where the label starts. */
+@container settings-page (max-width: 540px) {
+  .card-row .setting-control {
+    justify-content: flex-start;
+  }
+}
 
 /* ── Setup wizard ── */
 .setting-row {
