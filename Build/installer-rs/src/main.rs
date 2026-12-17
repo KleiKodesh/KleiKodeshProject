@@ -81,6 +81,7 @@ fn run_silent(layout: &Layout, payload: Option<&Payload>, installed: &HashSet<Pr
         clean: clean && !uninstall,
         addin_settings: None,
         delete_kitvei_files: false,
+        delete_outside: None,
     };
     let reporter = SilentReporter { close_apps };
     match install::run(layout, payload, &request, &reporter) {

@@ -27,6 +27,11 @@
     "intro": "HebrewBooks books are not on your computer. Each book is downloaded when you open it."
   },
   "fts": {
+    "coveredBy": "The folder is searched through the index of {folder} (managed in the personal files content search).",
+    "cancelBuild": "Stop and delete the index",
+    "deleteIndex": "Delete the index",
+    "deleteConfirm": "Delete the HebrewBooks search index?",
+    "deleteConfirmDesc": "The books stay in their folder. You can build the index again at any time.",
     "noFolder": "To search inside HebrewBooks books, first choose a folder for them in Settings > HebrewBooks.",
     "askText": "To search the text inside the HebrewBooks books in your folder, the app needs to build a search index. It runs in the background and is updated whenever a book is added to the folder. Build the index now?",
     "build": "Build index",

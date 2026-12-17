@@ -1012,13 +1012,37 @@ export async function folderIndexBlocks(request: { path: string; from: number; c
 }
 
 /** Indexes a folder: a new index built in the background, or the indexed folder that already holds it (`created` false). */
-export async function folderIndexAdd(folder: string): Promise<{ folder: string; indexFolder: string; created: boolean }> {
-  return serviceCall('userSpaceFolderIndexAdd', { folder })
+export async function folderIndexAdd(folder: string, location?: FolderIndexLocationKind): Promise<{ folder: string; indexFolder: string; created: boolean }> {
+  return serviceCall('userSpaceFolderIndexAdd', { folder, location })
 }
 
 /** Removes a folder's index and deletes its directory; `deleteError` names files left behind ("" when none). */
 export async function folderIndexRemove(folder: string): Promise<{ removed: boolean; deleteError: string; directory: string }> {
   return serviceCall('userSpaceFolderIndexRemove', { folder })
+}
+
+/** The two places folder indexes are kept (Core UserSpaceFolderIndexLocations): the HebrewBooks folder's index, and every other. */
+export type FolderIndexLocationKind = 'userSpace' | 'hebrewBooks'
+
+/** Where a place's indexes are kept (Core UserSpaceFolderIndexLocationResult). */
+export type FolderIndexLocation = {
+  location: FolderIndexLocationKind
+  /** The folder the user chose; '' = beside the app. */
+  folder: string
+  /** The directory the indexes are in now. */
+  directory: string
+  defaultDirectory: string
+  /** After a move: the indexes that could not be moved (they stay where they were); '' = all moved. */
+  moveError: string
+}
+
+export async function folderIndexGetLocation(location: FolderIndexLocationKind): Promise<FolderIndexLocation> {
+  return serviceCall('userSpaceFolderIndexGetLocation', { location })
+}
+
+/** Keeps the place's indexes in `folder` ('' = beside the app) and moves the existing ones there now (their build goes on). */
+export async function folderIndexSetLocation(location: FolderIndexLocationKind, folder: string): Promise<FolderIndexLocation> {
+  return serviceCall('userSpaceFolderIndexSetLocation', { location, folder })
 }
 
 export async function folderIndexStatus(): Promise<FolderIndexStatus> {

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.LocalFiles;
+using KitveiHakodesh.Core.Settings;
 using SeforimSearch.Engine;
 
 namespace KitveiHakodesh.Core.UserSpace;
@@ -205,12 +206,18 @@ public sealed class UserSpaceFolderIndexes : IDisposable
 
     private void OpenAllAndQueuePasses()
     {
-        string root = UserSpaceFolderIndexPaths.IndexesRoot;
         IReadOnlyList<LocalVolume> openingVolumes = LocalVolumeWatcher.Volumes;
-        if (Directory.Exists(root))
+        var found = new List<(string Directory, UserSpaceFolderIndexMeta Meta)>();
+        foreach (string root in UserSpaceFolderIndexLocations.AllRoots())
         {
+            bool rootExists;
+            try { rootExists = Directory.Exists(root); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { rootExists = false; }
+            if (!rootExists) continue;   // a chosen folder on a drive not connected now: its indexes open on the next start
             foreach (string directory in Directory.EnumerateDirectories(root))
             {
+                // a move to another drive killed half-way leaves "<hash>.moving": never an index
+                if (directory.EndsWith(UserSpaceFolderIndexLocations.MovingSuffix, StringComparison.OrdinalIgnoreCase)) { DeleteDirectoryReporting(directory); continue; }
                 UserSpaceFolderIndexMeta? meta;
                 try { meta = UserSpaceFolderIndexMeta.TryRead(directory); }
                 catch (Exception exception)
@@ -225,26 +232,43 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                     DeleteDirectoryReporting(directory);
                     continue;
                 }
-                try
-                {
-                    NativeAbi.UseMessagePack();   // the engine answers in MessagePack (once per process)
-                    UserSpaceIndex engine = OpenOrRebuild(directory, meta);
-                    var entry = new UserSpaceFolderIndexEntry(meta.Folder, directory, engine, meta);
-                    bool connected = IsConnected(entry, openingVolumes);
-                    if (!connected) entry.VolumeStop.Cancel();
-                    else RememberMount(entry, openingVolumes);
-                    lock (entry.State) { entry.State.Documents = engine.Index.Documents().Count; entry.State.Connected = connected; }
-                    lock (_gate) _entries.Add(entry);
-                }
-                catch (Exception exception)
-                {
-                    HandledErrorLog.Report($"Folder index: could not open the index of {meta.Folder} ({directory})", exception);
-                    lock (_gate) _unopenable.Add((meta.Folder, directory, exception.ToString()));
-                }
+                found.Add((directory, meta));
             }
         }
+        foreach (var copies in found.GroupBy(f => f.Meta.Folder, StringComparer.OrdinalIgnoreCase))
+        {
+            // Two copies of one folder's index: a move that copied it but could not delete the original. The copy in the place the
+            // index belongs to now is the one kept up to date since; the other is deleted.
+            var (directory, meta) = copies.OrderByDescending(c => UserSpaceFolderIndexLocations.SamePath(
+                Path.GetDirectoryName(c.Directory)!, UserSpaceFolderIndexLocations.Root(UserSpaceFolderIndexLocations.Of(c.Meta)))).First();
+            foreach (var stale in copies.Where(c => c.Directory != directory)) DeleteDirectoryReporting(stale.Directory);
+            try
+            {
+                UserSpaceFolderIndexEntry entry = OpenEntry(directory, meta, openingVolumes);
+                lock (_gate) _entries.Add(entry);
+            }
+            catch (Exception exception)
+            {
+                HandledErrorLog.Report($"Folder index: could not open the index of {meta.Folder} ({directory})", exception);
+                lock (_gate) _unopenable.Add((meta.Folder, directory, exception.ToString()));
+            }
+        }
+        UserSpaceFolderIndexLocations.ForgetEmptyPreviousFolders();
         foreach (UserSpaceFolderIndexEntry entry in Entries()) QueuePass(entry);
         NotifyStatus();
+    }
+
+    /// <summary>Opens one index directory as an entry (its engine, connection state, document count).</summary>
+    private static UserSpaceFolderIndexEntry OpenEntry(string directory, UserSpaceFolderIndexMeta meta, IReadOnlyList<LocalVolume> volumes)
+    {
+        NativeAbi.UseMessagePack();   // the engine answers in MessagePack (once per process)
+        UserSpaceIndex engine = OpenOrRebuild(directory, meta);
+        var entry = new UserSpaceFolderIndexEntry(meta.Folder, directory, engine, meta);
+        bool connected = IsConnected(entry, volumes);
+        if (!connected) entry.VolumeStop.Cancel();
+        else RememberMount(entry, volumes);
+        lock (entry.State) { entry.State.Documents = engine.Index.Documents().Count; entry.State.Connected = connected; }
+        return entry;
     }
 
     /// <summary>Opens the folder's engine index. One of an older layout - one the engine no longer reads, or one built before
@@ -279,8 +303,10 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     // ── folders ────────────────────────────────────────────────────────────
 
     /// <summary>Indexes <paramref name="folder"/>: a new index (built in the background), or the indexed folder that already holds it.</summary>
-    public async Task<UserSpaceFolderIndexAddResult> AddFolderAsync(string folder)
+    /// <param name="location">Where it is kept (<see cref="UserSpaceFolderIndexLocations"/>); unknown = the user-space place.</param>
+    public async Task<UserSpaceFolderIndexAddResult> AddFolderAsync(string folder, string? location = null)
     {
+        if (!UserSpaceFolderIndexLocations.IsKnown(location)) location = UserSpaceFolderIndexLocations.UserSpace;
         await Opened().ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(folder) || !Path.IsPathRooted(folder) || !Directory.Exists(folder))
             throw new DirectoryNotFoundException($"Not a folder on this computer: {folder}");
@@ -303,13 +329,14 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                 if (_unopenable.Any(u => string.Equals(u.Folder, real, StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidOperationException($"The index of {real} could not be opened; remove it first (see the earlier error).");
 
-            string directory = UserSpaceFolderIndexPaths.DirectoryOf(real);
+            string directory = UserSpaceFolderIndexPaths.DirectoryOf(UserSpaceFolderIndexLocations.Root(location!), real);
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);   // a leftover no meta file claims
             NativeAbi.UseMessagePack();
             UserSpaceIndex engine = UserSpaceIndex.Create(UserSpaceFolderIndexPaths.EngineDirectory(directory));
             var meta = new UserSpaceFolderIndexMeta
             {
                 Folder = real,
+                Location = location!,
                 VolumeId = volume?.Id ?? "", VolumeSerial = volume?.Serial ?? 0, VolumeLabel = volume?.Label ?? "",
                 LastMountPath = volume is null ? "" : LocalVolumes.ToMount(volumes, real),
             };
@@ -356,18 +383,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                 }
                 _entries.Remove(entry);
             }
-            entry.IsRemoved = true;
-            entry.Cancellation.Cancel();   // also stops its PDF extraction between pages
-            await entry.WriteGate.WaitAsync().ConfigureAwait(false);   // its pass (or PDF put) has stopped
-            using (await _searchGate.WriteAsync(CancellationToken.None).ConfigureAwait(false))      // no search reads it now
-            {
-                CloseLives();
-                DropFileReads();   // its files may hold the index directory being deleted
-                DetachSet();
-                foreach (UserSpaceFolderIndexEntry other in Entries()) other.Engine.Index.AttachUserIndexes(Array.Empty<UserSpaceIndex>());
-                entry.Engine.Index.AttachUserIndexes(Array.Empty<UserSpaceIndex>());
-                entry.Engine.Dispose();
-            }
+            await CloseEntryAsync(entry).ConfigureAwait(false);
             string error = DeleteDirectoryReporting(entry.Directory);
 
             IReadOnlyList<LocalVolume> outerVolumes = LocalVolumeWatcher.Volumes;
@@ -382,6 +398,98 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             return new UserSpaceFolderIndexRemoveResult { Removed = true, Directory = entry.Directory, DeleteError = error };
         }
         finally { _membershipGate.Release(); }
+    }
+
+    /// <summary>Stops an entry already taken out of the list: its pass is cancelled and waited for, no search reads it, and its
+    /// engine is closed (its directory may then be deleted or moved).</summary>
+    private async Task CloseEntryAsync(UserSpaceFolderIndexEntry entry)
+    {
+        entry.IsRemoved = true;
+        entry.Cancellation.Cancel();   // also stops its PDF extraction between pages
+        await entry.WriteGate.WaitAsync().ConfigureAwait(false);   // its pass (or PDF put) has stopped
+        using (await _searchGate.WriteAsync(CancellationToken.None).ConfigureAwait(false))      // no search reads it now
+        {
+            CloseLives();
+            DropFileReads();   // its files may hold the index directory
+            DetachSet();
+            foreach (UserSpaceFolderIndexEntry other in Entries()) other.Engine.Index.AttachUserIndexes(Array.Empty<UserSpaceIndex>());
+            entry.Engine.Index.AttachUserIndexes(Array.Empty<UserSpaceIndex>());
+            entry.Engine.Dispose();
+        }
+    }
+
+    /// <summary>Where a place's indexes are kept now (<see cref="UserSpaceFolderIndexLocations"/>).</summary>
+    public static UserSpaceFolderIndexLocationResult Location(string location) => new()
+    {
+        Location = location,
+        Folder = UserSpaceFolderIndexLocations.SavedFolder(location) ?? "",
+        Directory = UserSpaceFolderIndexLocations.Root(location),
+        DefaultDirectory = UserSpaceFolderIndexLocations.DefaultRoot,
+    };
+
+    /// <summary>
+    /// Keeps a place's indexes in <paramref name="folder"/> from now on ("" = beside the app) and moves its existing indexes there
+    /// at once: each is stopped (its build too), its directory moved (renamed on the same drive, copied then deleted across drives)
+    /// and opened again where it is now; its build goes on from where it was. An index that cannot be moved stays open where it
+    /// was and the result names it; the choice is saved either way (new indexes go to the new place).
+    /// </summary>
+    public async Task<UserSpaceFolderIndexLocationResult> MoveLocationAsync(string location, string folder)
+    {
+        if (!UserSpaceFolderIndexLocations.IsKnown(location)) throw new ArgumentException($"Unknown index place: {location}");
+        folder = SeforimDbFtsIndexFolder.Normalize(folder);
+        if (folder.Length > 0 && !SeforimDbFtsIndexFolder.CanWriteTo(folder))
+            throw new IOException($"The index cannot be kept in {folder}: the folder cannot be written to or its drive is not connected.");
+        await Opened().ConfigureAwait(false);
+        await _membershipGate.WaitAsync().ConfigureAwait(false);
+        var errors = new List<string>();
+        try
+        {
+            UserSpaceFolderIndexLocations.Save(location, folder);
+            string root = UserSpaceFolderIndexLocations.Root(location);
+            IReadOnlyList<LocalVolume> volumes = LocalVolumeWatcher.Volumes;
+            List<UserSpaceFolderIndexEntry> moving;
+            lock (_gate)
+                moving = _entries.Where(e => UserSpaceFolderIndexLocations.Of(e.Meta) == location
+                                             && !UserSpaceFolderIndexLocations.SamePath(Path.GetDirectoryName(e.Directory)!, root)).ToList();
+            foreach (UserSpaceFolderIndexEntry entry in moving)
+            {
+                lock (_gate) _entries.Remove(entry);
+                await CloseEntryAsync(entry).ConfigureAwait(false);
+                string target = Path.Combine(root, Path.GetFileName(entry.Directory));
+                string opened = entry.Directory;
+                try
+                {
+                    UserSpaceFolderIndexLocations.MoveDirectory(entry.Directory, target);
+                    opened = target;
+                }
+                catch (Exception exception)
+                {
+                    HandledErrorLog.Report($"Folder index: could not move the index of {entry.Folder} to {target}", exception);
+                    errors.Add($"{entry.Folder}: {exception.Message}");
+                }
+                try
+                {
+                    UserSpaceFolderIndexMeta meta = UserSpaceFolderIndexMeta.TryRead(opened) ?? entry.Meta;
+                    meta.Location = location;   // known from now on, wherever the HebrewBooks folder setting goes
+                    meta.Write(opened);
+                    UserSpaceFolderIndexEntry reopened = OpenEntry(opened, meta, volumes);
+                    lock (_gate) _entries.Add(reopened);
+                    QueuePass(reopened);
+                }
+                catch (Exception exception)
+                {
+                    HandledErrorLog.Report($"Folder index: could not open the moved index of {entry.Folder} ({opened})", exception);
+                    lock (_gate) _unopenable.Add((entry.Folder, opened, exception.ToString()));
+                    errors.Add($"{entry.Folder}: {exception.Message}");
+                }
+            }
+            UserSpaceFolderIndexLocations.ForgetEmptyPreviousFolders();
+            NotifyStatus();
+        }
+        finally { _membershipGate.Release(); }
+        UserSpaceFolderIndexLocationResult result = Location(location);
+        result.MoveError = string.Join("\n", errors);
+        return result;
     }
 
     /// <summary>Deletes a directory tree; a file still held a moment is tried again. Returns "" or the full error (also reported).</summary>

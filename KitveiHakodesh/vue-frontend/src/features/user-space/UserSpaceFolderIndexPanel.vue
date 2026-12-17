@@ -6,7 +6,11 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import { pickFolder, type FolderIndexState } from '@/webview-host/bridge'
 import { logError } from '@/utils/errorLog'
+import { storeToRefs } from 'pinia'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { useFolderIndexes } from './useFolderIndexes'
+import FolderIndexLocationChoice from './FolderIndexLocationChoice.vue'
+import FolderIndexLocationRow from './FolderIndexLocationRow.vue'
 import { isSameOrUnder } from './folderSearchScope'
 
 /**
@@ -20,7 +24,10 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
-const { indexes, add, remove, isBuilding: building } = useFolderIndexes()
+const { indexes, loaded, add, remove, isBuilding: building } = useFolderIndexes()
+const { userSpaceIndexLocationAsked } = storeToRefs(useSettingsStore())
+/** Before the first index: where are the indexes kept? (asked once; changeable below at any time) */
+const askLocation = computed(() => loaded.value && !indexes.value.length && !userSpaceIndexLocationAsked.value)
 
 const notice = ref<{ message: string; details?: string; severity: 'error' | 'warning' | 'info' } | null>(null)
 
@@ -70,6 +77,9 @@ function progressPercent(s: FolderIndexState): number {
 
 <template>
   <div class="folder-index-panel">
+    <FolderIndexLocationChoice v-if="askLocation" location="userSpace" class="fi-location-choice" @chosen="userSpaceIndexLocationAsked = true" />
+    <template v-else>
+    <FolderIndexLocationRow location="userSpace" />
     <section class="fi-add">
       <div class="fi-add-title">{{ $t('userSpace.folderIndex.add') }}</div>
       <div class="fi-add-row">
@@ -120,6 +130,7 @@ function progressPercent(s: FolderIndexState): number {
       </li>
     </ul>
 
+    </template>
     <ConfirmDialog
       v-if="removing"
       :title="$t('userSpace.folderIndex.removeConfirm', { folder: removing })"
@@ -142,6 +153,9 @@ function progressPercent(s: FolderIndexState): number {
   flex-direction: column;
   gap: 8px;
   padding: 4px 0;
+}
+.fi-location-choice {
+  margin-top: 16px;
 }
 .fi-add-title {
   font-size: 12px;

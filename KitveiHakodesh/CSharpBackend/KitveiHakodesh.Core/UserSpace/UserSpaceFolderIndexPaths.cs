@@ -20,7 +20,7 @@ public static class UserSpaceFolderIndexPaths
     internal static string? TestIndexesRoot;
 
     /// <summary>The folder index's own directory (everything of one indexed folder is under it).</summary>
-    public static string DirectoryOf(string folder) => Path.Combine(IndexesRoot, Hash(folder));
+    public static string DirectoryOf(string root, string folder) => Path.Combine(root, Hash(folder));
 
     public static string EngineDirectory(string indexDirectory) => Path.Combine(indexDirectory, "engine");
 

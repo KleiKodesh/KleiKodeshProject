@@ -937,6 +937,17 @@ impl<'a> P<'a> {
             v.push(self.kitvei_removal_notice(0.0));
         }
         v.push(Node::rect().vstretch(1.0));
+        if app.confirm_uninstall && !app.external.is_empty() {
+            v.push(
+                t_(self.tr("נתונים שנשמרו מחוץ לתיקיית ההתקנה - לסמן כדי למחוק:", "Data saved outside the install folder - tick to delete:"), 12.5, t.text)
+                    .align(self.start())
+                    .wrap()
+                    .node(),
+            );
+            for (i, (d, on)) in app.external.iter().enumerate() {
+                v.push(self.check_row(d.title.get(self.en), &d.path.display().to_string(), "", None, true, *on, Act::External(i)));
+            }
+        }
         if app.confirm_uninstall {
             v.push(
                 t_(

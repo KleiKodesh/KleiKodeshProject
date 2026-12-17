@@ -2047,7 +2047,21 @@ public sealed class Dispatcher(
                 case "userSpaceFolderIndexAdd":
                 {
                     var a = MsgPack.De<UserSpaceFolderIndexFolderArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.AddFolderAsync(a.Folder ?? "")));
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.AddFolderAsync(a.Folder ?? "", a.Location)));
+                }
+
+                // Where a place's indexes are kept (beside the app, or the folder the user chose).
+                case "userSpaceFolderIndexGetLocation":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexFolderArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexes.Location(a.Location ?? "")));
+                }
+
+                // Keeps a place's indexes in another folder ("" = beside the app) and moves the existing ones there now.
+                case "userSpaceFolderIndexSetLocation":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexFolderArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.MoveLocationAsync(a.Location ?? "", a.Folder ?? "")));
                 }
 
                 // Removes a folder's index: its build is cancelled and its whole directory deleted (the result names a failed delete).

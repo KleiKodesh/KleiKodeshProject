@@ -1,6 +1,6 @@
 import { onScopeDispose, shallowRef } from 'vue'
 import {
-  folderIndexAdd, folderIndexRemove, folderIndexStatus, folderIndexStatusStream, type FolderIndexState,
+  folderIndexAdd, folderIndexRemove, folderIndexStatus, folderIndexStatusStream, type FolderIndexLocationKind, type FolderIndexState,
 } from '@/webview-host/bridge'
 import { logError } from '@/utils/errorLog'
 import { isSameOrUnder } from './folderSearchScope'
@@ -84,8 +84,8 @@ export function useFolderIndexes() {
   })
 
   /** Indexes `folder` (the service builds it in the background); the status follows. `created` false: an indexed folder already holds it (`folder`). */
-  async function add(folder: string): Promise<{ created: boolean; folder: string }> {
-    const added = await folderIndexAdd(folder)
+  async function add(folder: string, location?: FolderIndexLocationKind): Promise<{ created: boolean; folder: string }> {
+    const added = await folderIndexAdd(folder, location)
     await refreshStatus()
     followStatus()
     return { created: added.created, folder: added.folder }

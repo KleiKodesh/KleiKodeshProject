@@ -38,6 +38,7 @@ import FullTextSearchFilterPanel from '@/features/full-text-search/FullTextSearc
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import { folderIndexUnsearchableFiles, listLocalFolder, navigatesDestinationsInPlace } from '@/webview-host/bridge'
 import HebrewBooksSearchIndexPanel from './HebrewBooksSearchIndexPanel.vue'
+import FolderIndexLocationChoice from '@/features/user-space/FolderIndexLocationChoice.vue'
 import { hebrewBooksSearchOwner } from './hebrewBooksSearchOwner'
 
 /**
@@ -61,9 +62,11 @@ const { hebrewBooksLocalFolder: folder, hebrewBooksFtsAsked } = storeToRefs(sett
 
 // Its own owner id: the tab may also show the user-space search, whose stored search is not this page's.
 const folderSearch = useFolderTextSearch(hebrewBooksSearchOwner(tabId))
-const { indexes, loaded: indexesLoaded, add, refresh: refreshIndexes } = useFolderIndexes()
+const { indexes, loaded: indexesLoaded, add, remove, refresh: refreshIndexes } = useFolderIndexes()
 /** The index covering the HebrewBooks folder (its own, or one of a folder above it). */
 const index = computed(() => (folder.value ? indexes.value.find((s) => isSameOrUnder(folder.value, s.folder)) ?? null : null))
+/** The HebrewBooks folder's own index (not one of a folder above it, kept in My Files: only that page deletes it). */
+const ownIndex = computed(() => (index.value && isSameOrUnder(index.value.folder, folder.value) ? index.value : null))
 /** The index can be searched: its first listing finished (PDF texts may still be coming in). */
 const indexReady = computed(() => !!index.value && index.value.lastPassUtcMs > 0)
 /** First visit with no index: the page asks whether to build one. */
@@ -77,12 +80,25 @@ async function buildIndex() {
   building.value = true
   buildError.value = ''
   try {
-    await add(folder.value)
+    await add(folder.value, 'hebrewBooks')
   } catch (e) {
     logError(`hebrewbooks search: build index of ${folder.value}`, e)
     buildError.value = e instanceof Error ? e.message : String(e)
   } finally {
     building.value = false
+  }
+}
+/** Stops the index's build (if running) and deletes it; the books stay. */
+async function deleteIndex() {
+  const own = ownIndex.value
+  if (!own) return
+  buildError.value = ''
+  try {
+    const result = await remove(own.folder)
+    if (result.deleteError) buildError.value = result.deleteError
+  } catch (e) {
+    logError(`hebrewbooks search: delete index of ${own.folder}`, e)
+    buildError.value = e instanceof Error ? e.message : String(e)
   }
 }
 function declineBuild() {
@@ -332,13 +348,10 @@ onMounted(async () => {
     <div v-if="!folder" class="hb-search-state">{{ $t('hebrewBooks.fts.noFolder') }}</div>
 
     <!-- First visit: build the index? -->
-    <section v-else-if="askBuild" class="hb-search-ask" aria-labelledby="hb-search-ask-text">
-      <p id="hb-search-ask-text" class="hb-search-ask-text">{{ $t('hebrewBooks.fts.askText') }}</p>
-      <div class="hb-search-ask-actions">
-        <button type="button" class="hb-search-btn primary" :disabled="building" @click="buildIndex">{{ $t('hebrewBooks.fts.build') }}</button>
-        <button type="button" class="hb-search-btn" @click="declineBuild">{{ $t('hebrewBooks.fts.notNow') }}</button>
-      </div>
-    </section>
+    <!-- First visit: build the index, and where to keep it? -->
+    <FolderIndexLocationChoice v-else-if="askBuild" location="hebrewBooks" :intro="$t('hebrewBooks.fts.askText')" @chosen="buildIndex">
+      <button type="button" class="hb-search-btn not-now" @click="declineBuild">{{ $t('hebrewBooks.fts.notNow') }}</button>
+    </FolderIndexLocationChoice>
 
     <FullTextSearchLayout
       v-else
@@ -358,7 +371,7 @@ onMounted(async () => {
       @close-options="isOptionsOpen = false"
     >
       <template #options-extra>
-        <HebrewBooksSearchIndexPanel :folder="folder" :index="index" :building="building" @build="buildIndex" />
+        <HebrewBooksSearchIndexPanel :folder="folder" :index="index" :building="building" :own="!!ownIndex" @build="buildIndex" @delete="deleteIndex" />
       </template>
       <template #bar>
         <FullTextSearchBar
@@ -473,22 +486,6 @@ onMounted(async () => {
   color: var(--text-secondary);
   font-size: 13px;
 }
-.hb-search-ask {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: min(420px, 100%);
-  margin: 48px auto 0;
-  padding: 0 var(--page-gutter, 16px);
-}
-.hb-search-ask-text {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  text-align: justify;
-  color: var(--text-primary);
-}
-.hb-search-ask-actions,
 .hb-search-noindex {
   display: flex;
   align-items: center;
@@ -520,6 +517,9 @@ onMounted(async () => {
 }
 .hb-search-btn.primary:hover:not(:disabled) {
   filter: brightness(1.08);
+}
+.hb-search-btn.not-now {
+  align-self: center;
 }
 .hb-search-btn:disabled {
   opacity: 0.6;

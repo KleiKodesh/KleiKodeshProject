@@ -44,6 +44,21 @@
   "folderSearchShowWholePage": "Show the whole page",
   "folderSearchPageFailed": "The page could not be drawn.",
   "folderIndex": {
+    "location": {
+      "title": "Where should the search index be saved?",
+      "changeLater": "you can change this later in the Index tab",
+      "besideApp": "Beside the app",
+      "besideAppDesc": "In the app's own folder (the default)",
+      "choose": "Choose a folder...",
+      "chooseDesc": "For example on a drive with more free space",
+      "pickTitle": "Folder for the search index",
+      "savedIn": "Index saved in:",
+      "change": "Change...",
+      "reset": "Back to beside the app",
+      "moving": "Moving the index...",
+      "moveFailed": "Some indexes could not be moved; they stay where they were",
+      "changeFailed": "The index location could not be changed"
+    },
     "tabIndexes": "Index management",
     "indexedFolders": "Indexed folders",
     "add": "Add a folder to the index",

@@ -11,6 +11,9 @@ public sealed class UserSpaceFolderIndexMeta
 {
     /// <summary>The indexed folder, real casing, Windows form.</summary>
     public string Folder { get; set; } = "";
+    /// <summary>Which chosen place the index is kept in (<see cref="UserSpaceFolderIndexLocations"/>); "" = added before places
+    /// existed (then known from the folder).</summary>
+    public string Location { get; set; } = "";
     /// <summary>Taken BEFORE the last complete pass over the folder (full listing or change scan); null until the first pass
     /// finished - the next pass then lists the whole folder again (files already indexed with the same stamp are skipped).</summary>
     public UserSpaceFolderChangeMarker? Marker { get; set; }

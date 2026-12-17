@@ -690,6 +690,8 @@ public sealed class UserSpaceFolderTextSearchPollArgs
 public sealed class UserSpaceFolderIndexFolderArgs
 {
     public string? Folder { get; set; }
+    /// <summary>userSpaceFolderIndexAdd / the location calls: which place (Core UserSpaceFolderIndexLocations: "userSpace" | "hebrewBooks").</summary>
+    public string? Location { get; set; }
 }
 
 /// <summary>Args for <c>userSpaceFolderIndexSearchStream</c>: the library full-text search's options and the folders searched together.</summary>

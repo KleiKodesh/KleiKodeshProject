@@ -74,6 +74,8 @@ pub enum Act {
     Product(usize),
     Calendar,
     DeleteKitveiFiles,
+    /// Uninstall: delete this data folder outside the install folder (index in `external`).
+    External(usize),
     CleanInstall,
     Install,
     /// Opens the install options; returns to the given page.
@@ -202,6 +204,8 @@ pub struct App {
     pub done_title: String,
     pub done_text: String,
     pub confirm_uninstall: bool,
+    /// Data outside the install folder, and whether uninstall deletes it (asked on confirm).
+    pub external: Vec<(install::state::ExternalData, bool)>,
     /// Gallery position per card (add-in, Kitvei Hakodesh, tutor) and when it last moved.
     pub gallery: [usize; 3],
     pub gallery_moved: std::time::Instant,
@@ -561,6 +565,11 @@ fn app_act(app: &mut App, a: Act) {
             app.refresh();
         }
         Act::DeleteKitveiFiles => app.delete_kitvei_files = !app.delete_kitvei_files,
+        Act::External(i) => {
+            if let Some(item) = app.external.get_mut(i) {
+                item.1 = !item.1;
+            }
+        }
         Act::CleanInstall => app.clean_install = !app.clean_install,
         Act::Install | Act::Change => start_engine(app, Action::Apply),
         Act::Repair => start_engine(app, Action::Repair),
@@ -569,6 +578,13 @@ fn app_act(app: &mut App, a: Act) {
             if app.confirm_uninstall {
                 start_engine(app, Action::Uninstall);
             } else {
+                app.external = install::state::external_data(&app.ctx.layout)
+                    .into_iter()
+                    .map(|d| {
+                        let on = d.delete_by_default;
+                        (d, on)
+                    })
+                    .collect();
                 app.confirm_uninstall = true;
             }
         }
@@ -657,6 +673,7 @@ fn start_engine(app: &mut App, action: Action) {
             clean: false,
             addin_settings: None,
             delete_kitvei_files: false,
+            delete_outside: None,
         }
     } else {
         Request {
@@ -672,6 +689,7 @@ fn start_engine(app: &mut App, action: Action) {
             clean: action == Action::Apply && app.clean_install,
             addin_settings: Some(app.edited_addin()),
             delete_kitvei_files: app.delete_kitvei_files,
+            delete_outside: Some(app.external.iter().filter(|(_, on)| *on).flat_map(|(d, _)| d.delete.clone()).collect()),
         }
     };
     let files_restored = ctx.payload.is_some();
@@ -1325,6 +1343,7 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             done_title: String::new(),
             done_text: String::new(),
             confirm_uninstall: false,
+            external: Vec::new(),
             gallery: [0; 3],
             gallery_moved: std::time::Instant::now(),
             animate: shot.is_none(),

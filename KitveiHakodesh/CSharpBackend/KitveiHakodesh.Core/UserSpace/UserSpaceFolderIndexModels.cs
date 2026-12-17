@@ -69,6 +69,21 @@ public sealed class UserSpaceFolderIndexAddResult
     public bool Created { get; set; }
 }
 
+/// <summary>Where one place's folder indexes are kept (<see cref="UserSpaceFolderIndexLocations"/>).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexLocationResult
+{
+    public string Location { get; set; } = "";
+    /// <summary>The folder the user chose; "" = beside the app.</summary>
+    public string Folder { get; set; } = "";
+    /// <summary>The directory the indexes are in now.</summary>
+    public string Directory { get; set; } = "";
+    /// <summary>Beside the app.</summary>
+    public string DefaultDirectory { get; set; } = "";
+    /// <summary>After a move: the indexes that could not be moved (they stay where they were), one per line; "" = all moved.</summary>
+    public string MoveError { get; set; } = "";
+}
+
 /// <summary>What removing a folder's index did.</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderIndexRemoveResult

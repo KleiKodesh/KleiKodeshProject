@@ -131,6 +131,7 @@ const KEYS = {
   SETTINGS_NOTEBOOKS_FOLDER: 'notebooks.folder',
   SETTINGS_HB_STORAGE_CHOSEN: 'hebrewBooks.storageChosen',
   SETTINGS_HB_FTS_ASKED: 'hebrewBooks.ftsAsked',
+  SETTINGS_US_INDEX_LOCATION_ASKED: 'userSpace.indexLocationAsked',
   SETTINGS_HB_OCR_VARIANTS: 'hebrewBooks.ocrVariants',
   SETTINGS_FILE_SEARCH_SORT_ORDER: 'fileSearch.sortOrder',
   SETTINGS_ERROR_REPORT_EMAIL: 'errorReport.senderEmail',
@@ -323,6 +324,8 @@ const DEFAULTS = {
   hebrewBooksStorageChosen: false,
   // Set once the HebrewBooks search page asked whether to build the folder's full-text index.
   hebrewBooksFtsAsked: false,
+  /** The user-space index tab asked once where its indexes are kept. */
+  userSpaceIndexLocationAsked: false,
   /** HebrewBooks search also matches common Hebrew OCR misreadings (look-alike letters). */
   hebrewBooksOcrVariants: false,
   // Measure cap in px; 0 means unlimited. 900 keeps a comfortable line length on a wide
@@ -497,6 +500,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const notebooksFolder = ref(DEFAULTS.notebooksFolder)
   const hebrewBooksStorageChosen = ref(DEFAULTS.hebrewBooksStorageChosen)
   const hebrewBooksFtsAsked = ref(DEFAULTS.hebrewBooksFtsAsked)
+  const userSpaceIndexLocationAsked = ref(DEFAULTS.userSpaceIndexLocationAsked)
   const hebrewBooksOcrVariants = ref(DEFAULTS.hebrewBooksOcrVariants)
   const linesContentMaxWidth = ref(DEFAULTS.linesContentMaxWidth)
   const linesLayout = ref<LinesLayout>(DEFAULTS.linesLayout)
@@ -806,6 +810,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_NOTEBOOKS_FOLDER, notebooksFolder)
     loadSetting(KEYS.SETTINGS_HB_STORAGE_CHOSEN, hebrewBooksStorageChosen)
     loadSetting(KEYS.SETTINGS_HB_FTS_ASKED, hebrewBooksFtsAsked)
+    loadSetting(KEYS.SETTINGS_US_INDEX_LOCATION_ASKED, userSpaceIndexLocationAsked)
     loadSetting(KEYS.SETTINGS_HB_OCR_VARIANTS, hebrewBooksOcrVariants)
     // In dev, the HB folder lives in the SHARED registry (HKCU\...\KitveiHakodesh\HebrewBooks\
     // LocalFolder) so dev and the hosted app agree. Seed from there when localStorage is empty;
@@ -929,6 +934,7 @@ export const useSettingsStore = defineStore('settings', () => {
   })
   persistSetting(hebrewBooksStorageChosen, KEYS.SETTINGS_HB_STORAGE_CHOSEN)
   persistSetting(hebrewBooksFtsAsked, KEYS.SETTINGS_HB_FTS_ASKED)
+  persistSetting(userSpaceIndexLocationAsked, KEYS.SETTINGS_US_INDEX_LOCATION_ASKED)
   persistSetting(hebrewBooksOcrVariants, KEYS.SETTINGS_HB_OCR_VARIANTS)
   persistSetting(linesContentMaxWidth, KEYS.SETTINGS_LINES_CONTENT_MAX_WIDTH, applyCSSVariables)
   persistSetting(linesLayout, KEYS.SETTINGS_LINES_LAYOUT)
@@ -1146,6 +1152,7 @@ export const useSettingsStore = defineStore('settings', () => {
     notebooksFolder.value = DEFAULTS.notebooksFolder
     hebrewBooksStorageChosen.value = DEFAULTS.hebrewBooksStorageChosen
     hebrewBooksFtsAsked.value = DEFAULTS.hebrewBooksFtsAsked
+    userSpaceIndexLocationAsked.value = DEFAULTS.userSpaceIndexLocationAsked
     hebrewBooksOcrVariants.value = DEFAULTS.hebrewBooksOcrVariants
     linesContentMaxWidth.value = DEFAULTS.linesContentMaxWidth
     linesLayout.value = DEFAULTS.linesLayout
@@ -1202,6 +1209,7 @@ export const useSettingsStore = defineStore('settings', () => {
     notebooksFolder,
     hebrewBooksStorageChosen,
     hebrewBooksFtsAsked,
+    userSpaceIndexLocationAsked,
     hebrewBooksOcrVariants,
     linesContentMaxWidth,
     linesLayout,

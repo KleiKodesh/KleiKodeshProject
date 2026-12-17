@@ -77,6 +77,9 @@ pub struct Request {
     /// Kitvei Hakodesh was installed and is now unticked: also delete its files and indexes
     /// (the user's choice). Otherwise they stay on disk, unused.
     pub delete_kitvei_files: bool,
+    /// Uninstall: the data folders outside the install folder to delete (the user's ticks,
+    /// see `state::external_data`); None = the defaults (silent uninstall).
+    pub delete_outside: Option<Vec<std::path::PathBuf>>,
 }
 
 pub trait Reporter: Send {
@@ -126,7 +129,10 @@ pub const VERSION: &str = match option_env!("KK_VERSION") {
 pub fn run(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter: &dyn Reporter) -> Result<(), Failure> {
     crate::log::line(&format!("{:?} {:?}", request.action, request.products));
     let result = match request.action {
-        Action::Uninstall => uninstall(layout, reporter),
+        Action::Uninstall => {
+            let outside = request.delete_outside.clone().unwrap_or_else(|| state::default_external_deletes(layout));
+            uninstall(layout, &outside, reporter)
+        }
         Action::Apply | Action::Repair => apply(layout, payload, request, reporter),
     };
     match &result {
@@ -227,7 +233,10 @@ fn remove_previous_install(layout: &Layout, reporter: &dyn Reporter) -> Result<(
     kitvei::unregister(layout);
     tutor::unregister(layout);
     calendar::unregister(layout);
-    state::forget_everything(layout);
+    // As before: only the library index outside the install folder goes; the user-space and
+    // HebrewBooks data stay (updates and Modify never delete them).
+    let library_index: Vec<_> = state::external_data(layout).into_iter().filter(|d| d.section == "FtsIndex").flat_map(|d| d.delete).collect();
+    state::forget_everything(layout, &library_index, true);
     // Never stop here: something still holding a file (our own program that did not exit, a
     // folder in use) is ended or waited out, and what is still locked after that is left for
     // the fresh files to overwrite (extraction keeps a locked file as it is).
@@ -326,7 +335,7 @@ fn clear_folder(dir: &std::path::Path, aside: &std::path::Path, left: &mut usize
     }
 }
 
-fn uninstall(layout: &Layout, reporter: &dyn Reporter) -> Result<(), Failure> {
+fn uninstall(layout: &Layout, delete_outside: &[std::path::PathBuf], reporter: &dyn Reporter) -> Result<(), Failure> {
     close_apps(layout, &ALL_APPS, reporter)?;
     reporter.step(Text::new("עוצר את שירות כתבי הקודש", "Stopping the Kitvei Hakodesh service"));
     service::stop(layout);
@@ -338,7 +347,7 @@ fn uninstall(layout: &Layout, reporter: &dyn Reporter) -> Result<(), Failure> {
     kitvei::unregister(layout);
     tutor::unregister(layout);
     calendar::unregister(layout);
-    state::forget_everything(layout);
+    state::forget_everything(layout, delete_outside, false);
     for dir in layout.start_menu_dirs() {
         let _ = std::fs::remove_dir(dir);
     }
