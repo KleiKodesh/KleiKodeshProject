@@ -104,6 +104,13 @@ internal static class PardesPackCheck
             command.CommandText = "DELETE FROM line WHERE id = $id";
             command.Parameters.AddWithValue("$id", gone);
             Check(command.ExecuteNonQuery() == 1, "a found line deleted from the library");
+            // Newer schemas keep the text in a table of its own, which is what the app reads.
+            command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'line_content'";
+            if (Convert.ToInt64(command.ExecuteScalar()) > 0)
+            {
+                command.CommandText = "DELETE FROM line_content WHERE id = $id";
+                Check(command.ExecuteNonQuery() == 1, "its text deleted too");
+            }
         }
         var second = library.Search(db, new SemanticSearchRequest { Query = query });
         Check(second.Results.Select(r => r.LineId).SequenceEqual(first.Results.Skip(1).Select(r => r.LineId)) && second.Scores.Count == second.Results.Count,
