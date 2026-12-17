@@ -257,7 +257,7 @@ public sealed class SemanticPackInstaller
     private static void Check(string staging)
     {
         string model = Path.Combine(staging, SemanticPackLocation.ModelDirName);
-        using (SemanticQueryEmbedder.Open(model)) { }
+        using (SemanticQueryModel.Open(model, null)) { }
         string index = Path.Combine(staging, SemanticPackLocation.IndexDirName);
         if (Directory.Exists(index))
             using (SeforimSearch.Engine.VectorKnnIndex.Open(index, SemanticPackLocation.VectorFields,

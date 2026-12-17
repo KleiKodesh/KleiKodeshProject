@@ -55,15 +55,14 @@ string[] queries = File.ReadAllLines(Path.Combine(data, "queries.txt"));
 string[] ids = File.ReadAllLines(Path.Combine(data, "token-ids.txt"));
 float[] expected = new float[new FileInfo(Path.Combine(data, "vectors.f32")).Length / 4];
 Buffer.BlockCopy(File.ReadAllBytes(Path.Combine(data, "vectors.f32")), 0, expected, 0, expected.Length * 4);
-using var embedder = SemanticQueryEmbedder.Open(pack.ModelDir);
-var tokenizer = SemanticTokenizer.FromFile(Path.Combine(pack.ModelDir, "tokenizer.json"));
+using var embedder = SemanticQueryModel.Open(pack.ModelDir, null);
 int idDiffs = 0;
 double minCos = 1;
 var vectors = new List<float[]>();
 sw.Restart();
 for (int q = 0; q < queries.Length; q++)
 {
-    string got = string.Join(' ', tokenizer.Encode(embedder.QueryPrefix + SemanticQueryCleaner.Clean(queries[q]), embedder.QueryMaxTokens));
+    string got = string.Join(' ', embedder.QueryTokens(queries[q]));
     if (got != ids[q]) { idDiffs++; Console.WriteLine($"  token ids differ at query {q + 1}"); }
     float[] v = embedder.Embed(queries[q]);
     vectors.Add(v);
@@ -115,7 +114,7 @@ else Fail("nakdan model not found beside the exe");
 Console.WriteLine(failures == 0 ? "ALL OK" : $"{failures} FAILED");
 return failures == 0 ? 0 : 1;
 
-// The app's query embedders (today's C#), one JSON object per query line: token ids and vector. The engine's Rust
+// The app's query model (the engine's, through SemanticQueryModel), one JSON object per query line: token ids and vector. The engine's Rust
 // query model is compared with this (semantic/semantic-query parity, SeforimLibrarySearchEngine).
 static int EmbedDump(string modelDir, string graph, string queriesFile, string outFile)
 {
@@ -123,16 +122,8 @@ static int EmbedDump(string modelDir, string graph, string queriesFile, string o
     using var output = new StreamWriter(outFile, false, new System.Text.UTF8Encoding(false));
     void Write(string q, long[] ids, float[] vector) =>
         output.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { query = q, ids, vector }));
-    if (File.Exists(Path.Combine(modelDir, SemanticQueryEmbedder.ManifestFileName)))
-    {
-        using var m = SemanticQueryEmbedder.Open(modelDir);
+    using (var m = SemanticQueryModel.Open(modelDir, graph == "-" ? null : graph))
         foreach (var q in queries) Write(q, m.QueryTokens(q), m.Embed(q));
-    }
-    else
-    {
-        using var m = MeivinQueryEmbedder.Open(modelDir, graph);
-        foreach (var q in queries) Write(q, m.QueryTokens(q), m.Embed(q));
-    }
     Console.WriteLine($"{queries.Count} queries");
     return 0;
 }

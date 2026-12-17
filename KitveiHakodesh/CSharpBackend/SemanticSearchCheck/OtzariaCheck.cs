@@ -141,7 +141,7 @@ static class OtzariaCheck
     /// <summary>Token ids and query vectors against Otzaria's own encoder (ref.json: [{query, ids, vector}]).</summary>
     public static int Embed(string modelDir, string reference)
     {
-        using var embedder = MeivinQueryEmbedder.Open(modelDir, OtzariaSemanticModel.Daas.GraphFileName);
+        using var embedder = SemanticQueryModel.Open(modelDir, OtzariaSemanticModel.Daas.GraphFileName);
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(reference));
         int failures = 0, n = 0;
         double worst = 1;

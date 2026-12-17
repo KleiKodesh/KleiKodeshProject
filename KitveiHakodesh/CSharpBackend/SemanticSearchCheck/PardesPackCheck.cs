@@ -42,7 +42,7 @@ internal static class PardesPackCheck
         packs = [Release(8, "v3-20261012193827"), Release(8, "v4-20270101000000")];
         Check(SemanticPackReleases.NewestFor(packs, "20261012193827")?.Library == "v3-20261012193827", "of one pack's builds, the library's own release");
 
-        using var embedder = SemanticQueryEmbedder.Open(pack.ModelDir);
+        using var embedder = SemanticQueryModel.Open(pack.ModelDir, null);
         using var index = VectorKnnIndex.Open(pack.IndexDir, ["vec", "vec_base"], "line_id", "book_id");
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(reference));
         double worst = 1, lowestTop = 1;
@@ -138,8 +138,7 @@ internal static class PardesPackCheck
 
     private static string AttributionOf(string modelDir)
     {
-        using var embedder = SemanticQueryEmbedder.Open(modelDir);
-        return embedder.Attribution;
+        return SemanticQueryModel.ReadAttribution(modelDir);
     }
 
     private static SemanticPackRelease Release(int pack, string library) =>

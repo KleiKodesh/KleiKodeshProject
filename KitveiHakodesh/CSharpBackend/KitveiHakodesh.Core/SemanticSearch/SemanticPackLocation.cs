@@ -137,7 +137,7 @@ public static class SemanticPackLocation
         foreach (var (source, index, model) in candidates)
         {
             if (!seen.Add(index)) continue;
-            if (!Directory.Exists(index) || !File.Exists(Path.Combine(model, SemanticQueryEmbedder.ManifestFileName)))
+            if (!Directory.Exists(index) || !File.Exists(Path.Combine(model, SemanticQueryModel.ManifestFileName)))
                 continue;
             var status = Inspect(source, index, model, dbRelease);
             // Pardes's own pack beside its library fits that library by construction.
@@ -162,9 +162,9 @@ public static class SemanticPackLocation
         };
         try
         {
-            using (var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(model, SemanticQueryEmbedder.ManifestFileName))))
+            using (var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(model, SemanticQueryModel.ManifestFileName))))
             {
-                SemanticQueryEmbedder.CheckReadable(doc.RootElement);
+                SemanticQueryModel.CheckReadable(doc.RootElement);
                 s.ModelId = doc.RootElement.TryGetProperty("id", out var id) ? id.GetString() ?? "" : "";
             }
             string vectorsModel = "";

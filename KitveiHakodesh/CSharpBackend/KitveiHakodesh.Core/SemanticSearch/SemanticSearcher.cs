@@ -44,8 +44,8 @@ public sealed class SemanticSearchResult
 public sealed class SemanticSearcher : IDisposable
 {
     private readonly VectorKnnIndex? _index;
-    private readonly SemanticQueryEmbedder? _embedder;
-    private readonly MeivinQueryEmbedder? _meivin;
+    private readonly QueryModel _model;
+    private readonly string _attribution;
     private readonly OtzariaSearch? _otzaria;
     private readonly string _dbPath;
 
@@ -90,23 +90,18 @@ public sealed class SemanticSearcher : IDisposable
         if (dispose) Dispose();
     }
 
-    private SemanticSearcher(SemanticPackStatus pack, string dbPath, VectorKnnIndex index, SemanticQueryEmbedder embedder)
+    private SemanticSearcher(SemanticPackStatus pack, string dbPath, QueryModel model, string attribution, VectorKnnIndex? index, OtzariaSearch? otzaria)
     {
         Pack = pack;
         _dbPath = dbPath;
+        _model = model;
+        _attribution = attribution;
         _index = index;
-        _embedder = embedder;
-    }
-
-    public string ModelAttribution => _embedder?.Attribution ?? OtzariaSemanticPack.Attribution;
-
-    private SemanticSearcher(SemanticPackStatus pack, string dbPath, MeivinQueryEmbedder meivin, OtzariaSearch otzaria)
-    {
-        Pack = pack;
-        _dbPath = dbPath;
-        _meivin = meivin;
         _otzaria = otzaria;
     }
+
+    public string ModelAttribution => _attribution;
+
 
     /// <summary>Opens Otzaria's model for an Otzaria library; the vectors are searched through <paramref name="search"/>.</summary>
     public static SemanticSearcher OpenOtzaria(string dbPath, SemanticPackStatus pack, OtzariaSearch search)
@@ -114,7 +109,7 @@ public sealed class SemanticSearcher : IDisposable
         if (!pack.Installed || !pack.Fits)
             throw new InvalidOperationException(pack.Problem ?? "Otzaria's vectors for this library are not installed");
         var model = OtzariaSemanticModel.All.First(m => m.FamilyId == pack.ModelId);
-        return new SemanticSearcher(pack, dbPath, MeivinQueryEmbedder.Open(pack.ModelDir, model.GraphFileName), search);
+        return new SemanticSearcher(pack, dbPath, SemanticQueryModel.Open(pack.ModelDir, model.GraphFileName), OtzariaSemanticPack.Attribution, null, search);
     }
 
     /// <summary>Opens the pack's index and model for <paramref name="dbPath"/>. Throws when the pack does not fit.</summary>
@@ -126,7 +121,7 @@ public sealed class SemanticSearcher : IDisposable
             SemanticPackLocation.IdField, SemanticPackLocation.GroupField);
         try
         {
-            return new SemanticSearcher(pack, dbPath, index, SemanticQueryEmbedder.Open(pack.ModelDir));
+            return new SemanticSearcher(pack, dbPath, SemanticQueryModel.Open(pack.ModelDir, null), SemanticQueryModel.ReadAttribution(pack.ModelDir), index, null);
         }
         catch
         {
@@ -138,9 +133,8 @@ public sealed class SemanticSearcher : IDisposable
     /// <summary>Reads the index files once so the first search is instant (minutes on a cold disk; call in the background).</summary>
     public void Warm()
     {
-        if (_meivin != null) { _meivin.Embed("warm"); return; }
-        _index!.Prefetch();
-        _embedder!.Embed("warm");
+        _index?.Prefetch();
+        _model.Embed("warm");
     }
 
     public SemanticSearchResult Search(SemanticSearchRequest request)
@@ -150,8 +144,8 @@ public sealed class SemanticSearcher : IDisposable
         if (query.Length == 0) return result;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         float[] vector;
-        try { vector = _meivin != null ? _meivin.Embed(query) : _embedder!.Embed(query); }
-        catch (ArgumentException) { return result; } // nothing is left of the query once cleaned (a lone maqaf)
+        try { vector = _model.Embed(query); }
+        catch (SeforimEngineException e) when (e.Message.Contains("holds no text", StringComparison.Ordinal)) { return result; } // nothing is left of the query once cleaned (a lone maqaf)
         result.EmbedMs = sw.Elapsed.TotalMilliseconds;
         sw.Restart();
         int k = request.Count > 0 ? request.Count : 150;
@@ -207,7 +201,6 @@ public sealed class SemanticSearcher : IDisposable
     public void Dispose()
     {
         _index?.Dispose();
-        _embedder?.Dispose();
-        _meivin?.Dispose();
+        _model.Dispose();
     }
 }
