@@ -22,6 +22,11 @@ VS Code-grade performance.
 5. Edits are LOCAL: change, re-index and redraw only where the edit happened. Never rescan/redraw/re-read the
    whole document after an edit (VS Code keeps its line index inside the tree metadata; we do the same for blocks).
 6. Everything must feel snappy, like VS Code. Speed claims need measurements on the real call path.
+   Any felt slowness is a breaking bug, never a "known limit" (user, 2026-12-16).
+7. "Like VS Code" means analyzing its source in depth (user, 2026-12-17): the whole call path from the key press to the
+   paint, each VS Code function next to ours, every difference named with its reason. A glance and "I understand" is not it.
+8. No hacks (user, 2026-12-17): good, solid code. Where the result is not up to par, research more. When VS Code's source has no
+   solution, look for it in LibreOffice's source the same way (file and function read, not remembered).
 
 ## Standing rules
 

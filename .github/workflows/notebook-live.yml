@@ -16,6 +16,10 @@ on:
         description: "Only the checks on the user's own files (edit toggle, Save, AutoSave, crash recovery)"
         type: boolean
         default: false
+      only_replace_speed:
+        description: 'Only timings: Replace All, undo and redo on the 123,000-paragraph sample, key press to changed text'
+        type: boolean
+        default: false
 
 jobs:
   notebook:
@@ -65,7 +69,7 @@ jobs:
           VITE_KH_EDIT_TRAIL: '1'
         shell: pwsh
         run: |
-          node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
+          node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_replace_speed && '--replace-speed ../FastDocView/samples/dor-hamelaktim-shabbat.docx' || inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
           exit $LASTEXITCODE
 
       - name: RESULT lines

@@ -1,0 +1,100 @@
+/**
+ * `--replace-speed <file.docx>` scenario of the hosted rig: Replace All, its undo and its redo over a big document in the real
+ * desktop host, timed INSIDE the page from the key press to the frame that shows the changed text. Prints RESULT lines.
+ *   --find <text> --replace <text>: what is replaced (the rig's default: a word the sample holds 52,000 times, by one it does not hold)
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+
+const FIND_INPUT = '.fast-doc-view-main [data-test="find-input"]'
+const REPLACE_INPUT = '.fast-doc-view-main [data-test="replace-input"]'
+const ROUNDS = 2
+
+export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, find, replace, profileTo }) {
+  const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
+  const result = (name, ms) => log(`RESULT ${name} ${ms}`)
+  const file = path.join(root, 'replace-speed.docx')
+  fs.copyFileSync(doc, file)
+
+  await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
+  const session = profileTo ? await page.context().newCDPSession(page) : null
+
+  /**
+   * Presses `keys`; the ms from just before the key is sent until no drawn row holds `gone` (and one holds `come`), seen in a frame,
+   * and until the find has counted again. (The app's key handler stops the event, so it is not timed from the event itself.)
+   */
+  async function timed(keys, gone, come) {
+    await page.evaluate(([from, to]) => {
+      const rig = window.__rigTimed = { t0: 0, frames: 0, result: null }
+      let shown = 0, counted = 0, longest = 0, last = 0
+      const look = () => {
+        const now = performance.now()
+        if (rig.t0) {
+          rig.frames++
+          if (last) longest = Math.max(longest, now - last)
+          last = now
+          if (!shown) {
+            const text = [...document.querySelectorAll('[data-fast-doc-view-text-root]')].filter((row) => row.offsetParent).map((row) => row.textContent).join('\n')
+            if (text.includes(to) && !text.includes(from)) shown = now - rig.t0
+          }
+          const { isSearching, matchCount } = window.__fastDocViewTest.state().search
+          if (isSearching || !shown) counted = now - rig.t0
+          else if (now - rig.t0 > counted + 400) {
+            rig.result = { shown: Math.round(shown), counted: Math.round(counted), longestFrame: Math.round(longest), matches: matchCount }
+            return
+          }
+          if (now - rig.t0 > 180_000) { rig.result = { failed: 'not shown within 180 s' }; return }
+        }
+        requestAnimationFrame(look)
+      }
+      requestAnimationFrame(look)
+    }, [gone, come])
+    await page.evaluate(() => { window.__rigTimed.t0 = performance.now() })
+    await page.keyboard.press(keys)
+    const told = await waitFor(`${keys} timed`, () => page.evaluate(() => window.__rigTimed.result), 70_000)
+      .catch(async (e) => ({ failed: e.message, rig: await page.evaluate(() => window.__rigTimed) }))
+    if (told.failed) throw new Error(`${keys}: ${JSON.stringify(told)} ${JSON.stringify((await state()).search)}`)
+    await waitFor('the editor idle', async () => (await state()).editorIdle !== false, 60_000)
+    return told
+  }
+
+  await check('replace speed: the document open for editing', async () => {
+    await page.evaluate((p) => {
+      const name = p.split(/[\\/]/).pop()
+      window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p })
+    }, file)
+    await waitFor('the text', async () => ((await state())?.blockCount ?? 0) > 0, 90_000)
+    await waitFor('the index', async () => (await state()).isIndexComplete, 120_000)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().waitFor({ timeout: 60_000 })
+    return `${(await state()).blockCount} blocks`
+  }, 300_000)
+
+  await check('replace speed: Replace All, undo, redo', async () => {
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+    await page.keyboard.press('Control+h')
+    await page.locator(FIND_INPUT).first().fill(find)
+    await page.locator(REPLACE_INPUT).first().fill(replace)
+    await waitFor('the matches', async () => { const s = (await state()).search; return s.resultsQuery === find && !s.isSearching && s.matchCount > 0 }, 60_000)
+    await page.waitForTimeout(1500)
+    const out = []
+    for (let round = 1; round <= ROUNDS; round++) {
+      if (session && round === ROUNDS) { await session.send('Profiler.enable'); await session.send('Profiler.start') }
+      await page.locator(REPLACE_INPUT).first().focus()
+      const all = await timed('Control+Alt+Enter', find, replace)
+      if (session && round === ROUNDS) fs.writeFileSync(profileTo, JSON.stringify((await session.send('Profiler.stop')).profile))
+      result(`replaceAll.${round}`, JSON.stringify(all))
+      await page.waitForTimeout(1000)
+      await page.evaluate(() => document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])').focus())
+      const undo = await timed('Control+z', replace, find).catch((e) => { throw new Error(`undo: ${e.message}`) })
+      await page.waitForTimeout(1000)
+      const redo = await timed('Control+y', find, replace).catch((e) => { throw new Error(`redo: ${e.message}`) })
+      await page.waitForTimeout(1000)
+      await timed('Control+z', replace, find)
+      await page.waitForTimeout(1000)
+      result(`undo.${round}`, JSON.stringify(undo)); result(`redo.${round}`, JSON.stringify(redo))
+      out.push(`${all.shown}/${undo.shown}/${redo.shown}`)
+    }
+    return `shown after (Replace All/undo/redo): ${out.join(', ')} ms`
+  }, 900_000)
+}
