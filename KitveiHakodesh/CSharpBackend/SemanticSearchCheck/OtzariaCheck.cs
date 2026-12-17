@@ -99,8 +99,12 @@ static class OtzariaCheck
         return failures == 0 ? 0 : 1;
     }
 
-    public static OtzariaSemanticModel Model(string name) =>
-        OtzariaSemanticModel.All.First(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
+    public static OtzariaSemanticModel Model(string name) => name.ToLowerInvariant() switch
+    {
+        "meivin" => OtzariaSemanticModel.Meivin,
+        "daas" => OtzariaSemanticModel.Daas,
+        _ => throw new ArgumentException("model: meivin or daas", nameof(name)),
+    };
 
     /// <summary>Lines of the library as queries: a line must find itself, so model, vectors and line ids belong together.</summary>
     static void SelfCheck(SemanticSearchLibrary lib, string dbPath, Action<string> fail)

@@ -12,9 +12,8 @@ static class OtzariaFindCheck
         using var feedHttp = new HttpClient();
         feedHttp.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh/1.0");
         // The API leg is only the reference: logged in, so the shared runner address's anonymous limit cannot fail it.
-        using var apiHttp = new HttpClient();
+        using var apiHttp = new HttpClient(new ApiToken(token));
         apiHttp.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh/1.0");
-        if (!string.IsNullOrEmpty(token)) apiHttp.DefaultRequestHeaders.Authorization = new("Bearer", token);
         foreach (int v in versions)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -57,9 +56,8 @@ static class OtzariaFindCheck
     {
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh/1.0");
-        using var apiHttp = new HttpClient();
+        using var apiHttp = new HttpClient(new ApiToken(token));
         apiHttp.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh/1.0");
-        if (!string.IsNullOrEmpty(token)) apiHttp.DefaultRequestHeaders.Authorization = new("Bearer", token);
         string db = Path.Combine(work, "books", "seforim.db");
         Directory.CreateDirectory(Path.GetDirectoryName(db)!);
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -121,4 +119,15 @@ static class OtzariaFindCheck
 
     static string Describe(OtzariaSemanticPack.Release? r) => r == null ? "none"
         : $"{r.Tag} | {r.Segment.Name} {r.Segment.Size} B in {r.Parts.Length} file(s) sha {r.Segment.Sha256} | manifest sha {r.ManifestSha256 ?? "-"}";
+
+    /// <summary>The token goes to the GitHub API only: github.com's file pages refuse it (401).</summary>
+    sealed class ApiToken(string? token) : DelegatingHandler(new HttpClientHandler())
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (!string.IsNullOrEmpty(token) && request.RequestUri?.Host == "api.github.com")
+                request.Headers.Authorization = new("Bearer", token);
+            return base.SendAsync(request, ct);
+        }
+    }
 }
