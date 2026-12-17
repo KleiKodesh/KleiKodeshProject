@@ -505,6 +505,9 @@ function dropThumbnails(changed: { fromPage: number; toPage: number } | null | u
   changes.value = { from: changed.fromPage, to: changed.toPage, version: changes.value.version + 1 }
 }
 
+/** Pages over changed blocks laid out again (shown, or an idle step): their thumbnails dropped, the page count told again. */
+const dirtyMeasured = (changed: Promise<{ fromPage: number; toPage: number } | null>) => { void changed.then((result) => { dropThumbnails(result); reportPage() }) }
+
 defineExpose({
   /** Shows block `block` at the top (the TOC, search, links, line and section steps). */
   jumpToBlock: (block: number) => view.value?.jumpToBlock(block).catch(logged('PagedViewHost: jumpToBlock')),
@@ -532,7 +535,7 @@ defineExpose({
     const shown = view.value
     if (!shown) return
     layoutSaved = false
-    shown.onDirtyMeasured ??= (changed) => { void changed.then(dropThumbnails) }
+    shown.onDirtyMeasured ??= dirtyMeasured
     await shown.blocksRefetched(first, last)
   },
   /**
@@ -543,7 +546,7 @@ defineExpose({
     const shown = view.value
     if (!shown) return
     layoutSaved = false
-    shown.onDirtyMeasured ??= (changed) => { void changed.then(dropThumbnails) }
+    shown.onDirtyMeasured ??= dirtyMeasured
     await shown.blocksChangedInPlace(pairs)
   },
   /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */
