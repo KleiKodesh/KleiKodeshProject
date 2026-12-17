@@ -4,7 +4,11 @@ using SeforimSearch.Engine;
 // Usage: SemanticSearchCheck <work folder> <testdata folder>
 //        SemanticSearchCheck otzaria <model> <seforim.db> <index folder> <queries.txt> [extra library db]
 //        SemanticSearchCheck otzaria-embed <model folder> <ref.json> (Daas: token ids and vectors of Otzaria's own query_encoder.py)
+//        SemanticSearchCheck pardes-joint <folder with pardes-model and pardes.vec.lucene> <ref.json of joint_reference.py>
+//        SemanticSearchCheck pardes-beside <Pardes's databases folder> <seforim.db of another library> <queries.txt> (CI only: deletes lines of that db)
 //        SemanticSearchCheck otzaria-find <model> <version>... (GH_TOKEN for the API reference)
+if (args.Length > 0 && args[0] == "pardes-beside") return await PardesPackCheck.RunBeside(args[1], Path.GetFullPath(args[2]), args[3]);
+if (args.Length > 0 && args[0] == "pardes-joint") return PardesPackCheck.Run(Path.GetFullPath(args[1]), args[2]);
 if (args.Length > 0 && args[0] == "otzaria-find")
     return await OtzariaFindCheck.Run(args.Skip(2).Select(int.Parse), Environment.GetEnvironmentVariable("GH_TOKEN"), OtzariaCheck.Model(args[1]));
 if (args.Length > 0 && args[0] == "otzaria-embed") return OtzariaCheck.Embed(args[1], args[2]);

@@ -181,7 +181,17 @@ public sealed class SemanticSearcher : IDisposable
             result.Results.Add(new FtsHit { LineId = hit.Id, BookId = hit.Group, Score = (int)(hit.Score * 1_000_000) });
             result.Scores.Add(hit.Score);
         }
-        return WithTexts(result, ids);
+        WithTexts(result, ids);
+        return Pack.SameRelease ? result : WithoutMissingLines(result);
+    }
+
+    /// <summary>Vectors of another library release: lines this library no longer has are left out.</summary>
+    private static SemanticSearchResult WithoutMissingLines(SemanticSearchResult result)
+    {
+        var there = new HashSet<long>(result.SnippetTexts.Select(t => t.LineId));
+        for (int i = result.Results.Count - 1; i >= 0; i--)
+            if (!there.Contains(result.Results[i].LineId)) { result.Results.RemoveAt(i); result.Scores.RemoveAt(i); }
+        return result;
     }
 
     private SemanticSearchResult WithTexts(SemanticSearchResult result, List<long> ids)

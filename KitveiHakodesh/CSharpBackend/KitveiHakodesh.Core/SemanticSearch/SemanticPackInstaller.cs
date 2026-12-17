@@ -107,6 +107,8 @@ public sealed class SemanticPackInstaller
         File.WriteAllText(Path.Combine(staging, SemanticPackLocation.ModelDirName, SemanticPackLocation.PackInfoName),
             JsonSerializer.Serialize(new PackInfoJson { pack = release.Pack, library = release.Library },
                 SemanticJsonContext.Default.PackInfoJson));
+        File.WriteAllText(Path.Combine(staging, SemanticPackLocation.ModelDirName, SemanticPackLocation.InstalledByAppMarkName),
+            "This pack was installed by Kitvei Hakodesh, which updates and removes it.");
         Check(staging);
         File.Delete(part);
         File.Delete(part + ".resume.json");
@@ -142,6 +144,8 @@ public sealed class SemanticPackInstaller
     /// can and returns false (the staged pack and the pending marker stay for the next start).</summary>
     private static bool TrySwap(string folder, bool modelOnly)
     {
+        // Another app put its own pack here meanwhile: never replaced.
+        if (SemanticPackLocation.HoldsAnotherAppsPack(folder)) return false;
         string staging = Path.Combine(folder, StagingName);
         string old = Path.Combine(folder, OldName);
         string[] names = modelOnly

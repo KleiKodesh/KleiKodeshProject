@@ -64,11 +64,24 @@ public static partial class SemanticPackReleases
         return list;
     }
 
-    /// <summary>The newest pack made on the library release <paramref name="dbRelease"/>; null when none.</summary>
+    /// <summary>
+    /// The newest pack for a library of the release <paramref name="dbRelease"/>, as Pardes picks it: the highest pack
+    /// number; of its builds the one made on that release, else the one on the newest library. Null when there is none,
+    /// or the library has no release.
+    /// </summary>
     public static SemanticPackRelease? NewestFor(IEnumerable<SemanticPackRelease> releases, string dbRelease)
     {
-        foreach (var r in releases)
-            if (SemanticPackLocation.SameLibrary(r.Library, dbRelease)) return r;
-        return null;
+        if (dbRelease.Length == 0) return null;
+        return releases
+            .OrderByDescending(r => r.Pack)
+            .ThenByDescending(r => SemanticPackLocation.SameLibrary(r.Library, dbRelease))
+            .ThenByDescending(r => SemanticPackLocation.LibraryKey(r.Library), StringComparer.Ordinal)
+            .FirstOrDefault();
     }
+
+    /// <summary>True when <paramref name="release"/> is better for the library than the pack it has: a newer pack, or
+    /// the same one built on the library's very release.</summary>
+    public static bool IsNewer(SemanticPackRelease release, SemanticPackStatus installed, string dbRelease) =>
+        !installed.Fits || installed.Pack < release.Pack
+        || (installed.Pack == release.Pack && !installed.SameRelease && SemanticPackLocation.SameLibrary(release.Library, dbRelease));
 }

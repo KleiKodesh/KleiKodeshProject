@@ -67,22 +67,31 @@ public sealed class SemanticSearchLibrary : IDisposable
     /// <summary>
     /// Where packs for <paramref name="dbPath"/> download to: the user's choice; else, for the library this app
     /// downloads itself, our folder beside the app; else the library's own folder, where its app (Pardes,
-    /// Zayit, Otzaria) would put the pack (user, 2026-12-08).
+    /// Zayit, Otzaria) would put the pack (user, 2026-12-08). A folder that holds another app's own pack is never
+    /// written to: the pack then goes beside the app.
     /// </summary>
     public static string FolderFor(string dbPath)
     {
         string chosen = AppSettingsRegistry.Get(RegistryApp, RegistrySection, "Folder", "");
-        return string.IsNullOrWhiteSpace(chosen) ? DefaultFolderFor(dbPath) : chosen;
+        if (string.IsNullOrWhiteSpace(chosen)) return DefaultFolderFor(dbPath);
+        return SemanticPackLocation.HoldsAnotherAppsPack(chosen) ? SemanticPackLocation.AppFolder : chosen;
     }
 
-    public static string DefaultFolderFor(string dbPath) =>
-        LibraryKind(dbPath) == "own" || Path.GetDirectoryName(dbPath) is not { Length: > 0 } dir
-            ? SemanticPackLocation.AppFolder
-            : dir;
+    public static string DefaultFolderFor(string dbPath)
+    {
+        if (LibraryKind(dbPath) == "own" || Path.GetDirectoryName(dbPath) is not { Length: > 0 } dir
+            || SemanticPackLocation.HoldsAnotherAppsPack(dir))
+            return SemanticPackLocation.AppFolder;
+        // Our pack went beside the app while another app's pack was here: it stays the one we keep.
+        bool oursBesideApp = SemanticPackLocation.IsInstalledByApp(Path.Combine(SemanticPackLocation.AppFolder, SemanticPackLocation.ModelDirName));
+        bool oursHere = SemanticPackLocation.IsInstalledByApp(Path.Combine(dir, SemanticPackLocation.ModelDirName));
+        return oursBesideApp && !oursHere ? SemanticPackLocation.AppFolder : dir;
+    }
 
-    /// <summary>True when the pack lies in the folder we download to (we keep it up to date).</summary>
+    /// <summary>True when this app installed the pack, in the folder we download to: we keep it up to date and may
+    /// remove it. Another app's pack (Pardes's own) is only read.</summary>
     public static bool IsManaged(SemanticPackStatus pack, string folder) =>
-        pack.Installed && string.Equals(Path.GetFullPath(Path.GetDirectoryName(pack.IndexDir) ?? ""),
+        pack.Installed && pack.InstalledByApp && string.Equals(Path.GetFullPath(Path.GetDirectoryName(pack.IndexDir) ?? ""),
             Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>At start, before any search: puts a pack staged for this library's folder in place.</summary>
@@ -155,7 +164,7 @@ public sealed class SemanticSearchLibrary : IDisposable
             s.AvailableTag = newest.Tag;
             s.AvailableBytes = newest.Bundle.Size;
             if (IsManaged(pack, folder) && newest.Updates.TryGetValue(pack.Pack, out var u)) s.UpdateBytes = u.Size;
-            s.UpdateAvailable = !pack.Fits || pack.Pack < newest.Pack;
+            s.UpdateAvailable = SemanticPackReleases.IsNewer(newest, pack, dbRelease);
         }
         lock (_lock)
         {
@@ -283,11 +292,12 @@ public sealed class SemanticSearchLibrary : IDisposable
                         return;
                     }
                     await CheckForUpdatesAsync(ct).ConfigureAwait(false);
-                    var newest = SemanticPackReleases.NewestFor(_releases!, SemanticPackLocation.DbRelease(dbPath));
+                    string dbRelease = SemanticPackLocation.DbRelease(dbPath);
+                    var newest = SemanticPackReleases.NewestFor(_releases!, dbRelease);
                     if (newest == null) { Report(new SemanticPackProgress { Phase = "none" }); return; }
                     string folder = FolderFor(dbPath);
                     var installed = SemanticPackLocation.Find(dbPath, folder);
-                    if (installed.Fits && installed.Pack >= newest.Pack) { Report(new SemanticPackProgress { Phase = "uptodate", Tag = newest.Tag }); return; }
+                    if (!SemanticPackReleases.IsNewer(newest, installed, dbRelease)) { Report(new SemanticPackProgress { Phase = "uptodate", Tag = newest.Tag }); return; }
                     bool inUse;
                     lock (_lock) inUse = _searcher != null && IsManaged(_searcher.Pack, folder);
                     // Not in use now: keep it so (no reader opens our folder) and swap at the end;
@@ -295,6 +305,8 @@ public sealed class SemanticSearchLibrary : IDisposable
                     if (!inUse) { _installingOwnFolder = true; CloseSearcher(); }
                     await new SemanticPackInstaller(_http, folder).InstallAsync(newest, installed, swapNow: !inUse, Report, ct)
                         .ConfigureAwait(false);
+                    // A search during the download may have opened another app's pack: the next one opens ours.
+                    if (!inUse) CloseSearcher();
                 }
                 catch (OperationCanceledException) { Report(new SemanticPackProgress { Phase = "cancelled" }); }
                 catch (Exception e) { Report(new SemanticPackProgress { Phase = "failed", Error = e.Message }); }
