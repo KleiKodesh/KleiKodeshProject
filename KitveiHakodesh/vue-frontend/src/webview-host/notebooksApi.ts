@@ -107,6 +107,11 @@ export type FastDocViewEditAction =
    * ascending, as the text was before any of them; `replacements` a text each, or one for all ('\n': a new paragraph); one undo step
    */
   | { action: 'replaceEach'; block: number; endBlock: number; places: number[]; replacements: string[] }
+  /**
+   * the editor's own Replace All of a plain text (`query` as fastDocViewFindPlain reads it), found and replaced in one step: every match from
+   * `offset` of paragraph `block` to `endOffset` of `endBlock` becomes `text` (no line end in it); one undo step
+   */
+  | ({ action: 'replacePlain'; block: number; offset: number; endBlock: number; endOffset: number; text: string } & FastDocViewPlainFind)
   /** a footnote (Ctrl+Alt+F) or an endnote (Ctrl+Alt+D) at `offset` of paragraph `block`: its reference and a new empty note, one undo step */
   | { action: 'insertNote'; block: number; offset: number; noteKind?: FastDocViewNoteKind }
   /** Word's "Footnote and Endnote" dialog, whole document: every section's notes of `noteKind` get these properties, one undo step */
@@ -388,6 +393,17 @@ export interface FastDocViewFindTexts {
 /** One bounded step of the page's own find: the texts of up to `maxBlocks` blocks (the service caps it at 2000) from `fromBlock`; with `containing` only those that have it (case aside). */
 export async function fastDocViewFindTexts(documentId: string, fromBlock: number, maxBlocks: number, containing?: string): Promise<FastDocViewFindTexts> {
   return (await serviceCall<FastDocViewFindTexts>('fastDocViewFindTexts', { documentId, fromBlock, maxBlocks, containing })) ?? { texts: [], marks: [], nextBlock: -1, reachedEnd: true }
+}
+
+/** A plain text to find, inside one line; with the case aside only ASCII letters and texts of one case (vsCodeFind.ts `plain`). */
+export interface FastDocViewPlainFind { query: string; matchCase: boolean; wholeWord: boolean }
+
+/** The matches of one step: block and start for each, ascending; `nextBlock` -1: the end reached. */
+export interface FastDocViewPlainMatches { places: number[]; nextBlock: number }
+
+/** One short step of the page's own find for a plain text, from `fromOffset` of `fromBlock` to `endOffset` of `endBlock`, at most `limit` matches (the last block's all). */
+export async function fastDocViewFindPlain(documentId: string, find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number): Promise<FastDocViewPlainMatches> {
+  return (await serviceCall<FastDocViewPlainMatches>('fastDocViewFindPlain', { documentId, ...find, fromBlock, fromOffset, endBlock, endOffset, limit })) ?? { places: [], nextBlock: -1 }
 }
 
 /** Where a find's matches are in the paragraphs `blocks` (the shown rows, 500 at most): the matches fastDocViewFind counts. */

@@ -123,6 +123,9 @@ public sealed class FastDocViewEditArgs
     public int[]? Places { get; set; }
     /// <summary>"replaceEach": the new text of each change, or one text for all of them; a '\n' in it starts a new paragraph, a U+2028 is a line break inside one.</summary>
     public string[]? Replacements { get; set; }
+    /// <summary>"replacePlain" (the editor's own Replace All of a plain text): <see cref="Query"/> from <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/> becomes <see cref="Text"/>; its letter case as typed, whole words only.</summary>
+    public bool MatchCase { get; set; }
+    public bool WholeWord { get; set; }
     /// <summary>"noteText" / "note" / "deleteNote": which note reference of paragraph <see cref="Block"/> (body order, from 0).</summary>
     public int Ordinal { get; set; }
     /// <summary>"noteText" / "note": the note the editor was opened on (<see cref="FastDocViewNoteText.NoteId"/>); refused when the reference now points elsewhere. -1: not checked.</summary>
@@ -361,6 +364,29 @@ public sealed class FastDocViewFindTexts
     public int[]?[] Marks { get; set; } = [];
     public int NextBlock { get; set; }
     public bool ReachedEnd { get; set; }
+}
+
+/// <summary>fastDocViewFindPlain: one step of the page's own find for a plain text, searched here (FastDocView DocxPlainFind) from <see cref="FromOffset"/> of <see cref="FromBlock"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/>.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewFindPlainArgs
+{
+    public string DocumentId { get; set; } = "";
+    public string Query { get; set; } = "";
+    public bool MatchCase { get; set; }
+    public bool WholeWord { get; set; }
+    public int FromBlock { get; set; }
+    public int FromOffset { get; set; }
+    public int EndBlock { get; set; }
+    public int EndOffset { get; set; }
+    public int Limit { get; set; }
+}
+
+/// <summary>The matches found: block and start for each, ascending; where the next step goes on (-1: the end reached).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPlainMatches
+{
+    public int[] Places { get; set; } = [];
+    public int NextBlock { get; set; }
 }
 
 /// <summary>fastDocViewFindPlaces: the places of a find's matches in the paragraphs the page shows (<see cref="Blocks"/>, at most <see cref="FastDocViewOpenDocuments.MaxBlocksPerFindPlaces"/>).</summary>
@@ -715,6 +741,14 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 }
+                case "replacePlain":
+                {
+                    string query = args.Query ?? "";
+                    var plain = new DocxParagraphReplacePlain(args.Offset, args.EndBlock, args.EndOffset, new DocxPlainFind(query, args.MatchCase, args.WholeWord), query.Length, args.Text ?? "");
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, plain));
+                    caret = outcome.Changed ? args.Block : -1;
+                    break;
+                }
                 case "insertNote":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphInsertNote(args.Offset, NoteKindOf(args.NoteKind))));
                     caret = args.Block;
@@ -863,6 +897,17 @@ public sealed partial class FastDocViewOpenDocuments
         {
             DocxFindTexts found = Editable(document).FindTexts(args.FromBlock, Math.Min(Math.Max(0, args.MaxBlocks), MaxBlocksPerSearch), args.Containing is { Length: > 0 } containing ? containing : null);
             return new FastDocViewFindTexts { Texts = found.Texts, Marks = found.Marks, NextBlock = found.NextBlock, ReachedEnd = found.ReachedEnd };
+        });
+
+    /// <summary>How long one step of <see cref="FindPlain"/> searches: an edit made meanwhile waits for it.</summary>
+    private const int PlainStepMilliseconds = 50;
+
+    /// <summary>One bounded step of the page's own find for a plain text: the places only, no text sent.</summary>
+    public FastDocViewPlainMatches FindPlain(FastDocViewFindPlainArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            DocxPlainMatches found = Editable(document).FindPlain(new DocxPlainFind(args.Query, args.MatchCase, args.WholeWord), args.FromBlock, args.FromOffset, args.EndBlock, args.EndOffset, args.Limit, PlainStepMilliseconds);
+            return new FastDocViewPlainMatches { Places = found.Places, NextBlock = found.NextBlock };
         });
 
     /// <summary>Paragraphs one <see cref="FindPlaces"/> call takes at most: the rows a page shows.</summary>

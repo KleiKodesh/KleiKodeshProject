@@ -34,8 +34,8 @@ import { deleteNotebookFile } from '@/webview-host/bridge'
 import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
-  fastDocViewEdit, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
-  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewNoteText, type FastDocViewSaveResult,
+  fastDocViewEdit, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
+  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewNoteText, type FastDocViewSaveResult,
   type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES, NO_NOTE_TEXT,
 } from '@/webview-host/notebooksApi'
 
@@ -503,7 +503,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     switch (action.action) {
       case 'text': case 'split': case 'insertTable': case 'splitCell': case 'note': return action.block
       case 'table': return action.command.startsWith('delete') ? Math.min(action.block + 1, count - 1) : action.block
-      case 'replace': case 'format': case 'style': case 'createStyle': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': case 'replaceEach': return action.endBlock
+      case 'replace': case 'format': case 'style': case 'createStyle': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': case 'replaceEach': case 'replacePlain': return action.endBlock
       case 'join': return Math.max(action.block, Math.min(action.block + 1, count - 1))
       default: return -1
     }
@@ -822,6 +822,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       : { texts: [], marks: [], nextBlock: -1, reachedEnd: true })
   }
 
+  /** A step of the page's own find for a plain text, searched in the service (in the same queue as `find`). */
+  function findPlain(find: FastDocViewPlainFind, ...range: [fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number]) {
+    return enqueue(async () => summary.value ? (await onOpenCopy((id) => fastDocViewFindPlain(id, find, ...range))).value : { places: [], nextBlock: -1 })
+  }
+
   /** Resolves once every edit queued before has been made (and told to the copy's holders). */
   function settled(): Promise<void> {
     return enqueue(async () => {})
@@ -840,7 +845,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     isUserFile: !!location.filePath, savesByItself, hasUnsaved, noteTyped, keepRecovered,
     /** The user was told where the rescued edits are. */
     rescuedTold: () => { if (path) rescuedPaths.delete(path) },
-    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findTexts, settled,
+    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
     filePath: () => path,
   }
 }
@@ -948,6 +953,7 @@ export function useNotebookDocument() {
     find: (options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number) =>
       shared.value?.find(options, fromBlock, maxBlocks) ?? Promise.resolve({ hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true }),
     findPlaces: (options: FastDocViewFindOptions, blocks: readonly number[]) => shared.value?.findPlaces(options, blocks) ?? Promise.resolve([]),
+    findPlain: (find: FastDocViewPlainFind, ...range: [fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number]) => shared.value?.findPlain(find, ...range) ?? Promise.resolve({ places: [], nextBlock: -1 }),
     findTexts: (fromBlock: number, maxBlocks: number, containing?: string) => shared.value?.findTexts(fromBlock, maxBlocks, containing) ?? Promise.resolve({ texts: [], marks: [], nextBlock: -1, reachedEnd: true }),
     /** A view drawing no blocks (FastDocViewPage's editor): how it counts its edits' shapes, and its redraw from the file. */
     attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; beforeRedraw: () => void; redrawn: () => void; flush: () => Promise<void> }) => {

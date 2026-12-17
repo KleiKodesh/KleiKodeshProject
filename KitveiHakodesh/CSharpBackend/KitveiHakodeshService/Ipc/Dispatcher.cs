@@ -233,6 +233,8 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Edit(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewEditArgs>(req.Args))));
                 case "fastDocViewFind":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Find(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewFindArgs>(req.Args))));
+                case "fastDocViewFindPlain":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.FindPlain(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewFindPlainArgs>(req.Args))));
                 case "fastDocViewFindTexts":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.FindTexts(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewFindTextsArgs>(req.Args))));
                 case "fastDocViewFindPlaces":

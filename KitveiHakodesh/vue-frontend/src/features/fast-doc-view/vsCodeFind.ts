@@ -27,6 +27,8 @@ export interface VsCodeSearch {
   multiline: boolean
   /** A text every match has in it, case aside (texts without it need not be read); null: none known. */
   containing: string | null
+  /** The service finds it alike (DocxPlainFind.cs Reads): the texts need not be read here. */
+  plain: boolean
 }
 
 export const escapeRegExpCharacters = (value: string) => value.replace(/[\\{}*+?|^$.[\]()]/g, '\\$&')
@@ -56,7 +58,13 @@ export function parseSearch(options: VsCodeFindOptions): VsCodeSearch | null {
   }
   const isCaseSettled = matchCase || query.toLowerCase() === query.toUpperCase()
   const containing = isRegex || multiline ? null : isCaseSettled ? query : longestUnfolded(query)
-  return { regex, wholeWord, multiline, simple: !isRegex && !multiline && isCaseSettled ? query : null, containing }
+  return { regex, wholeWord, multiline, simple: !isRegex && !multiline && isCaseSettled ? query : null, containing, plain: !isRegex && !multiline && isPlain(query, matchCase) }
+}
+
+/** Inside one line, no half of a surrogate pair, and with the case aside only letters of ASCII (the service knows their forms) or of one case. */
+function isPlain(query: string, matchCase: boolean): boolean {
+  // eslint-disable-next-line no-control-regex
+  return !/[\n\r\x07\ud800-\udfff]/.test(query) && (matchCase || [...query].every((c) => c < '\x80' || c.toLowerCase() === c.toUpperCase()))
 }
 
 /** The longest piece of `query` whose letters the service compares, case aside, as a JavaScript expression does: k and s have a third form there (the Kelvin sign, the long s), other scripts' letters more. */

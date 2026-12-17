@@ -262,7 +262,7 @@ export function useFastDocViewEditor(options: {
       case 'text': case 'split': case 'insertTable': case 'splitCell': case 'note': return { before, last: action.block }
       // a table deleted (its last rows or columns too): the block after takes its place
       case 'table': return { before, last: action.command.startsWith('delete') ? Math.min(action.block + 1, before - 1) : action.block }
-      case 'replace': case 'format': case 'style': case 'createStyle': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': case 'replaceEach': return { before, last: action.endBlock }
+      case 'replace': case 'format': case 'style': case 'createStyle': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': case 'replaceEach': case 'replacePlain': return { before, last: action.endBlock }
       case 'join': {
         const last = joinLast ?? nextParagraph(action.block)
         joinLast = null
@@ -3351,7 +3351,7 @@ export function useFastDocViewEditor(options: {
      * typing sent before it and the edits running (one undo step); resolves with the edit's result. The caret is not
      * moved. Not queued behind keys waiting for their caret (those may be dropped, and this must always settle).
      */
-    replaceMatches: (action: Extract<FastDocViewEditAction, { action: 'replaceMatches' | 'replaceEach' }>): Promise<FastDocViewEditResult> =>
+    replaceMatches: (action: Extract<FastDocViewEditAction, { action: 'replaceMatches' | 'replaceEach' | 'replacePlain' }>): Promise<FastDocViewEditResult> =>
       new Promise((resolve, reject) => {
         run(async () => {
           try { resolve(await editHere(action)) } catch (error) { reject(error) }

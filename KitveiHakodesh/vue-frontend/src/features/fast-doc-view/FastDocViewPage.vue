@@ -1002,12 +1002,13 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   documentId: () => fastDocument.summary.value?.documentId,
   blockCount: () => fastDocument.blockCount.value,
   host: editingHost,
+  plainMatches: props.editing.findPlain ? (...asked) => { editor!.sendPendingTyping(); return props.editing!.findPlain!(...asked) } : undefined,
   // the typing still buffered is sent first: the texts are read after it in the notebook's queue
   texts: (from, max, containing) => { editor!.sendPendingTyping(); return props.editing!.findTexts!(from, max, containing) },
   selection: () => editor!.findSelection(),
   select: selectFound,
   isSelectionFound: () => editor!.isSelectionFound(),
-  replaceEach: (action) => editor!.replaceMatches(action),
+  replace: (action) => editor!.replaceMatches(action),
   isTextFocused: () => !!editingHost.value?.contains(hostWindow.document.activeElement),
   settled: () => { editor!.sendPendingTyping(); return props.editing!.settled() },
   // blocks only read again: the text is the same

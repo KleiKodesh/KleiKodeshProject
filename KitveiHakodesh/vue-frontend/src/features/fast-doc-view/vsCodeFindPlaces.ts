@@ -207,6 +207,7 @@ export class FoundPlaces {
   }
 
   get count() { return this.numbers.length / 4 }
+  all(): FindMatch[] { return Array.from({ length: this.count }, (_, index) => ({ ...this.at(index)!, groups: null })) }
   at(index: number): FindRange | null {
     if (index < 0 || index >= this.count) return null
     const at = index * 4

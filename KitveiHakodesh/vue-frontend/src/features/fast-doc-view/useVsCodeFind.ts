@@ -8,7 +8,7 @@
  *   while it is matched, then dropped.
  * - The matches are kept as places, at most MATCHES_LIMIT (VS Code's own limit); past it next / previous are searched from the
  *   selection on, and Replace All searches the document again for all of them.
- * - A replace is one service edit (`replaceEach`): one undo step.
+ * - A replace is one service edit (`replaceEach`, or `replacePlain` past the matches listed): one undo step.
  * - Not VS Code's: find in selection has no button, it is Word's way (user): text the user selected is what is searched,
  *   exactly as selected; nothing selected, the whole document. A match the find selected is no selection of the user's.
  */
@@ -16,7 +16,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { useDebounceFn, useMutationObserver } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { domPosition, domText } from '@/features/notebooks/notebookDomText'
-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewFindTexts } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainMatches } from '@/webview-host/notebooksApi'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
 import type { ReaderSearchSnippet } from '@/components/sideBar/readerSideBarTypes'
 import { BLOCK_ROW, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
@@ -37,6 +37,8 @@ const HISTORY_DELAY_MS = 500
 const HISTORY_LIMIT = 100
 /** Blocks asked of the service per step (its own cap). */
 const BLOCKS_PER_STEP = 2000
+/** "To the end" for the service (its int.MaxValue). */
+const SERVICE_END = 0x7fffffff
 const SNIPPET_CHARS = 90
 const SNIPPET_TEXTS = 200
 
@@ -57,7 +59,7 @@ function remember(history: string[], text: string) {
   if (history.length > HISTORY_LIMIT) history.shift()
 }
 
-type ReplaceEachAction = Extract<FastDocViewEditAction, { action: 'replaceEach' }>
+type ReplaceAction = Extract<FastDocViewEditAction, { action: 'replaceEach' | 'replacePlain' }>
 /** The find text or the document changed while something ran on it: what was begun is dropped. */
 class Superseded extends Error {}
 
@@ -71,13 +73,15 @@ export function useVsCodeFind(options: {
   host: Ref<HTMLElement | null>
   /** The texts of up to `maxBlocks` blocks, after the edits queued before; with `containing` a block without it (case aside) may come as null. */
   texts: (fromBlock: number, maxBlocks: number, containing?: string) => Promise<FastDocViewFindTexts>
+  /** One short step of a plain text's matches, searched in the service (none: read here, as every other search). */
+  plainMatches?: (find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number) => Promise<FastDocViewPlainMatches>
   /** The editor's selection, shown active or not, `active`: the end its caret is at (none told: the end); null: none yet. */
   selection: () => Promise<(FindRange & { active?: FindPlace }) | null>
   /** The selection put on `range`, and with `reveal` brought into view. */
   select: (range: FindRange, reveal: boolean) => Promise<void>
   /** The selection is where a find put it (not moved by the user since). */
   isSelectionFound: () => boolean
-  replaceEach: (action: ReplaceEachAction) => Promise<FastDocViewEditResult>
+  replace: (action: ReplaceAction) => Promise<FastDocViewEditResult>
   /** The focus is in the text: a search made again after a change there moves nothing. */
   isTextFocused?: () => boolean
   /** The typing so far is sent, and every edit made is told (onBlocksChanged called). */
@@ -129,9 +133,11 @@ export function useVsCodeFind(options: {
   const searchRange = (): FindRange =>
     scope.value ?? { start: { block: 0, offset: 0 }, end: { block: Math.max(0, options.blockCount() - 1), offset: Infinity } }
 
+  const plainFind = (): FastDocViewPlainFind => ({ query: query.value, matchCase: matchCase.value, wholeWord: wholeWord.value })
+
   /** Every match in the scope (or the document), in order, at most `limit`. */
-  async function allMatches(search: VsCodeSearch, withGroups: boolean, limit: number, isCurrent: () => boolean): Promise<FindMatch[]> {
-    const { start, end } = searchRange()
+  async function allMatches(search: VsCodeSearch, withGroups: boolean, limit: number, isCurrent: () => boolean, range = searchRange(), find = plainFind()): Promise<FindMatch[]> {
+    const { start, end } = range
     const to = (block: number) => (block === end.block ? end.offset : Infinity)
     if (search.multiline) {
       const joined = new JoinedBlocks(start.block, start.offset)
@@ -139,6 +145,18 @@ export function useVsCodeFind(options: {
       return joined.matches(search, withGroups, limit)
     }
     const matches: FindMatch[] = []
+    if (search.plain && options.plainMatches && !withGroups) {
+      for (let from: FindPlace = start; from.block >= 0 && from.block <= end.block && matches.length < limit;) {
+        const step = await options.plainMatches(find, from.block, from.offset, end.block, Math.min(end.offset, SERVICE_END), Math.min(limit - matches.length, SERVICE_END))
+        if (!isCurrent()) throw new Superseded()
+        for (let i = 0; i < step.places.length && matches.length < limit; i += 2) {
+          const block = step.places[i]!, offset = step.places[i + 1]!
+          matches.push({ start: { block, offset }, end: { block, offset: offset + find.query.length }, groups: null })
+        }
+        from = { block: step.nextBlock, offset: 0 }
+      }
+      return matches
+    }
     await eachBlock(start.block, end.block, isCurrent, (block, content) => {
       for (const match of matchesInBlock(search, block, content, block === start.block ? start.offset : 0, to(block), withGroups, limit - matches.length)) matches.push(match)
       return matches.length < limit
@@ -226,7 +244,11 @@ export function useVsCodeFind(options: {
     isStale = false
     owesMove = moveCursor
     const work = run(mine).catch((caught: unknown) => {
-      if (!(caught instanceof Superseded)) { options.onError('search', caught); return }
+      if (!(caught instanceof Superseded)) {
+        options.onError('search', caught)
+        if (mine === generation) publish([], '')      // what is listed is of another search
+        return
+      }
       if (mine !== generation || !options.isActive()) return
       // the document changed under it (typing sent meanwhile)
       isStale = true
@@ -244,7 +266,7 @@ export function useVsCodeFind(options: {
       return
     }
     isSearching.value = true
-    const searched = query.value
+    const searched = query.value, find = plainFind()
     await keepScope(isCurrent)
     // a document longer than one step: the match to show does not wait for the count
     if (owesMove && !search.multiline && options.blockCount() > BLOCKS_PER_STEP) {
@@ -254,7 +276,7 @@ export function useVsCodeFind(options: {
         if (mine === generation) owesMove = false
       }
     }
-    const matches = await allMatches(search, false, MATCHES_LIMIT, isCurrent)
+    const matches = await allMatches(search, false, MATCHES_LIMIT, isCurrent, searchRange(), find)
     publish(matches, searched)
     const selection = await options.selection()
     if (!isCurrent()) throw new Superseded()
@@ -380,12 +402,15 @@ export function useVsCodeFind(options: {
     for (const { start, end } of changes) places.push(start.block, start.offset, end.block, end.offset)
     const first = changes[0]!
     const isOneText = changes.every((change) => change.text === first.text)
+    await applyAs({
+      action: 'replaceEach', block: first.start.block, endBlock: changes[changes.length - 1]!.end.block, places,
+      replacements: isOneText ? [first.text] : changes.map((change) => change.text),
+    }, selectionAfter)
+  }
+  async function applyAs(action: ReplaceAction, selectionAfter: FindRange | null): Promise<void> {
     isApplying = true
     try {
-      await options.replaceEach({
-        action: 'replaceEach', block: first.start.block, endBlock: changes[changes.length - 1]!.end.block, places,
-        replacements: isOneText ? [first.text] : changes.map((change) => change.text),
-      })
+      await options.replace(action)
       await options.settled()
       if (selectionAfter) await options.select(selectionAfter, false)
     } finally { isApplying = false }
@@ -419,18 +444,54 @@ export function useVsCodeFind(options: {
     await research(true)
   })
 
+  /**
+   * _largeReplaceAll: more matches than are listed, found and replaced in one step where the text is. The blocks stay the same ones (no
+   * line end comes in), so the selection moves only by the matches in its own two.
+   */
+  async function replaceAllPlain(search: VsCodeSearch, text: string, selection: FindRange | null, isCurrent: () => boolean, { start, end }: FindRange, first: FindPlace, find: FastDocViewPlainFind): Promise<void> {
+    const changes: FindChange[] = []
+    if (selection) {
+      for (const block of new Set([selection.start.block, selection.end.block])) {
+        if (block < start.block || block > end.block) continue
+        const read = await options.texts(block, 1)
+        const content = { text: read.texts[0] ?? null, marks: read.marks[0] ?? null }
+        for (const match of matchesInBlock(search, block, content, block === start.block ? start.offset : 0, block === end.block ? end.offset : Infinity, false, Infinity))
+          changes.push({ start: match.start, end: match.end, text })
+      }
+    }
+    if (!isCurrent()) throw new Superseded()
+    const after = (place: FindPlace) => placeAfterChanges(place, changes)
+    await applyAs({ action: 'replacePlain', block: first.block, offset: first.offset, endBlock: end.block, endOffset: Math.min(end.offset, SERVICE_END), text, ...find },
+      selection && { start: after(selection.start), end: after(selection.end) })
+  }
+
   /** replaceAll: every match in the scope (also past the limit), one edit; the selection stays on its text. */
   const replaceAll = () => replacing('replace all', async () => {
     await readScope()
     await upToDate()
     const search = parseSearch(optionsNow())
     if (!search || matchCount.value === 0) return
-    const selection = await options.selection()
-    const pattern = replacePattern()
+    // all taken now, before anything is waited for: the box, its toggles and the text may change meanwhile
     const isSameText = textUnchanged()
-    const matches = await allMatches(search, pattern.hasReplacementPatterns || preserveCase.value, Infinity, isSameText)
+    const pattern = replacePattern()
+    const keepsCase = preserveCase.value
+    const needsGroups = pattern.hasReplacementPatterns || keepsCase
+    const range = searchRange()
+    const find = plainFind()
+    const listed = found.value
+    const isWholeList = !isLimited.value
+    const fixedText = needsGroups ? null : pattern.build(null, false)
+    const selection = await options.selection()
+    if (!isSameText()) throw new Superseded()
+    if (!isWholeList && search.plain && options.plainMatches && fixedText !== null && !/[\r\n]/.test(fixedText)) {
+      await replaceAllPlain(search, fixedText, selection, isSameText, range, listed.at(0)!.start, find)
+      await research(false)
+      return
+    }
+    // all of them are known, on this very text: not searched again
+    const matches = !needsGroups && isWholeList ? listed.all() : await allMatches(search, needsGroups, Infinity, isSameText, range, find)
     if (matches.length === 0) return
-    const changes = matches.map((match) => ({ start: match.start, end: match.end, text: pattern.build(match.groups, preserveCase.value) }))
+    const changes = matches.map((match) => ({ start: match.start, end: match.end, text: pattern.build(match.groups, keepsCase) }))
     // a line end put in a table's cell makes no new block
     const tables = new Set<number>()
     if (selection)
