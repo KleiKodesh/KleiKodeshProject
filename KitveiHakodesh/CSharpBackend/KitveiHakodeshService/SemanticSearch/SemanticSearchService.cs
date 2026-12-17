@@ -46,9 +46,12 @@ public sealed class SemanticSearchService(HttpClient http, FullTextSearchService
                     db = DbPath;
                     await _library.CheckForUpdatesAsync(stoppingToken, db);
                     var status = db.Length > 0 ? _library.Status(db) : null;
-                    // Always up to date: a newer pack for an installed one updates by itself (our folder only).
+                    // Always up to date: a newer pack for an installed one updates by itself (our folder only). Otzaria's
+                    // vectors as Otzaria does: only a set this app installed, and only once the library itself was updated
+                    // (a model change of Otzaria's catalog waits for that, or for the user's click).
                     if (status != null && (SemanticSearchLibrary.IsOtzariaLibrary(db)
-                            ? status.Pack.Installed
+                            ? status.Pack.Installed && status.Pack.InstalledByApp
+                                && OtzariaSemanticPack.InstalledVectors(db).Version < OtzariaSemanticPack.LibraryVersion(db)
                             : status.Pack.Fits && SemanticSearchLibrary.IsManaged(status.Pack, status.Folder))
                         && status.UpdateAvailable)
                         _library.StartInstall(db);

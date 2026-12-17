@@ -34,9 +34,9 @@ static class OtzariaCheck
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh-check");
         var lib = new SemanticSearchLibrary(http, () => fts);
-        if (model == OtzariaSemanticModel.Meivin)
+        if (model == OtzariaSemanticModel.Preferred)
         {
-            // As the app does it: the fresh install's first choice.
+            // As the app does it: the fresh install's choice, the model Otzaria's catalog names.
             await lib.CheckForUpdatesAsync(default, dbPath);
             var before = lib.Status(dbPath);
             Console.WriteLine($"available {before.AvailableTag}, {before.AvailableBytes >> 20} MB; unsupported {before.Unsupported ?? "-"}");
@@ -56,7 +56,7 @@ static class OtzariaCheck
         }
         else
         {
-            // As Otzaria leaves it: a set of its newer model is in the folder, and the app searches with it.
+            // As Otzaria leaves it: a set of another model is in the folder, and the app searches with it.
             var release = await OtzariaSemanticPack.FindAsync(http, OtzariaSemanticPack.LibraryVersion(dbPath), [model], default);
             if (release == null) { Fail($"no {model.Name} vectors release for this library"); return 1; }
             Console.WriteLine($"available {release.Tag}, {release.Segment.Size >> 20} MB in {release.Parts.Length} file(s)");

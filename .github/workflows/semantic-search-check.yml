@@ -45,10 +45,16 @@ jobs:
             if (-not $versions) { throw "no $($m[0]) vectors release found" }
             & $exe.FullName otzaria-find $m[0] @versions
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            if ($m[0] -eq 'meivin') { $newest = @($versions)[0] }
+            if ($m[0] -eq 'meivin') { $newest = @($versions)[0]; $older = @($versions)[1] }
           }
-          # The newest version installed through the feed path alone (no API), as the app installs it.
-          & $exe.FullName otzaria-feed-install $newest (Join-Path $env:RUNNER_TEMP 'feed-install')
+          # Otzaria's model catalog (GitHub and the bundled copy), checked as Otzaria checks it.
+          & $exe.FullName otzaria-catalog
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The app's update: the older version's base, then the newest through the feed path alone (no API), by
+          # Otzaria's delta chain when Otzaria published the deltas (else the base), then compacted.
+          $chain = if ($tags | Where-Object { $_ -match "^vectors-qa491-windows-delta-v$newest-\d{14}$" }) { 'chain' } else { 'base' }
+          "update v$older -> v$newest expects: $chain"
+          & $exe.FullName otzaria-feed-install $newest (Join-Path $env:RUNNER_TEMP 'feed-install') $older $chain
           exit $LASTEXITCODE
 
   # The Daas query model: token ids and vectors against the encoder Otzaria publishes with it (query_encoder.py).

@@ -9,7 +9,8 @@ public sealed class OtzariaSemanticModel
     public required string Name { get; init; }
     /// <summary>model.json: the identity the model's vectors are built with; an install refuses a release of another.</summary>
     public required string IdentityJson { get; init; }
-    /// <summary>The manifest identity of the model's vectors; its first 8 hex digits are in the file names.</summary>
+    /// <summary>The manifest identity of the model's vectors (first 8 hex digits in the file names); "" when not known
+    /// beforehand (catalog models: taken from the release, which must then agree with <see cref="IdentityJson"/>).</summary>
     public required string IdentityDigest { get; init; }
     public required string FamilyId { get; init; }
     public required string VectorsTagPrefix { get; init; }
@@ -26,6 +27,7 @@ public sealed class OtzariaSemanticModel
         FamilyId = "otzaria/Meivin-Embed-QA491-native256",
         IdentityDigest = "a31f76271e9979e11f72685b9ced3287a6ddb2013f3c666f090ea71802d692cc",
         VectorsTagPrefix = "vectors-qa491-windows-",
+        DeltaTagPrefix = "vectors-qa491-windows-delta-",
         FolderName = "meivin-qa491-onnx",
         GraphFileName = "query.int8.onnx",
         BaseUrl = "https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-meivin-qa491-int8-v1/",
@@ -61,49 +63,41 @@ public sealed class OtzariaSemanticModel
 """,
     };
 
-    /// <summary>Otzaria's newer model (its model catalog, profile daas-p256-e4l8-v2).</summary>
-    public static readonly OtzariaSemanticModel Daas = new()
-    {
-        Name = "Daas",
-        FamilyId = "otzaria/Daas-P256-v1",
-        IdentityDigest = "bda2b58a580d1122ce519806aaf63b225ee907fc56fe4bb482321d7c71a898a8",
-        VectorsTagPrefix = "vectors-daas-p256-windows-",
-        FolderName = "semantic-catalog-daas-p256-e4l8-v2",
-        GraphFileName = "model.onnx",
-        BaseUrl = "https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-daas-p256-e4l8-v2/",
-        Files =
-        [
-            ("model.onnx", 146849632, "6eefb91b4a9f3f001a9e0ddeac021b03f6f12e26e559513711a8d8ff310797cf"),
-            ("tokenizer.json", 3511582, "ad4573ad3076ecb58509d044a79578d05fa695f7ef32fcb287327e3586bff94b"),
-            ("model.json", 618, "75c718d582312bd8b2397be50557e4fc5d2676eff6a63b0b51f39f3ac2fe9cb6"),
-            ("LICENSE", 11558, "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6"),
-            ("NOTICE.md", 1386, "29cd003e76a3f270c0f2f42c91a5c812ba3458a61b54ae71a67f747ede5917fe"),
-        ],
-        IdentityJson = """
-{
-  "family_id": "otzaria/Daas-P256-v1",
-  "tokenizer_checksum": "ad4573ad3076ecb58509d044a79578d05fa695f7ef32fcb287327e3586bff94b",
-  "embedding_dim": 256,
-  "pooling": "in-graph",
-  "max_tokens": 512,
-  "query_max_tokens": 128,
-  "embedding_text_version": 3,
-  "normalization_version": 4,
-  "chunking_identity": 5649720201833056504,
-  "query_packages": [
-    {
-      "checksum": "01fe459ce37d169522ac1d0eeee5f17b4e8c8fa199cf671607fa4730e58ba4a3",
-      "quantization": "int8"
-    },
-    {
-      "checksum": "42ef8fd6b4c75d5fae2831c7b685113809f660d33aba8be1326e0ed674864842",
-      "quantization": "fp32"
-    }
-  ]
-}
-""",
-    };
+    /// <summary>The catalog profile this model comes from; null for Meivin, built in.</summary>
+    public string? CatalogId { get; init; }
+    /// <summary>The tag prefix of the model's delta releases; null when Otzaria publishes none for it (catalog models).</summary>
+    public string? DeltaTagPrefix { get; init; }
+    /// <summary>False when this app's query code cannot run the model's text recipe: it needs an app update.</summary>
+    public bool Runnable { get; init; } = true;
 
-    /// <summary>In the order a fresh install prefers them: Meivin's download is the smaller one.</summary>
-    public static readonly OtzariaSemanticModel[] All = [Meivin, Daas];
+    private static readonly Dictionary<string, OtzariaSemanticModel> FromCatalogById = new(StringComparer.Ordinal);
+
+    /// <summary>A catalog profile as a model (one object per profile id, so models compare by reference).</summary>
+    public static OtzariaSemanticModel FromCatalog(OtzariaSemanticCatalog.Profile p)
+    {
+        lock (FromCatalogById)
+        {
+            if (FromCatalogById.TryGetValue(p.Id, out var known)) return known;
+            var m = new OtzariaSemanticModel
+            {
+                Name = p.Label, CatalogId = p.Id, FamilyId = p.FamilyId, IdentityDigest = "", VectorsTagPrefix = p.VectorsTagPrefix,
+                FolderName = OtzariaSemanticCatalog.FolderPrefix + p.Id, GraphFileName = p.Graph.Name, BaseUrl = p.BaseUrl,
+                Files = p.Files, IdentityJson = p.IdentityJson,
+                Runnable = p.TextVersion is >= 1 and <= 3 && p.NormalizationVersion is 1 or 2 or 4,
+            };
+            FromCatalogById[p.Id] = m;
+            return m;
+        }
+    }
+
+    /// <summary>Otzaria's Daas model (catalog profile daas-p256-e4l8-v2, in the bundled catalog).</summary>
+    public static OtzariaSemanticModel Daas => FromCatalog(OtzariaSemanticCatalog.Known.First(p => p.Id == "daas-p256-e4l8-v2"));
+
+    /// <summary>Every model a set may be of: Meivin and every catalog profile ever seen.</summary>
+    public static OtzariaSemanticModel[] All => [Meivin, .. OtzariaSemanticCatalog.Known.Select(FromCatalog)];
+
+    /// <summary>The model Otzaria searches with now: the catalog's recommended one (Meivin when the catalog names none, or
+    /// when this app cannot run it yet).</summary>
+    public static OtzariaSemanticModel Preferred =>
+        OtzariaSemanticCatalog.Current.Preferred is { } p && FromCatalog(p) is { Runnable: true } m ? m : Meivin;
 }

@@ -13,7 +13,10 @@ if (args.Length > 0 && args[0] == "otzaria-find")
     return await OtzariaFindCheck.Run(args.Skip(2).Select(int.Parse), Environment.GetEnvironmentVariable("GH_TOKEN"), OtzariaCheck.Model(args[1]));
 if (args.Length > 0 && args[0] == "otzaria-embed") return OtzariaCheck.Embed(args[1], args[2]);
 if (args.Length > 0 && args[0] == "otzaria-feed-install")
-    return await OtzariaFindCheck.Install(int.Parse(args[1]), Path.GetFullPath(args[2]));
+    return await OtzariaFindCheck.Install(int.Parse(args[1]), Path.GetFullPath(args[2]), int.Parse(args[3]), args[4] == "chain",
+        Environment.GetEnvironmentVariable("GH_TOKEN"));
+if (args.Length > 0 && args[0] == "otzaria-catalog")
+    return await OtzariaFindCheck.Catalog();
 if (args.Length > 0 && args[0] == "otzaria") return await OtzariaCheck.Run(OtzariaCheck.Model(args[1]), args[2], args[3], args[4], args.Length > 5 ? args[5] : null);
 string work = Path.GetFullPath(args[0]);
 string data = Path.GetFullPath(args[1]);

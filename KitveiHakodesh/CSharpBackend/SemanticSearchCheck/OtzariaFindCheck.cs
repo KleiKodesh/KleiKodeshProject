@@ -49,29 +49,74 @@ static class OtzariaFindCheck
     }
 
     /// <summary>
-    /// Installs the vectors of <paramref name="version"/> found by the FEED path only (no API) the way the app does,
-    /// into a work folder (CI: job feed-install), then checks the installed set is that version and of this model.
+    /// The app's update path into a work folder (CI: job find): the base of <paramref name="from"/> (any lookup path),
+    /// then <paramref name="version"/> found by the FEED path only, brought up through Otzaria's delta chain when
+    /// <paramref name="expectChain"/> (else the base), compacted; then the set must be that version, of Meivin, ours.
     /// </summary>
-    public static async Task<int> Install(int version, string work)
+    public static async Task<int> Install(int version, string work, int from, bool expectChain, string? token)
     {
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh/1.0");
-        var release = await OtzariaSemanticPack.FindFromFeedAsync(http, version, OtzariaSemanticModel.Meivin, default);
-        if (release == null) { Console.WriteLine($"FAIL v{version}: the feed path found nothing"); return 1; }
+        using var apiHttp = new HttpClient();
+        apiHttp.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh/1.0");
+        if (!string.IsNullOrEmpty(token)) apiHttp.DefaultRequestHeaders.Authorization = new("Bearer", token);
         string db = Path.Combine(work, "books", "seforim.db");
         Directory.CreateDirectory(Path.GetDirectoryName(db)!);
         var sw = System.Diagnostics.Stopwatch.StartNew();
         string last = "";
-        await OtzariaSemanticPack.InstallAsync(http, db, release, () => { }, p =>
+        void Log(KitveiHakodesh.Core.SemanticSearch.SemanticPackProgress p)
         {
             if (p.Phase != last) Console.WriteLine($"  {p.Phase} ({sw.Elapsed.TotalMinutes:F1} min)");
             last = p.Phase;
-        }, default);
+        }
+        var older = await OtzariaSemanticPack.FindAsync(apiHttp, from, [OtzariaSemanticModel.Meivin], default);
+        if (older == null) { Console.WriteLine($"FAIL v{from}: no base found"); return 1; }
+        Console.WriteLine($"base v{from}: {Describe(older)}");
+        await OtzariaSemanticPack.InstallAsync(apiHttp, db, older, () => { }, Log, default);
+        if (OtzariaSemanticPack.InstalledVectors(db).Version != from || !OtzariaSemanticPack.IsOurs(db))
+        { Console.WriteLine($"FAIL base v{from} not installed as ours"); return 1; }
+
+        var release = await OtzariaSemanticPack.FindFromFeedAsync(http, version, OtzariaSemanticModel.Meivin, default);
+        if (release == null) { Console.WriteLine($"FAIL v{version}: the feed path found nothing"); return 1; }
+        release = await OtzariaSemanticPack.WithDeltaChainAsync(http, db, release, default);
+        Console.WriteLine($"v{version}: {Describe(release)}; chain {release.Chain.Length} step(s), {release.DownloadBytes >> 20} MB"
+            + string.Concat(release.Chain.Select(d => $"\n  delta v{d.FromLibraryVersion}->v{d.LibraryVersion} {d.Segment.Name} {d.Segment.Size >> 20} MB")));
+        if (expectChain != release.Chain.Length > 0) { Console.WriteLine($"FAIL chain expected {expectChain}"); return 1; }
+        sw.Restart();
+        await OtzariaSemanticPack.InstallAsync(http, db, release, () => { }, Log, default);
         var (installed, model) = OtzariaSemanticPack.InstalledVectors(db);
-        Console.WriteLine($"installed v{installed}, of model {model?.Name}, model files {OtzariaSemanticPack.ModelInstalled(db, OtzariaSemanticModel.Meivin)}");
-        bool ok = installed == version && model == OtzariaSemanticModel.Meivin && OtzariaSemanticPack.ModelInstalled(db, model);
+        Console.WriteLine($"installed v{installed}, of model {model?.Name}, ours {OtzariaSemanticPack.IsOurs(db)}, dir info "
+            + SeforimSearch.Engine.SeforimIndex.VectorsDirInfo(OtzariaSemanticPack.VectorsDir(db)));
+        bool ok = installed == version && model == OtzariaSemanticModel.Meivin && OtzariaSemanticPack.ModelInstalled(db, model)
+            && OtzariaSemanticPack.IsOurs(db);
+        // Otzaria installs a set of its own over ours: from then on it is Otzaria's.
+        File.WriteAllText(Path.Combine(OtzariaSemanticPack.VectorsDir(db), "CURRENT"), File.ReadAllText(Path.Combine(OtzariaSemanticPack.VectorsDir(db), "CURRENT")) + " ");
+        if (OtzariaSemanticPack.IsOurs(db)) { ok = false; Console.WriteLine("FAIL a set put in place by Otzaria is still taken as ours"); }
         Console.WriteLine(ok ? "feed install passed" : "FAIL feed install");
         return ok ? 0 : 1;
+    }
+
+    /// <summary>Otzaria's catalog: the bundled one and the one on GitHub parse with Otzaria's checks, and its recommended
+    /// model is one this app can run.</summary>
+    public static async Task<int> Catalog()
+    {
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh/1.0");
+        var bundled = OtzariaSemanticCatalog.Parse(OtzariaSemanticCatalog.Bundled);
+        string live = await http.GetStringAsync(OtzariaSemanticCatalog.CatalogUrl);
+        var current = OtzariaSemanticCatalog.Parse(live);
+        Console.WriteLine($"catalog: bundled revision {bundled.Revision}, GitHub revision {current.Revision}, recommended {current.Recommended}, "
+            + $"profiles {string.Join(", ", current.Profiles.Keys)}");
+        int failures = 0;
+        if (current.Revision < bundled.Revision) { failures++; Console.WriteLine("FAIL GitHub's catalog is older than the bundled one"); }
+        if (current.Preferred is { } p && !OtzariaSemanticModel.FromCatalog(p).Runnable)
+        { failures++; Console.WriteLine($"FAIL Otzaria recommends {p.Id}, whose text recipe this app cannot run"); }
+        try { OtzariaSemanticCatalog.Parse(live.Replace("\"revision\": " + current.Revision, "\"revision\": 0", StringComparison.Ordinal)); failures++; Console.WriteLine("FAIL revision 0 accepted"); }
+        catch (FormatException) { }
+        try { OtzariaSemanticCatalog.Parse(live.Replace("Otzaria/otzaria-semantic-search", "Someone/else", StringComparison.Ordinal)); if (current.Profiles.Count > 0) { failures++; Console.WriteLine("FAIL another origin accepted"); } }
+        catch (FormatException) { }
+        Console.WriteLine(failures == 0 ? "catalog check passed" : $"catalog check: {failures} failure(s)");
+        return failures == 0 ? 0 : 1;
     }
 
     static string Describe(OtzariaSemanticPack.Release? r) => r == null ? "none"

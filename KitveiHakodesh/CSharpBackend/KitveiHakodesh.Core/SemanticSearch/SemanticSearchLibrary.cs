@@ -136,8 +136,13 @@ public sealed class SemanticSearchLibrary : IDisposable
             && OtzariaSemanticPack.WantedModels(dbPath).Contains(release.Model))
         {
             s.AvailableTag = release.Tag;
-            s.AvailableBytes = release.Segment.Size;
-            s.UpdateAvailable = !pack.Fits && !OtzariaSemanticPack.HoldsAnotherAppsSet(dbPath);
+            s.AvailableBytes = release.DownloadBytes;
+            if (release.Chain.Length > 0) s.UpdateBytes = release.DownloadBytes;
+            // Only for a set this app looks after (Otzaria updates its own): an older library version, or Otzaria's catalog
+            // now names another model.
+            var (version, held) = OtzariaSemanticPack.InstalledVectors(dbPath);
+            s.UpdateAvailable = OtzariaSemanticPack.IsOurs(dbPath)
+                && (!pack.Fits || held != release.Model || version < release.LibraryVersion);
         }
         lock (_lock) s.Ready = _searcher != null && string.Equals(_searcherDb, dbPath, StringComparison.Ordinal);
         return s;
@@ -179,10 +184,13 @@ public sealed class SemanticSearchLibrary : IDisposable
     {
         if (dbPath is { Length: > 0 } && IsOtzariaLibrary(dbPath))
         {
+            // Otzaria's catalog first: it names the model Otzaria searches with now. Offline or a bad catalog: the last good one.
+            try { await OtzariaSemanticCatalog.RefreshAsync(_http, ct).ConfigureAwait(false); }
+            catch (Exception e) when (!ct.IsCancellationRequested && e is HttpRequestException or TaskCanceledException or FormatException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException) { }
             int version = OtzariaSemanticPack.LibraryVersion(dbPath);
             var wanted = OtzariaSemanticPack.WantedModels(dbPath);
-            if (_otzariaRelease is not { } known || known.LibraryVersion != version || known.Model != wanted[0])
-                _otzariaRelease = await OtzariaSemanticPack.FindAsync(_http, version, wanted, ct).ConfigureAwait(false);
+            var found = await OtzariaSemanticPack.FindAsync(_http, version, wanted, ct).ConfigureAwait(false);
+            _otzariaRelease = found == null ? null : await OtzariaSemanticPack.WithDeltaChainAsync(_http, dbPath, found, ct).ConfigureAwait(false);
             return;
         }
         _releases = await SemanticPackReleases.ListAsync(_http, ct).ConfigureAwait(false);
@@ -375,9 +383,12 @@ public sealed class SemanticSearchLibrary : IDisposable
         OtzariaSemanticPack.RefuseAnotherAppsSet(dbPath);
         var release = await OtzariaSemanticPack.FindAsync(_http, OtzariaSemanticPack.LibraryVersion(dbPath),
             OtzariaSemanticPack.WantedModels(dbPath), ct).ConfigureAwait(false);
+        if (release != null) release = await OtzariaSemanticPack.WithDeltaChainAsync(_http, dbPath, release, ct).ConfigureAwait(false);
         _otzariaRelease = release;
         if (release == null) { Report(new SemanticPackProgress { Phase = "none" }); return; }
-        if (OtzariaSemanticPack.Status(dbPath).Fits) { Report(new SemanticPackProgress { Phase = "uptodate", Tag = release.Tag }); return; }
+        var (held, model) = OtzariaSemanticPack.InstalledVectors(dbPath);
+        if (OtzariaSemanticPack.Status(dbPath).Fits && model == release.Model && held >= release.LibraryVersion)
+        { Report(new SemanticPackProgress { Phase = "uptodate", Tag = release.Tag }); return; }
         _installingOwnFolder = true;
         CloseSearcher();
         await OtzariaSemanticPack.InstallAsync(_http, dbPath, release, () => _fts()?.CloseOtzariaVectors(), Report, ct)
