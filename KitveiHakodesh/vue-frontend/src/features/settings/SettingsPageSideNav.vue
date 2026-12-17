@@ -20,6 +20,7 @@ import {
   IconBook20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import IconHebrewBooksRegular from '@/components/IconHebrewBooksRegular.vue'
+import IconNotebookRtl20 from '@/components/IconNotebookRtl20.vue'
 
 const props = defineProps<{
   entries: { id: string; label: string }[]
@@ -43,6 +44,7 @@ const SECTION_ICONS: Record<string, Component> = {
   'section-library': IconLibrary20Regular,
   'section-search-index': IconSearchSparkle20Regular,
   'section-hebrewbooks': IconHebrewBooksRegular, // outline of the app's HebrewBooks icon
+  'section-notebooks': IconNotebookRtl20, // the notebooks tab icon
   'section-localfiles': IconFolderSearch20Regular,
   'section-reset': IconArrowReset20Regular,
   'section-updates': IconArrowSync20Regular, // app nav update item

@@ -664,5 +664,16 @@
     "label": "Your error reports",
     "hint": "Saved to send: {pending} · Sent: {sent}",
     "open": "Manage reports"
+  },
+  "notebooks": {
+    "section": "Notebooks",
+    "folder": "Folder for your notebooks",
+    "folderHint": "Each book's notebook is a Word file in this folder",
+    "moveTitle": "Move your notebooks?",
+    "moveDesc": "Move the notebooks from\n{from}\nto\n{to}?",
+    "moveConfirm": "Move them",
+    "moveKeep": "Leave them where they are",
+    "moveSkipped": "{moved} notebooks moved. {skipped} stayed in {from} (already in the new folder, or open in another program).",
+    "moveFailed": "The notebooks could not be moved: {error}"
   }
 }

@@ -370,6 +370,11 @@ export async function notebookFile(folder: string, categoryPath: string[], title
   return (await serviceCall<NotebookFile>('notebookFile', { folder, categoryPath, title, create }))!
 }
 
+/** The notebooks folder changed: every notebook moves to the same place under `to`; `skipped` stayed in `from` (already there, or open). */
+export async function moveNotebooks(from: string, to: string): Promise<{ moved: number; skipped: number }> {
+  return (await serviceCall<{ moved: number; skipped: number }>('notebooksMoveTo', { from, to }))!
+}
+
 export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction): Promise<FastDocViewEditResult> {
   return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit }))!
 }

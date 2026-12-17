@@ -268,6 +268,12 @@ public sealed class Dispatcher(
                 // A book's notebook file under the user's notebooks folder; made (folders + empty notebook) on the first typed character.
                 case "notebookFile":
                     return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.Notebooks.NotebookFiles.Locate(MsgPack.De<global::KitveiHakodesh.Core.Notebooks.NotebookFileArgs>(req.Args))));
+                // The user changed the notebooks folder in Settings and chose to move the notebooks along.
+                case "notebooksMoveTo":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.Notebooks.NotebooksMoveArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Notebooks.NotebookFiles.MoveTo(a), ct)));
+                }
                 // Spell checking (notebooks): Windows' own checker, the user's installed dictionaries (Core SpellCheck).
                 case "spellCheck":
                 {

@@ -22,6 +22,21 @@ public sealed class NotebookFileResult
     public bool Exists { get; set; }
 }
 
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class NotebooksMoveArgs
+{
+    public string From { get; set; } = "";
+    public string To { get; set; } = "";
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class NotebooksMoveResult
+{
+    public int Moved { get; set; }
+    /// <summary>Already in the new folder, or could not be moved (open in Word, no access): left in the old folder.</summary>
+    public int Skipped { get; set; }
+}
+
 /// <summary>
 /// Notebooks: one .docx per catalog book, in the catalog's folder structure under the folder the user chose, so they
 /// open from disk and in Word as well. Nothing is written until the user types: <see cref="Locate"/> with
@@ -48,6 +63,48 @@ public static class NotebookFiles
             NotebookTemplate.Write(path);
         }
         return new NotebookFileResult { Path = path, Exists = File.Exists(path) };
+    }
+
+    /// <summary>
+    /// notebooksMoveTo: the user changed the notebooks folder and chose to take the notebooks along. Every .docx under
+    /// <c>From</c> moves to the same place under <c>To</c>; one already there, or open elsewhere, stays where it was
+    /// (counted in <c>Skipped</c>). Folders left empty are removed. Other files in the old folder are not touched.
+    /// </summary>
+    public static NotebooksMoveResult MoveTo(NotebooksMoveArgs args)
+    {
+        string from = CheckedFolder(args.From), to = CheckedFolder(args.To);
+        var result = new NotebooksMoveResult();
+        if (!Directory.Exists(from) || string.Equals(from.TrimEnd('\\'), to.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return result;
+        if (to.StartsWith(from.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("The new notebooks folder is inside the old one.", nameof(args));
+        foreach (string file in Directory.EnumerateFiles(from, "*.docx", SearchOption.AllDirectories))
+        {
+            string target = Path.Combine(to, Path.GetRelativePath(from, file));
+            try
+            {
+                if (File.Exists(target)) { result.Skipped++; continue; }
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Move(file, target);
+                result.Moved++;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"[Notebooks] move failed: {file} -> {target}: {e}");
+                result.Skipped++;
+            }
+        }
+        foreach (string dir in Directory.EnumerateDirectories(from, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length))
+            try { if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"[Notebooks] empty folder left: {dir}: {e.Message}"); }
+        return result;
+    }
+
+    private static string CheckedFolder(string? folder)
+    {
+        folder = (folder ?? "").Trim();
+        if (!Path.IsPathFullyQualified(folder) || folder.StartsWith(@"\\", StringComparison.Ordinal))
+            throw new ArgumentException("The notebooks folder must be a local absolute path.", nameof(folder));
+        return Path.GetFullPath(folder);
     }
 
     private const int MaxPathForWord = 260;
