@@ -4,9 +4,11 @@ using SeforimSearch.Engine;
 // Usage: SemanticSearchCheck <work folder> <testdata folder>
 //        SemanticSearchCheck otzaria <model> <seforim.db> <index folder> <queries.txt> [extra library db]
 //        SemanticSearchCheck otzaria-embed <model folder> <ref.json> (Daas: token ids and vectors of Otzaria's own query_encoder.py)
+//        SemanticSearchCheck embed-dump <model folder> <graph or -> <queries.txt> <out.jsonl> (the app's query embedders, for the engine's Rust parity)
 //        SemanticSearchCheck pardes-joint <folder with pardes-model and pardes.vec.lucene> <ref.json of joint_reference.py>
 //        SemanticSearchCheck pardes-beside <Pardes's databases folder> <seforim.db of another library> <queries.txt> (CI only: deletes lines of that db)
 //        SemanticSearchCheck otzaria-find <model> <version>... (GH_TOKEN for the API reference)
+if (args.Length > 0 && args[0] == "embed-dump") return EmbedDump(args[1], args[2], args[3], args[4]);
 if (args.Length > 0 && args[0] == "pardes-beside") return await PardesPackCheck.RunBeside(args[1], Path.GetFullPath(args[2]), args[3]);
 if (args.Length > 0 && args[0] == "pardes-joint") return PardesPackCheck.Run(Path.GetFullPath(args[1]), args[2]);
 if (args.Length > 0 && args[0] == "otzaria-find")
@@ -112,3 +114,25 @@ else Fail("nakdan model not found beside the exe");
 
 Console.WriteLine(failures == 0 ? "ALL OK" : $"{failures} FAILED");
 return failures == 0 ? 0 : 1;
+
+// The app's query embedders (today's C#), one JSON object per query line: token ids and vector. The engine's Rust
+// query model is compared with this (semantic/semantic-query parity, SeforimLibrarySearchEngine).
+static int EmbedDump(string modelDir, string graph, string queriesFile, string outFile)
+{
+    var queries = File.ReadAllLines(queriesFile).Select(q => q.Trim()).Where(q => q.Length > 0).ToList();
+    using var output = new StreamWriter(outFile, false, new System.Text.UTF8Encoding(false));
+    void Write(string q, long[] ids, float[] vector) =>
+        output.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { query = q, ids, vector }));
+    if (File.Exists(Path.Combine(modelDir, SemanticQueryEmbedder.ManifestFileName)))
+    {
+        using var m = SemanticQueryEmbedder.Open(modelDir);
+        foreach (var q in queries) Write(q, m.QueryTokens(q), m.Embed(q));
+    }
+    else
+    {
+        using var m = MeivinQueryEmbedder.Open(modelDir, graph);
+        foreach (var q in queries) Write(q, m.QueryTokens(q), m.Embed(q));
+    }
+    Console.WriteLine($"{queries.Count} queries");
+    return 0;
+}
