@@ -535,6 +535,17 @@ defineExpose({
     shown.onDirtyMeasured ??= (changed) => { void changed.then(dropThumbnails) }
     await shown.blocksRefetched(first, last)
   },
+  /**
+   * An edit changed blocks in place, their count kept (a Replace All): `pairs` = [first, last, ...], the blocks really changed.
+   * Only those are laid out again: the shown pages now, the rest when idle (PagedView.blocksChangedInPlace).
+   */
+  blocksChangedInPlace: async (pairs: readonly number[]) => {
+    const shown = view.value
+    if (!shown) return
+    layoutSaved = false
+    shown.onDirtyMeasured ??= (changed) => { void changed.then(dropThumbnails) }
+    await shown.blocksChangedInPlace(pairs)
+  },
   /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */
   hostElement: () => host.value,
   state: () => view.value?.state(),

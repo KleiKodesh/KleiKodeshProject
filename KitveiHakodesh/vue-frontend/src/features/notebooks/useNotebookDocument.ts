@@ -610,7 +610,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const whole = reopened || testWhole
     copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
-          renumbersLists: action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps) }
+          renumbersLists: action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps),
+          changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }
       : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
     const others = [...views].filter((one) => one !== view)
     const unexpected = !whole && last >= 0 && drawn && result.blockCount !== before

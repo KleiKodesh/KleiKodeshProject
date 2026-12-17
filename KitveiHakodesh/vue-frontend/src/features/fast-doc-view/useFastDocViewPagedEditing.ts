@@ -28,8 +28,9 @@ export function useFastDocViewPagedEditing(options: {
   pages: () => {
     blocksChanged(first: number, oldLast: number, newLast: number, keep: HTMLElement | null, drawnHtml?: string): Promise<unknown>
     blocksRefetched(first: number, last: number): Promise<unknown>
+    blocksChangedInPlace(pairs: readonly number[]): Promise<unknown>
   } | null
-  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean) => void) => () => unknown
+  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks?: readonly number[]) => void) => () => unknown
 }) {
   const hostWindow = useHostWindow()
 
@@ -248,10 +249,21 @@ export function useFastDocViewPagedEditing(options: {
   useEventListener(options.host, 'compositionend', () => { typedRedrawn = false; typedBlock = caretBlockIndex(); void layOutTyping() })
 
   // every block change laid out again from the edited page on; the page typed into stays (the browser drew the typing)
-  const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere, refetchOnly) => {
+  const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere, refetchOnly, changedBlocks) => {
     const pages = options.pages()
     // Pages not shown: nothing laid out to update (an editable document keeps no saved layout).
     if (!pages) return
+    // blocks changed in place (a Replace All, the count kept): only the blocks really changed are laid out again, the shown
+    // pages now and the rest when idle (PagedView.blocksChangedInPlace, after LibreOffice's SwLayAction / SwLayIdle)
+    if (changedBlocks && changedBlocks.length > 0 && newLast === oldLast && !typedHere) {
+      const touchesTyped = (block: number) => { for (let k = 0; k < changedBlocks.length; k += 2) if (block >= changedBlocks[k]! && block <= changedBlocks[k + 1]!) return true; return false }
+      if (typedBlock >= 0 && touchesTyped(typedBlock)) { typedRedrawn = true; typedBlock = -1 }
+      pages.blocksChangedInPlace(changedBlocks)
+        .then(() => { options.editor()?.keepCaret(); showCaret() }, (error: unknown) => {
+          console.error('[FastDocView] laying out the pages after an edit in place failed', { first, last: oldLast, ranges: changedBlocks.length / 2, error })
+        })
+      return
+    }
     // only read again, nothing moved: the shown pages now, the others when shown (PagedView.blocksRefetched)
     if (refetchOnly) {
       // a block the editor holds (typing drawn by the browser, not sent or in flight) keeps its drawing, as the cache keeps it

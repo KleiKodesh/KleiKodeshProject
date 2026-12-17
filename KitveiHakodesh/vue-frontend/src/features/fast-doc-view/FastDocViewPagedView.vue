@@ -342,6 +342,8 @@ defineExpose({
   state: () => host.value?.state(),
   /** Blocks [first, last] read again, the count unchanged: the shown pages laid out again now, the others when shown. */
   blocksRefetched: (first: number, last: number) => host.value?.blocksRefetched(first, last) ?? Promise.resolve(),
+  /** Blocks changed in place, the count kept ([first, last] pairs): only those laid out again, the shown pages now, the rest when idle. */
+  blocksChangedInPlace: (pairs: readonly number[]) => host.value?.blocksChangedInPlace(pairs) ?? Promise.resolve(),
   /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. */
   blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string) => {
     source?.renumber(first, oldLast, newLast)

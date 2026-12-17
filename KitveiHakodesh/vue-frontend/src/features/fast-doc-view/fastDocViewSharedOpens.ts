@@ -44,7 +44,8 @@ export type FastDocViewContentChange =
   /** `notesChanged`: the notes changed too (made, deleted, renumbered): the notes are listed again; 'text': only what a note says, the list is the same */
   /** `madeBy`: the view whose editor made the edit, drawn or not (its own splices move its editor's places) */
   /** `renumbersLists`: list items changed (a level, a list): the blocks after may show other numbers, though none moved */
-  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean }
+  /** `changedBlocks`: an edit in place (the count kept) - the blocks it really changed, [first, last] pairs ascending (bounded). */
+  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; changedBlocks?: readonly number[] }
   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
   | { kind: 'all'; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; drawnShift?: number }
 

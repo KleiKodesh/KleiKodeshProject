@@ -433,6 +433,9 @@ public sealed class FastDocViewEditResult
     public int SkippedTables { get; set; }
     /// <summary>"replaceMatches": how many matches were replaced (0: nothing changed, no undo step).</summary>
     public int Replaced { get; set; }
+    /// <summary>"replaceEach" / "replacePlain" that kept the block count: the blocks really changed, [first, last] pairs (bounded);
+    /// null: the edit's whole range. The Pages view lays out only these again.</summary>
+    public int[]? ChangedBlocks { get; set; }
     /// <summary>"paragraph" with indent steps: the range holds a list item (changed, or at its first / last level already).</summary>
     public bool HasListItem { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
@@ -840,7 +843,7 @@ public sealed partial class FastDocViewOpenDocuments
             {
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
-                UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced, HasListItem = outcome.HasListItem,
+                UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced, ChangedBlocks = outcome.ChangedBlocks, HasListItem = outcome.HasListItem,
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
