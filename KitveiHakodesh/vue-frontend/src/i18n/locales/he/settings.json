@@ -496,7 +496,6 @@
     "findMatchCase": "חיפוש: התאמת אותיות גדולות וקטנות",
     "findWholeWord": "חיפוש: מילה שלמה",
     "findRegex": "חיפוש: ביטוי רגולרי",
-    "findInSelection": "חיפוש בטקסט המסומן",
     "replacePreserveCase": "החלפה: שמירת אותיות גדולות וקטנות",
     "replaceOneMatch": "החלפת התוצאה הנוכחית",
     "replaceAllMatches": "החלפת כל התוצאות",

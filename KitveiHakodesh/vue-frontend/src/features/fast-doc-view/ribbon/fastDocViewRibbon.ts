@@ -20,10 +20,10 @@ import type { FastDocViewFormatting } from '../useFastDocViewFormatting'
 import type { FastDocViewClipboard } from '../useFastDocViewClipboard'
 import type { FastDocViewParagraph } from '../useFastDocViewParagraph'
 import type { FastDocViewStyles } from '../useFastDocViewStyles'
-import type { FastDocViewTableCommand } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditHistory, FastDocViewTableCommand } from '@/webview-host/notebooksApi'
 
-/** Word's tabs, in Word's order, with 'more' (the page's reading toolbar; cut, copy, paste and select all are in the text's right-click menu). A tab shows once a group is on it ('more': once the page has that toolbar). */
-export const RIBBON_TABS = ['home', 'insert', 'layout', 'references', 'review', 'view', 'more'] as const
+/** Word's tabs, in Word's order (cut, copy, paste and select all are in the text's right-click menu). A tab shows once a group is on it ('view': once the page has its reading toolbar, drawn there). */
+export const RIBBON_TABS = ['home', 'insert', 'layout', 'references', 'review', 'view'] as const
 export type RibbonTabId = (typeof RIBBON_TABS)[number]
 
 /**
@@ -108,8 +108,11 @@ export interface FastDocViewRibbonNotes {
 }
 
 export interface FastDocViewRibbonEditing {
-  undo(): void
-  redo(): void
+  /** `steps`: several at once, to a step picked in the list. */
+  undo(steps?: number): void
+  redo(steps?: number): void
+  /** The steps to undo and redo, the next one first: the drop-downs' lists. */
+  history(): Promise<FastDocViewEditHistory>
   /** null: not known, the button is not greyed. */
   canUndo: Readonly<Ref<boolean | null>>
   canRedo: Readonly<Ref<boolean | null>>

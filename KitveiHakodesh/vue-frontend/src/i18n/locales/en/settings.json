@@ -496,7 +496,6 @@
     "findMatchCase": "Find: match case",
     "findWholeWord": "Find: whole word",
     "findRegex": "Find: regular expression",
-    "findInSelection": "Find in the selection",
     "replacePreserveCase": "Replace: preserve case",
     "replaceOneMatch": "Replace this match",
     "replaceAllMatches": "Replace all matches",

@@ -21,8 +21,8 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import {
-  FAST_DOC_VIEW_EDIT_REFUSED,
-  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
+  FAST_DOC_VIEW_EDIT_REFUSED, NO_EDIT_HISTORY,
+  type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE } from '@/features/notebooks/notebookDomText'
@@ -1556,11 +1556,11 @@ export function useFastDocViewEditor(options: {
     return before
   }
 
-  function undoOrRedo(redo: boolean): void {
+  function undoOrRedo(redo: boolean, steps = 1): void {
     virtual = null
     const before = shownTexts()
     run(async () => {
-      const result = await editHere({ action: redo ? 'redo' : 'undo' })
+      const result = await editHere({ action: redo ? 'redo' : 'undo', steps })
       if (result.caretBlock < 0) return null
       const text = await textOfCaretBlock(result.caretBlock)
       return { block: result.caretBlock, offset: text === undefined ? 0 : changeEnd(before.get(result.caretBlock) ?? '', text) }
@@ -2083,10 +2083,10 @@ export function useFastDocViewEditor(options: {
     })
   }
   /** Undo / redo pressed while a note is typed in: the document's own steps, the body's caret left alone. */
-  function undoInNote(redo: boolean): Promise<boolean> {
+  function undoInNote(redo: boolean, steps = 1): Promise<boolean> {
     return new Promise((resolve) => {
       run(async () => {
-        try { await editHere({ action: redo ? 'redo' : 'undo' }); resolve(true) } catch (error) { resolve(false); throw error }
+        try { await editHere({ action: redo ? 'redo' : 'undo', steps }); resolve(true) } catch (error) { resolve(false); throw error }
         return null
       })
     })
@@ -3326,7 +3326,12 @@ export function useFastDocViewEditor(options: {
     /** Undo, as Ctrl+Z (the paste options take a paste back before they make it again another way, VS Code postEditWidget.ts). */
     undo: () => undoOrRedo(false),
     /** The ribbon's Undo / Redo: as Ctrl+Z / Ctrl+Y, after the keys typed before the press. */
-    undoInTurn: (redo: boolean) => { userActs++; inTurn(() => undoOrRedo(redo)) },
+    undoInTurn: (redo: boolean, steps = 1) => { userActs++; inTurn(() => undoOrRedo(redo, steps)) },
+    /** The undo and redo steps, the keys typed before the press among them. */
+    editHistory: () => new Promise<FastDocViewEditHistory>((resolve, reject) => inTurn(() => {
+      sendTyping()
+      inputs.then(() => session.editHistory?.() ?? NO_EDIT_HISTORY).then(resolve, reject)
+    })),
     canUndo,
     canRedo,
     /** The context menu's paste: `text` (read from the clipboard) typed over the selection as a paste, in its turn. */

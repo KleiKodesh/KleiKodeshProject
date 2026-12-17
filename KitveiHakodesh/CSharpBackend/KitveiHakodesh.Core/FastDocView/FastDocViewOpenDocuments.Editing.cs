@@ -45,6 +45,8 @@ public sealed class FastDocViewEditArgs
     public string? Text { get; set; }
     /// <summary>"text": the typing goes on (same kind of edit as the last, same paragraph): one undo step takes both back.</summary>
     public bool ContinuesUndoStep { get; set; }
+    /// <summary>"undo" / "redo": how many steps at once (a step picked in the undo list); 0: one.</summary>
+    public int Steps { get; set; }
     /// <summary>"replace": where the range ends.</summary>
     public int EndBlock { get; set; }
     public int EndOffset { get; set; }
@@ -262,6 +264,29 @@ public sealed class FastDocViewParagraphLooks
     public int ListLevel { get; set; }
     /// <summary>The paragraph's style id (w:pStyle; the default paragraph style when it has none): Home > Styles' lit entry.</summary>
     public string? StyleId { get; set; }
+}
+
+/// <summary>fastDocViewEditHistory: the undo and redo steps, for the ribbon's Undo and Redo drop-downs.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewEditHistoryArgs
+{
+    public string DocumentId { get; set; } = "";
+}
+
+/// <summary>The next step first in both lists.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewEditHistory
+{
+    public FastDocViewEditStep[] Undo { get; set; } = [];
+    public FastDocViewEditStep[] Redo { get; set; } = [];
+}
+
+/// <summary>One step: <see cref="Kind"/> a FastDocView DocxEditStepKind name, <see cref="Text"/> what was typed.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewEditStep
+{
+    public string Kind { get; set; } = "";
+    public string Text { get; set; } = "";
 }
 
 /// <summary>fastDocViewQuickStyles: Home > Styles' gallery of the document.</summary>
@@ -767,8 +792,8 @@ public sealed partial class FastDocViewOpenDocuments
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext());
                     caret = args.Block;
                     break;
-                case "undo": caret = docx.Undo() ?? -1; break;
-                case "redo": caret = docx.Redo() ?? -1; break;
+                case "undo": caret = StepThrough(args.Steps, docx.Undo); break;
+                case "redo": caret = StepThrough(args.Steps, docx.Redo); break;
                 case "flush":
                     docx.FlushJournalToDisk();
                     // the edits are safe in the journal already: an original that cannot be copied now is tried at the next flush
@@ -788,6 +813,35 @@ public sealed partial class FastDocViewOpenDocuments
         if (args.Action == "revert") Close(args.DocumentId);
         return edited;
     }
+
+    /// <summary>Undoes or redoes <paramref name="steps"/> steps; the last one's block, -1 when there was none.</summary>
+    private static int StepThrough(int steps, Func<int?> step)
+    {
+        int caret = step() ?? -1;
+        for (int done = 1; done < steps && caret >= 0; done++)
+        {
+            int? next;
+            // the steps before are made: the page is told of them (it draws the document again), the failure is logged
+            try { next = step(); }
+            catch (Exception exception) { HandledErrorLog.Report("Undoing several steps", exception); break; }
+            if (next is null) break;
+            caret = next.Value;
+        }
+        return caret;
+    }
+
+    /// <summary>Steps the undo list shows at most, as Word's.</summary>
+    private const int MaxListedSteps = 100;
+
+    /// <summary>The undo and redo lists of the ribbon's drop-downs.</summary>
+    public FastDocViewEditHistory EditHistory(FastDocViewEditHistoryArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            (DocxEditStep[] undo, DocxEditStep[] redo) = Editable(document).EditSteps(MaxListedSteps);
+            return new FastDocViewEditHistory { Undo = Array.ConvertAll(undo, Listed), Redo = Array.ConvertAll(redo, Listed) };
+
+            static FastDocViewEditStep Listed(DocxEditStep step) => new() { Kind = step.Kind.ToString(), Text = step.Text ?? "" };
+        });
 
     /// <summary>
     /// One bounded step of find / replace: up to <see cref="FastDocViewOpenDocuments.MaxBlocksPerSearch"/> blocks from

@@ -137,7 +137,6 @@
     "regex": "ביטוי רגולרי",
     "previous": "התוצאה הקודמת",
     "next": "התוצאה הבאה",
-    "inSelection": "חיפוש בטקסט המסומן",
     "close": "סגירה (Escape)",
     "preserveCase": "שמירת אותיות גדולות וקטנות",
     "replace": "החלפה",
@@ -213,6 +212,32 @@
   "ribbon": {
     "undo": "ביטול (Ctrl+Z)",
     "redo": "ביצוע מחדש (Ctrl+Y)",
+    "history": {
+      "undoSeveral": "ביטול כמה פעולות",
+      "redoSeveral": "ביצוע מחדש של כמה פעולות",
+      "undoCount": "ביטול פעולה אחת | ביטול {count} פעולות",
+      "redoCount": "ביצוע מחדש של פעולה אחת | ביצוע מחדש של {count} פעולות",
+      "empty": "אין פעולות",
+      "typed": "הקלדה \"{text}\"",
+      "steps": {
+        "Other": "שינוי",
+        "Typing": "הקלדה",
+        "Delete": "מחיקה",
+        "NewParagraph": "פסקה חדשה",
+        "Paste": "הדבקה",
+        "Replace": "החלפה",
+        "Format": "עיצוב גופן",
+        "Style": "סגנון",
+        "Paragraph": "עיצוב פסקה",
+        "List": "רשימה",
+        "Sort": "מיון",
+        "InsertNote": "הוספת הערה",
+        "Note": "עריכת הערה",
+        "DeleteNote": "מחיקת הערה",
+        "InsertTable": "הוספת טבלה",
+        "Table": "שינוי בטבלה"
+      }
+    },
     "more": "עוד פקודות",
     "title": "רצועת הכלים",
     "layout": {
@@ -230,9 +255,7 @@
       "layout": "פריסה",
       "references": "הפניות",
       "review": "סקירה",
-      "navigate": "ניווט",
-      "view": "תצוגה",
-      "more": "עוד"
+      "view": "תצוגה"
     }
   },
   "tableGroup": {
@@ -257,8 +280,7 @@
     "title": "הערות שוליים",
     "insertFootnote": "הוסף הערת שוליים",
     "insertEndnote": "הוסף הערת סיום",
-    "nextFootnote": "הערת השוליים הבאה",
-    "nextMenu": "אפשרויות מעבר בין הערות",
+    "nextMenu": "דלג ל",
     "goTo": {
       "nextFootnote": "הערת השוליים הבאה",
       "previousFootnote": "הערת השוליים הקודמת",
@@ -299,7 +321,7 @@
     "noMore": "אין עוד הערות מסוג זה בכיוון זה"
   },
   "editingGroup": {
-    "replace": "החלפה"
+    "findReplace": "חיפוש והחלפה"
   },
   "clipboard": {
     "formatPainter": "מברשת עיצוב",

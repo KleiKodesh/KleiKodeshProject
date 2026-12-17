@@ -41,7 +41,7 @@ export function useFastDocViewNoteField(options: {
   prepareHtml: (html: string) => string
   /** One undo step in the note; false: not made (the reason is shown). */
   send: (edits: FastDocViewNoteEdit[]) => Promise<boolean>
-  undo: (redo: boolean) => Promise<boolean>
+  undo: (redo: boolean, steps: number) => Promise<boolean>
   /** The note read again; null: it is gone. */
   read: () => Promise<NoteContent | null>
   gone: () => void
@@ -456,13 +456,13 @@ export function useFastDocViewNoteField(options: {
     whenIdle(() => work(isSelection ? selection : [inNote(range[0]), inNote(range[1])]))
   }
 
-  function undo(redo: boolean): void {
+  function undo(redo: boolean, steps = 1): void {
     whenIdle(() => {
       sendTyping()
       caretFormat = null
       const kept = selection
       void drawAgain(async () => {
-        await options.undo(redo)
+        await options.undo(redo, steps)
         return (before, after) => {
           const change = noteTextChange(before, after)
           const caret = change && changeCaret(change)

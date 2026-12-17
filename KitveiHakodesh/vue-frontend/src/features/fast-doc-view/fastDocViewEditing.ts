@@ -1,4 +1,4 @@
-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
 
@@ -45,6 +45,8 @@ export interface FastDocViewEditingSession {
   paragraphLooks?(block: number, offset?: number, noteOrdinal?: number): Promise<FastDocViewParagraphLooks | null>
   /** Home > Styles' gallery (the document's Quick Styles), after the edits queued before; null before the notebook is made. */
   quickStyles?(): Promise<FastDocViewQuickStyle[] | null>
+  /** The undo and redo steps (the ribbon's drop-downs), after the edits queued before. */
+  editHistory?(): Promise<FastDocViewEditHistory>
   /** A find step on the edited copy, queued after the edits and saves before it (never on a copy a save replaced). */
   find?(options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep>
   /** Where the find's matches are in the paragraphs `blocks` (the shown ones), queued as `find`. */
@@ -65,6 +67,8 @@ export interface FastDocViewEditingSession {
   ribbonReady?(ribbon: FastDocViewRibbonContext): void
   /** The hand-over of a notebook just made ended; `caretPlaced`: the keys typed meanwhile replayed and the caret placed (false: it failed). */
   handedOver?(caretPlaced: boolean): void
+  /** The page could not show the file: its message is to be seen, not the draft over it. */
+  openFailed?(): void
   /** Step 5: formatting (bold, styles...) - an input the editor does not make itself goes here when present. */
   format?(inputType: string): void
 }

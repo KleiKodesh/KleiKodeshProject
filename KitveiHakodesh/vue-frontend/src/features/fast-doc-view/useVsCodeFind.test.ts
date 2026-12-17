@@ -136,7 +136,7 @@ describe('useVsCodeFind', () => {
     const { find, doc, type } = setup(['ab\x07ab\x07ab'])
     doc.selection = range(0, 0, 6)
     await type('')
-    await find.toggleScope()
+    await find.takeScope()
     expect(find.scope.value).toMatchObject(range(0, 0, 5))
   })
 
@@ -289,27 +289,40 @@ describe('useVsCodeFind', () => {
     expect(find.matchCount.value).toBe(1)
   })
 
-  it('find in selection: inside a line exactly, over several the whole lines; replace all stays inside', async () => {
-    const { find, doc, type, idle } = setup(['a a a', 'a a', 'a'])
+  it('the user\'s selection is searched, exactly as selected; none, or a match selected: as it was', async () => {
+    const { find, doc, type, idle, caret, query, errors } = setup(['a a a', 'a a', 'a'])
+    const select = (selection: FindRange) => { doc.selection = selection; doc.isFound = false }
     await type('a')
-    doc.selection = range(0, 2, 5)
-    doc.isFound = false
-    await find.toggleScope()
+    select(range(0, 2, 5))
+    expect(await find.seed(true, true)).toBe(false)
     await idle()
+    expect(query.value).toBe('a')
     expect(find.matchCount.value).toBe(2)
+    await find.step('forward')
+    expect(doc.selection).toEqual(range(0, 2, 3))
+    await find.takeScope()
+    expect(find.scope.value).toMatchObject(range(0, 2, 5))
     find.replaceText.value = 'bb'
     await find.replaceAll()
     expect(doc.blocks[0]).toBe('a bb bb')
     expect(find.scope.value!.end.offset).toBe(7)
-    await find.toggleScope()
-    doc.selection = { start: at(0, 3), end: at(1, 1) }
-    await find.toggleScope()
-    expect(find.matchCount.value).toBe(3)
-    await find.toggleScope()
-    doc.selection = { start: at(1, 1), end: at(2, 0) }
-    await find.toggleScope()
+    select({ start: at(0, 3), end: at(1, 1) })
+    await find.takeScope()
+    await idle()
+    expect(find.matchCount.value).toBe(1)
+    select({ start: at(1, 1), end: at(2, 0) })
+    await find.takeScope()
     expect(find.scope.value).toMatchObject(range(1, 1, 3))
-    await find.toggleScope()
+    await caret(at(0, 0))
+    await find.takeScope()
+    await idle()
+    expect(find.scope.value).toBe(null)
+    expect(find.matchCount.value).toBe(4)
+    select(range(1, 0, 1))
+    await find.stepToSelectionText('forward')
+    expect(find.scope.value).toBe(null)
+    expect(doc.selection).toEqual(range(1, 2, 3))
+    expect(errors).toEqual([])
   })
 
   it('past the limit: the count is cut, next goes on from the selection, replace all takes every match', async () => {
@@ -346,6 +359,7 @@ describe('useVsCodeFind', () => {
     expect(query.value).toBe('word')
     find.toggle('isRegex', false)
     doc.selection = range(0, 4, 7)
+    doc.isFound = true      // a match still selected
     await find.seed(true)
     expect(query.value).toBe('\\(c\\)')
     doc.selection = range(0, 8, 8)

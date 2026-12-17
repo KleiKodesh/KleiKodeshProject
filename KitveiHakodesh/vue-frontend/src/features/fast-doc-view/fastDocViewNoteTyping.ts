@@ -87,6 +87,7 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
     copySelection: () => note() ? Promise.resolve(null) : editor.copySelection(),
     selectAll: () => { const field = note(); if (field) field.selectAll(); else editor.selectAll() },
     undo: () => { const field = note(); if (field) field.undo(false); else editor.undo() },
-    undoInTurn: (redo: boolean) => { const field = note(); if (field) field.undo(redo); else editor.undoInTurn(redo) },
+    undoInTurn: (redo: boolean, steps = 1) => { const field = note(); if (field) field.undo(redo, steps); else editor.undoInTurn(redo, steps) },
+    editHistory: async () => { await note()?.sendNow(); return editor.editHistory() },
   }
 }

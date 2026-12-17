@@ -1174,7 +1174,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       await page.locator('[data-test="ribbon-group-text"]').waitFor({ timeout: 10_000 })
       await caretToEnd()
       const seen = []
-      for (const tab of ['home', 'insert', 'more']) {
+      for (const tab of ['home', 'insert', 'view']) {
         await ribbonTab(tab)
         for (const width of [0, 800, 640, 520, 420, 340, 520, 0]) {
           await setWidth(width)
@@ -1492,7 +1492,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
         && /<w:footnotePr>(?:(?!<\/w:footnotePr>).)*<w:numFmt w:val="hebrew1"\/>/.test(x.documentXml), 'endnote + hebrew1 footnotes')
       await shot('04b-endnote-hebrew-footnotes')
       // Next Footnote's menu: Previous Endnote lands on the endnote's reference
-      await ribbonTab('more')
+      await ribbonTab('view')
       await page.locator('[data-test="ribbon-next-footnote-menu"]').click()
       await page.locator('.context-menu-item, [role="menuitem"]').filter({ hasText: /Previous Endnote|הערת הסיום הקודמת/ }).first().click()
       // the caret just before the mark: no text between the caret and the mark (a caret at a text node's end before it counts)

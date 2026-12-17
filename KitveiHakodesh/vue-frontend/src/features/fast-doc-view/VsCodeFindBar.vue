@@ -17,8 +17,6 @@ const props = defineProps<{
   query: string
   visible: boolean
   toolbarPosition: 'top' | 'bottom' | 'right' | 'left'
-  /** Text is selected: "find in selection" can be turned on. */
-  hasSelection: boolean
   /** The notes pane is open: its own search can be turned to. */
   canSearchNotes: boolean
 }>()
@@ -94,7 +92,6 @@ function walkHistory(event: KeyboardEvent, name: 'find' | 'replace', set: (text:
 // aria-disabled, never `disabled`: a button disabled while it has the focus (Replace All at work) drops it, and the bar's next key is lost
 const hasMatches = computed(() => !!props.query && props.find.matchCount.value > 0)
 const canReplace = computed(() => !!props.query && !props.find.isReplacing.value)
-const canScope = computed(() => !!props.find.scope.value || props.hasSelection)
 const isPlain = (event: KeyboardEvent) => !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
 function onFindKeydown(event: KeyboardEvent) {
   if (event.isComposing) return
@@ -196,10 +193,6 @@ defineExpose({
           <span class="find-count" :class="{ 'nothing-found': isNothingFound() }" role="status" data-test="find-count">{{ countText() }}</span>
           <button class="find-button" :aria-disabled="!hasMatches || undefined" :tabindex="hasMatches ? 0 : -1" :title="titled('previous', 'doc.find.previous')" data-test="find-previous" @click="hasMatches && find.step('backward')"><IconArrowUp16Regular /></button>
           <button class="find-button" :aria-disabled="!hasMatches || undefined" :tabindex="hasMatches ? 0 : -1" :title="titled('next', 'doc.find.next')" data-test="find-next" @click="hasMatches && find.step('forward')"><IconArrowDown16Regular /></button>
-          <button
-            class="find-button" :class="{ on: !!find.scope.value }" :aria-pressed="!!find.scope.value" :aria-disabled="!canScope || undefined" :tabindex="canScope ? 0 : -1"
-            :title="titled('inSelection', 'doc.find.inSelection')" data-test="find-in-selection" @click="canScope && find.toggleScope()"
-          ><span class="selection-lines" aria-hidden="true" /></button>
           <button v-if="canSearchNotes" class="find-button" :title="$t('fastDocView.searchNotesPlaceholder')" data-test="find-notes" @click="emit('searchNotes')"><IconLayoutRowTwoFocusBottom20Filled /></button>
           <button class="find-button" :title="$t('fastDocView.findReplace.close')" data-test="find-close" @click="emit('close')"><IconDismiss16Regular /></button>
         </div>
@@ -249,7 +242,7 @@ defineExpose({
   position: relative;
   display: flex;
   align-items: flex-start;
-  width: 220px;
+  width: 170px;
   min-width: 90px;
   flex-shrink: 1;
   box-sizing: border-box;
@@ -292,19 +285,12 @@ defineExpose({
 .find-button { width: 24px; height: 24px; }
 .find-option { width: 20px; height: 20px; margin-block: 1px; }
 .find-option svg, .find-button svg { width: 16px; height: 16px; }
-.find-option.on, .find-button.on { color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 18%, transparent); }
+.find-option.on { color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 18%, transparent); }
 .find-button[aria-disabled], .replace-button[aria-disabled] { opacity: 0.3; cursor: default; }
 .expand { height: auto; width: 18px; }
 [dir='ltr'] .closed-chevron { transform: scaleX(-1); }
-/* VS Code's "find in selection" icon: three lines of text */
-.selection-lines {
-  width: 12px;
-  height: 10px;
-  background: linear-gradient(currentColor, currentColor) 0 0 / 100% 2px no-repeat, linear-gradient(currentColor, currentColor) 0 50% / 100% 2px no-repeat,
-    linear-gradient(currentColor, currentColor) 0 100% / 60% 2px no-repeat;
-}
 .find-count {
-  min-width: 72px;
+  min-width: 56px;
   padding-inline: 4px;
   font-size: 12px;
   line-height: 24px;

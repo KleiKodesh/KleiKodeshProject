@@ -244,6 +244,8 @@ public sealed class Dispatcher(
                 }
                 case "fastDocViewParagraphLooks":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.ParagraphLooks(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewParagraphLooksArgs>(req.Args))));
+                case "fastDocViewEditHistory":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.EditHistory(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewEditHistoryArgs>(req.Args))));
                 case "fastDocViewQuickStyles":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.QuickStyles(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewQuickStylesArgs>(req.Args))));
                 case "fastDocViewNoteProperties":

@@ -21,7 +21,7 @@ const props = defineProps<{
   clickedAt: { x: number; y: number } | null
   prepareHtml: (html: string) => string
   send: (edits: FastDocViewNoteEdit[]) => Promise<boolean>
-  undo: (redo: boolean) => Promise<boolean>
+  undo: (redo: boolean, steps: number) => Promise<boolean>
   read: () => Promise<NoteContent | null>
   /** The note is being brought into view: it may take long, and is not missing meanwhile. */
   isRevealing: () => boolean
@@ -60,7 +60,7 @@ const model = useFastDocViewNoteField({
   content: props.content,
   prepareHtml: (html) => props.prepareHtml(html),
   send: (edits) => props.send(edits),
-  undo: (redo) => props.undo(redo),
+  undo: (redo, steps) => props.undo(redo, steps),
   read: () => props.read(),
   gone: () => emit('close'),
   changed: () => {

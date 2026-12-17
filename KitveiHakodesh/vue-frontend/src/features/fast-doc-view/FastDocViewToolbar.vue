@@ -7,7 +7,6 @@ import {
   IconLayoutRowTwo20Regular,
   IconLayoutRowTwoFocusBottom20Filled,
   IconSearch20Regular,
-  IconArrowSwap20Regular,
   IconDocumentPdf20Regular,
   IconTimeline20Filled,
   IconLayoutColumnTwoFocusRight20Filled,
@@ -30,7 +29,6 @@ import {
   IconSquareShadow20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import { revealFileInFolder } from '@/webview-host/bridge'
-import { useSettingsStore } from '@/stores/settingsStore'
 import PdfIconDropdown from '@/features/pdf-reader/PdfIconDropdown.vue'
 import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import IconPagedViewContinuous from '@/components/pagedView/IconPagedViewContinuous.vue'
@@ -47,11 +45,10 @@ import ConversionActionButton, { type ConversionActionState } from '@/components
 import { computed, ref, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
-import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import BookViewCleanTextCombo from '@/features/book-view/BookViewCleanTextCombo.vue'
 import ToolbarSplitDropdown from '@/components/ToolbarSplitDropdown.vue'
-import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
+import ContextMenu, { type ContextMenuItem, type ContextMenuLeafItem } from '@/components/ContextMenu.vue'
 import { choiceItems, submenuRow, useToolbarMoreMenu } from '@/composables/useToolbarMoreMenu'
 import { CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS } from '@/features/book-view/useBookViewToolbarOverflow'
 import ToolbarZoomBox from '@/components/ToolbarZoomBox.vue'
@@ -86,8 +83,6 @@ const props = defineProps<{
   zoomMin?: number
   pdfState: ConversionActionState
   searchVisible: boolean
-  /** The find bar is open with its replace row (the ribbon's replace button). */
-  replaceVisible?: boolean
   canOpenAsPdf: boolean
   /** The text column ignores the document's page width / margins (global setting). */
   ignoreMargins: boolean
@@ -106,7 +101,7 @@ const props = defineProps<{
   pagesSpread?: PagedSpreadMode
   /** The read-aloud panel is open (the book view's read aloud, shared). */
   readAloudOpen?: boolean
-  /** Drawn inside the notebook ribbon's More tab: three groups of two rows there, not docked to an edge and not dragged. */
+  /** Drawn inside the notebook ribbon's View tab: one row with how the page looks and Go to, not docked to an edge and not dragged. */
   embedded?: boolean
   /** The commentary panels around the document (DocumentCommentaryShell): their buttons. */
   commentaryPanels?: CommentaryPanelsControls | null
@@ -135,8 +130,6 @@ const emit = defineEmits<{
   openConvertedPdf: []
   openInDefaultApp: []
   toggleSearch: []
-  /** The find bar with its replace row (the ribbon's button). */
-  toggleReplace: []
   toggleReadAloud: []
   showDetails: []
   /** The ribbon's Next Footnote and its menu. */
@@ -179,11 +172,11 @@ function openViewMenu(event: MouseEvent) {
   void viewMenu.value?.showAtPosition(rect.left, rect.bottom + 3, rect.right)
 }
 const noteMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
-const noteMenuItems = computed<ContextMenuItem[]>(() => ([
+const noteMenuItems = computed<ContextMenuLeafItem[]>(() => ([
   ['nextFootnote', 'footnote', true], ['previousFootnote', 'footnote', false], ['nextEndnote', 'endnote', true], ['previousEndnote', 'endnote', false],
 ] as const).map(([key, kind, forward]) => ({ label: t(`fastDocView.footnotesGroup.goTo.${key}`), icon: forward ? drawn('down', IconArrowDown20Regular) : drawn('up', IconArrowUp20Regular), action: () => emit('goToNote', kind, forward) })))
 function openNoteMenu(event: MouseEvent) {
-  const rect = (event.currentTarget as HTMLElement).parentElement!.getBoundingClientRect()
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   void noteMenu.value?.showAtPosition(rect.left, rect.bottom + 3, rect.right)
 }
 const lowestZoom = computed(() => props.zoomMin ?? ZOOM_CONFIG.MIN)
@@ -221,8 +214,6 @@ const { t } = useI18n()
 /** The edit toggle of a file opened for reading. */
 const fileEditing = useFileEditing()
 /** The notebook's delete question (its view gives it); none for a document that is no notebook. */
-const shortcuts = useShortcutsStore()
-const replaceTitle = computed(() => { const keys = shortcuts.textFor('doc.replace'); return t('fastDocView.editingGroup.replace') + (keys ? ` (${keys})` : '') })
 /** The commentary panels' buttons, as the PDF toolbar's (right, bottom, left). */
 const commentaryButtons = computed(() => commentaryPanelButtons(props.commentaryPanels, t))
 
@@ -245,7 +236,7 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'section-jump', group: 'navigation', zone: 'center', width: 2 },
   { key: 'line-step', group: 'navigation', zone: 'center', width: 2 },
   // the Pages view's page box (as the PDF toolbar's "27 / 112", about 78px)
-  // the ribbon only: the next footnote, and its menu (previous, endnotes)
+  // the ribbon only: the Go to menu (next / previous footnote, endnote)
   { key: 'next-note', group: 'navigation', zone: 'center' },
   { key: 'page-box', group: 'navigation', zone: 'center', width: 78 / TOOLBAR_BUTTON_SIZE },
   { key: 'search', group: 'search', zone: 'center' },
@@ -261,62 +252,31 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'open-as-pdf', group: 'open', zone: 'end' },
   { key: 'open-in-default-app', group: 'open', zone: 'end' },
   { key: 'clean-text', group: 'view', zone: 'end' },
-  // the ribbon only (elsewhere the first two are always rows at the end of "more")
 ]
 /** First key = first to collapse into "more": other ways to open first, reading navigation last. */
 const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
   'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'pages-paper', 'pages-fit', 'pages-view', 'notes-sync', 'clean-text',
   'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'edit-file', 'commentaries', 'section-jump', 'line-step', 'toc',
 ]
-/** The same in the ribbon (the file's own commands are in its File menu): read aloud first, then how the page looks, the notes; moving about, zoom and find stay longest. */
-const RIBBON_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
-  'open-in-default-app', 'read-aloud', 'ignore-margins', 'pages-paper', 'clean-text', 'pages-view',
-  'notes-sync', 'pages-fit', 'next-note', 'section-jump', 'notes', 'page-box', 'zoom', 'search', 'line-step',
-]
+/** The ribbon's View tab: how the page looks, and the Go to menu; the rest is in the ribbon's tab strip and File menu. In its collapse order. */
+const RIBBON_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = ['ignore-margins', 'pages-paper', 'clean-text', 'pages-fit', 'pages-view', 'next-note']
 /** What the bar carries - navigation, search, zoom, the side panel and the notes pane. */
 const TOP_BAR_KEYS: ReadonlySet<FastDocToolbarKey> = new Set<FastDocToolbarKey>(['toc', 'commentaries', 'notes', 'notes-sync', 'section-jump', 'line-step', 'page-box', 'pages-fit', 'search', 'zoom', 'edit-file', 'clean-text'])
 /** Never on the docked bar (in the ribbon they are, "more" holds only what does not fit): always rows of "more", in this order. */
 const STATIC_MORE_KEYS: readonly FastDocToolbarKey[] = ['pages-view', 'pages-paper', 'ignore-margins', 'read-aloud', 'open-as-pdf', 'open-in-default-app']
 const onThisBar = (key: FastDocToolbarKey) => props.embedded || TOP_BAR_KEYS.has(key)
 
-// In the ribbon: parts of two rows with a line between them; an empty one is not drawn. A part is a run of buttons wrapped
-// into two rows ('wrap'), or two rows of its own (as wide as the wider one).
-type RibbonPart = 'layout' | 'move' | 'notes' | 'file'
-const RIBBON_PARTS: [RibbonPart, 'wrap' | 'rows', FastDocToolbarKey[][]][] = [
-  ['layout', 'wrap', [['pages-view', 'ignore-margins', 'pages-paper', 'clean-text']]],
-  ['move', 'rows', [['section-jump', 'line-step', 'page-box', 'next-note'], ['search', 'pages-fit', 'zoom']]],
-  ['notes', 'rows', [['notes'], ['notes-sync']]],
-  ['file', 'wrap', [['read-aloud']]],      // the file's own commands are in the ribbon's File menu (the page's fileMenuItems)
-]
-/** Pixels in the ribbon (26px buttons; the page box grows with the page count's digits), where not one button. */
-const RIBBON_WIDTHS: Partial<Record<FastDocToolbarKey, number>> = {
-  search: 57, 'pages-paper': 78, 'section-jump': 52, 'line-step': 52, zoom: 112, notes: 46, 'next-note': 43,
-}
-const RIBBON_PART_LINE = 9
-const ribbonWidthOf = (key: FastDocToolbarKey) => key === 'page-box' ? 75 + 7 * String(props.pageCount ?? 1).length : RIBBON_WIDTHS[key] ?? 26
-/** In the ribbon's single-line layout: every part one row. */
-const settingsStore = useSettingsStore()
-const singleRow = computed(() => !!props.embedded && settingsStore.fastDocViewRibbonLayout === 'single')
-const widthOfRow = (row: readonly FastDocToolbarKey[], shown: readonly FastDocToolbarKey[]) => row.reduce((sum, key) => sum + (shown.includes(key) ? ribbonWidthOf(key) : 0), 0)
-/** The columns a wrapped part needs for two rows. */
-const wrappedColumns = (row: readonly FastDocToolbarKey[], shown: readonly FastDocToolbarKey[]) => Math.ceil(widthOfRow(row, shown) / 26 / (singleRow.value ? 1 : 2))
-function ribbonLength(shown: readonly FastDocToolbarKey[]): number {
-  const parts = RIBBON_PARTS
-    .map(([, kind, rows]) => kind === 'wrap' ? 26 * wrappedColumns(rows[0]!, shown)
-      : singleRow.value ? rows.reduce((sum, row) => sum + widthOfRow(row, shown), 0) : Math.max(...rows.map((row) => widthOfRow(row, shown))))
-    .filter((width) => width > 0)
-  // in one row the 1px gaps between controls and the 4px between a part's rows count too (in two rows the bar's slack holds them)
-  const gaps = singleRow.value ? shown.length + 4 * RIBBON_PARTS.filter(([, kind]) => kind === 'rows').length : 0
-  return parts.reduce((sum, width) => sum + width, 0) + RIBBON_PART_LINE * Math.max(0, parts.length - 1) + gaps
-}
+/** Pixels in the ribbon, where not one 26px button. */
+const RIBBON_WIDTHS: Partial<Record<FastDocToolbarKey, number>> = { 'pages-paper': 78, 'next-note': 85 }
+/** The ribbon's row: its controls and the 1px gaps between them. */
+const ribbonLength = (shown: readonly FastDocToolbarKey[]) => shown.reduce((sum, key) => sum + (RIBBON_WIDTHS[key] ?? 26) + 1, 0)
 /** Read aloud lives in its own panel (ReadAloudPanel, shared with the book view); this button opens and closes it. */
 const readAloudSupported = typeof window !== 'undefined' && 'speechSynthesis' in window
 /** Must match each control's v-if, or the fit counts room for a control that is not drawn. */
 function isPresent(key: FastDocToolbarKey): boolean {
-  if (key === 'open-in-default-app' && props.embedded) return false
-  if (key === 'edit-file') return !props.embedded && !!fileEditing
-  if (key === 'next-note') return !!props.embedded
-  if (key === 'toc' && props.embedded) return false // always shown, over "more"
+  if (props.embedded) return RIBBON_OVERFLOW_ORDER.includes(key) && (key !== 'pages-fit' || props.pagesView)
+  if (key === 'next-note') return false
+  if (key === 'edit-file') return !!fileEditing
   if (!onThisBar(key)) return false
   if (key === 'page-box' || key === 'pages-fit') return props.pagesView
   if (key === 'notes' || key === 'notes-sync') return !props.pagesView
@@ -328,18 +288,10 @@ const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(comput
 const isVerticalToolbar = computed(() => toolbarPosition.value === 'left' || toolbarPosition.value === 'right')
 const { hasToolbarOverflow, overflowGroupStarts, overflowedInToolbarOrder, toolbarButtonVisible } = useGroupedToolbar(
   toolbarEl, TOOLBAR_ITEMS, props.embedded ? RIBBON_OVERFLOW_ORDER : TOOLBAR_OVERFLOW_ORDER, isPresent, isVerticalToolbar,
-  () => false, () => props.embedded ? (shown) => ribbonLength(shown) : null, // in the ribbon "more" is in the bar, right after its last control
+  () => false, () => props.embedded ? ribbonLength : null, // in the ribbon "more" is in the bar, right after its last control
 )
 /** In the ribbon the bar asks for the room all its controls take (and the fit's margin, not shown: taken back while all fit); a narrow window gives it less. */
 const ribbonWidth = computed(() => props.embedded ? { width: `${ribbonLength(TOOLBAR_ITEMS.map((item) => item.key).filter(isPresent)) + 6}px`, flex: '0 1 auto', marginInlineEnd: hasToolbarOverflow.value ? '0' : '-6px' } : undefined)
-const shownParts = computed(() => RIBBON_PARTS.filter(([, , rows]) => rows.some((row) => row.some((key) => isPresent(key) && toolbarButtonVisible(key)))).map(([part]) => part))
-/** A wrapped part's columns for what it shows now. */
-function partColumns(part: RibbonPart) {
-  if (!props.embedded || singleRow.value) return undefined
-  const row = RIBBON_PARTS.find(([name]) => name === part)![2][0]!
-  return { gridTemplateColumns: `repeat(${wrappedColumns(row, row.filter((key) => isPresent(key) && toolbarButtonVisible(key)))}, 26px)` }
-}
-const partClass = (part: RibbonPart) => props.embedded && { 'ribbon-part-empty': !shownParts.value.includes(part), 'ribbon-part-line': shownParts.value.indexOf(part) > 0 }
 /** What a control on the toolbar wears so it can collapse into "more". */
 function collapseAttrs(key: FastDocToolbarKey) {
   // a menu-only control is not drawn on the bar at all
@@ -427,8 +379,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         items.push({ icon: drawn('lastPage', IconPdfLastPage), label: t('bookView.toolbar.navigateToNextSection'), disabled: !props.hasHeadings, action: () => emit('navigateToNextSection') })
         break
       case 'search':
-        items.push({ type: 'checkbox', icon: drawn('search', IconSearch20Regular), label: t('fastDocView.search'), checked: props.searchVisible, onChange: () => { hide(); emit('toggleSearch') } })
-        if (props.embedded) items.push({ type: 'checkbox', icon: drawn('replace', IconArrowSwap20Regular), label: replaceTitle.value, checked: !!props.replaceVisible, onChange: () => { hide(); emit('toggleReplace') } })
+        items.push({ type: 'checkbox', icon: IconSearch20Regular, label: t('fastDocView.search'), checked: props.searchVisible, onChange: () => { hide(); emit('toggleSearch') } })
         break
       case 'read-aloud':
         if (readAloudSupported) items.push({ type: 'checkbox', icon: props.readAloudOpen ? drawn('readAloud', IconReadAloud20Filled) : drawn('readAloud', IconReadAloud20Regular), label: t('bookView.toolbar.readAloud'), title: readAloudTitle.value, checked: !!props.readAloudOpen, onChange: () => { hide(); emit('toggleReadAloud') } })
@@ -473,14 +424,14 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         else items.push({ icon: IconEdit20Regular, label: t('fastDocView.editFile.enable'), action: () => fileEditing?.start() })
         break
       case 'next-note':
-        items.push(...noteMenuItems.value)
+        items.push(submenuRow(t('fastDocView.footnotesGroup.nextMenu'), wordIcon('goTo'), noteMenuItems.value))
         break
       case 'open-in-default-app':
         items.push({ icon: drawn('wordDocument', WordDocumentGlyph), label: t('fastDocView.openInDefaultApp'), action: () => emit('openInDefaultApp') })
         break
     }
   }
-  // What is known about the open document: always here (in the ribbon: on its More tab).
+  // What is known about the open document: always here (in the ribbon: in its File menu).
   if (props.embedded) return items
   if (items.length) items.push({ type: 'separator' })
   const path = props.filePath
@@ -497,14 +448,14 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     class="fast-doc-view-toolbar reading-toolbar has-zones"
     :style="ribbonWidth"
     dir="rtl"
-    :class="[`toolbar-${toolbarPosition}`, { dragging: isDragging, embedded, 'single-row': singleRow }, 'has-overflow']"
+    :class="[`toolbar-${toolbarPosition}`, { dragging: isDragging, embedded }, 'has-overflow']"
     :title="isOverBackground ? $t('bookView.toolbar.dragHint') : undefined">
     <ToolbarDropPreview :active="isDragging" :style-obj="dropPreviewStyle" />
 
     <!-- Three zones (RTL), placed as the PDF toolbar's: the side panel, layout and text look at the start
          (right); navigation, search and zoom in the centre; the notes pane, read aloud and the file's other
          ways to open at the end (left). -->
-    <div class="tb-zone tb-zone-start" :class="partClass('layout')" :style="partColumns('layout')" data-toolbar-background>
+    <div class="tb-zone tb-zone-start" data-toolbar-background>
       <button
         v-if="!embedded"
         v-bind="collapseAttrs('toc')"
@@ -539,6 +490,10 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <component :is="viewOption.icon" />
       </button>
       <ContextMenu ref="viewMenu" :items="viewMenuItems(() => viewMenu?.hide())" />
+      <!-- in the ribbon the fit is here, in the View tab -->
+      <span v-if="pagesView && embedded" v-bind="collapseAttrs('pages-fit')" class="fdv-dropdown-host">
+        <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
+      </span>
       <!-- Ignore the document's page width / margins: the book view's reading-column width (global setting). -->
       <button
         v-bind="collapseAttrs('ignore-margins')"
@@ -563,9 +518,14 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       </span>
       <!-- in the ribbon the clean-text combo is here, with the page's look -->
       <BookViewCleanTextCombo v-if="embedded" :icon="wordIcon('cleanText')" ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
+      <span v-if="embedded" v-bind="collapseAttrs('next-note')" class="group-line" />
+      <button v-if="embedded" v-bind="collapseAttrs('next-note')" class="go-to-button" data-test="ribbon-next-footnote-menu" aria-haspopup="menu" @mousedown.prevent @click="openNoteMenu">
+        <IconWord name="goTo" class="go-to-icon dir-icon-ltr" />{{ $t('fastDocView.footnotesGroup.nextMenu') }}<IconChevronDown12Regular />
+      </button>
+      <ContextMenu v-if="embedded" ref="noteMenu" :items="noteMenuItems" />
       </div>
     </div>
-    <div class="tb-zone tb-zone-center" :class="partClass('move')" data-toolbar-background>
+    <div v-if="!embedded" class="tb-zone tb-zone-center" data-toolbar-background>
       <!-- As the PDF toolbar: first, previous, the page box, next, last. In the continuous view they are first section, previous
            line, next line, last section; in the Pages view they are first page, previous page, the page box, next page, last page. -->
       <div class="tb-row">
@@ -586,7 +546,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <component :is="drawn('previous', IconChevronRight20Regular)" class="dir-icon" />
       </button>
       <ToolbarPageBox
-        class="number-box"
+       
         v-if="pagesView"
         v-bind="collapseAttrs('page-box')"
         :page="pageNumber ?? 1"
@@ -610,24 +570,16 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       >
         <component :is="drawn('lastPage', IconPdfLastPage)" />
       </button>
-      <span v-if="embedded" v-bind="collapseAttrs('next-note')" class="group-line" />
-      <div v-if="embedded" v-bind="collapseAttrs('next-note')" class="ribbon-split">
-        <button class="ribbon-split-main" data-test="ribbon-next-footnote" :title="$t('fastDocView.footnotesGroup.nextFootnote')" @click="emit('goToNote', 'footnote', true)"><IconWord name="footnote" /></button>
-        <button class="ribbon-split-arrow" data-test="ribbon-next-footnote-menu" :title="$t('fastDocView.footnotesGroup.nextMenu')" aria-haspopup="menu" @mousedown.prevent @click="openNoteMenu"><IconChevronDown12Regular /></button>
-        <ContextMenu ref="noteMenu" :items="noteMenuItems" />
-      </div>
       </div>
       <div class="tb-row">
       <button
         v-bind="collapseAttrs('search')"
-        :class="{ active: searchVisible && !replaceVisible }"
+        :class="{ active: searchVisible }"
         :title="$t('fastDocView.search')"
         @click="emit('toggleSearch')"
       >
-        <component :is="drawn('search', IconSearch20Regular)" />
+        <IconSearch20Regular />
       </button>
-      <button v-if="embedded" v-bind="collapseAttrs('search')" :title="replaceTitle" data-test="ribbon-replace" :class="{ active: replaceVisible }" :aria-pressed="replaceVisible" @click="emit('toggleReplace')"><IconWord name="replace" /></button>
-      <span v-if="embedded" v-bind="collapseAttrs('search')" class="group-line" />
       <!-- the Pages view's fit (menu as the PDF toolbar's fit menu): left of search, beside zoom -->
       <span v-if="pagesView" v-bind="collapseAttrs('pages-fit')" class="fdv-dropdown-host">
         <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
@@ -642,9 +594,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         @pointerleave="zoomRepeat.stop"
         @pointercancel="zoomRepeat.stop"
       >
-        <component :is="drawn('zoomOut', IconZoomOut20Regular)" />
+        <IconZoomOut20Regular />
       </button>
-      <ToolbarZoomBox class="number-box" v-bind="collapseAttrs('zoom')" :value="zoom" :label="$t('pdfReader.zoomLevel')" @set="emit('setZoom', $event)" />
+      <ToolbarZoomBox v-bind="collapseAttrs('zoom')" :value="zoom" :label="$t('pdfReader.zoomLevel')" @set="emit('setZoom', $event)" />
       <button
         v-bind="collapseAttrs('zoom')"
         :title="zoomInTitle"
@@ -654,12 +606,12 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         @pointerleave="zoomRepeat.stop"
         @pointercancel="zoomRepeat.stop"
       >
-        <component :is="drawn('zoomIn', IconZoomIn20Regular)" />
+        <IconZoomIn20Regular />
       </button>
       </div>
     </div>
-    <div class="tb-zone tb-zone-end" data-toolbar-background>
-      <div class="tb-part" :class="partClass('notes')">
+    <div v-if="!embedded" class="tb-zone tb-zone-end" data-toolbar-background>
+      <div class="tb-part">
       <div class="tb-row">
       <!-- The notes split button (the clean-text combo's shared ToolbarSplitDropdown): the main half opens /
            closes the pane in the chosen place, the dropdown picks bottom / right / left (sides on a wide page only). -->
@@ -713,7 +665,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       </div>
       <div class="tb-row">
       <ConversionActionButton
-        v-if="!embedded && fileEditing"
+        v-if="fileEditing"
         v-bind="collapseAttrs('edit-file')"
         data-test="edit-file-enable"
         :state="fileEditing.state.value"
@@ -725,9 +677,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <IconEdit20Regular />
       </ConversionActionButton>
       <!-- the book view's clean-text combo (Ctrl+D): the same global setting and options dropdown; last on the docked bar, beside "more" -->
-      <BookViewCleanTextCombo v-if="!embedded" ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
+      <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
       <button
-        v-if="!embedded && readAloudSupported"
+        v-if="readAloudSupported"
         v-bind="collapseAttrs('read-aloud')"
         :class="{ active: readAloudOpen }"
         :title="readAloudTitle"
@@ -738,18 +690,8 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       </button>
       </div>
       </div>
-      <div class="tb-part ribbon-wrap" :class="partClass('file')" :style="partColumns('file')">
+      <div class="tb-part">
       <div class="tb-row">
-      <button
-        v-if="embedded && readAloudSupported"
-        v-bind="collapseAttrs('read-aloud')"
-        :class="{ active: readAloudOpen }"
-        :title="readAloudTitle"
-        @click="emit('toggleReadAloud')"
-      >
-        <component :is="drawn('readAloud', IconReadAloud20Filled)" v-if="readAloudOpen" />
-        <component :is="drawn('readAloud', IconReadAloud20Regular)" v-else />
-      </button>
       <!-- The same file through the Word -> PDF conversion, on request only: while it runs the
            button is an animated X that cancels it; when done a check that opens the PDF. -->
       <ConversionActionButton
@@ -768,7 +710,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       </ConversionActionButton>
       <!-- The file in whatever program the system opens it with (shell open, in the user's own process). -->
       <button
-        v-if="!embedded"
         v-bind="collapseAttrs('open-in-default-app')"
         class="fast-doc-view-open-in-default-app"
         :title="$t('fastDocView.openInDefaultApp')"
@@ -782,7 +723,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     <!-- "more": out of the flex flow, pinned to the toolbar's far end; shown once something collapsed
          (this toolbar has no row that lives only in "more"). In the ribbon: only while something does not fit, right after
          the last control shown (in the bar's own row: the room left over lies after it, at the ribbon's end). -->
-    <div class="tb-more-column" :class="{ 'in-ribbon': embedded, 'single-row': singleRow }">
+    <div class="tb-more-column" :class="{ 'in-ribbon': embedded }">
     <button
       v-if="!embedded || hasToolbarOverflow"
       ref="overflowButtonEl"
@@ -800,46 +741,28 @@ const moreItems = computed<ContextMenuItem[]>(() => {
 </template>
 
 <style scoped>
-/* the two rows of a group in the ribbon; on the docked bar no box of their own */
+/* names for the reader of this file only: no boxes of their own */
 .tb-row, .tb-part, .tb-more-column { display: contents; }
-.embedded .tb-part { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
-
-.tb-more-column.in-ribbon { --toolbar-button-size: 26px; min-width: 26px; display: flex; flex-direction: column; gap: 4px; margin-inline-start: 2px; }
-.embedded .number-box { margin-inline: 4px; }
-.embedded .ribbon-part-empty { display: none !important; }
-.embedded .ribbon-part-line { margin-inline-start: 4px; padding-inline-start: 4px; border-inline-start: 1px solid var(--border-color); }
-/* in the ribbon's tab: groups of two rows, a line between them, no edge line of its own, nothing to drag */
+/* in the ribbon's View tab: one row, no edge line of its own, nothing to drag */
 .reading-toolbar.embedded.has-zones.toolbar-top {
   --toolbar-button-size: 26px;
   justify-content: flex-start;
-  align-items: stretch;
   min-width: 0;
-  height: 56px;
+  height: 26px;
   padding: 0;
+  background: none; /* it reaches 6px past its controls (ribbonWidth) */
   cursor: default;
   touch-action: auto;
 }
 .reading-toolbar.embedded::after { display: none; }
-/* the ribbon's single-line layout: each part one row */
-.reading-toolbar.embedded.single-row.has-zones.toolbar-top { height: 26px; align-items: center; }
-.reading-toolbar.embedded.single-row .tb-zone { flex-direction: row; align-items: center; gap: 1px; }
-.reading-toolbar.embedded.single-row .tb-zone-start,
-.reading-toolbar.embedded.single-row .ribbon-wrap { display: flex; flex-direction: row; align-items: center; gap: 1px; }
-.embedded.single-row .tb-part { flex-direction: row; align-items: center; }
-.reading-toolbar.embedded.single-row .tb-row { justify-content: flex-start; gap: 1px; }
-.tb-more-column.in-ribbon.single-row { flex-direction: row; align-items: center; }
-.reading-toolbar.embedded.has-zones.toolbar-top { background: none; } /* it reaches 6px past its controls, over the next line (ribbonWidth) */
-.reading-toolbar.embedded .tb-zone { flex: 0 0 auto; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; min-width: 0; }
-.reading-toolbar.embedded .tb-zone-end { flex-direction: row; align-items: stretch; gap: 0; }
-/* each row packed from the start: the part as wide as its longer row, no gaps spread between buttons */
-.reading-toolbar.embedded .tb-row { display: flex; align-items: center; justify-content: flex-start; gap: 1px; height: 26px; }
-/* a part that is one run of buttons, from the right, wrapped into the second row (partColumns) */
-.reading-toolbar.embedded .tb-zone-start,
-.reading-toolbar.embedded .ribbon-wrap { display: grid; align-content: start; justify-content: start; gap: 4px 0; }
-.reading-toolbar.embedded .tb-zone-start .tb-row,
-.reading-toolbar.embedded .ribbon-wrap .tb-row,
+.reading-toolbar.embedded .tb-zone-start { flex: 0 0 auto; gap: 1px; min-width: 0; }
 .reading-toolbar.embedded .tb-zone-start .fdv-dropdown-host { display: contents; }
 .reading-toolbar.embedded .tb-zone .collapsible.collapsed { display: none; }
+/* a dropdown by its name (Go to), its icon before it */
+.embedded .go-to-button { width: 80px; padding: 0 4px; gap: 4px; font-size: 12px; white-space: nowrap; }
+.embedded .go-to-button svg { width: 12px; height: 12px; }
+.embedded .go-to-button .go-to-icon { width: 16px; height: 16px; }
+.tb-more-column.in-ribbon { --toolbar-button-size: 26px; display: flex; min-width: 26px; margin-inline-start: 2px; }
 .tb-more-column.in-ribbon .overflow-btn { position: static; transform: none; }
 .other-bar {
   display: none !important;

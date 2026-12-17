@@ -137,7 +137,6 @@
     "regex": "Use regular expression",
     "previous": "Previous match",
     "next": "Next match",
-    "inSelection": "Find in selection",
     "close": "Close (Escape)",
     "preserveCase": "Preserve case",
     "replace": "Replace",
@@ -213,6 +212,32 @@
   "ribbon": {
     "undo": "Undo (Ctrl+Z)",
     "redo": "Redo (Ctrl+Y)",
+    "history": {
+      "undoSeveral": "Undo several actions",
+      "redoSeveral": "Redo several actions",
+      "undoCount": "Undo 1 action | Undo {count} actions",
+      "redoCount": "Redo 1 action | Redo {count} actions",
+      "empty": "No actions",
+      "typed": "Typing \"{text}\"",
+      "steps": {
+        "Other": "Change",
+        "Typing": "Typing",
+        "Delete": "Delete",
+        "NewParagraph": "New paragraph",
+        "Paste": "Paste",
+        "Replace": "Replace",
+        "Format": "Font formatting",
+        "Style": "Style",
+        "Paragraph": "Paragraph formatting",
+        "List": "List",
+        "Sort": "Sort",
+        "InsertNote": "Insert note",
+        "Note": "Edit note",
+        "DeleteNote": "Delete note",
+        "InsertTable": "Insert table",
+        "Table": "Table change"
+      }
+    },
     "more": "More commands",
     "title": "Ribbon",
     "layout": {
@@ -230,9 +255,7 @@
       "layout": "Layout",
       "references": "References",
       "review": "Review",
-      "navigate": "Navigate",
-      "view": "View",
-      "more": "More"
+      "view": "View"
     }
   },
   "tableGroup": {
@@ -257,8 +280,7 @@
     "title": "Footnotes",
     "insertFootnote": "Insert Footnote",
     "insertEndnote": "Insert Endnote",
-    "nextFootnote": "Next Footnote",
-    "nextMenu": "Next Footnote options",
+    "nextMenu": "Go to",
     "goTo": {
       "nextFootnote": "Next Footnote",
       "previousFootnote": "Previous Footnote",
@@ -299,7 +321,7 @@
     "noMore": "No more notes of this kind in that direction"
   },
   "editingGroup": {
-    "replace": "Replace"
+    "findReplace": "Find and replace"
   },
   "clipboard": {
     "formatPainter": "Format Painter",

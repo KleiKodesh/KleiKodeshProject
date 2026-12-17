@@ -74,7 +74,7 @@ import { useFastDocViewContextMenu } from './useFastDocViewContextMenu'
 import { useFastDocViewSpelling } from './useFastDocViewSpelling'
 import { useFastDocViewFindReplace } from './useFastDocViewFindReplace'
 import { useVsCodeFind } from './useVsCodeFind'
-import { isEmptyRange, type FindRange } from './vsCodeFindPlaces'
+import type { FindRange } from './vsCodeFindPlaces'
 import VsCodeFindBar from './VsCodeFindBar.vue'
 import { IconArrowSwap16Regular } from '@iconify-prerendered/vue-fluent'
 import WordLinkTooltip from '@/features/book-view/lines/WordLinkTooltip.vue'
@@ -686,7 +686,6 @@ async function selectFound(range: FindRange, reveal: boolean) {
   if (mine !== landings) return
   const places: [FindRange['start'], FindRange['end']] = [range.start, range.end]
   editor.landOnMatch(places)
-  hasTextSelection.value = !isEmptyRange(range)
   if (reveal) revealInCenterIfOutsideViewport(places)
 }
 /** The block not drawn: brought into the view first (the Pages view through its block lookup), to be measured then. */
@@ -793,7 +792,8 @@ onMounted(async () => {
     void patchTabState({ fastDocViewBlockIndex: undefined, fastDocViewBlockOffset: undefined, fastDocViewToc: undefined, fastDocViewPositionFile: undefined, fastDocViewFile: filePath ?? undefined })
   }
   tocState.value = fileState?.fastDocViewToc
-  if (saved?.fastDocViewTocVisible) tocVisible.value = true
+  // a notebook just made opens as its draft stood: no side panel pushing the page aside under the typing
+  if (saved?.fastDocViewTocVisible && !props.editing?.startCaret) tocVisible.value = true
   if (fileState?.fastDocViewPendingSearch?.query) tocKeepsFocus.value = true
   if (saved?.fastDocViewNotesVisible != null) notesVisible.value = saved.fastDocViewNotesVisible
   if (saved?.fastDocViewNotesSync != null) notesSync.value = saved.fastDocViewNotesSync
@@ -1020,20 +1020,17 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
 useEventListener(editingHost, 'focusin', () => vsCodeFind?.dropMove())
 const vsCodeFindBar = ref<InstanceType<typeof VsCodeFindBar> | null>(null)
 const vsCodeFindShown = computed(() => !!vsCodeFind && searchVisible.value && usesVsCodeFind.value && !isNotesSearch.value)
-/** Text is selected (find in selection can be turned on), followed while the bar shows. */
-const hasTextSelection = ref(false)
-async function readHasTextSelection() {
-  const range = await editor?.findSelection()
-  hasTextSelection.value = !!range && !isEmptyRange(range)
-}
+/** Text selected while the bar shows is what is searched, as in Word (a selection being dragged: once it rests). */
+const followSelectionSoon = useDebounceFn(() => { if (vsCodeFindShown.value) void vsCodeFind?.takeScope() }, 150)
 useEventListener(() => hostWindow.document, 'selectionchange', () => {
   if (!vsCodeFindShown.value || !editingHost.value?.contains(hostWindow.document.activeElement)) return
-  void readHasTextSelection()
+  void followSelectionSoon()
   void vsCodeFind?.takeStartPosition()      // moved by the user: typing in the find box searches from there
 })
 /**
- * Ctrl+F and Ctrl+H (findController.ts StartFindAction, StartFindReplaceAction): find takes its text from the selection inside
- * a line or the word at the caret; replace from such a selection only, and then the replace field gets the focus.
+ * Ctrl+F and Ctrl+H (findController.ts StartFindAction, StartFindReplaceAction): text the user selected is what is searched (Word).
+ * Else find takes its text from the match still selected or the word at the caret; replace from such a match only, and then the
+ * replace field gets the focus.
  */
 function openVsCodeFind(kind: 'find' | 'replace') {
   if (!vsCodeFind || !editor) return
@@ -1041,15 +1038,14 @@ function openVsCodeFind(kind: 'find' | 'replace') {
   const isFresh = !vsCodeFindShown.value
   const held = editor.holdSelection()
   const wasFindFocused = vsCodeFindBar.value?.isFindFocused() ?? false
-  const isSelectionSeed = !!held && held[0].block === held[1].block && held[0].offset !== held[1].offset && !wasFindFocused
+  const isSelectionSeed = !!held && editor.isSelectionFound() && held[0].block === held[1].block && held[0].offset !== held[1].offset && !wasFindFocused
   searchMode.value = 'content'
   searchKeepsFocus.value = false
   searchVisible.value = true
   if (kind === 'replace') vsCodeFind.isReplaceVisible.value = true
-  void readHasTextSelection()
   const focusField = () => (kind === 'replace' && (wasFindFocused || isSelectionSeed) ? vsCodeFindBar.value?.focusReplace() : vsCodeFindBar.value?.focusFind())
   void nextTick(focusField)
-  if (kind === 'replace' && !isSelectionSeed) { void vsCodeFind.takeStartPosition(isFresh); return }
+  if (kind === 'replace' && !isSelectionSeed) { void vsCodeFind.takeStartPosition(isFresh).then(() => vsCodeFind.takeScope()); return }
   void vsCodeFind.seed(kind === 'find', isFresh).then(async (isFilled) => {
     await nextTick()
     if (isFilled && vsCodeFindBar.value?.isFindFocused()) vsCodeFindBar.value.focusFind()      // its new text selected
@@ -1061,14 +1057,14 @@ function enterVsCodeFind() {
   noteEditorRequest++      // a note still opening does not take it back
   if (!editor || !editingHost.value?.contains(hostWindow.document.activeElement)) return
   editor.holdSelection()
-  void vsCodeFind?.takeStartPosition()
+  void vsCodeFind?.takeStartPosition().then(() => vsCodeFind.takeScope())
 }
 // another text typed over a search result's query: the bar becomes the notebook's own, typed on in
 watch(usesVsCodeFind, (isOwn) => {
   if (isOwn && searchVisible.value && !isNotesSearch.value && !editingHost.value?.contains(hostWindow.document.activeElement)) void nextTick(() => vsCodeFindBar.value?.continueFind())
 })
 const VS_CODE_FIND_KEYS = ['doc.find.next', 'doc.find.previous', 'doc.find.nextSelection', 'doc.find.previousSelection', 'doc.find.matchCase', 'doc.find.wholeWord',
-  'doc.find.regex', 'doc.find.inSelection', 'doc.find.preserveCase', 'doc.find.replaceOne', 'doc.find.replaceAll'] as const
+  'doc.find.regex', 'doc.find.preserveCase', 'doc.find.replaceOne', 'doc.find.replaceAll'] as const
 /** The keys that work with the bar closed too: they open it. */
 const VS_CODE_FIND_OPENING_KEYS = ['doc.find.next', 'doc.find.nextSelection', 'doc.find.previousSelection'] as const
 function onVsCodeFindKey(event: KeyboardEvent): boolean {
@@ -1090,7 +1086,6 @@ function onVsCodeFindKey(event: KeyboardEvent): boolean {
     case 'doc.find.wholeWord': vsCodeFind.toggle('wholeWord', false); break
     case 'doc.find.regex': vsCodeFind.toggle('isRegex', false); break
     case 'doc.find.preserveCase': vsCodeFind.toggle('preserveCase', false); break
-    case 'doc.find.inSelection': void vsCodeFind.toggleScope(); break
     case 'doc.find.replaceOne': void vsCodeFind.replaceOne(); break
     case 'doc.find.replaceAll': void vsCodeFind.replaceAll(); break
   }
@@ -1112,23 +1107,16 @@ function openReplace() {
     if (search.query.value.trim()) replaceInputRef.value?.focus()
   })
 }
-const isReplaceShown = computed(() => searchVisible.value && !isNotesSearch.value && !!(usesVsCodeFind.value ? vsCodeFind?.isReplaceVisible.value : findReplace?.replaceVisible.value))
-/** The ribbon's two buttons: each opens the bar its way, changes it to that, or closes it when it is already so. */
+/** The search button: opens the find bar, or closes it (its replace row is opened inside it, or by Ctrl+H). */
 function toggleSearchBar() {
-  if (!searchVisible.value) openSearch()
-  else if (isReplaceShown.value) {
-    if (findReplace) findReplace.replaceVisible.value = false
-    if (vsCodeFind) vsCodeFind.isReplaceVisible.value = false
-  } else closeSearch()
-}
-function toggleReplaceBar() {
-  if (isReplaceShown.value) closeSearch()
-  else openReplace()
+  if (searchVisible.value) closeSearch()
+  else openSearch()
 }
 /** Undo and redo in the ribbon's tab strip, and the caret kept over a dialog. */
 const ribbonEditing = typing && findReplace ? {
-  undo: () => typing.undoInTurn(false),
-  redo: () => typing.undoInTurn(true),
+  undo: (steps?: number) => typing.undoInTurn(false, steps),
+  redo: (steps?: number) => typing.undoInTurn(true, steps),
+  history: () => typing.editHistory(),
   canUndo: typing.canUndo,
   canRedo: typing.canRedo,
   keepCaret: () => {
@@ -1140,6 +1128,7 @@ const ribbonEditing = typing && findReplace ? {
 const ribbonNotes = editor ? {
   insert: (kind: FastDocViewNoteKind) => insertNoteAtCaret(kind),
 } : null
+watch(fastDocument.error, (error) => { if (error) props.editing?.openFailed?.() })
 /** Insert > Table on the ribbon. */
 const ribbonTable = typing ? { insert: typing.insertTable, command: typing.applyTableCommand, insertColumn: typing.insertColumnAt, split: typing.splitCell, isInTable: typing.isInTable, isOverCells: typing.isOverCells } : null
 const notebookDelete = useNotebookDelete()
@@ -1339,7 +1328,7 @@ const notesSync = ref(true)
 type NotesPlace = 'bottom' | 'right' | 'left'
 const notesPlace = ref<NotesPlace>('bottom')
 const { width: pageWidth } = useHostElementSize(pageElement)
-/** The notebook's ribbon: the reading toolbar is drawn inside its More tab. */
+/** The notebook's ribbon: the reading toolbar is drawn inside its View tab. */
 const ribbonRef = ref<InstanceType<typeof FastDocViewRibbon> | null>(null)
 const canPlaceNotesBeside = computed(() => pageWidth.value >= 650)
 const effectiveNotesPlace = computed<NotesPlace>(() => (canPlaceNotesBeside.value ? notesPlace.value : 'bottom'))
@@ -1688,7 +1677,7 @@ const noteFieldOf = (note: EditedNote) => ({
   clickedAt: note.clickedAt,
   drawn: () => drawnNote(note),
   send: (edits: FastDocViewNoteEdit[]) => sendToNote(note, () => editor!.editNote(() => ({ block: note.block, ordinal: note.ordinal, noteId: note.noteId }), edits)),
-  undo: (redo: boolean) => editor!.undoInNote(redo),
+  undo: (redo: boolean, steps: number) => editor!.undoInNote(redo, steps),
   read: () => readEditedNote(note),
   isRevealing: () => revealsUnderWay > 0,
   onTyped: (composing: boolean) => props.editing?.noteTyped?.(composing),
@@ -2082,8 +2071,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
     >
     <template #default="{ toggle, open, canUseSidePanel }">
     <div class="fast-doc-view-frame reading-frame" :class="`toolbar-at-${toolbarPosition}`">
-    <!-- a notebook's ribbon is its toolbar: the reading toolbar is drawn in its More tab -->
-    <FastDocViewRibbon v-if="formatting" ref="ribbonRef" navigate :file-items="fileMenuItems" :side-open="tocVisible" @toggle-side="toggleToc" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" :paragraph="paragraph" :styles="styles" :table="ribbonTable" />
+    <!-- a notebook's ribbon is its toolbar: the reading toolbar is drawn in its View tab -->
+    <FastDocViewRibbon v-if="formatting" ref="ribbonRef" navigate :file-items="fileMenuItems" :side-open="tocVisible" @toggle-side="toggleToc" :search-open="searchVisible" @toggle-search="toggleSearchBar()" :zoom="{ text: zoom, notes: notesZoom, min: zoomMin }" @zoom-in="zoomBoth((current) => zoomIn(current, zoomMin))" @zoom-out="zoomBoth((current) => zoomOut(current, zoomMin))" :read-aloud-open="readAloudOpen" @toggle-read-aloud="toggleReadAloud" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" :paragraph="paragraph" :styles="styles" :table="ribbonTable" />
     <Teleport v-if="!formatting || ribbonRef?.navigateHost" :to="ribbonRef?.navigateHost" :disabled="!formatting">
     <FastDocViewToolbar
       v-if="formatting || toolbarVisible"
@@ -2133,8 +2122,6 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @open-converted-pdf="openConvertedPdf"
       @open-in-default-app="openInDefaultApp"
       :search-visible="searchVisible"
-      @toggle-replace="toggleReplaceBar()"
-      :replace-visible="isReplaceShown"
       @toggle-search="toggleSearchBar()"
       :read-aloud-open="readAloudOpen"
       @toggle-read-aloud="toggleReadAloud"
@@ -2216,7 +2203,6 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :query="search.query.value"
           :visible="vsCodeFindShown"
           :toolbar-position="toolbarPosition"
-          :has-selection="hasTextSelection"
           :can-search-notes="notesVisible && hasNotes"
           @close="closeSearch"
           @focus-text="editingHost?.focus({ preventScroll: true })"
@@ -2242,7 +2228,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           @next="onSearchStep('forward')"
           @prev="onSearchStep('backward')"
         >
-          <!-- editing mode: the replace row, opened by the ribbon's button and Ctrl+H (useFastDocViewFindReplace) -->
+          <!-- editing mode: the replace row, opened by Ctrl+H (useFastDocViewFindReplace) -->
           <template v-if="findReplace && findReplace.replaceVisible.value && !isNotesSearch" #below>
             <input ref="replaceInputRef" v-model="findReplace.replaceText.value" class="replace-input" type="text" spellcheck="false" autocomplete="off"
                    :placeholder="$t('fastDocView.findReplace.replacePlaceholder')" @keydown="onReplaceKeydown" />

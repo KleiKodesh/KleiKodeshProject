@@ -176,7 +176,6 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'doc.find.matchCase', group: 'textEditing', scope: 'docEditing', defaults: ['Alt+KeyC'], label: L + 'findMatchCase' },
   { id: 'doc.find.wholeWord', group: 'textEditing', scope: 'docEditing', defaults: ['Alt+KeyW'], label: L + 'findWholeWord' },
   { id: 'doc.find.regex', group: 'textEditing', scope: 'docEditing', defaults: ['Alt+KeyR'], label: L + 'findRegex' },
-  { id: 'doc.find.inSelection', group: 'textEditing', scope: 'docEditing', defaults: ['Alt+KeyL'], label: L + 'findInSelection' },
   { id: 'doc.find.preserveCase', group: 'textEditing', scope: 'docEditing', defaults: ['Alt+KeyP'], label: L + 'replacePreserveCase' },
   { id: 'doc.find.replaceOne', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Shift+Digit1'], label: L + 'replaceOneMatch' },
   { id: 'doc.find.replaceAll', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+Enter'], label: L + 'replaceAllMatches' },

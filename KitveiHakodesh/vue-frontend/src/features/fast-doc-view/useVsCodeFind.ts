@@ -9,6 +9,8 @@
  * - The matches are kept as places, at most MATCHES_LIMIT (VS Code's own limit); past it next / previous are searched from the
  *   selection on, and Replace All searches the document again for all of them.
  * - A replace is one service edit (`replaceEach`): one undo step.
+ * - Not VS Code's: find in selection has no button, it is Word's way (user): text the user selected is what is searched,
+ *   exactly as selected; nothing selected, the whole document. A match the find selected is no selection of the user's.
  */
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { useDebounceFn, useMutationObserver } from '@vueuse/core'
@@ -243,7 +245,7 @@ export function useVsCodeFind(options: {
     }
     isSearching.value = true
     const searched = query.value
-    await widenScope(isCurrent)
+    await keepScope(isCurrent)
     // a document longer than one step: the match to show does not wait for the count
     if (owesMove && !search.multiline && options.blockCount() > BLOCKS_PER_STEP) {
       const first = await searchNext(search, startPosition, isCurrent)
@@ -352,10 +354,12 @@ export function useVsCodeFind(options: {
     }
   }
 
-  const step = (direction: 'forward' | 'backward') => command('find', async () => {
+  /** `inSelection`: the user's selection is what is searched (not for the selected text itself, looked for in the document). */
+  const step = (direction: 'forward' | 'backward', inSelection = true) => command('find', async () => {
     // matchFindAction: an empty find box is filled from the text first
-    const seeded = query.value ? null : await selectionText(true)
+    const seeded = query.value || scope.value ? null : await selectionText(true)
     if (seeded) setQueryFromText(seeded)
+    else if (inSelection) await readScope()
     await upToDate()
     const selection = await selectionNow()
     if (direction === 'forward') await moveToNext(selection.end, textUnchanged())
@@ -393,6 +397,7 @@ export function useVsCodeFind(options: {
 
   /** replace: the match the selection sits on is replaced and the next one selected; else the next match is only selected. */
   const replaceOne = () => replacing('replace', async () => {
+    await readScope()
     await upToDate()
     const search = parseSearch(optionsNow())
     if (!search || matchCount.value === 0) return
@@ -416,6 +421,7 @@ export function useVsCodeFind(options: {
 
   /** replaceAll: every match in the scope (also past the limit), one edit; the selection stays on its text. */
   const replaceAll = () => replacing('replace all', async () => {
+    await readScope()
     await upToDate()
     const search = parseSearch(optionsNow())
     if (!search || matchCount.value === 0) return
@@ -437,8 +443,8 @@ export function useVsCodeFind(options: {
   })
 
   // ── find in selection ──
-  /** The scope kept on its text as the text changes; over several lines it is whole lines (research). */
-  async function widenScope(isCurrent: () => boolean) {
+  /** The scope kept on its text as the text changes (research). */
+  async function keepScope(isCurrent: () => boolean) {
     const now = scope.value
     if (!now) return
     const last = Math.max(0, options.blockCount() - 1)
@@ -449,18 +455,15 @@ export function useVsCodeFind(options: {
     if (!isCurrent()) throw new Superseded()
     start.offset = Math.min(startText.length, edgeAfterTyping(start.offset, false, now.startText, startText))
     end.offset = Math.min(endText.length, edgeAfterTyping(end.offset, true, now.endText, endText))
-    if (start.block !== end.block || linesText(startText).slice(start.offset, end.offset).includes('\n')) {
-      start.offset = lineBounds(startText, start.offset).start
-      end.offset = lineBounds(endText, end.offset).end
-    }
     scope.value = { start, end: comparePlaces(end, start) < 0 ? start : end, startText, endText }
   }
-  /** toggleSearchScope. */
-  const toggleScope = () => command('find in selection', async () => {
-    if (scope.value) scope.value = null
-    else {
-      const selection = await options.selection()
-      if (!selection || isEmptyRange(selection)) return
+  /** The scope is the user's selection, none when nothing is selected; a match the find selected changes nothing. True: the user has text selected. */
+  async function readScope(): Promise<boolean> {
+    if (options.isSelectionFound()) return false
+    const isSameText = textUnchanged()
+    const selection = await options.selection()
+    let next: typeof scope.value = null
+    if (selection && !isEmptyRange(selection)) {
       const end = { ...selection.end }
       // a selection that ends at a line's start ends with the line before
       const endsBefore = end.offset === 0 && end.block > selection.start.block
@@ -469,11 +472,24 @@ export function useVsCodeFind(options: {
       const endText = await textOf(end.block)
       if (endsBefore) end.offset = endText.length
       else if (end.offset > 0 && linesText(endText)[end.offset - 1] === '\n') end.offset--
-      if (samePlace(selection.start, end)) return
-      scope.value = { start: selection.start, end, startText, endText }
+      if (!samePlace(selection.start, end)) next = { start: selection.start, end, startText, endText }
     }
-    await research(true)
-  })
+    if (!isSameText()) throw new Superseded()
+    if (options.isSelectionFound()) return false      // a find selected its match meanwhile
+    if (next) startPosition = next.start
+    const now = scope.value
+    if (next ? !now || !sameRange(now, next) : now) {
+      scope.value = next
+      void research(owesMove)
+    }
+    return !!next
+  }
+  /** The user selected text, or no longer has any: the search follows (readScope). */
+  async function takeScope(): Promise<boolean> {
+    let isSelected = false
+    await command('find in selection', async () => { isSelected = await readScope() })
+    return isSelected
+  }
 
   // ── the text changed under the find: searched again after a pause ──
   const researchSoon = useDebounceFn(() => {
@@ -539,10 +555,11 @@ export function useVsCodeFind(options: {
     return wordAt(text.slice(line.start, line.end), selection.start.offset - line.start)
   }
   const setQueryFromText = (text: string) => { query.value = isRegex.value ? escapeRegExpCharacters(text) : text }
-  /** Ctrl+F / Ctrl+H: the start position taken (`isFresh`: the bar was closed), and the find box filled from the text; false when it was not (typed in meanwhile too). */
+  /** Ctrl+F / Ctrl+H: the start position taken (`isFresh`: the bar was closed), and the find box filled from the text; false when it was not (text selected to search in, or typed in meanwhile too). */
   async function seed(orWord: boolean, isFresh = false): Promise<boolean> {
     const before = query.value
     await takeStartPosition(isFresh)
+    if (await takeScope()) return false
     const text = await selectionText(orWord)
     if (!text || query.value !== before) return false
     setQueryFromText(text)
@@ -552,9 +569,13 @@ export function useVsCodeFind(options: {
   const stepToSelectionText = (direction: 'forward' | 'backward') => {
     void command('find', async () => {
       const text = await selectionText(true)
+      if (scope.value) {
+        scope.value = null
+        void research(false)
+      }
       if (text) setQueryFromText(text)
     })
-    return step(direction)
+    return step(direction, false)
   }
 
   function close() {
@@ -653,7 +674,7 @@ export function useVsCodeFind(options: {
   return {
     matchCase, wholeWord, isRegex, preserveCase, replaceText, isReplaceVisible, isReplacing, isSearching, error,
     matchCount, isLimited, position, currentMatch, scope, resultsQuery, matches, snippetOf, snippetVersion,
-    findHistory, replaceHistory, typeQuery, toggle, toggleScope, step, goTo, replaceOne, replaceAll, seed, stepToSelectionText, takeStartPosition, dropMove, close,
+    findHistory, replaceHistory, typeQuery, toggle, takeScope, step, goTo, replaceOne, replaceAll, seed, stepToSelectionText, takeStartPosition, dropMove, close,
   }
 }
 

@@ -64,7 +64,9 @@ export const FAST_DOC_VIEW_FILE_BUSY = 'FastDocViewFileBusy'
 
 export type FastDocViewEditAction =
   /** revert: the unsaved edits are dropped and the document closed (the user took the file's version); open it again */
-  | { action: 'start' | 'undo' | 'redo' | 'flush' | 'revert' }
+  | { action: 'start' | 'flush' | 'revert' }
+  /** steps: how many at once (a step picked in the undo list), one without it */
+  | { action: 'undo' | 'redo'; steps?: number }
   /** continuesUndoStep: the typing goes on, one undo step takes this edit back with the ones before it */
   /** clearFormat: the new text has no direct run formatting (typed after "Clear character formatting" at a caret) */
   /** a run format's fields: the new text gets them in the same edit (Word's caret formatting: Bold pressed at a caret) */
@@ -307,6 +309,17 @@ export interface FastDocViewQuickStyle {
   fontName: string | null
   /** the user's own style, not one of Word's: it can be renamed and deleted */
   isCustom?: boolean
+}
+
+export type FastDocViewEditStepKind = 'Other' | 'Typing' | 'Delete' | 'NewParagraph' | 'Paste' | 'Replace' | 'Format' | 'Style' | 'Paragraph'
+  | 'List' | 'Sort' | 'InsertNote' | 'Note' | 'DeleteNote' | 'InsertTable' | 'Table'
+/** One undo step: what it did, and for typing the text typed (its start). */
+export interface FastDocViewEditStep { kind: FastDocViewEditStepKind; text: string }
+/** The undo and redo lists, the next step first. */
+export interface FastDocViewEditHistory { undo: FastDocViewEditStep[]; redo: FastDocViewEditStep[] }
+export const NO_EDIT_HISTORY: FastDocViewEditHistory = { undo: [], redo: [] }
+export async function fastDocViewEditHistory(documentId: string): Promise<FastDocViewEditHistory> {
+  return (await serviceCall<FastDocViewEditHistory>('fastDocViewEditHistory', { documentId })) ?? NO_EDIT_HISTORY
 }
 
 export async function fastDocViewQuickStyles(documentId: string): Promise<FastDocViewQuickStyle[]> {

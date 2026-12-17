@@ -130,7 +130,7 @@ export function useAppTitleBarShortcuts(options: {
   /** Reader keys this handler answers; while another view is active they are still swallowed. */
   const READER_IDS: readonly string[] = [...BOOK_IDS, ...DOC_IDS]
   /** The notebook find's keys that act only while its bar shows (FastDocViewPage). */
-  const FIND_BAR_KEYS: readonly string[] = ['doc.find.previous', 'doc.find.matchCase', 'doc.find.wholeWord', 'doc.find.regex', 'doc.find.inSelection',
+  const FIND_BAR_KEYS: readonly string[] = ['doc.find.previous', 'doc.find.matchCase', 'doc.find.wholeWord', 'doc.find.regex',
     'doc.find.preserveCase', 'doc.find.replaceOne', 'doc.find.replaceAll']
   const APP_IDS = [
     ...WIDGET_ITEMS.map((w) => `widget.${w.id}`),

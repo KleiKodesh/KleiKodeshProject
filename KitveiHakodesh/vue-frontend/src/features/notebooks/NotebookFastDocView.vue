@@ -26,6 +26,7 @@ import { useTabStore } from '@/stores/tabStore'
 import { provideNotebookDelete, provideRibbonTab } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
 import type { FastDocViewRibbonContext } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
+import { paperSurface } from '@/components/pagedView/paperSurface'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { useNotebookDraftRibbon, type NotebookDraftLooks, type NotebookRibbonCommand } from './useNotebookDraftRibbon'
@@ -80,13 +81,40 @@ let draftFormatted = false
 const draftKey = ref(0)
 const draftElement = ref<HTMLElement | null>(null)
 /**
- * The draft's page as the Pages view will draw it: the template's A4 (NotebookTemplate.cs), zoomed as its 'auto' fit does
- * (pagedView.ts fitZoom: the page and a 16 px gap at each side, never over 100 %).
+ * The draft's page as the Pages view will draw it, so nothing moves at the hand-over: the template's A4 (NotebookTemplate.cs),
+ * at the zoom and on the paper this tab has (FastDocViewPage restores the same), a fit counted as the Pages view counts it
+ * (pagedView.ts fitZoom: the page and a 16 px gap at each side).
  */
-const DRAFT_PAGE_WIDTH = 11906 / 15, DRAFT_PAGE_GAP = 16
+const DRAFT_PAGE_WIDTH = 11906 / 15, DRAFT_PAGE_HEIGHT = 16838 / 15, DRAFT_PAGE_GAP = 16, DRAFT_PAGE_MARGIN = 96, TEXT_FIT_PADDING = 12
+const draftFit = ref<'auto' | 'width' | 'page' | 'text' | null>('auto')
+const draftOwnZoom = ref(1)
+const draftPaper = ref<string>()
+const draftTabStore = useTabStore()
+draftTabStore.getTabViewState(usePaneNavigation().activeTabId).then((saved) => {
+  if (!saved) return
+  const fit = saved.fastDocViewPagesFit
+  if (fit) draftFit.value = fit === 'manual' ? null : fit === 'actual' ? 'auto' : fit
+  else if (saved.fastDocViewZoom != null) draftFit.value = null
+  draftOwnZoom.value = (saved.fastDocViewZoom ?? 100) / 100
+  draftPaper.value = saved.fastDocViewPagesPaper
+}).catch((error) => console.error('[notebooks] reading the tab\'s zoom failed', error))
 const draftPages = ref<HTMLElement | null>(null)
-const { width: draftRoom } = useHostElementSize(draftPages)
-const draftZoom = computed(() => draftRoom.value > 0 ? Math.max(0.1, Math.min(1, draftRoom.value / (DRAFT_PAGE_WIDTH + 2 * DRAFT_PAGE_GAP))) : 1)
+const { width: draftRoom, height: draftRoomHeight } = useHostElementSize(draftPages)
+const draftZoom = computed(() => {
+  if (draftFit.value === null) return draftOwnZoom.value
+  if (draftRoom.value <= 0) return 1
+  const width = draftRoom.value / (DRAFT_PAGE_WIDTH + 2 * DRAFT_PAGE_GAP)
+  const zoom = draftFit.value === 'width' ? width
+    : draftFit.value === 'page' ? Math.min(width, draftRoomHeight.value / (DRAFT_PAGE_HEIGHT + 2 * DRAFT_PAGE_GAP))
+      : draftFit.value === 'text' ? draftRoom.value / (DRAFT_PAGE_WIDTH - 2 * DRAFT_PAGE_MARGIN + 2 * TEXT_FIT_PADDING)
+        : Math.min(width, 1)
+  return Math.min(5, Math.max(0.1, zoom))
+})
+const draftPaperLook = computed(() => paperSurface(draftPaper.value))
+/** The page coming up failed: its message shows, the draft over it does not. */
+const isDraftHidden = ref(false)
+/** Where the draft stands under the ribbon: kept there, over the page coming up, until the editor takes over. */
+const draftTop = ref(0)
 const settings = useSettingsStore()
 /** A press beside the page or under it: the caret at the draft's end, as a press on the page. */
 function focusDraft() {
@@ -98,7 +126,7 @@ let draftEdits: Promise<unknown> = Promise.resolve()
 let pendingDraftEdits = 0
 /** The page is being shown with the notebook just made: keys typed until its editor takes them are kept, then replayed. */
 /**
- * The hand-over runs (reactive: the draft stays mounted, unseen, and keeps the focus until the editor takes it - every
+ * The hand-over runs (reactive: the draft stays shown over the page coming up, and keeps the focus until the editor takes it - every
  * input reaches it as beforeinput, keyboards without keydown too (an IME, an on-screen keyboard, dictation)).
  */
 const handingOver = ref(false)
@@ -161,6 +189,7 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     noteProperties: () => notebook.noteProperties(),
     paragraphLooks: (block, offset, noteOrdinal) => notebook.paragraphLooks(block, offset, noteOrdinal),
     quickStyles: () => notebook.quickStyles(),
+    editHistory: () => notebook.editHistory(),
     settled: () => notebook.settled(),
     find: (options, fromBlock, maxBlocks) => notebook.find(options, fromBlock, maxBlocks),
     findPlaces: (options, blocks) => notebook.findPlaces(options, blocks),
@@ -176,6 +205,7 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
       return typed
     },
     ribbonReady: (ribbon) => { pageRibbon = ribbon },
+    openFailed: () => { isDraftHidden.value = true },
     handedOver: (caretPlaced) => {
       handedOver = true
       const pressed = pressedMeanwhile.splice(0)
@@ -360,6 +390,8 @@ function showMadeNotebook() {
 // timer, which dropped the keys typed after it (VS Code never drops a key: input goes to the model whenever it comes) -
 // and only for keys aimed at the notebook.
 function beginHandOver() {
+  isDraftHidden.value = false
+  draftTop.value = draftPages.value?.offsetTop ?? 0
   handingOver.value = true
   stopHandOverKeys?.()
   const stopListening = useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
@@ -527,17 +559,17 @@ function saveNow(event: KeyboardEvent) {
     <!-- the editor's ribbon over a notebook not made yet (same component and actions; a press makes the notebook) -->
     <FastDocViewRibbon
       v-if="!session && !notebook.isLoading.value && !props.location.filePath"
-      :formatting="draftRibbon.formatting" :clipboard="draftRibbon.clipboard" :editing="draftRibbon.editing" :notes="draftRibbon.notes" :paragraph="draftRibbon.paragraph" :styles="draftRibbon.styles" :table="draftRibbon.table"
+      preparing :formatting="draftRibbon.formatting" :clipboard="draftRibbon.clipboard" :editing="draftRibbon.editing" :notes="draftRibbon.notes" :paragraph="draftRibbon.paragraph" :styles="draftRibbon.styles" :table="draftRibbon.table"
     />
     <div
       v-if="(!session && !notebook.isLoading.value && !props.location.filePath) || handingOver"
-      ref="draftPages" class="notebook-draft-pages" :class="{ 'is-handing-over': handingOver }" @mousedown.self.prevent="focusDraft"
+      ref="draftPages" class="notebook-draft-pages" :class="{ 'is-handing-over': handingOver }" :style="handingOver ? { top: `${draftTop}px`, opacity: isDraftHidden ? 0 : 1 } : undefined" @mousedown.self.prevent="focusDraft"
     >
       <div
         ref="draftElement"
         class="notebook-draft word-document"
-        :class="{ 'is-empty': draft.length === 1 && !draft[0], flat: settings.fastDocViewFlatPages }"
-        :style="{ zoom: draftZoom }"
+        :class="[{ 'is-empty': draft.length === 1 && !draft[0], flat: settings.fastDocViewFlatPages }, draftPaperLook.class]"
+        :style="[{ zoom: draftZoom }, draftPaperLook.style]"
         :data-placeholder="$t('notebooks.editorPlaceholder')"
         contenteditable="true"
         spellcheck="true"
@@ -561,11 +593,11 @@ function saveNow(event: KeyboardEvent) {
   height: 100%;
   min-height: 0;
 }
-/* the draft while the editor comes up: unseen and untouchable, it only keeps the focus and takes the keys */
+/* the draft while the editor comes up: still seen, over the page being drawn under it (no blank, no zoom settling), untouchable; it keeps the focus and takes the keys */
 .notebook-draft-pages.is-handing-over {
   position: absolute;
   inset: 0;
-  opacity: 0;
+  z-index: 1;
   pointer-events: none;
 }
 /* the Pages view's look (PagedViewHost.vue, pagedView.ts): the paper follows the theme on the grey around it */
