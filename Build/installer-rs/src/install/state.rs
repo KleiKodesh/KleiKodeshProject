@@ -112,8 +112,9 @@ pub struct ExternalData {
     /// The app's registry section that names the folder.
     pub section: &'static str,
     pub title: crate::i18n::Text,
-    /// Shown to the user.
-    pub path: PathBuf,
+    /// Shown to the user: where the data is (an index may be in the folder chosen now and in
+    /// folders chosen before that a move could not empty).
+    pub paths: Vec<PathBuf>,
     /// What "delete" removes (each only if it is there).
     pub delete: Vec<PathBuf>,
     /// Ticked at first, and what silent uninstall does.
@@ -123,12 +124,15 @@ pub struct ExternalData {
 /// The items that exist on disk and lie outside the install folder. Read before the
 /// registry is wiped. Indexes: only the app's own subfolder inside the chosen folder (and the
 /// ".moving" one a killed cross-drive move leaves) - never the chosen folder itself, which may
-/// hold other files. Section / value / folder names are the app's (Core) - change them together.
+/// hold other files. The folder indexes also look in the folders chosen before (value
+/// "Previous", '|'-separated, Core UserSpaceFolderIndexLocations): a move that could not take
+/// an index along leaves it there. Section / value / folder names are the app's (Core) -
+/// change them together.
 pub fn external_data(layout: &Layout) -> Vec<ExternalData> {
     use crate::i18n::Text;
     let reg = Hkcu::new(layout);
-    let chosen = |section: &str, value: &str| {
-        let folder = reg.get_str(&format!(r"{APP_SETTINGS}\{section}"), value)?;
+    let read = |section: &str, value: &str| reg.get_str(&format!(r"{APP_SETTINGS}\{section}"), value).unwrap_or_default();
+    let absolute = |folder: &str| {
         let folder = PathBuf::from(folder.trim());
         folder.is_absolute().then_some(folder)
     };
@@ -136,24 +140,33 @@ pub fn external_data(layout: &Layout) -> Vec<ExternalData> {
     let mut items = Vec::new();
     for (section, sub, title) in [
         ("FtsIndex", "FtsIndex", Text::new("אינדקס החיפוש בספרייה", "Library search index")),
-        ("UserSpaceIndex", "UserSpaceIndexes", Text::new("אינדקסי החיפוש בקבצים שלי", "Search indexes of my files")),
-        ("HebrewBooksIndex", "HebrewBooksIndexes", Text::new("אינדקס החיפוש בהיברובוקס", "HebrewBooks search index")),
+        ("UserSpaceIndex", "UserSpaceIndexes", Text::new("אינדקסי החיפוש בקבצים אישיים", "Search indexes of personal files")),
+        ("HebrewBooksIndex", "HebrewBooksIndexes", Text::new("אינדקס החיפוש בהיברו-בוקס", "HebrewBooks search index")),
     ] {
-        let Some(folder) = chosen(section, "Folder") else { continue };
-        let index = folder.join(sub);
-        let moving = folder.join(format!("{sub}.moving"));
-        if outside(&index) && (index.is_dir() || moving.is_dir()) {
-            items.push(ExternalData { section, title, path: index, delete: vec![folder.join(sub), moving], delete_by_default: true });
+        let mut folders: Vec<PathBuf> = absolute(&read(section, "Folder")).into_iter().collect();
+        folders.extend(read(section, "Previous").split('|').filter_map(absolute));
+        let (mut paths, mut delete) = (Vec::new(), Vec::new());
+        for folder in folders {
+            let index = folder.join(sub);
+            let moving = folder.join(format!("{sub}.moving"));
+            if outside(&index) && (index.is_dir() || moving.is_dir()) && !paths.contains(&index) {
+                paths.push(index.clone());
+                delete.push(index);
+                delete.push(moving);
+            }
+        }
+        if !paths.is_empty() {
+            items.push(ExternalData { section, title, paths, delete, delete_by_default: true });
         }
     }
     // The user's own books folder: whole folder or nothing, and kept unless asked.
-    if let Some(books) = chosen("HebrewBooks", "LocalFolder") {
+    if let Some(books) = absolute(&read("HebrewBooks", "LocalFolder")) {
         if outside(&books) && books.is_dir() {
             items.push(ExternalData {
                 section: "HebrewBooks",
-                title: Text::new("ספרי היברובוקס שהורדו (מחק את התיקייה וכל מה שבה)", "Downloaded HebrewBooks books (delete the folder and everything in it)"),
+                title: Text::new("ספרי היברו-בוקס שהורדו (מחק את התיקייה וכל מה שבה)", "Downloaded HebrewBooks books (delete the folder and everything in it)"),
                 delete: vec![books.clone()],
-                path: books,
+                paths: vec![books],
                 delete_by_default: false,
             });
         }
@@ -179,27 +192,37 @@ fn delete_external(paths: &[PathBuf]) {
 
 /// Everything the product and its older versions kept in HKCU, for a full uninstall.
 /// `delete_outside`: the chosen folders outside the install folder to delete (see `external_data`).
-/// `keep_data_locations`: a clean install keeps where the folder indexes and the HebrewBooks books are (their folders are kept
-/// on disk), so the new install still finds them and a later uninstall can still offer to delete them.
-pub fn forget_everything(layout: &Layout, delete_outside: &[PathBuf], keep_data_locations: bool) {
+/// Where data that is still on disk afterwards lives (data the user kept, or a clean install
+/// left) stays saved, so the next install finds it and a later uninstall can still offer it.
+pub fn forget_everything(layout: &Layout, delete_outside: &[PathBuf]) {
     let reg = Hkcu::new(layout);
+    let data = external_data(layout);
     delete_external(delete_outside);
-    const SETTINGS: &str = r"Software\VB and VBA Program Settings\KitveiHakodesh";
-    // (section, value) pairs the app (Core UserSpaceFolderIndexLocations, AppSettingsRegistry) reads - change them together.
-    const KEPT: [(&str, &str); 3] = [("UserSpaceIndex", "Folder"), ("HebrewBooksIndex", "Folder"), ("HebrewBooks", "LocalFolder")];
-    let kept: Vec<(&str, &str, String)> = if keep_data_locations {
-        KEPT.iter()
-            .filter_map(|(section, name)| reg.get_str(&format!(r"{SETTINGS}\{section}"), name).filter(|v| !v.is_empty()).map(|v| (*section, *name, v)))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    // (section, values) the app (Core SeforimDbFtsIndexFolder, UserSpaceFolderIndexLocations,
+    // AppSettingsRegistry) reads - change them together.
+    let values: &[(&str, &[&str])] = &[
+        ("FtsIndex", &["Folder"]),
+        ("UserSpaceIndex", &["Folder", "Previous"]),
+        ("HebrewBooksIndex", &["Folder", "Previous"]),
+        ("HebrewBooks", &["LocalFolder"]),
+    ];
+    let mut kept: Vec<(String, &str, String)> = Vec::new();
+    for item in data.iter().filter(|d| d.delete.iter().any(|p| p.exists())) {
+        let key = format!(r"{APP_SETTINGS}\{}", item.section);
+        for (_, names) in values.iter().filter(|(section, _)| *section == item.section) {
+            for name in names.iter() {
+                if let Some(value) = reg.get_str(&key, name).filter(|v| !v.is_empty()) {
+                    kept.push((key.clone(), name, value));
+                }
+            }
+        }
+    }
     reg.delete_tree(UNINSTALL_KEY);
     reg.delete_tree(STATE_KEY);
     for app in [PRODUCT_KEY, "ZayitApp", "KitveiHakodesh"] {
         reg.delete_tree(&format!(r"Software\VB and VBA Program Settings\{app}"));
     }
-    for (section, name, value) in kept {
-        let _ = reg.set_str(&format!(r"{SETTINGS}\{section}"), name, &value);
+    for (key, name, value) in kept {
+        let _ = reg.set_str(&key, name, &value);
     }
 }

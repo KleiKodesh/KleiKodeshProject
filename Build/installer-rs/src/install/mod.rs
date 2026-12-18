@@ -236,7 +236,7 @@ fn remove_previous_install(layout: &Layout, reporter: &dyn Reporter) -> Result<(
     // As before: only the library index outside the install folder goes; the user-space and
     // HebrewBooks data stay (updates and Modify never delete them).
     let library_index: Vec<_> = state::external_data(layout).into_iter().filter(|d| d.section == "FtsIndex").flat_map(|d| d.delete).collect();
-    state::forget_everything(layout, &library_index, true);
+    state::forget_everything(layout, &library_index);
     // Never stop here: something still holding a file (our own program that did not exit, a
     // folder in use) is ended or waited out, and what is still locked after that is left for
     // the fresh files to overwrite (extraction keeps a locked file as it is).
@@ -347,7 +347,7 @@ fn uninstall(layout: &Layout, delete_outside: &[std::path::PathBuf], reporter: &
     kitvei::unregister(layout);
     tutor::unregister(layout);
     calendar::unregister(layout);
-    state::forget_everything(layout, delete_outside, false);
+    state::forget_everything(layout, delete_outside);
     for dir in layout.start_menu_dirs() {
         let _ = std::fs::remove_dir(dir);
     }

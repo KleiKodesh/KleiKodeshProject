@@ -902,13 +902,16 @@ impl<'a> P<'a> {
             self.tr("הוסיפו או הסירו רכיבים, תקנו את ההתקנה או הסירו את כלי קודש.", "Add or remove parts, repair the installation, or remove Klei Kodesh."),
             false,
         )];
-        for (i, p) in app.products.iter().enumerate() {
+        // Confirming an uninstall that found data outside the install folder: the data list takes the products' place (the page
+        // has no scrolling, and nothing is being chosen among the products now).
+        let asking_external = app.confirm_uninstall && !app.external.is_empty();
+        for (i, p) in app.products.iter().enumerate().filter(|_| !asking_external) {
             let title = if p.installed { format!("{}{}", p.title, self.tr(" (מותקן)", " (installed)")) } else { p.title.clone() };
             let detail = if p.available { &p.description } else { &p.note };
             v.push(self.check_row(&title, detail, &p.size, Some(p.id), p.available, p.selected, Act::Product(i)));
         }
         // The calendar app is a Kitvei Hakodesh option; once installed (or ticked) it is listed too.
-        if app.calendar_installed || app.calendar_selected {
+        if !asking_external && (app.calendar_installed || app.calendar_selected) {
             v.push(self.check_row(
                 if app.calendar_installed { self.tr("לוח שנה (מותקן)", "Calendar (installed)") } else { self.tr("לוח שנה", "Calendar") },
                 self.tr(
@@ -932,12 +935,14 @@ impl<'a> P<'a> {
         if !self.en && app.addin_selected {
             opts.push(self.button("אפשרויות התוסף", false, true, 70.0, Act::AddinOptions(Page::Manage)));
         }
-        v.push(Node::hbox(8.0, NONE, if self.en { Align::Start } else { Align::End }, opts));
-        if app.kitvei_installed && !app.kitvei_selected {
-            v.push(self.kitvei_removal_notice(0.0));
+        if !asking_external {
+            v.push(Node::hbox(8.0, NONE, if self.en { Align::Start } else { Align::End }, opts));
+            if app.kitvei_installed && !app.kitvei_selected {
+                v.push(self.kitvei_removal_notice(0.0));
+            }
+            v.push(Node::rect().vstretch(1.0));
         }
-        v.push(Node::rect().vstretch(1.0));
-        if app.confirm_uninstall && !app.external.is_empty() {
+        if asking_external {
             v.push(
                 t_(self.tr("נתונים שנשמרו מחוץ לתיקיית ההתקנה - לסמן כדי למחוק:", "Data saved outside the install folder - tick to delete:"), 12.5, t.text)
                     .align(self.start())
@@ -945,8 +950,10 @@ impl<'a> P<'a> {
                     .node(),
             );
             for (i, (d, on)) in app.external.iter().enumerate() {
-                v.push(self.check_row(d.title.get(self.en), &d.path.display().to_string(), "", None, true, *on, Act::External(i)));
+                let paths = d.paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
+                v.push(self.check_row(d.title.get(self.en), &paths, "", None, true, *on, Act::External(i)));
             }
+            v.push(Node::rect().vstretch(1.0));
         }
         if app.confirm_uninstall {
             v.push(
