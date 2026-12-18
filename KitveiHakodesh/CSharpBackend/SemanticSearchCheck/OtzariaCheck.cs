@@ -7,7 +7,7 @@ using KitveiHakodesh.Core.SemanticSearch;
 /// </summary>
 static class OtzariaCheck
 {
-    public static async Task<int> Run(OtzariaSemanticModel model, string dbPath, string indexDir, string queriesFile, string? extraLibrary = null)
+    public static async Task<int> Run(OtzariaSemanticModel? model, string dbPath, string indexDir, string queriesFile, string? extraLibrary = null)
     {
         // An extra library makes the index a merged one (the path users with added libraries take).
         if (extraLibrary != null) Console.WriteLine($"extra library slot {KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibraries.Add(extraLibrary, "extra").Slot}");
@@ -34,7 +34,10 @@ static class OtzariaCheck
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh-check");
         var lib = new SemanticSearchLibrary(http, () => fts);
-        if (model == OtzariaSemanticModel.Preferred)
+        // null: the app's own choice and download (standalone: where the app keeps its files); a model: tandem, as Otzaria leaves it.
+        bool appChoice = model == null;
+        model ??= OtzariaSemanticModel.Preferred;
+        if (appChoice)
         {
             // As the app does it: the fresh install's choice, the model Otzaria's catalog names.
             await lib.CheckForUpdatesAsync(default, dbPath);

@@ -1,14 +1,21 @@
 # Checks semantic search on Windows (KitveiHakodesh/CSharpBackend/SemanticSearchCheck): installs Pardes's
 # pack the way the app does, compares token ids, query vectors and k-NN hits with the Linux reference that
 # matched Pardes, and runs the Nakdan model on the same ONNX Runtime.
+# Live end to end (real downloads, models, vectors, searches) in both modes: standalone (the app downloads and
+# installs itself: Pardes's pack beside the app in `check`, Otzaria's catalog choice in `otzaria` model app) and
+# tandem (files another app left: Pardes's own folder in `pardes-pack`, Otzaria's sets in `otzaria` meivin / daas).
+# Weekly, on semantic code or engine pin changes, and by hand.
 #   gh workflow run semantic-search-check.yml --ref <branch>
 
 name: Semantic search check
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "41 1 * * 0"
   push:
     paths:
+      - KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
       - KitveiHakodesh/CSharpBackend/SemanticSearchCheck/**
       - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SemanticSearch/**
       - .github/workflows/semantic-search-check.yml
@@ -192,6 +199,8 @@ jobs:
           - { model: meivin, merged: true }
           # Otzaria's newer model: its vectors (in two parts) put where Otzaria keeps them, searched by the app.
           - { model: daas, merged: false }
+          # Standalone: the app's own choice from Otzaria's catalog, downloaded and installed by the app.
+          - { model: app, merged: false }
     steps:
       - uses: actions/checkout@v7
         with:
