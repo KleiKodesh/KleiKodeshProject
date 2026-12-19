@@ -105,16 +105,26 @@ export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, fi
     await page.waitForTimeout(1500)
     const out = []
     for (let round = 1; round <= ROUNDS; round++) {
-      if (session && round === ROUNDS) { await session.send('Profiler.enable'); await session.send('Profiler.start') }
+      const profiled = async (name, run) => {
+        if (!session || round !== ROUNDS) return run()
+        await session.send('Profiler.enable')
+        await session.send('Profiler.setSamplingInterval', { interval: 200 })
+        await session.send('Profiler.start')
+        try { return await run() }
+        finally {
+          const { profile } = await session.send('Profiler.stop')
+          fs.writeFileSync(profileTo.replace(/(\.cpuprofile)?$/, `-${name}.cpuprofile`), JSON.stringify(profile))
+          logProfile(name, profile)
+        }
+      }
       await page.locator(REPLACE_INPUT).first().focus()
-      const all = await timed('Control+Alt+Enter', find, replace)
-      if (session && round === ROUNDS) fs.writeFileSync(profileTo, JSON.stringify((await session.send('Profiler.stop')).profile))
+      const all = await profiled('replaceAll', () => timed('Control+Alt+Enter', find, replace))
       result(`replaceAll.${round}`, JSON.stringify(all))
       await page.waitForTimeout(1000)
       await page.evaluate(() => document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])').focus())
-      const undo = await timed('Control+z', replace, find).catch((e) => { throw new Error(`undo: ${e.message}`) })
+      const undo = await profiled('undo', () => timed('Control+z', replace, find)).catch((e) => { throw new Error(`undo: ${e.message}`) })
       await page.waitForTimeout(1000)
-      const redo = await timed('Control+y', find, replace).catch((e) => { throw new Error(`redo: ${e.message}`) })
+      const redo = await profiled('redo', () => timed('Control+y', find, replace)).catch((e) => { throw new Error(`redo: ${e.message}`) })
       await page.waitForTimeout(1000)
       await timed('Control+z', replace, find)
       await page.waitForTimeout(1000)
@@ -123,4 +133,33 @@ export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, fi
     }
     return `shown after (Replace All/undo/redo): ${out.join(', ')} ms`
   }, 900_000)
+}
+
+/** The profile's heaviest functions (self and with what they call), as PROFILE lines in the log. */
+function logProfile(name, profile, top = 30) {
+  const byId = new Map(profile.nodes.map((node) => [node.id, node]))
+  const parent = new Map()
+  for (const node of profile.nodes) for (const child of node.children ?? []) parent.set(child, node.id)
+  const label = (node) => {
+    const f = node.callFrame
+    return `${f.functionName || '(anonymous)'} ${(f.url || '').split('/').pop()}:${f.lineNumber + 1}:${f.columnNumber + 1}`
+  }
+  const self = new Map(), total = new Map()
+  for (let i = 0; i < profile.samples.length; i++) {
+    const ms = (profile.timeDeltas[i + 1] ?? 0) / 1000
+    let node = byId.get(profile.samples[i])
+    if (!node) continue
+    self.set(label(node), (self.get(label(node)) ?? 0) + ms)
+    const seen = new Set()
+    for (let id = node.id; id !== undefined; id = parent.get(id)) {
+      const one = label(byId.get(id))
+      if (seen.has(one)) continue
+      seen.add(one)
+      total.set(one, (total.get(one) ?? 0) + ms)
+    }
+  }
+  const list = (map) => [...map].filter(([key]) => !/^\((root|idle|program|garbage collector)\)/.test(key)).sort((a, b) => b[1] - a[1]).slice(0, top)
+  for (const [key, ms] of list(self)) console.log(`PROFILE ${name} self ${ms.toFixed(1)}ms ${key}`)
+  for (const [key, ms] of list(total)) console.log(`PROFILE ${name} total ${ms.toFixed(1)}ms ${key}`)
+  for (const key of ['(garbage collector)', '(program)', '(idle)']) console.log(`PROFILE ${name} self ${(self.get(key + ' :0:0') ?? 0).toFixed(1)}ms ${key}`)
 }
