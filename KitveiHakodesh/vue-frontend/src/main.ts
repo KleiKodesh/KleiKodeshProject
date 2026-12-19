@@ -31,6 +31,7 @@ import { checkAndExecPendingDbSwitchCleanup } from './webview-host/dbSwitchClean
 import { followWipesInOtherPages } from './webview-host/wipesInOtherPages'
 import { installBrowserPersistenceFlush, installHostPersistenceFlush } from './webview-host/persistenceFlush'
 import { whenStartupContentDrawn } from './webview-host/serviceIdle'
+import { startupCalls, stopStartupCallLog } from './webview-host/serviceClient'
 import { installTabMoveHost, markLocalFileRestoreReady } from './webview-host/tabMove'
 import { onDetachedWindowOpened, onNextHostFrame } from './composables/detachedWindow/hostWindow'
 import { hostDiagLog } from './webview-host/hostDiagLog'
@@ -162,6 +163,9 @@ if (hasHostBridge) {
   // 'appReady' would show the restored view empty while its content is still loading.
   void whenStartupContentDrawn().then(() => {
     performance.mark('kh:contentReady')
+    stopStartupCallLog()
+    // The speed rig reads the calls the startup waited on (e2e-hosted/speed-audit.mjs).
+    ;(window as { __khStartupCalls?: typeof startupCalls }).__khStartupCalls = startupCalls
     window.chrome?.webview?.postMessage({ id: '0', action: 'contentReady' })
   })
 }

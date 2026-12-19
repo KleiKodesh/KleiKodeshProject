@@ -235,11 +235,22 @@ export async function serviceCall<T = unknown>(
   signal?: AbortSignal,
 ): Promise<T> {
   serviceCallStarted()
+  const t0 = performance.now()
   try {
     return await serviceCallCore<T>(op, args, signal)
   } finally {
     serviceCallEnded()
+    noteStartupCall(op, t0)
   }
+}
+
+/** Every service call made before the first content is drawn (op, start, ms), for the speed rig;
+ *  recording ends at contentReady (stopStartupCallLog), so the list stays small. */
+export const startupCalls: { op: string; at: number; ms: number }[] = []
+let startupCallLogOpen = true
+export function stopStartupCallLog(): void { startupCallLogOpen = false }
+function noteStartupCall(op: string, t0: number): void {
+  if (startupCallLogOpen) startupCalls.push({ op, at: Math.round(t0), ms: Math.round(performance.now() - t0) })
 }
 
 async function serviceCallCore<T>(op: string, args: object, signal?: AbortSignal): Promise<T> {
@@ -412,7 +423,8 @@ export async function* serviceStream<T = unknown>(
   signal?: AbortSignal,
 ): AsyncGenerator<T, void, void> {
   if (typeof window.__webviewAction === 'function') {
-    yield* hostedRelayStream<T>(op, args, signal)
+    const t0 = performance.now()
+    try { yield* hostedRelayStream<T>(op, args, signal) } finally { noteStartupCall('stream ' + op, t0) }
     return
   }
   console.debug(`[service] -> stream ${op}`, args)
