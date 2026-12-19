@@ -675,5 +675,32 @@
     "moveKeep": "Leave them where they are",
     "moveSkipped": "{moved} notebooks moved. {skipped} stayed in {from} (already in the new folder, or open in another program).",
     "moveFailed": "The notebooks could not be moved: {error}"
+  },
+  "notebookBackup": {
+    "label": "Back up to Google Drive",
+    "hint": "A copy of every notebook is kept in your Google Drive, in its own folder for this computer. Nothing in Drive ever changes your notebooks.",
+    "connect": "Connect Google Drive",
+    "waitingForBrowser": "Waiting for the browser…",
+    "denied": "Google Drive was not connected (access was not allowed).",
+    "signInFailed": "Google Drive was not connected: {error}",
+    "runNow": "Back up now",
+    "disconnect": "Disconnect",
+    "running": "Backing up…",
+    "lastSent": "Last backup {when}: {count} notebooks sent.",
+    "lastNothing": "Last backup {when}: all notebooks were already backed up.",
+    "lastFailed": "The backup at {when} failed: {error}",
+    "lastSkipped": "{count} notebooks were open in another program and will be backed up next time.",
+    "lastErrors": "{count} notebooks could not be backed up; see the log.",
+    "restoreLabel": "Restore from Google Drive",
+    "restoreHint": "Brings back notebooks this folder lacks. A notebook you already have is never replaced: a different backup copy is saved beside it.",
+    "showBackups": "Show backups",
+    "noBackups": "There are no backups in this Google Drive yet.",
+    "restoreThis": "Restore this computer's backup ({computer})",
+    "restoreFrom": "Restore from {computer}",
+    "restoreTitle": "Restore notebooks?",
+    "restoreDesc": "Copy the notebooks backed up from {computer} into\n{folder}?\nNo notebook there will be replaced.",
+    "restoreConfirm": "Restore",
+    "restoreDone": "{restored} notebooks restored. {beside} saved beside a notebook with other content. {same} were already here.",
+    "restoreFailed": "The notebooks could not be restored: {error}"
   }
 }

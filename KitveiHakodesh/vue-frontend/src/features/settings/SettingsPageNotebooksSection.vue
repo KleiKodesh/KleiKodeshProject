@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
 import SettingRow from './SettingRow.vue'
 import SettingsPagePathField from './SettingsPagePathField.vue'
+import SettingsPageNotebookBackupRows from './SettingsPageNotebookBackupRows.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import AlertDialog from '@/components/AlertDialog.vue'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -67,6 +68,7 @@ function keepThere() {
         @commit="choose"
       />
     </SettingRow>
+    <SettingsPageNotebookBackupRows />
 
     <ConfirmDialog
       v-if="pending"

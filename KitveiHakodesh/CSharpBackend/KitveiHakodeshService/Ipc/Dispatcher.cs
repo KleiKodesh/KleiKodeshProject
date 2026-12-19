@@ -274,6 +274,25 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<global::KitveiHakodesh.Core.Notebooks.NotebooksMoveArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Notebooks.NotebookFiles.MoveTo(a), ct)));
                 }
+                // Notebook backup to Google Drive (one-way; Core NotebookBackupCommands): status, connect, disconnect, back up, restore.
+                case "notebookBackupStatus":
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.Notebooks.NotebookBackupCommands.Status()));
+                case "notebookBackupSignIn":
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.Notebooks.NotebookBackupCommands.SignIn()));
+                case "notebookBackupSignOut":
+                    return RpcResponse.Ok(MsgPack.Ser(await global::KitveiHakodesh.Core.Notebooks.NotebookBackupCommands.SignOutAsync(ct)));
+                case "notebookBackupRun":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.Notebooks.NotebookBackupFolderArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Notebooks.NotebookBackupCommands.RunAsync(a, CancellationToken.None), ct)));
+                }
+                case "notebookBackupComputers":
+                    return RpcResponse.Ok(MsgPack.Ser(await global::KitveiHakodesh.Core.Notebooks.NotebookBackupCommands.ComputersAsync(ct)));
+                case "notebookBackupRestore":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.Notebooks.NotebookBackupRestoreArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Notebooks.NotebookBackupCommands.RestoreAsync(a, ct), ct)));
+                }
                 // Spell checking (notebooks): Windows' own checker, the user's installed dictionaries (Core SpellCheck).
                 case "spellCheck":
                 {
