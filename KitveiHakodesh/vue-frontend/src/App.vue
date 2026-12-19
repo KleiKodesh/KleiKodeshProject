@@ -15,6 +15,7 @@ import { useBookViewStore } from '@/stores/bookViewStore'
 import { useTabSwipeNavigation } from '@/composables/useTabSwipeNavigation'
 import { useIndexBuildReasonLog } from '@/composables/useIndexBuildReasonLog'
 import { useKeepScreenOn } from '@/composables/useKeepScreenOn'
+import { useNotebookBackup } from '@/features/notebooks/useNotebookBackup'
 import { isVstoEnvironment as isVsto, hasNativeChromeTabs } from '@/webview-host/bridge'
 import { startErrorReportRetries } from '@/features/book-view/errorReport/errorReportService'
 import { detectAvailableFonts } from '@/webview-host/fontsApi'
@@ -29,6 +30,7 @@ startErrorReportRetries()
 // Why each service index last rebuilt, to the console (diagnostics).
 useIndexBuildReasonLog()
 useKeepScreenOn()
+useNotebookBackup().start()
 
 // The desktop app's own window only hosts the page (tabStore isPageHost): nobody sees what it draws.
 const isPageHost = hasNativeChromeTabs && !!window.__khsPageHost

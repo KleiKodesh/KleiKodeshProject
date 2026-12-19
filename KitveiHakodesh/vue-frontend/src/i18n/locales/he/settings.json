@@ -675,5 +675,32 @@
     "moveKeep": "השאר אותן במקומן",
     "moveSkipped": "{moved} מחברות הועברו. {skipped} נשארו ב-{from} (כבר קיימות בתיקייה החדשה, או פתוחות בתוכנה אחרת).",
     "moveFailed": "לא ניתן היה להעביר את המחברות: {error}"
+  },
+  "notebookBackup": {
+    "label": "גיבוי ל-Google Drive",
+    "hint": "עותק של כל מחברת נשמר ב-Google Drive שלך, בתיקייה נפרדת למחשב זה. שום דבר ב-Drive לא משנה את המחברות שלך.",
+    "connect": "חיבור ל-Google Drive",
+    "waitingForBrowser": "ממתין לדפדפן…",
+    "denied": "Google Drive לא חובר (לא ניתנה הרשאה).",
+    "signInFailed": "Google Drive לא חובר: {error}",
+    "runNow": "גבה עכשיו",
+    "disconnect": "ניתוק",
+    "running": "מגבה…",
+    "lastSent": "גיבוי אחרון {when}: נשלחו {count} מחברות.",
+    "lastNothing": "גיבוי אחרון {when}: כל המחברות כבר היו מגובות.",
+    "lastFailed": "הגיבוי ב-{when} נכשל: {error}",
+    "lastSkipped": "{count} מחברות היו פתוחות בתוכנה אחרת ויגובו בפעם הבאה.",
+    "lastErrors": "לא ניתן היה לגבות {count} מחברות; הפרטים ביומן.",
+    "restoreLabel": "שחזור מ-Google Drive",
+    "restoreHint": "מחזיר מחברות שחסרות בתיקייה. מחברת שכבר קיימת לעולם לא מוחלפת: עותק גיבוי שונה נשמר לידה.",
+    "showBackups": "הצג גיבויים",
+    "noBackups": "אין עדיין גיבויים ב-Google Drive זה.",
+    "restoreThis": "שחזור הגיבוי של מחשב זה ({computer})",
+    "restoreFrom": "שחזור מ-{computer}",
+    "restoreTitle": "לשחזר מחברות?",
+    "restoreDesc": "להעתיק את המחברות שגובו מ-{computer} אל\n{folder}?\nאף מחברת שם לא תוחלף.",
+    "restoreConfirm": "שחזר",
+    "restoreDone": "שוחזרו {restored} מחברות. {beside} נשמרו ליד מחברת בעלת תוכן אחר. {same} כבר היו כאן.",
+    "restoreFailed": "לא ניתן היה לשחזר את המחברות: {error}"
   }
 }
