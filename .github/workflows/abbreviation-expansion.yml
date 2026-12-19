@@ -1,0 +1,28 @@
+# One-off data job: expands the abbreviations of the Torani word list (Dictionary.db missing words) with Sefaria's
+# BeRTevot model and uploads abbreviations.jsonl as an artifact. Output is a research list, not shipped data.
+name: abbreviation-expansion
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  expand:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Install (CPU torch)
+        run: |
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu torch
+          pip install transformers tokenizers numpy huggingface_hub
+      - name: Expand abbreviations
+        working-directory: .github/abbreviation-expansion
+        env: { PYTHONUNBUFFERED: "1" }
+        run: python run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: abbreviations
+          path: .github/abbreviation-expansion/abbreviations.jsonl
