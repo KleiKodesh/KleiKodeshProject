@@ -73,12 +73,25 @@ jobs:
           node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_replace_speed && format('--replace-speed ../FastDocView/samples/dor-hamelaktim-shabbat.docx --profile {0}/replace.cpuprofile', runner.temp) || inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
           exit $LASTEXITCODE
 
+      # Monaco on the same runner, same text, same Replace All, undo, redo: its numbers beside ours
+      - name: Monaco's Replace All, undo, redo
+        if: always() && inputs.only_replace_speed
+        timeout-minutes: 10
+        working-directory: KitveiHakodesh/vue-frontend
+        shell: pwsh
+        run: |
+          $monaco = Join-Path $env:RUNNER_TEMP 'monaco'
+          npm install --prefix $monaco monaco-editor --no-audit --no-fund --no-save | Out-Null
+          npx playwright install chromium | Out-Null
+          node e2e-hosted/monaco-replace-speed.mjs ../FastDocView/samples/dor-hamelaktim-shabbat.docx (Join-Path $monaco 'node_modules/monaco-editor') 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\notebook-artifacts-log.txt" -Append
+          exit $LASTEXITCODE
+
       - name: RESULT lines
         if: always()
         shell: pwsh
         run: |
           $log = "${{ github.workspace }}\notebook-artifacts-log.txt"
-          if (Test-Path $log) { Select-String -Path $log -Pattern '^(\[rig [^\]]*\] )?(RESULT|PASS|FAIL|NOT-CHECKED) ' | ForEach-Object { $_.Line } }
+          if (Test-Path $log) { Select-String -Path $log -Pattern '^(\[rig [^\]]*\] |MONACO )?(RESULT|PASS|FAIL|NOT-CHECKED) ' | ForEach-Object { $_.Line } }
 
       - uses: actions/upload-artifact@v4
         if: always()
