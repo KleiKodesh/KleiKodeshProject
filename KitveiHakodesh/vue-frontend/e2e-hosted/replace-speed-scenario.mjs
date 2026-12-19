@@ -8,7 +8,7 @@ import path from 'node:path'
 
 const FIND_INPUT = '.fast-doc-view-main [data-test="find-input"]'
 const REPLACE_INPUT = '.fast-doc-view-main [data-test="replace-input"]'
-const ROUNDS = 2
+const ROUNDS = 3
 
 export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, find, replace, profileTo }) {
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)

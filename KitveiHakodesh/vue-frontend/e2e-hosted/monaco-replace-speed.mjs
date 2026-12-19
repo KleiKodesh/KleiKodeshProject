@@ -89,7 +89,7 @@ try {
     })
     return { name, shown: Math.round(shown), longestFrame: Math.round(longest), matches: window.editor.getContribution('editor.contrib.findController').getState().matchesCount }
   }, [name, run])
-  for (let round = 1; round <= 2; round++) {
+  for (let round = 1; round <= 3; round++) {
     const all = await timed('replaceAll', "editor.getContribution('editor.contrib.findController').replaceAll()")
     await page.waitForTimeout(1000)
     const undo = await timed('undo', "editor.trigger('rig', 'undo', null)")
