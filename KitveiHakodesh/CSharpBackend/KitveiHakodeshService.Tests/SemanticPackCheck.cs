@@ -164,5 +164,17 @@ internal static class SemanticPackCheck
         var unknownRec = JsonNode.Parse(OtzariaSemanticCatalog.Bundled)!.AsObject();
         unknownRec["recommended"] = "no-such-profile";
         Check(Rejects(unknownRec.ToJsonString()), "unknown recommended profile rejected");
+
+        // Model switching: a profile whose text recipe this app does not know is refused (needs an app update).
+        var unknownRecipe = JsonNode.Parse(OtzariaSemanticCatalog.Bundled)!.AsObject();
+        var profile = unknownRecipe["profiles"]!.AsArray()[0]!.AsObject();
+        var identity = JsonNode.Parse(profile["identityJson"]!.GetValue<string>())!.AsObject();
+        identity["chunking_identity"] = 1;
+        profile["identityJson"] = identity.ToJsonString();
+        Check(Rejects(unknownRecipe.ToJsonString()), "unknown chunking recipe rejected");
+        var known = c.Profiles.Values.First();
+        var newer = known with { Id = known.Id + "-selftest-newer", TextVersion = 9 };
+        Check(!OtzariaSemanticModel.FromCatalog(newer).Runnable, "unknown text version = not runnable (app update)");
+        Check(OtzariaSemanticModel.FromCatalog(known) == OtzariaSemanticModel.FromCatalog(known), "one model object per profile id");
     }
 }
