@@ -164,6 +164,7 @@ async function timeStartup(side, wordPane = false) {
         main: mark('kh:main'), mounted: mark('kh:mounted'), contentReady: mark('kh:contentReady'),
         firstReply: rpc.length ? Math.min(...rpc.map((e) => e.responseEnd)) : null,
         startupCalls: rpc.filter((e) => e.startTime < (mark('kh:contentReady') ?? Infinity)).length,
+        calls: window.__khStartupCalls ?? [],
       }
     })
     const page0 = p.timeOrigin - run.t0 // the page's navigation start, from the spawn
@@ -179,6 +180,9 @@ async function timeStartup(side, wordPane = false) {
     record(stage + 'first service reply', side.name, at(p.firstReply))
     record(stage + 'first usable UI (contentReady)', side.name, at(p.contentReady))
     record(stage + 'service calls before contentReady (count)', side.name, p.startupCalls)
+    // Each call the startup made before contentReady (ms from navigation, duration), and per op its time.
+    console.log(`CALLS ${stage}${side.name}: ` + p.calls.map((c) => `${c.op}@${c.at}+${c.ms}`).join(' '))
+    for (const c of p.calls) record(stage + 'call ' + c.op + ' (ms)', side.name, c.ms)
   } finally {
     await browser.close().catch(() => {})
     killAll()
