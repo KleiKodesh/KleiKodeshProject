@@ -22,6 +22,7 @@ import type { ReaderSearchSnippet } from '@/components/sideBar/readerSideBarType
 import { BLOCK_ROW, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { FIND_CURRENT_HIGHLIGHT, FIND_HIGHLIGHT, FIND_SCOPE_HIGHLIGHT, useFindHighlights } from './fastDocViewFindHighlights'
 import { USUAL_WORD_SEPARATORS } from './fastDocViewWordOperations'
+import { editTiming } from './editTrail'
 import { escapeRegExpCharacters, parseSearch, regexError, ReplacePattern, type VsCodeSearch } from './vsCodeFind'
 import {
   comparePlaces, edgeAfterTyping, FoundPlaces, isEmptyRange, isTableText, JoinedBlocks, lineBounds, linesText, matchesInBlock, nextInBlock,
@@ -467,6 +468,7 @@ export function useVsCodeFind(options: {
 
   /** replaceAll: every match in the scope (also past the limit), one edit; the selection stays on its text. */
   const replaceAll = () => replacing('replace all', async () => {
+    const began = performance.now()
     await readScope()
     await upToDate()
     const search = parseSearch(optionsNow())
@@ -484,8 +486,13 @@ export function useVsCodeFind(options: {
     const selection = await options.selection()
     if (!isSameText()) throw new Superseded()
     if (!isWholeList && search.plain && options.plainMatches && fixedText !== null && !/[\r\n]/.test(fixedText)) {
+      editTiming('replace all before the edit', began)
+      const editing = performance.now()
       await replaceAllPlain(search, fixedText, selection, isSameText, range, listed.at(0)!.start, find)
+      editTiming('replace all edit', editing)
+      const counting = performance.now()
       await research(false)
+      editTiming('replace all count again', counting)
       return
     }
     // all of them are known, on this very text: not searched again

@@ -8,3 +8,14 @@ export const EDIT_TRAIL_ON = import.meta.env.VITE_KH_EDIT_TRAIL === '1'
 export function editTrail(label: string, data: () => unknown): void {
   if (EDIT_TRAIL_ON) console.debug(`[edit-trail] ${label}`, JSON.stringify(data()))
 }
+
+/**
+ * Logs how long a stage took since `start` (a performance.now()), as a trail line the live test's log keeps, and leaves a
+ * performance measure of it, so the rig can tell what ran in a long frame. Only in a trail build.
+ */
+export function editTiming(stage: string, start: number): void {
+  if (!EDIT_TRAIL_ON) return
+  const end = performance.now()
+  console.debug(`[edit-timing] page ${stage}: ${(end - start).toFixed(1)}ms`)
+  performance.measure(`edit-timing ${stage}`, { start, end })
+}

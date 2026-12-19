@@ -16,6 +16,12 @@ export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, fi
   const file = path.join(root, 'replace-speed.docx')
   fs.copyFileSync(doc, file)
 
+  await page.evaluate(() => {
+    window.__rigFrames = []
+    window.__pagedViewTimings = true
+    try { new PerformanceObserver((list) => { window.__rigFrames.push(...list.getEntries()) }).observe({ type: 'long-animation-frame', buffered: false }) }
+    catch (error) { console.error('[rig] no long-animation-frame entries', error) }
+  })
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   const session = profileTo ? await page.context().newCDPSession(page) : null
 
@@ -55,7 +61,27 @@ export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, fi
       .catch(async (e) => ({ failed: e.message, rig: await page.evaluate(() => window.__rigTimed) }))
     if (told.failed) throw new Error(`${keys}: ${JSON.stringify(told)} ${JSON.stringify((await state()).search)}`)
     await waitFor('the editor idle', async () => (await state()).editorIdle !== false, 60_000)
+    await logLongFrames(keys)
     return told
+  }
+
+  /**
+   * Every frame over 50 ms since the key press (long animation frames, Chromium's LoAF) with what ran in it: its scripts
+   * (function, source, ms) and the page's own stage measures (editTiming, the Pages view's idle steps) that overlap it.
+   */
+  async function logLongFrames(keys) {
+    const frames = await page.evaluate(() => {
+      const t0 = window.__rigTimed.t0
+      const measures = performance.getEntriesByType('measure').filter((m) => m.startTime + m.duration >= t0)
+      const frames = (window.__rigFrames ?? []).filter((f) => f.startTime >= t0 - 5)
+      return frames.map((f) => ({
+        at: Math.round(f.startTime - t0), ms: Math.round(f.duration), blocking: Math.round(f.blockingDuration ?? 0),
+        render: Math.round(f.renderStart ? f.startTime + f.duration - f.renderStart : 0), style: Math.round(f.styleAndLayoutStart ? f.startTime + f.duration - f.styleAndLayoutStart : 0),
+        scripts: (f.scripts ?? []).filter((s) => s.duration >= 5).map((s) => `${s.invoker || s.invokerType}|${s.sourceFunctionName || '?'}@${(s.sourceURL || '').split('/').pop()}:${s.sourceCharPosition} ${Math.round(s.duration)}ms (layout ${Math.round(s.forcedStyleAndLayoutDuration ?? 0)})`),
+        measures: measures.filter((m) => m.startTime < f.startTime + f.duration && m.startTime + m.duration > f.startTime).map((m) => `${m.name} ${Math.round(m.duration)}ms`),
+      }))
+    })
+    for (const f of frames) log(`LONGFRAME ${keys} ${JSON.stringify(f)}`)
   }
 
   await check('replace speed: the document open for editing', async () => {

@@ -27,7 +27,7 @@ import { computed, ref, shallowReactive, shallowRef, type Ref } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { acquireSharedOpen, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph } from '@/features/fast-doc-view/fastDocViewEditing'
-import { EDIT_TRAIL_ON, editTrail } from '@/features/fast-doc-view/editTrail'
+import { EDIT_TRAIL_ON, editTiming, editTrail } from '@/features/fast-doc-view/editTrail'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { typedServiceError } from '@/webview-host/serviceClient'
 import { deleteNotebookFile } from '@/webview-host/bridge'
@@ -579,6 +579,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     }
     // the copy gone (service restart) or Word saved the file: opened again / the user asked, then the edit is made on it
     editTrail('apply', () => ({ action, drawn: drawnAs?.text ?? null, cached: 'block' in action ? paragraphTexts.get(action.block) ?? null : null }))
+    const sent = performance.now()
     const { value: result, reopened } = await onOpenCopy((id) => fastDocViewEdit(id, action)).catch(async (error: unknown) => {
       if (EDIT_TRAIL_ON && 'block' in action) {
         const fileText = await onOpenCopy((id) => fastDocViewParagraphText(id, action.block)).then((r) => r.value, () => null)
@@ -597,6 +598,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       }
       throw error
     })
+    editTiming(`service call ${action.action}`, sent)
+    const told = performance.now()
     hasUnsavedEdits.value = result.hasEdits
     const notesChanged = result.noteVersion !== undefined && result.noteVersion !== noteVersion && (action.action === 'note' ? 'text' : true)
     if (result.noteVersion !== undefined) noteVersion = result.noteVersion
@@ -632,6 +635,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     else if (!drawn && 'block' in action) await redrawRange(action.block, last, last + result.blockCount - before, views)
     else if (action.action === 'text') await redrawRange(action.block, action.block, action.block, others, true)
     else await reloadBlocks(result.blockCount, caughtUp(others))      // an Enter or a join another view drew
+    editTiming(`views redrawn ${action.action}`, told)
     if (result.hasEdits) scheduleSave()
     scheduleJournalToDisk()
     return result

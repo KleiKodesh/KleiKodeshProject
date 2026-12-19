@@ -631,10 +631,16 @@ public sealed partial class FastDocViewOpenDocuments
         DeleteTextStart = args.DeleteTextStart,
     }, args.Offset, args.EndOffset);
 
+    /// <summary>The live test's timing log (notebook-live.yml sets it): each edit's stages in the service, on the service's stderr.</summary>
+    private static readonly bool LogsEditTimings = Environment.GetEnvironmentVariable("KH_EDIT_TIMINGS") == "1";
+
     private FastDocViewEditResult ApplyEditActionCore(FastDocViewEditArgs args)
     {
+        var total = System.Diagnostics.Stopwatch.StartNew();
+        double waited = -1;
         FastDocViewEditResult edited = Use(args.DocumentId, document =>
         {
+            waited = total.Elapsed.TotalMilliseconds;
             DocxWindowedDocument docx = Editable(document);
             int caret = -1;
             bool recovered = false, dropped = false;
@@ -848,7 +854,15 @@ public sealed partial class FastDocViewOpenDocuments
             };
         });
         if (args.Action == "revert") Close(args.DocumentId);
+        if (LogsEditTimings && args.Action is "replacePlain" or "replaceEach" or "undo" or "redo")
+            Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service {args.Action}: total={total.Elapsed.TotalMilliseconds:0.0}ms lockWait={waited:0.0}ms {LastStagesOf(args.DocumentId)}"));
         return edited;
+    }
+
+    private string LastStagesOf(string documentId)
+    {
+        try { return Use(documentId, document => (document as DocxWindowedDocument)?.LastEditStages ?? ""); }
+        catch (Exception exception) when (exception is not OutOfMemoryException) { return ""; }
     }
 
     /// <summary>Undoes or redoes <paramref name="steps"/> steps; the last one's block, -1 when there was none.</summary>

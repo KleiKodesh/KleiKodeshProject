@@ -67,6 +67,7 @@ jobs:
           NOTEBOOK_ARTIFACTS: ${{ github.workspace }}\notebook-artifacts
           NB_NO_MARK_STOP: ${{ inputs.no_mark_stop && '1' || '' }}
           VITE_KH_EDIT_TRAIL: '1'
+          KH_EDIT_TIMINGS: '1'
         shell: pwsh
         run: |
           node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_replace_speed && '--replace-speed ../FastDocView/samples/dor-hamelaktim-shabbat.docx' || inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
