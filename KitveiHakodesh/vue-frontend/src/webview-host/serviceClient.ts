@@ -21,7 +21,7 @@
  * transforms keys transparently so the rest of the app stays camelCase.
  */
 import { encode as mpEncode, decode as mpDecode, Decoder } from '@msgpack/msgpack'
-import { onWebviewEvent } from './seforimDb'
+import { hasHostBridge, onWebviewEvent } from './seforimDb'
 import { serviceCallEnded, serviceCallStarted } from './serviceIdle'
 import {
   isPersistentReason,
@@ -244,13 +244,18 @@ export async function serviceCall<T = unknown>(
   }
 }
 
-/** Every service call made before the first content is drawn (op, start, ms), for the speed rig;
- *  recording ends at contentReady (stopStartupCallLog), so the list stays small. */
+/** Every service call made before the first content is drawn (op, start, ms), for the speed rig. Recorded only where the rig
+ *  can read it (the desktop host's bridge, or a test-hook build), at most STARTUP_CALLS_MAX entries, and only until contentReady
+ *  (stopStartupCallLog) or STARTUP_CALLS_MS after load, whichever comes first: a startup that never draws keeps no growing list. */
 export const startupCalls: { op: string; at: number; ms: number }[] = []
-let startupCallLogOpen = true
+const STARTUP_CALLS_MAX = 500
+const STARTUP_CALLS_MS = 60_000
+let startupCallLogOpen = hasHostBridge || import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1'
 export function stopStartupCallLog(): void { startupCallLogOpen = false }
 function noteStartupCall(op: string, t0: number): void {
-  if (startupCallLogOpen) startupCalls.push({ op, at: Math.round(t0), ms: Math.round(performance.now() - t0) })
+  if (!startupCallLogOpen) return
+  if (startupCalls.length >= STARTUP_CALLS_MAX || performance.now() > STARTUP_CALLS_MS) { stopStartupCallLog(); return }
+  startupCalls.push({ op, at: Math.round(t0), ms: Math.round(performance.now() - t0) })
 }
 
 async function serviceCallCore<T>(op: string, args: object, signal?: AbortSignal): Promise<T> {
