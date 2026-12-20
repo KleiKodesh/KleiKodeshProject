@@ -60,8 +60,9 @@ public static class SeforimDbCompletionClues
     }
 
     /// <summary>Reads the clue of a window (<see cref="WindowOf"/>); <paramref name="catalog"/>
-    /// null: the fixed words only.</summary>
-    public static Clue Read(string window, SeforimDbCatalogIndex? catalog, CancellationToken ct)
+    /// null: the fixed words only. <paramref name="commentariesOf"/>: a base book's commentaries
+    /// (a commentator named before a base is looked for only among them).</summary>
+    public static Clue Read(string window, SeforimDbCatalogIndex? catalog, Func<long, IReadOnlyCollection<long>>? commentariesOf, CancellationToken ct)
     {
         if (window.Length == 0) return Clue.None;
         var words = window.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
@@ -93,19 +94,37 @@ public static class SeforimDbCompletionClues
                     before.Insert(0, w);
                     if (raw[i].StartsWith('(')) break;
                 }
-                for (int len = before.Count; len >= 1 && books.Count == 0; len--)
+                if (before.Count == 0) continue;
+                ct.ThrowIfCancellationRequested();
+                try
                 {
-                    ct.ThrowIfCancellationRequested();
-                    foreach (string name in Variants(before.Skip(before.Count - len).ToList()))
+                    // the base: the word right before the folio ("כתובות ו.")
+                    var baseWord = before.GetRange(before.Count - 1, 1);
+                    CatalogTocHit? baseHit = null;
+                    string baseName = "";
+                    foreach (string name in Variants(baseWord))
                     {
-                        CatalogTocHit? hit;
-                        try { hit = catalog.Search(name + " " + folio, ct).FirstOrDefault(); }
-                        catch (ObjectDisposedException) { return new Clue(books, groups, window); }   // catalog swapped: no book now
-                        if (hit == null) continue;
-                        books.Add(hit.BookId);
-                        break;
+                        baseHit = catalog.Search(name + " " + folio, ct).FirstOrDefault();
+                        if (baseHit != null) { baseName = name; break; }
                     }
+                    if (baseHit == null) continue;
+                    // a commentator named before it ("תוס' בכתובות", "ריטב"א בשבת"): one of that
+                    // base's own commentaries, never a book elsewhere that matches the words
+                    if (before.Count > 1 && commentariesOf != null)
+                    {
+                        var onBase = commentariesOf(baseHit.BookId);
+                        var commentator = before.GetRange(0, before.Count - 1);
+                        foreach (string name in Variants(commentator))
+                        {
+                            var hit = catalog.Search(name + " " + baseName, ct).FirstOrDefault(h => h.BookId != baseHit.BookId && onBase.Contains(h.BookId));
+                            if (hit == null) continue;
+                            books.Add(hit.BookId);
+                            break;
+                        }
+                    }
+                    books.Add(baseHit.BookId);
                 }
+                catch (ObjectDisposedException) { return new Clue(books, groups, window); }   // catalog swapped: no book now
             }
         }
         return new Clue(books, groups, window);

@@ -93,8 +93,8 @@ static class CompletionCluesBench
         foreach (var q in quotes)
         {
             qn++;
-            Run(index, catalog, bases, con, q, qn, false, none);
-            Run(index, catalog, bases, con, q, qn, true, withClue);
+            Run(index, catalog, queries, bases, con, q, qn, false, none);
+            Run(index, catalog, queries, bases, con, q, qn, true, withClue);
         }
 
         Console.WriteLine();
@@ -106,7 +106,7 @@ static class CompletionCluesBench
         return 0;
     }
 
-    static void Run(FtsSeforimIndex index, SeforimDbCatalogIndex catalog, List<List<long>> bases, SqliteConnection con,
+    static void Run(FtsSeforimIndex index, SeforimDbCatalogIndex catalog, SeforimDbQueries queries, List<List<long>> bases, SqliteConnection con,
                     Quote q, int qn, bool useClue, Stats s)
     {
         var words = Words(q.Body);
@@ -132,7 +132,7 @@ static class CompletionCluesBench
                     if (useClue)
                     {
                         string window = Clues.WindowOf(text);
-                        if (window != lastWindow) { clue = Clues.Read(window, catalog, cts.Token); lastWindow = window; }
+                        if (window != lastWindow) { clue = Clues.Read(window, catalog, id => queries.ReadCompletionNotebookRank((int)id), cts.Token); lastWindow = window; }
                     }
                     if (clue.Key != openKey)
                     {

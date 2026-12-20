@@ -101,7 +101,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 string window = SeforimDbCompletionClues.WindowOf(request.Text);
                 if (window != run.ClueWindow)
                 {
-                    run.Clue = SeforimDbCompletionClues.Read(window, catalog, mine.Token);
+                    run.Clue = SeforimDbCompletionClues.Read(window, catalog, id => queries.ReadCompletionNotebookRank((int)id), mine.Token);
                     // without the catalog (still building) the window is read again next time
                     run.ClueWindow = catalog != null ? window : "\0";
                 }
