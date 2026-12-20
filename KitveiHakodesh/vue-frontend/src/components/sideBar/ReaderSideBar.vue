@@ -33,6 +33,8 @@ defineSlots<{ default(props: { mode: Id }): unknown }>()
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  min-width: 170px;
+  /* Never wider than the panel: in a narrow window the panel's 40% cap is below 170px, and a
+     wider bar was cut off at the panel's far edge (titles lost their ends, issue #446). */
+  min-width: min(170px, 100%);
 }
 </style>

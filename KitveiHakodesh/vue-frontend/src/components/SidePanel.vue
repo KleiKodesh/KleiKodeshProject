@@ -147,6 +147,9 @@ useEventListener(useHostWindow(), 'keydown', (e: KeyboardEvent) => {
   /* Long titles wrap instead of widening the panel without limit: the share keeps it narrow
      in a small window, the pixel cap stops it growing past a normal panel width in a wide one. */
   max-width: min(40%, 240px);
+  /* ...but never narrower than the side bar's own floor (170px + border), which wins over the
+     40% share in a narrow window; else the bar was cut at the far edge (issue #446). */
+  min-width: min(172px, 100%);
 }
 
 /* Docked: a flat pane in the page's row, beside the text: full height, no gap, frame, corners or
