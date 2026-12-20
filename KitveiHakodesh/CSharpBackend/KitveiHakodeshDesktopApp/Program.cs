@@ -60,6 +60,10 @@ namespace KitveiHakodeshDesktopApp
         [STAThread]
         static void Main()
         {
+            // Speed measurement (startup service calls): net48's pipe ConnectAsync blocks a pool thread per
+            // call, and the pool adds threads past its minimum slowly; the startup burst is about 10 calls.
+            ThreadPool.GetMinThreads(out int minWorkers, out int minIo);
+            ThreadPool.SetMinThreads(Math.Max(minWorkers, 32), minIo);
             string[] args = Environment.GetCommandLineArgs();
 #if DEBUG
             // Debug builds: an error on the UI thread is written beside the exe (and still shown).
