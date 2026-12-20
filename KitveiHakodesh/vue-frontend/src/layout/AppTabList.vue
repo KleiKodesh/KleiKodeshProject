@@ -1,9 +1,7 @@
 <script setup lang="ts">
 /**
  * The window's open-tabs dropdown under the strip's chevron (tabListSwitcher.ts holds whether it
- * is open). Plain mode: click a row, or arrows + Enter. Quick mode (Ctrl+Tab): the highlight
- * starts one tab away from the active one, each further Tab steps it, releasing Ctrl activates it.
- * Nothing loads until a tab is picked.
+ * is open): click a row, or arrows + Enter. Nothing loads until a tab is picked.
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -23,7 +21,7 @@ const hostWindow = useHostWindow()
 const state = computed(() => tabListState(props.windowKey))
 const rootEl = ref<HTMLElement | null>(null)
 
-/** Highlighted row (index into tabs); keyboard and quick switch move it, hover follows the pointer. */
+/** Highlighted row (index into tabs); the keyboard moves it, hover follows the pointer. */
 const focusIndex = ref(-1)
 
 function step(by: number) {
@@ -34,16 +32,14 @@ function step(by: number) {
   void nextTick(() => rootEl.value?.querySelector('.focused')?.scrollIntoView({ block: 'nearest' }))
 }
 
-// Open: highlight the active tab, or one away from it for Ctrl+Tab. Further Ctrl+Tab presses step.
+// Open: highlight the active tab.
 watch(
-  () => state.value && [state.value.stepSeq] as const,
-  (now, before) => {
-    if (!now || !state.value) return
-    if (!before) {
-      focusIndex.value = -1
-      step(state.value.pendingStep)
-      void nextTick(() => rootEl.value?.focus())
-    } else step(state.value.pendingStep)
+  () => state.value?.openSeq,
+  (now) => {
+    if (now === undefined) return
+    focusIndex.value = -1
+    step(0)
+    void nextTick(() => rootEl.value?.focus())
   },
   { immediate: true },
 )
@@ -54,7 +50,7 @@ function pick(tab: Tab | undefined) {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  // Ctrl+Tab is the title bar's shortcut (capture phase): it steps us through toggleTabList.
+  // Ctrl+Tab is the title bar's shortcut (capture phase): next / previous tab.
   if (e.ctrlKey && e.code === 'Tab') return
   if (e.code === 'Escape') {
     closeTabList(props.windowKey)
@@ -69,10 +65,6 @@ function onKeydown(e: KeyboardEvent) {
   e.stopPropagation()
 }
 
-// Quick mode: releasing Ctrl picks the highlighted tab.
-useEventListener(hostWindow, 'keyup', (e: KeyboardEvent) => {
-  if (state.value?.quick && (e.key === 'Control' || !e.ctrlKey)) pick(props.tabs[focusIndex.value])
-})
 // Leaving the window or clicking elsewhere closes it without switching.
 useEventListener(hostWindow, 'blur', () => { if (state.value) closeTabList(props.windowKey) })
 useEventListener(hostWindow, 'pointerdown', (e: PointerEvent) => {

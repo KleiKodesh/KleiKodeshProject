@@ -137,23 +137,26 @@ export function useAppTitleBarShortcuts(options: {
     'view.fullscreen', 'view.scrollbars', 'view.readingMode', 'view.keepScreenOn',
   ]
 
+  /** Next (+1) / previous (-1) tab of this window in strip order, wrapping at the ends. */
+  function stepTab(by: number) {
+    const list = tabStore.tabsIn(appWindowKey)
+    const at = list.findIndex((tab) => tab.id === pane.activeTabId.value)
+    const next = at < 0 ? list[0] : list[(at + by + list.length) % list.length]
+    if (next) tabStore.switchTab(next.id)
+  }
+
   /** Returns true when the event was consumed. */
   function handlePageShortcut(e: KeyboardEvent): boolean {
     // Settings is recording a new combination (it takes the key itself).
     if (shortcuts.capturing) return false
 
-    // Ctrl+Tab / Ctrl+Shift+Tab - fixed.
-    //
-    // In the desktop app, this opens the strip's tab list (AppTabList) as an Alt+Tab-style
-    // switcher: it stays up while Ctrl is held, each further Tab steps the highlight, and
-    // releasing Ctrl activates the highlighted tab. Nothing loads until release.
-    // Everywhere else there is exactly one tab by construction, so the same keys walk the
-    // tab's own history instead.
+    // Ctrl+Tab / Ctrl+Shift+Tab - fixed. Desktop app: next / previous tab in strip order,
+    // wrapping, like Chromium. Everywhere else there is exactly one tab by construction,
+    // so the same keys walk the tab's own history instead.
     if (e.ctrlKey && !e.altKey && e.code === 'Tab') {
-      if (e.repeat) return true
-      if (hasNativeChromeTabs) toggleTabList(appWindowKey, e.shiftKey ? -1 : 1)
-      else if (e.shiftKey) pane.goForward()
-      else pane.goBack()
+      if (hasNativeChromeTabs) stepTab(e.shiftKey ? -1 : 1)
+      else if (!e.repeat && e.shiftKey) pane.goForward()
+      else if (!e.repeat) pane.goBack()
       return true
     }
 
@@ -249,13 +252,9 @@ export function useAppTitleBarShortcuts(options: {
         return true
       // Strip order, wrapping at the ends, like a browser (no switcher list).
       case 'tabs.next':
-      case 'tabs.previous': {
-        const list = useTabStore().tabsIn(appWindowKey)
-        const at = list.findIndex((tab) => tab.id === pane.activeTabId.value)
-        const next = at < 0 ? list[0] : list[(at + (id === 'tabs.next' ? 1 : -1) + list.length) % list.length]
-        if (next) useTabStore().switchTab(next.id)
+      case 'tabs.previous':
+        stepTab(id === 'tabs.next' ? 1 : -1)
         return true
-      }
       case 'view.toolbar':
         // A field that owns Ctrl+B (the PDF outline's "add entry" while editable) keeps it.
         if (e.code === 'KeyB' && hostWindow.document.activeElement?.closest('[data-ctrlb-enabled]')) return false
