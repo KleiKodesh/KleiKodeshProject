@@ -2,7 +2,7 @@
  * `--page-layout` scenario of the hosted rig: Word's Layout tab (Page Setup: Margins, Orientation, Size) on a 50,000-paragraph .docx in
  * the Pages view of the real desktop host. Each choice is timed INSIDE the page from the menu item's click to the frame that shows the
  * shown page with the new setup, then until every page is laid out again (idle steps), with the longest frame; undo and redo timed the
- * same way; the saved .docx's w:sectPr checked, and Word opening it without repair (when Word is on the runner). No Divine Name here.
+ * same way; Columns > Two (w:cols) the same, shown when the first shown page's text flows in two columns; the saved .docx's w:sectPr checked, and Word opening it without repair (when Word is on the runner). No Divine Name here.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -72,11 +72,13 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
           if (box.bottom < 0 || box.top > innerHeight || box.width === 0) continue
           const text = element.querySelector(':scope > .paged-page-body')?.getBoundingClientRect()
           if (!text) continue
-          return { aspect: box.width / box.height, left: (text.left - box.left) / box.width, right: (box.right - text.right) / box.width }
+          const columns = Number(text.querySelector('.paged-columns')?.style.columnCount || 1)
+          return { aspect: box.width / box.height, left: (text.left - box.left) / box.width, right: (box.right - text.right) / box.width, columns }
         }
         return null
       }
       const matches = (g) => g && Math.abs(g.aspect - wanted.aspect) < 0.01 && Math.abs(g.left - wanted.left) < 0.006 && Math.abs(g.right - wanted.right) < 0.006
+        && (wanted.columns === undefined || g.columns === wanted.columns)
       let item = null
       if (kind === 'menu') {
         item = [...document.querySelectorAll('.context-menu *')].filter((one) => one.children.length === 0 || one.matches('button, [role^="menuitem"]'))
@@ -185,6 +187,23 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     return JSON.stringify(steps.at(-1))
   }, 300_000)
 
+  // Columns > Two, then its undo and redo: the longest frame under 100 ms and at most 15 pages in the DOM in any frame of each step
+  const columnsLabels = ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, 'fastDocView.json'), 'utf8')).columnsGroup)
+  const columnSteps = []
+  const columnsBound = (step, name) => {
+    if (step.longestFrameMs >= 100) throw new Error(`${name}: longest frame ${step.longestFrameMs} ms (at most 100)`)
+    if (step.domPagesMax > 15) throw new Error(`${name}: ${step.domPagesMax} pages in the DOM in one frame (at most 15)`)
+  }
+  await check('page layout: Columns > Two, undo and redo (one step each)', async () => {
+    await openMenu('columns')
+    columnSteps.push(await timed('columns.two', { kind: 'menu', label: columnsLabels.map((l) => l.two) }, { ...geometry(12240, 15840, 720, 720), columns: 2 }))
+    await editorFocus()
+    columnSteps.push(await timed('columns.undo', { kind: 'key', label: 'Control+z' }, { ...geometry(12240, 15840, 720, 720), columns: 1 }))
+    columnSteps.push(await timed('columns.redo', { kind: 'key', label: 'Control+y' }, { ...geometry(12240, 15840, 720, 720), columns: 2 }))
+    columnSteps.forEach((step, i) => columnsBound(step, ['columns.two', 'columns.undo', 'columns.redo'][i]))
+    return columnSteps.map((s) => `${s.shownMs}/${s.allPagesMs}/${s.longestFrameMs}/${s.domPagesMax}`).join(', ')
+  }, 600_000)
+
   await check('page layout: saved, the body w:sectPr holds Letter portrait with narrow margins', async () => {
     await editorFocus()
     await page.keyboard.press('Control+s')
@@ -192,6 +211,7 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     const sectPr = readDocx(file, scratch).documentXml.match(/<w:sectPr>.*<\/w:sectPr>/)?.[0] ?? ''
     if (!sectPr.includes('<w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="708" w:footer="708" w:gutter="0"/>') || sectPr.includes('orient'))
       throw new Error(`saved w:sectPr: ${sectPr}`)
+    if (!sectPr.includes('<w:cols w:num="2" w:space="720"/>')) throw new Error(`saved w:sectPr has no two columns: ${sectPr}`)
     return sectPr
   }, 120_000)
 
@@ -199,9 +219,9 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', "if (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Winword.exe' -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }"], { encoding: 'utf8' })
     if (!r.stdout.includes('yes')) { log('NOT-CHECKED page-layout word-repair: Word is not installed on this runner'); return { notChecked: 'Word is not installed on this runner' } }
     const ps = `$w = New-Object -ComObject Word.Application; $w.Visible = $false; $w.DisplayAlerts = 0
-try { $d = $w.Documents.Open('${file}', $false, $true, $false); $s = $d.Sections(1).PageSetup; "ok $($s.PageWidth) $($s.LeftMargin)"; $d.Close($false) } finally { $w.Quit() }`
+try { $d = $w.Documents.Open('${file}', $false, $true, $false); $s = $d.Sections(1).PageSetup; "ok $($s.PageWidth) $($s.LeftMargin) columns $($s.TextColumns.Count)"; $d.Close($false) } finally { $w.Quit() }`
     const o = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 180_000 })
-    if (!o.stdout.includes('ok 612 36')) throw new Error(`Word: ${o.stdout} ${o.stderr}`)
+    if (!o.stdout.includes('ok 612 36 columns 2')) throw new Error(`Word: ${o.stdout} ${o.stderr}`)
     return o.stdout.trim()
   }, 240_000)
 }

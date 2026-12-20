@@ -34,9 +34,9 @@ import { deleteNotebookFile } from '@/webview-host/bridge'
 import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
-  fastDocViewEdit, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewPageSetup, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
+  fastDocViewEdit, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewPageSetup, fastDocViewColumns, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewNoteText, type FastDocViewSaveResult,
-  type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES, DEFAULT_PAGE_SETUP, type FastDocViewPageSetup, NO_NOTE_TEXT,
+  type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES, DEFAULT_PAGE_SETUP, type FastDocViewPageSetup, DEFAULT_COLUMNS, type FastDocViewColumns, NO_NOTE_TEXT,
 } from '@/webview-host/notebooksApi'
 
 export interface NotebookBlock {
@@ -618,10 +618,10 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       && (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole === true
     if (testWhole) (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole = false
     const whole = reopened || testWhole
-    // a step whose change stays in the one block the service names (a page setup - its section's w:sectPr - and its undo / redo):
+    // a page setup or columns: its change stays in the one block the service names (its section's w:sectPr; its undo / redo go as an undo in place below):
     // drawn as that block's edit in place, so the Pages view lays out only that section's pages again (shown first, the rest when idle)
     const confined = !whole && !drawn && result.blockCount === before && result.changedBlocks?.length === 2
-      && (action.action === 'pageSetup' || action.action === 'undo' || action.action === 'redo') ? result.changedBlocks : null
+      && (action.action === 'pageSetup' || action.action === 'columns') ? result.changedBlocks : null
     if (confined) {
       copy?.noteContentChanged({ kind: 'blocks', first: confined[0]!, oldLast: confined[1]!, newLast: confined[1]!, origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin,
         notesChanged, renumbersLists: false, changedBlocks: confined, pageSetup: true })
@@ -696,6 +696,14 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     return enqueue(async () => {
       if (!summary.value) return DEFAULT_PAGE_SETUP
       return (await onOpenCopy((id) => fastDocViewPageSetup(id, block))).value
+    })
+  }
+
+  /** The columns of the section holding `block` (Layout > Columns), after the edits queued before; one column before the notebook is made. */
+  function columns(block: number): Promise<FastDocViewColumns> {
+    return enqueue(async () => {
+      if (!summary.value) return DEFAULT_COLUMNS
+      return (await onOpenCopy((id) => fastDocViewColumns(id, block))).value
     })
   }
 
@@ -910,7 +918,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     isUserFile: !!location.filePath, savesByItself, hasUnsaved, noteTyped, keepRecovered,
     /** The user was told where the rescued edits are. */
     rescuedTold: () => { if (path) rescuedPaths.delete(path) },
-    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, pageSetup, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
+    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, pageSetup, columns, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
     filePath: () => path,
   }
 }
@@ -1012,6 +1020,7 @@ export function useNotebookDocument() {
     noteText: (block: number, ordinal: number) => shared.value?.noteText(block, ordinal) ?? Promise.resolve(NO_NOTE_TEXT),
     noteProperties: () => shared.value?.noteProperties() ?? Promise.resolve(DEFAULT_NOTE_PROPERTIES),
     pageSetup: (block: number) => shared.value?.pageSetup(block) ?? Promise.resolve(DEFAULT_PAGE_SETUP),
+    columns: (block: number) => shared.value?.columns(block) ?? Promise.resolve(DEFAULT_COLUMNS),
     paragraphLooks: (block: number, offset?: number, noteOrdinal?: number) => shared.value?.paragraphLooks(block, offset, noteOrdinal) ?? Promise.resolve(null),
     quickStyles: () => shared.value?.quickStyles() ?? Promise.resolve(null),
     editHistory: () => shared.value?.editHistory() ?? Promise.resolve(NO_EDIT_HISTORY),
