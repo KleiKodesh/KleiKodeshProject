@@ -210,7 +210,9 @@ async function traceStartup(side) {
   cdp.on('Tracing.dataCollected', (e) => { for (const ev of e.value) events.push(ev) })
   const done = new Promise((r) => cdp.once('Tracing.tracingComplete', r))
   await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: [
-    'devtools.timeline', 'disabled-by-default-devtools.timeline', 'loading', 'blink.user_timing', 'toplevel', 'v8', 'netlog', 'disabled-by-default-netlog'] } })
+    'devtools.timeline', 'disabled-by-default-devtools.timeline', 'loading', 'blink.user_timing', 'toplevel', 'v8', 'netlog', 'disabled-by-default-netlog',
+    'disabled-by-default-v8.compile', 'v8.execute', 'blink', 'blink.resource', 'renderer.scheduler', 'disabled-by-default-renderer.scheduler',
+    'disabled-by-default-loading', 'navigation', 'benchmark', 'disabled-by-default-toplevel.flow', 'ipc', 'mojom'] } })
   const startedAt = Date.now() - run.t0
   try {
     await waitFor('contentReady in the host log', async () => 'page contentReady' in hostStages(run), 120_000, 25)
@@ -261,7 +263,54 @@ async function traceStartup(side) {
     own.set(e.name, (own.get(e.name) ?? 0) + (e.dur ?? 0))
     stack.push(e)
   }
+  // The long tasks (over 50 ms): where they were posted from, and their heaviest work inside.
+  for (const t of tasks.filter((e) => (e.dur ?? 0) > 50_000)) {
+    const inner = new Map()
+    for (const e of main) if (e !== t && e.ts >= t.ts && e.ts + (e.dur ?? 0) <= t.ts + t.dur) inner.set(e.name, (inner.get(e.name) ?? 0) + (e.dur ?? 0))
+    const a = t.args ?? {}
+    const from = a.src_func ? `${a.src_file ?? ''}:${a.src_func}` : JSON.stringify(a).slice(0, 160)
+    log(`TRACE ${side.name}: long task at ${ms(t.ts)} ms, ${Math.round(t.dur / 1000)} ms, from ${from}; inside: ` +
+      [...inner.entries()].sort((x, y) => y[1] - x[1]).slice(0, 10).map(([n, v]) => `${n} ${Math.round(v / 1000)}`).join(', '))
+  }
   log(`TRACE ${side.name}: heaviest main-thread work (own ms): ` + [...own.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([n, v]) => `${n} ${Math.round(v / 1000)}`).join(', '))
+}
+
+/**
+ * Round trip of the two page -> host channels, both answered by the host with no work (test-mode echoes):
+ * WebView2 request interception (POST http://kitvei-service/khs-ping, what service calls use today) and
+ * postMessage (window.__webviewAction('khPing')); with a service 'ping' over the relay for reference.
+ * 50 one after another, then 20 at once, after startup has settled.
+ */
+async function channelRoundTrips(side) {
+  const run = await launch(side)
+  try {
+    await waitFor('contentReady in the host log', async () => 'page contentReady' in hostStages(run), 120_000, 25)
+    const { browser, page } = await attach(run)
+    try {
+      await sleep(3_000)
+      const r = await page.evaluate(async () => {
+        const ways = {
+          'interception echo (fetch /khs-ping)': () => fetch('http://kitvei-service/khs-ping', { method: 'POST' }).then((x) => x.text()),
+          'postMessage echo (khPing)': () => window.__webviewAction('khPing', {}),
+          'service ping over the relay': () => window.__khTest.serviceCall('ping', {}),
+        }
+        const out = {}
+        for (const [name, f] of Object.entries(ways)) {
+          for (let i = 0; i < 5; i++) await f() // warm up
+          const seq = []
+          for (let i = 0; i < 50; i++) { const t = performance.now(); await f(); seq.push(performance.now() - t) }
+          const t = performance.now()
+          await Promise.all(Array.from({ length: 20 }, () => f()))
+          out[name] = { seq, burst: performance.now() - t }
+        }
+        return out
+      })
+      for (const [name, v] of Object.entries(r)) {
+        for (const x of v.seq) record(`channel: ${name}, one call (ms)`, side.name, x)
+        record(`channel: ${name}, 20 at once, all answered (ms)`, side.name, v.burst)
+      }
+    } finally { await browser.close().catch(() => {}) }
+  } finally { killAll() }
 }
 
 // ── page-side helpers (run inside the page) ─────────────────────────────────
@@ -742,6 +791,7 @@ try {
       }
     }
   }
+  if (phases.has('channel')) for (const side of sides) await attempt(`channel ${side.name}`, () => channelRoundTrips(side))
   if (phases.has('trace')) for (const side of sides) for (let i = 0; i < 2; i++) await attempt(`trace ${side.name}`, () => traceStartup(side))
   for (let r = 0; r < rounds && phases.has('wordpane'); r++) {
     for (let i = 0; i < sides.length; i++) {

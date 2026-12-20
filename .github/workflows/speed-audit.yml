@@ -19,7 +19,7 @@ on:
         description: "Startup launches per side"
         default: "7"
       phases:
-        description: "Parts to run: startup,wordpane,book,search (also splash: still vs animated splash; trace: a Chromium trace of startup)"
+        description: "Parts to run: startup,wordpane,book,search (also splash: still vs animated splash; trace: a Chromium trace of startup; channel: postMessage vs request-interception round trips)"
         default: "startup,wordpane,book,search"
 
 permissions:

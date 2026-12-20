@@ -168,6 +168,10 @@ namespace KitveiHakodeshLib.Bridge
             if (!request.Method.Equals("POST", StringComparison.OrdinalIgnoreCase))
                 return TextResponse(405, "Method Not Allowed", "Only POST is served here.");
 
+            // Speed rig only (host test mode): an echo answered here, to time this channel's round trip.
+            if (HostTestMode.IsOn && uri.AbsolutePath == "/khs-ping")
+                return TextResponse(200, "OK", "pong");
+
             switch (uri.AbsolutePath)
             {
                 case "/rpc":

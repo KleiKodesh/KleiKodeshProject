@@ -94,6 +94,8 @@ namespace KitveiHakodeshLib
                     {
                         // The dialog only: the chosen path goes to the service from the page.
                         case "pickDbPath": HandlePickDbPathDialog(id); break;
+                        // Speed rig only (host test mode): an echo, to time this channel's round trip.
+                        case "khPing" when HostTestMode.IsOn: _bridge.Reply(id, new { ok = true }); break;
                         case "pickLibraryArchive": HandlePickLibraryArchiveDialog(id); break;
                         case "resetSettings": HandleResetSettings(id); break;
                         // The page's "try again" after the service was unavailable: bring the
