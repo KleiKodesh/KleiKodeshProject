@@ -1,4 +1,4 @@
-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewPageSetup, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewPageSetup, FastDocViewColumns, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
 
@@ -43,6 +43,8 @@ export interface FastDocViewEditingSession {
   noteProperties?(): Promise<FastDocViewNoteProperties>
   /** The page setup of the section holding block `block` (Layout > Margins / Orientation / Size), after the edits queued before. */
   pageSetup?(block: number): Promise<FastDocViewPageSetup>
+  /** The columns of the section holding block `block` (Layout > Columns), after the edits queued before. */
+  columns?(block: number): Promise<FastDocViewColumns>
   /** Paragraph `block`'s resolved look (in a table: its cell paragraph at `offset`; with `noteOrdinal` paragraph `offset` of that note of `block`; Home > Paragraph's lit buttons, the Paragraph dialog), after the edits queued before. */
   paragraphLooks?(block: number, offset?: number, noteOrdinal?: number): Promise<FastDocViewParagraphLooks | null>
   /** Home > Styles' gallery (the document's Quick Styles), after the edits queued before; null before the notebook is made. */
