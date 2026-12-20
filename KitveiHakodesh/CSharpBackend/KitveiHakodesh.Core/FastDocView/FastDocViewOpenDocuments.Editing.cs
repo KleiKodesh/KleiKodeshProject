@@ -658,6 +658,7 @@ public sealed partial class FastDocViewOpenDocuments
             bool replaceStep = LogsEditTimings && (args.Action is "replacePlain" or "replaceEach"
                 || args.Action is "undo" or "redo" && args.Steps <= 1 && (args.Action == "undo" ? docx.EditSteps(1).Undo : docx.EditSteps(1).Redo) is [{ Kind: DocxEditStepKind.Replace }]);
             int countBefore = replaceStep ? docx.BlockCount : -1;
+            int blocksBefore = docx.BlockCount;      // the shown blocks are sent back drawn only when none came or went (their numbers are the page's)
             switch (args.Action)
             {
                 case "start":
@@ -876,7 +877,7 @@ public sealed partial class FastDocViewOpenDocuments
                 // one undo / redo step of an edit in place tells its blocks as the edit did (several steps: their whole range)
                 ChangedBlocks = told, HasListItem = outcome.HasListItem,
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
-                DrawnBlocks = args.DrawCount > 0 && args.Action is "replacePlain" or "replaceEach" ? RenderBlocks(docx, args.DrawFirst, args.DrawCount) : null,
+                DrawnBlocks = args.DrawCount > 0 && args.Action is "replacePlain" or "replaceEach" && docx.BlockCount == blocksBefore ? RenderBlocks(docx, args.DrawFirst, args.DrawCount) : null,
             };
         });
         if (originalPlan is not null)
