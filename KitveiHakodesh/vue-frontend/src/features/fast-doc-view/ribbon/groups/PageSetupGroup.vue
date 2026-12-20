@@ -31,13 +31,17 @@ const MARGINS = [
   { id: 'wide', top: 1440, bottom: 1440, left: 2880, right: 2880 },
 ] as const
 
-/** Word's Size gallery, portrait twips (Letter, Legal and Executive from Word's paper list; A / B5 (JIS) from ISO 216 / JIS P 0138). */
+/**
+ * Word's Size gallery, portrait twips. Letter, A4 (11907 x 16839) and A5 (8391 x 11907) as real Word writes them (Word COM
+ * PageSetup.PaperSize, FastDocView runs 49487831388 and 50609292676); Legal, Executive, A3 and B5 from the paper standards -
+ * not checked against Word yet.
+ */
 const SIZES = [
   { id: 'letter', width: 12240, height: 15840 },
   { id: 'legal', width: 12240, height: 20160 },
   { id: 'executive', width: 10440, height: 15120 },
   { id: 'a3', width: 16838, height: 23811 },
-  { id: 'a4', width: 11906, height: 16838 },
+  { id: 'a4', width: 11907, height: 16839 },
   { id: 'a5', width: 8391, height: 11907 },
   { id: 'b5', width: 10319, height: 14571 },
 ] as const
