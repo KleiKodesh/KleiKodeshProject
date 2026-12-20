@@ -10,11 +10,17 @@ export const ribbonGroup: RibbonGroupMeta = { id: 'pageSetup', tab: 'layout', or
  * sw/source/uibase/sidebar/PageMarginUtils.hxx: Narrow 720, Moderate 1080 left / right, Normal 1440, Wide 2880 left / right, in twips).
  * Orientation turns the paper and keeps the margins, shrinking them only when they would leave no text area, as LibreOffice's
  * PageOrientationControl::ExecuteOrientationChange does.
+ * Columns, as Word's gallery: One, Two, Three (equal, 0.5 in apart), Left, Right (two columns, the narrow one a third of what the space
+ * leaves, on that side - LibreOffice's sidebar presets give it a third of the text width, sw/source/uibase/uiview/viewtab.cxx
+ * SID_ATTR_PAGE_COLUMN), More Columns (ColumnsDialog). "Left" is the first column (w:col order); in a right-to-left section Word may
+ * mirror it - not checked.
  */
-import { IconChevronDown12Regular, IconDocumentMargins20Regular, IconOrientation20Regular, IconPageFit20Regular } from '@iconify-prerendered/vue-fluent'
+import { ref } from 'vue'
+import { IconChevronDown12Regular, IconColumnTriple20Regular, IconDocumentMargins20Regular, IconOrientation20Regular, IconPageFit20Regular } from '@iconify-prerendered/vue-fluent'
 import { useI18n } from 'vue-i18n'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
-import type { FastDocViewPageSetup } from '@/webview-host/notebooksApi'
+import type { FastDocViewColumns, FastDocViewPageSetup } from '@/webview-host/notebooksApi'
+import ColumnsDialog from '../ColumnsDialog.vue'
 import { useRibbonContext, useRibbonMenu } from '../fastDocViewRibbon'
 
 const layout = useRibbonContext().layout
@@ -43,6 +49,43 @@ const SIZES = [
   { id: 'b5', width: 10319, height: 14571 },
 ] as const
 const SIZE_SLACK = 20
+
+/** Word's spacing between preset columns: 0.5 in. */
+const COLUMN_SPACE = 720
+const textWidth = (setup: FastDocViewPageSetup) => setup.pageWidth - setup.left - setup.right - setup.gutter
+const even = (count: number): FastDocViewColumns => ({ count, space: COLUMN_SPACE, hasSeparator: false, widths: [], spaces: [] })
+/** Two columns, the narrow one (a third of what the space leaves) first (`narrowFirst`) or second. */
+function sided(setup: FastDocViewPageSetup, narrowFirst: boolean): FastDocViewColumns {
+  const room = textWidth(setup) - COLUMN_SPACE
+  const narrow = Math.round(room / 3), wide = room - narrow
+  return { count: 2, space: COLUMN_SPACE, hasSeparator: false, widths: narrowFirst ? [narrow, wide] : [wide, narrow], spaces: [COLUMN_SPACE, 0] }
+}
+/** The Columns dialog, open on the section's columns and text width. */
+const dialog = ref<{ current: FastDocViewColumns; textWidth: number } | null>(null)
+
+async function openColumns(event: MouseEvent) {
+  const columns = layout?.columns
+  if (!columns) return
+  const anchor = event.currentTarget as HTMLElement
+  const [current, setup] = await Promise.all([columns.current(), layout.current()])
+  const item = (id: string, checked: boolean, next: (setup: FastDocViewPageSetup) => FastDocViewColumns): ContextMenuItem =>
+    ({ type: 'checkbox', label: t(`fastDocView.columnsGroup.${id}`), checked, onChange: () => { hide(); columns.apply((_, s) => next(s)) } })
+  const isEven = current.widths.length === 0
+  openMenu(anchor, [
+    item('one', current.count === 1, () => even(1)),
+    item('two', current.count === 2 && isEven, () => even(2)),
+    item('three', current.count === 3 && isEven, () => even(3)),
+    item('left', current.count === 2 && !isEven && current.widths[0]! < current.widths[1]!, (s) => sided(s, true)),
+    item('right', current.count === 2 && !isEven && current.widths[0]! > current.widths[1]!, (s) => sided(s, false)),
+    { type: 'separator' },
+    { label: t('fastDocView.columnsGroup.more'), action: () => { hide(); dialog.value = { current, textWidth: textWidth(setup) } } },
+  ])
+}
+
+function applyDialog(columns: FastDocViewColumns) {
+  dialog.value = null
+  layout?.columns?.apply(() => columns)
+}
 
 async function open(event: MouseEvent, kind: 'margins' | 'orientation' | 'size') {
   if (!layout) return
@@ -89,7 +132,11 @@ async function open(event: MouseEvent, kind: 'margins' | 'orientation' | 'size')
     <button class="ribbon-button with-arrow" data-test="ribbon-size" :title="$t('fastDocView.pageSetupGroup.sizeTitle')" aria-haspopup="menu" @click="open($event, 'size')">
       <IconPageFit20Regular /><IconChevronDown12Regular class="arrow" />
     </button>
+    <button v-if="layout.columns" class="ribbon-button with-arrow" data-test="ribbon-columns" :title="$t('fastDocView.columnsGroup.title')" aria-haspopup="menu" @click="openColumns">
+      <IconColumnTriple20Regular /><IconChevronDown12Regular class="arrow" />
+    </button>
     <ContextMenu ref="menuRef" :items="menuItems" />
+    <ColumnsDialog v-if="dialog" :current="dialog.current" :text-width="dialog.textWidth" @apply="applyDialog" @close="dialog = null" />
   </div>
 </template>
 

@@ -1145,8 +1145,8 @@ const notebookDelete = useNotebookDelete()
 /** A file of the user's own being edited: Save and Save As in the File menu. */
 const fileSaving = useFileSaving()
 // a notebook just made: the ribbon presses made on its draft run on these once the editor is up
-/** Layout > Page Setup (Margins, Orientation, Size): the selection's sections. */
-const ribbonLayout = typing ? { current: typing.pageSetupHere, apply: typing.setPageSetup } : null
+/** Layout > Page Setup (Margins, Orientation, Size, Columns): the selection's sections. */
+const ribbonLayout = typing ? { current: typing.pageSetupHere, apply: typing.setPageSetup, columns: { current: typing.columnsHere, apply: typing.setColumns } } : null
 if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing, notes: ribbonNotes, paragraph, styles, table: ribbonTable, layout: ribbonLayout })
 function onReplaceKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') { closeSearch(); return }
