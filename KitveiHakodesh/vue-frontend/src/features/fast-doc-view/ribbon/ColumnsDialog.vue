@@ -20,7 +20,13 @@ const MIN_WIDTH = 23
 const perUnit = computed(() => (locale.value === 'he' ? 1440 / 2.54 : 1440))
 const unit = computed(() => t(locale.value === 'he' ? 'fastDocView.columnsGroup.cm' : 'fastDocView.columnsGroup.inch'))
 const shown = (twips: number) => Math.round((twips / perUnit.value) * 100) / 100
-const twips = (value: number) => Math.round(value * perUnit.value)
+/** A typed length in twips; an empty or unreadable field (NaN, '') counts as 0. */
+const twips = (value: number | string) => {
+  const n = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(n) ? Math.round(n * perUnit.value) : 0
+}
+/** A length for display: "—" when it is not a number. */
+const shownText = (twipsValue: number) => (Number.isFinite(twipsValue) ? String(shown(twipsValue)) : '—')
 
 const count = ref(props.current.count)
 const separator = ref(props.current.hasSeparator)
@@ -52,7 +58,7 @@ const lastWidth = computed(() => {
 })
 
 const result = computed<FastDocViewColumns>(() => {
-  const n = count.value
+  const n = Number.isFinite(count.value) ? count.value : 1
   if (n <= 1 || equal.value) return { count: n, space: Math.max(0, twips(space.value || 0)), hasSeparator: n > 1 && separator.value, widths: [], spaces: [] }
   const list = columns.value
   return {
@@ -66,7 +72,9 @@ const fits = computed(() => {
   const r = result.value
   if (r.count < 1 || r.count > MAX_COLUMNS) return false
   if (r.widths.length === 0) return r.count === 1 || (props.textWidth - r.space * (r.count - 1)) / r.count >= MIN_WIDTH
-  return r.widths.every((width) => width >= MIN_WIDTH) && r.spaces.every((s) => s >= 0)
+  if (!r.widths.every((width) => width >= MIN_WIDTH) || !r.spaces.every((s) => s >= 0)) return false
+  // the widths and spaces fill the text width (FastDocView DocxSetColumns.ThrowIfInvalid refuses more, WidthTolerance aside)
+  return r.widths.reduce((sum, width) => sum + width, 0) + r.spaces.reduce((sum, s) => sum + s, 0) <= props.textWidth + MAX_COLUMNS
 })
 
 function ok() {
@@ -101,7 +109,7 @@ function ok() {
           <tr v-for="(column, i) in columns" :key="i">
             <td>{{ i + 1 }}</td>
             <td v-if="i < columns.length - 1"><input v-model.number="column.width" type="number" min="0" step="0.01" :data-test="`columns-width-${i}`" /></td>
-            <td v-else class="computed">{{ shown(lastWidth) }}</td>
+            <td v-else class="computed">{{ shownText(lastWidth) }}</td>
             <td><input v-if="i < columns.length - 1" v-model.number="column.space" type="number" min="0" step="0.01" /></td>
           </tr>
         </tbody>
