@@ -31,7 +31,7 @@
     "frequent": "Show frequent folders on the home page",
     "frequentHint": "Folders you open files from most",
     "selectionToolbar": "Automatic menu when selecting text",
-    "selectionToolbarHint": "A small dot beside the selected text; hover or tap it to open the menu"
+    "selectionToolbarHint": "A small ⋯ button beside the selected text; hover or tap it (or tap the selection) to open the menu"
   },
   "font": {
     "weight300": "Thin",

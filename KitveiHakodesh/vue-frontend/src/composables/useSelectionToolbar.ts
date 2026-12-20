@@ -7,8 +7,12 @@ import { anyContextMenuOpen } from '@/composables/openContextMenus'
 /** Marks a container that has its own selection toolbar; the app-wide fallback stays out of it. */
 export const SELECTION_TOOLBAR_OWNER_ATTRIBUTE = 'data-selection-toolbar'
 
-const GAP_PX = 1
 const VIEWPORT_MARGIN_PX = 4
+// Touch: the selection counts as settled after this long without change.
+const TOUCH_SETTLE_MS = 400
+// Touch: a press that moves less than this is a tap.
+const TAP_SLOP_PX = 10
+const TAP_MAX_MS = 300
 
 // Keys that end a keyboard selection (Shift+arrows, Shift+Home/End, Ctrl+A).
 const SELECTION_KEYS = new Set(['Shift', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'a', 'A'])
@@ -28,6 +32,8 @@ export function useSelectionToolbar(options: {
   isBlocked?: () => boolean
   /** Runs right before the bar shows, e.g. to build items for this selection. */
   prepare?: () => void
+  /** A touch tap inside the selection (client coordinates); the selection is already restored. */
+  onSelectionTap?: (clientX: number, clientY: number) => void
 }) {
   const hostWindow = useHostWindow()
   const settings = useSettingsStore()
@@ -103,7 +109,7 @@ export function useSelectionToolbar(options: {
     const maxLeft = hostWindow.innerWidth - VIEWPORT_MARGIN_PX - width
     const maxTop = hostWindow.innerHeight - VIEWPORT_MARGIN_PX - height
     left.value = Math.max(VIEWPORT_MARGIN_PX, Math.min(corner - width / 2, maxLeft))
-    top.value = Math.max(VIEWPORT_MARGIN_PX, Math.min(firstRect.top - GAP_PX - height, maxTop))
+    top.value = Math.max(VIEWPORT_MARGIN_PX, Math.min(firstRect.top - height * 0.75, maxTop))
     placed.value = true
   }
 
@@ -122,13 +128,46 @@ export function useSelectionToolbar(options: {
   useEventListener(hostWindow.document, 'keydown', (event: KeyboardEvent) => {
     if (event.key === 'Escape' && visible.value) hide()
   })
+  // Touch selects with long-press and handles: no mouseup, so the bar follows the selection once it settles.
+  let lastPointerType = 'mouse'
+  let touchSettleTimer: number | undefined
   useEventListener(hostWindow.document, 'selectionchange', () => {
+    if (lastPointerType === 'touch') {
+      hostWindow.clearTimeout(touchSettleTimer)
+      touchSettleTimer = hostWindow.setTimeout(() => void showForSelection(), TOUCH_SETTLE_MS)
+    }
     if (!visible.value) return
     const selection = hostWindow.getSelection()
     if (!selection || selection.isCollapsed) hide()
   })
+
+  // A tap inside the selection opens the menu (touch has no right-click).
+  let tapStart: { x: number; y: number; time: number; range: Range } | null = null
   useEventListener(hostWindow.document, 'pointerdown', (event: PointerEvent) => {
+    lastPointerType = event.pointerType
+    tapStart = null
+    // Only the current selection this bar serves; a press on the button is the button's own.
+    const range = event.pointerType === 'touch' && options.onSelectionTap && !isInsideBar(event.target) ? servedRange() : null
+    const { clientX: x, clientY: y } = event
+    if (range && Array.from(range.getClientRects()).some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) {
+      tapStart = { x, y, time: event.timeStamp, range: range.cloneRange() }
+    }
     if (visible.value && !isInsideBar(event.target)) hide()
+  }, { capture: true })
+  useEventListener(hostWindow.document, 'pointerup', (event: PointerEvent) => {
+    const start = tapStart
+    tapStart = null
+    if (!start || event.pointerType !== 'touch') return
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > TAP_SLOP_PX) return
+    // A long press starts a new selection or grabs a handle: not a tap.
+    if (event.timeStamp - start.time > TAP_MAX_MS) return
+    hostWindow.clearTimeout(touchSettleTimer)
+    savedRange = start.range
+    // The tap may collapse the selection one frame later: put it back, then open.
+    hostWindow.requestAnimationFrame(() => {
+      restoreSelection()
+      options.onSelectionTap?.(event.clientX, event.clientY)
+    })
   }, { capture: true })
   useEventListener(hostWindow.document, 'scroll', () => { if (visible.value) hide() }, { capture: true, passive: true })
   useEventListener(hostWindow.document, 'contextmenu', () => { if (visible.value) hide() }, { capture: true })
