@@ -516,7 +516,10 @@ function dropThumbnails(changed: { fromPage: number; toPage: number } | null | u
 }
 
 /** Pages over changed blocks laid out again (shown, or an idle step): their thumbnails dropped, the page count told again. */
-const dirtyMeasured = (changed: Promise<{ fromPage: number; toPage: number } | null>) => { void changed.then((result) => { dropThumbnails(result); reportPage() }) }
+// told in a task of its own: the reactive updates (thumbnails, page count) never lengthen the frame that drew the pages
+const dirtyMeasured = (changed: Promise<{ fromPage: number; toPage: number } | null>) => {
+  void changed.then((result) => { hostWindow.setTimeout(() => { dropThumbnails(result); reportPage() }) })
+}
 
 defineExpose({
   /** Shows block `block` at the top (the TOC, search, links, line and section steps). */

@@ -280,9 +280,9 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    */
   /** refetchOnly: blocks [first, last] only to be read again, the count unchanged (refetchRange): nothing moved. */
   /** changedBlocks: an edit in place (count kept) tells the blocks it really changed, [first, last] pairs inside [first, oldLast]. */
-  const changeListeners = new Set<(first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks?: readonly number[]) => void>()
-  function blocksChanged(first: number, oldLast: number, newLast: number, typedHere = false, refetchOnly = false, changedBlocks?: readonly number[]) {
-    for (const listener of [...changeListeners]) listener(first, oldLast, newLast, typedHere, refetchOnly, changedBlocks)
+  const changeListeners = new Set<(first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks?: readonly number[], pageSetup?: boolean) => void>()
+  function blocksChanged(first: number, oldLast: number, newLast: number, typedHere = false, refetchOnly = false, changedBlocks?: readonly number[], pageSetup = false) {
+    for (const listener of [...changeListeners]) listener(first, oldLast, newLast, typedHere, refetchOnly, changedBlocks, pageSetup)
   }
 
   /** Marks the cached blocks from `first` on stale (an edit may change their list numbers): fetched when the scroller asks. */
@@ -340,7 +340,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         markStaleFrom(change.first)
         refetchVersion.value++
         // drawn here already (drawLocally told its splice): the blocks as the file has them now
-        blocksChanged(change.first, change.newLast, change.newLast, false, false, change.oldLast === change.newLast ? change.changedBlocks : undefined)
+        blocksChanged(change.first, change.newLast, change.newLast, false, false, change.oldLast === change.newLast ? change.changedBlocks : undefined, change.pageSetup === true)
       }
     } else {
       cache.splice(change.first, change.oldLast, change.newLast, withIndex)
@@ -349,7 +349,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       blockCount.value = held.summary.blockCount + localDelta
       for (const listener of [...spliceListeners]) listener(change.first, change.oldLast, change.newLast, change.madeBy === origin)
       refetchVersion.value++
-      blocksChanged(change.first, change.oldLast, change.newLast, false, false, change.oldLast === change.newLast ? change.changedBlocks : undefined)
+      blocksChanged(change.first, change.oldLast, change.newLast, false, false, change.oldLast === change.newLast ? change.changedBlocks : undefined, change.pageSetup === true)
       // nothing after moved: only read again
       if (isRenumbered && change.newLast + 1 < blockCount.value) blocksChanged(change.newLast + 1, blockCount.value - 1, blockCount.value - 1, false, true)
     }
@@ -963,7 +963,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       return () => { wholeChangeListeners.delete(listener) }
     },
     /** Told whenever blocks change (a view that lays them out itself: the Pages view). Returns the unsubscribe. */
-    onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks?: readonly number[]) => void) => {
+    onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks?: readonly number[], pageSetup?: boolean) => void) => {
       changeListeners.add(listener)
       return () => changeListeners.delete(listener)
     },

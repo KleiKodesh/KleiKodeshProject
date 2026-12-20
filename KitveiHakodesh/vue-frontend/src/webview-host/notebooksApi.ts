@@ -33,6 +33,8 @@ export interface FastDocViewEditResult {
   replaced?: number
   /** 'replaceEach' / 'replacePlain' that kept the block count: the blocks really changed, [first, last] pairs (bounded); null: the whole range */
   changedBlocks?: number[] | null
+  /** A section's page setup changed (the edit, or an undo / redo of it): the sections are read again. */
+  pageSetupChanged?: boolean
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
   hasListItem?: boolean
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
