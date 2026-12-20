@@ -32,14 +32,14 @@ public static class FastDocViewPageSetupFlagCheck
             Expect(documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "undo" }).PageSetupChanged, "its undo: refresh");
             Expect(documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "redo" }).PageSetupChanged, "its redo: refresh");
             var two = new FastDocViewColumns { Count = 2, Space = 720, HasSeparator = true };
-            Expect(documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "columns", Block = 1, EndBlock = 1, Columns = two }).PageSetupChanged, "columns: refresh");
+            Expect(documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "columns", Block = 1, EndBlock = 1, SectionColumns = two }).PageSetupChanged, "columns: refresh");
             FastDocViewColumns read = documents.Columns(new FastDocViewPageSetupArgs { DocumentId = id, Block = 1 });
             Expect(read.Count == 2 && read.Space == 720 && read.HasSeparator && read.Widths.Length == 0, "columns read back: two with a line");
             Expect(documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "undo" }).PageSetupChanged, "the columns' undo: refresh");
             Expect(documents.Columns(new FastDocViewPageSetupArgs { DocumentId = id, Block = 1 }).Count == 1, "undone: one column");
             Expect(documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "redo" }).PageSetupChanged, "the columns' redo: refresh");
             var left = new FastDocViewColumns { Count = 2, Space = 720, Widths = [2880, 5760], Spaces = [720, 0] };
-            documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "columns", Block = 0, EndBlock = 0, Columns = left });
+            documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "columns", Block = 0, EndBlock = 0, SectionColumns = left });
             Expect(documents.Columns(new FastDocViewPageSetupArgs { DocumentId = id, Block = 0 }).Widths.SequenceEqual([2880, 5760]), "Left: the first section's columns of their own widths");
         }
         finally { documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "revert" }); }
