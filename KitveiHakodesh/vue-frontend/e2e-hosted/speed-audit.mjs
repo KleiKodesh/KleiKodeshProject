@@ -140,8 +140,13 @@ function hostStages(run) {
 async function attach(run) {
   await waitFor('DevTools endpoint', async () => (await fetch(`http://127.0.0.1:${run.port}/json/version`)).ok, 90_000, 200)
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${run.port}`)
-  const page = await waitFor('app page', async () => browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('kitveihakodesh-app')), 60_000)
-  await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
+  // The app's windows are about:blank popups rewritten by document.open(), which gives them the page's own URL:
+  // the page itself is the one with no opener (and the only one holding the test hooks).
+  const page = await waitFor('app page with test hooks', async () => {
+    for (const p of browser.contexts().flatMap((c) => c.pages()).filter((p) => p.url().includes('kitveihakodesh-app')))
+      if (await p.evaluate(() => !window.opener && !!window.__khTest).catch(() => false)) return p
+    return null
+  }, 60_000)
   return { browser, page }
 }
 
