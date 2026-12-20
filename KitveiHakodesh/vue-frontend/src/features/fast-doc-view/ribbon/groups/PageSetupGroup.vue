@@ -22,7 +22,7 @@ const { menuRef, menuItems, openMenu, hide } = useRibbonMenu()
 const { t } = useI18n()
 
 /** The least text area between the margins: LibreOffice's MINBODY (FastDocView DocxSetPageSetup.MinBody). */
-const MIN_BODY = 284
+const MIN_BODY = 57
 
 const MARGINS = [
   { id: 'normal', top: 1440, bottom: 1440, left: 1440, right: 1440 },
