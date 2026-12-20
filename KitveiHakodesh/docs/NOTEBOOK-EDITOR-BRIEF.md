@@ -33,6 +33,14 @@ VS Code-grade performance.
    side-by-side table (their function next to ours, each difference with its reason) into the NOTES.md of the area
    changed. A change, a subagent brief or a report without that reading is not done. On the path the change touches
    nothing is skimmed; skimming (named as such, dogma 2) is only for code off that path.
+10. CANON (user, 2026-12-20), part of difference 3b: docx fidelity with MS Word, BOTH ways, for every FastDocView / notebook (booknotes) editing
+   feature. (a) What we write shows the same in MS Word: only standard OOXML (ECMA-376, Word's behaviour per [MS-OI29500]),
+   schema element order kept, every part / attribute / child we did not edit copied unchanged (inside an edited part, elements we did not edit kept as written); Word opens it without
+   repair. (b) What Word writes we read and show as Word does, and keep on save everything Word wrote, including the parts we do not show or support. Each feature: a CI check against the
+   ECMA-376 schema, a read-back of the saved values (LibreOffice headless), harness tests on docx files saved by Word, and
+   the "Word opens without repair" check where a runner with Word exists; what Word itself has not checked is reported
+   as "not checked in Word". A LibreOffice read-back is not proof of Word fidelity; where they differ, Word wins (3b).
+   Applies to existing features too: auditing them is a queued task (handoff, task 9).
 
 ## Standing rules
 

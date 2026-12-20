@@ -14,6 +14,9 @@ own, from this and earlier conversations; the cloud cannot read the local memory
 - CANON (user, 2026-12-20): ALWAYS check the source code first - VS Code's, and LibreOffice's whenever relevant - read in
   full along the whole path, before (never after) any design or code change; side-by-side table in the NOTES.md of the
   area changed (brief, dogma 9).
+- CANON (user, 2026-12-20): docx fidelity with MS Word both ways for every FastDocView / notebook (booknotes) editing
+  feature: what we write shows the same in Word (standard OOXML, untouched parts kept, opens without repair); what Word
+  writes we read, show and keep, including parts we do not show or support. Schema check + read-back + Word-saved samples in CI per feature (brief, dogma 10).
 - SPEED (user, 2026-12-20): EVERYTHING as fast as Monaco - every edit, Replace All, undo, redo, the longest frame -
   measured side by side with Monaco on the same runner in the same GitHub run. Any felt slowness is a breaking bug,
   never a "known limit". "Not slower than before" is not the goal.
@@ -112,4 +115,6 @@ in idle steps), all QA'd.
 7. Notes holding a field editable; links take formatting.
 8. The full notebook live test (all scenarios) green on master; then report to the user that it is ready for them to
    try real documents for a few days.
+9. docx fidelity audit (brief, dogma 10) of every existing editing feature (typing, paste, formatting, styles, footnotes,
+   find/replace, tables, lists): what we save shows the same in Word and keeps what Word wrote; fix what fails.
 Then the rest of the Word ribbon roadmap in the brief (Home first), same rules.
