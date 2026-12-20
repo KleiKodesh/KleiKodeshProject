@@ -70,9 +70,10 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
         for (const element of document.querySelectorAll('.paged-page')) {
           const box = element.getBoundingClientRect()
           if (box.bottom < 0 || box.top > innerHeight || box.width === 0) continue
-          const text = element.querySelector(':scope > .paged-page-body')?.getBoundingClientRect()
+          const body = element.querySelector(':scope > .paged-page-body')
+          const text = body?.getBoundingClientRect()
           if (!text) continue
-          const columns = Number(text.querySelector('.paged-columns')?.style.columnCount || 1)
+          const columns = Number(body.querySelector('.paged-columns')?.style.columnCount || 1)
           return { aspect: box.width / box.height, left: (text.left - box.left) / box.width, right: (box.right - text.right) / box.width, columns }
         }
         return null
