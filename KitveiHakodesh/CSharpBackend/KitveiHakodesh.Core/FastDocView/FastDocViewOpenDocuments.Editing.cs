@@ -872,8 +872,9 @@ public sealed partial class FastDocViewOpenDocuments
                 DocxWindowedDocument.CopyOriginal(originalPlan);
                 Use(args.DocumentId, document => { (document as DocxWindowedDocument)?.CompleteOriginalCopy(originalPlan); return 0; });
             }
-            // the edits are safe in the journal already: an original that cannot be copied now is tried at the next flush
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FastDocViewSourceChangedException)
+            // the edits are safe in the journal already (written above): whatever keeps the original from being copied now (the
+            // disk, the file changed or closed meanwhile) is logged and tried at the next flush - the flush itself succeeded
+            catch (Exception exception) when (exception is not OutOfMemoryException)
             { HandledErrorLog.Report("Keeping the original of an edited document", exception); }
             finally { planner!.DropOriginalCopy(originalPlan); }
             if (LogsEditTimings)

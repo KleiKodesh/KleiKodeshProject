@@ -247,6 +247,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   /** The document closed and forgotten (no view shows it). */
   async function letGo(): Promise<void> {
+    await journalWritten()
     if (summary.value) {
       const held = copy
       copy = null
@@ -281,6 +282,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     return enqueue(drop)
   }
   async function drop(): Promise<void> {
+    await journalWritten()
     if (!summary.value) return
     discarded = true
     hasUnsavedEdits.value = false
@@ -702,6 +704,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   function remove(permanent: boolean): Promise<void> {
     for (const view of views) view.beforeRedraw()      // typing another window has not sent yet goes first
     return enqueue(async () => {
+      await journalWritten()
       if (!summary.value || !path) return
       await saveNow()
       if (hasUnsavedEdits.value) throw new NotebookNotDeleted('busy')
@@ -736,6 +739,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * file meanwhile: the user chooses whose version stays. Word holds the file: tried again in a few seconds.
    */
   async function saveNow(): Promise<void> {
+    await journalWritten()
     if (!summary.value || !hasUnsavedEdits.value) return
     let saved: FastDocViewSaveResult
     try {
@@ -781,13 +785,19 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   }
   /** A journal write to the disk under way (one at a time; the next is asked by the next edit's debounce). */
   let journalWriting: Promise<void> | null = null
+  /** The background journal write finished: a save, a discard, a removal or the last view's leaving waits for it first. */
+  const journalWritten = (): Promise<void> => journalWriting ?? Promise.resolve()
   // Not in the edit queue: an undo or a key pressed meanwhile never waits for the disk (the first write also copies the
   // original). As VS Code's backups: their own IO queue (workingCopyBackupService.ts ioOperationQueues), scheduled after the
   // content changes (workingCopyBackupTracker.ts scheduleBackup), never in the edit path. The service serializes the call
   // with the edits on the document; the journal holds every edit already applied there.
   const scheduleJournalToDisk = useDebounceFn(() => {
     if (journalWriting) { scheduleJournalToDisk(); return }
-    journalWriting = journalToDisk()
+    // the copy it was asked for: a copy replaced meanwhile (reopened, reverted) has its own writes
+    const documentId = summary.value?.documentId
+    journalWriting = (documentId && summary.value?.documentId === documentId && hasUnsavedEdits.value
+      ? fastDocViewEdit(documentId, { action: 'flush' }).then(() => {})
+      : Promise.resolve())
       .catch((error) => console.error('[notebooks] writing the edit journal to the disk failed', error))
       .finally(() => { journalWriting = null })
   }, JOURNAL_TO_DISK_AFTER_MS, { maxWait: JOURNAL_TO_DISK_AT_MOST_MS })
@@ -850,7 +860,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   /** Resolves once every edit queued before has been made (and told to the copy's holders). */
   function settled(): Promise<void> {
-    return enqueue(async () => {})
+    return enqueue(async () => { await journalWritten() })
   }
 
   /** Every view drawn from the file again (after an IME composed in the DOM, or a drawn edit failed). */
