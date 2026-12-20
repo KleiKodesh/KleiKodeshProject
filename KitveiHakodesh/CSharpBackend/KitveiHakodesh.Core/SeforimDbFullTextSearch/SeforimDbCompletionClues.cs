@@ -113,7 +113,10 @@ public static class SeforimDbCompletionClues
                     {
                         var onBase = commentariesOf(baseHit.BookId);
                         // with the base's name ("תוס' כתובות"), else the commentator alone
-                        foreach (string name in Variants(commentator))
+                        // the words nearest the base first ("אמנם בתוס'": "תוס'", then both)
+                        var names = Enumerable.Range(1, commentator.Count)
+                            .SelectMany(n => Variants(commentator.GetRange(commentator.Count - n, n)));
+                        foreach (string name in names)
                         {
                             CatalogTocHit? hit = null;
                             foreach (string query in new[] { name + " " + baseName, name })
@@ -153,15 +156,18 @@ public static class SeforimDbCompletionClues
         }
         if (before.Count == 0) return null;
         ct.ThrowIfCancellationRequested();
+        // a folio addresses a base book (a tractate, the Rambam): never a later book whose title
+        // or TOC happens to hold the word. A book whose own title is the word wins, in any form
+        // ("בשבת" -> "שבת"), over one whose TOC holds it.
+        (CatalogTocHit Hit, string Name)? fallback = null;
         foreach (string name in Variants(before.GetRange(before.Count - 1, 1)))
         {
-            // a folio addresses a base book (a tractate, the Rambam): never a later book whose
-            // title or TOC happens to hold the word; the one whose own title is the word first
             var hits = catalog.Search(name + " " + folio, ct).Where(h => isBaseBook == null || isBaseBook(h.BookId)).ToList();
-            var hit = hits.FirstOrDefault(h => TitleStartsWith(h, name)) ?? hits.FirstOrDefault();
-            if (hit != null) return (before, hit, name);
+            var titled = hits.FirstOrDefault(h => TitleStartsWith(h, name));
+            if (titled != null) return (before, titled, name);
+            if (fallback == null && hits.Count > 0) fallback = (hits[0], name);
         }
-        return (before, null, "");
+        return fallback is { } f ? (before, f.Hit, f.Name) : (before, null, "");
     }
 
     /// <summary>Words naming a book, read before a folio.</summary>
