@@ -2063,16 +2063,15 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * Layout > Margins / Orientation / Size, as Word applies its galleries: the sections the selection runs over (the caret's
-   * section) get `change(current)` - the current setup read from the section of the first block, after the edits before - one
-   * undo step, in its turn.
+   * Layout > Margins / Orientation / Size: the section of the selection's first block (Word's "Apply to: This section") gets
+   * `change(current)` - the current setup read from that section, after the edits before - one undo step, in its turn.
    */
   function setPageSetup(change: (current: FastDocViewPageSetup) => FastDocViewPageSetup): void {
     const blocks = selectedBlocks() ?? [0, 0]
     run(async () => {
       const current = await (session.pageSetup?.(blocks[0]) ?? Promise.resolve(DEFAULT_PAGE_SETUP))
       const next = change(current)
-      if (JSON.stringify(next) !== JSON.stringify(current) || blocks[1] !== blocks[0])
+      if (JSON.stringify(next) !== JSON.stringify(current))
         await editHere({ action: 'pageSetup', block: blocks[0], endBlock: blocks[1], pageSetup: next })
       return null
     })

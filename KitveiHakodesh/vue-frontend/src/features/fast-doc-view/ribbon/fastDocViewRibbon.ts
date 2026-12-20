@@ -87,14 +87,14 @@ export interface FastDocViewRibbonContext {
   styles: FastDocViewStyles | null
   /** Insert > Table: a table at the caret, commands on the table the selection is in. */
   table: FastDocViewRibbonTable | null
-  /** Layout > Page Setup: the paper and margins of the selection's sections (none over a notebook not made yet). */
+  /** Layout > Page Setup: the paper and margins of the selection's section (none over a notebook not made yet). */
   layout?: FastDocViewRibbonLayout | null
 }
 
 export interface FastDocViewRibbonLayout {
   /** The page setup of the selection's first section (the galleries light the current choice). */
   current(): Promise<FastDocViewPageSetup>
-  /** The selection's sections get `change(current)`, one undo step. */
+  /** The selection's section gets `change(current)`, one undo step. */
   apply(change: (current: FastDocViewPageSetup) => FastDocViewPageSetup): void
 }
 
