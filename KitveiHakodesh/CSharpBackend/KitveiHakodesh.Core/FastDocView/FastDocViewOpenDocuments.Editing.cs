@@ -874,7 +874,8 @@ public sealed partial class FastDocViewOpenDocuments
             }
             // the edits are safe in the journal already (written above): whatever keeps the original from being copied now (the
             // disk, the file changed or closed meanwhile) is logged and tried at the next flush - the flush itself succeeded
-            catch (Exception exception) when (exception is not OutOfMemoryException)
+            // (Use turns a closed copy into FastDocViewSourceChangedException); any other failure is a bug and surfaces
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FastDocViewSourceChangedException or FastDocViewChangedOutsideException)
             { HandledErrorLog.Report("Keeping the original of an edited document", exception); }
             finally { planner!.DropOriginalCopy(originalPlan); }
             if (LogsEditTimings)

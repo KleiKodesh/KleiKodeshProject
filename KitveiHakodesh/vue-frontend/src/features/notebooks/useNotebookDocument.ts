@@ -240,7 +240,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
         view.onSaveError(error)
       }
       // a user's file with edits not written (AutoSave off, Word holds it, a failed save): held until saved or given up
-      if (location.filePath && hasUnsavedEdits.value) await journalToDisk()
+      // after a background write under way (two flushes on the copy at once would only wait on each other in the service)
+      if (location.filePath && hasUnsavedEdits.value) { await journalWritten(); await journalToDisk() }
       else await letGo()
     })
   }
@@ -337,7 +338,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   /** The page goes away (reload, the app closing): saved, or its edits forced to the journal the next open brings back. */
   function leave(): Promise<void> {
-    return enqueue(() => savesByItself() ? saveNow() : journalToDisk())
+    return enqueue(async () => { if (savesByItself()) await saveNow(); else { await journalWritten(); await journalToDisk() } })
   }
 
   /** The first view, which speaks for the notebook (asks, tells). */
@@ -793,11 +794,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   // with the edits on the document; the journal holds every edit already applied there.
   const scheduleJournalToDisk = useDebounceFn(() => {
     if (journalWriting) { scheduleJournalToDisk(); return }
-    // the copy it was asked for: a copy replaced meanwhile (reopened, reverted) has its own writes
-    const documentId = summary.value?.documentId
-    journalWriting = (documentId && summary.value?.documentId === documentId && hasUnsavedEdits.value
-      ? fastDocViewEdit(documentId, { action: 'flush' }).then(() => {})
-      : Promise.resolve())
+    journalWriting = journalToDisk()
       .catch((error) => console.error('[notebooks] writing the edit journal to the disk failed', error))
       .finally(() => { journalWriting = null })
   }, JOURNAL_TO_DISK_AFTER_MS, { maxWait: JOURNAL_TO_DISK_AT_MOST_MS })
@@ -860,7 +857,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   /** Resolves once every edit queued before has been made (and told to the copy's holders). */
   function settled(): Promise<void> {
-    return enqueue(async () => { await journalWritten() })
+    return enqueue(async () => {})
   }
 
   /** Every view drawn from the file again (after an IME composed in the DOM, or a drawn edit failed). */
