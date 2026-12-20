@@ -643,6 +643,7 @@ public sealed partial class FastDocViewOpenDocuments
             waited = total.Elapsed.TotalMilliseconds;
             DocxWindowedDocument docx = Editable(document);
             int caret = -1;
+            int[]? undoneBlocks = null;      // one undo / redo step of an edit in place: the blocks it changed (told by that step)
             bool recovered = false, dropped = false;
             DocxEditOutcome outcome = default;
             switch (args.Action)
@@ -835,8 +836,8 @@ public sealed partial class FastDocViewOpenDocuments
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext());
                     caret = args.Block;
                     break;
-                case "undo": caret = StepThrough(args.Steps, docx.Undo); break;
-                case "redo": caret = StepThrough(args.Steps, docx.Redo); break;
+                case "undo": caret = args.Steps <= 1 ? docx.Undo(out undoneBlocks) ?? -1 : StepThrough(args.Steps, docx.Undo); break;
+                case "redo": caret = args.Steps <= 1 ? docx.Redo(out undoneBlocks) ?? -1 : StepThrough(args.Steps, docx.Redo); break;
                 case "flush":
                 {
                     long flushStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -860,7 +861,7 @@ public sealed partial class FastDocViewOpenDocuments
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
                 // one undo / redo step of an edit in place tells its blocks as the edit did (several steps: their whole range)
-                ChangedBlocks = args.Action is "undo" or "redo" ? (args.Steps <= 1 ? docx.LastUndoRedoChangedBlocks : null) : outcome.ChangedBlocks, HasListItem = outcome.HasListItem,
+                ChangedBlocks = args.Action is "undo" or "redo" ? undoneBlocks : outcome.ChangedBlocks, HasListItem = outcome.HasListItem,
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
