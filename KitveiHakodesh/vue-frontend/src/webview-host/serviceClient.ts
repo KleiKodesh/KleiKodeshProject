@@ -98,7 +98,12 @@ async function postRpc(path: string, body: BodyInit, signal?: AbortSignal): Prom
       if (signal?.aborted) throw signal.reason ?? new Error('aborted')
       const res = await fetch(`${base}${path}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream', 'X-KHS-Token': token },
+        // Hosted (no token): a CORS "simple" request - a safelisted content type and no custom header - so the
+        // browser sends no OPTIONS preflight first, which was a second trip through the host per call. The
+        // body is the same msgpack bytes; the relay ignores the content type. Dev keeps its token header.
+        headers: token
+          ? { 'Content-Type': 'application/octet-stream', 'X-KHS-Token': token }
+          : { 'Content-Type': 'text/plain' },
         body,
         signal,
       })
