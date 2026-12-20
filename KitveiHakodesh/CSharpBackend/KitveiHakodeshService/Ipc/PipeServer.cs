@@ -37,7 +37,8 @@ public sealed class PipeServer(
     // instances are busy"). The frontend fires a burst of requests on load (warmup +
     // catalog + page data), so run a small pool of independent acceptor loops: there
     // is always a ready instance and bursts don't race into ENOENT.
-    private const int AcceptorCount = 4;
+    // 16, not 4: the startup burst is about 10 calls at once (speed measurement, see the speed rig).
+    private const int AcceptorCount = 16;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
