@@ -159,7 +159,11 @@ namespace KitveiHakodeshLib.Bridge
             CoreWebView2WebResourceRequest request, Uri uri, long eventAt)
         {
             if (request.Method.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase))
+            {
+                // A CORS preflight: the page's origin differs from this host, so the browser asks first.
+                if (RelayTiming.On) { long now = RelayTiming.Now(); RelayTiming.Call("OPTIONS " + uri.AbsolutePath + " " + OpOf(uri), eventAt, now, now, now, 0); }
                 return _core.Environment.CreateWebResourceResponse(new MemoryStream(), 204, "No Content", CorsHeaders);
+            }
 
             if (!request.Method.Equals("POST", StringComparison.OrdinalIgnoreCase))
                 return TextResponse(405, "Method Not Allowed", "Only POST is served here.");
