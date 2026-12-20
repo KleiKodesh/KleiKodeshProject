@@ -1057,6 +1057,21 @@ public sealed class SemanticFeedbackSendResult
     public string Error { get; set; } = "";
 }
 
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ErrorReportPostArgs
+{
+    public string Body { get; set; } = "";
+}
+
+/// <summary>The collector's answer to a mistake report; Status 0 = not reached.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ErrorReportPostResult
+{
+    public int Status { get; set; }
+    public string Body { get; set; } = "";
+    public string Error { get; set; } = "";
+}
+
 /// <summary>The semantic pack was deleted: bytes freed, or why not.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class SemanticRemoveResult

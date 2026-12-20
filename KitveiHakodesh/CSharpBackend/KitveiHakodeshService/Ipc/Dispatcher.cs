@@ -1018,6 +1018,13 @@ public sealed class Dispatcher(
                     catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException) { r.Error = ex.Message; }
                     return RpcResponse.Ok(MsgPack.Ser(r));
                 }
+                // "Report a mistake": posted by the service, the collector has no CORS headers.
+                case "errorReportPost":
+                {
+                    var a = MsgPack.De<ErrorReportPostArgs>(req.Args);
+                    var (status, body, error) = await global::KitveiHakodesh.Core.ErrorReports.ErrorReportPoster.PostAsync(a.Body, CancellationToken.None);
+                    return RpcResponse.Ok(MsgPack.Ser(new ErrorReportPostResult { Status = status, Body = body, Error = error }));
+                }
                 case "semanticFeedbackDelete":
                 {
                     var r = new SemanticFeedbackSendResult();

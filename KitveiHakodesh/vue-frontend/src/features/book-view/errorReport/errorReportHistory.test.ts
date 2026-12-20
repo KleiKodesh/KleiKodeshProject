@@ -7,6 +7,12 @@ vi.mock('./errorReportEndpoint', () => ({
   hasErrorReportEndpoint: () => true,
 }))
 
+// The report is posted by the service (the collector has no CORS headers).
+vi.mock('@/webview-host/serviceClient', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  serviceCall: vi.fn(async () => ({ status: 200, body: '{}', error: '' })),
+}))
+
 function payload(id: string, withCorrection = false): any {
   return {
     report_id: id, sender_email: '', subject: 's', book_title: 'ספר', current_ref: 'א', line_number: 1,
@@ -25,7 +31,6 @@ describe('error report history (device side)', () => {
   beforeEach(() => { localStorage.clear(); vi.resetModules() })
 
   it('counts each sent report and keeps history; saved ones can be edited, sent, cancelled', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })))
     const svc = await import('./errorReportService')
     expect((await svc.sendErrorReport(payload('a'))).sentTotal).toBe(1)
     expect((await svc.sendErrorReport(payload('b'))).sentTotal).toBe(2)

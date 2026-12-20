@@ -202,6 +202,8 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
         </div>
     </template>
 
+        <p class="report-intro">{{ $t('bookView.report.intro') }}</p>
+
         <dl class="report-location">
           <dt>{{ $t('bookView.report.book') }}</dt>
           <dd>{{ bookTitle }}</dd>
@@ -228,6 +230,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 
         <div class="report-field">
           <span class="report-label">{{ $t('bookView.report.suggestedFix') }}</span>
+          <span class="report-hint">{{ $t('bookView.report.fixHint') }}</span>
           <textarea
             v-model="proposedText"
             class="report-textarea report-book-text"
@@ -277,7 +280,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
       <div class="dlg-actions">
         <button class="dlg-btn" type="button" @click="emit('close')">{{ $t('bookView.cancel') }}</button>
         <button class="dlg-btn primary" type="button" :disabled="!hasSomethingToReport || isSending" @click="onSendNow">
-          {{ isSending ? $t('bookView.report.sending') : $t('bookView.report.sendNow') }}
+          {{ isSending ? $t('bookView.report.sending') : $t('bookView.report.send') }}
         </button>
       </div>
     </template>
@@ -285,6 +288,17 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 </template>
 
 <style scoped>
+.report-intro {
+  margin: 0;
+  font-size: 0.9em;
+  opacity: 0.85;
+}
+
+.report-hint {
+  font-size: 0.85em;
+  opacity: 0.7;
+}
+
 .report-titlebar {
   display: flex;
   align-items: center;

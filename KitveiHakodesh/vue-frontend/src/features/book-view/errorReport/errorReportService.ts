@@ -9,6 +9,7 @@
 
 import { ref, computed, readonly, watch } from 'vue'
 import { useOnline } from '@vueuse/core'
+import { serviceCall } from '@/webview-host/serviceClient'
 import { lsGet, lsSet, registerLocalStorageReclaimer } from '@/utils/persistence'
 import { announceSharedChange, onSharedChange, withSharedLock } from '@/webview-host/sharedData'
 import {
@@ -19,7 +20,6 @@ import {
   type ErrorReportPayload,
 } from './errorReportPayload'
 import {
-  ERROR_REPORT_ENDPOINT,
   ERROR_REPORT_TIMEOUT_MS,
   hasErrorReportEndpoint,
 } from './errorReportEndpoint'
@@ -251,19 +251,17 @@ async function postReport(
   // large, and correction text is never truncated. Nothing retrying will fix it.
   if (body === null) return { outcome: 'rejected', sent: payload }
 
+  // Posted by the service, not fetch(): the collector sends no CORS headers, so a
+  // fetch from the page is always blocked and every report looked like "offline".
   let response: Response
   try {
-    response = await fetch(ERROR_REPORT_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json; charset=utf-8',
-        Accept: 'application/json',
-      },
-      body,
-      signal: AbortSignal.timeout(ERROR_REPORT_TIMEOUT_MS),
-    })
+    const r = await serviceCall<{ status: number, body: string, error: string }>(
+      'errorReportPost', { body }, AbortSignal.timeout(ERROR_REPORT_TIMEOUT_MS + 5_000))
+    // Status 0: the server was not reached (offline, DNS, timeout) - transient.
+    if (r.status < 200 || r.status > 599) return { outcome: 'queued', sent: payload }
+    const noBody = r.status === 204 || r.status === 205 || r.status === 304 || !r.body
+    response = new Response(noBody ? null : r.body, { status: r.status })
   } catch {
-    // Timeout, DNS, connection refused — all transient as far as this app can tell.
     return { outcome: 'queued', sent: payload }
   }
 
