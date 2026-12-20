@@ -622,7 +622,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       && action.action === 'pageSetup' ? result.changedBlocks : null
     if (confined) {
       copy?.noteContentChanged({ kind: 'blocks', first: confined[0]!, oldLast: confined[1]!, newLast: confined[1]!, origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin,
-        notesChanged, renumbersLists: false, changedBlocks: confined })
+        notesChanged, renumbersLists: false, changedBlocks: confined, pageSetup: true })
       await redrawRange(confined[0]!, confined[1]!, confined[1]!, views)
       editTiming(`views redrawn ${action.action}`, told)
       if (result.hasEdits) scheduleSave()
@@ -635,7 +635,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       && result.blockCount === before && result.changedBlocks && result.changedBlocks.length >= 2 ? result.changedBlocks : null
     copy?.noteContentChanged(undoneInPlace
       ? { kind: 'blocks', first: undoneInPlace[0]!, oldLast: undoneInPlace[undoneInPlace.length - 1]!, newLast: undoneInPlace[undoneInPlace.length - 1]!,
-          origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged, changedBlocks: undoneInPlace }
+          origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged, changedBlocks: undoneInPlace, pageSetup: result.pageSetupChanged === true }
       : !whole && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
           renumbersLists: action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps),

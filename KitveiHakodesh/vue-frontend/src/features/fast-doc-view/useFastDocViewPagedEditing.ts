@@ -26,11 +26,11 @@ export function useFastDocViewPagedEditing(options: {
   editor: () => { keepCaret(): void; isBlockHeld(index: number): boolean; typedText(): { block: number; text: string; root: HTMLElement | null } | null } | null
   /** The Pages view, told of every block change. */
   pages: () => {
-    blocksChanged(first: number, oldLast: number, newLast: number, keep: HTMLElement | null, drawnHtml?: string): Promise<unknown>
+    blocksChanged(first: number, oldLast: number, newLast: number, keep: HTMLElement | null, drawnHtml?: string, pageSetup?: boolean): Promise<unknown>
     blocksRefetched(first: number, last: number): Promise<unknown>
-    blocksChangedInPlace(pairs: readonly number[]): Promise<unknown>
+    blocksChangedInPlace(pairs: readonly number[], pageSetup?: boolean): Promise<unknown>
   } | null
-  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks?: readonly number[]) => void) => () => unknown
+  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks?: readonly number[], pageSetup?: boolean) => void) => () => unknown
 }) {
   const hostWindow = useHostWindow()
 
@@ -251,7 +251,7 @@ export function useFastDocViewPagedEditing(options: {
   useEventListener(options.host, 'compositionend', () => { typedRedrawn = false; typedBlock = caretBlockIndex(); void layOutTyping() })
 
   // every block change laid out again from the edited page on; the page typed into stays (the browser drew the typing)
-  const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere, refetchOnly, changedBlocks) => {
+  const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere, refetchOnly, changedBlocks, pageSetup) => {
     const pages = options.pages()
     // Pages not shown: nothing laid out to update (an editable document keeps no saved layout).
     if (!pages) return
@@ -260,7 +260,7 @@ export function useFastDocViewPagedEditing(options: {
     if (changedBlocks && changedBlocks.length > 0 && newLast === oldLast && !typedHere) {
       const touchesTyped = (block: number) => { for (let k = 0; k < changedBlocks.length; k += 2) if (block >= changedBlocks[k]! && block <= changedBlocks[k + 1]!) return true; return false }
       if (typedBlock >= 0 && touchesTyped(typedBlock)) { typedRedrawn = true; typedBlock = -1 }
-      pages.blocksChangedInPlace(changedBlocks)
+      pages.blocksChangedInPlace(changedBlocks, pageSetup)
         .then(() => { options.editor()?.keepCaret(); showCaret() }, (error: unknown) => {
           console.error('[FastDocView] laying out the pages after an edit in place failed', { first, last: oldLast, ranges: changedBlocks.length / 2, error })
         })
@@ -286,7 +286,7 @@ export function useFastDocViewPagedEditing(options: {
     const version = ++changedVersion
     if (newLast !== oldLast) renumbering.set(version, first)
     const settled = () => { renumbering.delete(version) }
-    pages.blocksChanged(first, oldLast, newLast, keep)
+    pages.blocksChanged(first, oldLast, newLast, keep, undefined, pageSetup)
       .then(() => { settled(); options.editor()?.keepCaret(); showCaret() }, (error: unknown) => {
         settled()
         console.error('[FastDocView] laying out the pages after an edit failed', { first, oldLast, newLast, error })
