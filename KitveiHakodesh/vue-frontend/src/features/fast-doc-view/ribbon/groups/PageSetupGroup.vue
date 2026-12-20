@@ -6,7 +6,7 @@ export const ribbonGroup: RibbonGroupMeta = { id: 'pageSetup', tab: 'layout', or
 <script setup lang="ts">
 /**
  * Layout > Page Setup, as Word's: Margins, Orientation and Size galleries, each choice lit when it is the current section's, applied
- * to the sections the selection runs over (one undo step). The margin presets are Word's (LibreOffice's sidebar has the same values,
+ * to the section of the selection's first block (Word's "Apply to: This section"; one undo step). The margin presets are Word's (LibreOffice's sidebar has the same values,
  * sw/source/uibase/sidebar/PageMarginUtils.hxx: Narrow 720, Moderate 1080 left / right, Normal 1440, Wide 2880 left / right, in twips).
  * Orientation turns the paper and keeps the margins, shrinking them only when they would leave no text area, as LibreOffice's
  * PageOrientationControl::ExecuteOrientationChange does.
@@ -18,7 +18,7 @@ import type { FastDocViewPageSetup } from '@/webview-host/notebooksApi'
 import { useRibbonContext, useRibbonMenu } from '../fastDocViewRibbon'
 
 const layout = useRibbonContext().layout
-const { menuRef, menuItems, openMenu } = useRibbonMenu()
+const { menuRef, menuItems, openMenu, hide } = useRibbonMenu()
 const { t } = useI18n()
 
 /** The least text area between the margins: LibreOffice's MINBODY (FastDocView DocxSetPageSetup.MinBody). */
@@ -57,7 +57,7 @@ async function open(event: MouseEvent, kind: 'margins' | 'orientation' | 'size')
   const anchor = event.currentTarget as HTMLElement
   const current = await layout.current()
   const item = (label: string, checked: boolean, change: (setup: FastDocViewPageSetup) => FastDocViewPageSetup): ContextMenuItem =>
-    ({ type: 'checkbox', label, checked, onChange: () => layout.apply(change) })
+    ({ type: 'checkbox', label, checked, onChange: () => { hide(); layout.apply(change) } })
   let items: ContextMenuItem[]
   if (kind === 'margins') {
     items = MARGINS.map(preset => item(t(`fastDocView.pageSetupGroup.margins.${preset.id}`),
