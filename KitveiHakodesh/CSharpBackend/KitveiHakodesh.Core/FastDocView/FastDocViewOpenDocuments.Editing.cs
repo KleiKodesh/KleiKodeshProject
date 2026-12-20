@@ -637,7 +637,9 @@ public sealed partial class FastDocViewOpenDocuments
     private FastDocViewEditResult ApplyEditActionCore(FastDocViewEditArgs args)
     {
         var total = System.Diagnostics.Stopwatch.StartNew();
-        double waited = -1;
+        double waited = -1, journalMs = 0;
+        DocxWindowedDocument.OriginalCopyPlan? originalPlan = null;
+        DocxWindowedDocument? planner = null;
         FastDocViewEditResult edited = Use(args.DocumentId, document =>
         {
             waited = total.Elapsed.TotalMilliseconds;
@@ -842,15 +844,12 @@ public sealed partial class FastDocViewOpenDocuments
                 {
                     long flushStart = System.Diagnostics.Stopwatch.GetTimestamp();
                     docx.FlushJournalToDisk();
-                    long journaled = System.Diagnostics.Stopwatch.GetTimestamp();
-                    // the edits are safe in the journal already: an original that cannot be copied now is tried at the next flush
-                    try { docx.KeepOriginal(); }
-                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { HandledErrorLog.Report("Keeping the original of an edited document", exception); }
-                    if (LogsEditTimings)
-                    {
-                        double Ms(long ticks) => ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-                        Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={Ms(journaled - flushStart):0.0}ms keepOriginal={Ms(System.Diagnostics.Stopwatch.GetTimestamp() - journaled):0.0}ms"));
-                    }
+                    journalMs = (System.Diagnostics.Stopwatch.GetTimestamp() - flushStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                    // the original is copied after this call, outside the document's lock (the copy reads only the file on disk):
+                    // the calls after the flush (an undo, a block fetch) do not wait for it - as VS Code's backups run on their
+                    // own IO queue (workingCopyBackupService.ts ioOperationQueues), never in the model's edit path
+                    originalPlan = docx.PlanOriginalCopy();
+                    planner = docx;
                     break;
                 }
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
@@ -865,6 +864,23 @@ public sealed partial class FastDocViewOpenDocuments
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
+        if (originalPlan is not null)
+        {
+            long copyStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                DocxWindowedDocument.CopyOriginal(originalPlan);
+                Use(args.DocumentId, document => { (document as DocxWindowedDocument)?.CompleteOriginalCopy(originalPlan); return 0; });
+            }
+            // the edits are safe in the journal already: an original that cannot be copied now is tried at the next flush
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FastDocViewSourceChangedException)
+            { HandledErrorLog.Report("Keeping the original of an edited document", exception); }
+            finally { planner!.DropOriginalCopy(originalPlan); }
+            if (LogsEditTimings)
+                Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms keepOriginal (outside the lock)={(System.Diagnostics.Stopwatch.GetTimestamp() - copyStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:0.0}ms"));
+        }
+        else if (LogsEditTimings && args.Action == "flush")
+            Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms (no original to copy)"));
         if (args.Action == "revert") Close(args.DocumentId);
         if (LogsEditTimings && args.Action is "replacePlain" or "replaceEach" or "undo" or "redo")
             Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service {args.Action}: total={total.Elapsed.TotalMilliseconds:0.0}ms lockWait={waited:0.0}ms {LastStagesOf(args.DocumentId)}"));

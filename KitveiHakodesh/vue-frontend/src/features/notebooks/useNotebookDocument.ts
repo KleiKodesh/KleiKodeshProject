@@ -779,8 +779,17 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   async function journalToDisk(): Promise<void> {
     if (summary.value && hasUnsavedEdits.value) await fastDocViewEdit(summary.value.documentId, { action: 'flush' })
   }
+  /** A journal write to the disk under way (one at a time; the next is asked by the next edit's debounce). */
+  let journalWriting: Promise<void> | null = null
+  // Not in the edit queue: an undo or a key pressed meanwhile never waits for the disk (the first write also copies the
+  // original). As VS Code's backups: their own IO queue (workingCopyBackupService.ts ioOperationQueues), scheduled after the
+  // content changes (workingCopyBackupTracker.ts scheduleBackup), never in the edit path. The service serializes the call
+  // with the edits on the document; the journal holds every edit already applied there.
   const scheduleJournalToDisk = useDebounceFn(() => {
-    void enqueue(journalToDisk).catch((error) => console.error('[notebooks] writing the edit journal to the disk failed', error))
+    if (journalWriting) { scheduleJournalToDisk(); return }
+    journalWriting = journalToDisk()
+      .catch((error) => console.error('[notebooks] writing the edit journal to the disk failed', error))
+      .finally(() => { journalWriting = null })
   }, JOURNAL_TO_DISK_AFTER_MS, { maxWait: JOURNAL_TO_DISK_AT_MOST_MS })
 
   /**
