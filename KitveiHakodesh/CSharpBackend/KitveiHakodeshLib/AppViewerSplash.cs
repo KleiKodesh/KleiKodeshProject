@@ -177,10 +177,7 @@ namespace KitveiHakodeshLib
             EventHandler onReady = null;
             onReady = (s, e) => { ContentReady -= onReady; if (!splash.IsDisposed) splash.BeginInvoke(tryRemove); };
             if (!IsContentReady) ContentReady += onReady;
-            // A view made ahead (PrewarmView) is up already: wait for its page.
-            if (view.CoreWebView2 != null)
-                view.CoreWebView2.NavigationCompleted += (s2, e2) => { loaded = true; tryRemove(); };
-            else view.CoreWebView2InitializationCompleted += (s, e) =>
+            view.CoreWebView2InitializationCompleted += (s, e) =>
             {
                 if (view.CoreWebView2 == null) { loaded = true; tryRemove(); return; }
                 view.CoreWebView2.NavigationCompleted += (s2, e2) => { loaded = true; tryRemove(); };

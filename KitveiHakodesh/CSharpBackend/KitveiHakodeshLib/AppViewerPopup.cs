@@ -1,5 +1,4 @@
 using KitveiHakodesh.Core.LocalFiles;
-using System.Threading.Tasks;
 using KitveiHakodeshLib.Bridge;
 using KitveiHakodesh.Core.Settings;
 using Microsoft.Web.WebView2.Core;
@@ -69,49 +68,6 @@ namespace KitveiHakodeshLib
         public Func<string, Form> TakeWaitingPopupWindow { get; set; }
 
         private const string AppWindowPrefix = "appwindow-";
-
-        // Views made ahead in a window the host shows at startup (PrewarmView), by the control they sit in.
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Control, Task<WebView2>> PrewarmedViews
-            = new System.Runtime.CompilerServices.ConditionalWeakTable<Control, Task<WebView2>>();
-
-        /// <summary>
-        /// A window the host shows at startup, before the page asks for it: its view is made now (in the
-        /// shared browser environment, while the page loads), so the page's window.open does not wait for
-        /// a new WebView2 to come up (~200 ms on the page's own thread). <paramref name="host"/> is the
-        /// control the page's view goes in (the window's content panel, or the window). UI thread.
-        /// Needs <see cref="StartSharedEnvironment"/> called first; without it, nothing is made ahead.
-        /// </summary>
-        public static void PrewarmView(Control host)
-        {
-            if (host == null || _sharedEnvTask == null || PrewarmedViews.TryGetValue(host, out _)) return;
-            var view = new WebView2 { Dock = DockStyle.Fill };
-            host.Controls.Add(view);
-            PrewarmedViews.Add(host, CreatePrewarmed(view));
-        }
-
-        private static async Task<WebView2> CreatePrewarmed(WebView2 view)
-        {
-            try
-            {
-                await view.EnsureCoreWebView2Async(await _sharedEnvTask);
-                return view;
-            }
-            catch (Exception ex)
-            {
-                PdfOpenLog.Log("popup", "prewarmed view failed, a new one is made on open: " + ex.Message);
-                if (!view.IsDisposed) { view.Parent?.Controls.Remove(view); view.Dispose(); }
-                return null;
-            }
-        }
-
-        // The view made ahead in host (taken: used once), or null.
-        private static async Task<WebView2> TakePrewarmedView(Control host)
-        {
-            if (!PrewarmedViews.TryGetValue(host, out Task<WebView2> task)) return null;
-            PrewarmedViews.Remove(host);
-            WebView2 view = await task;
-            return view == null || view.IsDisposed || view.CoreWebView2 == null ? null : view;
-        }
 
         /// <summary>
         /// A web link opened as a new window, the Word add-in's Websites pane way: a whitelisted site
@@ -255,15 +211,8 @@ namespace KitveiHakodeshLib
                     : isAppWindow ? CascadeFrom(form.Size) : CenterOnScreen(form.Size);
                 if (!isAppWindow && !hostTitleBar) ApplyPopupTheme(form);
 
-                // A window shown at startup has its view made ahead (PrewarmView); else a new one.
-                var popupView = await TakePrewarmedView(contentHost ?? form);
-                // Closed by the reader while its view was still coming up: no window at all.
-                if (form.IsDisposed) { e.Handled = true; return; }
-                if (popupView == null)
-                {
-                    popupView = new WebView2 { Dock = DockStyle.Fill };
-                    (contentHost ?? form).Controls.Add(popupView);
-                }
+                var popupView = new WebView2 { Dock = DockStyle.Fill };
+                (contentHost ?? form).Controls.Add(popupView);
                 RemoveSplashWhenDrawn(waitingSplash, popupView);
 
                 var owner = GetAncestor(Handle, GA_ROOT);
@@ -292,8 +241,7 @@ namespace KitveiHakodeshLib
                     AppWindow.ScreenDocking.ShowSnapped(form, snappedPlace, freePlace, show);
                 else show();
 
-                if (popupView.CoreWebView2 == null)
-                    await popupView.EnsureCoreWebView2Async(_webView.CoreWebView2.Environment);
+                await popupView.EnsureCoreWebView2Async(_webView.CoreWebView2.Environment);
                 FollowPageZoom(popupView);
                 if (isAppWindow) ConfigureAppWindowView(popupView.CoreWebView2, form);
                 popupView.CoreWebView2.DocumentTitleChanged += (s, _) =>
