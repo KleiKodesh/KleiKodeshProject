@@ -1724,6 +1724,9 @@ namespace KitveiHakodesh.Core.SeforimDb
         internal const string RootCategories = "SELECT id, title FROM category WHERE parentId IS NULL";
 
         /// <summary>Autocomplete ranks: the base books (book.isBaseBook) anywhere under category @root.</summary>
+        /// <summary>The books the library lists as based on @base (its commentaries).</summary>
+        internal const string BooksOnBase = "SELECT bookId FROM book_base_text WHERE baseBookId = @base";
+
         internal const string BaseBooksUnderCategory = @"
             WITH RECURSIVE c(id) AS (SELECT @root UNION SELECT k.id FROM category k JOIN c ON k.parentId = c.id)
             SELECT b.id FROM book b JOIN c ON c.id = b.categoryId WHERE b.isBaseBook = 1";
@@ -1742,6 +1745,31 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         internal static string StaticForwardBooks(int typeCount) =>
             string.Format(StaticForwardSql, InPlaceholders("c", typeCount));
+
+        /// <summary>Parallel works of @bookId: books tied to it by RELATED links (either direction),
+        /// under the same top-level category, with their link count, most links first.</summary>
+        internal const string ParallelWorkBooks = @"
+            WITH rel AS (SELECT id FROM connection_type WHERE name = 'RELATED'),
+            pairs AS (
+                SELECT l.targetBookId AS b, COUNT(*) AS n FROM link l
+                WHERE l.sourceBookId = @bookId AND l.connectionTypeId = (SELECT id FROM rel)
+                GROUP BY l.targetBookId
+                UNION ALL
+                SELECT l.sourceBookId, COUNT(*) FROM link l
+                WHERE l.targetBookId = @bookId AND l.connectionTypeId = (SELECT id FROM rel)
+                GROUP BY l.sourceBookId),
+            roots AS (
+                SELECT c.id FROM book bk
+                JOIN category_closure cc ON cc.descendantId = bk.categoryId
+                JOIN category c ON c.id = cc.ancestorId AND c.parentId IS NULL
+                WHERE bk.id = @bookId)
+            SELECT p.b, SUM(p.n) AS n FROM pairs p
+            JOIN book bk ON bk.id = p.b
+            JOIN category_closure cc ON cc.descendantId = bk.categoryId
+            JOIN category c ON c.id = cc.ancestorId AND c.parentId IS NULL
+            WHERE p.b <> @bookId AND c.id IN (SELECT id FROM roots)
+            GROUP BY p.b
+            ORDER BY n DESC, p.b";
 
         // ── Related books: the click target (SeforimDbRelatedBookTarget.cs) ────────────
 

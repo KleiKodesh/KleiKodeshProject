@@ -133,7 +133,7 @@ static class CompletionCluesBench
                     if (useClue)
                     {
                         var (earlier, window) = Clues.ContextOf(text);
-                        if (window != lastWindow) { clue = Clues.Read(window, earlier, catalog, id => queries.ReadCompletionNotebookRank((int)id), baseSet.Contains, cts.Token); lastWindow = window; }
+                        if (window != lastWindow) { clue = Clues.Read(window, earlier, catalog, queries.ReadCompletionCommentaries, baseSet.Contains, cts.Token); lastWindow = window; }
                     }
                     if (clue.Key != openKey)
                     {

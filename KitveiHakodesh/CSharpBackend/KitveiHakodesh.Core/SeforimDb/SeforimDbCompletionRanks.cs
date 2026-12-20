@@ -49,6 +49,14 @@ namespace KitveiHakodesh.Core.SeforimDb
             return books;
         }
 
+        /// <summary>The books the library lists as based on <paramref name="baseBookId"/> (its
+        /// commentaries proper: Tosafot on a tractate, not a collection that quotes them).</summary>
+        public List<long> ReadCompletionCommentaries(long baseBookId)
+        {
+            using var db = OpenReadSession();
+            return db.ReadBooksOnBase(baseBookId);
+        }
+
         private static string WithoutQuoteMarks(string s) =>
             new string(s.Where(c => c != '"' && c != '\'' && c != '״' && c != '׳').ToArray()).Trim();
     }

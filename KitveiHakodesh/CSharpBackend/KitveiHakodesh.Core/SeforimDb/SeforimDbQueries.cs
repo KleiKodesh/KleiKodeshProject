@@ -2757,6 +2757,17 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
 
             /// <summary>The base books under category <paramref name="root"/>, at any depth.</summary>
+            internal List<long> ReadBooksOnBase(long baseBookId)
+            {
+                var ids = new List<long>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.BooksOnBase;
+                cmd.Parameters.AddWithValue("@base", baseBookId);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) ids.Add(r.GetInt64(0));
+                return ids;
+            }
+
             internal List<long> ReadBaseBooksUnderCategory(int root)
             {
                 var ids = new List<long>();
@@ -2772,6 +2783,18 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             internal List<(int TargetBookId, int TypeId)> ReadStaticForward(int bookId, List<int> typeIds) =>
                 SeforimDbQueries.ReadStaticForward(_conn, bookId, typeIds);
+
+            /// <summary>SeforimDbSqlStrings.ParallelWorkBooks: (book, RELATED link count), most first.</summary>
+            internal List<(int BookId, int LinkCount)> ReadParallelWorkBooks(int bookId)
+            {
+                var rows = new List<(int, int)>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.ParallelWorkBooks;
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) rows.Add((r.GetInt32(0), r.GetInt32(1)));
+                return rows;
+            }
 
             internal List<StaticFilterRow> ReadStaticFilterBooks(int bookId, List<int> typeIds) =>
                 SeforimDbQueries.ReadStaticFilterBooks(_conn, bookId, typeIds);

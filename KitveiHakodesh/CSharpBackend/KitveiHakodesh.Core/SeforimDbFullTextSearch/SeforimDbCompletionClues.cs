@@ -153,6 +153,7 @@ public static class SeforimDbCompletionClues
         {
             string w = raw[i].Trim('(', '[', ',');
             if (Fillers.Contains(w, StringComparer.Ordinal)) continue;   // "בד' קב:": the name is before it
+            if (w.Count(char.IsLetter) < 2) break;   // "(אות ג, דף קו.": a mark, not a name
             if (w.Length == 0 || raw[i].EndsWith(')') || raw[i].EndsWith(':') || raw[i].EndsWith('.') || IsFixed(w)) break;
             before.Insert(0, w);
             if (raw[i].StartsWith('(')) break;
