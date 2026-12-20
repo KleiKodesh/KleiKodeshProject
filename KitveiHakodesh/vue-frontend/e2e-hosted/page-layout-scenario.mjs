@@ -163,10 +163,16 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     return `${(await state()).blockCount} blocks, ${(await pages()).estimatedTotalPages} pages`
   }, 300_000)
 
+  // the shown pages are laid out before the step's promise ends, again while the pages it shows still cover dirty blocks
+  // (PagedView.cleanShown, SwLayAction::IsShortCut): a step that makes pages hold more (narrower margins) or a redo shows at once,
+  // not when the idle steps reach the shown pages (run 50649713292: Columns redo shown after 1592 ms)
+  const SHOWN_MS_MAX = 1000
+  const shownBound = (step, name) => { if (step.shownMs > SHOWN_MS_MAX) throw new Error(`${name}: shown after ${step.shownMs} ms (at most ${SHOWN_MS_MAX})`) }
   const steps = []
   await check('page layout: Margins > Narrow, shown page first, the rest when idle', async () => {
     await openMenu('margins')
     steps.push(await timed('margins.narrow', { kind: 'menu', label: labels((l) => l.margins.narrow.split(' (')[0]) }, geometry(11906, 16838, 720, 720)))
+    shownBound(steps.at(-1), 'margins.narrow')
     return JSON.stringify(steps.at(-1))
   }, 300_000)
   await check('page layout: Orientation > Landscape', async () => {
@@ -202,6 +208,7 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     columnSteps.push(await timed('columns.undo', { kind: 'key', label: 'Control+z' }, { ...geometry(12240, 15840, 720, 720), columns: 1 }))
     columnSteps.push(await timed('columns.redo', { kind: 'key', label: 'Control+y' }, { ...geometry(12240, 15840, 720, 720), columns: 2 }))
     columnSteps.forEach((step, i) => columnsBound(step, ['columns.two', 'columns.undo', 'columns.redo'][i]))
+    columnSteps.forEach((step, i) => shownBound(step, ['columns.two', 'columns.undo', 'columns.redo'][i]))
     return columnSteps.map((s) => `${s.shownMs}/${s.allPagesMs}/${s.longestFrameMs}/${s.domPagesMax}`).join(', ')
   }, 600_000)
 
