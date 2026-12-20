@@ -336,13 +336,16 @@ const pageSetupKey = (section: PagedSection) => [section.pageWidthTwips, section
  * blocks of each section whose setup or extent differs are laid out again - the shown pages now, the rest when idle
  * (PagedView.sectionsChanged). A typing edit in such a paragraph keeps the sections: nothing more is laid out.
  */
-async function followSections(first: number, last: number): Promise<void> {
-  if (!source || last < first) return
+async function followSections(ranges: readonly number[]): Promise<void> {
+  if (!source || ranges.length < 2) return
   const before = source.sections
   const blocks = source.knownBlockCount()
-  const endsSection = before.length === 0 ? last >= blocks - 1
-    : before.some((section, i) => { const end = (before[i + 1]?.firstBlockIndex ?? blocks) - 1; return end >= first && end <= last }) || last >= blocks - 1
+  const holdsEnd = (first: number, last: number) => last >= blocks - 1
+    || before.some((section, i) => { const end = (before[i + 1]?.firstBlockIndex ?? blocks) - 1; return end >= first && end <= last })
+  let endsSection = false
+  for (let k = 0; k + 1 < ranges.length && !endsSection; k += 2) endsSection = ranges[k + 1]! >= ranges[k]! && holdsEnd(ranges[k]!, ranges[k + 1]!)
   if (!endsSection) return
+  const first = ranges[0]!, last = ranges[ranges.length - 1]!
   try {
     await source.refresh()
     const after = source.sections
@@ -380,14 +383,15 @@ defineExpose({
   blocksRefetched: (first: number, last: number) => host.value?.blocksRefetched(first, last) ?? Promise.resolve(),
   /** Blocks changed in place, the count kept ([first, last] pairs): only those laid out again, the shown pages now, the rest when idle. */
   blocksChangedInPlace: (pairs: readonly number[]) => {
-    void followSections(pairs[0] ?? 0, pairs[pairs.length - 1] ?? -1)
-    return host.value?.blocksChangedInPlace(pairs) ?? Promise.resolve()
+    // Queued after the in-place layout: sectionsChanged never runs beside blocksChangedInPlace on the same pages.
+    const done = (host.value?.blocksChangedInPlace(pairs) ?? Promise.resolve()).then(() => followSections(pairs))
+    return done
   },
   /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. */
   blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string) => {
     source?.renumber(first, oldLast, newLast)
-    if (newLast === oldLast) void followSections(first, newLast)
-    return host.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml) ?? Promise.resolve()
+    const done = host.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml) ?? Promise.resolve()
+    return newLast === oldLast ? done.then(() => followSections([first, newLast])) : done
   },
 })
 </script>
