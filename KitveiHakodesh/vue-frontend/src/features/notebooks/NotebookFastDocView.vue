@@ -609,7 +609,7 @@ function saveNow(event: KeyboardEvent) {
   scrollbar-gutter: stable; /* the page's zoom follows the width: never the scrollbar's coming and going */
   background: var(--bg-secondary);
 }
-/* the template's page and text (NotebookTemplate.cs): A4, 2.54 cm margins, 12 pt, 1.25 of the font's single line (1.15) */
+/* the template's page and text (NotebookTemplate.cs): A4, 2.54 cm margins, 14 pt, 1.25 of the font's single line (1.15) */
 .notebook-draft {
   position: relative;
   box-sizing: border-box;
@@ -621,7 +621,7 @@ function saveNow(event: KeyboardEvent) {
   color: var(--text-primary);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
   font-family: 'Frank Ruehl Libre', 'Times New Roman', serif;
-  font-size: 12pt;
+  font-size: 14pt;
   line-height: 1.4375;
   outline: none;
   caret-color: var(--accent-color);

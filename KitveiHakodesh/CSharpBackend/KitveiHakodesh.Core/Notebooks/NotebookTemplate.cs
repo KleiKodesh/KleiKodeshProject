@@ -49,12 +49,12 @@ internal static class NotebookTemplate
     };
 
     // The book view's defaults (settingsStore.ts DEFAULTS, lines view): text Frank Ruehl Libre at 120% of the page's 13 px
-    // (15.6 px = 11.7 pt: 12 pt, Word's nearest usual size), headings Heebo bold at the browser's sizes (h1-h6: 2, 1.5, 1.17, 1,
+    // (15.6 px = 11.7 pt), but the text is 14 pt (user, 2026-12-20), headings Heebo bold at the browser's sizes (h1-h6: 2, 1.5, 1.17, 1,
     // 0.83, 0.67 em), a line under h1. Notes are 10 pt in the text's font (FastDocView's DocxNoteEditor): the commentary's
     // default, the same font at 100% (13 px = 9.75 pt).
     public const string TextFont = "Frank Ruehl Libre";
     public const string HeadingFont = "Heebo";
-    private const int TextHalfPoints = 24;
+    private const int TextHalfPoints = 28;
 
     /// <summary>Heading <paramref name="level"/>'s size in half points.</summary>
     public static int HeadingHalfPoints(int level) => level switch { 1 => 48, 2 => 36, 3 => 28, 4 => 24, 5 => 20, _ => 16 };

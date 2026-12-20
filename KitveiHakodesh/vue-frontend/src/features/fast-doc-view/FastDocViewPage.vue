@@ -2299,7 +2299,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
         <!-- The Pages view lays the document out once, from the final index: while a first open still builds it, blocks drawn
              with what only the final index knows (fields, numbering) are provisional and the sections are not all known, so
              pages measured then would break differently and have to be measured again. The continuous view reads meanwhile. -->
-        <LoadingAnimation v-else-if="fastDocument.isLoading.value || !stateReady || (pagesView && !fastDocument.isIndexComplete.value && !fastDocument.indexBuildFailed.value)" />
+        <LoadingAnimation :class="{ 'fast-doc-view-late-spinner': props.editing }" v-else-if="fastDocument.isLoading.value || !stateReady || (pagesView && !fastDocument.isIndexComplete.value && !fastDocument.indexBuildFailed.value)" />
         <FastDocViewPagedView
           v-else-if="pagesView && fastDocument.summary.value"
           ref="pagedView"
@@ -2415,6 +2415,9 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
 </template>
 
 <style scoped>
+/* a notebook opens in a moment: no spinner flash before its pages; only a slow open (over 1 s) shows it */
+.fast-doc-view-late-spinner { opacity: 0; animation: fast-doc-view-late-spinner 0s 1s forwards; }
+@keyframes fast-doc-view-late-spinner { to { opacity: 1; } }
 :global(::highlight(fast-doc-view-find)) {
   background-color: color-mix(in srgb, #f5a623 45%, transparent);
 }
