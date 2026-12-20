@@ -233,15 +233,23 @@ export async function serviceCall<T = unknown>(
   op: string,
   args: object = {},
   signal?: AbortSignal,
+  options?: ServiceCallOptions,
 ): Promise<T> {
-  serviceCallStarted()
+  const counted = !options?.background
+  if (counted) serviceCallStarted()
   const t0 = performance.now()
   try {
     return await serviceCallCore<T>(op, args, signal)
   } finally {
-    serviceCallEnded()
+    if (counted) serviceCallEnded()
     noteStartupCall(op, t0)
   }
+}
+
+export interface ServiceCallOptions {
+  /** Nothing on screen waits for this answer (diagnostics, an offer, an icon, a setting only one page
+   *  uses): it does not hold the startup snapshot up (serviceIdle's whenStartupContentDrawn). */
+  background?: boolean
 }
 
 /** Every service call made before the first content is drawn (op, start, ms), for the speed rig. Recorded only where the rig

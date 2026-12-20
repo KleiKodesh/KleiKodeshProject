@@ -28,7 +28,7 @@ export function cachedWebsiteIconSource(iconUrl: string): Promise<string | null>
 
 async function lookUp(iconUrl: string): Promise<string | null> {
   try {
-    const reply = await serviceCall<WebsiteIconReply | undefined>('websiteIcon', { url: iconUrl })
+    const reply = await serviceCall<WebsiteIconReply | undefined>('websiteIcon', { url: iconUrl }, undefined, { background: true })
     if (!reply?.bytes?.length) return null
     return URL.createObjectURL(new Blob([reply.bytes as BlobPart], { type: reply.contentType }))
   } catch {

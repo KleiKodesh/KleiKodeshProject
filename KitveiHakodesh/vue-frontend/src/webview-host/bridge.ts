@@ -1073,7 +1073,7 @@ export type UserSpaceFolderReason = '' | 'notFound' | 'notIndexedDrive' | 'exclu
  */
 export async function claimDefaultUserSpaceFolders(): Promise<string[]> {
   try {
-    const r = await serviceCall<{ folders?: string[] }>('claimDefaultUserSpaceFolders', {})
+    const r = await serviceCall<{ folders?: string[] }>('claimDefaultUserSpaceFolders', {}, undefined, { background: true })
     return r?.folders ?? []
   } catch {
     return []
@@ -1691,7 +1691,7 @@ export function revealHbLocalFile(
  */
 export async function getHbLocalFolderFromRegistry(): Promise<string> {
   try {
-    const r = await serviceCall<{ value?: string }>('getHbLocalFolder')
+    const r = await serviceCall<{ value?: string }>('getHbLocalFolder', {}, undefined, { background: true })
     return r?.value || ''
   } catch {
     return ''
