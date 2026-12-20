@@ -21,9 +21,6 @@ const layout = useRibbonContext().layout
 const { menuRef, menuItems, openMenu, hide } = useRibbonMenu()
 const { t } = useI18n()
 
-/** The least text area between the margins: LibreOffice's MINBODY (FastDocView DocxSetPageSetup.MinBody). */
-const MIN_BODY = 57
-
 const MARGINS = [
   { id: 'normal', top: 1440, bottom: 1440, left: 1440, right: 1440 },
   { id: 'narrow', top: 720, bottom: 720, left: 720, right: 720 },
@@ -32,29 +29,20 @@ const MARGINS = [
 ] as const
 
 /**
- * Word's Size gallery, portrait twips. Letter, A4 (11907 x 16839) and A5 (8391 x 11907) as real Word writes them (Word COM
- * PageSetup.PaperSize, FastDocView runs 49487831388 and 50609292676); Legal, Executive, A3 and B5 from the paper standards -
- * not checked against Word yet.
+ * Word's Size gallery, portrait twips, every one as real Word writes it (Word COM PageSetup.PaperSize, saved docx read back:
+ * FastDocView run 49487831388, probe branch ci/word-page-setup-probe). Word writes no w:code for these, so none is written.
+ * A size counts as checked within SIZE_SLACK twips (Word's own rounding of mm papers: A4 is 11906 or 11907 in files).
  */
 const SIZES = [
   { id: 'letter', width: 12240, height: 15840 },
   { id: 'legal', width: 12240, height: 20160 },
   { id: 'executive', width: 10440, height: 15120 },
-  { id: 'a3', width: 16838, height: 23811 },
+  { id: 'a3', width: 16839, height: 23814 },
   { id: 'a4', width: 11907, height: 16839 },
   { id: 'a5', width: 8391, height: 11907 },
   { id: 'b5', width: 10319, height: 14571 },
 ] as const
-
-/** Margins kept inside the paper: the larger of each pair shrinks until MIN_BODY is left (PageOrientationControl::ExecuteOrientationChange). */
-function fitted(setup: FastDocViewPageSetup): FastDocViewPageSetup {
-  const next = { ...setup }
-  const overWidth = next.left + next.right + next.gutter + MIN_BODY - next.pageWidth
-  if (overWidth > 0) { if (next.left <= next.right) next.right = Math.max(0, next.right - overWidth); else next.left = Math.max(0, next.left - overWidth) }
-  const overHeight = Math.abs(next.top) + Math.abs(next.bottom) + MIN_BODY - next.pageHeight
-  if (overHeight > 0) { if (Math.abs(next.top) <= Math.abs(next.bottom)) next.bottom = Math.max(0, next.bottom - overHeight); else next.top = Math.max(0, next.top - overHeight) }
-  return next
-}
+const SIZE_SLACK = 20
 
 async function open(event: MouseEvent, kind: 'margins' | 'orientation' | 'size') {
   if (!layout) return
@@ -73,16 +61,17 @@ async function open(event: MouseEvent, kind: 'margins' | 'orientation' | 'size')
     // ci/word-page-setup-probe: portrait T 1152 R 1800 B 864 L 1440 -> landscape T 1440 R 1152 B 1800 L 864, and back);
     // header, footer and gutter stay. LibreOffice keeps the margins (PageOrientationControl): Word's semantics win for .docx
     const turned = (wanted: boolean) => (setup: FastDocViewPageSetup) => (setup.pageWidth > setup.pageHeight) === wanted ? setup
-      : fitted({ ...setup, pageWidth: setup.pageHeight, pageHeight: setup.pageWidth, isLandscape: wanted,
-        // (a negative top / bottom - text kept clear of a header - turned to a side keeps its size: sides are never negative)
+      : ({ ...setup, pageWidth: setup.pageHeight, pageHeight: setup.pageWidth, isLandscape: wanted,
+        // The service fits margins to the paper (DocxSetPageSetup.Fitted); the raw change is sent.
+        // (a negative top / bottom - text kept clear of a header - turned to a side keeps its size: w:left / w:right are ST_TwipsMeasure, unsigned, so the size is kept and the sign cannot be)
         ...(wanted ? { top: setup.left, right: Math.abs(setup.top), bottom: setup.right, left: Math.abs(setup.bottom) }
           : { top: setup.right, right: Math.abs(setup.bottom), bottom: setup.left, left: Math.abs(setup.top) }) })
     items = [item(t('fastDocView.pageSetupGroup.portrait'), !landscape, turned(false)), item(t('fastDocView.pageSetupGroup.landscape'), landscape, turned(true))]
   } else {
     const short = Math.min(current.pageWidth, current.pageHeight), long = Math.max(current.pageWidth, current.pageHeight)
-    items = SIZES.map(size => item(t(`fastDocView.pageSetupGroup.sizes.${size.id}`), short === size.width && long === size.height, (setup) => {
+    items = SIZES.map(size => item(t(`fastDocView.pageSetupGroup.sizes.${size.id}`), Math.abs(short - size.width) <= SIZE_SLACK && Math.abs(long - size.height) <= SIZE_SLACK, (setup) => {
       const landscape = setup.pageWidth > setup.pageHeight
-      return fitted({ ...setup, pageWidth: landscape ? size.height : size.width, pageHeight: landscape ? size.width : size.height, isLandscape: landscape })
+      return ({ ...setup, pageWidth: landscape ? size.height : size.width, pageHeight: landscape ? size.width : size.height, isLandscape: landscape })
     }))
   }
   openMenu(anchor, items)
