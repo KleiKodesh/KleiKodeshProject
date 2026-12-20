@@ -16,6 +16,7 @@
  * an input is handled (the editor's own reads and copies of the drawing never meet them) and put back before the frame paints.
  * VS Code's additional lines (a view zone) have no counterpart: a quote is one line of words, it wraps inside the paragraph.
  */
+import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
 import { onScopeDispose, watch, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -198,7 +199,12 @@ export function useFastDocViewInlineCompletion(options: {
     readText: async () => caretRange() ? await target.caretText() : null,
     setTimer: (run, ms) => hostWindow.setTimeout(run, ms),
     clearTimer: (handle) => hostWindow.clearTimeout(handle as number),
-    fetch: (text, signal) => ftsComplete({ editorId, text, notebookBookId: options.notebookBookId }, signal),
+    // the words as the notebook draws them (its divine-name filter and clean-text options): inserted that way, the file's
+    // text is the drawing's, so the editor places the caret and accepts the next edits
+    fetch: async (text, signal) => {
+      const answer = await ftsComplete({ editorId, text, notebookBookId: options.notebookBookId }, signal)
+      return { ...answer, words: answer.words.map((word) => fastDocViewDisplayHtml(word)) }
+    },
     show: (shown: InlineCompletionShown | null) => {
       if (shown) host.value?.setAttribute('data-inline-suggest-shown', '')
       else host.value?.removeAttribute('data-inline-suggest-shown')
@@ -247,9 +253,12 @@ export function useFastDocViewInlineCompletion(options: {
       const take = id === 'doc.inlineSuggest.accept' ? completion.takeAll() : completion.takeNextWord()
       takeOut()
       if (!take) return
+      // nothing drawn or asked until the edit lands: laid at the old caret, the parts would split the paragraph's
+      // text before the inserted words and put the caret back before them (the editor then refuses the paragraph).
+      // Hidden after either accept; the next key asks again (a word accepted does not keep the rest shown, unlike
+      // VS Code: the caret has no settled place to lay it at until the edit lands).
+      completion.hide()
       target.replaceAtCaret(take.skip, take.replaced, take.text)
-      if (!completion.current) completion.trigger(0)
-      else layOutSoon()
       return
     }
     // a caret move, or a key the editor handles itself with no input event (undo / redo, a format, a command): VS Code
