@@ -2083,6 +2083,13 @@ export function useFastDocViewEditor(options: {
     return session.columns?.(blocks?.[0] ?? 0) ?? Promise.resolve(DEFAULT_COLUMNS)
   }
 
+  /** Field by field (the service's DocxColumns.Equals); key order or extra fields from the host do not count as a change. */
+  function sameColumns(a: FastDocViewColumns, b: FastDocViewColumns): boolean {
+    const sameList = (x: readonly number[], y: readonly number[]) => x.length === y.length && x.every((v, i) => v === y[i])
+    return a.count === b.count && a.space === b.space && a.hasSeparator === b.hasSeparator
+      && sameList(a.widths ?? [], b.widths ?? []) && sameList(a.spaces ?? [], b.spaces ?? [])
+  }
+
   /**
    * Layout > Columns: the section of the selection's first block (Word's "Apply to: This section") gets `change(current, setup)` -
    * its columns and page setup read from that section after the edits before - one undo step, in its turn.
@@ -2093,7 +2100,7 @@ export function useFastDocViewEditor(options: {
       const current = await (session.columns?.(blocks[0]) ?? Promise.resolve(DEFAULT_COLUMNS))
       const setup = await (session.pageSetup?.(blocks[0]) ?? Promise.resolve(DEFAULT_PAGE_SETUP))
       const next = change(current, setup)
-      if (JSON.stringify(next) !== JSON.stringify(current))
+      if (!sameColumns(next, current))
         await editHere({ action: 'columns', block: blocks[0], endBlock: blocks[1], sectionColumns: next })
       return null
     })
