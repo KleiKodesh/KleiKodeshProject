@@ -606,6 +606,9 @@ async function prepare(side, docsFolder, from) {
       return missing.length
     })
     log(`${side.name}: seeded ${seeded} first-run settings`)
+    // The indexes serve the search phase only; without it they are not waited for (the service may still be
+    // building them in the background while the other phases run).
+    if (!phases.has('search')) { log(`${side.name}: no search phase, indexes not waited for`); await sleep(5_000); return }
     const t = Date.now()
     await waitFor('full-text index ready', () => page.evaluate(async () => {
       for await (const f of window.__khTest.serviceStream('ftsIndexProgressStream', {})) if (f.isReady && !f.isIndexing) return true; else if (f.failed || f.dbMissing) throw new Error(JSON.stringify(f))
