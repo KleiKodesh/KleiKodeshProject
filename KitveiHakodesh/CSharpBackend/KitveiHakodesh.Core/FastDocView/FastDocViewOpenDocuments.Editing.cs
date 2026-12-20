@@ -44,7 +44,7 @@ public sealed class FastDocViewEditArgs
     public FastDocViewPageSetup? PageSetup { get; set; }
     /// <summary>"columns" (Word's Layout tab Columns and its dialog): the section of the first of blocks <see cref="Block"/>..<see cref="EndBlock"/>
     /// gets these text columns (twips; FastDocView DocxSetColumns), one undo step.</summary>
-    public FastDocViewColumns? Columns { get; set; }
+    public FastDocViewColumns? SectionColumns { get; set; }
     public int Block { get; set; }
     public int Offset { get; set; }
     public int Length { get; set; }
@@ -841,7 +841,7 @@ public sealed partial class FastDocViewOpenDocuments
                 }
                 case "columns":
                 {
-                    FastDocViewColumns columns = args.Columns ?? throw new ArgumentException("A columns edit carries its columns.", nameof(args));
+                    FastDocViewColumns columns = args.SectionColumns ?? throw new ArgumentException("A columns edit carries its columns.", nameof(args));
                     if (columns.Widths.Length != columns.Spaces.Length) throw new ArgumentException("A width and a space for each column.", nameof(args));
                     DocxColumn[]? widths = columns.Widths.Length == 0 ? null : columns.Widths.Select((width, i) => new DocxColumn(width, columns.Spaces[i])).ToArray();
                     var edit = new DocxSetColumns(docx.SectionOfBlock(Math.Min(args.Block, args.EndBlock)), columns.Count, columns.Space, columns.HasSeparator, widths);
