@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, h } from 'vue'
-import CommentaryCommentatorPicker from './CommentaryCommentatorPicker.vue'
+import CommentaryPicker from './CommentaryPicker.vue'
 import {
   IconChevronDown20Regular,
   IconChevronUp20Regular,
@@ -75,7 +75,7 @@ const ITEM_WIDTH: Record<OverflowKey, number> = { close: 26, detach: 26, search:
 // The commentator list keeps up to 160px before any button gives way: its name matters more than them.
 // A short name needs less: reserve only its real width, so buttons do not collapse beside empty room.
 const LIST_RESERVE = 160
-const pickerRef = ref<InstanceType<typeof CommentaryCommentatorPicker> | null>(null)
+const pickerRef = ref<InstanceType<typeof CommentaryPicker> | null>(null)
 const pickerEl = computed(() => (pickerRef.value?.$el as HTMLElement | undefined) ?? null)
 const pickerBoxWidth = useHostElementSize(pickerEl).width
 /** The picker's natural width, not its flexed box: a squeezed picker must not shrink its own reserve. */
@@ -200,7 +200,7 @@ const hasNext = computed(
     </button>
     </template>
     <!-- The commentator picker: shows the current one; type to sort this line's commentators. -->
-    <CommentaryCommentatorPicker ref="pickerRef" class="commentator-picker" :groups="groups" :active-index="activeIndex" :load-names="ensureGroupDetails" @pick="navigateToGroup" />
+    <CommentaryPicker ref="pickerRef" class="commentator-picker" :groups="groups" :active-index="activeIndex" :load-names="ensureGroupDetails" @pick="navigateToGroup" />
     <button
       v-if="!collapsedKeys.has('sync')"
       ref="syncBtnRef"

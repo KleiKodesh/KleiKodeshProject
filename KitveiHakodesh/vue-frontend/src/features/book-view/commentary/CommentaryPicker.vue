@@ -11,6 +11,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useHostBoundingUpdates, useHostResizeObserver } from '@/composables/useHostResizeObserver'
 import { searchBookTitleIds } from '@/features/book-catalog/bookTitleSearch'
+import { normalize } from '@/utils/normalizeText'
 import type { CommentaryGroup } from './useCommentary'
 import { displayCommentaryLabel } from './commentaryLabelDisplay'
 
@@ -55,8 +56,53 @@ watch(query, async (text) => {
   if (!text.trim()) { rankOfBook.value = null; return }
   const ids = await searchBookTitleIds(text, () => seq !== searchSeq)
   if (seq !== searchSeq || ids == null) return
-  rankOfBook.value = new Map(ids.map((id, place) => [id, place]))
+  const onLine = new Set(props.groups.map((g) => g.bookId))
+  // Fuzzy fallback: the catalog search matched none of this line's commentators (a typo, a
+  // letter missing) - rank them by how close their names are to what was typed.
+  rankOfBook.value = ids.some((id) => onLine.has(id))
+    ? new Map(ids.map((id, place) => [id, place]))
+    : fuzzyRanks(text)
 })
+
+/** Edit distance between two short strings (letters added, dropped or changed). */
+function editDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i]
+    for (let j = 1; j <= b.length; j++)
+      row[j] = Math.min(prev[j]! + 1, row[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1))
+    prev = row
+  }
+  return prev[b.length]!
+}
+
+/** A query word's distance to a name word: the whole word, or its start (typing is often partial). */
+function wordDistance(typed: string, word: string): number {
+  return Math.min(editDistance(typed, word), editDistance(typed, word.slice(0, typed.length)))
+}
+
+/**
+ * The commentators whose names are close to every typed word (about one slip per three
+ * letters), closest first; the rest stay below, as with the catalog search.
+ */
+function fuzzyRanks(text: string): Map<number, number> {
+  const typed = normalize(text).split(/\s+/).filter(Boolean)
+  const scored: { bookId: number; score: number }[] = []
+  for (const g of props.groups) {
+    const words = normalize(`${titleOf(g)} ${g.path ?? ''}`).split(/\s+/).filter(Boolean)
+    if (!words.length) continue
+    let score = 0
+    let fits = true
+    for (const t of typed) {
+      const best = Math.min(...words.map((w) => wordDistance(t, w)))
+      if (best > Math.max(1, Math.floor(t.length / 3))) { fits = false; break }
+      score += best
+    }
+    if (fits) scored.push({ bookId: g.bookId, score })
+  }
+  scored.sort((a, b) => a.score - b.score)
+  return new Map(scored.map((s, place) => [s.bookId, place]))
+}
 
 /**
  * Every commentator, always, the most relevant at the top: before typing, the current one;
@@ -86,7 +132,7 @@ watch(rankOfBook, () => {
 function open() {
   if (isOpen.value) return
   isOpen.value = true
-  props.loadNames?.().catch((error) => console.error('CommentaryCommentatorPicker: names', error))
+  props.loadNames?.().catch((error) => console.error('CommentaryPicker: names', error))
   highlighted.value = named.value.length ? 0 : -1
   nextTick(place)
 }
