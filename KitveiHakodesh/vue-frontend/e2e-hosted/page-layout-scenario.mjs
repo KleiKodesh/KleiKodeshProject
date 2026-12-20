@@ -17,6 +17,9 @@ const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/rel
 const SECT_PR = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>'
 
 export async function runPageLayoutChecks({ page, check, waitFor, root, log, frontendDir }) {
+  /** The longest frame any page-layout step may have (its own work and its idle layout), checked after all steps. */
+  const LONGEST_FRAME_MAX = 100
+  const frameOverruns = []
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const pages = () => page.evaluate(() => window.__fastDocViewTest?.pagesState() ?? null)
   const result = (name, value) => log(`RESULT ${name} ${typeof value === 'string' ? value : JSON.stringify(value)}`)
@@ -117,10 +120,10 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     const allMs = Date.now() - began + shown.shownMs
     const frames = await page.evaluate(() => (window.__rigFrames ?? []).filter((f) => f.startTime >= window.__rigT0 - 5).map((f) => Math.round(f.duration)))
     // the long frames' scripts (long-animation-frame attribution): what ran in them
-    const longFrames = await page.evaluate(() => (window.__rigFrames ?? []).filter((f) => f.startTime >= window.__rigT0 - 5 && f.duration > 200)
-      .sort((a, b) => b.duration - a.duration).slice(0, 5).map((f) => ({ at: Math.round(f.startTime - window.__rigT0), ms: Math.round(f.duration),
+    const longFrames = await page.evaluate(() => (window.__rigFrames ?? []).filter((f) => f.startTime >= window.__rigT0 - 5 && f.duration > 90)
+      .sort((a, b) => b.duration - a.duration).slice(0, 5).map((f) => ({ measures: performance.getEntriesByType('measure').filter((m) => m.startTime < f.startTime + f.duration && m.startTime + m.duration > f.startTime).map((m) => `${m.name} ${Math.round(m.duration)}`).slice(0, 8), at: Math.round(f.startTime - window.__rigT0), ms: Math.round(f.duration),
         layoutMs: Math.round(f.styleAndLayoutStart ? f.startTime + f.duration - f.styleAndLayoutStart : 0),
-        scripts: (f.scripts ?? []).slice(0, 4).map((x) => ({ ms: Math.round(x.duration), forcedLayoutMs: Math.round(x.forcedStyleAndLayoutDuration ?? 0), fn: x.sourceFunctionName, invoker: x.invoker, at: `${(x.sourceURL || '').split('/').pop()}:${x.sourceCharPosition}` })) })))
+        scripts: (f.scripts ?? []).slice(0, 8).map((x) => ({ ms: Math.round(x.duration), forcedLayoutMs: Math.round(x.forcedStyleAndLayoutDuration ?? 0), fn: x.sourceFunctionName, invoker: x.invoker, at: `${(x.sourceURL || '').split('/').pop()}:${x.sourceCharPosition}` })) })))
     for (const frame of longFrames) log(`LONGFRAME pageLayout.${name} ${JSON.stringify(frame)}`)
     // the Pages view's own timings (performance.measure, __pagedViewTimings): passes and idle steps over 100 ms
     const longMeasures = await page.evaluate(() => performance.getEntriesByType('measure').filter((m) => m.startTime >= window.__rigT0 - 5 && (m.duration > 40 || m.name.startsWith("scroller")) && !m.name.startsWith("paged idle"))
@@ -129,6 +132,8 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     const longest = frames.reduce((a, b) => Math.max(a, b), 0)
     const out = { shownMs: shown.shownMs, allPagesMs: allMs, longestFrameMs: longest, framesOver50: frames.filter((f) => f > 50).length, pages: (await pages())?.estimatedTotalPages, mountedPages: (await pages())?.mountedPages, domPagesMax: await page.evaluate(() => window.__rigDomMax), pageElements: await page.evaluate(() => document.querySelectorAll(".paged-page").length), rows: await page.evaluate(() => { const r = [...document.querySelectorAll(".paged-row")]; const h = r.map((e) => Math.round(e.getBoundingClientRect().height)); return { count: r.length, minH: Math.min(...h), maxH: Math.max(...h), pagesPerRowMax: Math.max(...r.map((e) => e.querySelectorAll(".paged-page").length)), retiring: document.querySelectorAll(".paged-page[data-retiring]").length } }) }
     result(`pageLayout.${name}`, out)
+    // every step: no frame over 100 ms, the step's own nor its idle layout's (SwLayIdle stops at input; a frame is the unit felt)
+    if (out.longestFrameMs > LONGEST_FRAME_MAX) frameOverruns.push(`${name} ${out.longestFrameMs} ms`)
     // windowed: the DOM holds the visible pages and the scroller's edges only, after every step
     if (out.pageElements > 15) throw new Error(`page layout ${name}: ${out.pageElements} pages in the DOM after the layout settled (at most 15: visible + overscan)`)
     return out
@@ -198,7 +203,6 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
   const columnsLabels = ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, 'fastDocView.json'), 'utf8')).columnsGroup)
   const columnSteps = []
   const columnsBound = (step, name) => {
-    if (step.longestFrameMs >= 100) throw new Error(`${name}: longest frame ${step.longestFrameMs} ms (at most 100)`)
     if (step.domPagesMax > 15) throw new Error(`${name}: ${step.domPagesMax} pages in the DOM in one frame (at most 15)`)
   }
   await check('page layout: Columns > Two, undo and redo (one step each)', async () => {
@@ -212,6 +216,10 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     return columnSteps.map((s) => `${s.shownMs}/${s.allPagesMs}/${s.longestFrameMs}/${s.domPagesMax}`).join(', ')
   }, 600_000)
 
+  await check(`page layout: every step's longest frame at most ${LONGEST_FRAME_MAX} ms`, async () => {
+    if (frameOverruns.length > 0) throw new Error(`over ${LONGEST_FRAME_MAX} ms: ${frameOverruns.join(', ')}`)
+    return 'all steps'
+  })
   await check('page layout: saved, the body w:sectPr holds Letter portrait with narrow margins', async () => {
     await editorFocus()
     await page.keyboard.press('Control+s')
