@@ -104,3 +104,7 @@ and do the whole handoff it describes in one pass. Not auto-loaded, to save toke
 # Notebook editor: cloud coordinator handoff (2026-12-20)
 
 @docs/NOTEBOOK-CLOUD-HANDOFF.md
+
+# Semantic search: cloud handoff
+
+@docs/SEMANTIC-CLOUD-HANDOFF.md
