@@ -1,0 +1,161 @@
+/**
+ * `--page-layout` scenario of the hosted rig: Word's Layout tab (Page Setup: Margins, Orientation, Size) on a 50,000-paragraph .docx in
+ * the Pages view of the real desktop host. Each choice is timed INSIDE the page from the menu item's click to the frame that shows the
+ * shown page with the new setup, then until every page is laid out again (idle steps), with the longest frame; undo and redo timed the
+ * same way; the saved .docx's w:sectPr checked, and Word opening it without repair (when Word is on the runner). No Divine Name here.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { readDocx, writeDocxParts } from './notebook-scenario.mjs'
+
+const PARAGRAPHS = 50_000
+const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+/** A4 portrait, 1 in margins: the document the choices start from. */
+const SECT_PR = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>'
+
+export async function runPageLayoutChecks({ page, check, waitFor, root, log, frontendDir }) {
+  const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
+  const pages = () => page.evaluate(() => window.__fastDocViewTest?.pagesState() ?? null)
+  const result = (name, value) => log(`RESULT ${name} ${typeof value === 'string' ? value : JSON.stringify(value)}`)
+  const scratch = path.join(root, 'page-layout-scratch')
+  fs.mkdirSync(scratch, { recursive: true })
+  const file = path.join(root, 'page-layout-50k.docx')
+  const body = Array.from({ length: PARAGRAPHS }, (_, i) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>שורה ${i} של טקסט רגיל לבדיקת פריסת העמוד</w:t></w:r></w:p>`).join('')
+  writeDocxParts(file, {
+    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+    '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relationships}/officeDocument" Target="word/document.xml"/></Relationships>`,
+    'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}${SECT_PR}</w:body></w:document>`,
+  }, scratch)
+  const locales = ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, 'fastDocView.json'), 'utf8')).pageSetupGroup)
+  const labels = (pick) => locales.map(pick)
+
+  await page.evaluate(() => {
+    window.__rigFrames = []
+    window.__pagedViewTimings = true
+    try { new PerformanceObserver((list) => { window.__rigFrames.push(...list.getEntries()) }).observe({ type: 'long-animation-frame', buffered: false }) }
+    catch (error) { console.error('[rig] no long-animation-frame entries', error) }
+  })
+  await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
+
+  /**
+   * Runs `act` in the page (a menu item's click, or a key) and times until the first shown page has `want` (its paper's width / height and
+   * its text's left edge as fractions of the paper width), seen in a frame; then until no block is left to lay out again, with the
+   * longest frame since `act` (Chromium's long-animation-frame entries).
+   */
+  async function timed(name, act, want) {
+    await page.evaluate(() => { window.__rigFrames = [] })
+    const started = await page.evaluate(([kind, label, wanted]) => {
+      const geometry = () => {
+        for (const element of document.querySelectorAll('.paged-page')) {
+          const box = element.getBoundingClientRect()
+          if (box.bottom < 0 || box.top > innerHeight || box.width === 0) continue
+          const text = element.querySelector(':scope > .paged-page-body')?.getBoundingClientRect()
+          if (!text) continue
+          return { aspect: box.width / box.height, left: (text.left - box.left) / box.width, right: (box.right - text.right) / box.width }
+        }
+        return null
+      }
+      const matches = (g) => g && Math.abs(g.aspect - wanted.aspect) < 0.01 && Math.abs(g.left - wanted.left) < 0.006 && Math.abs(g.right - wanted.right) < 0.006
+      let item = null
+      if (kind === 'menu') {
+        item = [...document.querySelectorAll('.context-menu *')].filter((one) => one.children.length === 0 || one.matches('button, [role^="menuitem"]'))
+          .find((one) => label.some((l) => one.textContent.trim().startsWith(l)))
+        if (!item) return { failed: `no menu item ${label.join(' / ')}`, menu: document.querySelector('.context-menu')?.textContent ?? null }
+      }
+      const t0 = performance.now()
+      window.__rigT0 = t0
+      window.__rigShown = (async () => {
+        for (;;) {
+          await new Promise((resolve) => requestAnimationFrame(resolve))
+          const g = geometry()
+          if (matches(g)) return { shownMs: Math.round(performance.now() - t0), geometry: g }
+          if (performance.now() - t0 > 30_000) return { failed: 'not shown within 30 s', geometry: g, wanted }
+        }
+      })()
+      if (item) item.click()
+      return { started: true }
+    }, [act.kind, act.label, want])
+    if (started.failed) throw new Error(`${name}: ${JSON.stringify(started)}`)
+    // a key: pressed right after the clock started (Playwright's own delay of a few ms is counted in)
+    if (act.kind === 'key') await page.keyboard.press(act.label)
+    const shown = await page.evaluate(() => window.__rigShown)
+    if (shown.failed) throw new Error(`${name}: ${JSON.stringify(shown)}`)
+    const began = Date.now()
+    await waitFor(`${name}: every page laid out again`, async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 180_000)
+    const allMs = Date.now() - began + shown.shownMs
+    const frames = await page.evaluate(() => (window.__rigFrames ?? []).filter((f) => f.startTime >= window.__rigT0 - 5).map((f) => Math.round(f.duration)))
+    const longest = frames.reduce((a, b) => Math.max(a, b), 0)
+    const out = { shownMs: shown.shownMs, allPagesMs: allMs, longestFrameMs: longest, framesOver50: frames.filter((f) => f > 50).length, pages: (await pages())?.estimatedTotalPages }
+    result(`pageLayout.${name}`, out)
+    return out
+  }
+  const openMenu = async (button) => { await page.locator(`[data-test="ribbon-${button}"]:visible`).click(); await page.locator('.context-menu').first().waitFor({ timeout: 10_000 }) }
+  const editorFocus = () => page.evaluate(() => document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')?.focus())
+  // fractions of the paper width: A4 portrait 11906 x 16838, Letter / landscape as set below
+  const geometry = (width, height, left, right) => ({ aspect: width / height, left: left / width, right: right / width })
+
+  await check('page layout: the 50k document open for editing in the Pages view', async () => {
+    await page.evaluate((p) => {
+      const name = p.split(/[\\/]/).pop()
+      window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p })
+    }, file)
+    await waitFor('the text', async () => ((await state())?.blockCount ?? 0) > 0, 90_000)
+    await waitFor('the index', async () => (await state()).isIndexComplete, 120_000)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().waitFor({ timeout: 60_000 })
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+    await waitFor('pages drawn', async () => ((await pages())?.mountedPages ?? 0) > 0, 60_000)
+    await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(25_000))
+    await waitFor('pages shown at the middle', async () => ((await pages())?.mountedPages ?? 0) > 0, 60_000)
+    await page.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible').first().click()
+    await page.locator('[data-test="ribbon-tab-layout"]').click()
+    return `${(await state()).blockCount} blocks, ${(await pages()).estimatedTotalPages} pages`
+  }, 300_000)
+
+  const steps = []
+  await check('page layout: Margins > Narrow, shown page first, the rest when idle', async () => {
+    await openMenu('margins')
+    steps.push(await timed('margins.narrow', { kind: 'menu', label: labels((l) => l.margins.narrow.split(' (')[0]) }, geometry(11906, 16838, 720, 720)))
+    return JSON.stringify(steps.at(-1))
+  }, 300_000)
+  await check('page layout: Orientation > Landscape', async () => {
+    await openMenu('orientation')
+    steps.push(await timed('orientation.landscape', { kind: 'menu', label: labels((l) => l.landscape) }, geometry(16838, 11906, 720, 720)))
+    return JSON.stringify(steps.at(-1))
+  }, 300_000)
+  await check('page layout: undo and redo of the orientation (one step each)', async () => {
+    await editorFocus()
+    steps.push(await timed('orientation.undo', { kind: 'key', label: 'Control+z' }, geometry(11906, 16838, 720, 720)))
+    steps.push(await timed('orientation.redo', { kind: 'key', label: 'Control+y' }, geometry(16838, 11906, 720, 720)))
+    await editorFocus()
+    steps.push(await timed('orientation.undo2', { kind: 'key', label: 'Control+z' }, geometry(11906, 16838, 720, 720)))
+    return steps.slice(-3).map((s) => `${s.shownMs}/${s.allPagesMs}/${s.longestFrameMs}`).join(', ')
+  }, 600_000)
+  await check('page layout: Size > Letter', async () => {
+    await openMenu('size')
+    steps.push(await timed('size.letter', { kind: 'menu', label: labels((l) => l.sizes.letter.split(' ')[0]) }, geometry(12240, 15840, 720, 720)))
+    return JSON.stringify(steps.at(-1))
+  }, 300_000)
+
+  await check('page layout: saved, the body w:sectPr holds Letter portrait with narrow margins', async () => {
+    await editorFocus()
+    await page.keyboard.press('Control+s')
+    await waitFor('saved', () => /w:pgSz w:w="12240" w:h="15840"\/>/.test(readDocx(file, scratch).documentXml), 60_000)
+    const sectPr = readDocx(file, scratch).documentXml.match(/<w:sectPr>.*<\/w:sectPr>/)?.[0] ?? ''
+    if (!sectPr.includes('<w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="708" w:footer="708" w:gutter="0"/>') || sectPr.includes('orient'))
+      throw new Error(`saved w:sectPr: ${sectPr}`)
+    return sectPr
+  }, 120_000)
+
+  await check('page layout: Word opens the saved docx without repair', async () => {
+    const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', "if (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Winword.exe' -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }"], { encoding: 'utf8' })
+    if (!r.stdout.includes('yes')) { log('NOT-CHECKED page-layout word-repair: Word is not installed on this runner'); return { notChecked: 'Word is not installed on this runner' } }
+    const ps = `$w = New-Object -ComObject Word.Application; $w.Visible = $false; $w.DisplayAlerts = 0
+try { $d = $w.Documents.Open('${file}', $false, $true, $false); $s = $d.Sections(1).PageSetup; "ok $($s.PageWidth) $($s.LeftMargin)"; $d.Close($false) } finally { $w.Quit() }`
+    const o = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 180_000 })
+    if (!o.stdout.includes('ok 612 36')) throw new Error(`Word: ${o.stdout} ${o.stderr}`)
+    return o.stdout.trim()
+  }, 240_000)
+}
