@@ -144,6 +144,13 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     await waitFor('pages shown at the middle', async () => ((await pages())?.mountedPages ?? 0) > 0, 60_000)
     await page.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible').first().click()
     await page.locator('[data-test="ribbon-tab-layout"]').click()
+    // windowed from the start: the DOM pages after opening and the jump, at once and once the first layout settled
+    const domPages = () => page.evaluate(() => document.querySelectorAll('.paged-page').length)
+    log(`DOMPAGES after the jump ${await domPages()}`)
+    await page.waitForTimeout(3000)
+    const settled = await domPages()
+    log(`DOMPAGES before step 1 ${settled}`)
+    if (settled > 15) throw new Error(`page layout: ${settled} pages in the DOM after opening (at most 15: visible + overscan)`)
     return `${(await state()).blockCount} blocks, ${(await pages()).estimatedTotalPages} pages`
   }, 300_000)
 
