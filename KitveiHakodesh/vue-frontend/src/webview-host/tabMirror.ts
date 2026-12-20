@@ -57,8 +57,19 @@ export function initTabMirror(): void {
   // kinds are sent together, again whenever the websites list arrives.
   const siteIconKeys = ref(new Set<string>())
   let lastRatio = 0
-  let lastSiteCount = -1
+  let lastSiteKeys = ''
   let lastAddinPaths = ''
+  // Only the websites open in a tab get an icon: drawing one asks the service for the site's
+  // favicon (maybe a download), so the whole saved list at startup held the first content back.
+  const openSites = computed(() => {
+    const open = new Map<string, (typeof websitesRef.value)[number]>()
+    for (const t of tabStore.tabs) {
+      if (t.route !== '/web-view' || !t.webUrl) continue
+      const site = websiteForUrl(t.webUrl, websitesRef.value)
+      if (site) open.set(siteTabIconKey(site), site)
+    }
+    return [...open.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, site]) => site)
+  })
   // Otzaria addins add theirs ("addin:<entry path>") for every addin open in a tab.
   const openAddinPaths = computed(() =>
     [...new Set(tabStore.tabs
@@ -67,12 +78,13 @@ export function initTabMirror(): void {
   )
   function sendTabIcons() {
     const ratio = hostDrawnScale()
-    const sites = websitesRef.value
+    const sites = openSites.value
+    const siteKeys = sites.map(siteTabIconKey).join('|')
     const addinPaths = openAddinPaths.value
     const addinKey = addinPaths.join('|').toLowerCase()
-    if (ratio === lastRatio && sites.length === lastSiteCount && addinKey === lastAddinPaths) return
+    if (ratio === lastRatio && siteKeys === lastSiteKeys && addinKey === lastAddinPaths) return
     lastRatio = ratio
-    lastSiteCount = sites.length
+    lastSiteKeys = siteKeys
     lastAddinPaths = addinKey
     void Promise.all([rasterizeTabIcons(), rasterizeSiteTabIcons(sites), rasterizeAddinTabIcons(addinPaths), rasterizeWidgetTabIcons([...WIDGET_ITEMS, ...HIDDEN_WIDGET_ITEMS].filter((w) => !isDocumentIconKey(w.id)))]).then(([icons, siteIcons, addinIcons, widgetIcons]) => {
       siteIconKeys.value = new Set([...siteIcons, ...addinIcons].map((icon) => icon.key))
@@ -82,7 +94,7 @@ export function initTabMirror(): void {
   }
   sendTabIcons()
   void loadWebsites()
-  watch(websitesRef, sendTabIcons)
+  watch(openSites, sendTabIcons)
   watch(openAddinPaths, sendTabIcons)
   // devicePixelRatio changes fire as a resize, not as their own event.
   window.addEventListener('resize', sendTabIcons)

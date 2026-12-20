@@ -79,6 +79,7 @@ for (int i = 0; i < args.Length; i++)
         case "--toratemet-realcheck": return KitveiHakodeshService.Tests.ToratEmetNamesCheck.RealCheck();
         case "--toratemet-selftest": return KitveiHakodeshService.Tests.ToratEmetNamesCheck.Run() == 0 ? 0 : 1;
         case "--line-phrase-selftest": return KitveiHakodeshService.Tests.LinePhraseMatchCheck.Run(args[++i]) == 0 ? 0 : 1;
+        case "--semantic-catalog-parity": return KitveiHakodeshService.Tests.SemanticCatalogParityCheck.Run(i + 1 < args.Length ? args[++i] : KitveiHakodeshService.Tests.SemanticCatalogParityCheck.DefaultCases) == 0 ? 0 : 1;
         case "--semantic-pack-selftest": return KitveiHakodeshService.Tests.SemanticPackCheck.Run() == 0 ? 0 : 1;
         case "--userspace-selftest": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Run() == 0 ? 0 : 1;
         case "--userspace-bench": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Bench(args[++i], args[++i], args.Skip(i + 1).ToArray());

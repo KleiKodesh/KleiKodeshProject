@@ -127,6 +127,22 @@ public static class FastDocViewNotebookStartCheck
         FastDocViewEditResult again = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "start" });
         Expect(!again.Recovered && !again.DroppedEdits && again.BlockCount == started.BlockCount, "start again on the same copy: no error, nothing replayed");
 
+        // undo / redo of an edit in place tell the blocks the edit changed; several steps at once: none (their whole range)
+        FastDocViewEditArgs Replace(string query, string text) => new() { DocumentId = opened.DocumentId, Action = "replacePlain", Block = 0, Offset = 0,
+            EndBlock = started.BlockCount - 1, EndOffset = int.MaxValue, Query = query, Text = text };
+        FastDocViewEditResult replaced = documents.Edit(Replace(" ", "  "));
+        if (replaced.ChangedBlocks is { Length: > 0 } changed)
+        {
+            FastDocViewEditResult undone = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
+            Expect(undone.ChangedBlocks is { } u && u.SequenceEqual(changed), $"one undo of a Replace All tells its {changed.Length / 2} block ranges");
+            FastDocViewEditResult redone = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "redo" });
+            Expect(redone.ChangedBlocks is { } r && r.SequenceEqual(changed), "its redo tells them too");
+            documents.Edit(Replace("  ", "   "));
+            FastDocViewEditResult twoSteps = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo", Steps = 2 });
+            Expect(twoSteps.ChangedBlocks is null, "two undo steps at once tell no blocks");
+        }
+        else Expect(false, $"a Replace All of the spaces changed blocks in place (changed: {replaced.ChangedBlocks?.Length ?? -1})");
+
         FastDocViewSaveCopyResult first = documents.SaveEditsAsCopy(new FastDocViewSaveCopyArgs { DocumentId = opened.DocumentId });
         FastDocViewSaveCopyResult second = documents.SaveEditsAsCopy(new FastDocViewSaveCopyArgs { DocumentId = opened.DocumentId });
         Expect(Path.GetFileName(first.Path) == "notebook (my version).docx" && File.Exists(first.Path), "first copy: (my version)");

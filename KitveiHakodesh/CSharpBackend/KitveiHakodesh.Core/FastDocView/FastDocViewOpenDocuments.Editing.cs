@@ -460,7 +460,7 @@ public sealed class FastDocViewEditResult
     public int SkippedTables { get; set; }
     /// <summary>"replaceMatches": how many matches were replaced (0: nothing changed, no undo step).</summary>
     public int Replaced { get; set; }
-    /// <summary>"replaceEach" / "replacePlain" that kept the block count: the blocks really changed, [first, last] pairs (bounded);
+    /// <summary>"replaceEach" / "replacePlain" that kept the block count, and one undo / redo of such an edit: the blocks really changed, [first, last] pairs (bounded);
     /// null: the edit's whole range. The Pages view lays out only these again.</summary>
     public int[]? ChangedBlocks { get; set; }
     /// <summary>"paragraph" with indent steps: the range holds a list item (changed, or at its first / last level already).</summary>
@@ -664,12 +664,15 @@ public sealed partial class FastDocViewOpenDocuments
     private FastDocViewEditResult ApplyEditActionCore(FastDocViewEditArgs args)
     {
         var total = System.Diagnostics.Stopwatch.StartNew();
-        double waited = -1;
+        double waited = -1, journalMs = 0;
+        DocxWindowedDocument.OriginalCopyPlan? originalPlan = null;
+        DocxWindowedDocument? planner = null;
         FastDocViewEditResult edited = Use(args.DocumentId, document =>
         {
             waited = total.Elapsed.TotalMilliseconds;
             DocxWindowedDocument docx = Editable(document);
             int caret = -1;
+            int[]? undoneBlocks = null;      // one undo / redo step of an edit in place: the blocks it changed (told by that step)
             bool recovered = false, dropped = false;
             DocxEditOutcome outcome = default;
             switch (args.Action)
@@ -872,28 +875,55 @@ public sealed partial class FastDocViewOpenDocuments
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext());
                     caret = args.Block;
                     break;
-                case "undo": caret = StepThrough(args.Steps, docx.Undo); outcome = ConfinedStep(outcome, caret, args.Steps); break;
-                case "redo": caret = StepThrough(args.Steps, docx.Redo); outcome = ConfinedStep(outcome, caret, args.Steps); break;
+                case "undo": caret = args.Steps <= 1 ? docx.Undo(out undoneBlocks) ?? -1 : StepThrough(args.Steps, docx.Undo); break;
+                case "redo": caret = args.Steps <= 1 ? docx.Redo(out undoneBlocks) ?? -1 : StepThrough(args.Steps, docx.Redo); break;
                 case "flush":
+                {
+                    long flushStart = System.Diagnostics.Stopwatch.GetTimestamp();
                     docx.FlushJournalToDisk();
-                    // the edits are safe in the journal already: an original that cannot be copied now is tried at the next flush
-                    try { docx.KeepOriginal(); }
-                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { HandledErrorLog.Report("Keeping the original of an edited document", exception); }
+                    journalMs = (System.Diagnostics.Stopwatch.GetTimestamp() - flushStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                    // the original is copied after this call, outside the document's lock (the copy reads only the file on disk):
+                    // the calls after the flush (an undo, a block fetch) do not wait for it - as VS Code's backups run on their
+                    // own IO queue (workingCopyBackupService.ts ioOperationQueues), never in the model's edit path
+                    originalPlan = docx.PlanOriginalCopy();
+                    planner = docx;
                     break;
+                }
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
             }
-            // one undo / redo of a page setup changed only its section's w:sectPr block: told as that block (the Pages view lays out
-            // that section's pages again, not the whole document)
-            DocxEditOutcome ConfinedStep(DocxEditOutcome stepped, int at, int steps) =>
-                steps <= 1 && at >= 0 && docx.LastUndoRedoKind == DocxEditStepKind.PageSetup ? stepped with { ChangedBlocks = [at, at] } : stepped;
+            // one undo / redo of a page setup changed only its section's w:sectPr block (the step's returned block): told as that block,
+            // so the Pages view lays out that section's pages again, not the whole document
+            if (args.Action is "undo" or "redo" && args.Steps <= 1 && undoneBlocks is null && caret >= 0 && docx.LastUndoRedoKind == DocxEditStepKind.PageSetup)
+                undoneBlocks = [caret, caret];
             return new FastDocViewEditResult
             {
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
-                UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced, ChangedBlocks = outcome.ChangedBlocks, HasListItem = outcome.HasListItem,
+                UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
+                // one undo / redo step of an edit in place tells its blocks as the edit did (several steps: their whole range)
+                ChangedBlocks = args.Action is "undo" or "redo" ? undoneBlocks : outcome.ChangedBlocks, HasListItem = outcome.HasListItem,
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
+        if (originalPlan is not null)
+        {
+            long copyStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                DocxWindowedDocument.CopyOriginal(originalPlan);
+                Use(args.DocumentId, document => { (document as DocxWindowedDocument)?.CompleteOriginalCopy(originalPlan); return 0; });
+            }
+            // the edits are safe in the journal already (written above): whatever keeps the original from being copied now (the
+            // disk, the file changed or closed meanwhile) is logged and tried at the next flush - the flush itself succeeded
+            // (Use turns a closed copy into FastDocViewSourceChangedException); any other failure is a bug and surfaces
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FastDocViewSourceChangedException or FastDocViewChangedOutsideException)
+            { HandledErrorLog.Report("Keeping the original of an edited document", exception); }
+            finally { planner!.DropOriginalCopy(originalPlan); }
+            if (LogsEditTimings)
+                Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms keepOriginal (outside the lock)={(System.Diagnostics.Stopwatch.GetTimestamp() - copyStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:0.0}ms"));
+        }
+        else if (LogsEditTimings && args.Action == "flush")
+            Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms (no original to copy)"));
         if (args.Action == "revert") Close(args.DocumentId);
         if (LogsEditTimings && args.Action is "replacePlain" or "replaceEach" or "undo" or "redo")
             Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service {args.Action}: total={total.Elapsed.TotalMilliseconds:0.0}ms lockWait={waited:0.0}ms {LastStagesOf(args.DocumentId)}"));

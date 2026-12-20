@@ -100,6 +100,13 @@ public sealed class SemanticSearchLibrary : IDisposable
     public static void SetFolder(string? folder) =>
         AppSettingsRegistry.Set(RegistryApp, RegistrySection, "Folder", folder ?? "");
 
+    /// <remarks>
+    /// Zayit is tandem only, and a Zayit library is searched with the Pardes pack (same SeforimLibrary line ids).
+    /// Zayit's own vectors are not supported: nothing of them is public to read or test against (checked
+    /// 2026-12-20: the newest SeforimLibrary release v3-20261012193827 and Zayit v0.6.14 ship no vectors and no
+    /// model; Zayit's model is in a private package, its vector bundle is built from private releases). See the
+    /// engine's semantic/OTZARIA-DROP-IN.md, "Zayit"; its model watch opens an issue when a release ships them.
+    /// </remarks>
     public static string LibraryKind(string dbPath)
     {
         string p = dbPath.Replace('/', '\\');

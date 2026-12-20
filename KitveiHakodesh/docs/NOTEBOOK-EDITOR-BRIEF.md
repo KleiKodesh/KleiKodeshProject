@@ -27,6 +27,20 @@ VS Code-grade performance.
    paint, each VS Code function next to ours, every difference named with its reason. A glance and "I understand" is not it.
 8. No hacks (user, 2026-12-17): good, solid code. Where the result is not up to par, research more. When VS Code's source has no
    solution, look for it in LibreOffice's source the same way (file and function read, not remembered).
+9. CANON (user, 2026-12-20): ALWAYS check the source code - VS Code's, and LibreOffice's whenever relevant (pages, layout,
+   Word semantics where Word's rule is unknown, anything VS Code has no answer for) - BEFORE any design or code change, never after it and never
+   from memory. Read the real files in full (not skimmed) along the whole path the change touches, and write the
+   side-by-side table (their function next to ours, each difference with its reason) into the NOTES.md of the area
+   changed. A change, a subagent brief or a report without that reading is not done. On the path the change touches
+   nothing is skimmed; skimming (named as such, dogma 2) is only for code off that path.
+10. CANON (user, 2026-12-20), part of difference 3b: docx fidelity with MS Word, BOTH ways, for every FastDocView / notebook (booknotes) editing
+   feature. (a) What we write shows the same in MS Word: only standard OOXML (ECMA-376, Word's behaviour per [MS-OI29500]),
+   schema element order kept, every part / attribute / child we did not edit copied unchanged (inside an edited part, elements we did not edit kept as written); Word opens it without
+   repair. (b) What Word writes we read and show as Word does, and keep on save everything Word wrote, including the parts we do not show or support. Each feature: a CI check against the
+   ECMA-376 schema, a read-back of the saved values (LibreOffice headless), harness tests on docx files saved by Word, and
+   the "Word opens without repair" check where a runner with Word exists; what Word itself has not checked is reported
+   as "not checked in Word". A LibreOffice read-back is not proof of Word fidelity; where they differ, Word wins (3b).
+   Applies to existing features too: auditing them is a queued task (handoff, task 9).
 
 ## Standing rules
 

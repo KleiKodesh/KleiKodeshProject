@@ -4,7 +4,7 @@ name: abbreviation-expansion
 on:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   expand:
     runs-on: ubuntu-latest
@@ -26,3 +26,12 @@ jobs:
         with:
           name: abbreviations
           path: .github/abbreviation-expansion/abbreviations.jsonl
+      - name: Publish results to branch abbreviation-results (artifact download is blocked on some networks)
+        if: always()
+        run: |
+          set -e
+          mkdir ../out && cp .github/abbreviation-expansion/abbreviations.jsonl ../out/
+          cd ../out && git init -q -b abbreviation-results
+          git config user.name "github-actions" && git config user.email "actions@users.noreply.github.com"
+          git add . && git commit -qm "Abbreviation expansion results (research output)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" abbreviation-results

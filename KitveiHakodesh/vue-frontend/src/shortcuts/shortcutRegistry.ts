@@ -179,6 +179,10 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'doc.find.preserveCase', group: 'textEditing', scope: 'docEditing', defaults: ['Alt+KeyP'], label: L + 'replacePreserveCase' },
   { id: 'doc.find.replaceOne', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Shift+Digit1'], label: L + 'replaceOneMatch' },
   { id: 'doc.find.replaceAll', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+Enter'], label: L + 'replaceAllMatches' },
+  // Library-quote autocomplete (useFastDocViewInlineCompletion), VS Code's inline suggestion keys: only while grey text shows
+  { id: 'doc.inlineSuggest.accept', group: 'textEditing', scope: 'docEditing', defaults: ['Tab'], label: L + 'inlineSuggestAccept' },
+  { id: 'doc.inlineSuggest.acceptWord', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+ArrowRight'], label: L + 'inlineSuggestAcceptWord' },
+  { id: 'doc.inlineSuggest.hide', group: 'textEditing', scope: 'docEditing', defaults: ['Escape'], label: L + 'inlineSuggestHide' },
   // More > Clipboard (useFastDocViewClipboard): cut / copy / paste are the browser's events, intercepted (the page never
   // pastes by itself); paste options = VS Code's editor.changePasteType (Ctrl+.) - a lone Ctrl after a paste opens them too, as Word
   { id: 'doc.cut', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyX', 'Shift+Delete'], label: L + 'clipboardCut', fixed: true },

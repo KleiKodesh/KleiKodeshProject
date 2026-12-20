@@ -100,4 +100,9 @@ public sealed class OtzariaSemanticModel
     /// when this app cannot run it yet).</summary>
     public static OtzariaSemanticModel Preferred =>
         OtzariaSemanticCatalog.Current.Preferred is { } p && FromCatalog(p) is { Runnable: true } m ? m : Meivin;
+
+    /// <summary>The catalog's recommended model when this app cannot run its text recipe yet (search stays on
+    /// <see cref="Preferred"/>, the user is told to update the app); null when the recommended model is runnable or none is named.</summary>
+    public static OtzariaSemanticModel? RecommendedNeedingUpdate(OtzariaSemanticCatalog.Catalog catalog) =>
+        catalog.Preferred is { } p && FromCatalog(p) is { Runnable: false } m ? m : null;
 }

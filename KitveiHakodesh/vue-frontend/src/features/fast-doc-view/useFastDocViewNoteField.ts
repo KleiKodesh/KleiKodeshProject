@@ -541,6 +541,21 @@ export function useFastDocViewNoteField(options: {
   return {
     draw: () => draw(options.content),
     focus, sendNow, followOutside, undo, cut, selectAll, paste, applyRunFormat, clearFormatting, applyParagraphFormat, placeOf,
+    /** The caret's paragraph text before and after it; null for a selection, an IME or an edit under way (an inline suggestion's read). */
+    caretText: (): { before: string; after: string } | null => {
+      if (isBusy || isComposing) return null
+      const [start, end] = selectionNow()
+      const paragraph = drawnParagraphs()[start.paragraph]
+      if (!samePlace(start, end) || !paragraph) return null
+      const text = textOf(paragraph)
+      return { before: text.slice(0, start.offset), after: text.slice(start.offset) }
+    },
+    /** `replaced` characters after the caret become `text`: one edit, the caret after it (an inline suggestion accepted). */
+    replaceAtCaret: (skip: number, replaced: number, text: string) => whenIdle(() => {
+      const [caret] = selectionNow()
+      const start = { paragraph: caret.paragraph, offset: caret.offset + skip }
+      replace([start, { paragraph: start.paragraph, offset: start.offset + replaced }], [text])
+    }),
     selection: selectionNow,
     caretFormatVersion,
     caretFormat: () => { const [start, end] = selectionNow(); return samePlace(start, end) ? caretFormatAt(start) : null },

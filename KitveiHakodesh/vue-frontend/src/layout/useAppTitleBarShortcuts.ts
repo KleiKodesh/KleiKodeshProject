@@ -380,6 +380,7 @@ export function useAppTitleBarShortcuts(options: {
     if (!isInText && !isFindShown) return false
     return shortcuts.idsFor(e).some((id) => {
       if (id === 'doc.find' || id === 'doc.replace' || id.startsWith('doc.find.')) return isFindShown || (isInText && !FIND_BAR_KEYS.includes(id))
+      if (id.startsWith('doc.inlineSuggest.')) return isInText && !!target.closest('[data-inline-suggest-shown]')   // only while grey text shows
       return isInText && SHORTCUTS_BY_ID.get(id)?.scope === 'docEditing'
     })
   }

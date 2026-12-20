@@ -25,7 +25,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch;
 /// reads FTS_INDEX_PATH, Core reads no environment variables), and logging (a sink, mapped by
 /// the host).
 /// </summary>
-public sealed class SeforimDbFtsIndexCoordinator
+public sealed partial class SeforimDbFtsIndexCoordinator
 {
     /// <summary>Prefix for the fts.ver stamp. Bump when the FtsLib on-disk segment
     /// format or the indexing pipeline changes, so existing indexes rebuild even when

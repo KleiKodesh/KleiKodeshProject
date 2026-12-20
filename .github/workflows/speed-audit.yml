@@ -115,6 +115,10 @@ jobs:
         shell: pwsh
         run: |
           Get-ChildItem C:\speed-rig\work -Recurse -File -Filter *.log -ErrorAction SilentlyContinue | Select-String 'FTS search timing' | ForEach-Object { "TIMING $($_.Path): $($_.Line)" }
+          # The service's own side of each startup call (IpcTiming): accepted / read / answered / written.
+          Get-ChildItem C:\speed-rig\work -Recurse -File -Filter service.log -ErrorAction SilentlyContinue | Select-String '\[ipc-timing\]' | Select-Object -First 3000 | ForEach-Object { "IPC $($_.Line)" }
+          # The host relay's side (RelayTiming) and the UI thread's stalls.
+          Get-ChildItem C:\speed-rig\work -Recurse -File -Filter pdf-open.log -ErrorAction SilentlyContinue | Select-String '\[(ipc-relay|ui-lag)\]' | Select-Object -First 3000 | ForEach-Object { "RELAY $($_.Line)" }
           Get-ChildItem C:\speed-rig\work -Recurse -File -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
             Write-Host "===== $($_.FullName)"; Get-Content $_.FullName -Tail 150
           }

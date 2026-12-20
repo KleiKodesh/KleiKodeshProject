@@ -25,7 +25,7 @@ namespace FtsLib.Index
     /// resolved to blocks through the corpus's BlockScopeKeys, the keys FtsLib writes into
     /// its index, so it selects exactly the lines FtsLib's scope tokens select.
     /// </summary>
-    public sealed class FtsSeforimIndex
+    public sealed partial class FtsSeforimIndex
     {
         /// <summary>The file whose presence means a searchable index (the engine's meta file).</summary>
         public const string IndexFileName = "meta.json";
@@ -63,12 +63,14 @@ namespace FtsLib.Index
                 {
                     _engine = SeforimIndex.Open(_indexPath);
                     _engineMeta = stamp;
+                    _generation++;
                     if (_vectorsPath != null) _engine.OpenVectors(_vectorsPath);
                 }
                 else if (_engineMeta != stamp)
                 {
                     _engine.Reload();
                     _engineMeta = stamp;
+                    _generation++;
                 }
                 return _engine;
             }

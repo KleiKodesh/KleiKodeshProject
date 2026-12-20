@@ -60,6 +60,7 @@
     <!-- CI rig of the extra-library delta update (.github/workflows/library-delta-check.yml). -->
     <InternalsVisibleTo Include="LibraryDeltaCheck" />
     <InternalsVisibleTo Include="ParallelPlaceCheck" />
+    <InternalsVisibleTo Include="CompletionCluesBench" />
   </ItemGroup>
 
   <ItemGroup>

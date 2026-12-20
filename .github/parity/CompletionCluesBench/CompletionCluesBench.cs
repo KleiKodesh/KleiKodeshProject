@@ -1,0 +1,291 @@
+// Notebook autocomplete on real quotes (.github/workflows/completion-clues-bench.yml).
+// Builds the real full-text index and catalog index, reads the quoted passages of a .docx
+// (text in "..." / ״...״, at least 4 words), and types each one letter by letter after the
+// paragraph text before it, in two modes:
+//   none: ranks = BuildCompletionRanks(Clue.None, null, baseRanks)
+//   clue: the clue read from the text before the quote (SeforimDbCompletionClues), as the service does
+// A shown suggestion is RIGHT when its words are the quote's next words (niqqud, quote marks and
+// punctuation left out); a right one is accepted (the typing jumps past its words).
+// Args: <seforim.db> <work dir> <docx>          the bench
+//       quotes <docx>                          only list the quotes found (local check)
+// Log lines to read: QUOTES, CLUE, TOTAL, TIME, BOOK, WRONG.
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Text;
+using System.Xml.Linq;
+using FtsLib.Index;
+using KitveiHakodesh.Core.SeforimDb;
+using KitveiHakodesh.Core.SeforimDbCatalog;
+using KitveiHakodesh.Core.SeforimDbFullTextSearch;
+using Microsoft.Data.Sqlite;
+using SeforimSearch.Engine;
+using Clues = KitveiHakodesh.Core.SeforimDbFullTextSearch.SeforimDbCompletionClues;
+
+static class CompletionCluesBench
+{
+    record Quote(string Before, string Body);
+    record Word(int Start, int End, string Norm);
+
+    sealed class Stats
+    {
+        public int Keystrokes, Shown, Right, Overrun, Wrong, WrongLead1, WrongLead3, Chars, Saved, Timeouts;
+        public int ClueBookShown, InClueBook;
+        public List<double> Ms = new();
+        public List<string> WrongExamples = new();
+    }
+
+    static readonly string[] GroupNames = { "Tanach", "Mishna", "Tosefta", "Bavli", "Yerushalmi", "Midrash", "Halacha" };
+
+    static int Main(string[] args)
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        if (args[0] == "quotes")
+        {
+            var qs = ReadQuotes(args[1]);
+            foreach (var q in qs) Console.WriteLine($"[{Tail(q.Before, 40)}] \"{q.Body}\"  | window: {Clues.WindowOf(q.Before)}");
+            Console.WriteLine($"QUOTES {qs.Count}");
+            return 0;
+        }
+        string db = args[0], work = args[1], docx = args[2];
+        var quotes = ReadQuotes(docx);
+        Console.WriteLine($"QUOTES {quotes.Count} quoted passages of 4+ words in {Path.GetFileName(docx)}");
+
+        var queries = new SeforimDbQueries(db);
+        // the catalog index builds in the background while the full-text index builds
+        string catDir = Path.Combine(work, "catalog"), ftsDir = Path.Combine(work, "fts");
+        if (Directory.Exists(work)) Directory.Delete(work, true);
+        var coord = new SeforimDbCatalogIndexCoordinator(() => db, catDir,
+            (level, msg, ex) => Console.WriteLine($"  [catalog {level}] {msg}{(ex == null ? "" : " | " + ex.Message)}"),
+            () => queries.GetHiddenCategoryIds());
+        coord.EnsureIndex();
+
+        var sw = Stopwatch.StartNew();
+        using var engine = new SeforimDbFtsEngine(ftsDir, db, SeforimDbFtsBookOrder.Catalog);
+        var indexer = new SeforimDbFtsIndexer(ftsDir, db, SeforimDbFtsBookOrder.Catalog);
+        indexer.Prepare();
+        long last = 0;
+        if (!indexer.Build(engine, onProgress: (done, total) =>
+            {
+                if (done - last < 2_000_000) return;
+                last = done;
+                Console.WriteLine($"  fts: {done:N0} / {total:N0} lines, {sw.Elapsed.TotalMinutes:F1} min");
+            }))
+        { Console.WriteLine("BUILD FAILED"); return 1; }
+        Console.WriteLine($"BUILD fts index {sw.Elapsed.TotalMinutes:F1} min");
+        while (coord.IsIndexing) Thread.Sleep(1000);
+        Console.WriteLine($"BUILD catalog index done at {sw.Elapsed.TotalMinutes:F1} min, books {coord.BuiltBooks} / {coord.TotalBooks}");
+        if (!coord.TryGetSearchableIndex(out var catalog)) { Console.WriteLine("BUILD catalog index not searchable"); return 1; }
+        SqliteConnection.ClearAllPools();
+
+        var index = engine.Index;   // internal: Core grants this rig its internals
+        var bases = queries.ReadCompletionBaseRanks();
+        Console.WriteLine("BASE ranks: " + string.Join(", ", bases.Select((b, i) => $"{(i < GroupNames.Length ? GroupNames[i] : i.ToString())} {b.Count}")));
+
+        using var con = new SqliteConnection($"Data Source={db};Mode=ReadOnly");
+        con.Open();
+
+        var none = new Stats(); var withClue = new Stats();
+        // warm-up: first open/search pays file loads
+        using (var warm = index.OpenCompletion(new CompletionOptions { Ranks = SeforimDbFtsIndexCoordinator.BuildCompletionRanks(Clues.Clue.None, null, bases) }))
+            warm?.Complete("אמר רבי יהודה אמר");
+
+        int qn = 0;
+        foreach (var q in quotes)
+        {
+            qn++;
+            Run(index, catalog, queries, bases, con, q, qn, false, none);
+            Run(index, catalog, queries, bases, con, q, qn, true, withClue);
+        }
+
+        Console.WriteLine();
+        Report("none", none);
+        Report("clue", withClue);
+        Console.WriteLine($"BOOK clue | suggestions shown while the clue named a book: {withClue.ClueBookShown}, line in a clue book: {withClue.InClueBook}");
+        foreach (var (name, s) in new[] { ("none", none), ("clue", withClue) })
+            foreach (var w in s.WrongExamples.Take(30)) Console.WriteLine($"WRONG {name} | {w}");
+        return 0;
+    }
+
+    static void Run(FtsSeforimIndex index, SeforimDbCatalogIndex catalog, SeforimDbQueries queries, List<List<long>> bases, SqliteConnection con,
+                    Quote q, int qn, bool useClue, Stats s)
+    {
+        var baseSet = new HashSet<long>(bases.SelectMany(b => b));
+        var words = Words(q.Body);
+        string prefix = Tail(q.Before, 2000);
+        LibraryCompletion session = null;
+        string openKey = null, lastWindow = null;
+        var clue = Clues.Clue.None;
+        bool cluePrinted = false;
+        int pos = 0;
+        s.Chars += q.Body.Length;
+        try
+        {
+            while (pos < q.Body.Length)
+            {
+                pos++;
+                s.Keystrokes++;
+                string text = prefix + q.Body[..pos];
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var t = Stopwatch.StartNew();
+                Completion c;
+                try
+                {
+                    if (useClue)
+                    {
+                        var (earlier, window) = Clues.ContextOf(text);
+                        if (window != lastWindow) { clue = Clues.Read(window, earlier, catalog, id => queries.ReadCompletionNotebookRank((int)id), baseSet.Contains, cts.Token); lastWindow = window; }
+                    }
+                    if (clue.Key != openKey)
+                    {
+                        session?.Dispose();
+                        session = index.OpenCompletion(new CompletionOptions { Ranks = SeforimDbFtsIndexCoordinator.BuildCompletionRanks(clue, null, bases) });
+                        openKey = clue.Key;
+                    }
+                    c = session.Complete(text, cts.Token);
+                }
+                catch (OperationCanceledException) { s.Timeouts++; c = null; }
+                s.Ms.Add(t.Elapsed.TotalMilliseconds);
+                if (useClue && !cluePrinted)
+                {
+                    cluePrinted = true;
+                    Console.WriteLine($"CLUE #{qn} | books: {string.Join(" ; ", clue.Books.Select(b => BookTitle(con, b)))} | groups: {string.Join(",", clue.Groups.Select(g => g < GroupNames.Length ? GroupNames[g] : g.ToString()))} | window: {clue.Window} | quote: {Head(q.Body, 50)}");
+                }
+                var got = c?.Words.Select(Norm).Where(w => w.Length > 0).ToList();
+                if (got == null || got.Count == 0) continue;
+                s.Shown++;
+                long book = LineBook(con, c.LineId);
+                bool clueBook = useClue && clue.Books.Count > 0;
+                if (clueBook) { s.ClueBookShown++; if (clue.Books.Contains(book)) s.InClueBook++; }
+
+                // the half-typed word (the caret right after a letter), else the next word
+                int cur = char.IsWhiteSpace(q.Body[pos - 1]) ? -1 : words.FindIndex(w => w.Start < pos && pos <= w.End);
+                int next = words.FindIndex(w => w.Start >= pos);
+                int matchedFrom = -1, matched = 0; bool overrun = false;
+                foreach (int start in new[] { cur, next })
+                {
+                    if (start < 0) continue;
+                    int k = 0;
+                    while (k < got.Count && start + k < words.Count && words[start + k].Norm == got[k]) k++;
+                    if (k == got.Count || (k > 0 && start + k == words.Count))
+                    { matchedFrom = start; matched = k; overrun = k < got.Count; break; }
+                }
+                if (matchedFrom >= 0)
+                {
+                    if (overrun) s.Overrun++; else s.Right++;
+                    int end = words[matchedFrom + matched - 1].End;
+                    if (end > pos) { s.Saved += end - pos; pos = end; }
+                }
+                else
+                {
+                    s.Wrong++;
+                    // how many leading words were right (what Ctrl+Right would accept word by word)
+                    int lead = 0;
+                    foreach (int start in new[] { cur, next })
+                    {
+                        if (start < 0) continue;
+                        int k = 0;
+                        while (k < got.Count && start + k < words.Count && words[start + k].Norm == got[k]) k++;
+                        lead = Math.Max(lead, k);
+                    }
+                    if (lead >= 1) s.WrongLead1++;
+                    if (lead >= 3) s.WrongLead3++;
+                    var expected = words.Skip(cur >= 0 ? cur : Math.Max(next, 0)).Take(got.Count + 1).Select(w => w.Norm);
+                    s.WrongExamples.Add($"#{qn} typed: …{Tail(text, 40)} | offered: {string.Join(" ", got)} | quote goes on: {string.Join(" ", expected)} | from: {BookTitle(con, book)}");
+                }
+            }
+        }
+        finally { session?.Dispose(); }
+    }
+
+    static void Report(string name, Stats s)
+    {
+        var ms = s.Ms.OrderBy(x => x).ToList();
+        double P(double p) => ms.Count == 0 ? 0 : ms[Math.Min(ms.Count - 1, (int)(p * ms.Count))];
+        Console.WriteLine($"TOTAL {name} | keystrokes {s.Keystrokes} | shown {s.Shown} | right {s.Right} | right but runs past the quote {s.Overrun} | wrong {s.Wrong} (first word right {s.WrongLead1}, first 3 right {s.WrongLead3}) | keystrokes saved {s.Saved} / {s.Chars} chars = {(s.Chars == 0 ? 0 : 100.0 * s.Saved / s.Chars):F1}% | timeouts {s.Timeouts}");
+        Console.WriteLine($"TIME {name} | per keystroke (clue read + open + Complete): p50 {P(0.5):F1} ms | p95 {P(0.95):F1} ms | max {(ms.Count == 0 ? 0 : ms[^1]):F1} ms");
+    }
+
+    // ───────── the document ─────────
+
+    static List<Quote> ReadQuotes(string docx)
+    {
+        XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        using var zip = ZipFile.OpenRead(docx);
+        XDocument doc;
+        using (var st = zip.GetEntry("word/document.xml")!.Open()) doc = XDocument.Load(st);
+        var list = new List<Quote>();
+        foreach (var p in doc.Descendants(w + "p"))
+        {
+            var sb = new StringBuilder();
+            foreach (var e in p.Descendants())
+                if (e.Name == w + "t") sb.Append(e.Value);
+                else if (e.Name == w + "tab" || e.Name == w + "br") sb.Append(' ');
+            string text = sb.ToString();
+            int open = -1;
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (!IsMark(text[i])) continue;
+                if (open < 0)
+                {
+                    bool opening = (i == 0 || char.IsWhiteSpace(text[i - 1]) || "([:".IndexOf(text[i - 1]) >= 0)
+                                   && i + 1 < text.Length && char.IsLetter(text[i + 1]);
+                    if (opening) open = i;
+                }
+                else if ((i + 1 == text.Length || !char.IsLetter(text[i + 1])) && !char.IsWhiteSpace(text[i - 1]))
+                {
+                    string body = text[(open + 1)..i];
+                    if (Words(body).Count >= 4) list.Add(new Quote(text[..(open + 1)], body));
+                    open = -1;
+                }
+            }
+        }
+        return list;
+    }
+
+    static bool IsMark(char c) => c == '"' || c == '״' || c == '“' || c == '”' || c == '„';
+
+    static List<Word> Words(string s)
+    {
+        var list = new List<Word>();
+        int i = 0;
+        while (i < s.Length)
+        {
+            while (i < s.Length && char.IsWhiteSpace(s[i])) i++;
+            int start = i;
+            while (i < s.Length && !char.IsWhiteSpace(s[i])) i++;
+            if (i > start)
+            {
+                string n = Norm(s[start..i]);
+                if (n.Length > 0) list.Add(new Word(start, i, n));
+            }
+        }
+        return list;
+    }
+
+    /// <summary>Letters and digits only: niqqud, cantillation, quote marks and punctuation left out.</summary>
+    static string Norm(string w) => new string(w.Where(char.IsLetterOrDigit).ToArray());
+
+    static string Tail(string s, int n) => s.Length <= n ? s : s[^n..];
+    static string Head(string s, int n) => s.Length <= n ? s : s[..n] + "…";
+
+    // ───────── the library ─────────
+
+    static readonly Dictionary<long, string> Titles = new();
+    static string BookTitle(SqliteConnection con, long id)
+    {
+        if (id < 0) return "?";
+        if (Titles.TryGetValue(id, out var t)) return t;
+        using var cmd = con.CreateCommand();
+        cmd.CommandText = "SELECT title FROM book WHERE id = $id";
+        cmd.Parameters.AddWithValue("$id", id);
+        return Titles[id] = $"{cmd.ExecuteScalar() as string ?? "?"} ({id})";
+    }
+
+    static long LineBook(SqliteConnection con, long lineId)
+    {
+        using var cmd = con.CreateCommand();
+        cmd.CommandText = "SELECT bookId FROM line WHERE id = $id";
+        cmd.Parameters.AddWithValue("$id", lineId);
+        return cmd.ExecuteScalar() is long b ? b : -1;
+    }
+}

@@ -1002,3 +1002,21 @@ export async function getLineRefAndContent(
   return (await seforimOp<{ rows: Row[] }>('getLineRefAndContent', { bookId, lineIndex })).rows[0]
 }
 
+
+// ── Notebook autocomplete (library quotes as ghost text) ───────────────────────
+
+/** A quote's continuation for the text before the caret: `words` after it (empty: nothing to show), echoing `text`. */
+export interface FtsCompleteAnswer { words: string[]; lineId: number; text: string }
+
+/**
+ * The library's continuation of `text` (the paragraph's text before the caret): the engine's completion mode, one run per
+ * editor (`editorId`). `notebookBookId` ranks the notebook's own book first. Aborting drops the answer (VS Code's token).
+ */
+export function ftsComplete(args: { editorId: string; text: string; notebookBookId?: number }, signal?: AbortSignal): Promise<FtsCompleteAnswer> {
+  return serviceCall<FtsCompleteAnswer>('ftsComplete', args, signal)
+}
+
+/** The editor closed: its completion run freed. */
+export function ftsCompleteClose(editorId: string): Promise<unknown> {
+  return serviceCall('ftsCompleteClose', { editorId })
+}
