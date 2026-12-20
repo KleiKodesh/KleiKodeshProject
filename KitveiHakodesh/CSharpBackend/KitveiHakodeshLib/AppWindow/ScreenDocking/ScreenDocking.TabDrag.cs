@@ -331,7 +331,11 @@ namespace KitveiHakodeshLib.AppWindow
                     Screen screen = _dropScreenAtDrop;
                     SnapCell cell = _dropCellAtDrop;
                     if (onlyTab) { DockToScreen(source, screen, cell); }
-                    else OpenWindowForTab(source, tab, window => { DockToScreen(window, screen, cell); });
+                    else OpenWindowForTab(source, tab, window =>
+                    {
+                        FillOtherHalf(source, screen, cell);
+                        DockToScreen(window, screen, cell); // last: it activates the new window
+                    });
                     return;
 
                 case DropKind.Free:
@@ -350,6 +354,37 @@ namespace KitveiHakodeshLib.AppWindow
                 default:
                     // Its own strip, or a window of ours that takes no drops: cancelled, like Escape.
                     return;
+            }
+        }
+
+        // A tab dropped on a screen's half or quarter: the window it came from takes the free half
+        // across from it (user, 2026-12-21), when it is on that screen and not already snapped.
+        private static void FillOtherHalf(Form source, Screen screen, SnapCell cell)
+        {
+            if (source.IsDisposed || !source.IsHandleCreated || screen == null) return;
+            SnapCell? other = OtherHalf(cell);
+            if (!other.HasValue) return;
+            if (source.FormBorderStyle == FormBorderStyle.None || source.WindowState == FormWindowState.Minimized) return; // full screen / hidden
+            if (Screen.FromHandle(source.Handle).DeviceName != screen.DeviceName) return;
+            if (source.WindowState == FormWindowState.Normal && Placer.IsSnapped(source)) return;
+            SnapInto(source, ScreenCellRect(screen, other.Value, source));
+        }
+
+        // The largest free place across from a cell: the opposite half; for a quarter, the half
+        // on the other side (it never overlaps the quarter). Maximized leaves no room.
+        private static SnapCell? OtherHalf(SnapCell cell)
+        {
+            switch (cell)
+            {
+                case SnapCell.Left: return SnapCell.Right;
+                case SnapCell.Right: return SnapCell.Left;
+                case SnapCell.Top: return SnapCell.Bottom;
+                case SnapCell.Bottom: return SnapCell.Top;
+                case SnapCell.TopLeft:
+                case SnapCell.BottomLeft: return SnapCell.Right;
+                case SnapCell.TopRight:
+                case SnapCell.BottomRight: return SnapCell.Left;
+                default: return null;
             }
         }
 
