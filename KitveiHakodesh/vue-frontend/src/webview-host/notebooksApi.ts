@@ -123,7 +123,7 @@ export type FastDocViewEditAction =
   /** Layout > Margins / Orientation / Size: the sections of blocks block..endBlock get this paper and these margins (twips), one undo step */
   | { action: 'pageSetup'; block: number; endBlock: number; pageSetup: FastDocViewPageSetup }
   /** Layout > Columns (and its dialog): the section of block `block` gets these text columns (twips), one undo step */
-  | { action: 'columns'; block: number; endBlock: number; columns: FastDocViewColumns }
+  | { action: 'columns'; block: number; endBlock: number; sectionColumns: FastDocViewColumns }
   /** the note referenced `ordinal`-th in paragraph `block` (body order, both kinds) edited where it is drawn: `noteEdits` in order, one undo step */
   | { action: 'note'; block: number; ordinal: number; noteId: number; noteEdits: FastDocViewNoteEdit[] }
   /** that reference deleted, and its note with it */

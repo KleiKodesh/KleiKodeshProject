@@ -2094,7 +2094,7 @@ export function useFastDocViewEditor(options: {
       const setup = await (session.pageSetup?.(blocks[0]) ?? Promise.resolve(DEFAULT_PAGE_SETUP))
       const next = change(current, setup)
       if (JSON.stringify(next) !== JSON.stringify(current))
-        await editHere({ action: 'columns', block: blocks[0], endBlock: blocks[1], columns: next })
+        await editHere({ action: 'columns', block: blocks[0], endBlock: blocks[1], sectionColumns: next })
       return null
     })
   }
