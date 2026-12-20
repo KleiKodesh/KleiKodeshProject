@@ -3,7 +3,7 @@
  * FastDocViewOpenDocuments.Editing + NotebookFiles; one Dispatcher case per op).
  */
 import { serviceCall } from './serviceClient'
-import type { FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
+import type { FastDocViewBlock, FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
 
 export interface NotebookFile {
   path: string
@@ -33,6 +33,8 @@ export interface FastDocViewEditResult {
   replaced?: number
   /** 'replaceEach' / 'replacePlain' that kept the block count: the blocks really changed, [first, last] pairs (bounded); null: the whole range */
   changedBlocks?: number[] | null
+  /** 'replaceEach' / 'replacePlain' with drawFirst / drawCount: those blocks as after the edit (the view shown draws them without asking again) */
+  drawnBlocks?: FastDocViewBlock[] | null
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
   hasListItem?: boolean
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
@@ -63,6 +65,9 @@ export const FAST_DOC_VIEW_EDIT_REFUSED = 'FastDocViewEditRefused'
 export const FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH = 'FastDocViewPlaceOutsideParagraph'
 /** The service's error when a save could not write the file: Word holds it without sharing (try again later). */
 export const FAST_DOC_VIEW_FILE_BUSY = 'FastDocViewFileBusy'
+
+/** The blocks the view shows, [drawFirst, drawFirst + drawCount): sent back drawn as after the edit, in the same call (FastDocViewEditResult.drawnBlocks). */
+export interface FastDocViewDrawAfter { drawFirst?: number; drawCount?: number }
 
 export type FastDocViewEditAction =
   /** revert: the unsaved edits are dropped and the document closed (the user took the file's version); open it again */
@@ -108,12 +113,12 @@ export type FastDocViewEditAction =
    * the editor's own find / replace (useVsCodeFind): `places` holds four numbers a change - block, offset, end block, end offset -
    * ascending, as the text was before any of them; `replacements` a text each, or one for all ('\n': a new paragraph); one undo step
    */
-  | { action: 'replaceEach'; block: number; endBlock: number; places: number[]; replacements: string[] }
+  | ({ action: 'replaceEach'; block: number; endBlock: number; places: number[]; replacements: string[] } & FastDocViewDrawAfter)
   /**
    * the editor's own Replace All of a plain text (`query` as fastDocViewFindPlain reads it), found and replaced in one step: every match from
    * `offset` of paragraph `block` to `endOffset` of `endBlock` becomes `text` (no line end in it); one undo step
    */
-  | ({ action: 'replacePlain'; block: number; offset: number; endBlock: number; endOffset: number; text: string } & FastDocViewPlainFind)
+  | ({ action: 'replacePlain'; block: number; offset: number; endBlock: number; endOffset: number; text: string } & FastDocViewPlainFind & FastDocViewDrawAfter)
   /** a footnote (Ctrl+Alt+F) or an endnote (Ctrl+Alt+D) at `offset` of paragraph `block`: its reference and a new empty note, one undo step */
   | { action: 'insertNote'; block: number; offset: number; noteKind?: FastDocViewNoteKind }
   /** Word's "Footnote and Endnote" dialog, whole document: every section's notes of `noteKind` get these properties, one undo step */

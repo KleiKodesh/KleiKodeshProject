@@ -47,6 +47,10 @@ public sealed class FastDocViewEditArgs
     public bool ContinuesUndoStep { get; set; }
     /// <summary>"undo" / "redo": how many steps at once (a step picked in the undo list); 0: one.</summary>
     public int Steps { get; set; }
+    /// <summary>"replacePlain" / "replaceEach": blocks [DrawFirst, DrawFirst + DrawCount) the page shows, drawn after the edit under the same
+    /// lock and sent back as <see cref="FastDocViewEditResult.DrawnBlocks"/>, so the page draws them without asking again (one round trip).</summary>
+    public int DrawFirst { get; set; }
+    public int DrawCount { get; set; }
     /// <summary>"replace": where the range ends.</summary>
     public int EndBlock { get; set; }
     public int EndOffset { get; set; }
@@ -442,6 +446,8 @@ public sealed class FastDocViewEditResult
     public int NoteVersion { get; set; }
     /// <summary>"insertNote": the new reference's place among the paragraph's note references (the note editor opens on it); else -1.</summary>
     public int NoteOrdinal { get; set; } = -1;
+    /// <summary>The blocks <see cref="FastDocViewEditArgs.DrawFirst"/> / <see cref="FastDocViewEditArgs.DrawCount"/> asked, as after the edit; null when none were asked.</summary>
+    public List<FastDocViewBlock>? DrawnBlocks { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -870,6 +876,7 @@ public sealed partial class FastDocViewOpenDocuments
                 // one undo / redo step of an edit in place tells its blocks as the edit did (several steps: their whole range)
                 ChangedBlocks = told, HasListItem = outcome.HasListItem,
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
+                DrawnBlocks = args.DrawCount > 0 && args.Action is "replacePlain" or "replaceEach" ? RenderBlocks(docx, args.DrawFirst, args.DrawCount) : null,
             };
         });
         if (originalPlan is not null)

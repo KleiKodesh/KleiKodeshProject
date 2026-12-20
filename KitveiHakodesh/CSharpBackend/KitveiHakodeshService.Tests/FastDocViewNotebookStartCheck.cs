@@ -143,7 +143,8 @@ public static class FastDocViewNotebookStartCheck
         FastDocViewEditResult started = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "start" });
         Expect(started.BlockCount == 301, $"start: 300 paragraphs and the body's w:sectPr, 301 blocks ({started.BlockCount})");
         FastDocViewEditResult replaced = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "replacePlain", Block = 0, Offset = 0,
-            EndBlock = started.BlockCount - 1, EndOffset = int.MaxValue, Query = "ab", Text = "X" });
+            EndBlock = started.BlockCount - 1, EndOffset = int.MaxValue, Query = "ab", Text = "X", DrawFirst = 2, DrawCount = 8 });
+        Expect(replaced.DrawnBlocks is { Count: 8 } drawn && drawn[0].Index == 2 && drawn[7].Index == 9 && drawn[1].Html.Contains("part 3 X") && drawn[7].Html.Contains("line 9 X"), $"the asked blocks 2-9 come back drawn as after the edit ({replaced.DrawnBlocks?.Count ?? -1})");
         int[] expected = Enumerable.Range(0, 300).Where(i => i % 50 == 3 || i % 25 == 9).SelectMany(i => new[] { i, i }).ToArray();
         Expect(replaced.ChangedBlocks is { } c && c.SequenceEqual(expected), $"Replace All tells its {expected.Length / 2} changed blocks ({replaced.ChangedBlocks?.Length ?? -1} numbers)");
         FastDocViewEditResult undone = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });

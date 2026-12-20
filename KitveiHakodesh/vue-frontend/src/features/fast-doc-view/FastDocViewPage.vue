@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { fastDocViewEdit, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
+import { fastDocViewEdit, type FastDocViewDrawAfter, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { typedServiceError } from '@/webview-host/serviceClient'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
@@ -35,7 +35,7 @@ import { showToast } from '@/composables/useToast'
 import { isLibraryAppLink, parseBookLink, parseSearchLink, type ParsedBookLink } from '@/utils/appDeepLink'
 import { useHostSearchStore } from '@/stores/hostSearchStore'
 import { useFastDocViewPdfConversion } from './useFastDocViewPdfConversion'
-import { useFastDocViewDocument } from './useFastDocViewDocument'
+import { FAST_DOC_VIEW_MAX_BLOCKS_PER_REQUEST, useFastDocViewDocument } from './useFastDocViewDocument'
 import { useFastDocViewEmbeddedFonts, withoutEmbeddedFonts } from './useFastDocViewEmbeddedFonts'
 import { buildFastDocViewOutline, type FastDocViewOutlineNode } from './fastDocViewOutline'
 import FastDocViewToolbar from './FastDocViewToolbar.vue'
@@ -1004,6 +1004,16 @@ findReplace = editor ? useFastDocViewFindReplace({
   blockRow: (block) => editingHostElementOf(block),
   land: (match) => landInEditor(match),
 }) : null
+/** The blocks shown (the Pages view from its top page's block on, at most one request's worth) within [block, endBlock], for an edit to send back drawn. */
+function drawAfter(block: number, endBlock: number): FastDocViewDrawAfter {
+  const shown = pagesView.value
+    ? (() => { const top = pagedView.value?.topBlock(); return top === undefined ? null : { start: top, end: top + FAST_DOC_VIEW_MAX_BLOCKS_PER_REQUEST } })()
+    : renderedRange.value
+  if (!shown) return {}
+  const first = Math.max(shown.start, block)
+  const end = Math.min(shown.end, endBlock + 1, first + FAST_DOC_VIEW_MAX_BLOCKS_PER_REQUEST)
+  return end > first ? { drawFirst: first, drawCount: end - first } : {}
+}
 /** Editing mode's find and replace, VS Code's (Ctrl+F, Ctrl+H). */
 const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   query: search.query,
@@ -1017,7 +1027,8 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   selection: () => editor!.findSelection(),
   select: selectFound,
   isSelectionFound: () => editor!.isSelectionFound(),
-  replace: (action) => editor!.replaceMatches(action),
+  // the blocks the view shows in the edit's range come back drawn with the edit: drawn without asking again (one round trip)
+  replace: (action) => editor!.replaceMatches({ ...action, ...drawAfter(action.block, action.endBlock) }),
   isTextFocused: () => !!editingHost.value?.contains(hostWindow.document.activeElement),
   settled: () => { editor!.sendPendingTyping(); return props.editing!.settled() },
   // blocks only read again: the text is the same
