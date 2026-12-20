@@ -1,16 +1,33 @@
 import { describe, expect, it, vi } from 'vitest'
-import { acceptNextWordLength, ghostTextFor, InlineQuoteCompletion, type InlineCompletionShown } from './inlineQuoteCompletion'
+import { acceptNextWordLength, ghostOf, InlineQuoteCompletion, matchesSubString, type CaretText, type InlineCompletionShown } from './inlineQuoteCompletion'
 
-describe('ghostTextFor', () => {
-  it('joins the words after a space', () => {
-    expect(ghostTextFor('אמר רבי ', ['יוחנן', 'משום'])).toBe('יוחנן משום')
+describe('matchesSubString (filters.ts)', () => {
+  it('finds the characters in order', () => expect(matchesSubString('אשת', 'אשית ברא')).toEqual([0, 1, 3]))
+  it('null when one is missing or out of order', () => {
+    expect(matchesSubString('תא', 'אשית')).toBeNull()
+    expect(matchesSubString('אשיתא', 'אשית')).toBeNull()
   })
-  it('shows only the rest of a word typed in part', () => {
-    expect(ghostTextFor('אמר רבי יוח', ['יוחנן', 'משום'])).toBe('נן משום')
+  it('an empty word matches', () => expect(matchesSubString('', 'abc')).toEqual([]))
+})
+
+describe('ghostOf (inlineCompletionIsVisible + computeGhostText, subwordSmart)', () => {
+  it('at a paragraph end: the words after a space, the rest of a word typed in part', () => {
+    expect(ghostOf('אמר רבי ', '', 'יוחנן משום', 8)).toEqual({ parts: [{ offset: 0, text: 'יוחנן משום' }], replaced: 0, text: 'יוחנן משום' })
+    expect(ghostOf('אמר רבי יוח', '', 'יוחנן משום', 8)?.parts).toEqual([{ offset: 0, text: 'נן משום' }])
   })
-  it('shows nothing for no words, or a first word that does not continue the typed part', () => {
-    expect(ghostTextFor('אמר ', [])).toBe('')
-    expect(ghostTextFor('אמר רבי יוח', ['שמעון'])).toBe('')
+  it('mid-paragraph before a space: shown at the caret, the text after it pushed along', () => {
+    expect(ghostOf('אמר רבי יוח', ' ועוד', 'יוחנן משום', 8)).toEqual({ parts: [{ offset: 0, text: 'נן משום' }], replaced: 0, text: 'נן משום' })
+  })
+  it('mid-word: the letters after the caret are kept, the ghost goes where the suggestion adds', () => {
+    // typed "יוח", the line has "נן" after the caret: only " משום" is added, after the word
+    expect(ghostOf('אמר רבי יוח', 'נן ועוד', 'יוחנן משום', 8)).toEqual({ parts: [{ offset: 2, text: ' משום' }], replaced: 2, text: 'נן משום' })
+    // letters after the caret that are a subsequence: parts between them
+    expect(ghostOf('רבי י', 'נן', 'יוחנן', 4)?.parts).toEqual([{ offset: 0, text: 'וח' }])
+  })
+  it('none where VS Code shows none', () => {
+    expect(ghostOf('אמר רבי יוח', 'זה', 'יוחנן משום', 8)).toBeNull()      // the word after is not in the suggestion
+    expect(ghostOf('אמר רבי שמ', '', 'יוחנן', 8)).toBeNull()              // the typed part does not start it
+    expect(ghostOf('רבי יוחנן', '', 'יוחנן', 4)).toBeNull()               // all typed: nothing left
   })
 })
 
@@ -20,10 +37,10 @@ describe('acceptNextWordLength (VS Code acceptNextWord)', () => {
   it('takes all of a last word', () => expect(acceptNextWordLength('משום')).toBe(4))
 })
 
-function rig(answer: (text: string) => { words: string[]; text: string }) {
+function rig(answer: (text: string) => { words: string[]; text: string }, around: CaretText | null = { before: 'אמר רבי ', after: '' }) {
   const timers: (() => void)[] = []
   const shows: (InlineCompletionShown | null)[] = []
-  let text: string | null = 'אמר רבי '
+  let text = around
   const fetch = vi.fn(async (sent: string, _signal: AbortSignal) => answer(sent))
   const completion = new InlineQuoteCompletion({
     readText: async () => text,
@@ -33,8 +50,9 @@ function rig(answer: (text: string) => { words: string[]; text: string }) {
     clearTimer: (handle) => { timers[(handle as number) - 1] = () => {} },
   })
   const fire = async () => { const run = timers.pop(); run?.(); await new Promise((resolve) => setTimeout(resolve, 0)) }
-  return { completion, fetch, shows, fire, setText: (next: string | null) => { text = next }, timers }
+  return { completion, fetch, shows, fire, setText: (next: CaretText | null) => { text = next }, timers }
 }
+const ghost = (shown: InlineCompletionShown | null) => shown?.parts.map((part) => part.text).join('|') ?? null
 
 describe('InlineQuoteCompletion', () => {
   it('debounces: only the last change fetches, and shows its ghost', async () => {
@@ -43,7 +61,8 @@ describe('InlineQuoteCompletion', () => {
     r.completion.changed('ב')
     await r.fire()
     expect(r.fetch).toHaveBeenCalledTimes(1)
-    expect(r.completion.current).toEqual({ text: 'אמר רבי ', ghost: 'יוחנן' })
+    expect(r.fetch.mock.calls[0]![0]).toBe('אמר רבי ')
+    expect(ghost(r.completion.current)).toBe('יוחנן')
   })
 
   it('drops a stale answer (the echoed text differs)', async () => {
@@ -73,7 +92,8 @@ describe('InlineQuoteCompletion', () => {
     await r.fire()
     r.completion.changed('י')
     r.completion.changed('ו')
-    expect(r.completion.current).toEqual({ text: 'אמר רבי יו', ghost: 'חנן משום' })
+    expect(ghost(r.completion.current)).toBe('חנן משום')
+    expect(r.completion.current?.before).toBe('אמר רבי יו')
     expect(r.timers.length).toBe(0)   // no timer set: no request
     r.completion.changed('x')
     expect(r.completion.current).toBeNull()
@@ -83,16 +103,32 @@ describe('InlineQuoteCompletion', () => {
     const r = rig((text) => ({ words: ['יוחנן', 'משום'], text }))
     r.completion.changed(null)
     await r.fire()
-    expect(r.completion.takeNextWord()).toBe('יוחנן')
-    expect(r.completion.current?.ghost).toBe(' משום')
-    expect(r.completion.takeNextWord()).toBe(' ')
-    expect(r.completion.takeAll()).toBe('משום')
+    expect(r.completion.takeNextWord()).toEqual({ replaced: 0, text: 'יוחנן' })
+    expect(ghost(r.completion.current)).toBe(' משום')
+    expect(r.completion.takeNextWord()).toEqual({ replaced: 0, text: ' ' })
+    expect(r.completion.takeAll()).toEqual({ replaced: 0, text: 'משום' })
     expect(r.completion.current).toBeNull()
   })
 
-  it('shows nothing where no text is read (a selection, text after the caret)', async () => {
-    const r = rig((text) => ({ words: ['יוחנן'], text }))
-    r.setText(null)
+  it('mid-line: shows where it fits; Tab replaces the word\'s rest; Ctrl+Right steps over the kept letters', async () => {
+    const r = rig((text) => ({ words: ['יוחנן', 'משום'], text }), { before: 'רבי יוח', after: 'נן ועוד' })
+    r.completion.changed(null)
+    await r.fire()
+    expect(r.completion.current?.parts).toEqual([{ offset: 2, text: ' משום' }])
+    expect(r.completion.takeNextWord()).toEqual({ replaced: 2, text: 'נן ' })
+    expect(r.completion.current?.parts).toEqual([{ offset: 0, text: 'משום' }])
+    expect(r.completion.takeAll()).toEqual({ replaced: 0, text: 'משום' })
+  })
+
+  it('mid-line where it does not fit: nothing shown', async () => {
+    const r = rig((text) => ({ words: ['יוחנן'], text }), { before: 'רבי יוח', after: 'זה' })
+    r.completion.changed(null)
+    await r.fire()
+    expect(r.completion.current).toBeNull()
+  })
+
+  it('shows nothing where no text is read (a selection)', async () => {
+    const r = rig((text) => ({ words: ['יוחנן'], text }), null)
     r.completion.changed(null)
     await r.fire()
     expect(r.fetch).not.toHaveBeenCalled()

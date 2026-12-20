@@ -1,30 +1,65 @@
 /**
  * Library-quote autocomplete as ghost text: the logic of VS Code's inline completions (src/vs/editor/contrib/
  * inlineCompletions/browser: model/inlineCompletionsModel.ts, model/inlineCompletionsSource.ts,
- * controller/inlineCompletionsController.ts), without the DOM (useFastDocViewInlineCompletion.ts draws it).
+ * model/inlineCompletionIsVisible.ts, model/computeGhostText.ts, controller/inlineCompletionsController.ts), without the
+ * DOM (useFastDocViewInlineCompletion.ts lays it out inside the line).
  *
  * - A change triggers a fetch after a debounce (inlineCompletionsSource.fetch: `wait(debounceValue, token)`); every
  *   trigger cancels the one before (`_updateOperation.clear()` disposes its CancellationTokenSource): one in flight.
  * - An answer for another text than the current one is dropped (the service echoes `text`).
- * - Typing the shown suggestion's own next letters keeps the rest shown, no new request (VS Code keeps a completion
- *   while the typed text still matches it).
- * - Accept next word = inlineCompletionsModel.acceptNextWord's index rule.
+ * - The suggestion is an edit: it replaces the word the caret is in - from the typed part before the caret to the word's
+ *   end after it - by the quote's words. It shows only while inlineCompletionIsVisible holds: the text before the caret
+ *   still starts the suggestion and the word's letters after the caret are a subsequence of the suggestion's rest
+ *   (filters.ts matchesSubString). Its ghost is computeGhostText's in the default 'subwordSmart' mode: the suggestion's
+ *   inserted pieces at their places in the line, none before the caret.
+ * - Typing the suggestion's own next letters keeps it shown with no new request (InlineCompletionsModel keeps a
+ *   completion while it is still visible at the new caret).
+ * - Accept next word = inlineCompletionsModel._acceptNext / acceptNextWord: of the first part only.
  */
 
 /** Letters, marks, digits and the Hebrew quote signs: the "word definition" acceptNextWord matches. */
 const WORD = /[\p{L}\p{M}\p{N}'"\u05F3\u05F4]+/u
 
+/** filters.ts matchesSubString: `word`'s characters in order inside `against` (case ignored); their indexes, or null. */
+export function matchesSubString(word: string, against: string): number[] | null {
+  if (word.length > against.length) return null
+  const a = word.toLowerCase(), b = against.toLowerCase()
+  const found: number[] = []
+  let j = 0
+  for (let i = 0; i < a.length; i++, j++) {
+    while (j < b.length && b[j] !== a[i]) j++
+    if (j === b.length) return null
+    found.push(j)
+  }
+  return found
+}
+
+/** A piece of ghost text: `text` laid out `offset` characters after the caret (VS Code's GhostTextPart, column - caret). */
+export interface GhostPart { offset: number; text: string }
+
 /**
- * The ghost text for `text` (the paragraph before the caret) and the service's `words`: joined with spaces; when the
- * text ends mid-word, the first word is that whole word and only its remaining letters show. '' = nothing to show.
+ * The ghost of `suggestion` (begun at `start` in the text before the caret) with the caret between `before` and `after`,
+ * or null where VS Code shows none: the typed part no longer starts it (inlineCompletionIsVisible's filterTextBefore), the
+ * word's letters after the caret are not in its rest in order (matchesSubString), or nothing is left to insert
+ * (`minimizedReplacement.isEmpty`). `replaced`: how many characters after the caret the edit replaces (the word's rest).
  */
-export function ghostTextFor(text: string, words: readonly string[]): string {
-  if (words.length === 0) return ''
-  const joined = words.join(' ')
-  const partial = /\S+$/.exec(text)?.[0] ?? ''
-  if (!partial) return joined
-  if (!words[0]!.startsWith(partial)) return ''
-  return joined.slice(partial.length)
+export function ghostOf(before: string, after: string, suggestion: string, start: number): { parts: GhostPart[]; replaced: number; text: string } | null {
+  if (start < 0 || start > before.length) return null
+  const typed = before.slice(start)
+  if (!suggestion.startsWith(typed)) return null
+  const text = suggestion.slice(typed.length)
+  const wordAfter = /^\S*/.exec(after)![0]
+  const matched = matchesSubString(wordAfter, text)
+  if (!matched) return null
+  // the unmatched runs of the rest are the inserted pieces, each where the line's next matched character stands
+  const parts: GhostPart[] = []
+  let from = 0
+  for (let k = 0; k <= matched.length; k++) {
+    const to = k < matched.length ? matched[k]! : text.length
+    if (to > from) parts.push({ offset: k, text: text.slice(from, to) })
+    from = to + 1
+  }
+  return parts.length > 0 ? { parts, replaced: wordAfter.length, text } : null
 }
 
 /** inlineCompletionsModel.acceptNextWord: how many of `ghost`'s characters "accept next word" takes. */
@@ -36,22 +71,38 @@ export function acceptNextWordLength(ghost: string): number {
   return until
 }
 
-export interface InlineCompletionShown {
-  /** The paragraph's text before the caret it was shown for. */
+/** The paragraph around the caret: its text before and after it. */
+export interface CaretText { before: string; after: string }
+
+export interface InlineCompletionShown extends CaretText {
+  /** The quote's words joined, from `start` in `before` on. */
+  suggestion: string
+  start: number
+  /** The ghost text's pieces after the caret. */
+  parts: GhostPart[]
+  /** Characters after the caret the edit replaces (the caret word's rest). */
+  replaced: number
+  /** What the edit puts in place of the caret..replaced range. */
   text: string
-  /** The grey text after the caret. */
-  ghost: string
 }
 
+/** An accept: replace `replaced` characters after the caret by `text` (one edit, its own undo step). */
+export interface InlineCompletionTake { replaced: number; text: string }
+
 export interface InlineQuoteCompletionDeps {
-  /** The text before the caret now, or null (no collapsed caret, a selection, the caret not at the paragraph's end). */
-  readText: () => Promise<string | null>
+  /** The paragraph's text around the caret now, or null (no collapsed caret, a selection). */
+  readText: () => Promise<CaretText | null>
   fetch: (text: string, signal: AbortSignal) => Promise<{ words: string[]; text: string }>
-  /** The ghost to draw (null: hide). */
+  /** The ghost to lay out (null: hide). */
   show: (shown: InlineCompletionShown | null) => void
   debounceMs?: number
   setTimer?: (run: () => void, ms: number) => unknown
   clearTimer?: (handle: unknown) => void
+}
+
+function shownOf(before: string, after: string, suggestion: string, start: number): InlineCompletionShown | null {
+  const ghost = ghostOf(before, after, suggestion, start)
+  return ghost ? { before, after, suggestion, start, ...ghost } : null
 }
 
 /** The controller: triggers, the one request, the shown suggestion. */
@@ -72,18 +123,16 @@ export class InlineQuoteCompletion {
   get current(): InlineCompletionShown | null { return this.shown }
 
   /**
-   * `typed` was typed at the caret (null: another change - a deletion, a paste). Typing the ghost's own next letters
-   * keeps the rest shown with no request; anything else hides it and fetches again after the debounce.
+   * `typed` was typed at the caret (null: another change - a deletion, a paste). A suggestion still visible after the typed
+   * letters stays shown with no request; anything else hides it and fetches again after the debounce.
    */
   changed(typed: string | null): void {
     const shown = this.shown
-    if (shown && typed && shown.ghost.startsWith(typed)) {
-      this.cancel()
-      const ghost = shown.ghost.slice(typed.length)
-      this.setShown(ghost ? { text: shown.text + typed, ghost } : null)
-      if (!ghost) this.trigger()   // the whole suggestion typed: as an accept, ask for what follows
-      return
+    if (shown && typed) {
+      const next = shownOf(shown.before + typed, shown.after, shown.suggestion, shown.start)
+      if (next) { this.cancel(); this.setShown(next); return }
     }
+    // anything else, the whole suggestion typed too (as an accept): ask for what follows
     this.setShown(null)
     this.trigger()
   }
@@ -100,23 +149,28 @@ export class InlineQuoteCompletion {
     this.setShown(null)
   }
 
-  /** Tab: the whole ghost, hidden now; the caller inserts it as one edit, then calls trigger(0). */
-  takeAll(): string | null {
-    const ghost = this.shown?.ghost ?? null
+  /** Tab: the whole edit, hidden now; the caller makes it as one edit, then calls trigger(0). */
+  takeAll(): InlineCompletionTake | null {
+    const shown = this.shown
     this.hide()
-    return ghost
+    return shown ? { replaced: shown.replaced, text: shown.text } : null
   }
 
-  /** Ctrl+Right: the next word of the ghost; the rest stays shown (all taken: as takeAll). */
-  takeNextWord(): string | null {
+  /**
+   * Ctrl+Right (_acceptNext 'word'): the next word of the first part, typed where that part stands (the line's text up to
+   * it kept, the caret after it); the rest stays shown. The first part taken whole and the only one: as takeAll.
+   */
+  takeNextWord(): InlineCompletionTake | null {
     const shown = this.shown
     if (!shown) return null
-    const length = acceptNextWordLength(shown.ghost)
-    if (length >= shown.ghost.length) return this.takeAll()
-    const part = shown.ghost.slice(0, length)
+    const first = shown.parts[0]!
+    const length = acceptNextWordLength(first.text)
+    if (length >= first.text.length && shown.parts.length === 1) return this.takeAll()
+    const kept = shown.after.slice(0, first.offset)
+    const take = { replaced: first.offset, text: kept + first.text.slice(0, length) }
     this.cancel()
-    this.setShown({ text: shown.text + part, ghost: shown.ghost.slice(length) })
-    return part
+    this.setShown(shownOf(shown.before + take.text, shown.after.slice(first.offset), shown.suggestion, shown.start))
+    return take
   }
 
   dispose(): void { this.hide() }
@@ -136,12 +190,12 @@ export class InlineQuoteCompletion {
     const request = new AbortController()
     this.request = request
     try {
-      const text = await this.deps.readText()
-      if (request.signal.aborted || text === null || !text.trim()) return
-      const answer = await this.deps.fetch(text, request.signal)
-      if (request.signal.aborted || answer.text !== text) return        // stale: another change came since
-      const ghost = ghostTextFor(text, answer.words)
-      this.setShown(ghost ? { text, ghost } : null)
+      const around = await this.deps.readText()
+      if (request.signal.aborted || around === null || !around.before.trim()) return
+      const answer = await this.deps.fetch(around.before, request.signal)
+      if (request.signal.aborted || answer.text !== around.before || answer.words.length === 0) return   // stale or none
+      const start = around.before.length - (/\S+$/.exec(around.before)?.[0].length ?? 0)
+      this.setShown(shownOf(around.before, around.after, answer.words.join(' '), start))
     } catch (error) {
       if (!request.signal.aborted) console.error('[FastDocView] autocomplete request failed', error)
     } finally {

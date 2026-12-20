@@ -8,6 +8,9 @@
 /** On a block's text element when the view is editable: the root of that block's typed text. */
 export const FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE = 'data-fast-doc-view-text-root'
 
+/** The ghost text of an inline suggestion (useFastDocViewInlineCompletion): drawn in the line, never its text. */
+export const GHOST_TEXT_CLASS = 'fast-doc-view-ghost-text'
+
 /**
  * The parts of a block's HTML that are drawn, not typed: field results, note marks, list labels, tab fills,
  * pictures, shapes, charts, math, form controls, breaks. In editable text the caret never enters them.
@@ -20,6 +23,7 @@ export const FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR = [
   '.page-break', '.column-break', '.section-break',
   // the header rows a page repeats over a table cut by the page before: a copy (pagedFlow.ts repeatHeaderOverCut)
   '.paged-repeated-header',
+  `.${GHOST_TEXT_CLASS}`,
 ].join(',')
 
 /** Marks every `selector` match inside `root` contenteditable="false" when `root` is an editable block's text root. */
