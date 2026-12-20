@@ -24,6 +24,7 @@ jobs:
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --userdb-carryover-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --shared-data-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --line-phrase-selftest KitveiHakodesh/vue-frontend/src/utils/searchPhrase.cases.json
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fastdocview-page-setup-flag-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --semantic-pack-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --semantic-catalog-parity
       - uses: actions/setup-node@v4

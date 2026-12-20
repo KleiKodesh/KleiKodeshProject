@@ -118,6 +118,7 @@ for (int i = 0; i < args.Length; i++)
         case "--golden-explain": goldenDir = args[++i]; goldenTag = args[++i]; goldenExplain = args[++i]; break;
         case "--exhaustive": exhaustiveOut = args[++i]; break;
         case "--fastdocview-notebook-start-big": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunBig(args[++i]);
+        case "--fastdocview-page-setup-flag-selftest": return KitveiHakodeshService.Tests.FastDocViewPageSetupFlagCheck.Run();
         case "--fastdocview-edit-timing": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunEditTiming(args[++i]);
         case "--fastdocview-notebook-start": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.Run(args[++i]);
         case "--fastdocview-cancel-open": cancelOpenFile = args[++i]; break;
