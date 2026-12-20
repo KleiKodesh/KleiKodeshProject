@@ -20,7 +20,8 @@ const KEYS = {
   SETTINGS_HEADER_FONT: 'text.headerFont',
   SETTINGS_TEXT_FONT: 'text.textFont',
   SETTINGS_TEAMIM_TEXT_FONT: 'text.teamimTextFont',
-  SETTINGS_FONT_SIZE: 'text.fontSize',
+  // Word's pane keeps its own sizes (own defaults, never shared with the desktop app).
+  SETTINGS_FONT_SIZE: isVstoEnvironment ? 'text.fontSize.word' : 'text.fontSize',
   SETTINGS_FONT_WEIGHT: 'text.fontWeight',
   SETTINGS_HEADER_FONT_WEIGHT: 'text.headerFontWeight',
   SETTINGS_LINE_PADDING: 'text.linePadding',
@@ -34,7 +35,7 @@ const KEYS = {
   // Commentary display
   SETTINGS_COMMENTARY_HEADER_FONT: 'commentary.headerFont',
   SETTINGS_COMMENTARY_TEXT_FONT: 'commentary.textFont',
-  SETTINGS_COMMENTARY_FONT_SIZE: 'commentary.fontSize',
+  SETTINGS_COMMENTARY_FONT_SIZE: isVstoEnvironment ? 'commentary.fontSize.word' : 'commentary.fontSize',
   SETTINGS_COMMENTARY_FONT_WEIGHT: 'commentary.fontWeight',
   SETTINGS_COMMENTARY_HEADER_FONT_WEIGHT: 'commentary.headerFontWeight',
   SETTINGS_COMMENTARY_LINE_PADDING: 'commentary.linePadding',
@@ -136,7 +137,7 @@ const KEYS = {
   SETTINGS_FILE_SEARCH_SORT_ORDER: 'fileSearch.sortOrder',
   SETTINGS_ERROR_REPORT_EMAIL: 'errorReport.senderEmail',
 } as const
-import { getHbLocalFolderFromRegistry, setHbLocalFolderInRegistry, hasAppZoom, hasNativeChromeTabs, setPageZoom } from '@/webview-host/bridge'
+import { getHbLocalFolderFromRegistry, setHbLocalFolderInRegistry, hasAppZoom, hasNativeChromeTabs, setPageZoom, isVstoEnvironment } from '@/webview-host/bridge'
 import { wordLinkTargetsForOpenBook } from '@/features/book-view/lines/bookWordLinkTargets'
 import { normalizeCopyFlags } from '@/features/book-view/copyFlagExclusivity'
 import {
@@ -228,7 +229,8 @@ const DEFAULTS = {
   // for a build with the font files stripped -- it draws only 1 of the 31 marks, so
   // it is a last resort.
   teamimTextFont: "'Taamey Frank CLM', David, serif",
-  fontSize: 120,
+  // Word pane: 110 book / 100 commentary; desktop app: 125 / 110.
+  fontSize: isVstoEnvironment ? 110 : 125,
   // 400 = CSS `normal`. Both Heebo and Frank Ruehl Libre are variable fonts, so the
   // slider is 1:1 mapped to real weight values across the full range. Taamey Frank CLM
   // (for teamim books only) is discrete with 400/700 only.
@@ -242,10 +244,10 @@ const DEFAULTS = {
   fixedLineHeight: false,
   commentaryHeaderFont: "'Heebo', 'Segoe UI Variable', 'Segoe UI', sans-serif",
   commentaryTextFont: "'Frank Ruehl Libre', David, serif",
-  // Deliberately smaller than the main text's 120%. The commentary is the supporting
+  // Deliberately smaller than the main text. The commentary is the supporting
   // column, and separate settings are ON by default, so this size is what a reader
   // actually sees rather than a value that only takes effect once they opt in.
-  commentaryFontSize: 100,
+  commentaryFontSize: isVstoEnvironment ? 100 : 110,
   commentaryFontWeight: 400,
   commentaryHeaderFontWeight: 800,
   commentaryLinePadding: 1.6,
