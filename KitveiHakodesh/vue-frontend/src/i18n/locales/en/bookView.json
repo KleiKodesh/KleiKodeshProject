@@ -178,8 +178,6 @@
     "unverified": "The line could not be verified against the library, so the suggestion will be sent as a description only, not as a fix that can be applied automatically.",
     "whatIsWrong": "What's wrong?",
     "thanks": "Well done! The report was sent. This is report #{count} from you — thank you for helping fix the books!",
-    "intro": "Briefly describe what is wrong in the text you selected. If you know the right wording, correct it in the fix box and send.",
-    "fixHint": "Edit the text here so it reads correctly (optional).",
     "send": "Send"
   },
   "search": {
