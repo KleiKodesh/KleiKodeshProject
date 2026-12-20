@@ -21,7 +21,8 @@ export function vueAppPlugins(): PluginOption[] {
     vue(),
     // Precompiles src/i18n/locales/**/*.json so the runtime-only vue-i18n build ships (no message compiler).
     VueI18nPlugin({ include: [fileURLToPath(new URL('./src/i18n/locales/**', import.meta.url))], runtimeOnly: true, compositionOnly: true, fullInstall: false }),
-    viteSingleFile({ useRecommendedBuildConfig: false, inlinePattern: ['**/*.css'] }),
+    // Only the entry's CSS goes into the page; a lazy part's CSS stays a file that loads with it (cssCodeSplit).
+    viteSingleFile({ useRecommendedBuildConfig: false, inlinePattern: ['assets/index-*.css'] }),
   ]
 }
 

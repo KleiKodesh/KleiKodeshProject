@@ -1104,6 +1104,8 @@ export default defineConfig({
   },
   build: {
     assetsInlineLimit: Number.MAX_SAFE_INTEGER,
-    cssCodeSplit: false,
+    // Each lazy part's CSS comes with it: startup (and every window, which copies the page's
+    // stylesheets, mirrorPageStyles) parses only what is loaded. Was off for the old single-file build.
+    cssCodeSplit: true,
   },
 })
