@@ -91,10 +91,14 @@ function sectionKey(section: RelatedBooksSection): string {
   return section.commentariesOfBookId != null ? `of:${section.commentariesOfBookId}` : `label:${section.label ?? ''}`
 }
 
+/** Core's label for the parallel-works section (SeforimDbQueries.ParallelWorksLabel). */
+const PARALLEL_WORKS_LABEL = 'חיבורים מקבילים'
+
 function sectionCaption(section: RelatedBooksSection): string {
-  return section.commentariesOfBookId != null
-    ? t('bookView.related.commentariesOf', { title: section.commentariesOfTitle ?? '' })
-    : displayCommentaryLabel(section.label ?? '')
+  if (section.commentariesOfBookId != null)
+    return t('bookView.related.commentariesOf', { title: section.commentariesOfTitle ?? '' })
+  if (section.label === PARALLEL_WORKS_LABEL) return t('bookView.related.parallelWorks')
+  return displayCommentaryLabel(section.label ?? '')
 }
 
 /**

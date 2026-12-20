@@ -813,6 +813,137 @@ namespace KitveiHakodesh.Core.SeforimDb
         public const string InsertBookTreeOrder = "INSERT INTO book_tree_order (bookId, treeOrder) VALUES ($id, $order)";
         public const string InsertBookTreeOrderState = "INSERT INTO book_tree_order_state (signature) VALUES ($signature)";
 
+        // ── Related-book pairs (companion.related_book_*, built by SeforimDbRelatedBookPairs.cs) ──
+        // The book-level facts the related-books list reads from the 7M-row link table, stored once
+        // per library version so the list never scans links.
+
+        public const string RelatedBookPairTableName = "related_book_pair";
+        public const string RelatedBookCoverageTableName = "related_book_coverage";
+        public const string RelatedBookCatalogTableName = "related_book_catalog";
+        public const string RelatedBookStateTableName = "related_book_state";
+
+        public const string StoredRelatedBookState = "SELECT signature, libraryStamp FROM companion.related_book_state LIMIT 1";
+
+        /// <summary>Build read 1: every (source, target, type) book pair of the given types - its links,
+        /// first link id and highest declared-base flag.</summary>
+        internal static string RelatedBookPairScan(SeforimDbSchema schema, string typeIdList) => $@"
+            SELECT l.sourceBookId, l.targetBookId, l.connectionTypeId, COUNT(*), MIN(l.id), MAX({schema.DeclaredBaseExpr("l")})
+            FROM link l
+            WHERE l.connectionTypeId IN ({typeIdList})
+            GROUP BY l.sourceBookId, l.targetBookId, l.connectionTypeId";
+
+        /// <summary>Build read 2: every book pair with any link at all, either way (for the catalog check).</summary>
+        internal const string RelatedBookAnyLinkPairs = "SELECT DISTINCT sourceBookId, targetBookId FROM link";
+
+        /// <summary>Build read 3: per (target, source) pair of the dependant types, the distinct target
+        /// lines linked, and those by declared links (BaseCoverageCounts for every pair).</summary>
+        internal static string RelatedBookCoverageScan(SeforimDbSchema schema, string typeIdList)
+        {
+            string bp = schema.DeclaredBaseExpr("l");
+            return $@"
+                SELECT l.targetBookId, l.sourceBookId, COUNT(DISTINCT l.targetLineId),
+                       COUNT(DISTINCT CASE WHEN {bp} > 0 THEN l.targetLineId END)
+                FROM link l
+                WHERE l.connectionTypeId IN ({typeIdList})
+                GROUP BY l.targetBookId, l.sourceBookId";
+        }
+
+        /// <summary>Build read 4: GetCatalogCommentaryBooks for every book at once (book, catalogue commentary).</summary>
+        internal const string RelatedBookCatalogCandidates = @"
+            SELECT tb.id, sb.id
+            FROM book tb
+            JOIN category tc ON tc.id = tb.categoryId
+            JOIN category pc ON pc.id = tc.parentId
+            JOIN category_closure cc ON cc.ancestorId = pc.id
+            JOIN category sc ON sc.id = cc.descendantId
+            JOIN book sb ON sb.categoryId = sc.id
+            WHERE sb.id != tb.id
+              AND pc.level >= 2
+              AND sc.level >= pc.level + 2";
+
+        /// <summary>Run on the companion file's OWN connection: rebuilds its related-book tables.</summary>
+        public const string ReplaceRelatedBookTables = @"
+            DROP TABLE IF EXISTS related_book_pair;
+            DROP TABLE IF EXISTS related_book_coverage;
+            DROP TABLE IF EXISTS related_book_catalog;
+            DROP TABLE IF EXISTS related_book_state;
+            CREATE TABLE related_book_pair (
+                sourceBookId INTEGER NOT NULL, targetBookId INTEGER NOT NULL, typeId INTEGER NOT NULL,
+                linkCount INTEGER NOT NULL, minLinkId INTEGER NOT NULL, maxDeclared INTEGER NOT NULL,
+                PRIMARY KEY (sourceBookId, targetBookId, typeId)) WITHOUT ROWID;
+            CREATE INDEX related_book_pair_target ON related_book_pair (targetBookId);
+            CREATE TABLE related_book_coverage (
+                targetBookId INTEGER NOT NULL, sourceBookId INTEGER NOT NULL,
+                lineCount INTEGER NOT NULL, declaredLineCount INTEGER NOT NULL,
+                PRIMARY KEY (targetBookId, sourceBookId)) WITHOUT ROWID;
+            CREATE TABLE related_book_catalog (
+                bookId INTEGER NOT NULL, commentaryBookId INTEGER NOT NULL,
+                PRIMARY KEY (bookId, commentaryBookId)) WITHOUT ROWID;
+            CREATE TABLE related_book_state (signature TEXT NOT NULL, libraryStamp TEXT NOT NULL);";
+
+        public const string InsertRelatedBookPair =
+            "INSERT INTO related_book_pair VALUES ($s, $t, $type, $n, $min, $decl)";
+        public const string InsertRelatedBookCoverage =
+            "INSERT INTO related_book_coverage VALUES ($t, $s, $lines, $decl)";
+        public const string InsertRelatedBookCatalog =
+            "INSERT INTO related_book_catalog VALUES ($b, $c)";
+        public const string InsertRelatedBookState =
+            "INSERT INTO related_book_state VALUES ($signature, $stamp)";
+
+        // The list's reads, from the stored pairs: the same rows, in the same order, as the link-table
+        // statements they stand for (StaticForwardBooks, GetLinkedCatalogCommentaryBooks,
+        // DeclaredBaseLinkBooks, DependantLinkCountsInto, BaseCoverageCounts, ParallelWorkBooks).
+
+        internal static string StoredStaticForwardBooks(int typeCount) => $@"
+            SELECT targetBookId, typeId FROM companion.related_book_pair
+            WHERE sourceBookId = @bookId AND typeId IN ({InPlaceholders("c", typeCount)})
+            ORDER BY minLinkId";
+
+        public const string StoredLinkedCatalogCommentaryBooks = @"
+            SELECT cb.id
+            FROM (" + GetCatalogCommentaryBooks + @") cb
+            WHERE cb.id IN (SELECT commentaryBookId FROM companion.related_book_catalog WHERE bookId = @bookId)";
+
+        internal static string StoredDeclaredBaseLinkBooks(string bookIdList, string typeIdList) => $@"
+            SELECT targetBookId, sourceBookId, MAX(maxDeclared)
+            FROM companion.related_book_pair
+            WHERE targetBookId IN ({bookIdList}) AND typeId IN ({typeIdList})
+              AND maxDeclared > 0 AND sourceBookId != targetBookId
+            GROUP BY targetBookId, sourceBookId";
+
+        internal static string StoredDependantLinkCountsInto(int typeCount) => $@"
+            SELECT sourceBookId, SUM(linkCount)
+            FROM companion.related_book_pair
+            WHERE targetBookId = @bookId AND typeId IN ({InPlaceholders("c", typeCount)})
+              AND sourceBookId != targetBookId
+            GROUP BY sourceBookId";
+
+        internal static string StoredBaseCoverageCounts(string targetIdList, string sourceIdList) => $@"
+            SELECT targetBookId, sourceBookId, lineCount, declaredLineCount
+            FROM companion.related_book_coverage
+            WHERE targetBookId IN ({targetIdList}) AND sourceBookId IN ({sourceIdList})";
+
+        internal const string StoredParallelWorkBooks = @"
+            WITH rel AS (SELECT id FROM connection_type WHERE name = 'RELATED'),
+            pairs AS (
+                SELECT targetBookId AS b, linkCount AS n FROM companion.related_book_pair
+                WHERE sourceBookId = @bookId AND typeId = (SELECT id FROM rel)
+                UNION ALL
+                SELECT sourceBookId, linkCount FROM companion.related_book_pair
+                WHERE targetBookId = @bookId AND typeId = (SELECT id FROM rel)),
+            roots AS (
+                SELECT c.id FROM book bk
+                JOIN category_closure cc ON cc.descendantId = bk.categoryId
+                JOIN category c ON c.id = cc.ancestorId AND c.parentId IS NULL
+                WHERE bk.id = @bookId)
+            SELECT p.b, SUM(p.n) AS n FROM pairs p
+            JOIN book bk ON bk.id = p.b
+            JOIN category_closure cc ON cc.descendantId = bk.categoryId
+            JOIN category c ON c.id = cc.ancestorId AND c.parentId IS NULL
+            WHERE p.b <> @bookId AND c.id IN (SELECT id FROM roots)
+            GROUP BY p.b
+            ORDER BY n DESC, p.b";
+
         // ── Headword index (companion.headword*, built by SeforimDbHeadwordIndex.cs) ─────────────
         // Compressed libraries only: their text cannot be searched with LIKE, so the reference
         // works' headwords are extracted once into the companion. Plain libraries are searched live.

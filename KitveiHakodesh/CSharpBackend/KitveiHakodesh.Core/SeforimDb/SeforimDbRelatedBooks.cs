@@ -76,7 +76,9 @@ namespace KitveiHakodesh.Core.SeforimDb
             // relations to list; its id means nothing in this file.
             if (bookId >= SeforimDbLibraryId.SmallIdBand) return new RelatedBooksList();
             bool withTreeOrders = EnsureBookTreeOrder();   // before the read: it may write the companion file
+            bool storedPairs = RelatedBookPairsReady();     // never waits: starts the build, reads live meanwhile
             using var db = OpenReadSession();
+            db.UseStoredRelatedPairs = storedPairs;
             var typeNames = db.ReadConnectionTypeNames();
             var dependantTypeIds = DependantTypeIds(typeNames);
             var facts = new CommentaryBookFacts(ids => db.ReadBookFactsData(ids, withTreeOrders));
@@ -117,13 +119,34 @@ namespace KitveiHakodesh.Core.SeforimDb
             var memberIds = sourceGroups.Values.SelectMany(gs => gs.Select(g => g.BookId)).Distinct().ToList();
             var memberBases = bases.BasesOf(memberIds, primaryOnly: true);
 
-            return BuildSections(bookId, ownGroups, sourceIds, sourceGroups, memberBases);
+            // Parallel works (Tur <-> Shulchan Aruch): enough RELATED links, same top category.
+            var parallel = db.ReadParallelWorkBooks(bookId)
+                .Where(p => p.LinkCount >= ParallelWorkMinLinks)
+                .Select(p => p.BookId)
+                .ToList();
+            facts.Load(parallel);
+            var parallelBooks = parallel
+                .Select(id => (id, Title: facts.Get(id)?.Title))
+                .Where(p => !string.IsNullOrEmpty(p.Title))
+                .Select(p => (p.id, p.Title!))
+                .ToList();
+
+            return BuildSections(bookId, ownGroups, parallelBooks, sourceIds, sourceGroups, memberBases);
         }
+
+        /// <summary>Fewer RELATED links than this between two books is a passing citation, not a
+        /// parallel work (Shulchan Aruch OC has 16 with Ben Ish Chai, 698 with the Tur).</summary>
+        private const int ParallelWorkMinLinks = 20;
+
+        /// <summary>The parallel-works section's label (escaped Hebrew: "חיבורים מקבילים").
+        /// The frontend matches it to show its own caption.</summary>
+        internal const string ParallelWorksLabel =
+            "\u05D7\u05D9\u05D1\u05D5\u05E8\u05D9\u05DD \u05DE\u05E7\u05D1\u05D9\u05DC\u05D9\u05DD";
 
         /// <summary>The dropdown's sections: the open book's groups by category, then one section
         /// per base text with that text's commentaries.</summary>
         private static RelatedBooksList BuildSections(
-            int bookId, List<StaticGroup> ownGroups, List<int> sourceIds,
+            int bookId, List<StaticGroup> ownGroups, List<(int BookId, string Title)> parallelBooks, List<int> sourceIds,
             Dictionary<int, List<StaticGroup>> sourceGroups, Dictionary<int, List<int>> memberBases)
         {
             var sections = new List<RelatedBooksSection>();
@@ -147,6 +170,13 @@ namespace KitveiHakodesh.Core.SeforimDb
                     IsBaseText = group.PrimaryType == "SOURCE",
                 });
             }
+
+            // Parallel works next, unless already listed above.
+            var parallelSection = new RelatedBooksSection { Label = ParallelWorksLabel };
+            foreach (var (id, title) in parallelBooks)
+                if (seen.Add(id))
+                    parallelSection.Books.Add(new RelatedBook { BookId = id, Title = CommentaryDisplayTitle(title) });
+            sections.Add(parallelSection);
 
             // The base texts' commentaries come after the open book's own groups: only the
             // open book's own commentaries lead the list.

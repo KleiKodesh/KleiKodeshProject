@@ -26,6 +26,15 @@ internal static class RelatedBooksEquivalence
         var db = new SeforimDbQueries(dbPath);
         db.GetAllBooks();
         db.GetAllCategories();
+        db.RelatedBookPairsDisabled = Environment.GetEnvironmentVariable("RB_LIVE") == "1";
+        if (Environment.GetEnvironmentVariable("RB_STORED") == "1")
+        {
+            // Stored related-book pairs (companion): build them first, so every list below reads them.
+            var b = Stopwatch.StartNew();
+            bool built = db.BuildRelatedBookPairsNow();
+            Console.WriteLine($"related-book pairs build: {(built ? "ok" : "FAILED " + db.RelatedBookPairsUnavailableReason)} in {b.Elapsed.TotalSeconds:F1} s");
+            if (!built) return 1;
+        }
         if (Environment.GetEnvironmentVariable("RB_PROFILE") is string prof)
         {
             foreach (var id in prof.Split(',').Select(int.Parse))

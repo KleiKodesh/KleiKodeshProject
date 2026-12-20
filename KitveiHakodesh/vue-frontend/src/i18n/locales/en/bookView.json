@@ -149,6 +149,7 @@
     "splitViewHint": "Off: opens in a new tab. Ctrl+click opens the other way.",
     "commentariesOf": "Commentaries on {title}",
     "empty": "No related books",
+    "parallelWorks": "Parallel works",
     "scanning": "Scanning...",
     "title": "Related books"
   },
