@@ -35,7 +35,7 @@ internal static class SemanticPackCheck
             Console.WriteLine("== Otzaria vector sets");
             Otzaria(root);
             Console.WriteLine("== Otzaria catalog");
-            Catalog();
+            Catalog(root);
         }
         finally { try { Directory.Delete(root, true); } catch (IOException) { } }
         Console.WriteLine(_failures == 0 ? "SEMANTIC-PACK: PASS" : $"SEMANTIC-PACK: FAIL ({_failures})");
@@ -146,7 +146,7 @@ internal static class SemanticPackCheck
         Check(!OtzariaSemanticPack.IsOurs(db), "a new CURRENT by Otzaria = Otzaria's again");
     }
 
-    private static void Catalog()
+    private static void Catalog(string root)
     {
         var c = OtzariaSemanticCatalog.Parse(OtzariaSemanticCatalog.Bundled);
         Check(c.Revision >= 1 && c.Profiles.Count > 0, "bundled catalog parses");
@@ -175,6 +175,33 @@ internal static class SemanticPackCheck
         var known = c.Profiles.Values.First();
         var newer = known with { Id = known.Id + "-selftest-newer", TextVersion = 9 };
         Check(!OtzariaSemanticModel.FromCatalog(newer).Runnable, "unknown text version = not runnable (app update)");
+        Check(OtzariaSemanticModel.RecommendedNeedingUpdate(c) == null, "bundled catalog: recommended model runnable, no update asked");
+        // The catalog recommends a model this app cannot run: search stays on the runnable model, the tab asks for an app update.
+        var ahead = new OtzariaSemanticCatalog.Catalog(c.Revision + 1, newer.Id, c.ReplaceLegacySelection,
+            new Dictionary<string, OtzariaSemanticCatalog.Profile>(c.Profiles) { [newer.Id] = newer }, c.RawJson);
+        Check(OtzariaSemanticModel.RecommendedNeedingUpdate(ahead) == OtzariaSemanticModel.FromCatalog(newer), "unrunnable recommended model detected");
+        string aheadDb = Db(Path.Combine(root, "otzaria-ahead", "books"));
+        var noSet = OtzariaSemanticPack.Status(aheadDb, ahead);
+        Check(!noSet.Installed && noSet.ProblemCode == null, "no set: not installed is the reason, no app-update notice over it");
+        // A runnable Meivin set and its model in place: search works, and the notice is shown beside it.
+        string vectors = OtzariaSemanticPack.VectorsDir(aheadDb);
+        Directory.CreateDirectory(vectors);
+        File.WriteAllText(Path.Combine(vectors, "set.json"), new JsonObject
+        {
+            ["library_version"] = 12,
+            ["identity"] = new JsonObject { ["model"] = JsonNode.Parse(OtzariaSemanticModel.Meivin.IdentityJson) },
+        }.ToJsonString());
+        File.WriteAllText(Path.Combine(vectors, "CURRENT"), """{"set":"set.json"}""");
+        string modelDir = OtzariaSemanticPack.ModelDir(aheadDb, OtzariaSemanticModel.Meivin);
+        Directory.CreateDirectory(modelDir);
+        foreach (var f in new[] { OtzariaSemanticModel.Meivin.GraphFileName, "tokenizer.json", "model.json" })
+            File.WriteAllText(Path.Combine(modelDir, f), "");
+        var plain = OtzariaSemanticPack.Status(aheadDb, c);
+        Check(plain.Installed && plain.Fits && plain.ProblemCode == null, "Meivin set in place, bundled catalog: searches, no problem");
+        var notice = OtzariaSemanticPack.Status(aheadDb, ahead);
+        Check(notice.ProblemCode == OtzariaSemanticPack.NeedsAppUpdateCode && notice.Installed && notice.Fits
+              && notice.ModelId == OtzariaSemanticModel.Meivin.FamilyId,
+            "recommended model not runnable: app-update notice, Meivin still searches");
         Check(OtzariaSemanticModel.FromCatalog(known) == OtzariaSemanticModel.FromCatalog(known), "one model object per profile id");
     }
 }
