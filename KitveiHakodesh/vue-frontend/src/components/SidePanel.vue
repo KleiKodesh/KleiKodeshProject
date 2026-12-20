@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
+import { useEventListener } from '@vueuse/core'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useHostResizeObserver, useHostElementSize } from '@/composables/useHostResizeObserver'
 
 /**
@@ -97,6 +99,14 @@ useHostResizeObserver([shellRef, areaEl], placePanel)
 // The toolbar can move to another side without the row changing size: follow the button too.
 useHostResizeObserver(computed(() => props.toggleButtonEl ?? null), placePanel)
 watch(() => props.toggleButtonEl, () => nextTick(placePanel))
+// Esc closes the panel (docked or dropdown) when focus is inside it, unless something else
+// already took the key (a menu, a search box clearing itself).
+useEventListener(useHostWindow(), 'keydown', (e: KeyboardEvent) => {
+  if (e.key !== 'Escape' || e.defaultPrevented) return
+  if (!panelRef.value?.contains(e.target as Node)) return
+  e.preventDefault()
+  emit('close')
+})
 </script>
 
 <template>
