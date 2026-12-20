@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -22,6 +23,13 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
 
         /// <summary>The file host's strong ETag from the first response; null until seen.</summary>
         public string? ETag { get; set; }
+
+        /// <summary>Set when the part is fetched in parallel ranges: the file is preallocated to
+        /// <see cref="Size"/>, so its length says nothing; <see cref="DoneChunks"/> does.</summary>
+        public long ChunkBytes { get; set; }
+
+        /// <summary>Indexes of the <see cref="ChunkBytes"/>-sized ranges already written in full.</summary>
+        public List<int>? DoneChunks { get; set; }
 
         /// <summary>Same release, name and size; and, when both sides know a sha256, the same sha256.
         /// One side without a sha256 (the Talmud scans found by the API on one run and by the release
