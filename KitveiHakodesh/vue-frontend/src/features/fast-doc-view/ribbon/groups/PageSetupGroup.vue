@@ -38,7 +38,7 @@ const SIZES = [
   { id: 'executive', width: 10440, height: 15120 },
   { id: 'a3', width: 16838, height: 23811 },
   { id: 'a4', width: 11906, height: 16838 },
-  { id: 'a5', width: 8391, height: 11906 },
+  { id: 'a5', width: 8391, height: 11907 },
   { id: 'b5', width: 10319, height: 14571 },
 ] as const
 
@@ -65,8 +65,14 @@ async function open(event: MouseEvent, kind: 'margins' | 'orientation' | 'size')
       setup => ({ ...setup, top: preset.top, bottom: preset.bottom, left: preset.left, right: preset.right })))
   } else if (kind === 'orientation') {
     const landscape = current.pageWidth > current.pageHeight
+    // Word turns the margins with the paper (measured with real Word, FastDocView run 49487831388, probe branch
+    // ci/word-page-setup-probe: portrait T 1152 R 1800 B 864 L 1440 -> landscape T 1440 R 1152 B 1800 L 864, and back);
+    // header, footer and gutter stay. LibreOffice keeps the margins (PageOrientationControl): Word's semantics win for .docx
     const turned = (wanted: boolean) => (setup: FastDocViewPageSetup) => (setup.pageWidth > setup.pageHeight) === wanted ? setup
-      : fitted({ ...setup, pageWidth: setup.pageHeight, pageHeight: setup.pageWidth, isLandscape: wanted })
+      : fitted({ ...setup, pageWidth: setup.pageHeight, pageHeight: setup.pageWidth, isLandscape: wanted,
+        // (a negative top / bottom - text kept clear of a header - turned to a side keeps its size: sides are never negative)
+        ...(wanted ? { top: setup.left, right: Math.abs(setup.top), bottom: setup.right, left: Math.abs(setup.bottom) }
+          : { top: setup.right, right: Math.abs(setup.bottom), bottom: setup.left, left: Math.abs(setup.top) }) })
     items = [item(t('fastDocView.pageSetupGroup.portrait'), !landscape, turned(false)), item(t('fastDocView.pageSetupGroup.landscape'), landscape, turned(true))]
   } else {
     const short = Math.min(current.pageWidth, current.pageHeight), long = Math.max(current.pageWidth, current.pageHeight)
