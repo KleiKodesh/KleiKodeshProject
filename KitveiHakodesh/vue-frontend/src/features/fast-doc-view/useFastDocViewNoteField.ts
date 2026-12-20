@@ -551,8 +551,9 @@ export function useFastDocViewNoteField(options: {
       return { before: text.slice(0, start.offset), after: text.slice(start.offset) }
     },
     /** `replaced` characters after the caret become `text`: one edit, the caret after it (an inline suggestion accepted). */
-    replaceAtCaret: (replaced: number, text: string) => whenIdle(() => {
-      const [start] = selectionNow()
+    replaceAtCaret: (skip: number, replaced: number, text: string) => whenIdle(() => {
+      const [caret] = selectionNow()
+      const start = { paragraph: caret.paragraph, offset: caret.offset + skip }
       replace([start, { paragraph: start.paragraph, offset: start.offset + replaced }], [text])
     }),
     selection: selectionNow,

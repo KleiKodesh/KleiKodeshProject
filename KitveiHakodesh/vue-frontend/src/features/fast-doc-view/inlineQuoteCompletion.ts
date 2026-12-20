@@ -86,8 +86,11 @@ export interface InlineCompletionShown extends CaretText {
   text: string
 }
 
-/** An accept: replace `replaced` characters after the caret by `text` (one edit, its own undo step). */
-export interface InlineCompletionTake { replaced: number; text: string }
+/**
+ * An accept: `skip` characters after the caret kept, then `replaced` characters there become `text` (one edit, its own undo
+ * step). The line's own characters are never typed again (a run's formatting, a note mark among them, stay).
+ */
+export interface InlineCompletionTake { skip: number; replaced: number; text: string }
 
 export interface InlineQuoteCompletionDeps {
   /** The paragraph's text around the caret now, or null (no collapsed caret, a selection). */
@@ -153,7 +156,10 @@ export class InlineQuoteCompletion {
   takeAll(): InlineCompletionTake | null {
     const shown = this.shown
     this.hide()
-    return shown ? { replaced: shown.replaced, text: shown.text } : null
+    if (!shown) return null
+    // one part: only it is typed, where it stands; parts between kept letters: the word's rest replaced (VS Code's edit)
+    const only = shown.parts.length === 1 ? shown.parts[0]! : null
+    return only ? { skip: only.offset, replaced: 0, text: only.text } : { skip: 0, replaced: shown.replaced, text: shown.text }
   }
 
   /**
@@ -167,9 +173,9 @@ export class InlineQuoteCompletion {
     const length = acceptNextWordLength(first.text)
     if (length >= first.text.length && shown.parts.length === 1) return this.takeAll()
     const kept = shown.after.slice(0, first.offset)
-    const take = { replaced: first.offset, text: kept + first.text.slice(0, length) }
+    const take = { skip: first.offset, replaced: 0, text: first.text.slice(0, length) }
     this.cancel()
-    this.setShown(shownOf(shown.before + take.text, shown.after.slice(first.offset), shown.suggestion, shown.start))
+    this.setShown(shownOf(shown.before + kept + take.text, shown.after.slice(first.offset), shown.suggestion, shown.start))
     return take
   }
 

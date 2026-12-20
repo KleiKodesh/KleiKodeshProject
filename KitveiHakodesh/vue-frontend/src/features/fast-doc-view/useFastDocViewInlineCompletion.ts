@@ -41,8 +41,8 @@ export interface InlineCompletionTarget {
   caretText: () => Promise<CaretText | null>
   /** The element a drawn caret's paragraph offsets count from (domOffset / domPosition). */
   rootOf: (node: Node) => HTMLElement | null
-  /** Replace `replaced` characters after the caret by `text`: one edit, its own undo step, the caret after it. */
-  replaceAtCaret: (replaced: number, text: string) => void
+  /** `skip` characters after the caret on, `replaced` characters become `text`: one edit, its own undo step, the caret after it. */
+  replaceAtCaret: (skip: number, replaced: number, text: string) => void
 }
 
 /** The text's target: the editor's block at the caret (a table's: the cell paragraph the caret is in). */
@@ -60,9 +60,9 @@ export function editorInlineCompletionTarget(editor: ReturnType<typeof useFastDo
       return { before: text.slice(line.start, caret.offset), after: text.slice(caret.offset, line.end) }
     },
     rootOf: (node) => (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ?? null,
-    replaceAtCaret: (replaced, text) => {
+    replaceAtCaret: (skip, replaced, text) => {
       const caret = editor.caretOrLast()
-      if (caret) editor.replaceText(caret.block, caret.offset, replaced, text)
+      if (caret) editor.replaceText(caret.block, caret.offset + skip, replaced, text)
     },
   }
 }
@@ -78,7 +78,7 @@ export function noteInlineCompletionTarget(note: () => { model: FastDocViewNoteF
       while (at && at.parentNode !== field) at = at.parentNode
       return at?.nodeType === Node.ELEMENT_NODE ? at as HTMLElement : null
     },
-    replaceAtCaret: (replaced, text) => note()?.model.replaceAtCaret(replaced, text),
+    replaceAtCaret: (skip, replaced, text) => note()?.model.replaceAtCaret(skip, replaced, text),
   }
 }
 
@@ -116,7 +116,7 @@ function putAt(node: Node, offset: number, span: HTMLElement, selection: Selecti
   if (node.nodeType === Node.TEXT_NODE) {
     const text = node as Text
     if (offset > 0 && offset < text.length) { splitOff.add(text.splitText(offset)); text.after(span); return }
-    if (offset > 0) { text.after(span); return }
+    if (offset > 0) { text.after(span); selection?.collapse(text, text.length); return }
     text.before(span)
   } else node.insertBefore(span, node.childNodes[offset] ?? null)
   if (selection) selection.collapse(span.parentNode!, [...span.parentNode!.childNodes].indexOf(span))
@@ -247,12 +247,14 @@ export function useFastDocViewInlineCompletion(options: {
       const take = id === 'doc.inlineSuggest.accept' ? completion.takeAll() : completion.takeNextWord()
       takeOut()
       if (!take) return
-      target.replaceAtCaret(take.replaced, take.text)
+      target.replaceAtCaret(take.skip, take.replaced, take.text)
       if (!completion.current) completion.trigger(0)
       else layOutSoon()
       return
     }
-    if (MOVING_KEYS.has(event.key)) { completion.hide(); return }
+    // a caret move, or a key the editor handles itself with no input event (undo / redo, a format, a command): VS Code
+    // hides on such a change; the next input asks again
+    if (MOVING_KEYS.has(event.key) || event.ctrlKey || event.metaKey || event.altKey) { completion.hide(); return }
     // any other key: the editor handles it on a drawing without the parts; laid out again before the next paint
     takeOut()
     layOutSoon()

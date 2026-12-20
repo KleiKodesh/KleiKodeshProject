@@ -103,10 +103,10 @@ describe('InlineQuoteCompletion', () => {
     const r = rig((text) => ({ words: ['יוחנן', 'משום'], text }))
     r.completion.changed(null)
     await r.fire()
-    expect(r.completion.takeNextWord()).toEqual({ replaced: 0, text: 'יוחנן' })
+    expect(r.completion.takeNextWord()).toEqual({ skip: 0, replaced: 0, text: 'יוחנן' })
     expect(ghost(r.completion.current)).toBe(' משום')
-    expect(r.completion.takeNextWord()).toEqual({ replaced: 0, text: ' ' })
-    expect(r.completion.takeAll()).toEqual({ replaced: 0, text: 'משום' })
+    expect(r.completion.takeNextWord()).toEqual({ skip: 0, replaced: 0, text: ' ' })
+    expect(r.completion.takeAll()).toEqual({ skip: 0, replaced: 0, text: 'משום' })
     expect(r.completion.current).toBeNull()
   })
 
@@ -115,9 +115,9 @@ describe('InlineQuoteCompletion', () => {
     r.completion.changed(null)
     await r.fire()
     expect(r.completion.current?.parts).toEqual([{ offset: 2, text: ' משום' }])
-    expect(r.completion.takeNextWord()).toEqual({ replaced: 2, text: 'נן ' })
+    expect(r.completion.takeNextWord()).toEqual({ skip: 2, replaced: 0, text: ' ' })
     expect(r.completion.current?.parts).toEqual([{ offset: 0, text: 'משום' }])
-    expect(r.completion.takeAll()).toEqual({ replaced: 0, text: 'משום' })
+    expect(r.completion.takeAll()).toEqual({ skip: 0, replaced: 0, text: 'משום' })
   })
 
   it('mid-line where it does not fit: nothing shown', async () => {
