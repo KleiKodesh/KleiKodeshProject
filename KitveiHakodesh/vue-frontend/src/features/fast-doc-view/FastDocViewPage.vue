@@ -96,6 +96,7 @@ import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighl
 import type { FastDocViewEditingSession } from './fastDocViewEditing'
 import { BLOCK_ROW, blockNoteReferences, rowBlock } from './fastDocViewEditableParts'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
+import { useFastDocViewInlineCompletion } from './useFastDocViewInlineCompletion'
 import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
 
@@ -180,6 +181,8 @@ if (props.editing) {
     beforeFlush: () => inlineNoteEditor.value?.model.sendNow(),
   })
 }
+// Library quotes as ghost text after the caret (VS Code's inline completions); the notebook's own book ranked first.
+if (editor && props.editing) useFastDocViewInlineCompletion({ editor, session: props.editing, host: editingHost, notebookBookId: paneNavigation.activeTab.bookId })
 /** The editor as the ribbon, the clipboard and the menu use it: the note being typed in, when there is one, else the text. */
 const typing = editor ? withNoteTyping(editor, () => inlineNoteEditor.value?.model ?? null) : null
 /** Where their keys are pressed and the selection is read: that note's field, else the text. */
