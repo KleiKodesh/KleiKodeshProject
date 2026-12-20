@@ -20,6 +20,8 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
   /** The longest frame any page-layout step may have (its own work and its idle layout), checked after all steps. */
   const LONGEST_FRAME_MAX = 100
   const frameOverruns = []
+  /** Steps after which a row was still hidden (PagedView deferRowDrawing must always end in a redraw). */
+  const hiddenLeft = []
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const pages = () => page.evaluate(() => window.__fastDocViewTest?.pagesState() ?? null)
   const result = (name, value) => log(`RESULT ${name} ${typeof value === 'string' ? value : JSON.stringify(value)}`)
@@ -41,7 +43,11 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     window.__windowedScrollerTimings = true
     // the most pages in the DOM in any frame of a step (reset when the step starts)
     window.__rigDomMax = 0
-    const sample = () => { window.__rigDomMax = Math.max(window.__rigDomMax, document.querySelectorAll('.paged-page').length); requestAnimationFrame(sample) }
+    // rows hidden while a background relayout draws them (PagedView deferRowDrawing): the most in a frame, per step
+    window.__rigHiddenMax = 0
+    const hiddenRows = () => [...document.querySelectorAll('.paged-view-layer')].filter((layer) => layer.style.visibility === 'hidden').length
+    window.__rigHiddenRows = hiddenRows
+    const sample = () => { window.__rigDomMax = Math.max(window.__rigDomMax, document.querySelectorAll('.paged-page').length); window.__rigHiddenMax = Math.max(window.__rigHiddenMax, hiddenRows()); requestAnimationFrame(sample) }
     requestAnimationFrame(sample)
     try { new PerformanceObserver((list) => { window.__rigFrames.push(...list.getEntries()) }).observe({ type: 'long-animation-frame', buffered: false }) }
     catch (error) { console.error('[rig] no long-animation-frame entries', error) }
@@ -92,6 +98,7 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
       const t0 = performance.now()
       window.__rigT0 = t0
       window.__rigDomMax = 0
+      window.__rigHiddenMax = 0
       window.__rigShown = (async () => {
         for (;;) {
           await new Promise((resolve) => requestAnimationFrame(resolve))
@@ -134,6 +141,11 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     result(`pageLayout.${name}`, out)
     // every step: no frame over 100 ms, the step's own nor its idle layout's (SwLayIdle stops at input; a frame is the unit felt)
     if (out.longestFrameMs > LONGEST_FRAME_MAX) frameOverruns.push(`${name} ${out.longestFrameMs} ms`)
+    // a row hidden for its redraw is shown again once the layout settled (none left hidden)
+    const hiddenAfter = await page.evaluate(() => window.__rigHiddenRows())
+    const hiddenSeen = await page.evaluate(() => window.__rigHiddenMax)
+    log(`HIDDENROWS pageLayout.${name} seen ${hiddenSeen} after ${hiddenAfter}`)
+    if (hiddenAfter > 0) hiddenLeft.push(`${name} ${hiddenAfter}`)
     // windowed: the DOM holds the visible pages and the scroller's edges only, after every step
     if (out.pageElements > 15) throw new Error(`page layout ${name}: ${out.pageElements} pages in the DOM after the layout settled (at most 15: visible + overscan)`)
     return out
@@ -216,6 +228,36 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     return columnSteps.map((s) => `${s.shownMs}/${s.allPagesMs}/${s.longestFrameMs}/${s.domPagesMax}`).join(', ')
   }, 600_000)
 
+  // a hidden window renders no frames: a relayout must settle without them (PagedView.afterNextFrame falls back to tasks) - the page is
+  // made to report itself hidden, Columns > undo is shown, then the window visible again and the step redone
+  await check('page layout: Columns undo shown while the window is hidden', async () => {
+    await editorFocus()
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    const before = Date.now()
+    await page.keyboard.press('Control+z')
+    try {
+      await waitFor('one column while hidden', () => page.evaluate(() => {
+        const body = document.querySelector('.paged-page-body')
+        return body !== null && Number(body.querySelector('.paged-columns')?.style.columnCount || 1) === 1
+      }), 5_000)
+      await waitFor('settled while hidden', async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 60_000)
+    } finally {
+      await page.evaluate(() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')) })
+    }
+    const took = Date.now() - before
+    await editorFocus()
+    await page.keyboard.press('Control+y')
+    await waitFor('two columns again', () => page.evaluate(() => document.querySelector('.paged-page-body .paged-columns')?.style.columnCount === '2'), 30_000)
+    await waitFor('settled again', async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 120_000)
+    return `settled hidden in ${took} ms`
+  }, 300_000)
+  await check('page layout: no row left hidden after any step', async () => {
+    if (hiddenLeft.length > 0) throw new Error(`rows still hidden after: ${hiddenLeft.join(', ')}`)
+    return 'none'
+  })
   await check(`page layout: every step's longest frame at most ${LONGEST_FRAME_MAX} ms`, async () => {
     if (frameOverruns.length > 0) throw new Error(`over ${LONGEST_FRAME_MAX} ms: ${frameOverruns.join(', ')}`)
     return 'all steps'
