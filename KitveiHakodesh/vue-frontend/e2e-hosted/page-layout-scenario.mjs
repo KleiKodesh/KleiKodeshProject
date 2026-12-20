@@ -96,6 +96,8 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     if (act.kind === 'key') await page.keyboard.press(act.label)
     const shown = await page.evaluate(() => window.__rigShown)
     if (shown.failed) { await stopProfile(); throw new Error(`${name}: ${JSON.stringify(shown)}`) }
+    const shownFrames = await page.evaluate(() => (window.__rigFrames ?? []).filter((f) => f.startTime >= window.__rigT0 - 5).map((f) => Math.round(f.duration)))
+    result(`pageLayout.${name}.shown`, { shownMs: shown.shownMs, longestFrameMs: shownFrames.reduce((a, b) => Math.max(a, b), 0) })
     const began = Date.now()
     try {
       await waitFor(`${name}: every page laid out again`, async () => {
