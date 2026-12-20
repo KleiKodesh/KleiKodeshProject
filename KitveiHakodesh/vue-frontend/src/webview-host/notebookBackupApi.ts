@@ -41,7 +41,8 @@ export interface NotebookBackupRestoreResult {
 }
 
 export async function notebookBackupStatus(): Promise<NotebookBackupStatus> {
-  return (await serviceCall<NotebookBackupStatus>('notebookBackupStatus', {}))!
+  // Not needed for the first screen: startup does not wait for it (serviceIdle).
+  return (await serviceCall<NotebookBackupStatus>('notebookBackupStatus', {}, undefined, { background: true }))!
 }
 
 /** Starts a Google sign-in: the address to open in the user's browser. */
