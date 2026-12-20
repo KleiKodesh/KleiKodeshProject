@@ -723,14 +723,13 @@ public sealed class Dispatcher(
 
                 // The settings page's "check now": the weekly pass, run on demand (download included,
                 // so it can take minutes). Only the installed service updates - see UpdaterService.
+                // Runs even while automatic updates are turned off: the user asked for it.
                 case "checkForUpdateNow":
                 {
                     string checkError = "";
                     Exception? checkException = null;
                     if (!Hosting.WindowsServiceMode.IsInstalledCopy)
                         checkError = "updates are checked only by the installed copy";
-                    else if (AppSettingsRegistry.GetTurnOffUpdates())
-                        checkError = "automatic updates are turned off";
                     else
                     {
                         try { await updater.FindOrDownloadNewerInstallerAsync(ct); }
@@ -742,7 +741,7 @@ public sealed class Dispatcher(
                             checkException = ex;
                         }
                     }
-                    UpdateStatusResult status = ReadUpdateStatus();
+                    UpdateStatusResult status = ReadUpdateStatus(userAsked: true);
                     status.CheckError = checkError;
                     return checkException is null
                         ? RpcResponse.Ok(MsgPack.Ser(status))
@@ -753,7 +752,7 @@ public sealed class Dispatcher(
                     // A dev build or an unzipped copy never starts the installer (see UpdaterService).
                     if (!Hosting.WindowsServiceMode.IsInstalledCopy)
                         return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = false, Error = "updates are installed only by the installed copy" }));
-                    var ready = KitveiHakodeshService.KitveiHakodesh.Updater.ReadyInstaller();
+                    var ready = KitveiHakodeshService.KitveiHakodesh.Updater.ReadyInstaller(userAsked: true);
                     if (ready is null)
                         return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = false, Error = "no update is ready" }));
                     // No arguments, ever: the installer is a release of its own (a flag it does not
@@ -2448,9 +2447,9 @@ public sealed class Dispatcher(
             catch (Exception ex) { logger.LogError(ex, "catalog index rebuild after a library change failed"); }
         });
 
-    private static UpdateStatusResult ReadUpdateStatus()
+    private static UpdateStatusResult ReadUpdateStatus(bool userAsked = false)
     {
-        var ready = KitveiHakodeshService.KitveiHakodesh.Updater.ReadyInstaller();
+        var ready = KitveiHakodeshService.KitveiHakodesh.Updater.ReadyInstaller(userAsked);
         return new UpdateStatusResult
         {
             Ready = ready is not null,

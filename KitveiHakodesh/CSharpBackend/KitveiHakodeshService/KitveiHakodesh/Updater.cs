@@ -104,11 +104,12 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
     /// The downloaded installer of the newest release that is newer than the installed version,
     /// or null. Read from disk every time (downloads land complete - a partial one stays
     /// ".part"), so it survives service restarts and needs no state. Null while automatic
-    /// updates are turned off, so a user who turned them off is not asked.
+    /// updates are turned off, so a user who turned them off is not asked - unless the user
+    /// asked for it (check now / install): <paramref name="userAsked"/>.
     /// </summary>
-    public static (string Path, string Version)? ReadyInstaller()
+    public static (string Path, string Version)? ReadyInstaller(bool userAsked = false)
     {
-        if (AppSettingsRegistry.GetTurnOffUpdates()) return null;
+        if (!userAsked && AppSettingsRegistry.GetTurnOffUpdates()) return null;
         return global::KitveiHakodesh.Core.Updates.UpdateInstallers.ReadyInstaller(DownloadFolder, InstalledVersion());
     }
 

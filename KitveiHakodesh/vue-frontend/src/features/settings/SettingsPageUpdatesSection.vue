@@ -78,18 +78,16 @@ const updateStatusText = computed(() => {
       version: downloadProgress.value.downloadingVersion,
       percent: downloadProgress.value.percent,
     })
-  if (isAutomaticUpdateTurnedOff.value) return t('settings.updates.off')
   if (isCheckingForUpdate.value) return t('settings.updates.checking')
   if (hasCheckFailed.value) return t('settings.updates.failed')
   if (hasCheckedForUpdate.value) return t('settings.updates.upToDate')
+  if (isAutomaticUpdateTurnedOff.value) return t('settings.updates.off')
   return t('settings.updates.idle')
 })
 
-// Hidden while updates are turned off, and once an update is ready (install is the next step).
-const isCheckNowVisible = computed(
-  () =>
-    isUpdateStatusLoaded.value && !isAutomaticUpdateTurnedOff.value && !readyVersion.value && !isDownloading.value,
-)
+// Always there, also while automatic updates are turned off (the user can force a check);
+// hidden only once an update is ready (install is the next step).
+const isCheckNowVisible = computed(() => isUpdateStatusLoaded.value && !readyVersion.value)
 </script>
 
 <template>
