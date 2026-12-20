@@ -122,6 +122,8 @@ export type FastDocViewEditAction =
   | ({ action: 'noteProperties'; noteKind: FastDocViewNoteKind } & FastDocViewNoteKindPropertiesFields)
   /** Layout > Margins / Orientation / Size: the sections of blocks block..endBlock get this paper and these margins (twips), one undo step */
   | { action: 'pageSetup'; block: number; endBlock: number; pageSetup: FastDocViewPageSetup }
+  /** Layout > Columns (and its dialog): the section of block `block` gets these text columns (twips), one undo step */
+  | { action: 'columns'; block: number; endBlock: number; columns: FastDocViewColumns }
   /** the note referenced `ordinal`-th in paragraph `block` (body order, both kinds) edited where it is drawn: `noteEdits` in order, one undo step */
   | { action: 'note'; block: number; ordinal: number; noteId: number; noteEdits: FastDocViewNoteEdit[] }
   /** that reference deleted, and its note with it */
@@ -195,6 +197,26 @@ export const DEFAULT_PAGE_SETUP: FastDocViewPageSetup = { pageWidth: 12240, page
 /** The page setup of the section holding block `block`. */
 export async function fastDocViewPageSetup(documentId: string, block: number): Promise<FastDocViewPageSetup> {
   return (await serviceCall<FastDocViewPageSetup>('fastDocViewPageSetup', { documentId, block }))!
+}
+
+/**
+ * A section's text columns in twips (Word's Columns dialog; FastDocView DocxColumns): `widths` / `spaces` empty = `count` equal columns
+ * `space` apart; otherwise each column's width and the space after it (the last one's is not written).
+ */
+export interface FastDocViewColumns {
+  count: number
+  space: number
+  hasSeparator: boolean
+  widths: number[]
+  spaces: number[]
+}
+
+/** A section without w:cols (FastDocView DocxColumns.Default): one column, Word's 0.5 in spacing. */
+export const DEFAULT_COLUMNS: FastDocViewColumns = { count: 1, space: 720, hasSeparator: false, widths: [], spaces: [] }
+
+/** The columns of the section holding block `block`. */
+export async function fastDocViewColumns(documentId: string, block: number): Promise<FastDocViewColumns> {
+  return (await serviceCall<FastDocViewColumns>('fastDocViewColumns', { documentId, block }))!
 }
 
 export async function fastDocViewNoteProperties(documentId: string): Promise<FastDocViewNoteProperties> {
