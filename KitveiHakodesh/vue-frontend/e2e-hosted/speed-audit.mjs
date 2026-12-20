@@ -103,7 +103,7 @@ const appRootOf = (side) => path.join(work, side.name, 'app-root')
 const startupLogOf = (side) => path.join(appRootOf(side), 'logs', 'pdf-open.log')
 
 /** Starts the host as a user does (nothing running before), returns the spawn time and the DevTools port. */
-async function launch(side, wordPane = false) {
+async function launch(side, wordPane = false, extraEnv = {}) {
   killAll()
   await waitFor('no service pipe before a launch', async () => !pipeUp(), 20_000, 100)
   const port = await freePort()
@@ -115,6 +115,7 @@ async function launch(side, wordPane = false) {
     KHS_APP_ROOT: appRootOf(side),
     // The Word pane's start: the viewer brings up the browser and the service itself.
     ...(wordPane ? { KH_TEST_WORD_PANE: '1' } : {}),
+    ...extraEnv,
   }
   const exe = hostExe(side)
   const logBefore = fs.existsSync(startupLogOf(side)) ? fs.statSync(startupLogOf(side)).size : 0
@@ -151,9 +152,9 @@ async function attach(run) {
 }
 
 /** One launch timed stage by stage, everything relative to the spawn. */
-async function timeStartup(side, wordPane = false) {
-  const run = await launch(side, wordPane)
-  const stage = wordPane ? 'word pane: ' : 'startup: '
+async function timeStartup(side, wordPane = false, extraEnv = {}, label = null) {
+  const run = await launch(side, wordPane, extraEnv)
+  const stage = label ?? (wordPane ? 'word pane: ' : 'startup: ')
   let pipeAt = null
   const pipePoll = (async () => { while (pipeAt == null && Date.now() - run.t0 < 60_000) { if (pipeUp()) pipeAt = Date.now() - run.t0; else await sleep(10) } })()
   await waitFor('contentReady in the host log', async () => 'page contentReady' in hostStages(run), 120_000, 25)
@@ -192,6 +193,75 @@ async function timeStartup(side, wordPane = false) {
     await browser.close().catch(() => {})
     killAll()
   }
+}
+
+/**
+ * One launch with a Chromium trace from the moment DevTools answers until contentReady: per service call
+ * (kitvei-service) when the page sent it, when the response started and ended (ms from the app page's navigation
+ * start); and what the page's main thread did between navigation and contentReady (busy ms per 100 ms, the
+ * heaviest event kinds by own time). Printed as TRACE lines.
+ */
+async function traceStartup(side) {
+  const run = await launch(side)
+  await waitFor('DevTools endpoint', async () => (await fetch(`http://127.0.0.1:${run.port}/json/version`)).ok, 90_000, 20)
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${run.port}`)
+  const cdp = await browser.newBrowserCDPSession()
+  const events = []
+  cdp.on('Tracing.dataCollected', (e) => { for (const ev of e.value) events.push(ev) })
+  const done = new Promise((r) => cdp.once('Tracing.tracingComplete', r))
+  await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: [
+    'devtools.timeline', 'disabled-by-default-devtools.timeline', 'loading', 'blink.user_timing', 'toplevel', 'v8', 'netlog', 'disabled-by-default-netlog'] } })
+  const startedAt = Date.now() - run.t0
+  try {
+    await waitFor('contentReady in the host log', async () => 'page contentReady' in hostStages(run), 120_000, 25)
+    await sleep(300)
+    await cdp.send('Tracing.end')
+    await Promise.race([done, sleep(30_000).then(() => log(`TRACE ${side.name}: trace did not complete in 30 s; analysing what arrived`))])
+  } finally {
+    await browser.close().catch(() => {})
+    killAll()
+  }
+  // The app page's renderer: the process whose main thread loaded index.html from kitveihakodesh-app.
+  const sends = events.filter((e) => e.name === 'ResourceSendRequest')
+  const doc = sends.find((e) => /kitveihakodesh-app\/index\.html/.test(e.args?.data?.url ?? ''))
+  if (!doc) { log(`TRACE ${side.name}: no index.html request in the trace (tracing began ${startedAt} ms after spawn)`); return }
+  const pid = doc.pid, tid = doc.tid, t0 = doc.ts
+  const ms = (ts) => Math.round((ts - t0) / 1000)
+  const ready = events.find((e) => e.pid === pid && e.name === 'kh:contentReady')
+  const end = ready ? ready.ts : events.reduce((m, e) => (e.pid === pid && e.ts > m ? e.ts : m), t0)
+  log(`TRACE ${side.name}: tracing began ${startedAt} ms after spawn; contentReady ${ready ? ms(ready.ts) : '?'} ms after index.html was requested`)
+  // Service calls: send -> response -> finish, by requestId.
+  const byId = new Map()
+  for (const e of events) {
+    const d = e.args?.data
+    if (!d?.requestId) continue
+    if (e.name === 'ResourceSendRequest' && /kitvei-service/.test(d.url ?? '')) byId.set(d.requestId, { url: d.url.replace(/^.*kitvei-service/, ''), send: e.ts })
+    const r = byId.get(d.requestId)
+    if (!r) continue
+    if (e.name === 'ResourceReceiveResponse') r.resp = e.ts
+    if (e.name === 'ResourceFinish') r.fin = e.ts
+  }
+  const calls = [...byId.values()].filter((r) => r.send <= end).sort((a, b) => a.send - b.send)
+  log(`TRACE ${side.name}: service calls (sent -> response -> finished, ms from index.html request):`)
+  for (const r of calls) log(`TRACE   ${r.url.slice(0, 50)} sent ${ms(r.send)} response ${r.resp ? ms(r.resp) : '?'} finished ${r.fin ? ms(r.fin) : '?'}`)
+  // Main thread: busy time per 100 ms (top-level tasks) and the heaviest event kinds by own time.
+  const main = events.filter((e) => e.pid === pid && e.tid === tid && e.ph === 'X' && e.ts >= t0 && e.ts <= end)
+  // One task kind only: RunTask (devtools.timeline) nests inside ThreadControllerImpl::RunTask (toplevel).
+  const top = main.filter((e) => e.name === 'ThreadControllerImpl::RunTask')
+  const tasks = top.length ? top : main.filter((e) => e.name === 'RunTask')
+  const buckets = new Map()
+  for (const e of tasks) { const b = Math.floor(ms(e.ts) / 100) * 100; buckets.set(b, (buckets.get(b) ?? 0) + (e.dur ?? 0) / 1000) }
+  log(`TRACE ${side.name}: main thread busy ms per 100 ms: ` + [...buckets.entries()].sort((a, b) => a[0] - b[0]).map(([b, v]) => `${b}:${Math.round(v)}`).join(' '))
+  const own = new Map()
+  const sorted = main.slice().sort((a, b) => a.ts - b.ts || (b.dur ?? 0) - (a.dur ?? 0))
+  const stack = []
+  for (const e of sorted) {
+    while (stack.length && stack.at(-1).ts + (stack.at(-1).dur ?? 0) <= e.ts) stack.pop()
+    if (stack.length) own.set(stack.at(-1).name, (own.get(stack.at(-1).name) ?? 0) - (e.dur ?? 0))
+    own.set(e.name, (own.get(e.name) ?? 0) + (e.dur ?? 0))
+    stack.push(e)
+  }
+  log(`TRACE ${side.name}: heaviest main-thread work (own ms): ` + [...own.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([n, v]) => `${n} ${Math.round(v / 1000)}`).join(', '))
 }
 
 // ── page-side helpers (run inside the page) ─────────────────────────────────
@@ -662,6 +732,17 @@ try {
       await timeStartup(side)
     }
   }
+  // splash: the same build started with the splash animating and with it still, alternately.
+  for (let r = 0; r < rounds && phases.has('splash'); r++) {
+    for (const side of sides) {
+      const still = r % 2 === 0
+      for (const s of still ? [true, false] : [false, true]) {
+        log(`splash round ${r} ${side.name} ${s ? 'still' : 'animated'}`)
+        await attempt(`splash ${side.name}`, () => timeStartup(side, false, s ? { KH_TEST_SPLASH_STILL: '1' } : {}, s ? 'startup (splash still): ' : 'startup (splash animated): '))
+      }
+    }
+  }
+  if (phases.has('trace')) for (const side of sides) for (let i = 0; i < 2; i++) await attempt(`trace ${side.name}`, () => traceStartup(side))
   for (let r = 0; r < rounds && phases.has('wordpane'); r++) {
     for (let i = 0; i < sides.length; i++) {
       const side = sides[(i + r) % sides.length]

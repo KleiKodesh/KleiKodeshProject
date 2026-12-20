@@ -72,9 +72,12 @@ namespace KitveiHakodeshLib
             {
                 // On the stage thread (it creates this handle), so the ticks come there, never to the UI thread.
                 // Even frame pacing: the default 15.6 ms system tick makes a 16 ms timer stutter (16/31 ms).
-                if (!_timerPeriod) _timerPeriod = timeBeginPeriod(1) == 0;
                 if (_book == null) _book = new SplashBookAnimation();
-                _timer.Start();
+                if (!HostTestMode.SplashStill)
+                {
+                    if (!_timerPeriod) _timerPeriod = timeBeginPeriod(1) == 0;
+                    _timer.Start();
+                }
             }
             if (_isHost && _stage == null)
                 _stage = SplashStageWindow.Start(Handle, StageBounds(), BackColor, _versionText);
