@@ -114,10 +114,10 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 var index = GetEngine().Index;
                 bool current = run.Session != null && run.Session.IsCurrent(index);
                 // the source named before the quote (read again only when those words change)
-                string window = SeforimDbCompletionClues.WindowOf(request.Text);
+                var (earlier, window) = SeforimDbCompletionClues.ContextOf(request.Text);
                 if (window != run.ClueWindow)
                 {
-                    run.Clue = SeforimDbCompletionClues.Read(window, catalog, id => queries.ReadCompletionNotebookRank((int)id), CompletionBaseBooks(queries).Contains, mine.Token);
+                    run.Clue = SeforimDbCompletionClues.Read(window, earlier, catalog, id => queries.ReadCompletionNotebookRank((int)id), CompletionBaseBooks(queries).Contains, mine.Token);
                     // without the catalog (still building) the window is read again next time
                     run.ClueWindow = catalog != null ? window : "\0";
                 }

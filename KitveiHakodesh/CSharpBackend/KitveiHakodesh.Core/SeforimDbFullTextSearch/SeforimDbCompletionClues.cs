@@ -44,7 +44,10 @@ public static class SeforimDbCompletionClues
 
     /// <summary>The part of <paramref name="text"/> that may name the source of what is being
     /// typed: the words before an open quote mark, or else before the last few words.</summary>
-    public static string WindowOf(string text)
+    public static string WindowOf(string text) => ContextOf(text).Window;
+
+    /// <summary><see cref="WindowOf"/>, and the text before the window.</summary>
+    public static (string Earlier, string Window) ContextOf(string text)
     {
         int open = OpenQuote(text);
         string before;
@@ -52,18 +55,20 @@ public static class SeforimDbCompletionClues
         else
         {
             var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (words.Length <= QuoteWords) return "";
+            if (words.Length <= QuoteWords) return ("", "");
             before = string.Join(" ", words.Take(words.Length - QuoteWords));
         }
         var tail = before.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        return string.Join(" ", tail.Skip(Math.Max(0, tail.Length - WindowWords)));
+        int start = Math.Max(0, tail.Length - WindowWords);
+        return (string.Join(" ", tail.Take(start)), string.Join(" ", tail.Skip(start)));
     }
 
     /// <summary>Reads the clue of a window (<see cref="WindowOf"/>); <paramref name="catalog"/>
-    /// null: the fixed words only. <paramref name="commentariesOf"/>: a base book's commentaries
+    /// null: the fixed words only. <paramref name="earlier"/>: the text before the window (a
+    /// reference giving only a folio takes its base from the one before it there). <paramref name="commentariesOf"/>: a base book's commentaries
     /// (a commentator named before a base is looked for only among them). <paramref name="isBaseBook"/>:
     /// the books a folio may address.</summary>
-    public static Clue Read(string window, SeforimDbCatalogIndex? catalog, Func<long, IReadOnlyCollection<long>>? commentariesOf, Func<long, bool>? isBaseBook, CancellationToken ct)
+    public static Clue Read(string window, string earlier, SeforimDbCatalogIndex? catalog, Func<long, IReadOnlyCollection<long>>? commentariesOf, Func<long, bool>? isBaseBook, CancellationToken ct)
     {
         if (window.Length == 0) return Clue.None;
         var words = window.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
@@ -81,44 +86,32 @@ public static class SeforimDbCompletionClues
             // "בשבת קכב·", "(בכורות ה, א)"), the one nearest the quote first; the catalog reads
             // book + folio itself, as in the app's search box. Words with no folio name no book:
             // a bare word matches some title too often to mean anything.
-            var raw = window.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            for (int at = raw.Length - 1; at > 0 && books.Count == 0; at--)
+            var windowWords = window.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            var raw = (earlier + " " + window).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            int windowStart = raw.Length - windowWords.Length;
+            try
             {
-                string? folio = FolioOf(raw[at], at + 1 < raw.Length ? raw[at + 1] : null);
-                if (folio == null) continue;
-                var before = new List<string>();
-                for (int i = at - 1; i >= 0 && before.Count < MaxBookWords; i--)
+                for (int at = raw.Length - 1; at > windowStart && books.Count == 0; at--)
                 {
-                    string w = raw[i].Trim('(', '[', ',');
-                    if (w.Length == 0 || raw[i].EndsWith(')') || raw[i].EndsWith(':') || raw[i].EndsWith('.')
-                        || Fillers.Contains(w, StringComparer.Ordinal) || IsFixed(w)) break;
-                    before.Insert(0, w);
-                    if (raw[i].StartsWith('(')) break;
-                }
-                if (before.Count == 0) continue;
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    // the base: the word right before the folio ("כתובות ו.")
-                    var baseWord = before.GetRange(before.Count - 1, 1);
-                    CatalogTocHit? baseHit = null;
-                    string baseName = "";
-                    foreach (string name in Variants(baseWord))
+                    var r = Reference(raw, at, catalog, isBaseBook, ct);
+                    if (r == null) continue;
+                    var (before, baseHit, baseName) = r.Value;
+                    var commentator = baseHit != null ? before.GetRange(0, before.Count - 1) : before;
+                    if (baseHit == null)
                     {
-                        // a folio addresses a base book (a tractate, the Rambam): never a later
-                        // book whose title or TOC happens to hold the word
-                        var hits = catalog.Search(name + " " + folio, ct).Where(h => isBaseBook == null || isBaseBook(h.BookId)).ToList();
-                        // the book whose own title is the word ("שבת צד") before one whose TOC holds it
-                        baseHit = hits.FirstOrDefault(h => TitleStartsWith(h, name)) ?? hits.FirstOrDefault();
-                        if (baseHit != null) { baseName = name; break; }
+                        // a folio with no base ("בתוס' קב:"): the base of the reference before it
+                        for (int back = at - 1; back > 0 && baseHit == null; back--)
+                        {
+                            var e = Reference(raw, back, catalog, isBaseBook, ct);
+                            if (e?.Base != null) (baseHit, baseName) = (e.Value.Base, e.Value.BaseName);
+                        }
+                        if (baseHit == null) continue;
                     }
-                    if (baseHit == null) continue;
                     // a commentator named before it ("תוס' בכתובות", "ריטב"א בשבת"): one of that
                     // base's own commentaries, never a book elsewhere that matches the words
-                    if (before.Count > 1 && commentariesOf != null)
+                    if (commentator.Count > 0 && commentariesOf != null)
                     {
                         var onBase = commentariesOf(baseHit.BookId);
-                        var commentator = before.GetRange(0, before.Count - 1);
                         // with the base's name ("תוס' כתובות"), else the commentator alone
                         foreach (string name in Variants(commentator))
                         {
@@ -135,10 +128,40 @@ public static class SeforimDbCompletionClues
                     }
                     books.Add(baseHit.BookId);
                 }
-                catch (ObjectDisposedException) { return new Clue(books, groups, window); }   // catalog swapped: no book now
             }
+            catch (ObjectDisposedException) { return new Clue(books, groups, window); }   // catalog swapped: no book now
         }
         return new Clue(books, groups, window);
+    }
+
+    /// <summary>The reference whose folio is word <paramref name="at"/>: the name words before
+    /// it, and the base book the last of them names with that folio (null: no base there, e.g.
+    /// "בתוס' קב:"). Null when the word is no folio or no name precedes it.</summary>
+    private static (List<string> Before, CatalogTocHit? Base, string BaseName)? Reference(
+        string[] raw, int at, SeforimDbCatalogIndex catalog, Func<long, bool>? isBaseBook, CancellationToken ct)
+    {
+        string? folio = FolioOf(raw[at], at + 1 < raw.Length ? raw[at + 1] : null);
+        if (folio == null) return null;
+        var before = new List<string>();
+        for (int i = at - 1; i >= 0 && before.Count < MaxBookWords; i--)
+        {
+            string w = raw[i].Trim('(', '[', ',');
+            if (Fillers.Contains(w, StringComparer.Ordinal)) continue;   // "בד' קב:": the name is before it
+            if (w.Length == 0 || raw[i].EndsWith(')') || raw[i].EndsWith(':') || raw[i].EndsWith('.') || IsFixed(w)) break;
+            before.Insert(0, w);
+            if (raw[i].StartsWith('(')) break;
+        }
+        if (before.Count == 0) return null;
+        ct.ThrowIfCancellationRequested();
+        foreach (string name in Variants(before.GetRange(before.Count - 1, 1)))
+        {
+            // a folio addresses a base book (a tractate, the Rambam): never a later book whose
+            // title or TOC happens to hold the word; the one whose own title is the word first
+            var hits = catalog.Search(name + " " + folio, ct).Where(h => isBaseBook == null || isBaseBook(h.BookId)).ToList();
+            var hit = hits.FirstOrDefault(h => TitleStartsWith(h, name)) ?? hits.FirstOrDefault();
+            if (hit != null) return (before, hit, name);
+        }
+        return (before, null, "");
     }
 
     /// <summary>Words naming a book, read before a folio.</summary>
