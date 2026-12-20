@@ -1,0 +1,54 @@
+name: Completion clues bench
+
+# Notebook autocomplete on the real quotes of a book (FastDocView test-data, Hon Yosef): builds the
+# full-text and catalog indexes with the checked-out Core, types each quote letter by letter after
+# the text before it, without and with the source clue (SeforimDbCompletionClues), and prints
+# right/wrong counts, keystrokes saved and timings. Read the RESULTS block at the end of the log.
+
+on:
+  workflow_dispatch:
+    inputs:
+      docx:
+        description: "The .docx whose quotes are typed (path in the repo)"
+        default: "KitveiHakodesh/FastDocView/test-data/paged-real/hon-yosef-libreoffice.docx"
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 300
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 15
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        timeout-minutes: 10
+        with: { dotnet-version: 10.0.x }
+      - name: Build the rig
+        timeout-minutes: 20
+        run: |
+          dotnet build -c Release .github/parity/CompletionCluesBench -o rig -v q \
+            -p:CoreDir="$GITHUB_WORKSPACE/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
+      - name: Download Otzaria seforim.db (streamed)
+        timeout-minutes: 40
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
+          echo "Otzaria release: $tag"; ls -l /c/dlwork/seforim.db
+      - name: Build the indexes and type the quotes
+        timeout-minutes: 200
+        run: |
+          set -o pipefail
+          rig/CompletionCluesBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/work' "${{ inputs.docx || 'KitveiHakodesh/FastDocView/test-data/paged-real/hon-yosef-libreoffice.docx' }}" | tee bench.txt
+          echo; echo "RESULTS"; grep -E '^(QUOTES|BUILD|BASE|TOTAL|TIME|BOOK|WRONG)' bench.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        timeout-minutes: 5
+        with: { name: completion-clues-bench, path: bench.txt }
