@@ -137,7 +137,10 @@ public static class OtzariaSemanticPack
     }
 
     /// <summary>The pack status of an Otzaria library, in the shape the tab shows.</summary>
-    public static SemanticPackStatus Status(string dbPath)
+    public static SemanticPackStatus Status(string dbPath) => Status(dbPath, OtzariaSemanticCatalog.Current);
+
+    /// <summary><see cref="Status(string)"/> against a given catalog (the selftest passes one).</summary>
+    internal static SemanticPackStatus Status(string dbPath, OtzariaSemanticCatalog.Catalog catalog)
     {
         int library = LibraryVersion(dbPath);
         var (version, ofModel) = InstalledVectors(dbPath);
@@ -163,6 +166,14 @@ public static class OtzariaSemanticPack
         else if (ofModel is { Runnable: false })
         {
             s.Problem = $"Otzaria's model {ofModel.Name} needs a newer version of this app";
+            s.ProblemCode = NeedsAppUpdateCode;
+        }
+        else if (s.Fits && OtzariaSemanticModel.RecommendedNeedingUpdate(catalog) is { } recommended)
+        {
+            // Otzaria's catalog moved to a model whose text recipe this version cannot run, while the runnable set in
+            // place searches: a notice only (the tab says an app update brings the new model). Without a working set
+            // the missing set is the reason shown, so this never hides it.
+            s.Problem = $"Otzaria now searches with its model {recommended.Name}, which needs a newer version of this app";
             s.ProblemCode = NeedsAppUpdateCode;
         }
         try { if (Directory.Exists(s.IndexDir)) s.Bytes = new DirectoryInfo(Path.Combine(s.IndexDir, "segments")).EnumerateFiles().Sum(f => f.Length); }
