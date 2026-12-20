@@ -100,3 +100,7 @@ first and follow it (user dogma, overrides other rules). Not auto-loaded, to sav
 
 When the user says "switch / move to a cloud session", READ docs/CLOUD-HANDOFF-PROCEDURE.md first
 and do the whole handoff it describes in one pass. Not auto-loaded, to save tokens.
+
+# Notebook editor: cloud coordinator handoff (2026-12-20)
+
+@docs/NOTEBOOK-CLOUD-HANDOFF.md
