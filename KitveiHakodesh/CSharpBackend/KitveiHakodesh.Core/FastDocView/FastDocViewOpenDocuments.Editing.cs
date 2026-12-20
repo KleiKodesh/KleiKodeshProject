@@ -648,6 +648,10 @@ public sealed partial class FastDocViewOpenDocuments
             int[]? undoneBlocks = null;      // one undo / redo step of an edit in place: the blocks it changed (told by that step)
             bool recovered = false, dropped = false;
             DocxEditOutcome outcome = default;
+            // the timing log only: whether a one-step undo / redo takes back a Replace All, and the block count before it
+            bool replaceStep = LogsEditTimings && (args.Action is "replacePlain" or "replaceEach"
+                || args.Action is "undo" or "redo" && args.Steps <= 1 && (args.Action == "undo" ? docx.EditSteps(1).Undo : docx.EditSteps(1).Redo) is [{ Kind: DocxEditStepKind.Replace }]);
+            int countBefore = replaceStep ? docx.BlockCount : -1;
             switch (args.Action)
             {
                 case "start":
@@ -854,13 +858,17 @@ public sealed partial class FastDocViewOpenDocuments
                 }
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
             }
+            int[]? told = args.Action is "undo" or "redo" ? undoneBlocks : outcome.ChangedBlocks;
+            // why the page lays out a whole range after a Replace All (or its undo / redo, journal-replayed steps alike): no block list told
+            if (replaceStep && told is null && (args.Action is "undo" or "redo" ? caret >= 0 : outcome.Changed))
+                Console.Error.WriteLine($"[edit-timing] service {args.Action}: no changed blocks told ({(docx.BlockCount != countBefore ? $"paragraphs added or removed: {countBefore} -> {docx.BlockCount}" : $"more than {DocxEditOutcome.MaxChangedBlockRanges} changed block ranges")}): the page lays out the whole range");
             return new FastDocViewEditResult
             {
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
                 // one undo / redo step of an edit in place tells its blocks as the edit did (several steps: their whole range)
-                ChangedBlocks = args.Action is "undo" or "redo" ? undoneBlocks : outcome.ChangedBlocks, HasListItem = outcome.HasListItem,
+                ChangedBlocks = told, HasListItem = outcome.HasListItem,
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
