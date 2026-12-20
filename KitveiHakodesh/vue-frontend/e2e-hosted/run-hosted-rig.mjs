@@ -32,6 +32,7 @@ import { runTwoHostsChecks } from './two-hosts-scenario.mjs'
 import { runNotebookChecks } from './notebook-scenario.mjs'
 import { fileEditingScenario } from './file-editing-scenario.mjs'
 import { runReplaceSpeed } from './replace-speed-scenario.mjs'
+import { runPageLayoutChecks } from './page-layout-scenario.mjs'
 import { runUserSpaceChecks, runServiceBannerChecks, cleanupSetupStub } from './userspace-scenario.mjs'
 import { runPdfGlyphDesktopChecks } from './pdf-glyph/pdf-glyph-desktop.mjs'
 
@@ -76,7 +77,9 @@ const pdfGlyphDir = pdfGlyphOpt && path.resolve(pdfGlyphOpt)
 // --replace-speed <file.docx> [--find <text> --replace <text>] [--profile <file.cpuprofile>]: Replace All, undo, redo timed (replace-speed-scenario.mjs)
 const replaceSpeed = option('--replace-speed', null)
 if (flag('--replace-speed') && !replaceSpeed) throw new Error('--replace-speed needs a .docx')
-const noFileLaunch = !!replaceSpeed || notebook || fileEditing || userspace || !!pdfGlyphDir
+// --page-layout: Layout > Page Setup (Margins, Orientation, Size) on 50,000 paragraphs in the Pages view (page-layout-scenario.mjs)
+const pageLayout = flag('--page-layout')
+const noFileLaunch = !!replaceSpeed || pageLayout || notebook || fileEditing || userspace || !!pdfGlyphDir
 // --require-all: a check that could not run here (NOT-CHECKED) fails the run (CI: every check must run)
 const requireAll = flag('--require-all')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
@@ -456,6 +459,7 @@ async function main() {
   const ownFiles = fileEditing ? fileEditingScenario({ check, waitFor, root, frontendDir, dataDir: serviceBuildDir }) : null
   await attachAndRun(port, async (page, consoleErrors) => {
     if (replaceSpeed) await runReplaceSpeed({ page, check, waitFor, root, log, doc: path.resolve(replaceSpeed), find: option('--find', 'שבת'), replace: option('--replace', 'קקק'), profileTo: option('--profile', null) })
+    else if (pageLayout) await runPageLayoutChecks({ page, check, waitFor, root, log, frontendDir })
     else if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log })
     else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })
     else if (userspace) await runUserSpaceChecks({ page, check, waitFor, log, consoleErrors, hostRelease: hostConfig === 'Release' })
@@ -556,7 +560,7 @@ async function attachAndRun(port, run) {
     page.on('console', (m) => { if (m.type() === 'error') { const at = m.location(); consoleErrors.push(m.text() + (at?.url ? `  @ ${at.url}:${at.lineNumber}` : '')) } })
     page.on('pageerror', (e) => consoleErrors.push(e.stack || String(e)))
     // the notebook run prints the whole page console into the log
-    if (replaceSpeed || notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
+    if (replaceSpeed || pageLayout || notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
     await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
     // a fresh profile shows the first-run wizard over everything: seed the two settings it checks
     // (settingsStore app.setupDone / app.termsAccepted under the persistence prefix) and reload once

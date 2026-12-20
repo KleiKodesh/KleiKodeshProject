@@ -118,6 +118,8 @@ export type FastDocViewEditAction =
   | { action: 'insertNote'; block: number; offset: number; noteKind?: FastDocViewNoteKind }
   /** Word's "Footnote and Endnote" dialog, whole document: every section's notes of `noteKind` get these properties, one undo step */
   | ({ action: 'noteProperties'; noteKind: FastDocViewNoteKind } & FastDocViewNoteKindPropertiesFields)
+  /** Layout > Margins / Orientation / Size: the sections of blocks block..endBlock get this paper and these margins (twips), one undo step */
+  | { action: 'pageSetup'; block: number; endBlock: number; pageSetup: FastDocViewPageSetup }
   /** the note referenced `ordinal`-th in paragraph `block` (body order, both kinds) edited where it is drawn: `noteEdits` in order, one undo step */
   | { action: 'note'; block: number; ordinal: number; noteId: number; noteEdits: FastDocViewNoteEdit[] }
   /** that reference deleted, and its note with it */
@@ -169,6 +171,28 @@ export interface FastDocViewNoteProperties {
 export const DEFAULT_NOTE_PROPERTIES: FastDocViewNoteProperties = {
   footnote: { position: 'pageBottom', format: 'decimal', start: 1, restart: 'continuous' },
   endnote: { position: 'docEnd', format: 'lowerRoman', start: 1, restart: 'continuous' },
+}
+
+/** A section's paper and margins in twips (Word's Page Setup dialog): the turned size for a landscape page, as Word writes it. */
+export interface FastDocViewPageSetup {
+  pageWidth: number
+  pageHeight: number
+  isLandscape: boolean
+  top: number
+  right: number
+  bottom: number
+  left: number
+  header: number
+  footer: number
+  gutter: number
+}
+
+/** Word's new document (a section without w:pgSz / w:pgMar reads as this, FastDocView DocxPageSetup.Default): Letter, 1 in margins. */
+export const DEFAULT_PAGE_SETUP: FastDocViewPageSetup = { pageWidth: 12240, pageHeight: 15840, isLandscape: false, top: 1440, right: 1440, bottom: 1440, left: 1440, header: 720, footer: 720, gutter: 0 }
+
+/** The page setup of the section holding block `block`. */
+export async function fastDocViewPageSetup(documentId: string, block: number): Promise<FastDocViewPageSetup> {
+  return (await serviceCall<FastDocViewPageSetup>('fastDocViewPageSetup', { documentId, block }))!
 }
 
 export async function fastDocViewNoteProperties(documentId: string): Promise<FastDocViewNoteProperties> {
