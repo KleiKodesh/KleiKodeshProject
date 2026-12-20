@@ -5,18 +5,17 @@ namespace KitveiHakodeshService.Ipc;
 
 /// <summary>
 /// Startup timing of the pipe requests, for the speed rig (e2e-hosted/speed-audit.mjs): per request,
-/// in ms since the process started, when its connection was accepted, when its handler began, when
+/// in wall-clock Unix ms (to line up with the page's and the host relay's [ipc-relay] times), when its connection was accepted, when its handler began, when
 /// the request was read, answered and written, and how many were in the dispatcher at once. One line
 /// each in logs\service.log ("[ipc-timing]"), for the first <see cref="MaxRequests"/> requests only.
 /// </summary>
 internal static class IpcTiming
 {
-    private const int MaxRequests = 300;
-    private static readonly DateTime ProcessStartUtc = Process.GetCurrentProcess().StartTime.ToUniversalTime();
+    private const int MaxRequests = 3000;
     private static int _logged;
     private static int _inDispatch;
 
-    public static double Now() => (DateTime.UtcNow - ProcessStartUtc).TotalMilliseconds;
+    public static double Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
     public static void Log(string what) => ServiceFileLog.Log($"[ipc-timing] {what} at {Now():F0} ms");
 

@@ -269,7 +269,10 @@ function noteStartupCall(op: string, t0: number): void {
 async function serviceCallCore<T>(op: string, args: object, signal?: AbortSignal): Promise<T> {
   const t0 = performance.now()
   console.debug(`[service] -> ${op}`, args)
-  const res = await postRpc('/rpc', encodeRequest(op, args), signal)
+  // Hosted: the op rides in the URL so the host's relay can name it in its timing log (RelayTiming).
+  // Not in dev: the service's own HTTP host matches the path with its query.
+  const path = typeof window.__webviewAction === 'function' ? `/rpc?op=${encodeURIComponent(op)}` : '/rpc'
+  const res = await postRpc(path, encodeRequest(op, args), signal)
   if (!res.ok) {
     const msg = `service '${op}' failed: ${res.status} ${res.statusText}`
     console.error(`[service] ${msg}\n${await res.text().catch(logged('serviceClient: res.text', ''))}`)

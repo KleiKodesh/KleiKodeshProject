@@ -186,7 +186,7 @@ async function timeStartup(side, wordPane = false) {
     record(stage + 'first usable UI (contentReady)', side.name, at(p.contentReady))
     record(stage + 'service calls before contentReady (count)', side.name, p.startupCalls)
     // Each call the startup made before contentReady (ms from navigation, duration), and per op its time.
-    console.log(`CALLS ${stage}${side.name}: ` + p.calls.map((c) => `${c.op}@${c.at}+${c.ms}`).join(' '))
+    console.log(`CALLS ${stage}${side.name} (page timeOrigin ${Math.round(p.timeOrigin)} Unix ms): ` + p.calls.map((c) => `${c.op}@${c.at}+${c.ms}`).join(' '))
     for (const c of p.calls) record(stage + 'call ' + c.op + ' (ms)', side.name, c.ms)
   } finally {
     await browser.close().catch(() => {})
