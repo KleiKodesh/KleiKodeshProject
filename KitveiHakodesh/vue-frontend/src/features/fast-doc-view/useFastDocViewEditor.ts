@@ -21,7 +21,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import {
-  FAST_DOC_VIEW_EDIT_REFUSED, NO_EDIT_HISTORY,
+  FAST_DOC_VIEW_EDIT_REFUSED, NO_EDIT_HISTORY, DEFAULT_PAGE_SETUP, type FastDocViewPageSetup,
   type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
@@ -2046,6 +2046,38 @@ export function useFastDocViewEditor(options: {
     })
   }
 
+  /** The blocks the selection runs over (select all: the whole document), else the caret's block; null with neither. */
+  function selectedBlocks(): [number, number] | null {
+    const edge = (end: Edge) => end === 'documentStart' ? 0 : end === 'documentEnd' ? Math.max(0, count() - 1) : end.block
+    if (virtual) return [Math.min(edge(virtual.start), edge(virtual.end)), Math.max(edge(virtual.start), edge(virtual.end))]
+    const places = selectionPlaces()
+    if (places) return [Math.min(places[0].block, places[1].block), Math.max(places[0].block, places[1].block)]
+    const caret = caretPlace.value ?? lastCaret
+    return caret ? [caret.block, caret.block] : null
+  }
+
+  /** The page setup of the section of the selection's first block (Layout > Margins / Orientation / Size light the current one). */
+  function pageSetupHere(): Promise<FastDocViewPageSetup> {
+    const blocks = selectedBlocks()
+    return session.pageSetup?.(blocks?.[0] ?? 0) ?? Promise.resolve(DEFAULT_PAGE_SETUP)
+  }
+
+  /**
+   * Layout > Margins / Orientation / Size, as Word applies its galleries: the sections the selection runs over (the caret's
+   * section) get `change(current)` - the current setup read from the section of the first block, after the edits before - one
+   * undo step, in its turn.
+   */
+  function setPageSetup(change: (current: FastDocViewPageSetup) => FastDocViewPageSetup): void {
+    const blocks = selectedBlocks() ?? [0, 0]
+    run(async () => {
+      const current = await (session.pageSetup?.(blocks[0]) ?? Promise.resolve(DEFAULT_PAGE_SETUP))
+      const next = change(current)
+      if (JSON.stringify(next) !== JSON.stringify(current) || blocks[1] !== blocks[0])
+        await editHere({ action: 'pageSetup', block: blocks[0], endBlock: blocks[1], pageSetup: next })
+      return null
+    })
+  }
+
   /**
    * Word's Next / Previous Footnote (Endnote) inside the caret's row: the caret put just before the first reference mark
    * of `kind` after the caret (forward) or the last one before it - compared as DOM positions, so a mark the caret stands
@@ -3318,6 +3350,8 @@ export function useFastDocViewEditor(options: {
     editNote,
     undoInNote,
     setNoteProperties,
+    pageSetupHere,
+    setPageSetup,
     caretToNoteReferenceInRow,
     caretToNoteReference,
     /** The caret put at `place` once its row is drawn (a dialog closed: the caret back where it was). */

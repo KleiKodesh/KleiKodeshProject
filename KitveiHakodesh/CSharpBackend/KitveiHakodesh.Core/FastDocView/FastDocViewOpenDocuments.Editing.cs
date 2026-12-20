@@ -39,6 +39,9 @@ public sealed class FastDocViewEditArgs
     public int NoteStart { get; set; } = 1;
     /// <summary>"noteProperties": "continuous", "eachSect" or "eachPage".</summary>
     public string? NoteRestart { get; set; }
+    /// <summary>"pageSetup" (Word's Layout tab Margins / Orientation / Size): the sections of blocks <see cref="Block"/>..<see cref="EndBlock"/>
+    /// get this paper and these margins (twips; FastDocView DocxSetPageSetup), one undo step.</summary>
+    public FastDocViewPageSetup? PageSetup { get; set; }
     public int Block { get; set; }
     public int Offset { get; set; }
     public int Length { get; set; }
@@ -227,6 +230,30 @@ public sealed class FastDocViewNoteProperties
 {
     public FastDocViewNoteKindProperties Footnote { get; set; } = new();
     public FastDocViewNoteKindProperties Endnote { get; set; } = new();
+}
+
+/// <summary>A section's paper and margins in twips (Word's Page Setup dialog; FastDocView DocxPageSetup).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPageSetup
+{
+    public int PageWidth { get; set; }
+    public int PageHeight { get; set; }
+    public bool IsLandscape { get; set; }
+    public int Top { get; set; }
+    public int Right { get; set; }
+    public int Bottom { get; set; }
+    public int Left { get; set; }
+    public int Header { get; set; }
+    public int Footer { get; set; }
+    public int Gutter { get; set; }
+}
+
+/// <summary>fastDocViewPageSetup: the page setup of the section holding <see cref="Block"/>.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPageSetupArgs
+{
+    public string DocumentId { get; set; } = "";
+    public int Block { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -783,6 +810,16 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = -1;
                     break;
                 }
+                case "pageSetup":
+                {
+                    FastDocViewPageSetup page = args.PageSetup ?? throw new ArgumentException("A page setup edit carries its page setup.", nameof(args));
+                    int firstSection = docx.SectionOfBlock(Math.Min(args.Block, args.EndBlock)), lastSection = docx.SectionOfBlock(Math.Max(args.Block, args.EndBlock));
+                    var setup = new DocxSetPageSetup(firstSection, lastSection, page.PageWidth, page.PageHeight, page.IsLandscape,
+                                                     page.Top, page.Right, page.Bottom, page.Left, page.Header, page.Footer, page.Gutter);
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(0, setup));
+                    caret = -1;
+                    break;
+                }
                 case "noteText":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetNoteText(args.Ordinal, args.Lines is { Length: > 0 } noteLines ? noteLines : [""], args.NoteId)));
                     caret = outcome.Changed ? args.Block : -1;
@@ -1009,6 +1046,19 @@ public sealed partial class FastDocViewOpenDocuments
                 Restart = properties.Restart switch { WordDocumentNoteRestart.EachSection => "eachSect", WordDocumentNoteRestart.EachPage => "eachPage", _ => "continuous" },
             };
             return new FastDocViewNoteProperties { Footnote = Of(docx.NoteProperties(WordDocumentNoteKind.Footnote)), Endnote = Of(docx.NoteProperties(WordDocumentNoteKind.Endnote)) };
+        });
+
+    /// <summary>The page setup of the section holding a block (Word's Layout tab shows which preset is current; the Page Setup dialog opens on it).</summary>
+    public FastDocViewPageSetup PageSetup(FastDocViewPageSetupArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            DocxWindowedDocument docx = Editable(document);
+            DocxPageSetup setup = docx.PageSetup(docx.SectionOfBlock(args.Block));
+            return new FastDocViewPageSetup
+            {
+                PageWidth = setup.PageWidth, PageHeight = setup.PageHeight, IsLandscape = setup.IsLandscape, Top = setup.Top, Right = setup.Right,
+                Bottom = setup.Bottom, Left = setup.Left, Header = setup.Header, Footer = setup.Footer, Gutter = setup.Gutter,
+            };
         });
 
     /// <summary>The plain text of a note (one line per note paragraph), for the page's note editor.</summary>

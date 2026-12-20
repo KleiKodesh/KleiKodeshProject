@@ -549,6 +549,14 @@ defineExpose({
     shown.onDirtyMeasured ??= dirtyMeasured
     await shown.blocksChangedInPlace(pairs)
   },
+  /** Sections' page setup changed (the source holds the new sections): their blocks laid out again, the shown pages now, the rest when idle (PagedView.sectionsChanged). */
+  sectionsChanged: async (pairs: readonly number[]) => {
+    const shown = view.value
+    if (!shown) return
+    layoutSaved = false
+    shown.onDirtyMeasured ??= dirtyMeasured
+    await shown.sectionsChanged(pairs)
+  },
   /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */
   hostElement: () => host.value,
   state: () => view.value && { ...view.value.state(), idleSteps: view.value.idleSteps },
