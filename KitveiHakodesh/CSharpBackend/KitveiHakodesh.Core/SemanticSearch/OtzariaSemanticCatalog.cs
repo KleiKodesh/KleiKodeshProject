@@ -137,7 +137,7 @@ public static class OtzariaSemanticCatalog
         if (Encoding.UTF8.GetByteCount(raw) > 262144) throw new FormatException("Catalogue too large");
         using var doc = JsonDocument.Parse(raw);
         var json = doc.RootElement;
-        if (json.ValueKind != JsonValueKind.Object || !IsInt(json, "schemaVersion", out int schema) || schema != 1
+        if (json.ValueKind != JsonValueKind.Object || !NumberIs(json, "schemaVersion", 1)
             || !IsInt(json, "revision", out int revision) || revision < 1
             || !json.TryGetProperty("profiles", out var list) || list.ValueKind != JsonValueKind.Array || list.GetArrayLength() > 16
             || (json.TryGetProperty("replaceLegacySelection", out var rl) && rl.ValueKind is not (JsonValueKind.True or JsonValueKind.False or JsonValueKind.Null)))
@@ -163,7 +163,7 @@ public static class OtzariaSemanticCatalog
     private static readonly HashSet<string> BundledFamilies = new(StringComparer.Ordinal)
     {
         "otzaria/Meivin-Embed-QA491-native256",
-        "otzaria/Pardes-QA491-compact",
+        "otzaria/Pardes-QA491-int8-384",
         "ArieLLL123/judaic-semantic-round2-onnx-zayit@1ec8dc68888bcea774ae9f735b2fe7cd9dc7f3ca",
     };
 
@@ -196,11 +196,11 @@ public static class OtzariaSemanticCatalog
             ? pk.EnumerateArray().Where(q => Str(q, "quantization") == "int8").Select(q => Str(q, "checksum")).FirstOrDefault() : null;
         if (!identity.TryGetProperty("chunking_identity", out var ci) || !ci.TryGetInt64(out long chunking)
             || !KnownRecipes.TryGetValue(chunking, out var recipe)
-            || !IsInt(identity, "normalization_version", out int norm) || norm != recipe.Item1
-            || !IsInt(identity, "embedding_text_version", out int text) || text != recipe.Item2
+            || !NumberIs(identity, "normalization_version", recipe.Item1)
+            || !NumberIs(identity, "embedding_text_version", recipe.Item2)
             || !IsInt(identity, "embedding_dim", out int dim) || dim is < 1 or > 4096
-            || !IsInt(identity, "max_tokens", out int maxTokens) || maxTokens != 512
-            || !IsInt(identity, "query_max_tokens", out int queryTokens) || queryTokens != 128
+            || !NumberIs(identity, "max_tokens", 512)
+            || !NumberIs(identity, "query_max_tokens", 128)
             || Str(identity, "pooling") != "in-graph" || int8 == null)
             throw new FormatException("Unsupported catalogue model contract");
         string prefix = Str(json, "vectorReleasePrefix") is { } pre && Regex.IsMatch(pre, "^vectors-[a-z0-9][a-z0-9-]*-$", RegexOptions.CultureInvariant)
@@ -209,7 +209,8 @@ public static class OtzariaSemanticCatalog
         if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) || uri.Scheme != "https" || uri.Host != "github.com" || uri.Port != 443
             || uri.Query.Length > 0 || uri.Fragment.Length > 0 || uri.UserInfo.Length > 0)
             throw new FormatException("Untrusted catalogue artifact origin");
-        string[] segments = uri.AbsolutePath.Trim('/').Split('/');
+        // Dart's Uri.pathSegments: split after the leading '/' (a trailing '/' makes an empty last segment), each decoded.
+        string[] segments = uri.AbsolutePath[1..].Split('/').Select(Uri.UnescapeDataString).ToArray();
         if (segments.Length != 5 || string.Join('/', segments.Take(4)) != "Otzaria/otzaria-semantic-search/releases/download"
             || !Regex.IsMatch(segments[4], "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}$", RegexOptions.CultureInvariant)
             || segments[4].Contains("..", StringComparison.Ordinal) || segments[4] == "latest")
@@ -244,13 +245,17 @@ public static class OtzariaSemanticCatalog
             throw new FormatException("Catalogue files disagree with model identity");
         var files = new List<(string, long, string)> { graph, tokenizer, identityFile, license };
         if (notice != null) files.Add(notice.Value);
-        return new Profile(id, label, raw, family, prefix, baseUrl.TrimEnd('/') + "/", graph, files.ToArray(), norm, text);
+        return new Profile(id, label, raw, family, prefix, baseUrl.TrimEnd('/') + "/", graph, files.ToArray(), recipe.Item1, recipe.Item2);
     }
 
     private static string Hex(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
     private static string? Str(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+
+    /// <summary>Otzaria's <c>json[name] != want</c> negated: Dart's num equality, so 4.0 equals 4.</summary>
+    private static bool NumberIs(JsonElement e, string name, int want) =>
+        e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetDouble(out double d) && d == want;
 
     private static bool IsInt(JsonElement e, string name, out int value)
     {

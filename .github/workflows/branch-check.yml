@@ -16,7 +16,7 @@ jobs:
         with: { dotnet-version: '10.0.x' }
       - name: Build the service (Debug)
         run: dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService -c Debug -v q -nologo
-      # Quick selftests on synthetic files (seconds): user notes shared with Otzaria, library-switch merge.
+      # Quick selftests on synthetic files (seconds): user notes shared with Otzaria, library-switch merge, semantic catalog parity with the engine's Dart reader.
       - name: User notes selftests
         shell: bash
         run: |
@@ -25,6 +25,7 @@ jobs:
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --shared-data-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --line-phrase-selftest KitveiHakodesh/vue-frontend/src/utils/searchPhrase.cases.json
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --semantic-pack-selftest
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --semantic-catalog-parity
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - name: Type check the frontend
