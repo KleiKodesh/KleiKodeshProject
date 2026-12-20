@@ -150,6 +150,18 @@ public static class FastDocViewNotebookStartCheck
         Expect(undone.ChangedBlocks is { } u && u.SequenceEqual(expected), $"its undo tells the same blocks ({undone.ChangedBlocks?.Length ?? -1} numbers)");
         FastDocViewEditResult redone = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "redo" });
         Expect(redone.ChangedBlocks is { } r && r.SequenceEqual(expected), $"its redo tells them too ({redone.ChangedBlocks?.Length ?? -1} numbers)");
+
+        // a typing step, then a second Replace All over the same blocks; undone one by one, each step tells its own blocks
+        documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "text", Block = 1, Offset = 0, Length = 0, Text = "q" });
+        FastDocViewEditResult second = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "replacePlain", Block = 0, Offset = 0,
+            EndBlock = started.BlockCount - 1, EndOffset = int.MaxValue, Query = "X", Text = "Y" });
+        Expect(second.ChangedBlocks is { } s2 && s2.SequenceEqual(expected), $"a second Replace All tells the same blocks ({second.ChangedBlocks?.Length ?? -1} numbers)");
+        FastDocViewEditResult undoSecond = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
+        Expect(undoSecond.ChangedBlocks is { } a && a.SequenceEqual(expected), $"its undo tells them ({undoSecond.ChangedBlocks?.Length ?? -1} numbers)");
+        FastDocViewEditResult undoTyping = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
+        Expect(undoTyping.ChangedBlocks is null, "the typing step's undo tells no Replace All blocks (its own block is redrawn)");
+        FastDocViewEditResult undoFirst = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
+        Expect(undoFirst.ChangedBlocks is { } b && b.SequenceEqual(expected), $"then the first Replace All's undo tells its blocks ({undoFirst.ChangedBlocks?.Length ?? -1} numbers)");
         Console.WriteLine(failures == 0 ? "Replace All undo / redo selftest: all ok" : $"Replace All undo / redo selftest: {failures} FAILED");
         return failures == 0 ? 0 : 1;
     }
