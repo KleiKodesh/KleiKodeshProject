@@ -25,13 +25,11 @@ export const dbReady = ref(true)
 
 /** Ask the service whether the resolved seforim DB exists; updates `dbReady`. */
 export async function probeDbReady(): Promise<boolean> {
-  try {
-    const { serviceCall } = await import('./serviceClient')
-    const info = await serviceCall<{ path: string; exists: boolean }>('getSeforimDbPath')
-    dbReady.value = !!info?.exists
-  } catch {
-    /* service unreachable — leave the optimistic value; the data calls will report it */
-  }
+  // Shared with any other caller asking at the same moment (getDbPathInfo).
+  const { getDbPathInfo } = await import('./bridge')
+  const info = await getDbPathInfo()
+  // null = service unreachable: leave the optimistic value; the data calls will report it.
+  if (info) dbReady.value = !!info.exists
   return dbReady.value
 }
 

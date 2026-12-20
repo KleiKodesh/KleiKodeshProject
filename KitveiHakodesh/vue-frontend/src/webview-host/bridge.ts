@@ -1845,13 +1845,15 @@ export async function waitForServiceRestart(timeoutMs = 30_000): Promise<void> {
 }
 
 /** Current seforim DB path (+ whether user-set and whether the file exists). */
-export async function getDbPathInfo(): Promise<DbPathInfo | null> {
-  try {
-    return await serviceCall<DbPathInfo>('getSeforimDbPath')
-  } catch {
-    return null
-  }
+export function getDbPathInfo(): Promise<DbPathInfo | null> {
+  // Callers that ask at the same moment (at startup: probeDbReady and the service banner's
+  // first check) share one call; the next ask after it answers makes a fresh one.
+  dbPathInfoInFlight ??= serviceCall<DbPathInfo>('getSeforimDbPath')
+    .catch(() => null)
+    .finally(() => { dbPathInfoInFlight = null })
+  return dbPathInfoInFlight
 }
+let dbPathInfoInFlight: Promise<DbPathInfo | null> | null = null
 
 /**
  * Hosted only: whether the product's Windows service is NOT the one serving right now (a
