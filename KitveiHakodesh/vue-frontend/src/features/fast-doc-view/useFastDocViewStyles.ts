@@ -43,11 +43,11 @@ export interface FastDocViewStyles {
 export const NOTEBOOK_QUICK_STYLES: FastDocViewQuickStyle[] = [
   { id: 'Normal', name: 'Normal', apply: 'Normal', isDefault: true, sizeHalfPoints: 0, bold: false, italic: false, underline: false, allCaps: false, color: null, fontName: null },
   ...[1, 2, 3].map((level): FastDocViewQuickStyle => ({
-    id: null, name: `heading ${level}`, apply: `Heading${level}`, isDefault: false, sizeHalfPoints: [48, 36, 28][level - 1] ?? 28,
+    id: null, name: `heading ${level}`, apply: `Heading${level}`, isDefault: false, sizeHalfPoints: [56, 44, 36][level - 1] ?? 36,
     bold: true, italic: false, underline: false, allCaps: false, color: null, fontName: 'Heebo',
   })),
-  { id: null, name: 'Title', apply: 'Title', isDefault: false, sizeHalfPoints: 56, bold: false, italic: false, underline: false, allCaps: false, color: null, fontName: null },
-  { id: null, name: 'Subtitle', apply: 'Subtitle', isDefault: false, sizeHalfPoints: 28, bold: false, italic: false, underline: false, allCaps: false, color: '595959', fontName: null },
+  { id: null, name: 'Title', apply: 'Title', isDefault: false, sizeHalfPoints: 64, bold: false, italic: false, underline: false, allCaps: false, color: null, fontName: null },
+  { id: null, name: 'Subtitle', apply: 'Subtitle', isDefault: false, sizeHalfPoints: 32, bold: false, italic: false, underline: false, allCaps: false, color: '595959', fontName: null },
 ]
 
 /** The entry a paragraph of style `styleId` shows lit: by id; a paragraph without a known style is the default's. */

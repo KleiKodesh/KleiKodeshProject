@@ -49,7 +49,7 @@ internal static class NotebookTemplate
     };
 
     // The book view's defaults (settingsStore.ts DEFAULTS, lines view): text Frank Ruehl Libre at 120% of the page's 13 px
-    // (15.6 px = 11.7 pt), but the text is 14 pt (user, 2026-12-20), headings Heebo bold at the browser's sizes (h1-h6: 2, 1.5, 1.17, 1,
+    // (15.6 px = 11.7 pt), but the text is 14 pt (user, 2026-12-20), headings Heebo bold, each above the text (h1-h6: 28, 22, 18, 16, 15, 14 pt; was the browser's 2, 1.5, 1.17, 1,
     // 0.83, 0.67 em), a line under h1. Notes are 10 pt in the text's font (FastDocView's DocxNoteEditor): the commentary's
     // default, the same font at 100% (13 px = 9.75 pt).
     public const string TextFont = "Frank Ruehl Libre";
@@ -57,7 +57,7 @@ internal static class NotebookTemplate
     private const int TextHalfPoints = 28;
 
     /// <summary>Heading <paramref name="level"/>'s size in half points.</summary>
-    public static int HeadingHalfPoints(int level) => level switch { 1 => 48, 2 => 36, 3 => 28, 4 => 24, 5 => 20, _ => 16 };
+    public static int HeadingHalfPoints(int level) => level switch { 1 => 56, 2 => 44, 3 => 36, 4 => 32, 5 => 30, _ => 28 };
 
     private static string Fonts(string name) => $"<w:rFonts w:ascii=\"{name}\" w:hAnsi=\"{name}\" w:cs=\"{name}\"/>";
 
@@ -74,7 +74,7 @@ internal static class NotebookTemplate
                + $"<w:rPr>{Fonts(HeadingFont)}<w:b/><w:bCs/><w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/></w:rPr></w:style>";
     }
 
-    public const int TitleHalfPoints = 56, SubtitleHalfPoints = 28;
+    public const int TitleHalfPoints = 64, SubtitleHalfPoints = 32;
     public const string SubtitleColor = "595959";
 
     /// <summary>Word's built-in "Title" and "Subtitle" (no outline level: not in the table of contents): big and plain, and under it small, grey and spaced out, in the text's font.</summary>
