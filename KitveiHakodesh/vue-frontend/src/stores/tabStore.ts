@@ -18,6 +18,7 @@ import {
 } from './tabStatePersistence'
 import { getLastReadPos, setLastReadPos } from './bookLastRead'
 import { useLocalFileStore } from './localFileStore'
+import { bookTitle } from './bookSummaries'
 import { trackTabFileRegistrations } from './tabFileRegistrations'
 import { clearSettingsViewState } from '@/features/settings/settingsViewMemory'
 import {
@@ -633,13 +634,16 @@ export const useTabStore = defineStore('tabs', () => {
 
   /**
    * Splits `hostId` (the split button, Ctrl+\, the tab menu): the second pane shows what it showed
-   * when this tab's split was last closed (`lastSplit`), else a home page.
+   * when this tab's split was last closed (`lastSplit`), else a notebook's own book, else a home page.
    */
   function splitTab(hostId: string): string {
     const existing = splitPaneOf(hostId)
     if (existing) return existing.id
-    const last = tabs.value.find((t) => t.id === hostId)?.lastSplit
+    const host = tabs.value.find((t) => t.id === hostId)
+    const last = host?.lastSplit
     if (last?.entry?.route) openSplitPaneFrom(hostId, last)
+    else if (host?.route === '/notebooks' && host.bookId !== undefined)
+      openSplitPane(hostId, { title: bookTitle(host.bookId), route: '/book-view', bookId: host.bookId })
     else openSplitPane(hostId, { title: t('stores.tabTitle.home'), route: '/' })
     const id = splitPaneOf(hostId)?.id ?? ''
     if (id) setKeyPane(id)
