@@ -838,11 +838,20 @@ public sealed partial class FastDocViewOpenDocuments
                 case "undo": caret = StepThrough(args.Steps, docx.Undo); break;
                 case "redo": caret = StepThrough(args.Steps, docx.Redo); break;
                 case "flush":
+                {
+                    long flushStart = System.Diagnostics.Stopwatch.GetTimestamp();
                     docx.FlushJournalToDisk();
+                    long journaled = System.Diagnostics.Stopwatch.GetTimestamp();
                     // the edits are safe in the journal already: an original that cannot be copied now is tried at the next flush
                     try { docx.KeepOriginal(); }
                     catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { HandledErrorLog.Report("Keeping the original of an edited document", exception); }
+                    if (LogsEditTimings)
+                    {
+                        double Ms(long ticks) => ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                        Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={Ms(journaled - flushStart):0.0}ms keepOriginal={Ms(System.Diagnostics.Stopwatch.GetTimestamp() - journaled):0.0}ms"));
+                    }
                     break;
+                }
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
             }
             return new FastDocViewEditResult
