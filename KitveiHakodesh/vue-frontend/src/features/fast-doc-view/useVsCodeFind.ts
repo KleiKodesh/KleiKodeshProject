@@ -411,9 +411,16 @@ export function useVsCodeFind(options: {
   async function applyAs(action: ReplaceAction, selectionAfter: FindRange | null): Promise<void> {
     isApplying = true
     try {
+      // the replace's own stages in the timing log: the edit, the edits queued behind it, the selection put back
+      let stage = performance.now()
       await options.replace(action)
+      editTiming(`${action.action}: edit made and drawn`, stage)
+      stage = performance.now()
       await options.settled()
+      editTiming(`${action.action}: queued edits settled`, stage)
+      stage = performance.now()
       if (selectionAfter) await options.select(selectionAfter, false)
+      editTiming(`${action.action}: selection put back`, stage)
     } finally { isApplying = false }
   }
   const replacing = (what: string, work: () => Promise<void>) => command(what, async () => {
