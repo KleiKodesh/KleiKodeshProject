@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using FtsLib.Index;
 using KitveiHakodesh.Core.SeforimDb;
+using KitveiHakodesh.Core.SeforimDbCatalog;
 using MessagePack;
 using SeforimSearch.Engine;
 
@@ -52,6 +53,9 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     {
         public LibraryCompletion? Session;
         public int? NotebookBookId;
+        public string ClueKey = "";
+        public string ClueWindow = "";
+        public SeforimDbCompletionClues.Clue Clue = SeforimDbCompletionClues.Clue.None;
         public DateTime LastUsed = DateTime.UtcNow;
         public CancellationTokenSource? Current;
         public readonly SemaphoreSlim Gate = new SemaphoreSlim(1, 1);
@@ -71,7 +75,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// than one continuation, the phrase too common so far, or the index not built. A newer
     /// request from the same editor cancels this one (throws <see cref="OperationCanceledException"/>).
     /// </summary>
-    public FtsCompleteResult Complete(FtsCompleteRequest request, SeforimDbQueries queries, CancellationToken ct)
+    public FtsCompleteResult Complete(FtsCompleteRequest request, SeforimDbQueries queries, SeforimDbCatalogIndex? catalog, CancellationToken ct)
     {
         var result = new FtsCompleteResult { Text = request.Text };
         CompletionRun run;
@@ -93,12 +97,22 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             {
                 var index = GetEngine().Index;
                 bool current = run.Session != null && run.Session.IsCurrent(index);
-                if (!current || run.NotebookBookId != request.NotebookBookId)
+                // the source named before the quote (read again only when those words change)
+                string window = SeforimDbCompletionClues.WindowOf(request.Text);
+                if (window != run.ClueWindow)
+                {
+                    run.Clue = SeforimDbCompletionClues.Read(window, catalog, mine.Token);
+                    run.ClueWindow = window;
+                }
+                if (!current || run.NotebookBookId != request.NotebookBookId || run.ClueKey != run.Clue.Key)
                 {
                     run.Dispose();
                     if (run.Session == null && !current) lock (_completions) _completionBaseRanks = null;   // the library may have changed
-                    run.Session = index.OpenCompletion(new CompletionOptions { Ranks = CompletionRanks(request.NotebookBookId, queries) });
+                    var notebook = request.NotebookBookId is int book ? queries.ReadCompletionNotebookRank(book) : null;
+                    var bases = _completionBaseRanks ??= queries.ReadCompletionBaseRanks();
+                    run.Session = index.OpenCompletion(new CompletionOptions { Ranks = BuildCompletionRanks(run.Clue, notebook, bases) });
                     run.NotebookBookId = request.NotebookBookId;
+                    run.ClueKey = run.Clue.Key;
                     if (run.Session == null) return result;
                 }
                 var found = run.Session.Complete(request.Text, mine.Token);
@@ -144,14 +158,21 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         }
     }
 
-    private List<CompletionRank> CompletionRanks(int? notebookBookId, SeforimDbQueries queries)
+    /// <summary>
+    /// The places to look in, best first: the books the text names before the quote, the book
+    /// groups it names ("תנן" the Mishna), the notebook's book and its commentaries, the base
+    /// books from the most basic down, then the whole library. <paramref name="baseRanks"/> is
+    /// <see cref="SeforimDbQueries.ReadCompletionBaseRanks"/>, whose order the clue groups index.
+    /// </summary>
+    public static List<CompletionRank> BuildCompletionRanks(SeforimDbCompletionClues.Clue clue, List<long>? notebook, List<List<long>> baseRanks)
     {
         var ranks = new List<CompletionRank>();
-        if (notebookBookId is int book)
-            ranks.Add(new CompletionRank { Books = queries.ReadCompletionNotebookRank(book) });
-        var bases = _completionBaseRanks ??= queries.ReadCompletionBaseRanks();
-        foreach (var group in bases)
-            ranks.Add(new CompletionRank { Books = group });
+        if (clue.Books.Count > 0) ranks.Add(new CompletionRank { Books = clue.Books.ToList() });
+        foreach (int g in clue.Groups)
+            if (g < baseRanks.Count && baseRanks[g].Count > 0) ranks.Add(new CompletionRank { Books = baseRanks[g] });
+        if (notebook != null) ranks.Add(new CompletionRank { Books = notebook });
+        foreach (var group in baseRanks)
+            if (group.Count > 0) ranks.Add(new CompletionRank { Books = group });
         ranks.Add(new CompletionRank());   // the whole library
         return ranks;
     }

@@ -1947,7 +1947,7 @@ public sealed class Dispatcher(
                 case "ftsComplete":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDbFullTextSearch.FtsCompleteRequest>(req.Args);
-                    try { return RpcResponse.Ok(MsgPack.Ser(fts.Coordinator.Complete(a, seforim.Queries, ct))); }
+                    try { return RpcResponse.Ok(MsgPack.Ser(fts.Coordinator.Complete(a, seforim.Queries, catalogToc.Coordinator.TryGetSearchableIndex(out var catalogIndex) ? catalogIndex : null, ct))); }
                     catch (OperationCanceledException) { return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.SeforimDbFullTextSearch.FtsCompleteResult { Text = a.Text })); }
                 }
 

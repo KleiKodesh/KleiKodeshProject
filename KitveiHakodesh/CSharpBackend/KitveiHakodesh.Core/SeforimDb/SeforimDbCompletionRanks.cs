@@ -19,7 +19,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>
         /// The base books (book.isBaseBook) of each group in <see cref="CompletionBaseRankRoots"/>,
-        /// in that order; a group the library does not have is left out. A few hundred ids in all.
+        /// in that order; a group the library does not have is an empty list (the positions stay fixed). A few hundred ids in all.
         /// </summary>
         public List<List<long>> ReadCompletionBaseRanks()
         {
@@ -30,9 +30,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             var ranks = new List<List<long>>();
             foreach (string title in CompletionBaseRankRoots)
             {
-                if (!roots.TryGetValue(title, out int root)) continue;
-                var books = db.ReadBaseBooksUnderCategory(root);
-                if (books.Count > 0) ranks.Add(books);
+                ranks.Add(roots.TryGetValue(title, out int root) ? db.ReadBaseBooksUnderCategory(root) : new List<long>());
             }
             return ranks;
         }
