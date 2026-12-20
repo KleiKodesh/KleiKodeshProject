@@ -618,14 +618,20 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       && (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole === true
     if (testWhole) (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole = false
     const whole = reopened || testWhole
-    // one undo / redo of an edit in place (a Replace All): the blocks it changed back, told as the edit told them (VS Code
-    // textModel._applyUndo / _applyRedo send the same content-change events as the edit) - every other page is kept
-    const undoneInPlace = !whole && !drawn && (action.action === 'undo' || action.action === 'redo') && (action.steps ?? 1) <= 1
-      && result.blockCount === before && result.changedBlocks && result.changedBlocks.length >= 2 ? result.changedBlocks : null
-    copy?.noteContentChanged(undoneInPlace
-      ? { kind: 'blocks', first: undoneInPlace[0]!, oldLast: undoneInPlace[undoneInPlace.length - 1]!, newLast: undoneInPlace[undoneInPlace.length - 1]!,
-          origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged, changedBlocks: undoneInPlace }
-      : !whole && last >= 0 && 'block' in action
+    // a step whose change stays in the one block the service names (a page setup - its section's w:sectPr - and its undo / redo):
+    // drawn as that block's edit in place, so the Pages view lays out only that section's pages again (shown first, the rest when idle)
+    const confined = !whole && !drawn && result.blockCount === before && result.changedBlocks?.length === 2
+      && (action.action === 'pageSetup' || action.action === 'undo' || action.action === 'redo') ? result.changedBlocks : null
+    if (confined) {
+      copy?.noteContentChanged({ kind: 'blocks', first: confined[0]!, oldLast: confined[1]!, newLast: confined[1]!, origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin,
+        notesChanged, renumbersLists: false, changedBlocks: confined })
+      await redrawRange(confined[0]!, confined[1]!, confined[1]!, views)
+      editTiming(`views redrawn ${action.action}`, told)
+      if (result.hasEdits) scheduleSave()
+      scheduleJournalToDisk()
+      return result
+    }
+    copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
           renumbersLists: action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps),
           changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }

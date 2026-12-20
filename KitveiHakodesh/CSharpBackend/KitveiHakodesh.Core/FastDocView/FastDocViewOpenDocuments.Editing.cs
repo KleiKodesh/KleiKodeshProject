@@ -883,6 +883,10 @@ public sealed partial class FastDocViewOpenDocuments
                 case "flush": flushed = docx; break;      // written to the disk below, outside the document's lock
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
             }
+            // one undo / redo of a page setup changed only its section's w:sectPr block (the step's returned block): told as that block,
+            // so the Pages view lays out that section's pages again, not the whole document
+            if (args.Action is "undo" or "redo" && args.Steps <= 1 && undoneBlocks is null && caret >= 0 && docx.LastUndoRedoKind == DocxEditStepKind.PageSetup)
+                undoneBlocks = [caret, caret];
             int[]? told = args.Action is "undo" or "redo" ? undoneBlocks : outcome.ChangedBlocks;
             // why the page lays out a whole range after a Replace All (or its undo / redo, journal-replayed steps alike): no block list told
             if (replaceStep && told is null && (args.Action is "undo" or "redo" ? caret >= 0 : outcome.Changed))
