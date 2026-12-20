@@ -861,7 +861,7 @@ public sealed partial class FastDocViewOpenDocuments
             int[]? told = args.Action is "undo" or "redo" ? undoneBlocks : outcome.ChangedBlocks;
             // why the page lays out a whole range after a Replace All (or its undo / redo, journal-replayed steps alike): no block list told
             if (replaceStep && told is null && (args.Action is "undo" or "redo" ? caret >= 0 : outcome.Changed))
-                Console.Error.WriteLine($"[edit-timing] service {args.Action}: no changed blocks told ({(docx.BlockCount != countBefore ? $"paragraphs added or removed: {countBefore} -> {docx.BlockCount}" : $"more than {DocxEditOutcome.MaxChangedBlockRanges} changed block ranges")}): the page lays out the whole range");
+                Console.Error.WriteLine($"[edit-timing] service {args.Action}: no changed blocks told ({(docx.BlockCount != countBefore ? $"paragraphs added or removed: {countBefore} -> {docx.BlockCount}" : args.Action is "undo" or "redo" ? $"the step holds no block list (it changed more than {DocxEditOutcome.MaxChangedBlockRanges} block ranges)" : $"more than {DocxEditOutcome.MaxChangedBlockRanges} changed block ranges")}): the page lays out the whole range");
             return new FastDocViewEditResult
             {
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
