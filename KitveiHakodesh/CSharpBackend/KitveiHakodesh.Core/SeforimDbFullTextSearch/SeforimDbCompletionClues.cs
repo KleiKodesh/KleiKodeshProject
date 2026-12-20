@@ -32,9 +32,6 @@ public static class SeforimDbCompletionClues
     /// <summary>Words typed with no opening quote mark: the last ones are taken as the quote.</summary>
     private const int QuoteWords = 6;
 
-    /// <summary>Longest span of window words searched in the catalog.</summary>
-    private const int MaxSpan = 4;
-
     private static readonly (string[] Words, int[] Groups)[] Fixed =
     {
         (new[] { "דכתיב", "כדכתיב", "כתיב", "שנאמר", "ככתוב", "שנא'", "דכתי'", "קרא" }, new[] { 0 }),
@@ -78,25 +75,64 @@ public static class SeforimDbCompletionClues
         var books = new List<long>();
         if (catalog != null)
         {
-            // the span nearest the quote first, longest first: "תוס' בכתובות" before "בכתובות"
-            for (int end = words.Count; end > 0 && books.Count == 0; end--)
-                for (int len = Math.Min(MaxSpan, end); len >= 1 && books.Count == 0; len--)
+            // a reference: the book's words right before a folio or chapter ("תוס' בכתובות ו.",
+            // "בשבת קכב·", "(בכורות ה, א)"), the one nearest the quote first; the catalog reads
+            // book + folio itself, as in the app's search box. Words with no folio name no book:
+            // a bare word matches some title too often to mean anything.
+            var raw = window.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            for (int at = raw.Length - 1; at > 0 && books.Count == 0; at--)
+            {
+                string? folio = FolioOf(raw[at], at + 1 < raw.Length ? raw[at + 1] : null);
+                if (folio == null) continue;
+                var before = new List<string>();
+                for (int i = at - 1; i >= 0 && before.Count < MaxBookWords; i--)
+                {
+                    string w = raw[i].Trim('(', '[', ',');
+                    if (w.Length == 0 || raw[i].EndsWith(')') || raw[i].EndsWith(':') || raw[i].EndsWith('.')
+                        || Fillers.Contains(w, StringComparer.Ordinal) || IsFixed(w)) break;
+                    before.Insert(0, w);
+                    if (raw[i].StartsWith('(')) break;
+                }
+                for (int len = before.Count; len >= 1 && books.Count == 0; len--)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var span = words.Skip(end - len).Take(len).ToList();
-                    if (span.All(IsFixedOrShort)) continue;
-                    foreach (string query in Variants(span))
+                    foreach (string name in Variants(before.Skip(before.Count - len).ToList()))
                     {
                         CatalogTocHit? hit;
-                        try { hit = catalog.Search(query, ct).FirstOrDefault(h => h.IsLiteral); }
+                        try { hit = catalog.Search(name + " " + folio, ct).FirstOrDefault(); }
                         catch (ObjectDisposedException) { return new Clue(books, groups, window); }   // catalog swapped: no book now
                         if (hit == null) continue;
                         books.Add(hit.BookId);
                         break;
                     }
                 }
+            }
         }
         return new Clue(books, groups, window);
+    }
+
+    /// <summary>Words naming a book, read before a folio.</summary>
+    private const int MaxBookWords = 3;
+
+    /// <summary>Words that end a book name read backward ("וע' תוס'", "וכ"כ הר"ן").</summary>
+    private static readonly string[] Fillers = { "ע'", "וע'", "ועי'", "עי'", "עיין", "ועיין", "כ'", "וכ'", "וכ\"כ", "וכן", "שם", "הנ\"ל", "ד\"ה", "סד\"ה", "בד\"ה" };
+
+    /// <summary>The folio or chapter a word gives, as the catalog reads it ("ו." -> "ו", "קכב·" ->
+    /// "קכב", "ה," before "א)" -> "ה א"), or null.</summary>
+    private static string? FolioOf(string word, string? next)
+    {
+        string w = word.TrimStart('(');
+        if (w.Length < 2) return null;
+        char mark = w[^1];
+        string letters = w[..^1];
+        if (letters.Length == 0 || letters.Length > 4 || !letters.All(c => c >= 'א' && c <= 'ת')) return null;
+        if (mark is '.' or ':' or '·') return letters;
+        if (mark == ',' && next != null)
+        {
+            string n = next.TrimEnd(')', ',', '.', ':');
+            if (n.Length is >= 1 and <= 3 && n.All(c => c >= 'א' && c <= 'ת')) return letters + " " + n;
+        }
+        return null;
     }
 
     /// <summary>The span as typed, and with the first word's joined prefix letter (ב ו ד כ ל ש)
@@ -109,10 +145,8 @@ public static class SeforimDbCompletionClues
             yield return string.Join(" ", new[] { first[1..] }.Concat(span.Skip(1)));
     }
 
-    /// <summary>A word that names no book by itself: a fixed clue word, or one or two letters
-    /// (a folio or chapter mark such as "ו." or "ד"ה").</summary>
-    private static bool IsFixedOrShort(string w) =>
-        w.Count(char.IsLetter) <= 2 || Fixed.Any(f => f.Words.Contains(w, StringComparer.Ordinal));
+    /// <summary>A fixed clue word ("תנן", "דכתיב"): it names a group, not a book.</summary>
+    private static bool IsFixed(string w) => Fixed.Any(f => f.Words.Contains(w, StringComparer.Ordinal));
 
     /// <summary>The index of an opening quote mark not closed yet (after a space, a bracket or a
     /// colon, or at the start), or -1.</summary>
