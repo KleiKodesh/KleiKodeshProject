@@ -187,7 +187,13 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         if (clue.Books.Count > 0) ranks.Add(new CompletionRank { Books = clue.Books.ToList() });
         foreach (int g in clue.Groups)
             if (g < baseRanks.Count && baseRanks[g].Count > 0) ranks.Add(new CompletionRank { Books = baseRanks[g] });
-        if (notebook != null) ranks.Add(new CompletionRank { Books = notebook });
+        // the notebook's book alone, then its commentaries: they quote it in many wordings, and
+        // one rank with both has more than one continuation, so nothing would show
+        if (notebook is { Count: > 0 })
+        {
+            ranks.Add(new CompletionRank { Books = new List<long> { notebook[0] } });
+            if (notebook.Count > 1) ranks.Add(new CompletionRank { Books = notebook.Skip(1).ToList() });
+        }
         foreach (var group in baseRanks)
             if (group.Count > 0) ranks.Add(new CompletionRank { Books = group });
         ranks.Add(new CompletionRank());   // the whole library
