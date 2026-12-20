@@ -457,6 +457,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     editTrail('redraw', () => ({ first, oldLast, newLast, textsKnown }))
     if (!textsKnown) {
       if (newLast !== oldLast) paragraphTexts.clear()        // the blocks after moved: their numbers changed
+      // the known texts are few (shown rows): walk them, not a span that can be the whole book (an undo of a Replace All)
+      else if (oldLast - first + 1 > paragraphTexts.size) { for (const index of [...paragraphTexts.keys()]) if (index >= first && index <= oldLast) paragraphTexts.delete(index) }
       else for (let index = first; index <= oldLast; index++) paragraphTexts.delete(index)
     }
     // each view fetches the change itself (the copy tells it, windowed); its typing not sent goes first
@@ -629,7 +631,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const others = [...views].filter((one) => one !== view)
     const unexpected = !whole && last >= 0 && drawn && result.blockCount !== before
     // an undo / redo has no block of its own (last < 0): told by its changed blocks it is redrawn as the range edit it takes back
-    if (action.action === 'undo' || action.action === 'redo') editTrail('undo / redo blocks', () => ({ action: action.action, ranges: (result.changedBlocks?.length ?? -1) / 2, inPlace: !!undoneInPlace }))
+    if (action.action === 'undo' || action.action === 'redo') editTrail('undo / redo blocks', () => ({ action: action.action, ranges: result.changedBlocks ? result.changedBlocks.length / 2 : null, inPlace: !!undoneInPlace }))
     const reloadsAll = !undoneInPlace && (whole || last < 0)
     if (reloadsAll) editTrail('reload all', () => ({ action: action.action, reopened, testWhole, last, before, result: result.blockCount }))
     // a drawn edit the file counts otherwise than the view drew it: a bug (the live test fails on this error)
