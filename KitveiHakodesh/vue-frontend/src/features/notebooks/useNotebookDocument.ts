@@ -240,13 +240,15 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
         view.onSaveError(error)
       }
       // a user's file with edits not written (AutoSave off, Word holds it, a failed save): held until saved or given up
-      if (location.filePath && hasUnsavedEdits.value) await journalToDisk()
+      // after a background write under way (two flushes on the copy at once would only wait on each other in the service)
+      if (location.filePath && hasUnsavedEdits.value) { await journalWritten(); await journalToDisk() }
       else await letGo()
     })
   }
 
   /** The document closed and forgotten (no view shows it). */
   async function letGo(): Promise<void> {
+    await journalWritten()
     if (summary.value) {
       const held = copy
       copy = null
@@ -281,6 +283,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     return enqueue(drop)
   }
   async function drop(): Promise<void> {
+    await journalWritten()
     if (!summary.value) return
     discarded = true
     hasUnsavedEdits.value = false
@@ -335,7 +338,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   /** The page goes away (reload, the app closing): saved, or its edits forced to the journal the next open brings back. */
   function leave(): Promise<void> {
-    return enqueue(() => savesByItself() ? saveNow() : journalToDisk())
+    return enqueue(async () => { if (savesByItself()) await saveNow(); else { await journalWritten(); await journalToDisk() } })
   }
 
   /** The first view, which speaks for the notebook (asks, tells). */
@@ -454,6 +457,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     editTrail('redraw', () => ({ first, oldLast, newLast, textsKnown }))
     if (!textsKnown) {
       if (newLast !== oldLast) paragraphTexts.clear()        // the blocks after moved: their numbers changed
+      // the known texts are few (shown rows): walk them, not a span that can be the whole book (an undo of a Replace All)
+      else if (oldLast - first + 1 > paragraphTexts.size) { for (const index of [...paragraphTexts.keys()]) if (index >= first && index <= oldLast) paragraphTexts.delete(index) }
       else for (let index = first; index <= oldLast; index++) paragraphTexts.delete(index)
     }
     // each view fetches the change itself (the copy tells it, windowed); its typing not sent goes first
@@ -611,18 +616,29 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       && (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole === true
     if (testWhole) (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole = false
     const whole = reopened || testWhole
-    copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
+    // one undo / redo of an edit in place (a Replace All): the blocks it changed back, told as the edit told them (VS Code
+    // textModel._applyUndo / _applyRedo send the same content-change events as the edit) - every other page is kept
+    const undoneInPlace = !whole && !drawn && (action.action === 'undo' || action.action === 'redo') && (action.steps ?? 1) <= 1
+      && result.blockCount === before && result.changedBlocks && result.changedBlocks.length >= 2 ? result.changedBlocks : null
+    copy?.noteContentChanged(undoneInPlace
+      ? { kind: 'blocks', first: undoneInPlace[0]!, oldLast: undoneInPlace[undoneInPlace.length - 1]!, newLast: undoneInPlace[undoneInPlace.length - 1]!,
+          origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged, changedBlocks: undoneInPlace }
+      : !whole && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
           renumbersLists: action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps),
           changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }
       : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
     const others = [...views].filter((one) => one !== view)
     const unexpected = !whole && last >= 0 && drawn && result.blockCount !== before
-    if (whole || last < 0) editTrail('reload all', () => ({ action: action.action, reopened, testWhole, last, before, result: result.blockCount }))
+    // an undo / redo has no block of its own (last < 0): told by its changed blocks it is redrawn as the range edit it takes back
+    if (action.action === 'undo' || action.action === 'redo') editTrail('undo / redo blocks', () => ({ action: action.action, ranges: result.changedBlocks ? result.changedBlocks.length / 2 : null, inPlace: !!undoneInPlace }))
+    const reloadsAll = !undoneInPlace && (whole || last < 0)
+    if (reloadsAll) editTrail('reload all', () => ({ action: action.action, reopened, testWhole, last, before, result: result.blockCount }))
     // a drawn edit the file counts otherwise than the view drew it: a bug (the live test fails on this error)
     if (unexpected) console.error('[notebooks] a drawn edit was counted otherwise by the file: the views are drawn whole again',
       { action, before, result: result.blockCount, copy: copy?.summary.blockCount ?? null, ahead: view.ahead })
-    if (whole || last < 0 || unexpected) {
+    if (undoneInPlace) await redrawRange(undoneInPlace[0]!, undoneInPlace[undoneInPlace.length - 1]!, undoneInPlace[undoneInPlace.length - 1]!, views)
+    else if (reloadsAll || unexpected) {
       // A view with drawn edits still queued after this one is drawn whole only once the file has them all (the finally
       // in edit()): drawing it now from the file would drop rows and typing it drew and has not sent yet.
       const ready = [...views].filter((one) => {
@@ -695,6 +711,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   function remove(permanent: boolean): Promise<void> {
     for (const view of views) view.beforeRedraw()      // typing another window has not sent yet goes first
     return enqueue(async () => {
+      await journalWritten()
       if (!summary.value || !path) return
       await saveNow()
       if (hasUnsavedEdits.value) throw new NotebookNotDeleted('busy')
@@ -729,6 +746,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * file meanwhile: the user chooses whose version stays. Word holds the file: tried again in a few seconds.
    */
   async function saveNow(): Promise<void> {
+    await journalWritten()
     if (!summary.value || !hasUnsavedEdits.value) return
     let saved: FastDocViewSaveResult
     try {
@@ -772,8 +790,19 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   async function journalToDisk(): Promise<void> {
     if (summary.value && hasUnsavedEdits.value) await fastDocViewEdit(summary.value.documentId, { action: 'flush' })
   }
+  /** A journal write to the disk under way (one at a time; the next is asked by the next edit's debounce). */
+  let journalWriting: Promise<void> | null = null
+  /** The background journal write finished: a save, a discard, a removal or the last view's leaving waits for it first. */
+  const journalWritten = (): Promise<void> => journalWriting ?? Promise.resolve()
+  // Not in the edit queue: an undo or a key pressed meanwhile never waits for the disk (the first write also copies the
+  // original). As VS Code's backups: their own IO queue (workingCopyBackupService.ts ioOperationQueues), scheduled after the
+  // content changes (workingCopyBackupTracker.ts scheduleBackup), never in the edit path. The service serializes the call
+  // with the edits on the document; the journal holds every edit already applied there.
   const scheduleJournalToDisk = useDebounceFn(() => {
-    void enqueue(journalToDisk).catch((error) => console.error('[notebooks] writing the edit journal to the disk failed', error))
+    if (journalWriting) { scheduleJournalToDisk(); return }
+    journalWriting = journalToDisk()
+      .catch((error) => console.error('[notebooks] writing the edit journal to the disk failed', error))
+      .finally(() => { journalWriting = null })
   }, JOURNAL_TO_DISK_AFTER_MS, { maxWait: JOURNAL_TO_DISK_AT_MOST_MS })
 
   /**

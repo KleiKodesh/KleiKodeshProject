@@ -269,6 +269,7 @@
     <Compile Include="Bridge\JsonPayloadWriter.cs" />
     <Compile Include="Bridge\WebBridge.cs" />
     <Compile Include="Bridge\ServiceRpcRelay.cs" />
+    <Compile Include="Bridge\RelayTiming.cs" />
     <!-- The service pipe client: the ONLY road to seforim data. Bytes only - no MessagePack,
          no DTOs. IKitveiHakodeshServiceChannel is the seam a future in-process fallback would
          implement. -->

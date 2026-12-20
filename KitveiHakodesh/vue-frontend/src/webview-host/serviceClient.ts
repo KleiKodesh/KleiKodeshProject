@@ -98,7 +98,12 @@ async function postRpc(path: string, body: BodyInit, signal?: AbortSignal): Prom
       if (signal?.aborted) throw signal.reason ?? new Error('aborted')
       const res = await fetch(`${base}${path}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream', 'X-KHS-Token': token },
+        // Hosted (no token): a CORS "simple" request - a safelisted content type and no custom header - so the
+        // browser sends no OPTIONS preflight first, which was a second trip through the host per call. The
+        // body is the same msgpack bytes; the relay ignores the content type. Dev keeps its token header.
+        headers: token
+          ? { 'Content-Type': 'application/octet-stream', 'X-KHS-Token': token }
+          : { 'Content-Type': 'text/plain' },
         body,
         signal,
       })
@@ -269,7 +274,10 @@ function noteStartupCall(op: string, t0: number): void {
 async function serviceCallCore<T>(op: string, args: object, signal?: AbortSignal): Promise<T> {
   const t0 = performance.now()
   console.debug(`[service] -> ${op}`, args)
-  const res = await postRpc('/rpc', encodeRequest(op, args), signal)
+  // Hosted: the op rides in the URL so the host's relay can name it in its timing log (RelayTiming).
+  // Not in dev: the service's own HTTP host matches the path with its query.
+  const path = typeof window.__webviewAction === 'function' ? `/rpc?op=${encodeURIComponent(op)}` : '/rpc'
+  const res = await postRpc(path, encodeRequest(op, args), signal)
   if (!res.ok) {
     const msg = `service '${op}' failed: ${res.status} ${res.statusText}`
     console.error(`[service] ${msg}\n${await res.text().catch(logged('serviceClient: res.text', ''))}`)

@@ -95,6 +95,7 @@ namespace KitveiHakodeshLib.Bridge
                 CoreWebView2WebResourceRequestSourceKinds.All);
             _core.WebResourceRequested += OnWebResourceRequested;
             _core.NavigationStarting += OnNavigationStarting;
+            RelayTiming.StartUiLagProbe(_uiContext);
         }
 
         public void Detach()
@@ -128,9 +129,10 @@ namespace KitveiHakodeshLib.Bridge
             if (!(SynchronizationContext.Current is System.Windows.Forms.WindowsFormsSynchronizationContext))
                 SynchronizationContext.SetSynchronizationContext(_uiContext);
             CoreWebView2Deferral deferral = e.GetDeferral();
+            long eventAt = RelayTiming.Now();
             try
             {
-                e.Response = await BuildResponseAsync(e.Request, uri);
+                e.Response = await BuildResponseAsync(e.Request, uri, eventAt);
             }
             catch (KitveiHakodeshServiceUnavailableException ex)
             {
@@ -154,10 +156,14 @@ namespace KitveiHakodeshLib.Bridge
         }
 
         private async Task<CoreWebView2WebResourceResponse> BuildResponseAsync(
-            CoreWebView2WebResourceRequest request, Uri uri)
+            CoreWebView2WebResourceRequest request, Uri uri, long eventAt)
         {
             if (request.Method.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase))
+            {
+                // A CORS preflight: the page's origin differs from this host, so the browser asks first.
+                if (RelayTiming.On) { long now = RelayTiming.Now(); RelayTiming.Call("OPTIONS " + uri.AbsolutePath + " " + OpOf(uri), eventAt, now, now, now, 0); }
                 return _core.Environment.CreateWebResourceResponse(new MemoryStream(), 204, "No Content", CorsHeaders);
+            }
 
             if (!request.Method.Equals("POST", StringComparison.OrdinalIgnoreCase))
                 return TextResponse(405, "Method Not Allowed", "Only POST is served here.");
@@ -166,7 +172,12 @@ namespace KitveiHakodeshLib.Bridge
             {
                 case "/rpc":
                 {
+                    long pipeStart = RelayTiming.Now();
                     byte[] reply = await _channel.CallAsync(ReadAll(request.Content), CancellationToken.None);
+                    long pipeEnd = RelayTiming.Now();
+                    // Back on the UI thread here: "handed" = when the answer reaches WebView2.
+                    if (RelayTiming.On)
+                        RelayTiming.Call(OpOf(uri), eventAt, pipeStart, pipeEnd, RelayTiming.Now(), reply.Length);
                     return _core.Environment.CreateWebResourceResponse(
                         new MemoryStream(reply), 200, "OK",
                         CorsHeaders +
@@ -206,6 +217,16 @@ namespace KitveiHakodeshLib.Bridge
                 default:
                     return TextResponse(404, "Not Found", "No such route: " + uri.AbsolutePath);
             }
+        }
+
+        /// <summary>The op the page names in the URL (?op=, for the timing log only).</summary>
+        private static string OpOf(Uri uri)
+        {
+            string q = uri.Query;
+            int at = q.IndexOf("op=", StringComparison.Ordinal);
+            if (at < 0) return "?";
+            int end = q.IndexOf('&', at);
+            return Uri.UnescapeDataString(end < 0 ? q.Substring(at + 3) : q.Substring(at + 3, end - at - 3));
         }
 
         /// <summary>Reads frames off one streaming connection and hands them to the page.
