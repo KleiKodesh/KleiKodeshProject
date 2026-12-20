@@ -55,7 +55,7 @@ export async function askToFreeOwnLibrary(previousPath: string, newPath: string)
  */
 export async function offerToFreeOwnLibraryAtStart(): Promise<void> {
   try {
-    const own = await serviceCall<OwnLibraryInfo>('ownSeforimLibraryInfo', {})
+    const own = await serviceCall<OwnLibraryInfo>('ownSeforimLibraryInfo', {}, undefined, { background: true })
     if (!own?.exists || own.inUse || own.declined) return
     if (await ask(own.sizeBytes)) await freeOwnLibrary()
   } catch {

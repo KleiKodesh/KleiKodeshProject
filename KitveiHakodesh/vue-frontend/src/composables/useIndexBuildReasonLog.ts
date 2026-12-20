@@ -27,7 +27,7 @@ export function useIndexBuildReasonLog(): void {
   async function poll(): Promise<void> {
     let reasons: IndexBuildReasons
     try {
-      reasons = await serviceCall<IndexBuildReasons>('indexBuildReasons')
+      reasons = await serviceCall<IndexBuildReasons>('indexBuildReasons', {}, undefined, { background: true })
     } catch {
       return // service down or an older service without the op — nothing to report
     }
