@@ -1103,6 +1103,8 @@ export default defineConfig({
     ],
   },
   build: {
+    // WebView2 is current Chromium: no down-levelling, and top-level await works (src/i18n loads English that way).
+    target: 'es2022',
     assetsInlineLimit: Number.MAX_SAFE_INTEGER,
     // Each lazy part's CSS comes with it: startup (and every window, which copies the page's
     // stylesheets, mirrorPageStyles) parses only what is loaded. Was off for the old single-file build.

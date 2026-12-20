@@ -26,14 +26,26 @@ function readUiLanguage(): UiLanguage {
   }
 }
 
-const files = import.meta.glob<{ default: Record<string, any> }>('./locales/*/*.json', { eager: true })
+// Hebrew is always in the bundle (the source language, the fallback, and the catalog's tHe). English
+// is its own chunk, loaded before anything else only when it is the UI language: a Hebrew start does not
+// parse it (~half of the messages). Top-level await: importers wait for it, so module-load strings are right.
+const heFiles = import.meta.glob<{ default: Record<string, any> }>('./locales/he/*.json', { eager: true })
+const enFiles = import.meta.glob<{ default: Record<string, any> }>('./locales/en/*.json')
 const messages: Record<UiLanguage, Record<string, any>> = { he: {}, en: {} }
-for (const [path, mod] of Object.entries(files)) {
-  const [, lang, area] = path.match(/\.\/locales\/(\w+)\/(\w+)\.json$/) ?? []
-  if (area && (lang === 'he' || lang === 'en')) messages[lang][area] = mod.default
+const areaOf = (path: string) => path.match(/\/(\w+)\.json$/)?.[1]
+for (const [path, mod] of Object.entries(heFiles)) {
+  const area = areaOf(path)
+  if (area) messages.he[area] = mod.default
 }
 
 export const uiLanguage = readUiLanguage()
+
+if (uiLanguage === 'en') {
+  await Promise.all(Object.entries(enFiles).map(async ([path, load]) => {
+    const area = areaOf(path)
+    if (area) messages.en[area] = (await load()).default
+  })).catch((e) => console.error('[i18n] English messages failed to load; Hebrew is used', e))
+}
 
 export const i18n = createI18n({
   legacy: false,
