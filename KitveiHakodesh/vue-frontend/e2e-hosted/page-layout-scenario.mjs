@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { readDocx, writeDocxParts } from './notebook-scenario.mjs'
+import { logProfile } from './replace-speed-scenario.mjs'
 
 const PARAGRAPHS = 50_000
 const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -38,6 +39,9 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     catch (error) { console.error('[rig] no long-animation-frame entries', error) }
   })
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
+  // a CPU profile of the first PROFILE_MS after each choice: where the layout's time goes (PROFILE lines in the log)
+  const session = await page.context().newCDPSession(page)
+  const PROFILE_MS = 20_000
 
   /**
    * Runs `act` in the page (a menu item's click, or a key) and times until the first shown page has `want` (its paper's width / height and
@@ -46,6 +50,16 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
    */
   async function timed(name, act, want) {
     await page.evaluate(() => { window.__rigFrames = [] })
+    await session.send('Profiler.enable')
+    await session.send('Profiler.setSamplingInterval', { interval: 500 })
+    await session.send('Profiler.start')
+    let profiling = true
+    const stopProfile = async () => {
+      if (!profiling) return
+      profiling = false
+      const { profile } = await session.send('Profiler.stop')
+      logProfile(`pageLayout.${name}`, profile, 25)
+    }
     const started = await page.evaluate(([kind, label, wanted]) => {
       const geometry = () => {
         for (const element of document.querySelectorAll('.paged-page')) {
@@ -77,13 +91,18 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
       if (item) item.click()
       return { started: true }
     }, [act.kind, act.label, want])
-    if (started.failed) throw new Error(`${name}: ${JSON.stringify(started)}`)
+    if (started.failed) { await stopProfile(); throw new Error(`${name}: ${JSON.stringify(started)}`) }
     // a key: pressed right after the clock started (Playwright's own delay of a few ms is counted in)
     if (act.kind === 'key') await page.keyboard.press(act.label)
     const shown = await page.evaluate(() => window.__rigShown)
-    if (shown.failed) throw new Error(`${name}: ${JSON.stringify(shown)}`)
+    if (shown.failed) { await stopProfile(); throw new Error(`${name}: ${JSON.stringify(shown)}`) }
     const began = Date.now()
-    await waitFor(`${name}: every page laid out again`, async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 180_000)
+    try {
+      await waitFor(`${name}: every page laid out again`, async () => {
+        if (Date.now() - began > PROFILE_MS) await stopProfile()
+        const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork
+      }, 180_000)
+    } finally { await stopProfile() }
     const allMs = Date.now() - began + shown.shownMs
     const frames = await page.evaluate(() => (window.__rigFrames ?? []).filter((f) => f.startTime >= window.__rigT0 - 5).map((f) => Math.round(f.duration)))
     const longest = frames.reduce((a, b) => Math.max(a, b), 0)
