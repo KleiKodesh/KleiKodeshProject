@@ -39,8 +39,8 @@ public sealed class FastDocViewEditArgs
     public int NoteStart { get; set; } = 1;
     /// <summary>"noteProperties": "continuous", "eachSect" or "eachPage".</summary>
     public string? NoteRestart { get; set; }
-    /// <summary>"pageSetup" (Word's Layout tab Margins / Orientation / Size): the sections of blocks <see cref="Block"/>..<see cref="EndBlock"/>
-    /// get this paper and these margins (twips; FastDocView DocxSetPageSetup), one undo step.</summary>
+    /// <summary>"pageSetup" (Word's Layout tab Margins / Orientation / Size): the section of the first of blocks <see cref="Block"/>..<see cref="EndBlock"/>
+    /// gets this paper and these margins (twips; FastDocView DocxSetPageSetup), one undo step.</summary>
     public FastDocViewPageSetup? PageSetup { get; set; }
     public int Block { get; set; }
     public int Offset { get; set; }
@@ -807,8 +807,8 @@ public sealed partial class FastDocViewOpenDocuments
                 case "pageSetup":
                 {
                     FastDocViewPageSetup page = args.PageSetup ?? throw new ArgumentException("A page setup edit carries its page setup.", nameof(args));
-                    int firstSection = docx.SectionOfBlock(Math.Min(args.Block, args.EndBlock)), lastSection = docx.SectionOfBlock(Math.Max(args.Block, args.EndBlock));
-                    var setup = new DocxSetPageSetup(firstSection, lastSection, page.PageWidth, page.PageHeight, page.IsLandscape,
+                    // the section of the selection's first block (Word's "Apply to: This section"; DocxSetPageSetup: one section a step)
+                    var setup = new DocxSetPageSetup(docx.SectionOfBlock(Math.Min(args.Block, args.EndBlock)), page.PageWidth, page.PageHeight, page.IsLandscape,
                                                      page.Top, page.Right, page.Bottom, page.Left, page.Header, page.Footer, page.Gutter);
                     outcome = Refusable(() => docx.ApplyParagraphEdit(0, setup));
                     caret = -1;
