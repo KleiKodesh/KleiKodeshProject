@@ -121,7 +121,10 @@ public static class SeforimDbCompletionClues
                             CatalogTocHit? hit = null;
                             foreach (string query in new[] { name + " " + baseName, name })
                             {
-                                hit = catalog.Search(query, ct).FirstOrDefault(h => h.BookId != baseHit.BookId && onBase.Contains(h.BookId));
+                                var onIt = catalog.Search(query, ct).Where(h => h.BookId != baseHit.BookId && onBase.Contains(h.BookId)).ToList();
+                                // the commentary whose own title names him ("תוספות על כתובות")
+                                // before a collection that quotes him ("קובץ שיטות קמאי")
+                                hit = onIt.FirstOrDefault(h => TitleHolds(h, name)) ?? onIt.FirstOrDefault();
                                 if (hit != null) break;
                             }
                             if (hit == null) continue;
@@ -176,6 +179,18 @@ public static class SeforimDbCompletionClues
     /// <summary>Words that end a book name read backward ("וע' תוס'", "וכ"כ הר"ן").</summary>
     private static readonly string[] Fillers = { "ע'", "וע'", "ועי'", "עי'", "עיין", "ועיין", "כ'", "וכ'", "וכ\"כ", "וכן", "שם", "הנ\"ל", "ד\"ה", "סד\"ה", "בד\"ה", "ד'", "בד'", "דף", "בדף", "עמ'", "אות", "סי'", "סימן", "פ'", "פרק" };
 
+    /// <summary>The hit's book title holds a word starting with each of <paramref name="name"/>'s
+    /// words (quote marks aside): "תוס'" in "תוספות על כתובות", "ריטב"א" in "חידושי הריטב"א".</summary>
+    private static bool TitleHolds(CatalogTocHit hit, string name)
+    {
+        static string Plain(string s) => new string(s.Where(c => c != '"' && c != '\'' && c != '״' && c != '׳').ToArray());
+        string path = hit.FullTocPath;
+        int cut = path.IndexOf(" / ", StringComparison.Ordinal);
+        var title = Plain(cut < 0 ? path : path[..cut]).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return Plain(name).Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .All(w => title.Any(t => t.StartsWith(w, StringComparison.Ordinal) || (t.Length > 1 && t[0] == 'ה' && t[1..].StartsWith(w, StringComparison.Ordinal))));
+    }
+
     /// <summary>The hit's book title starts with <paramref name="name"/> (quote marks aside).</summary>
     private static bool TitleStartsWith(CatalogTocHit hit, string name)
     {
@@ -196,7 +211,8 @@ public static class SeforimDbCompletionClues
         if (mark == ',' && next != null)
         {
             string n = next.TrimEnd(')', ',', '.', ':');
-            if (n.Length is >= 1 and <= 3 && n.All(c => c >= 'א' && c <= 'ת')) return letters + " " + n;
+            if (n.Length is >= 1 and <= 3 && n.All(c => c >= 'א' && c <= 'ת') && !Fillers.Contains(next, StringComparer.Ordinal))
+                return letters + " " + n;
         }
         return null;
     }
