@@ -226,6 +226,16 @@ export class FoundPlaces {
     }
     return low
   }
+  /**
+   * The matches that start in `block`, or null when the list may not hold all of them: it ends (at the limit) before the next block. The
+   * list holds the first matches in order, so a block before the last listed match's own is whole in it.
+   */
+  inBlock(block: number): FindRange[] | null {
+    if (this.count === 0 || this.numbers[(this.count - 1) * 4]! <= block) return null
+    const matches: FindRange[] = []
+    for (let index = this.firstFrom({ block, offset: 0 }, 0); index < this.count && this.numbers[index * 4] === block; index++) matches.push(this.at(index)!)
+    return matches
+  }
   /** How many start before `place`. */
   countBefore(place: FindPlace) { return this.firstFrom(place, 0) }
   /** findDecorations.ts matchAfterPosition: the first that starts at or after `place`, else the first. */

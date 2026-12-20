@@ -456,25 +456,32 @@ export function useVsCodeFind(options: {
    * _largeReplaceAll: more matches than are listed, found and replaced in one step where the text is. The blocks stay the same ones (no
    * line end comes in), so the selection moves only by the matches in its own two.
    */
-  async function replaceAllPlain(search: VsCodeSearch, text: string, selection: FindRange | null, isCurrent: () => boolean, { start, end }: FindRange, first: FindPlace, find: FastDocViewPlainFind): Promise<void> {
+  async function replaceAllPlain(search: VsCodeSearch, text: string, selection: FindRange | null, isCurrent: () => boolean, { start, end }: FindRange, first: FindPlace, find: FastDocViewPlainFind, list: typeof found.value): Promise<void> {
     if (!isCurrent()) throw new Superseded()
-    // the selection's own blocks read as they are before the edit, in the same queue just ahead of it (not a round trip before
-    // it is sent): where the selection goes is worked out from them once they come (VS Code's _largeReplaceAll keeps the
-    // selection by the matches in its own lines)
+    // where the selection goes (VS Code's _largeReplaceAll keeps it by the matches in its own lines): from the listed matches when
+    // they hold all of its blocks' matches, as the list is the first MATCHES_LIMIT in order and is up to date (upToDate, isCurrent);
+    // else its blocks are read as they are before the edit, in the same queue just ahead of it
     const blocks = selection ? [...new Set([selection.start.block, selection.end.block])].filter((block) => block >= start.block && block <= end.block) : []
-    const reads = blocks.map((block) => options.texts(block, 1))
-    const selectionAfter = selection && Promise.all(reads).then((read) => {
-      const changes: FindChange[] = []
-      blocks.forEach((block, index) => {
-        const content = { text: read[index]!.texts[0] ?? null, marks: read[index]!.marks[0] ?? null }
-        for (const match of matchesInBlock(search, block, content, block === start.block ? start.offset : 0, block === end.block ? end.offset : Infinity, false, Infinity))
-          changes.push({ start: match.start, end: match.end, text })
-      })
+    const placeAfter = (changes: FindChange[]) => {
       const after = (place: FindPlace) => placeAfterChanges(place, changes)
-      return { start: after(selection.start), end: after(selection.end) }
-    })
+      return { start: after(selection!.start), end: after(selection!.end) }
+    }
+    // the list as it was when Replace All began (found may be republished meanwhile); a multi-line match is placed by its start block
+    // only, so it never takes this route
+    const listed = blocks.map((block) => (search.multiline ? null : list.inBlock(block)))
+    const selectionAfter = !selection ? null : listed.every((matches) => matches !== null)
+      ? placeAfter(listed.flatMap((matches) => matches!.map((match) => ({ start: match.start, end: match.end, text }))))
+      : Promise.all(blocks.map((block) => options.texts(block, 1))).then((read) => {
+        const changes: FindChange[] = []
+        blocks.forEach((block, index) => {
+          const content = { text: read[index]!.texts[0] ?? null, marks: read[index]!.marks[0] ?? null }
+          for (const match of matchesInBlock(search, block, content, block === start.block ? start.offset : 0, block === end.block ? end.offset : Infinity, false, Infinity))
+            changes.push({ start: match.start, end: match.end, text })
+        })
+        return placeAfter(changes)
+      })
     // a failed edit never awaits it: its failure is the edit's, not an unhandled one
-    selectionAfter?.catch(() => undefined)
+    if (selectionAfter instanceof Promise) selectionAfter.catch(() => undefined)
     await applyAs({ action: 'replacePlain', block: first.block, offset: first.offset, endBlock: end.block, endOffset: Math.min(end.offset, SERVICE_END), text, ...find },
       selectionAfter)
   }
@@ -501,7 +508,7 @@ export function useVsCodeFind(options: {
     if (!isWholeList && search.plain && options.plainMatches && fixedText !== null && !/[\r\n]/.test(fixedText)) {
       editTiming('replace all before the edit', began)
       const editing = performance.now()
-      await replaceAllPlain(search, fixedText, selection, isSameText, range, listed.at(0)!.start, find)
+      await replaceAllPlain(search, fixedText, selection, isSameText, range, listed.at(0)!.start, find, listed)
       editTiming('replace all edit', editing)
       const counting = performance.now()
       await research(false)
