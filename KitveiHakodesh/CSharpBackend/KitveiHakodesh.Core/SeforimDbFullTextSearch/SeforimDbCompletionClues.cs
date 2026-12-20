@@ -88,6 +88,7 @@ public static class SeforimDbCompletionClues
             // a bare word matches some title too often to mean anything.
             var windowWords = window.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             var raw = (earlier + " " + window).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            int referenceAt = -1;
             int windowStart = raw.Length - windowWords.Length;
             try
             {
@@ -95,6 +96,7 @@ public static class SeforimDbCompletionClues
                 {
                     var r = Reference(raw, at, catalog, isBaseBook, ct);
                     if (r == null) continue;
+                    referenceAt = at;
                     var (before, baseHit, baseName) = r.Value;
                     var commentator = baseHit != null ? before.GetRange(0, before.Count - 1) : before;
                     if (baseHit == null)
@@ -136,6 +138,37 @@ public static class SeforimDbCompletionClues
                 }
             }
             catch (ObjectDisposedException) { return new Clue(books, groups, window); }   // catalog swapped: no book now
+            // a base alone, and a commentator named after its reference ("בגמ' שבת (יד.) ... ופרש"י שם"): that
+            // commentary first
+            if (books.Count == 1 && referenceAt >= 0 && commentariesOf != null)
+            {
+                try
+                {
+                    string after = string.Join(" ", raw.Skip(referenceAt + 1)) + " ";
+                    if (CommentatorNamed(after, commentariesOf(books[0]), catalog, ct) is long named) books.Insert(0, named);
+                }
+                catch (ObjectDisposedException) { }
+            }
+            // no reference before the quote, but a commentator named there ("וברש"י "...") on the tractate named last
+            // earlier in the paragraph ("גמ' חולין ... וברש"י"): that commentary, then the tractate
+            if (books.Count == 0 && commentariesOf != null)
+            {
+                try
+                {
+                    for (int at = windowStart; at > 0 && books.Count == 0; at--)
+                    {
+                        if (Reference(raw, at, catalog, isBaseBook, ct)?.Base is not { } baseHit) continue;
+                        var on = commentariesOf(baseHit.BookId);
+                        if (CommentatorNamed(window + " ", on, catalog, ct) is long named)
+                        {
+                            books.Add(named);
+                            books.Add(baseHit.BookId);
+                        }
+                        break;
+                    }
+                }
+                catch (ObjectDisposedException) { }
+            }
         }
         return new Clue(books, groups, window);
     }
@@ -147,12 +180,26 @@ public static class SeforimDbCompletionClues
         string[] raw, int at, SeforimDbCatalogIndex catalog, Func<long, bool>? isBaseBook, CancellationToken ct)
     {
         string? folio = FolioOf(raw[at], at + 1 < raw.Length ? raw[at + 1] : null);
-        if (folio == null) return null;
+        if (folio == null)
+        {
+            // a tractate named after "גמ'" / "מסכת" with no folio ("גמ' חולין"): its own title only
+            if (at == 0 || !Markers.Contains(raw[at - 1].Trim('(', '[', ','), StringComparer.Ordinal)) return null;
+            string word = raw[at].Trim('(', ')', '[', ']', ',', ';', ':', '.', '"', '״');
+            if (word.Count(char.IsLetter) < 2) return null;
+            ct.ThrowIfCancellationRequested();
+            foreach (string name in Variants(new List<string> { word }))
+            {
+                var titled = catalog.Search(name, ct).FirstOrDefault(h => (isBaseBook == null || isBaseBook(h.BookId)) && TitleStartsWith(h, name));
+                if (titled != null) return (new List<string> { word }, titled, name);
+            }
+            return null;
+        }
         var before = new List<string>();
         for (int i = at - 1; i >= 0 && before.Count < MaxBookWords; i--)
         {
             string w = raw[i].Trim('(', '[', ',');
             if (Fillers.Contains(w, StringComparer.Ordinal)) continue;   // "בד' קב:": the name is before it
+            if (Markers.Contains(w, StringComparer.Ordinal)) break;     // "בגמ' שבת (יד.)": not a commentator
             if (w.Count(char.IsLetter) < 2) break;   // "(אות ג, דף קו.": a mark, not a name
             if (w.Length == 0 || raw[i].EndsWith(')') || raw[i].EndsWith(':') || raw[i].EndsWith('.') || IsFixed(w)) break;
             before.Insert(0, w);
@@ -205,6 +252,9 @@ public static class SeforimDbCompletionClues
         return null;
     }
 
+    /// <summary>Words before a tractate named with no folio ("גמ' חולין", "במסכת ברכות").</summary>
+    private static readonly string[] Markers = { "גמ'", "בגמ'", "גמרא", "בגמרא", "מסכת", "במסכת", "מס'", "במס'", "בגמ", "גמ" };
+
     /// <summary>Words naming a book, read before a folio.</summary>
     private const int MaxBookWords = 3;
 
@@ -234,7 +284,7 @@ public static class SeforimDbCompletionClues
     /// "קכב", "ה," before "א)" -> "ה א"), or null.</summary>
     private static string? FolioOf(string word, string? next)
     {
-        string w = word.TrimStart('(');
+        string w = word.TrimStart('(', '[').TrimEnd(')', ']', ',');
         if (w.Length < 2) return null;
         char mark = w[^1];
         string letters = w[..^1];
@@ -249,14 +299,22 @@ public static class SeforimDbCompletionClues
         return null;
     }
 
-    /// <summary>The span as typed, and with the first word's joined prefix letter (ב ו ד כ ל ש)
-    /// left out ("בכתובות" -> "כתובות").</summary>
+    /// <summary>The span as typed, and with the first word's joined prefix letters left out
+    /// ("בכתובות" -> "כתובות", "ובתוס'" -> "תוס'", "ופרש"י" -> "רש"י").</summary>
     private static IEnumerable<string> Variants(List<string> span)
     {
         yield return string.Join(" ", span);
         string first = span[0];
-        if (first.Length > 2 && "בודכלש".IndexOf(first[0]) >= 0)
-            yield return string.Join(" ", new[] { first[1..] }.Concat(span.Skip(1)));
+        string Rest(string head) => string.Join(" ", new[] { head }.Concat(span.Skip(1)));
+        // up to two joined letters ("ובתוס'", "וכרש"י"), and "פרש"י" = "פירש רש"י"
+        string w = first;
+        for (int i = 0; i < 2 && w.Length > 2 && "בודכלשהמ".IndexOf(w[0]) >= 0; i++)
+        {
+            w = w[1..];
+            yield return Rest(w);
+        }
+        int rashi = first.IndexOf("פרש", StringComparison.Ordinal);
+        if (rashi is 0 or 1 && first.Length > rashi + 3) yield return Rest(first[(rashi + 1)..]);
     }
 
     /// <summary>A fixed clue word ("תנן", "דכתיב"): it names a group, not a book.</summary>

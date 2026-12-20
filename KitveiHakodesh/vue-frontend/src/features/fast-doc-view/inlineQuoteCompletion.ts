@@ -72,7 +72,12 @@ export function acceptNextWordLength(ghost: string): number {
 }
 
 /** The paragraph around the caret: its text before and after it. */
-export interface CaretText { before: string; after: string }
+export interface CaretText {
+  before: string
+  after: string
+  /** The text before `before` (the paragraph before, the line's start): where a quote's source may be named. */
+  context?: string
+}
 
 export interface InlineCompletionShown extends CaretText {
   /** The quote's words joined, from `start` in `before` on. */
@@ -95,7 +100,7 @@ export interface InlineCompletionTake { skip: number; replaced: number; text: st
 export interface InlineQuoteCompletionDeps {
   /** The paragraph's text around the caret now, or null (no collapsed caret, a selection). */
   readText: () => Promise<CaretText | null>
-  fetch: (text: string, signal: AbortSignal) => Promise<{ words: string[]; text: string }>
+  fetch: (text: string, signal: AbortSignal, context?: string) => Promise<{ words: string[]; text: string }>
   /** The ghost to lay out (null: hide). */
   show: (shown: InlineCompletionShown | null) => void
   debounceMs?: number
@@ -198,7 +203,7 @@ export class InlineQuoteCompletion {
     try {
       const around = await this.deps.readText()
       if (request.signal.aborted || around === null || !around.before.trim()) return
-      const answer = await this.deps.fetch(around.before, request.signal)
+      const answer = await this.deps.fetch(around.before, request.signal, around.context)
       if (request.signal.aborted || answer.text !== around.before || answer.words.length === 0) return   // stale or none
       const start = around.before.length - (/\S+$/.exec(around.before)?.[0].length ?? 0)
       this.setShown(shownOf(around.before, around.after, answer.words.join(' '), start))

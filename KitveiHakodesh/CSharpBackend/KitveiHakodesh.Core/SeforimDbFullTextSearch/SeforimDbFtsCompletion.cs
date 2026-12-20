@@ -20,6 +20,9 @@ public sealed class FtsCompleteRequest
     /// <summary>The text before the caret, from the paragraph's (or the last sentence's) start.</summary>
     public string Text { get; set; } = "";
 
+    /// <summary>The text before <see cref="Text"/> (the paragraph before): read for the quote's source only.</summary>
+    public string? Context { get; set; }
+
     /// <summary>The book the notebook is on (it and its commentaries are looked in first), if any.</summary>
     public int? NotebookBookId { get; set; }
 }
@@ -116,12 +119,14 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 var index = GetEngine().Index;
                 bool current = run.Session != null && run.Session.IsCurrent(index);
                 // the source named before the quote (read again only when those words change)
-                var (earlier, window) = SeforimDbCompletionClues.ContextOf(request.Text);
-                if (window != run.ClueWindow)
+                string withContext = string.IsNullOrEmpty(request.Context) ? request.Text : request.Context + " " + request.Text;
+                var (earlier, window) = SeforimDbCompletionClues.ContextOf(withContext);
+                string clueKey = earlier + "\u0001" + window;
+                if (clueKey != run.ClueWindow)
                 {
                     run.Clue = SeforimDbCompletionClues.Read(window, earlier, catalog, queries.ReadCompletionCommentaries, CompletionBaseBooks(queries).Contains, mine.Token);
                     // without the catalog (still building) the window is read again next time
-                    run.ClueWindow = catalog != null ? window : "\0";
+                    run.ClueWindow = catalog != null ? clueKey : "\0";
                 }
                 // no reference before the quote: a commentator of the notebook's book named in the text ("כתב רש"י"),
                 // read again only when the finished words change
@@ -129,10 +134,10 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 if (clue.Books.Count == 0 && request.NotebookBookId is int onBook && catalog != null)
                 {
                     int cut = request.Text.Length > 0 && !char.IsWhiteSpace(request.Text[^1]) ? request.Text.TrimEnd().LastIndexOfAny(new[] { ' ', '\t' }) + 1 : request.Text.Length;
-                    string finished = onBook + "|" + request.Text[..cut];
+                    string finished = onBook + "|" + request.Context + "|" + request.Text[..cut];
                     if (finished != run.NamedKey)
                     {
-                        run.Named = SeforimDbCompletionClues.CommentatorNamed(request.Text, queries.ReadCompletionCommentaries(onBook), catalog, mine.Token);
+                        run.Named = SeforimDbCompletionClues.CommentatorNamed(withContext, queries.ReadCompletionCommentaries(onBook), catalog, mine.Token);
                         run.NamedKey = finished;
                     }
                     if (run.Named is long named) clue = clue with { Books = new[] { named } };

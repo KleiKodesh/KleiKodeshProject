@@ -58,7 +58,10 @@ export function editorInlineCompletionTarget(editor: ReturnType<typeof useFastDo
       const typed = editor.typedText()
       const text = typed?.block === caret.block ? typed.text : await session.paragraphText(caret.block)
       const line = lineAround(text, caret.offset)
-      return { before: text.slice(line.start, caret.offset), after: text.slice(caret.offset, line.end) }
+      // the source of a quote is often named in the paragraph before ("גמ' חולין ... ." then "וברש"י "...")
+      const previous = caret.block > 0 ? await session.paragraphText(caret.block - 1).catch(() => '') : ''
+      const context = `${previous.slice(-400)} ${text.slice(0, line.start)}`.trim()
+      return { before: text.slice(line.start, caret.offset), after: text.slice(caret.offset, line.end), context }
     },
     rootOf: (node) => (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ?? null,
     replaceAtCaret: (skip, replaced, text) => {
@@ -201,8 +204,8 @@ export function useFastDocViewInlineCompletion(options: {
     clearTimer: (handle) => hostWindow.clearTimeout(handle as number),
     // the words as the notebook draws them (its divine-name filter and clean-text options): inserted that way, the file's
     // text is the drawing's, so the editor places the caret and accepts the next edits
-    fetch: async (text, signal) => {
-      const answer = await ftsComplete({ editorId, text, notebookBookId: options.notebookBookId }, signal)
+    fetch: async (text, signal, context) => {
+      const answer = await ftsComplete({ editorId, text, context, notebookBookId: options.notebookBookId }, signal)
       return { ...answer, words: answer.words.map((word) => fastDocViewDisplayHtml(word)) }
     },
     show: (shown: InlineCompletionShown | null) => {
