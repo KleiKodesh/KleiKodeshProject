@@ -28,7 +28,7 @@ static class CompletionCluesBench
 
     sealed class Stats
     {
-        public int Keystrokes, Shown, Right, Overrun, Wrong, Chars, Saved, Timeouts;
+        public int Keystrokes, Shown, Right, Overrun, Wrong, WrongLead1, WrongLead3, Chars, Saved, Timeouts;
         public int ClueBookShown, InClueBook;
         public List<double> Ms = new();
         public List<string> WrongExamples = new();
@@ -109,6 +109,7 @@ static class CompletionCluesBench
     static void Run(FtsSeforimIndex index, SeforimDbCatalogIndex catalog, SeforimDbQueries queries, List<List<long>> bases, SqliteConnection con,
                     Quote q, int qn, bool useClue, Stats s)
     {
+        var baseSet = new HashSet<long>(bases.SelectMany(b => b));
         var words = Words(q.Body);
         string prefix = Tail(q.Before, 2000);
         LibraryCompletion session = null;
@@ -132,7 +133,7 @@ static class CompletionCluesBench
                     if (useClue)
                     {
                         string window = Clues.WindowOf(text);
-                        if (window != lastWindow) { clue = Clues.Read(window, catalog, id => queries.ReadCompletionNotebookRank((int)id), cts.Token); lastWindow = window; }
+                        if (window != lastWindow) { clue = Clues.Read(window, catalog, id => queries.ReadCompletionNotebookRank((int)id), baseSet.Contains, cts.Token); lastWindow = window; }
                     }
                     if (clue.Key != openKey)
                     {
@@ -177,6 +178,17 @@ static class CompletionCluesBench
                 else
                 {
                     s.Wrong++;
+                    // how many leading words were right (what Ctrl+Right would accept word by word)
+                    int lead = 0;
+                    foreach (int start in new[] { cur, next })
+                    {
+                        if (start < 0) continue;
+                        int k = 0;
+                        while (k < got.Count && start + k < words.Count && words[start + k].Norm == got[k]) k++;
+                        lead = Math.Max(lead, k);
+                    }
+                    if (lead >= 1) s.WrongLead1++;
+                    if (lead >= 3) s.WrongLead3++;
                     var expected = words.Skip(cur >= 0 ? cur : Math.Max(next, 0)).Take(got.Count + 1).Select(w => w.Norm);
                     s.WrongExamples.Add($"#{qn} typed: …{Tail(text, 40)} | offered: {string.Join(" ", got)} | quote goes on: {string.Join(" ", expected)} | from: {BookTitle(con, book)}");
                 }
@@ -189,7 +201,7 @@ static class CompletionCluesBench
     {
         var ms = s.Ms.OrderBy(x => x).ToList();
         double P(double p) => ms.Count == 0 ? 0 : ms[Math.Min(ms.Count - 1, (int)(p * ms.Count))];
-        Console.WriteLine($"TOTAL {name} | keystrokes {s.Keystrokes} | shown {s.Shown} | right {s.Right} | right but runs past the quote {s.Overrun} | wrong {s.Wrong} | keystrokes saved {s.Saved} / {s.Chars} chars = {(s.Chars == 0 ? 0 : 100.0 * s.Saved / s.Chars):F1}% | timeouts {s.Timeouts}");
+        Console.WriteLine($"TOTAL {name} | keystrokes {s.Keystrokes} | shown {s.Shown} | right {s.Right} | right but runs past the quote {s.Overrun} | wrong {s.Wrong} (first word right {s.WrongLead1}, first 3 right {s.WrongLead3}) | keystrokes saved {s.Saved} / {s.Chars} chars = {(s.Chars == 0 ? 0 : 100.0 * s.Saved / s.Chars):F1}% | timeouts {s.Timeouts}");
         Console.WriteLine($"TIME {name} | per keystroke (clue read + open + Complete): p50 {P(0.5):F1} ms | p95 {P(0.95):F1} ms | max {(ms.Count == 0 ? 0 : ms[^1]):F1} ms");
     }
 

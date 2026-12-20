@@ -61,8 +61,9 @@ public static class SeforimDbCompletionClues
 
     /// <summary>Reads the clue of a window (<see cref="WindowOf"/>); <paramref name="catalog"/>
     /// null: the fixed words only. <paramref name="commentariesOf"/>: a base book's commentaries
-    /// (a commentator named before a base is looked for only among them).</summary>
-    public static Clue Read(string window, SeforimDbCatalogIndex? catalog, Func<long, IReadOnlyCollection<long>>? commentariesOf, CancellationToken ct)
+    /// (a commentator named before a base is looked for only among them). <paramref name="isBaseBook"/>:
+    /// the books a folio may address.</summary>
+    public static Clue Read(string window, SeforimDbCatalogIndex? catalog, Func<long, IReadOnlyCollection<long>>? commentariesOf, Func<long, bool>? isBaseBook, CancellationToken ct)
     {
         if (window.Length == 0) return Clue.None;
         var words = window.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
@@ -104,7 +105,9 @@ public static class SeforimDbCompletionClues
                     string baseName = "";
                     foreach (string name in Variants(baseWord))
                     {
-                        baseHit = catalog.Search(name + " " + folio, ct).FirstOrDefault();
+                        // a folio addresses a base book (a tractate, the Rambam): never a later
+                        // book whose title or TOC happens to hold the word
+                        baseHit = catalog.Search(name + " " + folio, ct).FirstOrDefault(h => isBaseBook == null || isBaseBook(h.BookId));
                         if (baseHit != null) { baseName = name; break; }
                     }
                     if (baseHit == null) continue;

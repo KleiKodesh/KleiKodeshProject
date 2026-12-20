@@ -67,6 +67,22 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         }
     }
 
+    private HashSet<long>? _completionBaseBooks;
+
+    private HashSet<long> CompletionBaseBooks(SeforimDbQueries queries)
+    {
+        var bases = _completionBaseRanks ??= queries.ReadCompletionBaseRanks();
+        var set = _completionBaseBooks;
+        if (set == null || !ReferenceEquals(_completionBaseBooksOf, bases))
+        {
+            set = new HashSet<long>(bases.SelectMany(b => b));
+            _completionBaseBooks = set;
+            _completionBaseBooksOf = bases;
+        }
+        return set;
+    }
+    private object? _completionBaseBooksOf;
+
     private readonly Dictionary<string, CompletionRun> _completions = new(StringComparer.Ordinal);
     private List<List<long>>? _completionBaseRanks;
 
@@ -101,7 +117,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 string window = SeforimDbCompletionClues.WindowOf(request.Text);
                 if (window != run.ClueWindow)
                 {
-                    run.Clue = SeforimDbCompletionClues.Read(window, catalog, id => queries.ReadCompletionNotebookRank((int)id), mine.Token);
+                    run.Clue = SeforimDbCompletionClues.Read(window, catalog, id => queries.ReadCompletionNotebookRank((int)id), CompletionBaseBooks(queries).Contains, mine.Token);
                     // without the catalog (still building) the window is read again next time
                     run.ClueWindow = catalog != null ? window : "\0";
                 }
