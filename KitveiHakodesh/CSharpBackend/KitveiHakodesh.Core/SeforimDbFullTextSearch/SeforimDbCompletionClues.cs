@@ -174,6 +174,37 @@ public static class SeforimDbCompletionClues
         return fallback is { } f ? (before, f.Hit, f.Name) : (before, null, "");
     }
 
+    /// <summary>Finished words read back from the caret for a commentator's name.</summary>
+    private const int NameWords = 12;
+
+    /// <summary>
+    /// A commentator named in the text before the caret ("כתב רש"י אמר רבי יצחק"), among
+    /// <paramref name="commentaries"/> (the notebook book's): the nearest finished word whose catalog
+    /// hit is one of them and whose title holds the name. Null when none.
+    /// </summary>
+    public static long? CommentatorNamed(string text, IReadOnlyCollection<long> commentaries, SeforimDbCatalogIndex catalog, CancellationToken ct)
+    {
+        if (commentaries.Count == 0) return null;
+        var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToList();
+        if (words.Count > 0 && text.Length > 0 && !char.IsWhiteSpace(text[^1])) words.RemoveAt(words.Count - 1);   // half typed
+        try
+        {
+            foreach (string raw in Enumerable.Reverse(words).Take(NameWords))
+            {
+                string w = raw.Trim('(', ')', '[', ']', ',', ';', ':', '.', '"', '״');
+                if (w.Count(char.IsLetter) < 2 || Fillers.Contains(w, StringComparer.Ordinal) || IsFixed(w)) continue;
+                foreach (string name in Variants(new List<string> { w }))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var hit = catalog.Search(name, ct).FirstOrDefault(h => commentaries.Contains(h.BookId) && TitleHolds(h, name));
+                    if (hit != null) return hit.BookId;
+                }
+            }
+        }
+        catch (ObjectDisposedException) { }   // catalog swapped: none now
+        return null;
+    }
+
     /// <summary>Words naming a book, read before a folio.</summary>
     private const int MaxBookWords = 3;
 

@@ -55,6 +55,8 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         public int? NotebookBookId;
         public string ClueKey = "";
         public string ClueWindow = "";
+        public string NamedKey = "\0";
+        public long? Named;
         public SeforimDbCompletionClues.Clue Clue = SeforimDbCompletionClues.Clue.None;
         public DateTime LastUsed = DateTime.UtcNow;
         public CancellationTokenSource? Current;
@@ -121,15 +123,29 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                     // without the catalog (still building) the window is read again next time
                     run.ClueWindow = catalog != null ? window : "\0";
                 }
-                if (!current || run.NotebookBookId != request.NotebookBookId || run.ClueKey != run.Clue.Key)
+                // no reference before the quote: a commentator of the notebook's book named in the text ("כתב רש"י"),
+                // read again only when the finished words change
+                var clue = run.Clue;
+                if (clue.Books.Count == 0 && request.NotebookBookId is int onBook && catalog != null)
+                {
+                    int cut = request.Text.Length > 0 && !char.IsWhiteSpace(request.Text[^1]) ? request.Text.TrimEnd().LastIndexOfAny(new[] { ' ', '\t' }) + 1 : request.Text.Length;
+                    string finished = onBook + "|" + request.Text[..cut];
+                    if (finished != run.NamedKey)
+                    {
+                        run.Named = SeforimDbCompletionClues.CommentatorNamed(request.Text, queries.ReadCompletionCommentaries(onBook), catalog, mine.Token);
+                        run.NamedKey = finished;
+                    }
+                    if (run.Named is long named) clue = clue with { Books = new[] { named } };
+                }
+                if (!current || run.NotebookBookId != request.NotebookBookId || run.ClueKey != clue.Key)
                 {
                     run.Dispose();
                     if (run.Session == null && !current) lock (_completions) _completionBaseRanks = null;   // the library may have changed
                     var notebook = request.NotebookBookId is int book ? queries.ReadCompletionNotebookRank(book) : null;
                     var bases = _completionBaseRanks ??= queries.ReadCompletionBaseRanks();
-                    run.Session = index.OpenCompletion(new CompletionOptions { Ranks = BuildCompletionRanks(run.Clue, notebook, bases) });
+                    run.Session = index.OpenCompletion(new CompletionOptions { Ranks = BuildCompletionRanks(clue, notebook, bases) });
                     run.NotebookBookId = request.NotebookBookId;
-                    run.ClueKey = run.Clue.Key;
+                    run.ClueKey = clue.Key;
                     if (run.Session == null) return result;
                 }
                 var found = run.Session.Complete(request.Text, mine.Token);
