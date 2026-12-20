@@ -1942,6 +1942,23 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(fts.EvaluateLines(a.Query ?? "", a.LineIds ?? new(), a.MaxWordDistance, a.RequireOrdered, a.ContextWords)));
                 }
 
+                // Notebook autocomplete: the words that follow the text before the caret (Core
+                // SeforimDbFtsCompletion). A newer call from the same editor cancels this one.
+                case "ftsComplete":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDbFullTextSearch.FtsCompleteRequest>(req.Args);
+                    try { return RpcResponse.Ok(MsgPack.Ser(fts.Coordinator.Complete(a, seforim.Queries, ct))); }
+                    catch (OperationCanceledException) { return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.SeforimDbFullTextSearch.FtsCompleteResult { Text = a.Text })); }
+                }
+
+                // The editor closed: free its autocomplete run.
+                case "ftsCompleteClose":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDbFullTextSearch.FtsCompleteRequest>(req.Args);
+                    fts.Coordinator.CloseCompletion(a.EditorId);
+                    return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.SeforimDbFullTextSearch.FtsCompleteResult()));
+                }
+
                 case "ftsResetIndex":
                     fts.ResetIndex();
                     return RpcResponse.Ok(MsgPack.Ser(new ResetResult()));

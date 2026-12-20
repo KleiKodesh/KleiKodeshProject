@@ -2745,6 +2745,29 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             internal Dictionary<int, string> ReadConnectionTypeNames() => SeforimDbQueries.ReadConnectionTypeNames(_conn);
 
+            /// <summary>The root categories (id, title).</summary>
+            internal List<(int Id, string Title)> ReadRootCategories()
+            {
+                var rows = new List<(int, string)>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.RootCategories;
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) rows.Add((r.GetInt32(0), r.GetString(1)));
+                return rows;
+            }
+
+            /// <summary>The base books under category <paramref name="root"/>, at any depth.</summary>
+            internal List<long> ReadBaseBooksUnderCategory(int root)
+            {
+                var ids = new List<long>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.BaseBooksUnderCategory;
+                cmd.Parameters.AddWithValue("@root", root);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) ids.Add(r.GetInt64(0));
+                return ids;
+            }
+
             internal BookFactsData ReadBookFactsData(IReadOnlyCollection<int> bookIds, bool withTreeOrders) => _owner!.ReadBookFactsData(_conn, bookIds, withTreeOrders);
 
             internal List<(int TargetBookId, int TypeId)> ReadStaticForward(int bookId, List<int> typeIds) =>

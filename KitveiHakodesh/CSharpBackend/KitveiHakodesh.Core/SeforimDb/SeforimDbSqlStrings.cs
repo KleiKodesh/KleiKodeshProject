@@ -1719,6 +1719,14 @@ namespace KitveiHakodesh.Core.SeforimDb
         // ── Related books: connection types, forward rows (SeforimDbRelatedBooks.cs) ─────
 
         internal const string ConnectionTypeNames = "SELECT id, name FROM connection_type";
+
+        /// <summary>Autocomplete ranks: the root categories (id, title).</summary>
+        internal const string RootCategories = "SELECT id, title FROM category WHERE parentId IS NULL";
+
+        /// <summary>Autocomplete ranks: the base books (book.isBaseBook) anywhere under category @root.</summary>
+        internal const string BaseBooksUnderCategory = @"
+            WITH RECURSIVE c(id) AS (SELECT @root UNION SELECT k.id FROM category k JOIN c ON k.parentId = c.id)
+            SELECT b.id FROM book b JOIN c ON c.id = b.categoryId WHERE b.isBaseBook = 1";
         internal const string CommentaryConnectionTypeId = "SELECT id FROM connection_type WHERE name = 'COMMENTARY'";
 
         /// <summary>What depends on a book, one row per (book, type) in the order the links were
