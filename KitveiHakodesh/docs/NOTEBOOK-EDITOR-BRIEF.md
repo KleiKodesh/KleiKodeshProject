@@ -38,8 +38,9 @@ VS Code-grade performance.
    schema element order kept, every part / attribute / child we did not edit copied unchanged (inside an edited part, elements we did not edit kept as written); Word opens it without
    repair. (b) What Word writes we read and show as Word does, and keep on save everything Word wrote, including the parts we do not show or support. Each feature: a CI check against the
    ECMA-376 schema, a read-back of the saved values (LibreOffice headless), harness tests on docx files saved by Word, and
-   the "Word opens without repair" check where a runner with Word exists; what Word itself has not checked is reported
-   as "not checked in Word". A LibreOffice read-back is not proof of Word fidelity; where they differ, Word wins (3b).
+   the "Word opens without repair" check in real MS Word. Word runs in GitHub Actions (windows runner, installed by the
+   Office Deployment Tool, not activated: no license is needed to drive it by COM; see docx-package-save.yml), so every
+   feature IS checked in Word; "not checked in Word" only for a step that truly could not run. A LibreOffice read-back is not proof of Word fidelity; where they differ, Word wins (3b).
    Applies to existing features too: auditing them is a queued task (handoff, task 9).
 
 ## Standing rules

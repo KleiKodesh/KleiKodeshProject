@@ -41,6 +41,14 @@ namespace KitveiHakodeshLib
         /// </summary>
         public static bool WordPane => IsOn && Environment.GetEnvironmentVariable(WordPaneEnvironmentVariable) == "1";
 
+        public const string SplashStillEnvironmentVariable = "KH_TEST_SPLASH_STILL";
+
+        /// <summary>
+        /// Test mode only: the startup splash is drawn once and does not animate (no 16 ms timer, no 1 ms
+        /// system timer period), so the speed rig can time startup with and without the animation.
+        /// </summary>
+        public static bool SplashStill => IsOn && Environment.GetEnvironmentVariable(SplashStillEnvironmentVariable) == "1";
+
         public const string HtmlPageHostsEnvironmentVariable = "KH_TEST_HTML_PAGE_HOSTS";
 
         /// <summary>
