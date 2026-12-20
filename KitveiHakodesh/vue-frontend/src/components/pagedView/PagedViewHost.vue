@@ -176,14 +176,23 @@ function applyAcross() {
   element.scrollLeft = isRightToLeft ? left - Math.max(0, element.scrollWidth - element.clientWidth) : left
 }
 
+// the size the viewport reports (size()): null until read, and again after a resize or another scroller element
+let knownSize: { width: number; height: number } | null = null
 const viewport: PagedViewport = {
   firstVisible() {
     const at = scroller.value?.readFirstVisible()
     return at ? { row: at.index, offset: at.offsetWithinRow } : null
   },
   size() {
+    // read once per resize (the observer below forgets it): the view asks on every layout pass (pageInfo -> viewRange), and a
+    // read of clientWidth after the pass changed the DOM forced a style + layout each time (measured: 4.9 s of 20 s profiled
+    // after a page setup change, live run 50563169684) - as VS Code's widgets keep the dimension given to layout() instead of
+    // reading the DOM
+    if (knownSize) return knownSize
     const element = host.value ?? scope.value
-    return element ? { width: element.clientWidth, height: element.clientHeight } : { width: 0, height: 0 }
+    if (!element) return { width: 0, height: 0 }
+    knownSize = { width: element.clientWidth, height: element.clientHeight }
+    return knownSize
   },
   showRow: (row, offset) => scroller.value ? scroller.value.scrollToIndex(row, { offsetPx: offset }) : Promise.resolve(false),
   scrollAcross(left) {
@@ -289,7 +298,8 @@ useEventListener(hostWindow.document, 'selectionchange', pinSelectionRows)
 watch(rowsVersion, () => { void nextTick(pinSelectionRows) })
 
 // the window changed size: wrapped rows may fit another number of pages, a fit zooms again
-useHostResizeObserver(scope, () => view.value?.viewportResized())
+useHostResizeObserver([scope, host], () => { knownSize = null; view.value?.viewportResized() })
+watch(host, () => { knownSize = null })
 
 onMounted(async () => {
   try {
