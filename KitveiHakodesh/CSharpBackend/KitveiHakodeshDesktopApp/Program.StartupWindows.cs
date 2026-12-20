@@ -88,6 +88,8 @@ namespace KitveiHakodeshDesktopApp
                 if (!(window is PageWindowForm) && main.WaitingWindows.Count == 0) CloseHiddenMainIfNothingLeft(main);
             };
             window.Show();
+            // Its view comes up now, while the page loads: the page's window.open then takes it ready.
+            AppViewer.PrewarmView(window is PageWindowForm page ? page.Content : (Control)window);
         }
 
         /// <summary>The waiting window for the page's app window <paramref name="key"/>: its own, else any app window waiting.</summary>
