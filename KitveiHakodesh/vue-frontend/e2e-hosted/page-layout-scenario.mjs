@@ -118,7 +118,7 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
       .sort((a, b) => b.duration - a.duration).slice(0, 16).map((m) => `${m.name} ${Math.round(m.duration)}ms`))
     for (const one of longMeasures) log(`LONGMEASURE pageLayout.${name} ${one}`)
     const longest = frames.reduce((a, b) => Math.max(a, b), 0)
-    const out = { shownMs: shown.shownMs, allPagesMs: allMs, longestFrameMs: longest, framesOver50: frames.filter((f) => f > 50).length, pages: (await pages())?.estimatedTotalPages, mountedPages: (await pages())?.mountedPages, pageElements: await page.evaluate(() => document.querySelectorAll(".paged-page").length) }
+    const out = { shownMs: shown.shownMs, allPagesMs: allMs, longestFrameMs: longest, framesOver50: frames.filter((f) => f > 50).length, pages: (await pages())?.estimatedTotalPages, mountedPages: (await pages())?.mountedPages, pageElements: await page.evaluate(() => document.querySelectorAll(".paged-page").length), rows: await page.evaluate(() => { const r = [...document.querySelectorAll(".paged-row")]; const h = r.map((e) => Math.round(e.getBoundingClientRect().height)); return { count: r.length, minH: Math.min(...h), maxH: Math.max(...h), pagesPerRowMax: Math.max(...r.map((e) => e.querySelectorAll(".paged-page").length)), retiring: document.querySelectorAll(".paged-page[data-retiring]").length } }) }
     result(`pageLayout.${name}`, out)
     return out
   }
