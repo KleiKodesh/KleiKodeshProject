@@ -463,6 +463,9 @@ public sealed class FastDocViewEditResult
     /// <summary>"replaceEach" / "replacePlain" that kept the block count, and one undo / redo of such an edit: the blocks really changed, [first, last] pairs (bounded);
     /// null: the edit's whole range. The Pages view lays out only these again.</summary>
     public int[]? ChangedBlocks { get; set; }
+    /// <summary>A page setup changed a section's w:sectPr ("pageSetup", or an undo / redo that took a Page Setup step; several steps: may have):
+    /// the page reads the sections again only then, never on typing.</summary>
+    public bool PageSetupChanged { get; set; }
     /// <summary>"paragraph" with indent steps: the range holds a list item (changed, or at its first / last level already).</summary>
     public bool HasListItem { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
@@ -897,7 +900,9 @@ public sealed partial class FastDocViewOpenDocuments
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
                 // one undo / redo step of an edit in place tells its blocks as the edit did (several steps: their whole range)
-                ChangedBlocks = told, HasListItem = outcome.HasListItem,
+                ChangedBlocks = args.Action is "undo" or "redo" ? undoneBlocks : outcome.ChangedBlocks, HasListItem = outcome.HasListItem,
+                PageSetupChanged = args.Action == "pageSetup"
+                    || (args.Action is "undo" or "redo" && (args.Steps > 1 || docx.LastUndoRedoKind == DocxEditStepKind.PageSetup)),
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
