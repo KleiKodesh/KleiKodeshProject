@@ -252,6 +252,49 @@ public static class SeforimDbCompletionClues
         return null;
     }
 
+    /// <summary>
+    /// The book a document is on, by its own name and its folders' ("22בבא קמא/מרובה/חבורה 3.docx"):
+    /// the nearest name holding a base book's whole title. <paramref name="ranks"/> are the base
+    /// groups in the order they win ties (the Bavli first; a name with "משנ" / "ירושלמי" picks those).
+    /// Null when no name holds one.
+    /// </summary>
+    public static long? BookOfDocumentPath(string path, SeforimDbCatalogIndex catalog, IReadOnlyList<IReadOnlyCollection<long>> ranks, CancellationToken ct)
+    {
+        var names = path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries).Reverse().Take(4).ToList();
+        if (names.Count == 0) return null;
+        names[0] = Path.GetFileNameWithoutExtension(names[0]);
+        // full and short spelling alike ("קדושין" / "קידושין", "ידיים" / "ידים")
+        static string Plain(string s) => new string(s.Where(c => c is not ('"' or '\'' or '״' or '׳' or 'י' or 'ו' or ' ')).ToArray());
+        try
+        {
+            // a folder named by its tractate alone ("22בבא קמא") first, then names nearest first
+            var ordered = names.Where(n => IsTitleOnly(n)).Concat(names).ToList();
+            bool IsTitleOnly(string n) => n.TrimStart('0', '1', '2', '3', '4', '5', '6', '7', '8', '9').Split(' ', StringSplitOptions.RemoveEmptyEntries).Length is 1 or 2
+                && char.IsDigit(n[0]);
+            foreach (string rawName in ordered)
+            {
+                string name = rawName.Replace("''", "\"");
+                var words = name.Split(new[] { ' ', '_', '-', ',', '.', '(', ')' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(w => w.TrimStart('0', '1', '2', '3', '4', '5', '6', '7', '8', '9')).Where(w => w.Count(char.IsLetter) >= 2).ToList();
+                var order = ranks.ToList();
+                if (name.Contains("ירושלמי")) order = order.OrderBy(r => r == ranks.ElementAtOrDefault(4) ? 0 : 1).ToList();
+                else if (name.Contains("משנ")) order = order.OrderBy(r => r == ranks.ElementAtOrDefault(1) ? 0 : 1).ToList();
+                else order = order.OrderBy(r => r == ranks.ElementAtOrDefault(3) ? 0 : 1).ToList();
+                foreach (int length in new[] { 3, 2, 1 })
+                    for (int i = 0; i + length <= words.Count; i++)
+                        foreach (string variant in Variants(words.GetRange(i, length)))
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            var hits = catalog.Search(variant, ct).Where(h => Plain(h.FullTocPath.Split(" / ")[0]) == Plain(variant)).ToList();
+                            foreach (var rank in order)
+                                if (hits.FirstOrDefault(h => rank.Contains(h.BookId)) is { } hit) return hit.BookId;
+                        }
+            }
+        }
+        catch (ObjectDisposedException) { }
+        return null;
+    }
+
     /// <summary>Words before a tractate named with no folio ("גמ' חולין", "במסכת ברכות").</summary>
     private static readonly string[] Markers = { "גמ'", "בגמ'", "גמרא", "בגמרא", "מסכת", "במסכת", "מס'", "במס'", "בגמ", "גמ" };
 
@@ -287,7 +330,16 @@ public static class SeforimDbCompletionClues
         string w = word.TrimStart('(', '[').TrimEnd(')', ']', ',');
         if (w.Length < 2) return null;
         char mark = w[^1];
-        string letters = w[..^1];
+        // a number may carry its quote mark before its last letter or after one letter ("כ"ז:", "ט׳."),
+        // and must read as a number: "רש"י:" and "ע"ש." are no folio
+        string raw = w[..^1];
+        string letters = raw.Replace("\"", "").Replace("״", "").Replace("'", "").Replace("׳", "");
+        if (raw.Length != letters.Length)
+        {
+            int q = raw.IndexOfAny(new[] { '"', '״', '\'', '׳' });
+            bool placed = raw.Length - letters.Length == 1 && (q == raw.Length - 2 || (q == raw.Length - 1 && letters.Length == 1));
+            if (!placed || !IsHebrewNumber(letters)) return null;
+        }
         if (letters.Length == 0 || letters.Length > 4 || !letters.All(c => c >= 'א' && c <= 'ת')) return null;
         if (mark is '.' or ':' or '·') return letters;
         if (mark == ',' && next != null)
@@ -297,6 +349,20 @@ public static class SeforimDbCompletionClues
                 return letters + " " + n;
         }
         return null;
+    }
+
+    /// <summary>Letters that read as a Hebrew number: values not rising ("קכב", "טו", "טז").</summary>
+    private static bool IsHebrewNumber(string letters)
+    {
+        static int Value(char c) => "אבגדהוזחטיכלמנסעפצקרשת".IndexOf(c) is int i and >= 0 ? (i < 9 ? i + 1 : i < 18 ? (i - 8) * 10 : (i - 17) * 100) : -1;
+        int last = int.MaxValue;
+        foreach (char c in letters.Replace('ך', 'כ').Replace('ם', 'מ').Replace('ן', 'נ').Replace('ף', 'פ').Replace('ץ', 'צ'))
+        {
+            int v = Value(c);
+            if (v < 0 || v > last && !(last == 9 && v is 6 or 7)) return false;
+            last = v;
+        }
+        return letters.Length > 0;
     }
 
     /// <summary>The span as typed, and with the first word's joined prefix letters left out
@@ -315,7 +381,23 @@ public static class SeforimDbCompletionClues
         }
         int rashi = first.IndexOf("פרש", StringComparison.Ordinal);
         if (rashi is 0 or 1 && first.Length > rashi + 3) yield return Rest(first[(rashi + 1)..]);
+        // a tractate's short form ("ב"ק", "בב"מ", "דע"ז")
+        for (int i = 0; i <= 2 && i < first.Length; i++)
+        {
+            if (i > 0 && "בודכלשהמ".IndexOf(first[i - 1]) < 0) break;
+            if (Tractates.TryGetValue(first[i..].Replace('״', '"'), out string? full)) { yield return Rest(full); break; }
+        }
     }
+
+    /// <summary>Short forms of tractates and commentators, as they are written in references.</summary>
+    private static readonly Dictionary<string, string> Tractates = new(StringComparer.Ordinal)
+    {
+        ["ב\"ק"] = "בבא קמא", ["ב\"מ"] = "בבא מציעא", ["ב\"ב"] = "בבא בתרא", ["ע\"ז"] = "עבודה זרה",
+        ["ר\"ה"] = "ראש השנה", ["יו\"ט"] = "ביצה", ["מו\"ק"] = "מועד קטן", ["סנה'"] = "סנהדרין",
+        ["פסח'"] = "פסחים", ["כתו'"] = "כתובות", ["קידו'"] = "קידושין", ["שבו'"] = "שבועות", ["ברכ'"] = "ברכות",
+        // commentators' short forms
+        ["תוס'"] = "תוספות", ["תוספ'"] = "תוספות", ["תו'"] = "תוספות",
+    };
 
     /// <summary>A fixed clue word ("תנן", "דכתיב"): it names a group, not a book.</summary>
     private static bool IsFixed(string w) => Fixed.Any(f => f.Words.Contains(w, StringComparer.Ordinal));

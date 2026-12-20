@@ -1012,7 +1012,7 @@ export interface FtsCompleteAnswer { words: string[]; lineId: number; text: stri
  * The library's continuation of `text` (the paragraph's text before the caret): the engine's completion mode, one run per
  * editor (`editorId`). `notebookBookId` ranks the notebook's own book first. Aborting drops the answer (VS Code's token).
  */
-export function ftsComplete(args: { editorId: string; text: string; context?: string; notebookBookId?: number }, signal?: AbortSignal): Promise<FtsCompleteAnswer> {
+export function ftsComplete(args: { editorId: string; text: string; context?: string; notebookBookId?: number; documentPath?: string }, signal?: AbortSignal): Promise<FtsCompleteAnswer> {
   return serviceCall<FtsCompleteAnswer>('ftsComplete', args, signal)
 }
 

@@ -185,9 +185,9 @@ if (props.editing) {
 // the notebook's own book ranked first.
 if (editor && props.editing) {
   const notebookBookId = paneNavigation.activeTab.bookId
-  useFastDocViewInlineCompletion({ target: editorInlineCompletionTarget(editor, props.editing, editingHost), notebookBookId })
+  useFastDocViewInlineCompletion({ target: editorInlineCompletionTarget(editor, props.editing, editingHost), notebookBookId, documentPath: filePath ?? undefined })
   const noteField = computed(() => inlineNoteEditor.value?.element ?? null)
-  useFastDocViewInlineCompletion({ target: noteInlineCompletionTarget(() => inlineNoteEditor.value ?? null, noteField), notebookBookId })
+  useFastDocViewInlineCompletion({ target: noteInlineCompletionTarget(() => inlineNoteEditor.value ?? null, noteField), notebookBookId, documentPath: filePath ?? undefined })
 }
 /** The editor as the ribbon, the clipboard and the menu use it: the note being typed in, when there is one, else the text. */
 const typing = editor ? withNoteTyping(editor, () => inlineNoteEditor.value?.model ?? null) : null

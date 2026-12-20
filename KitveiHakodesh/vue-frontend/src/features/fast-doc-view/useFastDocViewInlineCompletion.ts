@@ -157,6 +157,8 @@ export function useFastDocViewInlineCompletion(options: {
   target: InlineCompletionTarget
   /** The notebook's book (its tab's bookId), ranked first; undefined: a .docx opened for editing. */
   notebookBookId?: number
+  /** The file's path: with no notebook book, its name or folders' name the book ("22בבא קמא/חבורה 3.docx"). */
+  documentPath?: string
 }) {
   const { target } = options
   const host = target.host
@@ -205,7 +207,7 @@ export function useFastDocViewInlineCompletion(options: {
     // the words as the notebook draws them (its divine-name filter and clean-text options): inserted that way, the file's
     // text is the drawing's, so the editor places the caret and accepts the next edits
     fetch: async (text, signal, context) => {
-      const answer = await ftsComplete({ editorId, text, context, notebookBookId: options.notebookBookId }, signal)
+      const answer = await ftsComplete({ editorId, text, context, notebookBookId: options.notebookBookId, documentPath: options.documentPath }, signal)
       return { ...answer, words: answer.words.map((word) => fastDocViewDisplayHtml(word)) }
     },
     show: (shown: InlineCompletionShown | null) => {

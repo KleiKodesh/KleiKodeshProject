@@ -25,6 +25,10 @@ public sealed class FtsCompleteRequest
 
     /// <summary>The book the notebook is on (it and its commentaries are looked in first), if any.</summary>
     public int? NotebookBookId { get; set; }
+
+    /// <summary>The document's file path: with no notebook book, its name or its folders' name the book
+    /// ("22בבא קמא/מרובה/חבורה 3.docx"), for "לקמן צג:" and "כתב רש"י".</summary>
+    public string? DocumentPath { get; set; }
 }
 
 /// <summary>ftsComplete's answer: the words that follow, or none.</summary>
@@ -59,6 +63,8 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         public string ClueKey = "";
         public string ClueWindow = "";
         public string NamedKey = "\0";
+        public string? DocumentPath;
+        public int? DocumentBook;
         public long? Named;
         public SeforimDbCompletionClues.Clue Clue = SeforimDbCompletionClues.Clue.None;
         public DateTime LastUsed = DateTime.UtcNow;
@@ -117,6 +123,15 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             try
             {
                 var index = GetEngine().Index;
+                // a document not on a book: the book its name names (read once per path)
+                if (request.NotebookBookId == null && catalog != null && request.DocumentPath != run.DocumentPath)
+                {
+                    var bases = _completionBaseRanks ??= queries.ReadCompletionBaseRanks();
+                    run.DocumentBook = string.IsNullOrEmpty(request.DocumentPath) ? null
+                        : (int?)SeforimDbCompletionClues.BookOfDocumentPath(request.DocumentPath, catalog, bases, mine.Token);
+                    run.DocumentPath = request.DocumentPath;
+                }
+                int? notebookBook = request.NotebookBookId ?? run.DocumentBook;
                 bool current = run.Session != null && run.Session.IsCurrent(index);
                 // the source named before the quote (read again only when those words change)
                 string withContext = string.IsNullOrEmpty(request.Context) ? request.Text : request.Context + " " + request.Text;
@@ -131,7 +146,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 // no reference before the quote: a commentator of the notebook's book named in the text ("כתב רש"י"),
                 // read again only when the finished words change
                 var clue = run.Clue;
-                if (clue.Books.Count == 0 && request.NotebookBookId is int onBook && catalog != null)
+                if (clue.Books.Count == 0 && notebookBook is int onBook && catalog != null)
                 {
                     int cut = request.Text.Length > 0 && !char.IsWhiteSpace(request.Text[^1]) ? request.Text.TrimEnd().LastIndexOfAny(new[] { ' ', '\t' }) + 1 : request.Text.Length;
                     string finished = onBook + "|" + request.Context + "|" + request.Text[..cut];
@@ -142,14 +157,14 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                     }
                     if (run.Named is long named) clue = clue with { Books = new[] { named } };
                 }
-                if (!current || run.NotebookBookId != request.NotebookBookId || run.ClueKey != clue.Key)
+                if (!current || run.NotebookBookId != notebookBook || run.ClueKey != clue.Key)
                 {
                     run.Dispose();
                     if (run.Session == null && !current) lock (_completions) _completionBaseRanks = null;   // the library may have changed
-                    var notebook = request.NotebookBookId is int book ? queries.ReadCompletionNotebookRank(book) : null;
+                    var notebook = notebookBook is int book ? queries.ReadCompletionNotebookRank(book) : null;
                     var bases = _completionBaseRanks ??= queries.ReadCompletionBaseRanks();
                     run.Session = index.OpenCompletion(new CompletionOptions { Ranks = BuildCompletionRanks(clue, notebook, bases) });
-                    run.NotebookBookId = request.NotebookBookId;
+                    run.NotebookBookId = notebookBook;
                     run.ClueKey = clue.Key;
                     if (run.Session == null) return result;
                 }
