@@ -611,6 +611,19 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       && (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole === true
     if (testWhole) (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole = false
     const whole = reopened || testWhole
+    // a step whose change stays in the one block the service names (a page setup - its section's w:sectPr - and its undo / redo):
+    // drawn as that block's edit in place, so the Pages view lays out only that section's pages again (shown first, the rest when idle)
+    const confined = !whole && !drawn && result.blockCount === before && result.changedBlocks?.length === 2
+      && (action.action === 'pageSetup' || action.action === 'undo' || action.action === 'redo') ? result.changedBlocks : null
+    if (confined) {
+      copy?.noteContentChanged({ kind: 'blocks', first: confined[0]!, oldLast: confined[1]!, newLast: confined[1]!, origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin,
+        notesChanged, renumbersLists: false, changedBlocks: confined })
+      await redrawRange(confined[0]!, confined[1]!, confined[1]!, views)
+      editTiming(`views redrawn ${action.action}`, told)
+      if (result.hasEdits) scheduleSave()
+      scheduleJournalToDisk()
+      return result
+    }
     copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
           renumbersLists: action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps),

@@ -872,8 +872,8 @@ public sealed partial class FastDocViewOpenDocuments
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext());
                     caret = args.Block;
                     break;
-                case "undo": caret = StepThrough(args.Steps, docx.Undo); break;
-                case "redo": caret = StepThrough(args.Steps, docx.Redo); break;
+                case "undo": caret = StepThrough(args.Steps, docx.Undo); outcome = ConfinedStep(outcome, caret, args.Steps); break;
+                case "redo": caret = StepThrough(args.Steps, docx.Redo); outcome = ConfinedStep(outcome, caret, args.Steps); break;
                 case "flush":
                     docx.FlushJournalToDisk();
                     // the edits are safe in the journal already: an original that cannot be copied now is tried at the next flush
@@ -882,6 +882,10 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
             }
+            // one undo / redo of a page setup changed only its section's w:sectPr block: told as that block (the Pages view lays out
+            // that section's pages again, not the whole document)
+            DocxEditOutcome ConfinedStep(DocxEditOutcome stepped, int at, int steps) =>
+                steps <= 1 && at >= 0 && docx.LastUndoRedoKind == DocxEditStepKind.PageSetup ? stepped with { ChangedBlocks = [at, at] } : stepped;
             return new FastDocViewEditResult
             {
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
