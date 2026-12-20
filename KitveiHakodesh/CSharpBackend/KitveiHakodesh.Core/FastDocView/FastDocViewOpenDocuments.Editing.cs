@@ -42,6 +42,9 @@ public sealed class FastDocViewEditArgs
     /// <summary>"pageSetup" (Word's Layout tab Margins / Orientation / Size): the section of the first of blocks <see cref="Block"/>..<see cref="EndBlock"/>
     /// gets this paper and these margins (twips; FastDocView DocxSetPageSetup), one undo step.</summary>
     public FastDocViewPageSetup? PageSetup { get; set; }
+    /// <summary>"columns" (Word's Layout tab Columns and its dialog): the section of the first of blocks <see cref="Block"/>..<see cref="EndBlock"/>
+    /// gets these text columns (twips; FastDocView DocxSetColumns), one undo step.</summary>
+    public FastDocViewColumns? Columns { get; set; }
     public int Block { get; set; }
     public int Offset { get; set; }
     public int Length { get; set; }
@@ -248,7 +251,19 @@ public sealed class FastDocViewPageSetup
     public int Gutter { get; set; }
 }
 
-/// <summary>fastDocViewPageSetup: the page setup of the section holding <see cref="Block"/>.</summary>
+/// <summary>A section's text columns in twips (Word's Columns dialog; FastDocView DocxColumns): <see cref="Widths"/> / <see cref="Spaces"/> empty = equal columns <see cref="Space"/> apart.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewColumns
+{
+    public int Count { get; set; } = 1;
+    public int Space { get; set; } = 720;
+    public bool HasSeparator { get; set; }
+    /// <summary>Columns of their own widths: each column's width, and the space after it (the last one's is not written).</summary>
+    public int[] Widths { get; set; } = [];
+    public int[] Spaces { get; set; } = [];
+}
+
+/// <summary>fastDocViewPageSetup / fastDocViewColumns: the page setup or the columns of the section holding <see cref="Block"/>.</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewPageSetupArgs
 {
@@ -820,6 +835,16 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = -1;
                     break;
                 }
+                case "columns":
+                {
+                    FastDocViewColumns columns = args.Columns ?? throw new ArgumentException("A columns edit carries its columns.", nameof(args));
+                    if (columns.Widths.Length != columns.Spaces.Length) throw new ArgumentException("A width and a space for each column.", nameof(args));
+                    DocxColumn[]? widths = columns.Widths.Length == 0 ? null : columns.Widths.Select((width, i) => new DocxColumn(width, columns.Spaces[i])).ToArray();
+                    var edit = new DocxSetColumns(docx.SectionOfBlock(Math.Min(args.Block, args.EndBlock)), columns.Count, columns.Space, columns.HasSeparator, widths);
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(0, edit));
+                    caret = -1;
+                    break;
+                }
                 case "noteText":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetNoteText(args.Ordinal, args.Lines is { Length: > 0 } noteLines ? noteLines : [""], args.NoteId)));
                     caret = outcome.Changed ? args.Block : -1;
@@ -896,7 +921,7 @@ public sealed partial class FastDocViewOpenDocuments
             }
             // one undo / redo of a page setup changed only its section's w:sectPr block (the step's returned block): told as that block,
             // so the Pages view lays out that section's pages again, not the whole document
-            if (args.Action is "undo" or "redo" && args.Steps <= 1 && undoneBlocks is null && caret >= 0 && docx.LastUndoRedoKind == DocxEditStepKind.PageSetup)
+            if (args.Action is "undo" or "redo" && args.Steps <= 1 && undoneBlocks is null && caret >= 0 && docx.LastUndoRedoKind is DocxEditStepKind.PageSetup or DocxEditStepKind.Columns)
                 undoneBlocks = [caret, caret];
             return new FastDocViewEditResult
             {
@@ -905,8 +930,8 @@ public sealed partial class FastDocViewOpenDocuments
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
                 // one undo / redo step of an edit in place tells its blocks as the edit did (several steps: their whole range)
                 ChangedBlocks = args.Action is "undo" or "redo" ? undoneBlocks : outcome.ChangedBlocks, HasListItem = outcome.HasListItem,
-                PageSetupChanged = args.Action == "pageSetup"
-                    || (args.Action is "undo" or "redo" && (args.Steps > 1 || docx.LastUndoRedoKind == DocxEditStepKind.PageSetup)),
+                PageSetupChanged = args.Action is "pageSetup" or "columns"
+                    || (args.Action is "undo" or "redo" && (args.Steps > 1 || docx.LastUndoRedoKind is DocxEditStepKind.PageSetup or DocxEditStepKind.Columns)),
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
@@ -1059,6 +1084,19 @@ public sealed partial class FastDocViewOpenDocuments
             {
                 PageWidth = setup.PageWidth, PageHeight = setup.PageHeight, IsLandscape = setup.IsLandscape, Top = setup.Top, Right = setup.Right,
                 Bottom = setup.Bottom, Left = setup.Left, Header = setup.Header, Footer = setup.Footer, Gutter = setup.Gutter,
+            };
+        });
+
+    /// <summary>The columns of the section holding a block (Word's Columns gallery lights the current one; its dialog opens on it).</summary>
+    public FastDocViewColumns Columns(FastDocViewPageSetupArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            DocxWindowedDocument docx = Editable(document);
+            DocxColumns columns = docx.Columns(docx.SectionOfBlock(args.Block));
+            return new FastDocViewColumns
+            {
+                Count = columns.Count, Space = columns.Space, HasSeparator = columns.HasSeparator,
+                Widths = columns.Widths?.Select(column => column.Width).ToArray() ?? [], Spaces = columns.Widths?.Select(column => column.Space).ToArray() ?? [],
             };
         });
 

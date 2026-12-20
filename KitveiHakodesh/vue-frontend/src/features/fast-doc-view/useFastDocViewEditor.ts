@@ -21,7 +21,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import {
-  FAST_DOC_VIEW_EDIT_REFUSED, NO_EDIT_HISTORY, DEFAULT_PAGE_SETUP, type FastDocViewPageSetup,
+  FAST_DOC_VIEW_EDIT_REFUSED, NO_EDIT_HISTORY, DEFAULT_PAGE_SETUP, type FastDocViewPageSetup, DEFAULT_COLUMNS, type FastDocViewColumns,
   type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
@@ -2040,6 +2040,28 @@ export function useFastDocViewEditor(options: {
     })
   }
 
+  /** The columns of the section of the selection's first block (Layout > Columns lights the current choice; its dialog opens on it). */
+  function columnsHere(): Promise<FastDocViewColumns> {
+    const blocks = selectedBlocks()
+    return session.columns?.(blocks?.[0] ?? 0) ?? Promise.resolve(DEFAULT_COLUMNS)
+  }
+
+  /**
+   * Layout > Columns: the section of the selection's first block (Word's "Apply to: This section") gets `change(current, setup)` -
+   * its columns and page setup read from that section after the edits before - one undo step, in its turn.
+   */
+  function setColumns(change: (current: FastDocViewColumns, setup: FastDocViewPageSetup) => FastDocViewColumns): void {
+    const blocks = selectedBlocks() ?? [0, 0]
+    run(async () => {
+      const current = await (session.columns?.(blocks[0]) ?? Promise.resolve(DEFAULT_COLUMNS))
+      const setup = await (session.pageSetup?.(blocks[0]) ?? Promise.resolve(DEFAULT_PAGE_SETUP))
+      const next = change(current, setup)
+      if (JSON.stringify(next) !== JSON.stringify(current))
+        await editHere({ action: 'columns', block: blocks[0], endBlock: blocks[1], columns: next })
+      return null
+    })
+  }
+
   /**
    * Word's Next / Previous Footnote (Endnote) inside the caret's row: the caret put just before the first reference mark
    * of `kind` after the caret (forward) or the last one before it - compared as DOM positions, so a mark the caret stands
@@ -3314,6 +3336,8 @@ export function useFastDocViewEditor(options: {
     setNoteProperties,
     pageSetupHere,
     setPageSetup,
+    columnsHere,
+    setColumns,
     caretToNoteReferenceInRow,
     caretToNoteReference,
     /** The caret put at `place` once its row is drawn (a dialog closed: the caret back where it was). */
