@@ -25,6 +25,20 @@ finished, never reported as done.
 - `otzariaCompat` stays off (the user's note: it slows search).
 - Anything faster on GitHub Actions runs there (setup counted); live tests run in GitHub Actions.
 
+## How to work: you are the orchestrator (user, 2026-12-20)
+The user asked for this explicitly for this work: it overrides the general limits on subagent count and on
+separate worktrees. Still batch small related jobs into one subagent.
+- You coordinate; subagents do the work. Give each task (or independent part) to a subagent with a full brief
+  (goal, files, rules above and below, what "done" means). Run independent tasks in parallel (each in its own
+  git worktree, rebasing onto master before pushing); keep dependent ones in order (task 6 needs tasks 1-3).
+- Every subagent's result is checked by a SEPARATE verifier subagent: it checks the repos and GitHub itself
+  (git log/show, tests, `gh run view` of the claimed runs), never trusts the report. Done = implemented
+  fully, no stubs, the job's own tests and the CI workflows it touches pass, QA done, pushed, CI green, docs updated.
+- Any gap, half job or unverified claim goes BACK to the subagent (or a new one with the full history) with the
+  verifier's gap list. Repeat until the verifier passes it. Never report a half job as done.
+- While subagents wait on CI they keep working on the next part; nobody waits idle.
+- Report to the user only finished, verified results (and true blockers outside your control).
+
 ## Tasks, in order
 1. Engine, hybrid / nearest (drop-in gaps 2-3, commit d49a06e, ABI 62): QA review of its diff and fix what it
    finds; check `nearest()` facet handling against Otzaria 7.6.1; run `tools/release/check_sync.py`; CI green.
