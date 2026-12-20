@@ -107,7 +107,9 @@ public static class SeforimDbCompletionClues
                     {
                         // a folio addresses a base book (a tractate, the Rambam): never a later
                         // book whose title or TOC happens to hold the word
-                        baseHit = catalog.Search(name + " " + folio, ct).FirstOrDefault(h => isBaseBook == null || isBaseBook(h.BookId));
+                        var hits = catalog.Search(name + " " + folio, ct).Where(h => isBaseBook == null || isBaseBook(h.BookId)).ToList();
+                        // the book whose own title is the word ("שבת צד") before one whose TOC holds it
+                        baseHit = hits.FirstOrDefault(h => TitleStartsWith(h, name)) ?? hits.FirstOrDefault();
                         if (baseHit != null) { baseName = name; break; }
                     }
                     if (baseHit == null) continue;
@@ -117,9 +119,15 @@ public static class SeforimDbCompletionClues
                     {
                         var onBase = commentariesOf(baseHit.BookId);
                         var commentator = before.GetRange(0, before.Count - 1);
+                        // with the base's name ("תוס' כתובות"), else the commentator alone
                         foreach (string name in Variants(commentator))
                         {
-                            var hit = catalog.Search(name + " " + baseName, ct).FirstOrDefault(h => h.BookId != baseHit.BookId && onBase.Contains(h.BookId));
+                            CatalogTocHit? hit = null;
+                            foreach (string query in new[] { name + " " + baseName, name })
+                            {
+                                hit = catalog.Search(query, ct).FirstOrDefault(h => h.BookId != baseHit.BookId && onBase.Contains(h.BookId));
+                                if (hit != null) break;
+                            }
                             if (hit == null) continue;
                             books.Add(hit.BookId);
                             break;
@@ -137,7 +145,14 @@ public static class SeforimDbCompletionClues
     private const int MaxBookWords = 3;
 
     /// <summary>Words that end a book name read backward ("וע' תוס'", "וכ"כ הר"ן").</summary>
-    private static readonly string[] Fillers = { "ע'", "וע'", "ועי'", "עי'", "עיין", "ועיין", "כ'", "וכ'", "וכ\"כ", "וכן", "שם", "הנ\"ל", "ד\"ה", "סד\"ה", "בד\"ה" };
+    private static readonly string[] Fillers = { "ע'", "וע'", "ועי'", "עי'", "עיין", "ועיין", "כ'", "וכ'", "וכ\"כ", "וכן", "שם", "הנ\"ל", "ד\"ה", "סד\"ה", "בד\"ה", "ד'", "בד'", "דף", "בדף", "עמ'", "אות", "סי'", "סימן", "פ'", "פרק" };
+
+    /// <summary>The hit's book title starts with <paramref name="name"/> (quote marks aside).</summary>
+    private static bool TitleStartsWith(CatalogTocHit hit, string name)
+    {
+        static string Plain(string s) => new string(s.Where(c => c != '"' && c != '\'' && c != '״' && c != '׳').ToArray());
+        return Plain(hit.FullTocPath).StartsWith(Plain(name), StringComparison.Ordinal);
+    }
 
     /// <summary>The folio or chapter a word gives, as the catalog reads it ("ו." -> "ו", "קכב·" ->
     /// "קכב", "ה," before "א)" -> "ה א"), or null.</summary>
