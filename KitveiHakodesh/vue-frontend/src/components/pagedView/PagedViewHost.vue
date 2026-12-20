@@ -203,8 +203,12 @@ const viewport: PagedViewport = {
   rowsChanged(change) {
     // rows taken out with what they hold (the caret): told in the live test's log, with the layout that did it
     if (change.removed > 0) editTrail('page rows replaced', () => ({ ...change, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
+    const began = performance.now()
     if (change.removed > 0 || change.inserted > 0) scroller.value?.replaceRows(change.at, change.removed, change.inserted)
     readRows()
+    // the live test's frame log: the scroller's share of a relayout (set by the test rig only)
+    if ((globalThis as { __pagedViewTimings?: boolean }).__pagedViewTimings)
+      performance.measure(`scroller rows replaced ${change.at} -${change.removed} +${change.inserted}`, { start: began, end: performance.now() })
   },
   rowsReplaced(start) {
     editTrail('page rows all replaced', () => ({ start, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
