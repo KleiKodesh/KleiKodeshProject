@@ -113,6 +113,10 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
         layoutMs: Math.round(f.styleAndLayoutStart ? f.startTime + f.duration - f.styleAndLayoutStart : 0),
         scripts: (f.scripts ?? []).slice(0, 4).map((x) => ({ ms: Math.round(x.duration), forcedLayoutMs: Math.round(x.forcedStyleAndLayoutDuration ?? 0), fn: x.sourceFunctionName, invoker: x.invoker, at: `${(x.sourceURL || '').split('/').pop()}:${x.sourceCharPosition}` })) })))
     for (const frame of longFrames) log(`LONGFRAME pageLayout.${name} ${JSON.stringify(frame)}`)
+    // the Pages view's own timings (performance.measure, __pagedViewTimings): passes and idle steps over 100 ms
+    const longMeasures = await page.evaluate(() => performance.getEntriesByType('measure').filter((m) => m.startTime >= window.__rigT0 - 5 && m.duration > 100)
+      .sort((a, b) => b.duration - a.duration).slice(0, 8).map((m) => `${m.name} ${Math.round(m.duration)}ms`))
+    for (const one of longMeasures) log(`LONGMEASURE pageLayout.${name} ${one}`)
     const longest = frames.reduce((a, b) => Math.max(a, b), 0)
     const out = { shownMs: shown.shownMs, allPagesMs: allMs, longestFrameMs: longest, framesOver50: frames.filter((f) => f > 50).length, pages: (await pages())?.estimatedTotalPages }
     result(`pageLayout.${name}`, out)
