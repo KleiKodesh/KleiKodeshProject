@@ -142,11 +142,8 @@ public static class FastDocViewNotebookStartCheck
         FastDocViewSummary opened = documents.Open(path);
         FastDocViewEditResult started = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "start" });
         Expect(started.BlockCount == 301, $"start: 300 paragraphs and the body's w:sectPr, 301 blocks ({started.BlockCount})");
-        string unchangedBefore = documents.Blocks(opened.DocumentId, 2, 1)[0].Html;      // block 2 holds no match: drawn back as it was
         FastDocViewEditResult replaced = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "replacePlain", Block = 0, Offset = 0,
-            EndBlock = started.BlockCount - 1, EndOffset = int.MaxValue, Query = "ab", Text = "X", DrawFirst = 2, DrawCount = 8 });
-        Expect(replaced.DrawnBlocks is { Count: 8 } drawn && drawn[0].Index == 2 && drawn[7].Index == 9 && drawn[1].Html.Contains("part 3 X") && drawn[7].Html.Contains("line 9 X")
-               && drawn[0].Html == unchangedBefore, $"the asked blocks 2-9 come back drawn as after the edit ({replaced.DrawnBlocks?.Count ?? -1})");
+            EndBlock = started.BlockCount - 1, EndOffset = int.MaxValue, Query = "ab", Text = "X" });
         int[] expected = Enumerable.Range(0, 300).Where(i => i % 50 == 3 || i % 25 == 9).SelectMany(i => new[] { i, i }).ToArray();
         Expect(replaced.ChangedBlocks is { } c && c.SequenceEqual(expected), $"Replace All tells its {expected.Length / 2} changed blocks ({replaced.ChangedBlocks?.Length ?? -1} numbers)");
         FastDocViewEditResult undone = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
@@ -160,7 +157,6 @@ public static class FastDocViewNotebookStartCheck
         Expect(TextOf(1) == "qline 1" && TextOf(3) == "part 3 X", $"the typed letter went in ({TextOf(1)}), the replaced heading stays ({TextOf(3)})");
         FastDocViewEditResult second = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "replacePlain", Block = 0, Offset = 0,
             EndBlock = started.BlockCount - 1, EndOffset = int.MaxValue, Query = "X", Text = "Y" });
-        Expect(second.DrawnBlocks is null, "a Replace All asking no blocks gets none drawn back");
         Expect(second.ChangedBlocks is { } s2 && s2.SequenceEqual(expected), $"a second Replace All tells the same blocks ({second.ChangedBlocks?.Length ?? -1} numbers)");
         FastDocViewEditResult undoSecond = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
         Expect(undoSecond.ChangedBlocks is { } a && a.SequenceEqual(expected), $"its undo tells them ({undoSecond.ChangedBlocks?.Length ?? -1} numbers)");

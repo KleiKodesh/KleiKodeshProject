@@ -346,14 +346,6 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       cache.splice(change.first, change.oldLast, change.newLast, withIndex)
       const isRenumbered = change.renumbersLists && change.newLast === change.oldLast
       if (change.newLast !== change.oldLast || isRenumbered) markStaleFrom(change.newLast + 1)
-      // the blocks the view shows, sent back with the edit (a Replace All): stored now, so they are drawn without asking again
-      // (a block the editor holds keeps its drawing, as a fetch leaves it). Only while this view's numbering is the file's: an Enter
-      // or a join drawn here and not acknowledged yet shifts it, so they stay stale and are fetched as before.
-      if (change.drawnBlocks?.length && unacknowledgedDraws === 0 && localDelta === 0) {
-        const held = options.isBlockHeld
-        const drawn = held ? change.drawnBlocks.filter((block) => !(held(block.index) && cache.has(block.index))) : change.drawnBlocks
-        cache.store(drawn, [drawn[0]?.index ?? 0, (drawn[drawn.length - 1]?.index ?? -1) + 1], options.retainedRanges?.() ?? [])
-      }
       blockCount.value = held.summary.blockCount + localDelta
       for (const listener of [...spliceListeners]) listener(change.first, change.oldLast, change.newLast, change.madeBy === origin)
       refetchVersion.value++
