@@ -177,8 +177,16 @@ export function useFastDocViewPagedEditing(options: {
       lockDrawnPartsIfEditable(block, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)
     }
     adoptTypedCopy(page)
-    options.editor()?.keepCaret()
+    // the caret is put back only when this page holds it (or it was in a page taken out), once per frame: each
+    // Selection.addRange forced a layout of every page drawn so far - 1.6 s of one 3 s task when an idle step drew many
+    // pages (live run 50631383200, undo of Landscape)
+    const anchor = hostWindow.getSelection()?.anchorNode ?? null
+    const caret = caretBlockIndex()
+    if (anchor && anchor.isConnected && caret >= 0 && !page.querySelector(`${PAGE_BLOCK.replace('[data-block]', '')}[data-block="${caret}"]`)) return
+    if (caretFrame !== 0) return
+    caretFrame = hostWindow.requestAnimationFrame(() => { caretFrame = 0; options.editor()?.keepCaret() })
   }
+  let caretFrame = 0
 
   /**
    * A page drawn to replace one still shown (PagedView keeps a replaced page until its replacement is filled): keys typed
@@ -293,6 +301,7 @@ export function useFastDocViewPagedEditing(options: {
       })
   })
   onScopeDispose(stop)
+  onScopeDispose(() => { if (caretFrame !== 0) hostWindow.cancelAnimationFrame(caretFrame) })
 
   return { blockElement, copyShowing, pageFilled }
 }
