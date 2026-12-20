@@ -334,8 +334,24 @@ const pageSetupKey = (section: PagedSection) => [section.pageWidthTwips, section
  * An edit in place over blocks [first, last] that holds a section's end (its w:sectPr: Layout > Margins / Orientation / Size, or
  * their undo) may have changed that section's page setup: the sections are read again (index data, a few numbers each), and the
  * blocks of each section whose setup or extent differs are laid out again - the shown pages now, the rest when idle
- * (PagedView.sectionsChanged). A typing edit in such a paragraph keeps the sections: nothing more is laid out.
+ * (PagedView.sectionsChanged). Run only when the service flags a page setup (FastDocViewEditResult.PageSetupChanged: the edit or its
+ * undo / redo): typing in a paragraph that ends a section reads nothing again.
  */
+/**
+ * One queue for every layout call and every sections refresh, across edits: a refresh (sectionsChanged) never runs beside an
+ * edit's layout, and reads the sections and block count only when its turn comes. A failed step does not stop the queue.
+ */
+let layoutQueue: Promise<unknown> = Promise.resolve()
+function queued<T>(step: () => Promise<T> | undefined): Promise<T | null> {
+  const run = layoutQueue.then(() => step() ?? null)
+  layoutQueue = run.catch(() => {})
+  return run
+}
+/** The sections read again after the queued layout, off to the side: the caller's promise does not wait for the service. */
+function sectionsAfter(ranges: readonly number[]): void {
+  void queued(() => followSections(ranges))
+}
+
 async function followSections(ranges: readonly number[]): Promise<void> {
   if (!source || ranges.length < 2) return
   const before = source.sections
@@ -380,18 +396,19 @@ defineExpose({
   hostElement: () => host.value?.hostElement() ?? null,
   state: () => host.value?.state(),
   /** Blocks [first, last] read again, the count unchanged: the shown pages laid out again now, the others when shown. */
-  blocksRefetched: (first: number, last: number) => host.value?.blocksRefetched(first, last) ?? Promise.resolve(),
+  blocksRefetched: (first: number, last: number) => queued(() => host.value?.blocksRefetched(first, last)),
   /** Blocks changed in place, the count kept ([first, last] pairs): only those laid out again, the shown pages now, the rest when idle. */
-  blocksChangedInPlace: (pairs: readonly number[]) => {
-    // Queued after the in-place layout: sectionsChanged never runs beside blocksChangedInPlace on the same pages.
-    const done = (host.value?.blocksChangedInPlace(pairs) ?? Promise.resolve()).then(() => followSections(pairs))
+  blocksChangedInPlace: (pairs: readonly number[], pageSetup = false) => {
+    const done = queued(() => host.value?.blocksChangedInPlace(pairs))
+    if (pageSetup) sectionsAfter(pairs)
     return done
   },
   /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. */
-  blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string) => {
+  blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string, pageSetup = false) => {
     source?.renumber(first, oldLast, newLast)
-    const done = host.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml) ?? Promise.resolve()
-    return newLast === oldLast ? done.then(() => followSections([first, newLast])) : done
+    const done = queued(() => host.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml))
+    if (pageSetup) sectionsAfter([first, newLast])
+    return done
   },
 })
 </script>
