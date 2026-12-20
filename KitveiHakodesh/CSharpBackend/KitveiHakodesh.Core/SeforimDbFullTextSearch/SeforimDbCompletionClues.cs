@@ -39,7 +39,7 @@ public static class SeforimDbCompletionClues
     {
         (new[] { "דכתיב", "כדכתיב", "כתיב", "שנאמר", "ככתוב", "שנא'", "דכתי'", "קרא" }, new[] { 0 }),
         (new[] { "תנן", "שנינו", "במשנה", "מתני'", "במתני'", "דתנן", "כדתנן" }, new[] { 1 }),
-        (new[] { "תניא", "דתניא", "כדתניא", "ת\"ר", "בברייתא" }, new[] { 3, 2 }),
+        (new[] { "תניא", "דתניא", "כדתניא", "ת\"ר", "ת״ר", "בברייתא" }, new[] { 3, 2 }),
         (new[] { "איתא", "בגמרא", "בגמ'", "גמרא", "אמרינן" }, new[] { 3 }),
         (new[] { "בירושלמי", "ירושלמי" }, new[] { 4 }),
         (new[] { "במדרש", "מדרש", "ובמדרש" }, new[] { 5 }),
@@ -87,7 +87,9 @@ public static class SeforimDbCompletionClues
                     if (span.All(IsFixedOrShort)) continue;
                     foreach (string query in Variants(span))
                     {
-                        var hit = catalog.Search(query, ct).FirstOrDefault(h => h.IsLiteral);
+                        CatalogTocHit? hit;
+                        try { hit = catalog.Search(query, ct).FirstOrDefault(h => h.IsLiteral); }
+                        catch (ObjectDisposedException) { return new Clue(books, groups, window); }   // catalog swapped: no book now
                         if (hit == null) continue;
                         books.Add(hit.BookId);
                         break;
@@ -119,10 +121,11 @@ public static class SeforimDbCompletionClues
         int open = -1;
         for (int i = 0; i < text.Length; i++)
         {
-            if (text[i] != '"' && text[i] != '“' && text[i] != '„') continue;
+            if (text[i] != '"' && text[i] != '״' && text[i] != '“' && text[i] != '„') continue;
             bool opening = i == 0 || char.IsWhiteSpace(text[i - 1]) || "([:".IndexOf(text[i - 1]) >= 0;
             if (open < 0 && opening) open = i;
-            else if (open >= 0 && (i + 1 == text.Length || !char.IsLetter(text[i + 1]))) open = -1;
+            // the last letter typed may be an abbreviation's mark ("רש" before "י"): not a close yet
+            else if (open >= 0 && i + 1 < text.Length && !char.IsLetter(text[i + 1])) open = -1;
         }
         return open;
     }

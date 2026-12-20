@@ -11,7 +11,6 @@
 // Log lines to read: QUOTES, CLUE, TOTAL, TIME, BOOK, WRONG.
 using System.Diagnostics;
 using System.IO.Compression;
-using System.Reflection;
 using System.Text;
 using System.Xml.Linq;
 using FtsLib.Index;
@@ -78,9 +77,7 @@ static class CompletionCluesBench
         if (!coord.TryGetSearchableIndex(out var catalog)) { Console.WriteLine("BUILD catalog index not searchable"); return 1; }
         SqliteConnection.ClearAllPools();
 
-        // Core keeps the engine's index internal (its seam with FtsLib); a CI rig reaches it as the service does.
-        var index = (FtsSeforimIndex)typeof(SeforimDbFtsEngine)
-            .GetProperty("Index", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(engine)!;
+        var index = engine.Index;   // internal: Core grants this rig its internals
         var bases = queries.ReadCompletionBaseRanks();
         Console.WriteLine("BASE ranks: " + string.Join(", ", bases.Select((b, i) => $"{(i < GroupNames.Length ? GroupNames[i] : i.ToString())} {b.Count}")));
 
