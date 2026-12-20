@@ -35,6 +35,11 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
   await page.evaluate(() => {
     window.__rigFrames = []
     window.__pagedViewTimings = true
+    window.__windowedScrollerTimings = true
+    // the most pages in the DOM in any frame of a step (reset when the step starts)
+    window.__rigDomMax = 0
+    const sample = () => { window.__rigDomMax = Math.max(window.__rigDomMax, document.querySelectorAll('.paged-page').length); requestAnimationFrame(sample) }
+    requestAnimationFrame(sample)
     try { new PerformanceObserver((list) => { window.__rigFrames.push(...list.getEntries()) }).observe({ type: 'long-animation-frame', buffered: false }) }
     catch (error) { console.error('[rig] no long-animation-frame entries', error) }
   })
@@ -80,6 +85,7 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
       }
       const t0 = performance.now()
       window.__rigT0 = t0
+      window.__rigDomMax = 0
       window.__rigShown = (async () => {
         for (;;) {
           await new Promise((resolve) => requestAnimationFrame(resolve))
@@ -114,11 +120,11 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
         scripts: (f.scripts ?? []).slice(0, 4).map((x) => ({ ms: Math.round(x.duration), forcedLayoutMs: Math.round(x.forcedStyleAndLayoutDuration ?? 0), fn: x.sourceFunctionName, invoker: x.invoker, at: `${(x.sourceURL || '').split('/').pop()}:${x.sourceCharPosition}` })) })))
     for (const frame of longFrames) log(`LONGFRAME pageLayout.${name} ${JSON.stringify(frame)}`)
     // the Pages view's own timings (performance.measure, __pagedViewTimings): passes and idle steps over 100 ms
-    const longMeasures = await page.evaluate(() => performance.getEntriesByType('measure').filter((m) => m.startTime >= window.__rigT0 - 5 && m.duration > 40 && !m.name.startsWith("paged idle"))
+    const longMeasures = await page.evaluate(() => performance.getEntriesByType('measure').filter((m) => m.startTime >= window.__rigT0 - 5 && (m.duration > 40 || m.name.startsWith("scroller")) && !m.name.startsWith("paged idle"))
       .sort((a, b) => b.duration - a.duration).slice(0, 16).map((m) => `${m.name} ${Math.round(m.duration)}ms`))
     for (const one of longMeasures) log(`LONGMEASURE pageLayout.${name} ${one}`)
     const longest = frames.reduce((a, b) => Math.max(a, b), 0)
-    const out = { shownMs: shown.shownMs, allPagesMs: allMs, longestFrameMs: longest, framesOver50: frames.filter((f) => f > 50).length, pages: (await pages())?.estimatedTotalPages, mountedPages: (await pages())?.mountedPages, pageElements: await page.evaluate(() => document.querySelectorAll(".paged-page").length), rows: await page.evaluate(() => { const r = [...document.querySelectorAll(".paged-row")]; const h = r.map((e) => Math.round(e.getBoundingClientRect().height)); return { count: r.length, minH: Math.min(...h), maxH: Math.max(...h), pagesPerRowMax: Math.max(...r.map((e) => e.querySelectorAll(".paged-page").length)), retiring: document.querySelectorAll(".paged-page[data-retiring]").length } }) }
+    const out = { shownMs: shown.shownMs, allPagesMs: allMs, longestFrameMs: longest, framesOver50: frames.filter((f) => f > 50).length, pages: (await pages())?.estimatedTotalPages, mountedPages: (await pages())?.mountedPages, domPagesMax: await page.evaluate(() => window.__rigDomMax), pageElements: await page.evaluate(() => document.querySelectorAll(".paged-page").length), rows: await page.evaluate(() => { const r = [...document.querySelectorAll(".paged-row")]; const h = r.map((e) => Math.round(e.getBoundingClientRect().height)); return { count: r.length, minH: Math.min(...h), maxH: Math.max(...h), pagesPerRowMax: Math.max(...r.map((e) => e.querySelectorAll(".paged-page").length)), retiring: document.querySelectorAll(".paged-page[data-retiring]").length } }) }
     result(`pageLayout.${name}`, out)
     // windowed: the DOM holds the visible pages and the scroller's edges only, after every step
     if (out.pageElements > 15) throw new Error(`page layout ${name}: ${out.pageElements} pages in the DOM after the layout settled (at most 15: visible + overscan)`)
