@@ -11,6 +11,9 @@ own, from this and earlier conversations; the cloud cannot read the local memory
   difference named with its reason (user, 2026-12-17). Where VS Code has no answer (pages, layout, Word semantics),
   read LibreOffice's real source the same way (github.com/LibreOffice/core, sw/...), cited file:function.
 - No hacks: good, solid code; when a result is not up to par, research more (user, 2026-12-17).
+- CANON (user, 2026-12-20): ALWAYS check the source code first - VS Code's, and LibreOffice's whenever relevant - read in
+  full along the whole path, before (never after) any design or code change; side-by-side table in the NOTES.md of the
+  area changed (brief, dogma 9).
 - SPEED (user, 2026-12-20): EVERYTHING as fast as Monaco - every edit, Replace All, undo, redo, the longest frame -
   measured side by side with Monaco on the same runner in the same GitHub run. Any felt slowness is a breaking bug,
   never a "known limit". "Not slower than before" is not the goal.

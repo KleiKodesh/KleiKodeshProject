@@ -27,6 +27,12 @@ VS Code-grade performance.
    paint, each VS Code function next to ours, every difference named with its reason. A glance and "I understand" is not it.
 8. No hacks (user, 2026-12-17): good, solid code. Where the result is not up to par, research more. When VS Code's source has no
    solution, look for it in LibreOffice's source the same way (file and function read, not remembered).
+9. CANON (user, 2026-12-20): ALWAYS check the source code - VS Code's, and LibreOffice's whenever relevant (pages, layout,
+   Word semantics where Word's rule is unknown, anything VS Code has no answer for) - BEFORE any design or code change, never after it and never
+   from memory. Read the real files in full (not skimmed) along the whole path the change touches, and write the
+   side-by-side table (their function next to ours, each difference with its reason) into the NOTES.md of the area
+   changed. A change, a subagent brief or a report without that reading is not done. On the path the change touches
+   nothing is skimmed; skimming (named as such, dogma 2) is only for code off that path.
 
 ## Standing rules
 

@@ -37,14 +37,14 @@ public sealed class PipeServer(
     // instances are busy"). The frontend fires a burst of requests on load (warmup +
     // catalog + page data), so run a small pool of independent acceptor loops: there
     // is always a ready instance and bursts don't race into ENOENT.
-    // 16, not 4: the startup burst is about 10 calls at once (speed measurement, see the speed rig).
-    private const int AcceptorCount = 16;
+    private const int AcceptorCount = 4;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         logger.LogInformation(
             @"KitveiHakodesh pipe server listening on \\.\pipe\{Pipe} ({N} acceptors)", _pipeName, AcceptorCount);
 
+        IpcTiming.Log("pipe server listening");
         var acceptors = new Task[AcceptorCount];
         for (int i = 0; i < AcceptorCount; i++)
             acceptors[i] = AcceptLoopAsync(stoppingToken);
@@ -64,6 +64,7 @@ public sealed class PipeServer(
             {
                 pipe = WindowsServiceMode.CreatePipe(_pipeName);
                 await pipe.WaitForConnectionAsync(stoppingToken);
+                double acceptedAt = IpcTiming.Now();
 
                 // Hand off to a detached task so this loop can immediately accept the
                 // next client. Each connection serves exactly one request/response. On the thread
@@ -71,7 +72,7 @@ public sealed class PipeServer(
                 // request had already arrived ran to its end before this loop accepted again.
                 var connected = pipe;
                 pipe = null;
-                _ = Task.Run(() => HandleClientAsync(connected, stoppingToken), CancellationToken.None);
+                _ = Task.Run(() => HandleClientAsync(connected, acceptedAt, stoppingToken), CancellationToken.None);
             }
             catch (OperationCanceledException)
             {
@@ -102,23 +103,31 @@ public sealed class PipeServer(
         }
     }
 
-    private async Task HandleClientAsync(NamedPipeServerStream pipe, CancellationToken ct)
+    private async Task HandleClientAsync(NamedPipeServerStream pipe, double acceptedAt, CancellationToken ct)
     {
         using (pipe)
         {
             try
             {
+                double startedAt = IpcTiming.Now();
                 byte[]? request = await FrameProtocol.ReadFrameAsync(pipe, ct);
                 if (request is null) return; // client closed without sending
+                IpcTiming.Request? timing = IpcTiming.Begin(request, acceptedAt, startedAt);
 
                 // Streaming ops push MANY frames over this one connection (the connection
                 // IS the stream); everything else stays one request → one response.
                 if (await dispatcher.TryDispatchStreamAsync(
                         request, resp => FrameProtocol.WriteFrameAsync(pipe, resp, ct), ct))
+                {
+                    timing?.Answered(); // a stream: "answered" = its last frame sent
+                    timing?.Written();
                     return;
+                }
 
                 byte[] response = await dispatcher.DispatchAsync(request, ct);
+                timing?.Answered();
                 await FrameProtocol.WriteFrameAsync(pipe, response, ct);
+                timing?.Written();
             }
             catch (OperationCanceledException)
             {

@@ -115,6 +115,8 @@ jobs:
         shell: pwsh
         run: |
           Get-ChildItem C:\speed-rig\work -Recurse -File -Filter *.log -ErrorAction SilentlyContinue | Select-String 'FTS search timing' | ForEach-Object { "TIMING $($_.Path): $($_.Line)" }
+          # The service's own side of each startup call (IpcTiming): accepted / read / answered / written.
+          Get-ChildItem C:\speed-rig\work -Recurse -File -Filter service.log -ErrorAction SilentlyContinue | Select-String '\[ipc-timing\]' | Select-Object -First 400 | ForEach-Object { "IPC $($_.Line)" }
           Get-ChildItem C:\speed-rig\work -Recurse -File -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
             Write-Host "===== $($_.FullName)"; Get-Content $_.FullName -Tail 150
           }
