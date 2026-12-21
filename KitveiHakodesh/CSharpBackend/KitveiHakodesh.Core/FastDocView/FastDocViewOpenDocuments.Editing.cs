@@ -907,8 +907,8 @@ public sealed partial class FastDocViewOpenDocuments
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext());
                     caret = args.Block;
                     break;
-                case "undo": caret = StepThrough(args.Steps, docx.Undo); outcome = ConfinedStep(outcome, caret, args.Steps); break;
-                case "redo": caret = StepThrough(args.Steps, docx.Redo); outcome = ConfinedStep(outcome, caret, args.Steps); break;
+                case "undo": caret = args.Steps <= 1 ? docx.Undo(out undoneBlocks) ?? -1 : StepThrough(args.Steps, docx.Undo); break;
+                case "redo": caret = args.Steps <= 1 ? docx.Redo(out undoneBlocks) ?? -1 : StepThrough(args.Steps, docx.Redo); break;
                 case "flush":
                 {
                     long flushStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -927,13 +927,17 @@ public sealed partial class FastDocViewOpenDocuments
             // so the Pages view lays out that section's pages again, not the whole document
             if (args.Action is "undo" or "redo" && args.Steps <= 1 && undoneBlocks is null && caret >= 0 && docx.LastUndoRedoKind is DocxEditStepKind.PageSetup or DocxEditStepKind.Columns)
                 undoneBlocks = [caret, caret];
+            int[]? told = args.Action is "undo" or "redo" ? undoneBlocks : outcome.ChangedBlocks;
+            // why the page lays out a whole range after a Replace All (or its undo / redo, journal-replayed steps alike): no block list told
+            if (replaceStep && told is null && (args.Action is "undo" or "redo" ? caret >= 0 : outcome.Changed))
+                Console.Error.WriteLine($"[edit-timing] service {args.Action}: no changed blocks told ({(docx.BlockCount != countBefore ? $"paragraphs added or removed: {countBefore} -> {docx.BlockCount}" : args.Action is "undo" or "redo" ? $"the step holds no block list (it changed more than {DocxEditOutcome.MaxChangedBlockRanges} block ranges)" : $"more than {DocxEditOutcome.MaxChangedBlockRanges} changed block ranges")}): the page lays out the whole range");
             return new FastDocViewEditResult
             {
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
                 // one undo / redo step of an edit in place tells its blocks as the edit did (several steps: their whole range)
-                ChangedBlocks = args.Action is "undo" or "redo" ? undoneBlocks : outcome.ChangedBlocks, HasListItem = outcome.HasListItem,
+                ChangedBlocks = told, HasListItem = outcome.HasListItem,
                 PageSetupChanged = args.Action is "pageSetup" or "columns"
                     || (args.Action is "undo" or "redo" && (args.Steps > 1 || docx.LastUndoRedoKind is DocxEditStepKind.PageSetup or DocxEditStepKind.Columns)),
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
