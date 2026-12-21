@@ -49,18 +49,30 @@ internal static class SemanticPackCheck
         return Path.Combine(dir, "seforim.db");
     }
 
+    /// <summary>Writes Otzaria's library version stamp into the library file.</summary>
+    private static string OtzariaVersioned(string db)
+    {
+        using var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db};Pooling=False");
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO schema_meta VALUES('db_version', '12')";
+        cmd.ExecuteNonQuery();
+        return db;
+    }
+
     private static void Kinds(string root)
     {
         // Otzaria by its library (db_version), wherever the user keeps it; a folder that is only named otzaria is not Otzaria's.
-        string moved = Db(Path.Combine(root, "my library"));
-        using (var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={moved};Pooling=False"))
-        {
-            c.Open();
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO schema_meta VALUES('db_version', '12')";
-            cmd.ExecuteNonQuery();
-        }
+        string moved = OtzariaVersioned(Db(Path.Combine(root, "my library")));
         Check(SemanticSearchLibrary.LibraryKind(moved) == "otzaria", "an Otzaria library in a folder of the user's = otzaria");
+        // A library in Zayit's / Pardes's own folder is theirs, also with a version stamp and no release stamp.
+        string zayitNoStamp = OtzariaVersioned(Db(Path.Combine(root, "io.github.kdroidfilter.seforimapp", "databases")));
+        Check(SemanticSearchLibrary.LibraryKind(zayitNoStamp) == "zayit" && !SemanticSearchLibrary.IsOtzariaLibrary(zayitNoStamp),
+            "Zayit's folder, version stamp, no release stamp = zayit, not Otzaria's");
+        string pardesNoStamp = OtzariaVersioned(Db(Path.Combine(root, "io.github.efrul.pardes")));
+        Check(SemanticSearchLibrary.LibraryKind(pardesNoStamp) == "pardes" && !SemanticSearchLibrary.IsOtzariaLibrary(pardesNoStamp),
+            "Pardes's folder, version stamp, no release stamp = pardes, not Otzaria's");
+        Check(SemanticSearchLibrary.LibraryKind("") == "other" && !SemanticSearchLibrary.IsOtzariaLibrary(""), "no library = other");
         Check(SemanticSearchLibrary.LibraryKind(Db(Path.Combine(root, "otzaria", "zayit-copy"), "v3-20261012193827")) == "zayit",
             "a Zayit library in a folder named otzaria = zayit");
         Check(SemanticSearchLibrary.LibraryKind(Path.Combine(root, "otzaria", "books", "seforim.db")) == "otzaria",

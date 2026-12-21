@@ -48,7 +48,11 @@ export async function runSemanticChecks({ page, check, waitFor, log, query }) {
   const has = (label) => buttons.some((b) => b.startsWith(head(label)))
   const until = async (what, pred, ms) => {
     try { await waitFor(what, async () => { text = await tabText(page); buttons = await buttonTexts(page); return pred(text) }, ms, 500) }
-    catch (e) { throw new Error(`${e.message}; the tab shows: ${oneLine(text)}; buttons: ${buttons.join(' | ')}`) }
+    catch (e) {
+      // The service's own status (library path and kind, pack, why unsupported): what the tab was drawn from.
+      const status = await page.evaluate(() => window.__khTest.serviceCall('semanticStatus', {})).catch((err) => `(status: ${err})`)
+      throw new Error(`${e.message}; the tab shows: ${oneLine(text)}; buttons: ${buttons.join(' | ')}; service status: ${oneLine(JSON.stringify(status), 1500)}`)
+    }
     return `${oneLine(text)} [buttons: ${buttons.join(' | ')}]`
   }
 

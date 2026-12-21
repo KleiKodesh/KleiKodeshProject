@@ -117,8 +117,7 @@ public sealed class SemanticSearchLibrary : IDisposable
         if (string.Equals(Path.GetFullPath(dbPath),
                 Path.GetFullPath(SeforimLibraryDownload.SeforimLibraryDownloadLocations.DatabasePath), StringComparison.OrdinalIgnoreCase))
             return "own";
-        if (dbPath.Contains("io.github.efrul.pardes", StringComparison.OrdinalIgnoreCase)) return "pardes";
-        if (dbPath.Contains("io.github.kdroidfilter.seforimapp", StringComparison.OrdinalIgnoreCase)) return "zayit";
+        if (AppOfFolder(dbPath) is { } app) return app;
         bool released = SemanticPackLocation.DbRelease(dbPath).Length > 0;
         if (string.Equals(Path.GetFullPath(dbPath), Path.GetFullPath(Settings.SeforimDbPathResolver.OtzariaDatabasePath), StringComparison.OrdinalIgnoreCase)
             || IsOtzariaLibrary(dbPath)
@@ -134,12 +133,14 @@ public sealed class SemanticSearchLibrary : IDisposable
     /// Pardes's own folder is theirs (as <see cref="LibraryKind"/> says), also while its release stamp is missing.
     /// </summary>
     public static bool IsOtzariaLibrary(string dbPath) =>
-        dbPath.Length > 0 && !InZayitOrPardesFolder(dbPath)
+        dbPath.Length > 0 && AppOfFolder(dbPath) == null
         && SemanticPackLocation.DbRelease(dbPath).Length == 0 && OtzariaSemanticPack.LibraryVersion(dbPath) > 0;
 
-    private static bool InZayitOrPardesFolder(string dbPath) =>
-        dbPath.Contains("io.github.efrul.pardes", StringComparison.OrdinalIgnoreCase)
-        || dbPath.Contains("io.github.kdroidfilter.seforimapp", StringComparison.OrdinalIgnoreCase);
+    /// <summary>"pardes" / "zayit" for a library in that app's own folder (by its app id in the path), else null.</summary>
+    private static string? AppOfFolder(string dbPath) =>
+        dbPath.Contains("io.github.efrul.pardes", StringComparison.OrdinalIgnoreCase) ? "pardes"
+        : dbPath.Contains("io.github.kdroidfilter.seforimapp", StringComparison.OrdinalIgnoreCase) ? "zayit"
+        : null;
 
     private SemanticSearchStatus OtzariaStatus(string dbPath)
     {
@@ -166,7 +167,7 @@ public sealed class SemanticSearchLibrary : IDisposable
             s.UpdateAvailable = OtzariaSemanticPack.IsOurs(dbPath)
                 && (!pack.Fits || held != release.Model || version < release.LibraryVersion);
         }
-        lock (_lock) s.Ready = _searcher != null && string.Equals(_searcherDb, dbPath, StringComparison.Ordinal);
+        lock (_lock) s.Ready = _searcher != null && string.Equals(_searcherDb, dbPath, StringComparison.Ordinal) && File.Exists(dbPath);
         return s;
     }
 
@@ -174,11 +175,16 @@ public sealed class SemanticSearchLibrary : IDisposable
     {
         // No library (none installed or chosen): nothing to search, nothing to offer.
         if (dbPath.Length == 0)
+        {
+            string chosen = FolderFor(dbPath);
             return new SemanticSearchStatus
             {
-                LibraryKind = LibraryKind(dbPath), Folder = SemanticPackLocation.AppFolder, FolderIsDefault = true,
+                LibraryKind = LibraryKind(dbPath), Folder = chosen,
+                FolderIsDefault = string.Equals(chosen, DefaultFolderFor(dbPath), StringComparison.OrdinalIgnoreCase),
+                FreeBytes = SemanticPackInstaller.FreeBytes(Directory.Exists(chosen) ? chosen : Path.GetPathRoot(Path.GetFullPath(chosen))!),
                 Progress = _progress, Feedback = Feedback.State(),
             };
+        }
         if (IsOtzariaLibrary(dbPath)) return OtzariaStatus(dbPath);
         string folder = FolderFor(dbPath);
         var pack = SemanticPackLocation.Find(dbPath, folder);
@@ -202,7 +208,7 @@ public sealed class SemanticSearchLibrary : IDisposable
         }
         lock (_lock)
         {
-            s.Ready = _searcher != null && string.Equals(_searcherDb, dbPath, StringComparison.Ordinal);
+            s.Ready = _searcher != null && string.Equals(_searcherDb, dbPath, StringComparison.Ordinal) && File.Exists(dbPath);
             if (s.Ready) s.ModelAttribution = _searcher!.ModelAttribution;
         }
         return s;
@@ -270,10 +276,21 @@ public sealed class SemanticSearchLibrary : IDisposable
     /// closing or replacing it never frees it under a running search.</summary>
     private SemanticSearcher Lease(string dbPath)
     {
-        // No library file (none chosen, or its app uninstalled): not ready, never a pack opened over a missing library.
-        if (dbPath.Length == 0 || !File.Exists(dbPath)) throw new InvalidOperationException("The library is not there");
         lock (_lock)
         {
+            // No library file (none chosen, or its app uninstalled): not ready, never a pack opened over a missing library.
+            // A searcher left open (no library now, or its library gone) is let go at this search, with the pooled reads its
+            // searches left: the files it held are no longer open, so an uninstaller can delete them.
+            if (dbPath.Length == 0 || !File.Exists(dbPath))
+            {
+                if (_searcher != null && (dbPath.Length == 0 || !File.Exists(_searcherDb)))
+                {
+                    CloseSearcher();
+                    _fts()?.CloseOtzariaVectors();
+                    KitveiHakodesh.Core.SeforimDb.SeforimDbQueries.ReleaseAllConnections();
+                }
+                throw new InvalidOperationException("The library is not there");
+            }
             // Otzaria may put another set in place while we are open, of another model too: model and vectors
             // are then opened anew together, never one model's query on the other's vectors.
             string set = IsOtzariaLibrary(dbPath) ? OtzariaSemanticPack.SetStamp(dbPath) : "";
@@ -328,6 +345,8 @@ public sealed class SemanticSearchLibrary : IDisposable
             {
                 try
                 {
+                    // No library: no pack to download for it.
+                    if (dbPath.Length == 0) { Report(new SemanticPackProgress { Phase = "none" }); return; }
                     Report(new SemanticPackProgress { Phase = "listing" });
                     if (IsOtzariaLibrary(dbPath))
                     {
@@ -379,6 +398,7 @@ public sealed class SemanticSearchLibrary : IDisposable
     /// </summary>
     public long Remove(string dbPath)
     {
+        if (dbPath.Length == 0) throw new InvalidOperationException("No library: no semantic pack to remove");
         // Under the lock for the whole delete: no install starts and no search reopens the pack meanwhile.
         lock (_lock)
         {

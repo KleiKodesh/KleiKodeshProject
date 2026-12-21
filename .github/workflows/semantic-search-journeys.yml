@@ -26,6 +26,11 @@ on:
 permissions:
   contents: read
 
+# The SeforimLibrary release Pardes's pack is built on: Zayit's library, its release stamp and the pack all of this one
+# release (another release has other line ids, and the hits would not match the library's lines).
+env:
+  ZAYIT_RELEASE: v3-20261012193827
+
 jobs:
   journey:
     runs-on: windows-latest
@@ -93,16 +98,17 @@ jobs:
           python -c "import sys,zstandard; zstandard.ZstdDecompressor().copy_stream(open(sys.argv[1],'rb'), open(sys.argv[2],'wb'))" $zst (Join-Path $dir 'seforim.db')
           Remove-Item $zst
 
-      # Zayit's library of the release Pardes's pack is built on (SeforimLibrary v3-20261012193827): the pack's line ids are
-      # this library's; Otzaria's library has other ids, so its lines would not match the hits.
-      - name: Zayit's library (release v3-20261012193827)
+      # Zayit's library of the release Pardes's pack is built on (ZAYIT_RELEASE): the pack's line ids are this library's;
+      # Otzaria's library has other ids, so its lines would not match the hits. Not cached: 7.5 GB beside Otzaria's library
+      # in the cache would go over the repository's cache quota; the stream takes about 2 minutes.
+      - name: Zayit's library (release ${{ env.ZAYIT_RELEASE }})
         if: steps.on.outputs.run == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python -m pip install --quiet zstandard
-          python -I .github/scripts/zayit_library_db.py v3-20261012193827 'C:\journeys-lib\zayit\seforim.db'
+          python -I .github/scripts/zayit_library_db.py $env:ZAYIT_RELEASE 'C:\journeys-lib\zayit\seforim.db'
           if ($LASTEXITCODE -ne 0) { throw 'Zayit library download failed' }
 
       - name: Pardes's pack (as Pardes installs it)
@@ -111,7 +117,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download semantic-f2-7-v3-20261012193827 -R efrul/Pardes -D (Join-Path $env:RUNNER_TEMP 'pack7') -p pardes-model.zip -p pardes.vec.lucene.zip
+          gh release download "semantic-f2-7-$env:ZAYIT_RELEASE" -R efrul/Pardes -D (Join-Path $env:RUNNER_TEMP 'pack7') -p pardes-model.zip -p pardes.vec.lucene.zip
           if ($LASTEXITCODE -ne 0) { throw 'pack download failed' }
 
       # The app folder (portable root) with Hebrew, spaces and a long path; everything the app writes goes there.
@@ -128,9 +134,9 @@ jobs:
           $db = 'C:\journeys-lib\zayit\seforim.db'
           $q = 'KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt'
           switch ('${{ matrix.leg }}') {
-            'new-user' { & $exe journey new-user $he $db v3-20261012193827 $q }
-            'apps'     { & $exe journey apps $he $db v3-20261012193827 (Join-Path $env:RUNNER_TEMP 'pack7') $q }
-            'otzaria'  { & $exe journey otzaria $he 'C:\journeys-lib\seforim.db' $db (Join-Path $env:RUNNER_TEMP 'fts-index') $q }
+            'new-user' { & $exe journey new-user $he $db $env:ZAYIT_RELEASE $q }
+            'apps'     { & $exe journey apps $he $db $env:ZAYIT_RELEASE (Join-Path $env:RUNNER_TEMP 'pack7') $q }
+            'otzaria'  { & $exe journey otzaria $he 'C:\journeys-lib\seforim.db' $db $env:ZAYIT_RELEASE (Join-Path $env:RUNNER_TEMP 'fts-index') $q }
           }
           exit $LASTEXITCODE
 
@@ -173,13 +179,13 @@ jobs:
         run: npx vite build
 
       # Zayit's library of the release Pardes's pack is built on (see the journey job).
-      - name: Zayit's library (release v3-20261012193827)
+      - name: Zayit's library (release ${{ env.ZAYIT_RELEASE }})
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python -m pip install --quiet zstandard
-          python -I .github/scripts/zayit_library_db.py v3-20261012193827 'C:\journeys-lib\zayit\seforim.db'
+          python -I .github/scripts/zayit_library_db.py $env:ZAYIT_RELEASE 'C:\journeys-lib\zayit\seforim.db'
           if ($LASTEXITCODE -ne 0) { throw 'Zayit library download failed' }
 
       - name: Zayit's library where Zayit keeps it
@@ -188,7 +194,7 @@ jobs:
           $zayit = Join-Path $env:APPDATA 'io.github.kdroidfilter.seforimapp\databases'
           New-Item -ItemType Directory -Force $zayit | Out-Null
           New-Item -ItemType HardLink -Path (Join-Path $zayit 'seforim.db') -Target 'C:\journeys-lib\zayit\seforim.db' | Out-Null
-          Set-Content -NoNewline (Join-Path $zayit 'release_info.txt') 'v3-20261012193827'
+          Set-Content -NoNewline (Join-Path $zayit 'release_info.txt') $env:ZAYIT_RELEASE
 
       - name: Run the semantic scenario
         timeout-minutes: 75
@@ -197,6 +203,13 @@ jobs:
         run: |
           node e2e-hosted/run-hosted-rig.mjs --aot --semantic --require-all 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\semantic-ui-log.txt"
           exit $LASTEXITCODE
+
+      - name: Zayit's folder after the scenario
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem -Force (Join-Path $env:APPDATA 'io.github.kdroidfilter.seforimapp\databases') | Format-Table Name, Length, LastWriteTime | Out-String -Width 200
+          "release_info.txt: [$(Get-Content -Raw (Join-Path $env:APPDATA 'io.github.kdroidfilter.seforimapp\databases\release_info.txt'))]"
 
       - uses: actions/upload-artifact@v4
         if: always()

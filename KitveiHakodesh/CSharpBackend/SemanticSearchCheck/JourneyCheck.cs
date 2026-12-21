@@ -128,15 +128,16 @@ static class JourneyCheck
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
     static extern bool CreateHardLink(string newFile, string existingFile, IntPtr security);
 
-    /// <summary>Deletes what it can, as an uninstaller does (open files stay).</summary>
-    static void Uninstall(string dir)
+    /// <summary>Deletes what it can, as an uninstaller does (open files stay); returns the files that stayed.</summary>
+    static int Uninstall(string dir)
     {
-        if (!Directory.Exists(dir)) return;
+        if (!Directory.Exists(dir)) return 0;
         int left = 0;
         foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories).ToList())
             try { f.Delete(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left++; }
         try { Directory.Delete(dir, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         Log($"uninstalled {dir}: {left} file(s) in use stayed");
+        return left;
     }
 
     static void Extract(string zipsDir, string target)
@@ -155,7 +156,7 @@ static class JourneyCheck
         {
             case "new-user": await NewUser(a[1], a[2], a[3]); break;
             case "apps": await Apps(a[1], a[2], a[3], a[4]); break;
-            case "otzaria": await Otzaria(a[1], a[2], a[3], a[4]); break;
+            case "otzaria": await Otzaria(a[1], a[2], a[3], a[4], a[5]); break;
             default: throw new ArgumentException("leg: new-user | apps | otzaria");
         }
         Console.WriteLine(_failures == 0 ? "ALL OK" : $"{_failures} FAILED");
@@ -305,6 +306,10 @@ static class JourneyCheck
         Uninstall(ZayitDir);
         var during = Search(lib, db, query, "Zayit uninstalled, app still open");
         Check(during.Ready || during.Error != null, "a search after Zayit was uninstalled answers (results or a reason), no crash");
+        // The app then finds no library (the service passes ""): the search says not ready and lets go of what it held open.
+        Check(Search(lib, "", query, "Zayit uninstalled, no library found") is { Ready: false },
+            "Zayit uninstalled, no library found: a search says not ready");
+        Check(Uninstall(ZayitDir) == 0, "Zayit uninstalled, no library found: nothing of Zayit's is held open any more");
         tab = Show(lib, db, "Zayit uninstalled, app open");
         Check(tab.All(l => !l.Contains("<missing")) && (lib.Status(db).Pack.Fits == (File.Exists(db) && Directory.Exists(lib.Status(db).Pack.IndexDir))),
             "Zayit uninstalled while open: the tab shows the pack usable only while its files are there");
@@ -317,6 +322,10 @@ static class JourneyCheck
         Check(Search(lib, gone, query, "Zayit gone") is { Ready: false }, "Zayit gone: a search says not ready, no crash");
         var none = lib.Status("");
         Check(!none.Pack.Installed, "no library at all: status works");
+        Check(Search(lib, "", query, "no library at all") is { Ready: false }, "no library at all: a search says not ready, no crash");
+        try { lib.Remove(""); Check(false, "no library at all: Remove refuses"); }
+        catch (InvalidOperationException) { Check(true, "no library at all: Remove refuses"); }
+        Check((await Install(lib, "", TimeSpan.FromMinutes(1))).Phase == "none", "no library at all: nothing to download");
         // Zayit installed again: the download is offered again and works.
         db = Library(ZayitDir, sourceDb, release);
         await lib.CheckForUpdatesAsync(default, db);
@@ -401,8 +410,9 @@ static class JourneyCheck
     /// Otzaria installed: its Meivin set as Otzaria leaves it, searches; Otzaria switches to Daas while the app is open;
     /// install over Otzaria's set refused with the tab's text; the library updated; Zayit -> Otzaria -> Zayit.
     /// </summary>
-    /// <param name="otzariaDb">Otzaria's library; <paramref name="zayitDb"/> Zayit's of release v3-20261012193827 (the Pardes pack's line ids).</param>
-    static async Task Otzaria(string otzariaDb, string zayitDb, string indexDir, string queries)
+    /// <param name="otzariaDb">Otzaria's library; <paramref name="zayitDb"/> Zayit's of <paramref name="zayitRelease"/>, the release
+    /// the Pardes pack is built on (its line ids).</param>
+    static async Task Otzaria(string otzariaDb, string zayitDb, string zayitRelease, string indexDir, string queries)
     {
         string query = File.ReadLines(queries).First(q => q.Trim().Length > 0);
         string db = Library(OtzariaBooks, otzariaDb, null);
@@ -460,7 +470,7 @@ static class JourneyCheck
         File.WriteAllText(cur, saved);
         Check(GoodHits(Search(lib, db, query, "Otzaria's set whole again")), "Otzaria's set whole again: searches");
         // Zayit -> Otzaria -> Zayit (Zayit's library beside, searched with the Pardes pack we download).
-        string zayit = Library(ZayitDir, zayitDb, "v3-20261012193827");
+        string zayit = Library(ZayitDir, zayitDb, zayitRelease);
         await lib.CheckForUpdatesAsync(default, zayit);
         end = await Install(lib, zayit, TimeSpan.FromMinutes(40));
         Check(end.Phase == "installed", "Zayit's pack downloaded");
