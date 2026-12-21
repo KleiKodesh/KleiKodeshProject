@@ -30,10 +30,6 @@ namespace KitveiHakodeshLib
         private readonly FluentChromeTabsForm _form;
         private readonly AppViewer _viewer;
 
-        // True while a Vue snapshot is being applied to the strip — suppresses the
-        // gesture handlers so programmatic changes don't echo back to Vue.
-        private bool _syncing;
-
         // Favicons by icon key, rasterized by Vue at the current device pixel ratio so
         // the strip and the in-page lists show the very same glyph. Arrives out of band
         // from the tab snapshots (they change constantly; these almost never do).
@@ -60,24 +56,18 @@ namespace KitveiHakodeshLib
         // The app window of the page this strip shows: "" for the viewer's own window, else
         // an extra window the page draws (AppViewer.AppWindowRequested).
         private readonly string _windowKey;
-        // Puts the keyboard focus back into this window's page.
-        private readonly Action _focusContent;
 
         public ChromeTabsMirror(FluentChromeTabsForm form, AppViewer viewer)
-            : this(form, viewer, "", null)
+            : this(form, viewer, "")
         {
         }
 
-        /// <summary>
-        /// The strip of an extra app window the page draws: shows that window's tabs
-        /// (<paramref name="windowKey"/>); <paramref name="focusContent"/> focuses its page.
-        /// </summary>
-        public ChromeTabsMirror(FluentChromeTabsForm form, AppViewer viewer, string windowKey, Action focusContent)
+        /// <summary>The strip of an extra app window the page draws: shows that window's tabs (<paramref name="windowKey"/>).</summary>
+        public ChromeTabsMirror(FluentChromeTabsForm form, AppViewer viewer, string windowKey)
         {
             _form = form ?? throw new ArgumentNullException(nameof(form));
             _viewer = viewer ?? throw new ArgumentNullException(nameof(viewer));
             _windowKey = windowKey ?? "";
-            _focusContent = focusContent ?? (() => _viewer.FocusWebContent());
 
             // An empty strip must not close the window (Vue guarantees at least one tab,
             // but snapshots arrive async).
@@ -93,10 +83,6 @@ namespace KitveiHakodeshLib
             ApplyLanguage(AppSettingsRegistry.GetUiLanguage());
 
             ApplyPersistedTheme();
-
-            _form.SelectedTabChanged += OnSelectedTabChanged;
-            _form.TabClosing += OnTabClosing;
-            _form.NewTabRequested += OnNewTabRequested;
 
             _viewer.TabsStateChanged += OnTabsStateChanged;
             _viewer.TabIconsChanged += OnTabIconsChanged;
@@ -198,23 +184,18 @@ namespace KitveiHakodeshLib
         public void SettleArrivingLabel(FluentTab label, string newTabId)
         {
             if (label == null || !_arrivingLabels.Remove(label) || _form.IsDisposed) return;
-            _syncing = true;
-            try
+            if (newTabId == null)
             {
-                if (newTabId == null)
-                {
-                    if (label.Owner == _form) _form.CloseTab(label);
-                }
-                else
-                {
-                    // A snapshot may have listed the new tab already, appended at the end.
-                    foreach (var duplicate in _form.Tabs.Where(t => t != label && t.Tag as string == newTabId).ToList())
-                        _form.CloseTab(duplicate);
-                    _iconKeyByTabId.Remove(newTabId);
-                    label.Tag = newTabId;
-                }
+                if (label.Owner == _form) _form.CloseTab(label);
             }
-            finally { _syncing = false; }
+            else
+            {
+                // A snapshot may have listed the new tab already, appended at the end.
+                foreach (var duplicate in _form.Tabs.Where(t => t != label && t.Tag as string == newTabId).ToList())
+                    _form.CloseTab(duplicate);
+                _iconKeyByTabId.Remove(newTabId);
+                label.Tag = newTabId;
+            }
             Resync();
         }
 
@@ -253,35 +234,6 @@ namespace KitveiHakodeshLib
         // Tabs of this page whose label is elsewhere: moving to another window.
         private bool IsAwayTab(string tabId)
             => _departingTabIds.Contains(tabId);
-
-        // ── Strip gestures → Vue ────────────────────────────────────────────────────
-
-        // A selection made without a press (the tab-list dropdown, the keyboard).
-        private void OnSelectedTabChanged(object sender, FluentTabEventArgs e)
-        {
-            if (_syncing) return;
-            if (e.Tab?.Tag is string tabId)
-                _viewer.NotifyChromeTabActivated(tabId);
-            _focusContent();
-        }
-
-        private void OnTabClosing(object sender, FluentTabClosingEventArgs e)
-        {
-            if (_syncing) return;
-            // Never close locally — Vue owns the tab lifecycle. Forward the gesture;
-            // the tab disappears when the updated snapshot comes back.
-            e.Cancel = true;
-            if (e.Tab?.Tag is string tabId)
-                _viewer.NotifyChromeTabCloseRequested(tabId);
-            _focusContent();
-        }
-
-        private void OnNewTabRequested(object sender, NewTabRequestedEventArgs e)
-        {
-            e.Cancel = true;
-            _viewer.NotifyChromeNewTabRequested(_windowKey);
-            _focusContent();
-        }
 
         // ── Vue snapshots → strip ───────────────────────────────────────────────────
 
@@ -335,8 +287,6 @@ namespace KitveiHakodeshLib
             if (_form.IsDisposed) return;
 
             _lastState = e;
-            _syncing = true;
-            try
             {
                 var wanted = new HashSet<string>(e.Tabs.Select(t => t.Id));
 
@@ -374,9 +324,6 @@ namespace KitveiHakodeshLib
                     if (tab.Title != info.Title)
                         tab.Title = info.Title;
 
-                    // Dropdown-only breadcrumb text — no strip repaint involved.
-                    tab.ListTitle = info.ListTitle;
-
                     // Favicon. The set may not have arrived yet on a cold start, or may
                     // not know this key — either way the tab simply draws without one,
                     // and ApplyTabIcons stamps it as soon as the set lands.
@@ -388,14 +335,6 @@ namespace KitveiHakodeshLib
                     }
 
                 }
-
-                // Selection follows the page's active tab.
-                if (e.ActiveTabId != null && byId.TryGetValue(e.ActiveTabId, out var active))
-                    _form.SelectedTab = active;
-            }
-            finally
-            {
-                _syncing = false;
             }
         }
 
@@ -409,7 +348,7 @@ namespace KitveiHakodeshLib
         // shows, and the first System.Text.Json deserialize on net48 (type loading + JIT of
         // the serializer) cost ~1 s there. BinaryReader is already loaded and costs nothing.
         // Bump SessionFormat when the layout changes; an unknown version reads as no session.
-        private const int SessionFormat = 2;
+        private const int SessionFormat = 3;
 
         public void SaveSession(string path)
         {
@@ -426,10 +365,8 @@ namespace KitveiHakodeshLib
                     {
                         WriteNullable(w, t.Id);
                         WriteNullable(w, t.Title);
-                        WriteNullable(w, t.ListTitle);
                         WriteNullable(w, t.IconKey);
                     }
-                    WriteNullable(w, s.ActiveTabId);
                     w.Write(_tabIcons.Count);
                     foreach (var pair in _tabIcons)
                         using (var ms = new MemoryStream())
@@ -447,7 +384,6 @@ namespace KitveiHakodeshLib
         public void RestoreSession(string path)
         {
             var tabs = new List<MirroredTabInfo>();
-            string activeTabId;
             var icons = new Dictionary<string, Image>();
             try
             {
@@ -459,10 +395,8 @@ namespace KitveiHakodeshLib
                     for (int i = 0; i < count; i++)
                         tabs.Add(new MirroredTabInfo
                         {
-                            Id = ReadNullable(r), Title = ReadNullable(r), ListTitle = ReadNullable(r),
-                            IconKey = ReadNullable(r),
+                            Id = ReadNullable(r), Title = ReadNullable(r), IconKey = ReadNullable(r),
                         });
-                    activeTabId = ReadNullable(r);
                     int iconCount = r.ReadInt32();
                     for (int i = 0; i < iconCount; i++)
                     {
@@ -477,7 +411,7 @@ namespace KitveiHakodeshLib
             if (tabs.Count == 0) return;
 
             _tabIcons = icons;
-            Reconcile(new TabsStateChangedEventArgs(tabs, activeTabId));
+            Reconcile(new TabsStateChangedEventArgs(tabs));
         }
 
         private static void WriteNullable(BinaryWriter w, string value)
@@ -525,24 +459,20 @@ namespace KitveiHakodeshLib
             {
                 _form.BeginInvoke(new Action(() =>
                 {
-                    ApplyTheme(e.IsDark, e.ChromeColor, e.AccentColor, e.BorderColor);
+                    ApplyTheme(e.IsDark, e.ChromeColor);
                     if (e.UiLanguage != null) ApplyLanguage(e.UiLanguage);
                 }));
                 return;
             }
-            ApplyTheme(e.IsDark, e.ChromeColor, e.AccentColor, e.BorderColor);
+            ApplyTheme(e.IsDark, e.ChromeColor);
             if (e.UiLanguage != null) ApplyLanguage(e.UiLanguage);
         }
 
         private void ApplyPersistedTheme()
-            => ApplyTheme(
-                AppSettingsRegistry.GetDarkMode(),
-                AppSettingsRegistry.GetChromeColor(),
-                AppSettingsRegistry.GetAccentColor(),
-                AppSettingsRegistry.GetBorderColor());
+            => ApplyTheme(AppSettingsRegistry.GetDarkMode(), AppSettingsRegistry.GetChromeColor());
 
-        private void ApplyTheme(bool isDark, string chromeColorHex, string accentColorHex, string borderColorHex)
-            => ApplyThemeTo(_form, isDark, chromeColorHex, accentColorHex);
+        private void ApplyTheme(bool isDark, string chromeColorHex)
+            => ApplyThemeTo(_form, isDark, chromeColorHex);
 
         /// <summary>
         /// Gives a strip the saved theme and direction before any page exists: the startup window is shown
@@ -550,16 +480,15 @@ namespace KitveiHakodeshLib
         /// </summary>
         public static void ApplySavedLookTo(FluentChromeTabsForm form)
         {
-            ApplyThemeTo(form, AppSettingsRegistry.GetDarkMode(), AppSettingsRegistry.GetChromeColor(), AppSettingsRegistry.GetAccentColor());
+            ApplyThemeTo(form, AppSettingsRegistry.GetDarkMode(), AppSettingsRegistry.GetChromeColor());
             bool english = AppSettingsRegistry.GetUiLanguage() == "en";
             form.RightToLeftLayout = !english;
             form.RightToLeft = english ? RightToLeft.No : RightToLeft.Yes;
         }
 
-        private static void ApplyThemeTo(FluentChromeTabsForm form, bool isDark, string chromeColorHex, string accentColorHex)
+        // The window's colors: its caption buttons and top band (the page draws the rest).
+        private static void ApplyThemeTo(FluentChromeTabsForm form, bool isDark, string chromeColorHex)
         {
-            form.AccentColor = TryParseColor(accentColorHex, out Color accent) ? accent : (Color?) null;
-
             if (TryParseColor(chromeColorHex, out Color color))
                 form.CustomThemeColor = color;
             else

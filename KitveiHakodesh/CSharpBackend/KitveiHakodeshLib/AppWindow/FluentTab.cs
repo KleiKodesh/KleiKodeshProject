@@ -26,9 +26,6 @@ namespace KitveiHakodeshLib.AppWindow
             set { _title = value ?? string.Empty; }
         }
 
-        /// <summary>The page's longer text for this tab (e.g. a full breadcrumb path).</summary>
-        public string ListTitle { get; set; }
-
         /// <summary>Optional 16x16 icon (drag ghost).</summary>
         public Image Icon { get; set; }
 
@@ -45,26 +42,6 @@ namespace KitveiHakodeshLib.AppWindow
         }
 
         public FluentTab Tab { get; }
-    }
-
-    /// <summary>Cancelable event arguments raised before a tab closes.</summary>
-    public class FluentTabClosingEventArgs : FluentTabEventArgs
-    {
-        public FluentTabClosingEventArgs(FluentTab tab)
-            : base(tab)
-        {
-        }
-
-        /// <summary>Set to true to keep the tab open.</summary>
-        public bool Cancel { get; set; }
-    }
-
-    /// <summary>Raised when the user asks for a new tab (Ctrl+T). Set <see cref="Cancel" /> to add no tab here.</summary>
-    public class NewTabRequestedEventArgs : EventArgs
-    {
-        public string Title { get; set; } = "New Tab";
-
-        public bool Cancel { get; set; }
     }
 
     /// <summary>What happened to a tab dragged outside its strip.</summary>

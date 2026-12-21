@@ -12,36 +12,18 @@ import { iconKeyForEntry, isDocumentIconKey } from '@/utils/documentIcons'
 import { onWebviewEvent } from './seforimDb'
 import { openWidgetTab } from '@/features/widgets/openWidgetTab'
 import { useWidgetWindowStore } from '@/features/widgets/widgetWindowStore'
-import {
-  activateStripTab,
-  closeStripTab,
-  openNewStripTab,
-} from '@/composables/stripTabActions'
 import type { Tab } from '@/stores/tabStore'
 import type { MirroredTab } from './bridge'
 
 /**
- * Mirrors the Vue tab store to the native chrome tab strip (FluentChromeTabsForm
- * hosted by C#) and applies native strip gestures back onto the store.
- *
- * Vue is the source of truth:
- *  - Outbound: any change to tab membership, titles, or the active tab sends a
- *    full snapshot via the 'tabsChanged' bridge action.
- *  - Inbound: strip gestures arrive as push events and are applied to the store,
- *    which in turn produces the next snapshot:
- *      chromeTabActivated      { tabId } — user clicked a strip tab
- *      chromeTabCloseRequested { tabId } — user clicked a strip close button
- *      chromeTabNewRequested             — user clicked "+" (or Ctrl+T on the strip)
+ * Mirrors the Vue tab store to each window's hidden native tab list (FluentChromeTabsForm,
+ * hosted by C#). The page draws the strip itself; the host's copy is what screen docking
+ * reads to float and place a dragged tab (its title and icon on the drag picture).
+ * Any change to tab membership or titles sends a full snapshot via 'tabsChanged'.
  *
  * Call once from main.ts after the stores are initialized. No-op in dev browser
  * and in the VSTO task pane (no native tab strip there).
  */
-
-/** "title · tocPath" — the string shown in the dropdown row and tab tooltip. */
-function listTitleFor(t: Tab): string {
-  const title = catalogBookTitle(t)
-  return t.tocPath ? `${title} · ${t.tocPath}` : title
-}
 
 export function initTabMirror(): void {
   if (!hasNativeChromeTabs) return
@@ -130,9 +112,9 @@ export function initTabMirror(): void {
   }
 
   // One snapshot per app window ('' = main, else an extra window this page draws), each
-  // with its own tabs and active tab; the host routes it by windowKey to that window's strip.
+  // with its own tabs; the host routes it by windowKey to that window's strip.
   // Sorted by id so the strip keeps a stable visual order regardless of store order —
-  // it only needs membership, titles and the active tab.
+  // it only needs membership, titles and icons.
   const snapshotOf = (windowKey: string) => ({
     windowKey,
     tabs: tabStore.tabsIn(windowKey)
@@ -140,14 +122,10 @@ export function initTabMirror(): void {
       .map((t): MirroredTab => ({
         id: t.id,
         title: catalogBookTitle(t),
-        // Full breadcrumb for the native tab-list dropdown and tab tooltip; the
-        // strip caption itself is always the plain title.
-        listTitle: listTitleFor(t),
         // Favicon key into the set pushed by sendTabIcons — same shared mapping
         // the in-page lists use, so the strip shows the identical glyph.
         iconKey: widgetIconKeyFor(t) ?? siteIconKeyFor(t) ?? iconKeyForEntry(t),
       })),
-    activeTabId: tabStore.activeIdIn(windowKey),
   })
   const snapshots = computed(() => ['', ...tabStore.extraWindowKeys].map(snapshotOf))
 
@@ -168,15 +146,6 @@ export function initTabMirror(): void {
 
   onWebviewEvent((msg) => {
     switch (msg.event) {
-      case 'chromeTabActivated':
-        activateStripTab(String(msg.tabId))
-        break
-      case 'chromeTabCloseRequested':
-        closeStripTab(String(msg.tabId))
-        break
-      case 'chromeTabNewRequested':
-        openNewStripTab(typeof msg.windowKey === 'string' ? msg.windowKey : '')
-        break
       case 'moveTabToAppWindow':
         // A tab dragged to another window of this page, or out to a new one (null) - live.
         tabStore.moveTabToWindow(

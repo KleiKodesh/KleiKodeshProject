@@ -1436,8 +1436,6 @@ export function setPageZoom(zoom: number): void {
 export interface MirroredTab {
   id: string
   title: string
-  /** Full breadcrumb ("title · toc path") for the native tab-list dropdown; equals title when no path. */
-  listTitle: string
   /** Which favicon to draw — a key into the set sent by notifyTabIcons. */
   iconKey: string
 }
@@ -1447,12 +1445,11 @@ export interface TabsSnapshot {
   /** The app window these tabs belong to ('' = main, else an extra window this page draws). */
   windowKey?: string
   tabs: MirroredTab[]
-  activeTabId: string
 }
 
 /**
  * Push a full snapshot of the Vue tab store to the C# host so the native chrome
- * tab strip can mirror it (membership, titles, the active tab).
+ * tab strip can mirror it (membership, titles, icons).
  * Fire-and-forget.
  */
 export function notifyTabsChanged(snapshot: TabsSnapshot): void {

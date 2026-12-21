@@ -13,23 +13,15 @@ namespace KitveiHakodeshLib
     /// </summary>
     public class ChromeThemeChangedEventArgs : EventArgs
     {
-        public ChromeThemeChangedEventArgs(bool isDark, string chromeColor, string accentColor, string borderColor, string uiLanguage = null)
+        public ChromeThemeChangedEventArgs(bool isDark, string chromeColor, string uiLanguage = null)
         {
             UiLanguage = uiLanguage;
             IsDark = isDark;
             ChromeColor = chromeColor;
-            AccentColor = accentColor;
-            BorderColor = borderColor;
         }
 
         public bool IsDark { get; }
         public string ChromeColor { get; }
-
-        /// <summary>The Vue theme's accent color (hex), for the tab-list active indicator; null when not sent.</summary>
-        public string AccentColor { get; }
-
-        /// <summary>The Vue theme's border color (hex), so the strip's split divider matches Vue's; null when not sent.</summary>
-        public string BorderColor { get; }
 
         /// <summary>Vue's UI language ("he" | "en") for the native chrome's direction and texts; null when not sent.</summary>
         public string UiLanguage { get; }
@@ -165,7 +157,7 @@ namespace KitveiHakodeshLib
 
             // The chrome tab strip first: it is the most visible surface, so it must not wait for
             // the title bar, popups, splash or Kiwix work below.
-            ChromeThemeChanged?.Invoke(this, new ChromeThemeChangedEventArgs(isDark, chromeColor, accentColor, borderColor, uiLanguage));
+            ChromeThemeChanged?.Invoke(this, new ChromeThemeChangedEventArgs(isDark, chromeColor, uiLanguage));
 
             _ = RegisterKiwixFactsAsync();
 
