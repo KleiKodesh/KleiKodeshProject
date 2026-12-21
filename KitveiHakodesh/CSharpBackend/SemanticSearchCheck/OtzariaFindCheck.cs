@@ -98,7 +98,7 @@ static class OtzariaFindCheck
         await OtzariaSemanticPack.InstallAsync(http, db, release, () => { }, Log, default);
         var (installed, model) = OtzariaSemanticPack.InstalledVectors(db);
         Console.WriteLine($"installed v{installed}, of model {model?.Name}, ours {OtzariaSemanticPack.IsOurs(db)}, dir info "
-            + SeforimSearch.Engine.SeforimIndex.VectorsDirInfo(OtzariaSemanticPack.VectorsDir(db)));
+            + DirInfo(OtzariaSemanticPack.VectorsDir(db)));
         bool ok = installed == version && model == OtzariaSemanticModel.Meivin && OtzariaSemanticPack.ModelInstalled(db, model)
             && OtzariaSemanticPack.IsOurs(db);
         // Otzaria installs a set of its own over ours: from then on it is Otzaria's.
@@ -143,5 +143,12 @@ static class OtzariaFindCheck
                 request.Headers.Authorization = new("Bearer", token);
             return base.SendAsync(request, ct);
         }
+    }
+
+    static string DirInfo(string dir)
+    {
+        var d = KitveiHakodesh.Semantic.Otzaria.VectorVerify.DirInfo(dir);
+        return $"present {d.Present}, model {d.ModelFamilyId}, library v{d.LibraryVersion} {d.LibraryReleaseTag}, generation {d.Generation}, "
+            + $"{d.Segments.Count} segments, live {d.SlotsLive}, dead {d.SlotsDead}, needs compaction {d.NeedsCompaction}";
     }
 }

@@ -4,7 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using KitveiHakodesh.Core.SeforimDb;
 using KitveiHakodesh.Core.SeforimLibraryDownload;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Semantic.Otzaria;
 
 namespace KitveiHakodesh.Core.SemanticSearch;
 
@@ -102,7 +102,7 @@ public static class OtzariaSemanticPack
     }
 
     /// <summary>
-    /// Whether a set's model identity is the one of <paramref name="modelJson"/>, as the engine's install compares them:
+    /// Whether a set's model identity is the one of <paramref name="modelJson"/>, as the set install compares them (KitveiHakodesh.Semantic VectorInstall):
     /// every field equal, the model's query packages all among the set's. The chunking identity alone does not tell:
     /// Otzaria's models share text recipes (round 2 and QA491 have the same one).
     /// </summary>
@@ -340,7 +340,7 @@ public static class OtzariaSemanticPack
             || !Regex.IsMatch(segSha, "^[0-9a-f]{64}$", RegexOptions.CultureInvariant) || segSize <= 0)
             throw new InvalidDataException($"{manifestName} of {releaseTag} is not the manifest expected for library v{v}");
         string manifestSha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
-        // The manifest's segment sha256 / size are of the UNPACKED .oxv: the engine's install checks them after
+        // The manifest's segment sha256 / size are of the UNPACKED .oxv: the set install checks them after
         // unpacking (seforim-vectors install.rs install_locked). The packed .zst we download has no published
         // sha256 here, so none is passed; its size (progress, free space) comes from the file itself.
         string segName = manifestName[..^".manifest.json".Length] + ".oxv.zst";
@@ -567,10 +567,10 @@ public static class OtzariaSemanticPack
             }
             else
             {
-                // Otzaria's sidecar compacts a set grown by deltas when its policy asks (the engine decides).
+                // Otzaria's sidecar compacts a set grown by deltas when its policy asks (its default policy decides).
                 p.Phase = "unpacking"; report(p);
                 closeVectors();
-                try { SeforimIndex.CompactVectors(VectorsDir(dbPath), null, ct); }
+                try { VectorCompact.Compact(VectorsDir(dbPath), new VectorCompactionPolicy(), null, ct); }
                 catch (Exception) when (!ct.IsCancellationRequested)
                 {
                     // Not compacted: the set searches the same and is compacted after the next update.
@@ -591,7 +591,7 @@ public static class OtzariaSemanticPack
     }
 
     /// <summary>Downloads one release (base or delta: every part resumable and checked, then joined) and installs it
-    /// with the engine, which checks the manifest, the blocks and the model identity and writes a new generation.</summary>
+    /// with KitveiHakodesh.Semantic's VectorInstall, which checks the manifest, the blocks and the model identity and writes a new generation.</summary>
     private static async Task InstallOneAsync(HttpClient http, string dbPath, Release release, Action closeVectors,
         Action<long> progress, Action<string> phase, CancellationToken ct)
     {
@@ -603,7 +603,7 @@ public static class OtzariaSemanticPack
             long free = SemanticPackInstaller.FreeBytes(downloadsDir);
             if (free > 0 && free < release.Segment.Size * 3)
                 throw new IOException($"Not enough free space: {free / 1048576:N0} MB, need about {release.Segment.Size * 3 / 1048576:N0} MB");
-            // Checked as bytes, exactly as published: a string decode could drop a BOM and change what the engine hashes.
+            // Checked as bytes, exactly as published: a string decode could drop a BOM and change what the install hashes.
             byte[] manifestBytes = await http.GetByteArrayAsync(release.ManifestUrl, ct).ConfigureAwait(false);
             if (release.ManifestSha256 != null)
             {
@@ -656,13 +656,13 @@ public static class OtzariaSemanticPack
             Directory.CreateDirectory(vectors);
             // Otzaria's sidecar install: a base starts a new generation, a delta applies to the current one.
             string before = SetStamp(dbPath);
-            try { SeforimIndex.InstallVectors(vectors, segment, manifestJson, release.ManifestSha256, release.Model.IdentityJson, ct); }
-            finally { if (SetStamp(dbPath) != before) MarkOurs(dbPath); } // a set the engine put in place is ours even when it then failed
+            try { VectorInstall.Install(vectors, segment, manifestJson, release.ManifestSha256, release.Model.IdentityJson, ct); }
+            finally { if (SetStamp(dbPath) != before) MarkOurs(dbPath); } // a set the install put in place is ours even when it then failed
             try { File.Delete(segment); } catch (IOException) { }
         }
         catch (Exception) when (downloaded && !ct.IsCancellationRequested)
         {
-            // A download that failed its checks (here or in the engine's install) is never kept: the next try starts clean.
+            // A download that failed its checks (here or in the set install) is never kept: the next try starts clean.
             try { if (Directory.Exists(downloadsDir)) Directory.Delete(downloadsDir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             throw;
         }
