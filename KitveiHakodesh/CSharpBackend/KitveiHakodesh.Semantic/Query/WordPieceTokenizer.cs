@@ -356,7 +356,7 @@ internal sealed class WordPieceTokenizer
 
     // The Rust path's regex crate classes (tokenizers 0.23 with fancy-regex), Unicode: \w = Alphabetic + M + Nd + Pc +
     // Join_Control (Alphabetic = L + Nl + Other_Alphabetic; its marks are in \p{M}, its circled letters listed;
-    // regexes see BMP text only, see BmpOnly);
+    // characters above U+FFFF in regex steps: see Guard);
     // \s = White_Space; \d = Nd.
     private const string OnigWord = @"\p{L}\p{Nl}\p{M}\p{Nd}\p{Pc}\u200C\u200D\u24B6-\u24E9";
     private const string OnigSpace = @"\t\n\u000B\f\r \u0085\p{Z}";
@@ -432,16 +432,22 @@ internal sealed class WordPieceTokenizer
     }
 
     /// <summary>
-    /// True when <paramref name="pattern"/> matches the same on UTF-16 units as on code points: no '.', no negated
-    /// class, no class shorthand or property (\w \s \d \p ...), no surrogate, no class range over the surrogates, nothing that can match empty (* ? { ( | ^). Such a pattern
-    /// only matches the BMP characters it names, so text above U+FFFF passes through it as in the Rust path.
+    /// What a tokenizer.json regex can do to a character above U+FFFF, which .NET sees as two UTF-16 halves (category Cs)
+    /// where the Rust path sees one code point. Hard unsafe (<paramref name="hard"/>): '.', a negated class or
+    /// shorthand (\W \S \D \P), a surrogate or a class range over the surrogates, an empty pattern or anything that
+    /// can match empty (* ? { ( | ^): any such text is refused. Otherwise the pattern can only match the characters
+    /// its classes name; the returned categories are the ones its \p{..} / \d classes hold (<paramref name="word"/>:
+    /// it has \w, checked per character with <see cref="IsWord"/>). A
+    /// character of none of them is matched by neither engine, so the two agree on it.
     /// </summary>
-    internal static bool SurrogateSafe(string pattern)
+    internal static HashSet<UnicodeCategory> AstralCategories(string pattern, out bool hard, out bool word)
     {
-        if (pattern.Length == 0) return false;
-        bool inClass = false;
-        int previous = -1;      // the last literal atom in the class (a range's low end)
-        bool range = false;     // a '-' followed that atom
+        word = false;
+        var categories = new HashSet<UnicodeCategory>();
+        hard = true;
+        if (pattern.Length == 0) return categories;
+        bool inClass = false, range = false;
+        int previous = -1;
         for (int i = 0; i < pattern.Length; i++)
         {
             char c = pattern[i];
@@ -449,40 +455,101 @@ internal sealed class WordPieceTokenizer
             if (c == '\\' && i + 1 < pattern.Length)
             {
                 char n = pattern[++i];
-                if ("wWsSdDpPXRNC".IndexOf(n) >= 0) return false;
-                if (n == 'x' && i + 1 < pattern.Length && pattern[i + 1] == '{') return false;
+                if (n is 'W' or 'S' or 'D' or 'P' or 'X' or 'R' or 'N' or 'C') return categories;
+                if (n == 'w') { word = true; continue; } // checked per character with IsWord
+                if (n == 'd') { categories.Add(UnicodeCategory.DecimalDigitNumber); continue; }
+                if (n == 's') continue; // White_Space is all below U+FFFF
+                if (n == 'p')
+                {
+                    int close = pattern.IndexOf('}', i);
+                    if (i + 1 >= pattern.Length || pattern[i + 1] != '{' || close < 0) return categories;
+                    var named = PropertyCategories(pattern.Substring(i + 2, close - i - 2));
+                    // Cs: .NET matches each half of a pair (the Rust path never) - refuse such text.
+                    if (named == null || named.Contains(UnicodeCategory.Surrogate)) return categories;
+                    categories.UnionWith(named);
+                    i = close;
+                    continue;
+                }
+                if (n == 'x' && i + 1 < pattern.Length && pattern[i + 1] == '{') return categories;
                 if (n == 'u' && i + 4 < pattern.Length
-                    && int.TryParse(pattern.AsSpan(i + 1, 4), System.Globalization.NumberStyles.AllowHexSpecifier, null, out int code))
+                    && int.TryParse(pattern.AsSpan(i + 1, 4), NumberStyles.AllowHexSpecifier, null, out int code))
                 {
                     atom = code;
                     i += 4;
                 }
                 else atom = n;
             }
-            // '.', and anything that can match empty (.NET then also matches inside a surrogate pair).
-            else if (!inClass && (c is '.' or '*' or '?' or '{' or '(' or '|' or '^')) return false;
+            else if (!inClass && (c is '.' or '*' or '?' or '{' or '(' or '|' or '^')) return categories;
             else if (c == '[' && !inClass)
             {
-                if (i + 1 < pattern.Length && pattern[i + 1] == '^') return false;
+                if (i + 1 < pattern.Length && pattern[i + 1] == '^') return categories;
                 inClass = true; previous = -1; range = false;
                 continue;
             }
             else if (c == ']' && inClass) { inClass = false; continue; }
             else if (c == '-' && inClass && previous >= 0) { range = true; continue; }
             else atom = c;
-            if (atom is >= 0xD800 and <= 0xDFFF) return false;
+            if (atom is >= 0xD800 and <= 0xDFFF) return categories;
             if (inClass)
             {
-                if (range && previous <= 0xDFFF && atom >= 0xD800) return false;
+                if (range && previous <= 0xDFFF && atom >= 0xD800) return categories;
                 previous = range ? -1 : atom;
                 range = false;
             }
         }
-        return true;
+        hard = false;
+        return categories;
     }
 
-    /// <summary>The regex steps' guard: <see cref="BmpOnly"/> unless the pattern is <see cref="SurrogateSafe"/>.</summary>
-    internal static Func<string, string> Guard(string pattern) => SurrogateSafe(pattern) ? static s => s : BmpOnly;
+    /// <summary>The general categories a \p{..} name covers (one or two letters, short or long name); null = not a
+    /// general category (scripts and binary properties are refused).</summary>
+    private static UnicodeCategory[]? PropertyCategories(string name)
+    {
+        var all = Enum.GetValues<UnicodeCategory>();
+        string Short(UnicodeCategory u) => u switch
+        {
+            UnicodeCategory.UppercaseLetter => "Lu", UnicodeCategory.LowercaseLetter => "Ll", UnicodeCategory.TitlecaseLetter => "Lt",
+            UnicodeCategory.ModifierLetter => "Lm", UnicodeCategory.OtherLetter => "Lo", UnicodeCategory.NonSpacingMark => "Mn",
+            UnicodeCategory.SpacingCombiningMark => "Mc", UnicodeCategory.EnclosingMark => "Me", UnicodeCategory.DecimalDigitNumber => "Nd",
+            UnicodeCategory.LetterNumber => "Nl", UnicodeCategory.OtherNumber => "No", UnicodeCategory.SpaceSeparator => "Zs",
+            UnicodeCategory.LineSeparator => "Zl", UnicodeCategory.ParagraphSeparator => "Zp", UnicodeCategory.Control => "Cc",
+            UnicodeCategory.Format => "Cf", UnicodeCategory.Surrogate => "Cs", UnicodeCategory.PrivateUse => "Co",
+            UnicodeCategory.ConnectorPunctuation => "Pc", UnicodeCategory.DashPunctuation => "Pd", UnicodeCategory.OpenPunctuation => "Ps",
+            UnicodeCategory.ClosePunctuation => "Pe", UnicodeCategory.InitialQuotePunctuation => "Pi", UnicodeCategory.FinalQuotePunctuation => "Pf",
+            UnicodeCategory.OtherPunctuation => "Po", UnicodeCategory.MathSymbol => "Sm", UnicodeCategory.CurrencySymbol => "Sc",
+            UnicodeCategory.ModifierSymbol => "Sk", UnicodeCategory.OtherSymbol => "So", _ => "Cn",
+        };
+        string n = name switch
+        {
+            "Letter" => "L", "Mark" => "M", "Number" => "N", "Punctuation" => "P", "Symbol" => "S", "Separator" => "Z", "Other" => "C",
+            "Control" => "Cc", "Format" => "Cf", _ => name,
+        };
+        if (n.Length is < 1 or > 2 || "LMNPSZC".IndexOf(n[0]) < 0) return null;
+        var hit = all.Where(u => n.Length == 1 ? Short(u)[0] == n[0] : Short(u) == n).ToArray();
+        return hit.Length == 0 ? null : hit;
+    }
+
+    /// <summary>The regex steps' guard (see <see cref="AstralCategories"/>): text passes when no character above
+    /// U+FFFF in it can be matched; otherwise it is refused (<see cref="BmpOnly"/>), never tokenized differently.</summary>
+    internal static Func<string, string> Guard(string pattern)
+    {
+        var categories = AstralCategories(pattern, out bool hard, out bool word);
+        if (hard) return BmpOnly;
+        if (categories.Count == 0 && !word) return static s => s;
+        return s =>
+        {
+            for (int i = 0; i < s.Length; i++)
+                if (char.IsHighSurrogate(s[i]) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+                {
+                    var rune = new Rune(s[i], s[i + 1]);
+                    var category = Rune.GetUnicodeCategory(rune);
+                    // OtherNotAssigned: newer than .NET's tables, the Rust tables may know it - refuse, never guess.
+                    if (categories.Contains(category) || (word && IsWord(rune)) || category == UnicodeCategory.OtherNotAssigned) BmpOnly(s);
+                    i++;
+                }
+            return s;
+        };
+    }
 
     internal static Regex Compile(string regex) => new(OnigClasses(regex), RegexOptions.CultureInvariant);
 

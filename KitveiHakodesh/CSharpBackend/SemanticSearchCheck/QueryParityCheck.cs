@@ -26,6 +26,12 @@ static class QueryParityCheck
         sw.Restart();
         using var cs = KitveiHakodesh.Semantic.Query.QueryModel.Open(modelDir, g);
         double csOpen = sw.Elapsed.TotalMilliseconds;
+        foreach (string tok in Directory.EnumerateFiles(modelDir, "tokenizer.json", SearchOption.AllDirectories))
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(tok));
+            string Part(string k) => doc.RootElement.TryGetProperty(k, out var v) ? v.GetRawText() : "none";
+            Console.WriteLine($"{Path.GetRelativePath(modelDir, tok)}: normalizer {Part("normalizer")}; pre_tokenizer {Part("pre_tokenizer")}");
+        }
         int failures = 0;
         double maxDiff = 0, minCos = 1, rustMs = 0, csMs = 0;
         if (rust.Dimension != cs.Dimension) { failures++; Console.WriteLine($"FAIL dimension {rust.Dimension} vs {cs.Dimension}"); }
