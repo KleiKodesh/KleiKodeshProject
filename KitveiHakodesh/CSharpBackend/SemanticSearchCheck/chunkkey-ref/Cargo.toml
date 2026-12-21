@@ -1,0 +1,16 @@
+# The engine's own chunk keys (seforim-vectors chunker `book_column_values`, what
+# SeforimIndexWriter.BookChunkKeys writes) for the C# port's parity leg (semantic-search-check.yml).
+# Books in on stdin, keys out on stdout; see src/main.rs. Not shipped.
+[package]
+name = "chunkkey-ref"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+seforim-vectors = { path = "../../SeforimLibrarySearchEngine/semantic/seforim-vectors" }
+
+[profile.release]
+opt-level = 3

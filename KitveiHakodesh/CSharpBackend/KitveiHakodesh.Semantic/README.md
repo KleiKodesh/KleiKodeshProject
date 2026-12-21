@@ -9,7 +9,9 @@ a0979552), behaviour identical, proved by Rust-vs-C# parity legs in `semantic-se
 - `Pardes/`: Pardes's packs (Lucene HNSW vector index), k-NN: `VectorKnnIndex` (same API as the engine's), ported;
   parity leg `pardes-knn-parity`. App call sites not switched yet.
 - `Otzaria/`: Otzaria's vector sets as Otzaria 7.6.1 leaves them: reader, scan, resolver, search, install (planned).
-- `ChunkKeys/`: Otzaria's chunk keys (vectors to lines): chunker and their own file beside the app (planned).
+- `ChunkKeys/`: Otzaria's chunk keys per line (port of the engine's chunker) in their own store file beside the app
+  (path from the caller), built from seforim.db book by book; parity leg `chunk-key-parity`. App call sites not
+  switched yet.
 
 Rules: read only what a search needs from disk (memory-mapped / seek), never a whole vector set in memory; no
 disk caches; no paths of its own (callers pass them; Core resolves files beside the app).

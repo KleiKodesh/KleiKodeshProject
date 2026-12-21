@@ -10,7 +10,11 @@ using SeforimSearch.Engine;
 //        SemanticSearchCheck pardes-beside <Pardes's databases folder> <seforim.db of another library> <queries.txt> (CI only: deletes lines of that db)
 //        SemanticSearchCheck otzaria-find <model> <version>... (GH_TOKEN for the API reference)
 //        SemanticSearchCheck knn-parity <pardes.vec.lucene folder> <vectors.f32> (the C# Pardes reader against the Rust one)
+//        SemanticSearchCheck chunkkey-fuzz <chunkkey-ref exe> <books> <seed> (the C# Otzaria chunker against the engine's, generated books)
+//        SemanticSearchCheck chunkkey-parity <seforim.db> <chunkkey-ref exe> <store file> (the C# chunk-key store against the engine's keys, every book)
 //        SemanticSearchCheck journey <new-user | apps | otzaria> <he fullTextSearch.json> ... (CI only: writes the other apps' folders in %AppData%)
+if (args.Length > 0 && args[0] == "chunkkey-fuzz") return ChunkKeyParityCheck.Fuzz(args[1], int.Parse(args[2]), int.Parse(args[3]));
+if (args.Length > 0 && args[0] == "chunkkey-parity") return ChunkKeyLibraryCheck.Run(Path.GetFullPath(args[1]), args[2], Path.GetFullPath(args[3]));
 if (args.Length > 0 && args[0] == "knn-parity") return KnnParityCheck.Run(Path.GetFullPath(args[1]), args[2]);
 if (args.Length > 0 && args[0] == "journey") return await JourneyCheck.Run(args[1], args[2..]);
 if (args.Length > 0 && args[0] == "journey-child") return await JourneyCheck.Child(args[1], long.Parse(args[2]));

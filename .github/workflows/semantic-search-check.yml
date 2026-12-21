@@ -262,6 +262,58 @@ jobs:
           & $exe.FullName knn-parity $env:INDEX_DIR KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/vectors.f32
           exit $LASTEXITCODE
 
+  # The C# Otzaria chunker and chunk-key store (KitveiHakodesh.Semantic/ChunkKeys) against the engine's own
+  # chunker at the pin (chunkkey-ref: seforim-vectors book_column_values = what BookChunkKeys writes into the
+  # full-text index): generated books, then the store built from the real seforim.db equal for every book,
+  # with build, compute and read timings.
+  chunk-key-parity:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --manifest-path KitveiHakodesh/CSharpBackend/SemanticSearchCheck/chunkkey-ref/Cargo.toml
+          exit $LASTEXITCODE
+
+      - name: Generated books
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
+          & $exe.FullName chunkkey-fuzz KitveiHakodesh/CSharpBackend/SemanticSearchCheck/chunkkey-ref/target/release/chunkkey-ref.exe 100000 1
+          exit $LASTEXITCODE
+
+      - name: Library
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zst = Join-Path $env:RUNNER_TEMP 'seforim.db.zst'
+          $out = [IO.File]::Create($zst)
+          foreach ($id in (gh api repos/${{ github.repository }}/releases/tags/seforim-db-mirror --jq '[.assets[] | select(.name | startswith("seforim-schema7.db.zst.part-"))] | sort_by(.name) | .[].id')) {
+            $part = Join-Path $env:RUNNER_TEMP "part-$id"
+            curl.exe -sSL -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" -o $part "https://api.github.com/repos/${{ github.repository }}/releases/assets/$id"
+            if ($LASTEXITCODE -ne 0) { throw "download failed: $id" }
+            $in = [IO.File]::OpenRead($part); $in.CopyTo($out); $in.Dispose(); Remove-Item $part
+          }
+          $out.Dispose()
+          python -m pip install --quiet zstandard
+          python -c "import sys,zstandard; zstandard.ZstdDecompressor().copy_stream(open(sys.argv[1],'rb'), open(sys.argv[2],'wb'))" $zst (Join-Path $env:RUNNER_TEMP 'seforim.db')
+          Remove-Item $zst
+
+      - name: Parity
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
+          & $exe.FullName chunkkey-parity (Join-Path $env:RUNNER_TEMP 'seforim.db') KitveiHakodesh/CSharpBackend/SemanticSearchCheck/chunkkey-ref/target/release/chunkkey-ref.exe (Join-Path $env:RUNNER_TEMP 'semantic/chunk-keys.bin')
+          exit $LASTEXITCODE
+
   # End to end on an Otzaria library (the KHS seforim-db mirror): full-text index, Otzaria's model and vectors
   # installed the way the app does, then searches.
   # merged: also attaches a small extra library (books cut from the same DB), so the index is a merged one.
