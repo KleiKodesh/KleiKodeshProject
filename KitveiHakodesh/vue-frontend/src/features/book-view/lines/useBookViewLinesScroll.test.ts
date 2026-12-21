@@ -62,7 +62,7 @@ function mountScroll(
     barTargetAt: () => null,
     thumbRect: () => null,
     replaceRows: vi.fn(),
-    rowsResized: vi.fn(),
+    rowsResized: vi.fn(), whenUpdated: vi.fn(() => Promise.resolve()),
     nudge: vi.fn(),
     landing: false,
     isLanding(): boolean { return this.landing },
