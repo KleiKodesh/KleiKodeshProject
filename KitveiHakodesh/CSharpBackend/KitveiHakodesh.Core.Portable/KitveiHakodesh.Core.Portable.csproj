@@ -26,12 +26,18 @@
     <Compile Include="$(CoreDir)SeforimDb\**\*.cs" LinkBase="SeforimDb" Exclude="$(CoreDir)SeforimDb\SeforimDbIndexRefreshWatcher.cs;$(CoreDir)SeforimDb\SeforimDbLibraryAnnotationMigration.cs;$(CoreDir)SeforimDb\SeforimDbLibraryUpdateApply.cs;$(CoreDir)SeforimDb\SeforimDbLibraryUpdateCheck.cs;$(CoreDir)SeforimDb\SeforimDbAdditionalLibraryAdmin.cs;$(CoreDir)SeforimDb\SeforimDbLibraryAutoUpdate.cs" />
     <Compile Include="$(CoreDir)SeforimDbCatalog\**\*.cs" LinkBase="SeforimDbCatalog" />
     <Compile Include="$(CoreDir)Settings\**\*.cs" LinkBase="Settings" Exclude="$(CoreDir)Settings\SeforimDbLibrarySwitcher.cs" />
+    <!-- The query language of the in-book search (SeforimDbLineLanguageSearch, called by SeforimDbCommentaryWindow). -->
+    <Compile Include="$(CoreDir)UserSpace\UserSpaceFolderSearchQuery.cs" LinkBase="UserSpace" />
     <Compile Include="$(CoreDir)SeforimLibraryDownload\SeforimLibraryDownloadLocations.cs" LinkBase="SeforimLibraryDownload" />
     <Compile Include="$(CoreDir)Common\**\*.cs" LinkBase="Common" Exclude="$(CoreDir)Common\ShellRegistration.cs;$(CoreDir)Common\RegistryValueWatcher.cs;$(CoreDir)Common\HebrewFonts.cs" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\FtsLib-Csharp\FtsLib\FtsLib.csproj" />
+    <!-- Plain net10.0 legs: UserSpaceFolderSearchQuery implements FastDocView's IWordSearchSpanQuery;
+         SeforimDbFtsCorpus.ChunkKeyRowsOfBook answers KitveiHakodesh.Semantic's ChunkKeyRow. -->
+    <ProjectReference Include="..\..\FastDocView\FastDocView\FastDocView.csproj" />
+    <ProjectReference Include="..\KitveiHakodesh.Semantic\KitveiHakodesh.Semantic.csproj" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
