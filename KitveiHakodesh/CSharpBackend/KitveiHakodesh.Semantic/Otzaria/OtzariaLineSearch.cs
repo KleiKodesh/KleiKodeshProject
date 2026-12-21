@@ -183,14 +183,21 @@ public sealed class OtzariaLineSearcher
         int rows = read.RowCount;
         if (rows == 0) return null;
         int n = 0;
-        for (int r = 0; r < rows; r++) n += Math.Max(1, c.PieceOffsets[r + 1] - c.PieceOffsets[r]);
+        // semantic_resolver.rs `single &= values.len() == 1`: a row without a value (no Otzaria line) is not one
+        bool single = true;
+        for (int r = 0; r < rows; r++)
+        {
+            int count = c.PieceOffsets[r + 1] - c.PieceOffsets[r];
+            n += Math.Max(1, count);
+            single &= count == 1;
+        }
         var b = new BookLines
         {
             Id = read.BookId, LineIds = new long[n], Rows = new int[n], Subs = new int[n], Values = new ulong[n],
             WindowStart = new int[n + 1], RowStart = new int[rows], WindowKeys = c.WindowKeys,
         };
         int p = 0;
-        b.Single = n == rows;
+        b.Single = single;
         for (int r = 0; r < rows; r++)
         {
             b.RowStart[r] = p;
@@ -705,7 +712,12 @@ public sealed class OtzariaLineSearcher
     }
 
     /// <summary>find_everywhere: one pass over every book's keys (read one book at a time, let go after it), each
-    /// value's places, each book's first lines before any book's second (FairPlaces).</summary>
+    /// value's places, each book's first lines before any book's second (FairPlaces).
+    /// Books are met in ascending book id (the store's order). The engine meets them in its index's segment order
+    /// (tantivy's segment readers, then documents): not a defined order (segment merges change it). Book id is the
+    /// defined order the engine already uses for the rest of a moved text's lines (`others` by book id); it decides
+    /// which books' lines fill the caps (MAX_MOVED_PLACES books, MAX_LINES_PER_HIT lines) and the order of equal
+    /// scores when a moved text is held by several books.</summary>
     private Dictionary<ulong, Place[]> FindEverywhere(HashSet<ulong> wanted, CancellationToken cancel)
     {
         var fair = new Dictionary<ulong, FairPlaces>();
