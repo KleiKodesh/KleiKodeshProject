@@ -23,6 +23,8 @@ finished, never reported as done.
   tandem only; Zayit's library in standalone = the Pardes pack. Otzaria model switching (model + recipe +
   vectors together) from its catalog for known recipe kinds; unknown = "needs app update".
 - `otzariaCompat` stays off (the user's note: it slows search).
+- Remind the user (open question): how KitveiHakodesh uses ONNX Runtime - which package/version, where its native
+  files are installed or shipped (installed, portable, dev), and whether it is shared with Otzaria's copy.
 - Anything faster on GitHub Actions runs there (setup counted); live tests run in GitHub Actions.
 
 ## How to work: you are the orchestrator (user, 2026-12-20)
