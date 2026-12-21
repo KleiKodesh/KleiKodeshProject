@@ -1,5 +1,5 @@
 using KitveiHakodesh.Core.SemanticSearch;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Semantic.Pardes;
 
 /// <summary>
 /// A Pardes pack installed by Pardes itself, unzipped in a folder as a library of another release would have it:

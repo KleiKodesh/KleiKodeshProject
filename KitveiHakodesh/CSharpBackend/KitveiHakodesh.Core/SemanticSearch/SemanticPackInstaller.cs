@@ -314,7 +314,7 @@ public sealed class SemanticPackInstaller
         using (SemanticQueryModel.Open(model, null)) { }
         string index = Path.Combine(staging, SemanticPackLocation.IndexDirName);
         if (Directory.Exists(index))
-            using (SeforimSearch.Engine.VectorKnnIndex.Open(index, SemanticPackLocation.VectorFields,
+            using (KitveiHakodesh.Semantic.Pardes.VectorKnnIndex.Open(index, SemanticPackLocation.VectorFields,
                        SemanticPackLocation.IdField, SemanticPackLocation.GroupField)) { }
     }
 }

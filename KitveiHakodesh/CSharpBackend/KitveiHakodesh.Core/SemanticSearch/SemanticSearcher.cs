@@ -1,6 +1,8 @@
 using KitveiHakodesh.Core.SeforimDbFullTextSearch;
 using MessagePack;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Semantic.Pardes;
+using KitveiHakodesh.Semantic.Query;
+using OtzariaSemanticHit = SeforimSearch.Engine.OtzariaSemanticHit;
 
 namespace KitveiHakodesh.Core.SemanticSearch;
 
@@ -37,7 +39,7 @@ public sealed class SemanticSearchResult
 }
 
 /// <summary>
-/// Semantic search over one library: Pardes's model embeds the query, the engine walks Pardes's Lucene
+/// Semantic search over one library: Pardes's model embeds the query, KitveiHakodesh.Semantic walks Pardes's Lucene
 /// vector index exactly as Lucene does (same hits as Pardes), the texts come from seforim.db.
 /// Opened once per (db, pack) and kept; thread-safe.
 /// </summary>
@@ -145,7 +147,7 @@ public sealed class SemanticSearcher : IDisposable
         var sw = System.Diagnostics.Stopwatch.StartNew();
         float[] vector;
         try { vector = _model.Embed(query); }
-        catch (SeforimEngineException e) when (e.Message.Contains("holds no text", StringComparison.Ordinal)) { return result; } // nothing is left of the query once cleaned (a lone maqaf)
+        catch (EmptyQueryException) { return result; } // nothing is left of the query once cleaned (a lone maqaf)
         result.EmbedMs = sw.Elapsed.TotalMilliseconds;
         sw.Restart();
         int k = request.Count > 0 ? request.Count : 150;

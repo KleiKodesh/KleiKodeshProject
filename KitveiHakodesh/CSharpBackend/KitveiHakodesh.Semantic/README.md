@@ -5,9 +5,11 @@ Ported from the search engine's Rust semantic crates (SeforimLibrarySearchEngine
 a0979552), behaviour identical, proved by Rust-vs-C# parity legs in `semantic-search-check.yml`.
 
 - `Query/`: query models (Otzaria's `model.json`, Pardes's `pardes-model.json`), tokenizers, cleaners, ONNX.
-  Ported; parity leg `query-parity` (identical token ids; vectors equal in run 50837618857, gate 1e-5). App call sites not switched yet.
+  Ported; parity leg `query-parity` (identical token ids; vectors equal in run 50837618857, gate 1e-5). The app's query models run on it
+  (Core `SemanticQueryModel`).
 - `Pardes/`: Pardes's packs (Lucene HNSW vector index), k-NN: `VectorKnnIndex` (same API as the engine's), ported;
-  parity leg `pardes-knn-parity`. App call sites not switched yet.
+  parity leg `pardes-knn-parity`. The app's Pardes search and pack checks run on it (Core `SemanticSearcher`,
+  `SemanticPackLocation`, `SemanticPackInstaller`).
 - `Otzaria/`: Otzaria's vector sets as Otzaria 7.6.1 leaves them. Reader + set + exact scan ported (`Oxv`, `VectorSet`,
   `VectorScan`, `Kernel`); parity leg `oxv-parity` (synthetic sets, three codecs) and the otzaria job's "Vector set
   parity" step (real Meivin / Daas sets): identical dumps. Resolver + search (`OtzariaLineSearcher`, on `ChunkKeys/`) ported for Meivin and Daas; parity in the otzaria job (Check step: meivin, daas, merged). Install, compact: not ported yet.

@@ -1,11 +1,11 @@
 using KitveiHakodesh.Core.SemanticSearch;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Semantic.Pardes;
 
 // Usage: SemanticSearchCheck <work folder> <testdata folder>
 //        SemanticSearchCheck otzaria <model | app> <seforim.db> <index folder> <queries.txt> [extra library db]
 //        SemanticSearchCheck otzaria-embed <model folder> <ref.json> (Daas: token ids and vectors of Otzaria's own query_encoder.py)
 //        SemanticSearchCheck query-parity <model folder> <graph or -> <queries.txt> (Rust vs C# query model, KitveiHakodesh.Semantic)
-//        SemanticSearchCheck embed-dump <model folder> <graph or -> <queries.txt> <out.jsonl> (the app's query embedders, for the engine's Rust parity)
+//        SemanticSearchCheck embed-dump <model folder> <graph or -> <queries.txt> <out.jsonl> (the app's query embedders, to compare with another implementation)
 //        SemanticSearchCheck pardes-joint <folder with pardes-model and pardes.vec.lucene> <ref.json of joint_reference.py>
 //        SemanticSearchCheck pardes-beside <Pardes's databases folder> <seforim.db of another library> <queries.txt> (CI only: deletes lines of that db)
 //        SemanticSearchCheck otzaria-find <model> <version>... (GH_TOKEN for the API reference)
@@ -129,8 +129,8 @@ else Fail("nakdan model not found beside the exe");
 Console.WriteLine(failures == 0 ? "ALL OK" : $"{failures} FAILED");
 return failures == 0 ? 0 : 1;
 
-// The app's query model (the engine's, through SemanticQueryModel), one JSON object per query line: token ids and vector. The engine's Rust
-// query model is compared with this (semantic/semantic-query parity, SeforimLibrarySearchEngine).
+// The app's query model (KitveiHakodesh.Semantic's, through SemanticQueryModel), one JSON object per query line: token ids and vector,
+// to compare with another implementation.
 static int EmbedDump(string modelDir, string graph, string queriesFile, string outFile)
 {
     var queries = File.ReadAllLines(queriesFile).Select(q => q.Trim()).Where(q => q.Length > 0).ToList();

@@ -1,8 +1,8 @@
 using System.Diagnostics;
 
 /// <summary>
-/// Part 1 of the C# port (KitveiHakodesh.Semantic): the same queries through the engine's Rust query model (the
-/// app's current path, SemanticQueryModel) and the C# one (KitveiHakodesh.Semantic.Query.QueryModel); token ids
+/// Part 1 of the C# port (KitveiHakodesh.Semantic): the same queries through the engine's Rust query model
+/// (SeforimSearch.Engine.QueryModel, the app's path before part 5) and the C# one (KitveiHakodesh.Semantic.Query.QueryModel); token ids
 /// must be identical, vectors identical within float tolerance, the same queries refused; timings side by side.
 /// Temporary: goes with the Rust path when the app switches.
 /// </summary>
@@ -21,7 +21,9 @@ static class QueryParityCheck
         string? g = graph == "-" ? null : graph;
         var queries = File.ReadAllLines(queriesFile).Concat(Extra).ToList();
         var sw = Stopwatch.StartNew();
-        using var rust = KitveiHakodesh.Core.SemanticSearch.SemanticQueryModel.Open(modelDir, g);
+        SeforimSearch.Engine.QueryModel.InitRuntime(KitveiHakodesh.Core.Common.AppFileLocator.FindFile("onnxruntime.dll")
+            ?? throw new FileNotFoundException("onnxruntime.dll beside the exe"));
+        using var rust = SeforimSearch.Engine.QueryModel.Open(modelDir, g);
         double rustOpen = sw.Elapsed.TotalMilliseconds;
         sw.Restart();
         using var cs = KitveiHakodesh.Semantic.Query.QueryModel.Open(modelDir, g);
