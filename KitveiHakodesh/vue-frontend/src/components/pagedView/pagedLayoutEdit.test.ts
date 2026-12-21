@@ -221,7 +221,7 @@ describe('PagedLayout: a changed paragraph is laid out again only until its page
 
   // A chain that fits on a page lies whole on the page a pass drops (the layout never breaks it), so the next pass lays it out
   // with its end: no cut at the pass's end is needed (PagedLayout.measurePass).
-  it('a keep chain past a pass end, not on the pass\'s first page: the pass ends before its page, the chain moves whole', async () => {
+  it('a keep chain at a pass end, not on the pass\'s first page: laid out again by the next pass, the chain moves whole', async () => {
     const { paragraphs, end, from } = await chainAtPassEnd(3, false)
     const { layout } = setUp(paragraphs, 3)
     await layOutWhole(layout)
@@ -232,14 +232,14 @@ describe('PagedLayout: a changed paragraph is laid out again only until its page
     expect(starts).toEqual(wholeStarts(paragraphs))
   })
 
-  it('a keep chain past a pass end with one page kept (a pass of one page): the pass grows, the chain moves whole', async () => {
+  it('a keep chain at a pass end with passes of one page: laid out again by the next pass, the chain moves whole', async () => {
     const { paragraphs } = await chainAtPassEnd(1, false)
     const { layout } = setUp(paragraphs, 1)
     await layOutWhole(layout)
     expect(startsOf(layout)).toEqual(wholeStarts(paragraphs))
   })
 
-  it('a table whose rows keep with the next heads a keep chain past a pass end: moved with it, as Word does', async () => {
+  it('a table whose rows keep with the next heads a keep chain at a pass end: moved with it, as Word does', async () => {
     const { paragraphs, end } = await chainAtPassEnd(3, true)
     const { layout } = setUp(paragraphs, 3)
     await layOutWhole(layout)
