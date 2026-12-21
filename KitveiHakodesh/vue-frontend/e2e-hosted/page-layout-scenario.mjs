@@ -20,7 +20,7 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
   /** The longest frame any page-layout step may have (its own work and its idle layout), checked after all steps. */
   const LONGEST_FRAME_MAX = 100
   const frameOverruns = []
-  /** Steps after which a row was still hidden (PagedView deferRowDrawing must always end in a redraw). */
+  /** Steps in which a row was hidden in some frame (never allowed: no blank frame on visible pages). */
   const hiddenLeft = []
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const pages = () => page.evaluate(() => window.__fastDocViewTest?.pagesState() ?? null)
@@ -145,7 +145,8 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     const hiddenAfter = await page.evaluate(() => window.__rigHiddenRows())
     const hiddenSeen = await page.evaluate(() => window.__rigHiddenMax)
     log(`HIDDENROWS pageLayout.${name} seen ${hiddenSeen} after ${hiddenAfter}`)
-    if (hiddenAfter > 0) hiddenLeft.push(`${name} ${hiddenAfter}`)
+    // no row is ever hidden: a background relayout keeps a row's old drawing until its redraw (no blank frame on visible pages)
+    if (hiddenAfter > 0 || hiddenSeen > 0) hiddenLeft.push(`${name} seen ${hiddenSeen} after ${hiddenAfter}`)
     // windowed: the DOM holds the visible pages and the scroller's edges only, after every step
     if (out.pageElements > 15) throw new Error(`page layout ${name}: ${out.pageElements} pages in the DOM after the layout settled (at most 15: visible + overscan)`)
     return out
@@ -254,8 +255,8 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     await waitFor('settled again', async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 120_000)
     return `settled hidden in ${took} ms`
   }, 300_000)
-  await check('page layout: no row left hidden after any step', async () => {
-    if (hiddenLeft.length > 0) throw new Error(`rows still hidden after: ${hiddenLeft.join(', ')}`)
+  await check('page layout: no row hidden in any frame of any step', async () => {
+    if (hiddenLeft.length > 0) throw new Error(`rows hidden: ${hiddenLeft.join(', ')}`)
     return 'none'
   })
   await check(`page layout: every step's longest frame at most ${LONGEST_FRAME_MAX} ms`, async () => {
