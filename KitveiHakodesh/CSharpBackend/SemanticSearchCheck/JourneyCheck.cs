@@ -155,7 +155,7 @@ static class JourneyCheck
         {
             case "new-user": await NewUser(a[1], a[2], a[3]); break;
             case "apps": await Apps(a[1], a[2], a[3], a[4]); break;
-            case "otzaria": await Otzaria(a[1], a[2], a[3]); break;
+            case "otzaria": await Otzaria(a[1], a[2], a[3], a[4]); break;
             default: throw new ArgumentException("leg: new-user | apps | otzaria");
         }
         Console.WriteLine(_failures == 0 ? "ALL OK" : $"{_failures} FAILED");
@@ -401,10 +401,11 @@ static class JourneyCheck
     /// Otzaria installed: its Meivin set as Otzaria leaves it, searches; Otzaria switches to Daas while the app is open;
     /// install over Otzaria's set refused with the tab's text; the library updated; Zayit -> Otzaria -> Zayit.
     /// </summary>
-    static async Task Otzaria(string sourceDb, string indexDir, string queries)
+    /// <param name="otzariaDb">Otzaria's library; <paramref name="zayitDb"/> Zayit's of release v3-20261012193827 (the Pardes pack's line ids).</param>
+    static async Task Otzaria(string otzariaDb, string zayitDb, string indexDir, string queries)
     {
         string query = File.ReadLines(queries).First(q => q.Trim().Length > 0);
-        string db = Library(OtzariaBooks, sourceDb, null);
+        string db = Library(OtzariaBooks, otzariaDb, null);
         var fts = new SeforimDbFtsIndexCoordinator(db, indexDir, false, (level, msg, ex) => Console.WriteLine($"  [fts {level}] {msg} {ex?.Message}"));
         fts.EnsureIndexing();
         while (fts.Status() is var st && !(st.IsReady && !st.IsIndexing)) { if (st.Failed) { Check(false, "index build failed"); return; } await Task.Delay(2000); }
@@ -459,7 +460,7 @@ static class JourneyCheck
         File.WriteAllText(cur, saved);
         Check(GoodHits(Search(lib, db, query, "Otzaria's set whole again")), "Otzaria's set whole again: searches");
         // Zayit -> Otzaria -> Zayit (Zayit's library beside, searched with the Pardes pack we download).
-        string zayit = Library(ZayitDir, sourceDb, "v3-20261012193827");
+        string zayit = Library(ZayitDir, zayitDb, "v3-20261012193827");
         await lib.CheckForUpdatesAsync(default, zayit);
         end = await Install(lib, zayit, TimeSpan.FromMinutes(40));
         Check(end.Phase == "installed", "Zayit's pack downloaded");

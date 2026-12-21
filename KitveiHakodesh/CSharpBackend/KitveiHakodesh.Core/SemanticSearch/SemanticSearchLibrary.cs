@@ -130,10 +130,16 @@ public sealed class SemanticSearchLibrary : IDisposable
 
     /// <summary>
     /// True for an Otzaria library (Otzaria's own, or the copy of it this app downloads): it has Otzaria's library
-    /// version and no Zayit / Pardes release, and is searched with Otzaria's model and vectors.
+    /// version and no Zayit / Pardes release, and is searched with Otzaria's model and vectors. A library in Zayit's or
+    /// Pardes's own folder is theirs (as <see cref="LibraryKind"/> says), also while its release stamp is missing.
     /// </summary>
     public static bool IsOtzariaLibrary(string dbPath) =>
-        SemanticPackLocation.DbRelease(dbPath).Length == 0 && OtzariaSemanticPack.LibraryVersion(dbPath) > 0;
+        dbPath.Length > 0 && !InZayitOrPardesFolder(dbPath)
+        && SemanticPackLocation.DbRelease(dbPath).Length == 0 && OtzariaSemanticPack.LibraryVersion(dbPath) > 0;
+
+    private static bool InZayitOrPardesFolder(string dbPath) =>
+        dbPath.Contains("io.github.efrul.pardes", StringComparison.OrdinalIgnoreCase)
+        || dbPath.Contains("io.github.kdroidfilter.seforimapp", StringComparison.OrdinalIgnoreCase);
 
     private SemanticSearchStatus OtzariaStatus(string dbPath)
     {
@@ -166,6 +172,13 @@ public sealed class SemanticSearchLibrary : IDisposable
 
     public SemanticSearchStatus Status(string dbPath)
     {
+        // No library (none installed or chosen): nothing to search, nothing to offer.
+        if (dbPath.Length == 0)
+            return new SemanticSearchStatus
+            {
+                LibraryKind = LibraryKind(dbPath), Folder = SemanticPackLocation.AppFolder, FolderIsDefault = true,
+                Progress = _progress, Feedback = Feedback.State(),
+            };
         if (IsOtzariaLibrary(dbPath)) return OtzariaStatus(dbPath);
         string folder = FolderFor(dbPath);
         var pack = SemanticPackLocation.Find(dbPath, folder);
@@ -257,6 +270,8 @@ public sealed class SemanticSearchLibrary : IDisposable
     /// closing or replacing it never frees it under a running search.</summary>
     private SemanticSearcher Lease(string dbPath)
     {
+        // No library file (none chosen, or its app uninstalled): not ready, never a pack opened over a missing library.
+        if (dbPath.Length == 0 || !File.Exists(dbPath)) throw new InvalidOperationException("The library is not there");
         lock (_lock)
         {
             // Otzaria may put another set in place while we are open, of another model too: model and vectors

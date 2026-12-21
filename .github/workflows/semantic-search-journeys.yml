@@ -20,6 +20,7 @@ on:
       - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SemanticSearch/**
       - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Semantic/**
       - KitveiHakodesh/CSharpBackend/SemanticSearchCheck/JourneyCheck.cs
+      - .github/scripts/zayit_library_db.py
       - .github/workflows/semantic-search-journeys.yml
 
 permissions:
@@ -52,8 +53,9 @@ jobs:
         shell: pwsh
         run: dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
 
+      # Otzaria's library (the mirror of Otzaria/SeforimLibrary): the otzaria leg's Otzaria install.
       - name: Library key
-        if: steps.on.outputs.run == 'true'
+        if: steps.on.outputs.run == 'true' && matrix.leg == 'otzaria'
         id: lib
         shell: pwsh
         env:
@@ -63,7 +65,7 @@ jobs:
           "key=$ids" >> $env:GITHUB_OUTPUT
 
       - name: Library cache
-        if: steps.on.outputs.run == 'true'
+        if: steps.on.outputs.run == 'true' && matrix.leg == 'otzaria'
         id: libcache
         uses: actions/cache@v4
         with:
@@ -71,7 +73,7 @@ jobs:
           key: journeys-seforim-db-${{ steps.lib.outputs.key }}
 
       - name: Library
-        if: steps.on.outputs.run == 'true' && steps.libcache.outputs.cache-hit != 'true'
+        if: steps.on.outputs.run == 'true' && matrix.leg == 'otzaria' && steps.libcache.outputs.cache-hit != 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -90,6 +92,18 @@ jobs:
           python -m pip install --quiet zstandard
           python -c "import sys,zstandard; zstandard.ZstdDecompressor().copy_stream(open(sys.argv[1],'rb'), open(sys.argv[2],'wb'))" $zst (Join-Path $dir 'seforim.db')
           Remove-Item $zst
+
+      # Zayit's library of the release Pardes's pack is built on (SeforimLibrary v3-20261012193827): the pack's line ids are
+      # this library's; Otzaria's library has other ids, so its lines would not match the hits.
+      - name: Zayit's library (release v3-20261012193827)
+        if: steps.on.outputs.run == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -m pip install --quiet zstandard
+          python -I .github/scripts/zayit_library_db.py v3-20261012193827 'C:\journeys-lib\zayit\seforim.db'
+          if ($LASTEXITCODE -ne 0) { throw 'Zayit library download failed' }
 
       - name: Pardes's pack (as Pardes installs it)
         if: steps.on.outputs.run == 'true' && matrix.leg == 'apps'
@@ -111,12 +125,12 @@ jobs:
           $env:KHS_APP_ROOT = $root
           $exe = (Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1).FullName
           $he = 'KitveiHakodesh/vue-frontend/src/i18n/locales/he/fullTextSearch.json'
-          $db = 'C:\journeys-lib\seforim.db'
+          $db = 'C:\journeys-lib\zayit\seforim.db'
           $q = 'KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt'
           switch ('${{ matrix.leg }}') {
             'new-user' { & $exe journey new-user $he $db v3-20261012193827 $q }
             'apps'     { & $exe journey apps $he $db v3-20261012193827 (Join-Path $env:RUNNER_TEMP 'pack7') $q }
-            'otzaria'  { & $exe journey otzaria $he $db (Join-Path $env:RUNNER_TEMP 'fts-index') $q }
+            'otzaria'  { & $exe journey otzaria $he 'C:\journeys-lib\seforim.db' $db (Join-Path $env:RUNNER_TEMP 'fts-index') $q }
           }
           exit $LASTEXITCODE
 
@@ -158,49 +172,22 @@ jobs:
         working-directory: KitveiHakodesh/vue-frontend
         run: npx vite build
 
-      - name: Library key
-        id: lib
+      # Zayit's library of the release Pardes's pack is built on (see the journey job).
+      - name: Zayit's library (release v3-20261012193827)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $ids = gh api repos/${{ github.repository }}/releases/tags/seforim-db-mirror --jq '[.assets[] | select(.name | startswith("seforim-schema7.db.zst.part-"))] | sort_by(.name) | map(.id|tostring) | join("-")'
-          "key=$ids" >> $env:GITHUB_OUTPUT
-
-      - name: Library cache
-        id: libcache
-        uses: actions/cache@v4
-        with:
-          path: C:\journeys-lib\seforim.db
-          key: journeys-seforim-db-${{ steps.lib.outputs.key }}
-
-      - name: Library
-        if: steps.libcache.outputs.cache-hit != 'true'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $dir = 'C:\journeys-lib'
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          $zst = Join-Path $env:RUNNER_TEMP 'seforim.db.zst'
-          $out = [IO.File]::Create($zst)
-          foreach ($id in (gh api repos/${{ github.repository }}/releases/tags/seforim-db-mirror --jq '[.assets[] | select(.name | startswith("seforim-schema7.db.zst.part-"))] | sort_by(.name) | .[].id')) {
-            $part = Join-Path $env:RUNNER_TEMP "part-$id"
-            curl.exe -sSL -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" -o $part "https://api.github.com/repos/${{ github.repository }}/releases/assets/$id"
-            if ($LASTEXITCODE -ne 0) { throw "download failed: $id" }
-            $in = [IO.File]::OpenRead($part); $in.CopyTo($out); $in.Dispose(); Remove-Item $part
-          }
-          $out.Dispose()
           python -m pip install --quiet zstandard
-          python -c "import sys,zstandard; zstandard.ZstdDecompressor().copy_stream(open(sys.argv[1],'rb'), open(sys.argv[2],'wb'))" $zst (Join-Path $dir 'seforim.db')
-          Remove-Item $zst
+          python -I .github/scripts/zayit_library_db.py v3-20261012193827 'C:\journeys-lib\zayit\seforim.db'
+          if ($LASTEXITCODE -ne 0) { throw 'Zayit library download failed' }
 
       - name: Zayit's library where Zayit keeps it
         shell: pwsh
         run: |
           $zayit = Join-Path $env:APPDATA 'io.github.kdroidfilter.seforimapp\databases'
           New-Item -ItemType Directory -Force $zayit | Out-Null
-          New-Item -ItemType HardLink -Path (Join-Path $zayit 'seforim.db') -Target 'C:\journeys-lib\seforim.db' | Out-Null
+          New-Item -ItemType HardLink -Path (Join-Path $zayit 'seforim.db') -Target 'C:\journeys-lib\zayit\seforim.db' | Out-Null
           Set-Content -NoNewline (Join-Path $zayit 'release_info.txt') 'v3-20261012193827'
 
       - name: Run the semantic scenario
