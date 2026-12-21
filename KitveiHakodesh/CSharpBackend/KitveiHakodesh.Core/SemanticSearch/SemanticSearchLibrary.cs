@@ -110,14 +110,22 @@ public sealed class SemanticSearchLibrary : IDisposable
     /// </remarks>
     public static string LibraryKind(string dbPath)
     {
-        string p = dbPath.Replace('/', '\\');
-        if (p.Contains("\\otzaria\\", StringComparison.OrdinalIgnoreCase)) return "otzaria";
-        if (p.Contains("io.github.efrul.pardes", StringComparison.OrdinalIgnoreCase)) return "pardes";
-        if (p.Contains("seforimapp", StringComparison.OrdinalIgnoreCase)) return "zayit";
+        // Pardes and Zayit by their app ids in the path (folders only they make); Otzaria by its own library: its default
+        // place, a library with Otzaria's version stamp (Otzaria lets the user keep the library anywhere), or one with no
+        // release stamp in an otzaria folder. A Zayit / Pardes library (with its release stamp) in such a folder is theirs.
+        if (dbPath.Length == 0) return "other";
         if (string.Equals(Path.GetFullPath(dbPath),
                 Path.GetFullPath(SeforimLibraryDownload.SeforimLibraryDownloadLocations.DatabasePath), StringComparison.OrdinalIgnoreCase))
             return "own";
-        return SemanticPackLocation.DbRelease(dbPath).Length > 0 ? "zayit" : "other";
+        if (dbPath.Contains("io.github.efrul.pardes", StringComparison.OrdinalIgnoreCase)) return "pardes";
+        if (dbPath.Contains("io.github.kdroidfilter.seforimapp", StringComparison.OrdinalIgnoreCase)) return "zayit";
+        bool released = SemanticPackLocation.DbRelease(dbPath).Length > 0;
+        if (string.Equals(Path.GetFullPath(dbPath), Path.GetFullPath(Settings.SeforimDbPathResolver.OtzariaDatabasePath), StringComparison.OrdinalIgnoreCase)
+            || IsOtzariaLibrary(dbPath)
+            // an older Otzaria library (no version stamp) in an otzaria folder; a Zayit / Pardes release there is theirs
+            || (!released && dbPath.Replace('/', '\\').Contains("\\otzaria\\", StringComparison.OrdinalIgnoreCase)))
+            return "otzaria";
+        return released ? "zayit" : "other";
     }
 
     /// <summary>

@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       leg:
-        description: 'One leg only (new-user, apps, otzaria); empty = all'
+        description: 'One leg only (new-user, apps, otzaria, ui); empty = all'
         default: ''
   schedule:
     - cron: "17 2 * * 0"
@@ -118,3 +118,100 @@ jobs:
             'otzaria'  { & $exe journey otzaria $he $db (Join-Path $env:RUNNER_TEMP 'fts-index') $q }
           }
           exit $LASTEXITCODE
+
+  # The new user's flow on the real app (hosted rig, e2e-hosted/semantic-scenario.mjs): Zayit's library laid out where
+  # Zayit keeps it, no pack; the tab's offer, download progress, cancel, download to the end, a search by meaning.
+  ui:
+    if: inputs.leg == '' || inputs.leg == 'ui'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: microsoft/setup-msbuild@v3
+
+      # The service's AOT publish requires the HebrewBooks mirror settings (RequireHebrewBooksMirrorConfig).
+      - name: hb-mirror.json
+        shell: pwsh
+        env:
+          HB_MIRROR_JSON: ${{ secrets.HB_MIRROR_JSON }}
+        run: ./Build/seal-hb-mirror.ps1
+
+      - name: NuGet restore
+        shell: pwsh
+        run: |
+          foreach ($config in git ls-files '*packages.config') {
+            nuget restore $config -PackagesDirectory (Join-Path (Split-Path $config) '..\packages') -NonInteractive
+            if ($LASTEXITCODE) { throw "nuget restore $config failed" }
+          }
+
+      - name: npm ci
+        working-directory: KitveiHakodesh/vue-frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Frontend build
+        working-directory: KitveiHakodesh/vue-frontend
+        run: npx vite build
+
+      - name: Library key
+        id: lib
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ids = gh api repos/${{ github.repository }}/releases/tags/seforim-db-mirror --jq '[.assets[] | select(.name | startswith("seforim-schema7.db.zst.part-"))] | sort_by(.name) | map(.id|tostring) | join("-")'
+          "key=$ids" >> $env:GITHUB_OUTPUT
+
+      - name: Library cache
+        id: libcache
+        uses: actions/cache@v4
+        with:
+          path: C:\journeys-lib\seforim.db
+          key: journeys-seforim-db-${{ steps.lib.outputs.key }}
+
+      - name: Library
+        if: steps.libcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = 'C:\journeys-lib'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $zst = Join-Path $env:RUNNER_TEMP 'seforim.db.zst'
+          $out = [IO.File]::Create($zst)
+          foreach ($id in (gh api repos/${{ github.repository }}/releases/tags/seforim-db-mirror --jq '[.assets[] | select(.name | startswith("seforim-schema7.db.zst.part-"))] | sort_by(.name) | .[].id')) {
+            $part = Join-Path $env:RUNNER_TEMP "part-$id"
+            curl.exe -sSL -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" -o $part "https://api.github.com/repos/${{ github.repository }}/releases/assets/$id"
+            if ($LASTEXITCODE -ne 0) { throw "download failed: $id" }
+            $in = [IO.File]::OpenRead($part); $in.CopyTo($out); $in.Dispose(); Remove-Item $part
+          }
+          $out.Dispose()
+          python -m pip install --quiet zstandard
+          python -c "import sys,zstandard; zstandard.ZstdDecompressor().copy_stream(open(sys.argv[1],'rb'), open(sys.argv[2],'wb'))" $zst (Join-Path $dir 'seforim.db')
+          Remove-Item $zst
+
+      - name: Zayit's library where Zayit keeps it
+        shell: pwsh
+        run: |
+          $zayit = Join-Path $env:APPDATA 'io.github.kdroidfilter.seforimapp\databases'
+          New-Item -ItemType Directory -Force $zayit | Out-Null
+          New-Item -ItemType HardLink -Path (Join-Path $zayit 'seforim.db') -Target 'C:\journeys-lib\seforim.db' | Out-Null
+          Set-Content -NoNewline (Join-Path $zayit 'release_info.txt') 'v3-20261012193827'
+
+      - name: Run the semantic scenario
+        timeout-minutes: 75
+        working-directory: KitveiHakodesh/vue-frontend
+        shell: pwsh
+        run: |
+          node e2e-hosted/run-hosted-rig.mjs --aot --semantic --require-all 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\semantic-ui-log.txt"
+          exit $LASTEXITCODE
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: semantic-ui-log
+          path: ${{ runner.temp }}/semantic-ui-log.txt

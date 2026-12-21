@@ -35,7 +35,10 @@ static class JourneyCheck
         return s;
     }
 
-    static string Mb(long bytes) => $"{Math.Round(bytes / 1048576.0):N0} MB";
+    /// <summary>A size as the tab writes it (SemanticSearchTab.vue mb()).</summary>
+    static string Mb(long bytes) => bytes < 0 ? "?" : bytes >= 1L << 30
+        ? (bytes / (double)(1L << 30)).ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + " GB"
+        : Math.Round(bytes / 1048576.0, MidpointRounding.AwayFromZero).ToString(System.Globalization.CultureInfo.InvariantCulture) + " MB";
 
     /// <summary>The lines the tab shows for a status and progress (SemanticSearchTab.vue template), in order.</summary>
     static List<string> Tab(SemanticSearchStatus s, SemanticPackProgress? progress = null)

@@ -27,3 +27,6 @@ folders: `--semantic-pack-selftest` (KitveiHakodeshService.Tests/SemanticPackChe
 | Catalog with an unknown recipe / text version -> "update the app" notice; another app's set (unknown model) | OtzariaSemanticModel, OtzariaSemanticPack.Status | selftest |
 | Merged index (added libraries) | SeforimDbFtsIndexCoordinator | check otzaria (meivin, merged) |
 | App folder with Hebrew, spaces, long path | AppFileLocator (KHS_APP_ROOT) | every journeys leg |
+| New user on the real app (UI): tab offer, progress, cancel, download, search by meaning | SemanticSearchTab.vue over the service | journeys ui (hosted rig --semantic) |
+| Otzaria library kept in a folder of the user's; a Zayit library in a folder named otzaria is Zayit's | SemanticSearchLibrary.LibraryKind | selftest |
+| Otzaria library whose version cannot be read: the tab says to retry or update it in Otzaria | SemanticSearchStatus.Unsupported otzariaLibrary | selftest (kind), text he + en |

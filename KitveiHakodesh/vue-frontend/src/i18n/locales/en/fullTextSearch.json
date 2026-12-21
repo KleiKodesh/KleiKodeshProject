@@ -112,7 +112,7 @@
       "otzariaNeedsAppUpdate": "Otzaria now searches by meaning with a newer model. Update this app to use it."
     },
     "unsupported": {
-      "otzariaLibrary": "Semantic search needs a Zayit or Pardes library (Otzaria's vectors are not supported yet).",
+      "otzariaLibrary": "The version of this Otzaria library cannot be read. If Otzaria is updating it now, try again in a moment; otherwise update the library in Otzaria.",
       "noLibraryRelease": "This library has no release stamp, so no vectors can be matched to it.",
       "noFullTextIndex": "Otzaria's semantic search runs over the full-text index; build it first."
     },
