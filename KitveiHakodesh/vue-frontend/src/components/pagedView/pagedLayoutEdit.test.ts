@@ -13,7 +13,7 @@ import type { PageStart } from '../../../../FastDocView/paged-view/src/pagedFlow
 const LINES_PER_PAGE = 10
 
 interface Paragraph { lines: number; keepNext?: boolean }
-const html = (p: Paragraph) => `<p data-lines="${p.lines}"${p.keepNext ? ' data-keep="1"' : ''}>x</p>`
+const html = (p: Paragraph) => `<p data-lines="${p.lines}"${p.keepNext ? ' data-keep-next data-keep="1"' : ''}>x</p>`
 const linesOf = (h: string) => Number(/data-lines="(\d+)"/.exec(h)![1])
 const keeps = (h: string) => h.includes('data-keep="1"')
 
@@ -41,9 +41,12 @@ function setUp(paragraphs: Paragraph[]) {
         const item = items[i]!
         measuredBlocks.push(item.index)
         const lines = linesOf(item.html)
-        const next = items[i + 1]
-        const together = keeps(item.html) && next ? lines + linesOf(next.html) : lines
-        if (used > 0 && (used + lines > LINES_PER_PAGE || (together <= LINES_PER_PAGE && used + together > LINES_PER_PAGE))) {
+        // a keep-with-next chain goes as one troop with the paragraph after it (LibreOffice SwFlowFrame::CheckKeep): its lines from
+        // here to the first paragraph that does not keep, inclusive - as far as the items given reach
+        let together = lines
+        for (let k = i; keeps(items[k]!.html) && items[k + 1]; k++) together += linesOf(items[k + 1]!.html)
+        const startsChain = i === 0 || !keeps(items[i - 1]!.html)
+        if (used > 0 && (used + lines > LINES_PER_PAGE || (startsChain && together <= LINES_PER_PAGE && used + together > LINES_PER_PAGE))) {
           starts.push({ block: item.index, offset: 0, y0: 0 })
           used = 0
         }
@@ -54,7 +57,7 @@ function setUp(paragraphs: Paragraph[]) {
   } as unknown as PagedMeasurer
   const cache = new PagedBlockCache(source)
   const layout = new PagedLayout(source, cache, measurer)
-  return { doc, cache, layout, measuredBlocks }
+  return { doc, cache, layout, measuredBlocks, measurer }
 }
 
 async function layOutWhole(layout: PagedLayout) {
@@ -145,4 +148,34 @@ describe('PagedLayout: a changed paragraph is laid out again only until its page
     expect(starts).not.toContain(grown)
     expect(starts).toEqual(await expectedStarts(paragraphs))
   })
+
+  /** The page starts of one measure over the whole document (the stand-in's own breaks, no passes): what the passes must give. */
+  const wholeStarts = (paragraphs: Paragraph[]) => {
+    const { measurer } = setUp(paragraphs)
+    const items = paragraphs.map((p, index) => ({ index, html: html(p) }))
+    return measurer.measure(undefined as never, [], { block: 0, offset: 0, y0: 0 }, items, true, undefined, undefined).starts.map(start => start.block)
+  }
+
+  it('keep-with-next chains of a page or less across pass ends: the same pages as one measure of the whole document', async () => {
+    // runs of 2-4 one-line paragraphs keeping with the next, every few paragraphs: some cross the end of a pass
+    const paragraphs = pattern(2000).map((p, i) => (i % 9 < 3 ? { lines: 1, keepNext: true } : p))
+    const { layout } = setUp(paragraphs)
+    await layOutWhole(layout)
+    expect(startsOf(layout)).toEqual(wholeStarts(paragraphs))
+  })
+
+  it('a keep-with-next run longer than a page: laid out to the end, never a page given up again and again', async () => {
+    // 400 one-line paragraphs that all keep with the next (40 pages of one chain) inside ordinary text
+    const paragraphs = pattern(1200)
+    for (let i = 300; i < 700; i++) paragraphs[i] = { lines: 1, keepNext: true }
+    const { layout, measuredBlocks } = setUp(paragraphs)
+    await layOutWhole(layout)
+    const run = (layout.regions[0] as { kind: 'run'; run: PagedRun }).run
+    expect(run.next).toBeNull()
+    // measured: each block about once per pass that reaches it (a pass lays out a page past its aim) - a pass starting inside the
+    // chain that gave up a page each time would measure the chain's blocks over and over
+    expect(measuredBlocks.length).toBeLessThan(paragraphs.length * 3)
+    expect(startsOf(layout).length).toBeGreaterThan(40)
+  })
 })
+
