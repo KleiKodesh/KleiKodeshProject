@@ -22,6 +22,8 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
   const frameOverruns = []
   /** Steps in which a row was hidden in some frame (never allowed: no blank frame on visible pages). */
   const hiddenLeft = []
+  /** Steps in which a page was drawn during a background relayout's read phase (the scroller updating: never allowed). */
+  const readPhaseDraws = []
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const pages = () => page.evaluate(() => window.__fastDocViewTest?.pagesState() ?? null)
   const result = (name, value) => log(`RESULT ${name} ${typeof value === 'string' ? value : JSON.stringify(value)}`)
@@ -99,6 +101,8 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
       window.__rigT0 = t0
       window.__rigDomMax = 0
       window.__rigHiddenMax = 0
+      window.__pagedReadPhases = 0
+      window.__pagedReadPhaseDraws = 0
       window.__rigShown = (async () => {
         for (;;) {
           await new Promise((resolve) => requestAnimationFrame(resolve))
@@ -145,6 +149,10 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     const hiddenAfter = await page.evaluate(() => window.__rigHiddenRows())
     const hiddenSeen = await page.evaluate(() => window.__rigHiddenMax)
     log(`HIDDENROWS pageLayout.${name} seen ${hiddenSeen} after ${hiddenAfter}`)
+    // the read phase (PagedView: the scroller told the new rows, awaited until it updated and held its anchor) draws no page
+    const phases = await page.evaluate(() => ({ phases: window.__pagedReadPhases ?? 0, draws: window.__pagedReadPhaseDraws ?? 0 }))
+    log(`READPHASE pageLayout.${name} phases ${phases.phases} draws ${phases.draws}`)
+    if (phases.draws > 0) readPhaseDraws.push(`${name} ${phases.draws} in ${phases.phases} phases`)
     // no row is ever hidden: a background relayout keeps a row's old drawing until its redraw (no blank frame on visible pages)
     if (hiddenAfter > 0 || hiddenSeen > 0) hiddenLeft.push(`${name} seen ${hiddenSeen} after ${hiddenAfter}`)
     // windowed: the DOM holds the visible pages and the scroller's edges only, after every step
@@ -257,6 +265,10 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
   }, 300_000)
   await check('page layout: no row hidden in any frame of any step', async () => {
     if (hiddenLeft.length > 0) throw new Error(`rows hidden: ${hiddenLeft.join(', ')}`)
+    return 'none'
+  })
+  await check('page layout: no page drawn while the scroller updates (read phase)', async () => {
+    if (readPhaseDraws.length > 0) throw new Error(`drawn in the read phase: ${readPhaseDraws.join(', ')}`)
     return 'none'
   })
   await check(`page layout: every step's longest frame at most ${LONGEST_FRAME_MAX} ms`, async () => {
