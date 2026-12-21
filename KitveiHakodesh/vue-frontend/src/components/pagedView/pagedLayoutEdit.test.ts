@@ -12,12 +12,15 @@ import type { PageStart } from '../../../../FastDocView/paged-view/src/pagedFlow
  */
 const LINES_PER_PAGE = 10
 
-interface Paragraph { lines: number; keepNext?: boolean }
-const html = (p: Paragraph) => `<p data-lines="${p.lines}"${p.keepNext ? ' data-keep-next data-keep="1"' : ''}>x</p>`
+interface Paragraph { lines: number; keepNext?: boolean; table?: boolean }
+/** A table block: one row whose first cell's paragraph keeps with the next (PagedLayout keepsWithNext reads it as Word does). */
+const html = (p: Paragraph) => p.table
+  ? `<table data-lines="${p.lines}"${p.keepNext ? ' data-keep="1"' : ''}><tr><td><p${p.keepNext ? ' data-keep-next' : ''}>x</p></td></tr></table>`
+  : `<p data-lines="${p.lines}"${p.keepNext ? ' data-keep-next data-keep="1"' : ''}>x</p>`
 const linesOf = (h: string) => Number(/data-lines="(\d+)"/.exec(h)![1])
 const keeps = (h: string) => h.includes('data-keep="1"')
 
-function setUp(paragraphs: Paragraph[]) {
+function setUp(paragraphs: Paragraph[], pagesPerPass?: number) {
   const doc = paragraphs.map(html)
   const source: PagedDocumentSource = {
     knownBlockCount: () => doc.length,
@@ -31,10 +34,13 @@ function setUp(paragraphs: Paragraph[]) {
     renderBlocks: async (first, count) => doc.slice(first, first + count).map((h, i) => ({ index: first + i, html: h })),
   }
   const measuredBlocks: number[] = []
+  /** Each measure call's first block and the block after its last item. */
+  const calls: { from: number; end: number }[] = []
   const measurer = {
     measured: new Array(6).fill(0) as number[],
     measuredColumns: new Array(6).fill(0) as number[],
     measure(_geometry: unknown, _sections: unknown, start: PageStart, items: { index: number; html: string }[], isEnd: boolean): MeasuredPass {
+      calls.push({ from: start.block, end: items.length > 0 ? items[items.length - 1]!.index + 1 : start.block })
       const starts: PageStart[] = [{ block: start.block, offset: 0, y0: 0 }]
       let used = 0
       for (let i = 0; i < items.length; i++) {
@@ -56,8 +62,8 @@ function setUp(paragraphs: Paragraph[]) {
     },
   } as unknown as PagedMeasurer
   const cache = new PagedBlockCache(source)
-  const layout = new PagedLayout(source, cache, measurer)
-  return { doc, cache, layout, measuredBlocks, measurer }
+  const layout = new PagedLayout(source, cache, measurer, pagesPerPass)
+  return { doc, cache, layout, measuredBlocks, measurer, calls }
 }
 
 async function layOutWhole(layout: PagedLayout) {
@@ -177,5 +183,67 @@ describe('PagedLayout: a changed paragraph is laid out again only until its page
     expect(measuredBlocks.length).toBeLessThan(paragraphs.length * 3)
     expect(startsOf(layout).length).toBeGreaterThan(40)
   })
-})
 
+  /**
+   * A keep chain at the end of the first background pass (blocks E-3..E-1, E the block after the pass's last one) that fits on
+   * its page as far as the pass sees it, but not with block E (5 lines) - the whole document moves the chain to the next page.
+   * E is found from the measure calls (the pass ends by block weight, which the content does not change; the lines of block 1
+   * shift every later block so the chain's page holds 3-7 lines before it). Returns the document, E and the pass's start.
+   */
+  async function chainAtPassEnd(pagesPerPass: number, table: boolean) {
+    const build = (pad: number, end: number | null): Paragraph[] => {
+      const paragraphs: Paragraph[] = Array.from({ length: 600 }, () => ({ lines: 1 }))
+      paragraphs[1] = { lines: 1 + pad }
+      if (end !== null) {
+        for (let k = end - 3; k < end; k++) paragraphs[k] = { lines: 1, keepNext: true, table: table && k === end - 3 }
+        paragraphs[end] = { lines: 5 }
+      }
+      return paragraphs
+    }
+    const passEnd = async (paragraphs: Paragraph[]) => {
+      const { layout, calls } = setUp(paragraphs, pagesPerPass)
+      await layOutWhole(layout)
+      const pass = calls.find(call => call.from > 0)!
+      return pass
+    }
+    for (let pad = 0; pad < 8; pad++) {
+      const { end } = await passEnd(build(pad, null))
+      const paragraphs = build(pad, end)
+      const pass = await passEnd(paragraphs)
+      if (pass.end !== end) continue                                       // the chain moved the pass's end: another pad
+      const whole = wholeStarts(paragraphs)
+      if (!whole.includes(end - 3)) continue                               // the whole document does not move the chain: another pad
+      return { paragraphs, end, from: pass.from }
+    }
+    throw new Error('no layout puts a chain at a pass end')
+  }
+
+  // These pass with keepChainCut turned off as well: an incomplete pass drops its last page, and a chain that fits a page as the
+  // pass sees it is never broken by the layout (here, nor by Chromium's break-after: avoid), so it always lies on that dropped
+  // page - keepChainCut only acts on a chain the pass already breaks, one longer than the room the pass gives it.
+  it('a keep chain past a pass end, not on the pass\'s first page: the pass ends before its page, the chain moves whole', async () => {
+    const { paragraphs, end, from } = await chainAtPassEnd(3, false)
+    const { layout } = setUp(paragraphs, 3)
+    await layOutWhole(layout)
+    const starts = startsOf(layout)
+    const passPages = starts.filter(block => block >= from && block < end)
+    expect(passPages[0]).toBeLessThan(end - 3)                             // not on the pass's first page
+    expect(starts).toContain(end - 3)
+    expect(starts).toEqual(wholeStarts(paragraphs))
+  })
+
+  it('a keep chain past a pass end with one page kept (a pass of one page): the pass grows, the chain moves whole', async () => {
+    const { paragraphs } = await chainAtPassEnd(1, false)
+    const { layout } = setUp(paragraphs, 1)
+    await layOutWhole(layout)
+    expect(startsOf(layout)).toEqual(wholeStarts(paragraphs))
+  })
+
+  it('a table whose rows keep with the next heads a keep chain past a pass end: moved with it, as Word does', async () => {
+    const { paragraphs, end } = await chainAtPassEnd(3, true)
+    const { layout } = setUp(paragraphs, 3)
+    await layOutWhole(layout)
+    expect(startsOf(layout)).toContain(end - 3)
+    expect(startsOf(layout)).toEqual(wholeStarts(paragraphs))
+  })
+})
