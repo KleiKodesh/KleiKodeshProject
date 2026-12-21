@@ -3,7 +3,7 @@ import { PagedLayout, type PagedRun } from '../../../../FastDocView/paged-view/s
 import { PagedBlockCache } from '../../../../FastDocView/paged-view/src/pagedBlockCache'
 import type { PagedDocumentSource } from '../../../../FastDocView/paged-view/src/pagedDocumentSource'
 import type { MeasuredPass, PagedMeasurer } from '../../../../FastDocView/paged-view/src/pagedMeasurer'
-import type { PageStart } from '../../../../FastDocView/paged-view/src/pagedFlow'
+import { keepsWithNext, type PageStart } from '../../../../FastDocView/paged-view/src/pagedFlow'
 
 /**
  * PagedLayout's edit planning over a stand-in measurer (the real one is Chromium's multi-column layout): a page holds
@@ -15,10 +15,11 @@ const LINES_PER_PAGE = 10
 interface Paragraph { lines: number; keepNext?: boolean; table?: boolean }
 /** A table block: one row whose first cell's paragraph keeps with the next (PagedLayout keepsWithNext reads it as Word does). */
 const html = (p: Paragraph) => p.table
-  ? `<table data-lines="${p.lines}"${p.keepNext ? ' data-keep="1"' : ''}><tr><td><p${p.keepNext ? ' data-keep-next' : ''}>x</p></td></tr></table>`
-  : `<p data-lines="${p.lines}"${p.keepNext ? ' data-keep-next data-keep="1"' : ''}>x</p>`
+  ? `<table data-lines="${p.lines}"><tr><td><p${p.keepNext ? ' data-keep-next' : ''}>x</p></td></tr></table>`
+  : `<p data-lines="${p.lines}"${p.keepNext ? ' data-keep-next' : ''}>x</p>`
 const linesOf = (h: string) => Number(/data-lines="(\d+)"/.exec(h)![1])
-const keeps = (h: string) => h.includes('data-keep="1"')
+/** As buildFlow gives the keep class: a paragraph with data-keep-next, a table whose rows keep as Word's (keepsWithNext). */
+const keeps = keepsWithNext
 
 function setUp(paragraphs: Paragraph[], pagesPerPass?: number) {
   const doc = paragraphs.map(html)
@@ -218,9 +219,8 @@ describe('PagedLayout: a changed paragraph is laid out again only until its page
     throw new Error('no layout puts a chain at a pass end')
   }
 
-  // These pass with keepChainCut turned off as well: an incomplete pass drops its last page, and a chain that fits a page as the
-  // pass sees it is never broken by the layout (here, nor by Chromium's break-after: avoid), so it always lies on that dropped
-  // page - keepChainCut only acts on a chain the pass already breaks, one longer than the room the pass gives it.
+  // A chain that fits on a page lies whole on the page a pass drops (the layout never breaks it), so the next pass lays it out
+  // with its end: no cut at the pass's end is needed (PagedLayout.measurePass).
   it('a keep chain past a pass end, not on the pass\'s first page: the pass ends before its page, the chain moves whole', async () => {
     const { paragraphs, end, from } = await chainAtPassEnd(3, false)
     const { layout } = setUp(paragraphs, 3)
@@ -244,6 +244,15 @@ describe('PagedLayout: a changed paragraph is laid out again only until its page
     const { layout } = setUp(paragraphs, 3)
     await layOutWhole(layout)
     expect(startsOf(layout)).toContain(end - 3)
+    expect(startsOf(layout)).toEqual(wholeStarts(paragraphs))
+  })
+
+  it('a table whose rows keep with the next goes to the next page with the paragraph after it', async () => {
+    const paragraphs: Paragraph[] = [{ lines: 6 }, { lines: 2, keepNext: true, table: true }, { lines: 4 }, ...pattern(40)]
+    expect(wholeStarts(paragraphs)).toContain(1)                          // 6 + 2 fit, 6 + 2 + 4 do not: the table moves on
+    const { layout } = setUp(paragraphs)
+    await layOutWhole(layout)
+    expect(startsOf(layout)).toContain(1)
     expect(startsOf(layout)).toEqual(wholeStarts(paragraphs))
   })
 })
