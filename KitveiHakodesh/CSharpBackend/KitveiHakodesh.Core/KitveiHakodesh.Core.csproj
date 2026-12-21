@@ -121,6 +121,58 @@
     </Content>
   </ItemGroup>
 
+  <!-- The Visual C++ runtime the search engine's seforim_search_native.dll imports (since semantic search:
+       vcruntime140, vcruntime140_1, msvcp140, vcomp140; x64). Shipped app-local beside it, so the app runs
+       on a PC with no Visual C++ redistributable (Microsoft's app-local deployment); the installed one is
+       never relied on. Fetched like the engine DLL itself (its SeforimFetchPrebuiltNative): from the same
+       prerelease native-<engine submodule commit>, where the engine's native-windows-dll-per-commit.yml puts
+       them, copied from the Visual Studio that built that DLL. Lands beside the exe (the service's folder),
+       the first place Windows looks for a DLL's dependencies. A new native dependency of the engine goes here
+       AND in .github/scripts/check_native_imports.py's check (root CLAUDE.md, "Native DLLs ship beside the app"). -->
+  <ItemGroup>
+    <EngineVcRuntimeDll Include="vcruntime140.dll;vcruntime140_1.dll;msvcp140.dll;vcomp140.dll" />
+  </ItemGroup>
+  <Target Name="FetchEngineVcRuntime" BeforeTargets="AssignTargetPaths" Condition="'$(OS)' == 'Windows_NT'">
+    <PropertyGroup>
+      <_EvDir>$(MSBuildThisFileDirectory)EngineVcRuntime\</_EvDir>
+      <_EvStamp>$(_EvDir)engine.sha</_EvStamp>
+    </PropertyGroup>
+    <Exec Command="git rev-parse HEAD" WorkingDirectory="$(MSBuildThisFileDirectory)..\SeforimLibrarySearchEngine" ConsoleToMSBuild="true"
+          StandardOutputImportance="low" ContinueOnError="true" IgnoreExitCode="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_EvCommit" />
+    </Exec>
+    <ReadLinesFromFile File="$(_EvStamp)" Condition="Exists('$(_EvStamp)')">
+      <Output TaskParameter="Lines" PropertyName="_EvFetchedCommit" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <_EvMissing Include="@(EngineVcRuntimeDll)" Condition="!Exists('$(_EvDir)%(Identity)')" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_EvNeedFetch>false</_EvNeedFetch>
+      <_EvNeedFetch Condition="'$(_EvCommit)' != '' and ('$(_EvCommit)' != '$(_EvFetchedCommit)' or '@(_EvMissing)' != '')">true</_EvNeedFetch>
+    </PropertyGroup>
+    <Error Condition="'$(_EvCommit)' == '' and '@(_EvMissing)' != ''"
+           Text="KitveiHakodesh.Core: no Visual C++ runtime DLLs in $(_EvDir) and no engine submodule commit to fetch them for." />
+    <Message Importance="high" Text="KitveiHakodesh.Core: fetching the engine's Visual C++ runtime DLLs of $(_EvCommit)" Condition="'$(_EvNeedFetch)' == 'true'" />
+    <Delete Condition="'$(_EvNeedFetch)' == 'true'" Files="$(_EvDir)%(EngineVcRuntimeDll.Identity).tmp" />
+    <DownloadFile Condition="'$(_EvNeedFetch)' == 'true'" ContinueOnError="true" SkipUnchangedFiles="false" Retries="3" RetryDelayMilliseconds="3000"
+                  DestinationFolder="$(_EvDir)" DestinationFileName="%(EngineVcRuntimeDll.Identity).tmp"
+                  SourceUrl="https://github.com/Otzaria/SeforimSearchEngine/releases/download/native-$(_EvCommit)/%(EngineVcRuntimeDll.Identity)" />
+    <ItemGroup Condition="'$(_EvNeedFetch)' == 'true'">
+      <_EvNotFetched Include="@(EngineVcRuntimeDll)" Condition="!Exists('$(_EvDir)%(Identity).tmp')" />
+    </ItemGroup>
+    <Error Condition="'@(_EvNotFetched)' != ''"
+           Text="KitveiHakodesh.Core: release native-$(_EvCommit) of the search engine has no @(_EvNotFetched). Dispatch the engine's native-windows-dll-per-commit workflow with sha=$(_EvCommit) (it adds them), then build again." />
+    <Copy Condition="'$(_EvNeedFetch)' == 'true'" SourceFiles="$(_EvDir)%(EngineVcRuntimeDll.Identity).tmp" DestinationFiles="$(_EvDir)%(EngineVcRuntimeDll.Identity)" Retries="5" RetryDelayMilliseconds="200" />
+    <Delete Condition="'$(_EvNeedFetch)' == 'true'" Files="$(_EvDir)%(EngineVcRuntimeDll.Identity).tmp" />
+    <WriteLinesToFile Condition="'$(_EvNeedFetch)' == 'true'" File="$(_EvStamp)" Lines="$(_EvCommit)" Overwrite="true" />
+    <ItemGroup>
+      <_EvFile Include="@(EngineVcRuntimeDll->'$(_EvDir)%(Identity)')" />
+      <Content Remove="@(_EvFile)" />
+      <Content Include="@(_EvFile)" Link="%(_EvFile.Filename)%(_EvFile.Extension)" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+
   <!-- Lossless PDF compression (PdfCompress\): qpdf + jbig2enc, x64, built by
        .github/workflows/pdf-compress-native.yml and committed here (offline app: shipped, never
        downloaded). They land in the output as PdfCompress\kk_*.dll; PdfCompressNativeLoader loads them. -->

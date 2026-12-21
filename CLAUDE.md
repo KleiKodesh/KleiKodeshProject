@@ -25,6 +25,17 @@ Documents, `SpecialFolder` or fixed paths - resolve through
 `KitveiHakodesh.Core.Common.AppFileLocator`, and check where new storage lands (installed,
 portable, dev). Registry settings and file associations are outside this rule; ask first.
 
+# Native DLLs ship beside the app - no installed runtime (VITAL, user 2026-12-21)
+
+- The app never relies on an installed Visual C++ redistributable. The search engine's
+  `seforim_search_native.dll` imports `vcruntime140`, `vcruntime140_1`, `msvcp140`, `vcomp140`; they ship
+  beside it (service folder, x64), fetched by Core's csproj (`FetchEngineVcRuntime`) from the engine's
+  `native-<pinned sha>` release, which copies them from the Visual Studio that built the DLL.
+- `onnxruntime.dll` (semantic search, nikud) ships beside it too: Core's `OnnxRuntime\`, our own x64 build
+  with the static MSVC runtime (`onnxruntime-native.yml`), so it needs no redistributable. The engine has no ONNX.
+- Any new native dependency: ship it beside the file that loads it and keep
+  `.github/scripts/check_native_imports.py` green (branch-check.yml, release.yml scan every output).
+
 # Submodules - pins move by Dependabot
 
 - Every repo holding submodules has `.github/dependabot.yml` (gitsubmodule, daily) and
