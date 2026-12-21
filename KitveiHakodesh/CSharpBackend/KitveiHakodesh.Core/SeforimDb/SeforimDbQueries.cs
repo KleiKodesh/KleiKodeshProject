@@ -3855,6 +3855,34 @@ namespace KitveiHakodesh.Core.SeforimDb
                 return rows;
             }
 
+            /// <summary>Rows <paramref name="skip"/> .. <paramref name="skip"/> + <paramref name="count"/> of one book
+            /// in reading order (<paramref name="count"/> -1: to its end): (id, raw content); only those rows read.</summary>
+            internal List<(long Id, object? Content)> ReadSemanticBookLinesWindow(long bookId, long skip, long count)
+            {
+                var rows = new List<(long, object?)>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.SemanticBookLinesWindow(Schema);
+                cmd.Parameters.AddWithValue("@b", bookId);
+                cmd.Parameters.AddWithValue("@skip", skip);
+                cmd.Parameters.AddWithValue("@n", count);
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) rows.Add((reader.GetInt64(0), RawValue(reader, 1)));
+                return rows;
+            }
+
+            /// <summary>The notes of the same rows as <see cref="ReadSemanticBookLinesWindow"/>: (lineId, lineIndex,
+            /// charPos, hasMarker, raw body).</summary>
+            internal List<(long LineId, long LineIndex, long CharPos, bool HasMarker, object? Body)> ReadSemanticBookNotesWindow(
+                long bookId, long skip, long count)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.SemanticBookNotesWindow;
+                cmd.Parameters.AddWithValue("@b", bookId);
+                cmd.Parameters.AddWithValue("@skip", skip);
+                cmd.Parameters.AddWithValue("@n", count);
+                return ReadSemanticNotes(cmd);
+            }
+
             /// <summary>Lines by id: (id, raw content); a missing line is absent.</summary>
             internal List<(long Id, object? Content)> ReadSemanticLines(IReadOnlyList<long> ids)
             {

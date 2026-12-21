@@ -18,14 +18,8 @@ static class ResolverParityCheck
         int failures = 0;
         void Fail(string what) { failures++; Console.WriteLine("FAIL resolver parity: " + what); }
         var sw = Stopwatch.StartNew();
-        using var corpus = new SeforimDbFtsCorpus(dbPath);
-        var books = new List<long>();
-        foreach (var (block, _) in corpus.BlocksInResultOrder())
-            if (!KitveiHakodesh.Core.SeforimDb.SeforimDbNoteIds.TryDecodeBook(block, out _)) books.Add(block);
-        IReadOnlyList<ChunkKeyRow> Rows(long book) =>
-            (corpus.SemanticRowsOfBook(book) ?? []).Select(r => new ChunkKeyRow(r.LineId, r.Content,
-                r.Notes.Select(n => new ChunkKeyNote(n.LineIndex, n.CharPos, n.HasMarker, n.Body)).ToList())).ToList();
-        var library = new ChunkKeyParityCheck.Library(books, Rows);
+        using var library = new SeforimDbChunkKeyLibrary(dbPath);
+        var books = library.BookIds();
         var info = new FileInfo(dbPath);
         string identity = $"{info.Length}:{info.LastWriteTimeUtc.Ticks}";
         ChunkKeyStore.Build(storePath, identity, library);

@@ -1681,6 +1681,22 @@ namespace KitveiHakodesh.Core.SeforimDb
             "SELECT n.lineId, l.lineIndex, n.charPos, n.hasMarker, n.body FROM line_note n JOIN line l ON l.id = n.lineId" +
             " WHERE l.bookId = @b AND n.body IS NOT NULL ORDER BY l.lineIndex, l.id, n.noteIndex";
 
+        /// <summary>Rows @skip .. @skip + @n of one book (@n -1: to its end) in reading order (lineIndex; id breaks
+        /// a tie): the window's ids from idx_line_book_index alone, then only their rows read. id, content.</summary>
+        internal static string SemanticBookLinesWindow(SeforimDbSchema schema) =>
+            "SELECT l.id, " + C_ContentColumn(schema, "l") +
+            " FROM (SELECT id FROM line WHERE bookId = @b ORDER BY lineIndex, id LIMIT @n OFFSET @skip) w" +
+            " JOIN line l ON l.id = w.id" + C_ContentJoin(schema, "l") +
+            " ORDER BY l.lineIndex, l.id";
+
+        /// <summary>The notes of the same window's rows (see <see cref="SemanticBookLinesWindow"/>): lineId,
+        /// lineIndex, charPos, hasMarker, body (non-NULL), in lineIndex, id, noteIndex order.</summary>
+        internal const string SemanticBookNotesWindow =
+            "SELECT n.lineId, l.lineIndex, n.charPos, n.hasMarker, n.body" +
+            " FROM (SELECT id FROM line WHERE bookId = @b ORDER BY lineIndex, id LIMIT @n OFFSET @skip) w" +
+            " JOIN line l ON l.id = w.id JOIN line_note n ON n.lineId = l.id" +
+            " WHERE n.body IS NOT NULL ORDER BY l.lineIndex, l.id, n.noteIndex";
+
         /// <summary>Lines by id for Otzaria's semantic resolver: id, content.</summary>
         internal static string SemanticLines(SeforimDbSchema schema, int count) =>
             "SELECT l.id, " + C_ContentColumn(schema, "l") +

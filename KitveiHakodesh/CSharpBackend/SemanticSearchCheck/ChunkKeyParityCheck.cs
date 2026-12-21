@@ -214,6 +214,9 @@ internal static class ChunkKeyParityCheck
         }
     }
 
+    static bool SameRow(ChunkKeyRow a, ChunkKeyRow b) =>
+        a.LineId == b.LineId && a.Content.AsSpan().SequenceEqual(b.Content) && a.Notes.SequenceEqual(b.Notes);
+
     /// <summary>The store over a whole library against the engine's keys of every book.</summary>
     public static int RunLibrary(IChunkKeyLibrary library, string refExe, string storePath, string identity)
     {
@@ -229,7 +232,7 @@ internal static class ChunkKeyParityCheck
         if (ChunkKeyStore.Open(storePath, identity + "x") != null) { failures++; Console.WriteLine("FAIL the store opened for another library"); }
 
         using var rust = new RustReference(refExe);
-        long rows = 0, keys = 0, windows = 0, csharpTicks = 0, readTicks = 0, rangeTicks = 0;
+        long rows = 0, keys = 0, windows = 0, csharpTicks = 0, readTicks = 0, rangeTicks = 0, windowTicks = 0;
         int badRows = 0, printed = 0, reads = 0;
         var readMs = new List<double>();
         var rnd = new Random(11);
@@ -258,6 +261,16 @@ internal static class ChunkKeyParityCheck
                 for (int i = 0; i < count; i++)
                     if (part.LineIds[i] != bookRows[first + i].LineId || Row(part.Columns, i) != Row(expected, first + i))
                     { failures++; Console.WriteLine($"FAIL book {book}: rows {first}+{i} read as a range differ"); break; }
+                // the library's windowed read: the same rows as the whole book's, cut
+                t0 = Stopwatch.GetTimestamp();
+                var window = library.RowsOfBook(book, first, count + 1);
+                windowTicks += Stopwatch.GetTimestamp() - t0;
+                int expect = Math.Min(count + 1, bookRows.Count - first);
+                if (window.Count != expect) { failures++; Console.WriteLine($"FAIL book {book}: window {first}+{count + 1} read {window.Count} rows, not {expect}"); }
+                else
+                    for (int i = 0; i < expect; i++)
+                        if (!SameRow(window[i], bookRows[first + i]))
+                        { failures++; Console.WriteLine($"FAIL book {book}: window row {first}+{i} differs from the whole book's"); break; }
             }
             rows += bookRows.Count;
             keys += expected.ChunkKeys.Length;
@@ -270,6 +283,7 @@ internal static class ChunkKeyParityCheck
         Console.WriteLine($"compute, one thread: engine (Rust) {rust.Nanoseconds / 1e9:F1} s, c# {csharpTicks * f / 1000:F1} s");
         Console.WriteLine($"read a whole book: total {readTicks * f:F0} ms, median {P(0.5):F3} ms, p99 {P(0.99):F3} ms, max {P(1):F2} ms");
         Console.WriteLine($"read 50 rows: {reads} reads, mean {(reads == 0 ? 0 : rangeTicks * f / reads):F3} ms");
+        Console.WriteLine($"library window of 51 rows: {reads} reads, mean {(reads == 0 ? 0 : windowTicks * f / reads):F3} ms");
         if (badRows > 0) failures++;
 
         // A rebuild while the store is open (the app searching while vectors update): the open store keeps

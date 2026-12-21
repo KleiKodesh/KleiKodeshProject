@@ -53,13 +53,15 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <param name="includeNotes">False leaves a <c>line_note</c> table unread: an extra library's
         /// lines are lifted into a band the notes id encoding cannot hold
         /// (<see cref="SeforimDbFtsCompositeCorpus"/>).</param>
-        public SeforimDbFtsCorpus(string databasePath, string? bookOrder = null, bool includeNotes = true)
+        /// <param name="scanTuning">False opens the connection without the index build's bigger page cache (a
+        /// long-lived reader of a few rows at a time).</param>
+        public SeforimDbFtsCorpus(string databasePath, string? bookOrder = null, bool includeNotes = true, bool scanTuning = true)
         {
             _databasePath = databasePath;
             _bookOrder = SeforimDbFtsBookOrder.Normalize(bookOrder);
             // Scan tuning on top of the standard corpus-read policy: an index build reads every
             // line of a multi-gigabyte file in one pass, which earns a bigger page cache.
-            _session = SeforimDbQueries.OpenScanSession(databasePath, scanTuning: true);
+            _session = SeforimDbQueries.OpenScanSession(databasePath, scanTuning);
             _codec = _session.Codec;
             _hasNotes = includeNotes && _session.Schema.HasLineNoteTable;
         }
@@ -130,6 +132,29 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             if (_session.Schema.HasLineNoteTable)
                 foreach (var n in _session.ReadSemanticBookNotes(blockId))
                     if (rowOf.TryGetValue(n.LineId, out var row)) row.Notes.Add(StoredNote(n.LineIndex, n.CharPos, n.HasMarker, n.Body, n.LineId));
+            return rows;
+        }
+
+        /// <summary>Rows <paramref name="firstRow"/> .. <paramref name="firstRow"/> + <paramref name="count"/> of one
+        /// book (<paramref name="count"/> -1: to its end) in <c>lineIndex, id</c> order with their notes, as
+        /// <see cref="SemanticRowsOfBook"/> gives them; only those rows are read (the C# semantic resolver's
+        /// chunk-key library). A notes book has none.</summary>
+        public List<KitveiHakodesh.Semantic.ChunkKeys.ChunkKeyRow> ChunkKeyRowsOfBook(long bookId, long firstRow, long count)
+        {
+            var rows = new List<KitveiHakodesh.Semantic.ChunkKeys.ChunkKeyRow>();
+            if (SeforimDbNoteIds.TryDecodeBook(bookId, out _) || count == 0) return rows;
+            var lines = _session.ReadSemanticBookLinesWindow(bookId, firstRow, count);
+            var notesOf = new Dictionary<long, List<KitveiHakodesh.Semantic.ChunkKeys.ChunkKeyNote>>();
+            foreach (var (id, _) in lines) notesOf[id] = new();
+            if (_session.Schema.HasLineNoteTable)
+                foreach (var n in _session.ReadSemanticBookNotesWindow(bookId, firstRow, count))
+                    if (notesOf.TryGetValue(n.LineId, out var notes))
+                    {
+                        var s = StoredNote(n.LineIndex, n.CharPos, n.HasMarker, n.Body, n.LineId);
+                        notes.Add(new(s.LineIndex, s.CharPos, s.HasMarker, s.Body));
+                    }
+            foreach (var (id, content) in lines)
+                rows.Add(new(id, StoredBytes(content, id), notesOf[id]));
             return rows;
         }
 
