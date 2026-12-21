@@ -272,6 +272,129 @@ jobs:
           }
           exit $bad
 
+  # C# port, part 4: Otzaria's vector set install, compaction, verify / retire / info (KitveiHakodesh.Semantic\Otzaria)
+  # against the engine's Rust (oxv-ref install_parity.rs, built from the engine pin), same run: every step's report or
+  # error kind tag, then the set's files (set.json's created_at masked) byte for byte. Synthetic base + two deltas per
+  # codec; Otzaria's real v43 base + v43->v44 delta; the set lock across processes both ways; a full disk.
+  oxv-install-parity:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet build failed' }
+          cargo build --release --manifest-path KitveiHakodesh/CSharpBackend/SemanticSearchCheck/oxv-ref/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+          $exe = (Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1).FullName
+          "EXE=$exe" >> $env:GITHUB_ENV
+          "REF=$((Resolve-Path KitveiHakodesh/CSharpBackend/SemanticSearchCheck/oxv-ref/target/release/oxv-ref.exe).Path)" >> $env:GITHUB_ENV
+
+      - name: Synthetic chains (f32, i8vec, rot)
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($codec in 'f32', 'i8vec', 'rot') {
+            "== $codec"
+            $rel = Join-Path $env:RUNNER_TEMP "release-$codec"
+            & $env:REF gen-release $rel $codec
+            if ($LASTEXITCODE -ne 0) { throw "gen-release $codec failed" }
+            & $env:EXE oxv-release $rel
+            if ($LASTEXITCODE -ne 0) { throw "oxv-release $codec failed" }
+            $out = Join-Path $env:RUNNER_TEMP "install-rust-$codec.txt"
+            & $env:REF steps synthetic $rel (Join-Path $env:RUNNER_TEMP "set-rust-$codec") $out
+            if ($LASTEXITCODE -ne 0) { throw "rust steps $codec failed" }
+            & $env:EXE oxv-install-parity synthetic $rel (Join-Path $env:RUNNER_TEMP "set-cs-$codec") $out | Select-String -NotMatch '^time step'
+            if ($LASTEXITCODE -ne 0) { $bad++ }
+          }
+          exit $bad
+
+      - name: Set lock across processes; a pointer replaced while read
+        shell: pwsh
+        run: |
+          $set = Join-Path $env:RUNNER_TEMP 'set-rust-f32'
+          $bad = 0
+          foreach ($pair in @(@($env:REF, @('lock-hold', $set, '20'), $env:EXE, @('oxv-lock-try', $set)), @($env:EXE, @('oxv-lock-hold', $set, '20'), $env:REF, @('lock-try', $set)))) {
+            $log = Join-Path $env:RUNNER_TEMP "lock-hold-$(Split-Path $pair[0] -Leaf).txt"
+            $holder = Start-Process -FilePath $pair[0] -ArgumentList $pair[1] -RedirectStandardOutput $log -PassThru -NoNewWindow
+            $deadline = (Get-Date).AddSeconds(15)
+            while (-not ((Test-Path $log) -and (Get-Content $log -Raw -ErrorAction SilentlyContinue) -match 'held') -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+            $got = (& $pair[2] @($pair[3])) -join ' '
+            "$(Split-Path $pair[0] -Leaf) holds, $(Split-Path $pair[2] -Leaf) tries: $got"
+            if ($got -ne 'lock-try busy') { $bad++ }
+            $holder.WaitForExit()
+          }
+          foreach ($t in @(@($env:REF, 'lock-try'), @($env:EXE, 'oxv-lock-try'))) {
+            $got = (& $t[0] $t[1] $set) -join ' '
+            "nobody holds, $(Split-Path $t[0] -Leaf) tries: $got"
+            if ($got -ne 'lock-try taken') { $bad++ }
+          }
+          & $env:EXE oxv-rename-open (Join-Path $env:RUNNER_TEMP 'rename-open')
+          if ($LASTEXITCODE -ne 0) { $bad++ }
+          exit $bad
+
+      - name: Full disk (a small VHD)
+        shell: pwsh
+        run: |
+          $vhd = Join-Path $env:RUNNER_TEMP 'small.vhdx'
+          "create vdisk file=`"$vhd`" maximum=64 type=fixed`nselect vdisk file=`"$vhd`"`nattach vdisk`ncreate partition primary`nformat fs=ntfs quick label=small`nassign letter=S" | Set-Content (Join-Path $env:RUNNER_TEMP 'vhd.txt')
+          diskpart /s (Join-Path $env:RUNNER_TEMP 'vhd.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'diskpart failed' }
+          # leave about 1 MiB free: smaller than the synthetic base (5 MiB), so every install runs out of room
+          $free = [IO.DriveInfo]::new('S').AvailableFreeSpace
+          fsutil file createnew S:\filler ($free - (1 -shl 20))
+          if ($LASTEXITCODE -ne 0) { throw 'fsutil failed' }
+          "S: free: $([IO.DriveInfo]::new('S').AvailableFreeSpace) bytes"
+          $rel = Join-Path $env:RUNNER_TEMP 'release-f32'
+          $out = Join-Path $env:RUNNER_TEMP 'disk-full-rust.txt'
+          & $env:REF steps disk-full $rel S:\set $out
+          if ($LASTEXITCODE -ne 0) { throw 'rust steps disk-full failed' }
+          Get-Content $out | Select-String '^error'
+          if (-not (Get-Content $out | Select-String '^error no_space')) { throw 'the Rust install did not run out of room' }
+          Remove-Item -Recurse -Force S:\set
+          & $env:EXE oxv-install-parity disk-full $rel S:\set $out | Select-String -NotMatch '^time step'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Remove-Item -Recurse -Force S:\set
+          & $env:EXE oxv-disk-full S:\
+          exit $LASTEXITCODE
+
+      - name: Otzaria's real chain (v43 base, v43 -> v44 delta)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $rel = Join-Path $env:RUNNER_TEMP 'release-real'
+          # each release holds one segment and its manifest; their names are taken from the release, not assumed
+          foreach ($r in @(@('base', 'vectors-qa491-windows-v43-20261212161059'), @('delta', 'vectors-qa491-windows-delta-v44-20261218123905'))) {
+            $names = gh api "repos/Otzaria/SeforimLibrary/releases/tags/$($r[1])" --jq '.assets[].name'
+            if ($LASTEXITCODE -ne 0) { throw "release $($r[1]) not found" }
+            "$($r[1]): $($names -join ', ')"
+            foreach ($ext in '.oxv.zst', '.manifest.json') {
+              $name = @($names | Where-Object { $_.EndsWith($ext) })
+              if ($name.Count -ne 1) { throw "release $($r[1]): expected one *$ext, found $($name.Count)" }
+              gh release download $r[1] -R Otzaria/SeforimLibrary -D $rel -p $name[0]
+              if ($LASTEXITCODE -ne 0) { throw "download $($name[0]) failed" }
+              Move-Item (Join-Path $rel $name[0]) (Join-Path $rel "$($r[0])$ext")
+            }
+          }
+          Get-ChildItem $rel | ForEach-Object { "$($_.Name) $($_.Length)" }
+          python -m pip install --quiet zstandard
+          python -c "import sys,zstandard; zstandard.ZstdDecompressor().copy_stream(open(sys.argv[1],'rb'), open(sys.argv[2],'wb'))" (Join-Path $rel 'delta.oxv.zst') (Join-Path $rel 'delta.oxv')
+          $out = Join-Path $env:RUNNER_TEMP 'chain-rust.txt'
+          $t = [Diagnostics.Stopwatch]::StartNew()
+          & $env:REF steps chain $rel (Join-Path $env:RUNNER_TEMP 'chain-rust') $out
+          if ($LASTEXITCODE -ne 0) { throw 'rust steps chain failed' }
+          "time all steps rust $($t.ElapsedMilliseconds) ms"
+          Get-Content $out | Select-String '^(verify|install|compact|scrub|retire|info|error) '
+          Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'chain-rust')
+          & $env:EXE oxv-install-parity chain $rel (Join-Path $env:RUNNER_TEMP 'chain-cs') $out
+          exit $LASTEXITCODE
+
   pardes-knn-parity:
     runs-on: windows-latest
     timeout-minutes: 60
