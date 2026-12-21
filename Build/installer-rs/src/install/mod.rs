@@ -87,11 +87,6 @@ pub trait Reporter: Send {
     fn progress(&self, fraction: f32);
     /// Programs that must close. True = close them and continue; false = stop.
     fn confirm_close(&self, apps: &[RunningApp]) -> bool;
-    /// The Visual C++ runtime is missing, so searching in the books will not work. True = open
-    /// Microsoft's download, then ask again; false = go on. Silent mode has nobody to tell.
-    fn offer_vc_runtime(&self) -> bool {
-        false
-    }
     /// May the service steps show the admin (UAC) prompt? Silent mode says no: nobody may be
     /// there to answer it (first sign-in, a user without the admin password), and the prompt
     /// waits forever. Without the registration the app offers it once at first launch (one
@@ -398,13 +393,6 @@ fn check_prerequisites(layout: &Layout, wanted: &HashSet<Product>, reporter: &dy
     }
     if wanted.contains(&Product::TypingTutor) && edge_app::edge_exe().is_none() {
         return Err(Failure::new(Text::new("ההקלדה העיוורת דורשת את Microsoft Edge.", "Touch Typing needs Microsoft Edge."), "edge missing"));
-    }
-    // Told, never stopped for: everything but the search works without it.
-    if wanted.contains(&Product::KitveiApp) && !prereqs::vc_runtime_installed() {
-        crate::log::line("Visual C++ runtime missing: searching in the books needs it");
-        while reporter.offer_vc_runtime() {
-            prereqs::open_page(prereqs::VC_RUNTIME_DOWNLOAD);
-        }
     }
     Ok(())
 }

@@ -1,0 +1,5 @@
+# The static MSVC runtime: kleikodesh_calendar.dll (loaded by the service and the calendar exe) and
+# the exe import nothing beyond Windows, so they run with no Visual C++ redistributable installed
+# (root CLAUDE.md, "Native DLLs ship beside the app"; .github/scripts/check_native_imports.py).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

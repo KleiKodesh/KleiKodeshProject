@@ -748,21 +748,6 @@ impl<'a> P<'a> {
                 vec![t_(text, 12.5, t.text).align(HAlign::Center).wrap().node(), Node::hbox(8.0, NONE, Align::Center, buttons)],
             ));
         }
-        if app.vc_runtime_missing {
-            let text = self.tr(
-                "החיפוש בספרים צריך רכיב של Microsoft (Visual C++) שאינו מותקן במחשב. הורידו והתקינו אותו, ואז לחצו על המשך.",
-                "Searching in the books needs a Microsoft component (Visual C++) that is not on this computer. Download and install it, then press Continue.",
-            );
-            let download = self.button(self.tr("הורדה", "Download"), true, true, 70.0, Act::VcRuntime(true));
-            let go_on = self.button(self.tr("המשך", "Continue"), false, true, 70.0, Act::VcRuntime(false));
-            let buttons = if self.en { vec![download, go_on] } else { vec![go_on, download] };
-            v.push(Node::vbox(
-                10.0,
-                NONE,
-                Align::Stretch,
-                vec![t_(text, 12.5, t.text).align(HAlign::Center).wrap().node(), Node::hbox(8.0, NONE, Align::Center, buttons)],
-            ));
-        }
         Node::vbox(0.0, [40.0, 0.0, 40.0, 32.0], Align::Center, v)
     }
 
