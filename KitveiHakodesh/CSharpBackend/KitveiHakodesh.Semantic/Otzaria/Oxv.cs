@@ -370,6 +370,8 @@ public sealed unsafe class Oxv : IDisposable
 
     internal ReadOnlySpan<byte> CodecParams => Span(_params);
     internal ReadOnlySpan<byte> Bytes => Span(0, _map.Length);
+    /// <summary>The mapped file's first byte (Size bytes; a set's segment may pass 2 GiB, past a span).</summary>
+    internal byte* Base => _p;
 
     /// <summary>reader.rs book_of_slot.</summary>
     internal int BookOfSlot(uint slot)
@@ -396,6 +398,8 @@ public sealed unsafe class Oxv : IDisposable
     internal OxvKey Key(uint slot) => KeyAt(_keys.Start + (long)slot * KeyLen);
 
     internal byte* VectorBase => _p + _vectors.Start;
+    /// <summary>Whether each vector has its own scale (oxv.rs codec_layout's second half).</summary>
+    internal bool HasVectorScales => Codec.Id is OxvCodec.I8SymVec or OxvCodec.RotI8I4;
     internal byte* ScaleBase => _scales is { } s ? _p + s.Start : null;
 
     /// <summary>Extra record index: (slot, hint).</summary>

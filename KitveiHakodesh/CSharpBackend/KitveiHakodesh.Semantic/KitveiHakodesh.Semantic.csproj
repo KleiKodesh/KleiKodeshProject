@@ -23,5 +23,12 @@
   <ItemGroup>
     <!-- Same version as Core's (the native dll beside the exe is built for it). -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.28.0" />
+    <!-- Otzaria vector segments: zstd blocks (install.rs / writer.rs) and crc32 (crc32fast). -->
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
+    <PackageReference Include="System.IO.Hashing" Version="10.0.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The install / compaction parity check stamps synthetic releases with the port's own digests. -->
+    <InternalsVisibleTo Include="SemanticSearchCheck" />
   </ItemGroup>
 </Project>

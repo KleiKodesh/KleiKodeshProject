@@ -18,6 +18,12 @@ if (args.Length > 0 && args[0] == "chunkkey-parity") return ChunkKeyLibraryCheck
 //        SemanticSearchCheck oxv-queries <model folder or -> <graph or -> <queries.txt> <dims> <out.f32> (query vectors for oxv-parity)
 //        SemanticSearchCheck oxv-parity <vector set folder> <queries.f32> <oxv-ref dump> (the C# Otzaria set reader and scan against the Rust one)
 if (args.Length > 0 && args[0] == "oxv-queries") return OxvParityCheck.Queries(args[1], args[2], args[3], int.Parse(args[4]), args[5]);
+if (args.Length > 0 && args[0] == "oxv-release") return OxvInstallParityCheck.Release(Path.GetFullPath(args[1]));
+if (args.Length > 0 && args[0] == "oxv-install-parity") return OxvInstallParityCheck.Run(args[1], Path.GetFullPath(args[2]), Path.GetFullPath(args[3]), args[4]);
+if (args.Length > 0 && args[0] == "oxv-lock-hold") return OxvInstallParityCheck.LockHold(Path.GetFullPath(args[1]), int.Parse(args[2]));
+if (args.Length > 0 && args[0] == "oxv-lock-try") return OxvInstallParityCheck.LockTry(Path.GetFullPath(args[1]));
+if (args.Length > 0 && args[0] == "oxv-rename-open") return OxvInstallParityCheck.RenameOpen(Path.GetFullPath(args[1]));
+if (args.Length > 0 && args[0] == "oxv-disk-full") return OxvInstallParityCheck.DiskFull(Path.GetFullPath(args[1]));
 if (args.Length > 0 && args[0] == "oxv-parity") return OxvParityCheck.Run(Path.GetFullPath(args[1]), args[2], args[3]);
 if (args.Length > 0 && args[0] == "knn-parity") return KnnParityCheck.Run(Path.GetFullPath(args[1]), args[2]);
 if (args.Length > 0 && args[0] == "journey") return await JourneyCheck.Run(args[1], args[2..]);

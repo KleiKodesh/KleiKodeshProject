@@ -127,7 +127,7 @@ public sealed class VectorSet : IDisposable
     internal static (Pointer? Value, string? Error) ReadPointer(string dir, string name)
     {
         byte[] bytes;
-        try { bytes = File.ReadAllBytes(System.IO.Path.Combine(dir, name)); }
+        try { bytes = SetFiles.ReadAll(System.IO.Path.Combine(dir, name)); }
         catch (FileNotFoundException) { return (null, null); }
         catch (DirectoryNotFoundException) { return (null, null); }
         catch (Exception e) { return (null, $"{name} could not be read: {e.Message}"); }
@@ -146,7 +146,7 @@ public sealed class VectorSet : IDisposable
     internal static bool Condemned(string dir, string id, string sha256)
     {
         byte[] bytes;
-        try { bytes = File.ReadAllBytes(System.IO.Path.Combine(dir, "segments", id + ".corrupt")); }
+        try { bytes = SetFiles.ReadAll(System.IO.Path.Combine(dir, "segments", id + ".corrupt")); }
         catch (FileNotFoundException) { return false; }
         catch (DirectoryNotFoundException) { return false; }
         catch { return true; }
@@ -176,7 +176,7 @@ public sealed class VectorSet : IDisposable
         string genDir = $"gen-{pointer.Generation:D6}";
         if (pointer.Set != $"{genDir}/set.json")
             throw new VectorSetException($"the pointer names {pointer.Set}, not generation {pointer.Generation}'s set");
-        byte[] bytes = File.ReadAllBytes(System.IO.Path.Combine(dir, pointer.Set));
+        byte[] bytes = SetFiles.ReadAll(System.IO.Path.Combine(dir, pointer.Set));
         if (Sha256Hex(bytes) != pointer.SetSha256.ToLowerInvariant())
             throw new VectorSetException($"{pointer.Set} is not the file its pointer names");
         JsonDocument doc;
@@ -246,8 +246,8 @@ public sealed class VectorSet : IDisposable
                         throw new VectorSetException($"segment {e.Id} is not the one its set names");
                     if (segments.Count > 1 && (!segments[0].CodecParams.SequenceEqual(segment.CodecParams) || segments[0].Dims != segment.Dims))
                         throw new VectorSetException("the segments are of different codec epochs");
-                    deleted.Add(DecodeDeleted(File.ReadAllBytes(System.IO.Path.Combine(genPath, e.Del.File)), e.Del, e.Slots));
-                    links.Add(e.Links is { } lf ? DecodeLinks(File.ReadAllBytes(System.IO.Path.Combine(genPath, lf.File)), lf, segment.ForeignCount) : []);
+                    deleted.Add(DecodeDeleted(SetFiles.ReadAll(System.IO.Path.Combine(genPath, e.Del.File)), e.Del, e.Slots));
+                    links.Add(e.Links is { } lf ? DecodeLinks(SetFiles.ReadAll(System.IO.Path.Combine(genPath, lf.File)), lf, segment.ForeignCount) : []);
                     files.Add(e.File);
                 }
                 var reverse = new List<ReverseLink>();
