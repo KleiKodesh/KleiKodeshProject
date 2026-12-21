@@ -146,15 +146,21 @@ static class OxvInstallParityCheck
             {
                 foreach (var f in Sorted(Directory.EnumerateFileSystemEntries(path)))
                 {
-                    var bytes = File.ReadAllBytes(Path.Combine(path, f));
+                    string file = Path.Combine(path, f);
                     if (f.EndsWith(".corrupt", StringComparison.Ordinal))
                     {
+                        var bytes = File.ReadAllBytes(file);
                         string sha = "?";
                         try { using var doc = JsonDocument.Parse(bytes); sha = doc.RootElement.GetProperty("sha256").GetString() ?? "?"; }
                         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { }
                         o.Append($"  segments/{f} verdict {sha}\n");
                     }
-                    else o.Append($"  segments/{f} {bytes.Length} {Sha(bytes)}\n");
+                    else
+                    {
+                        // streamed: a real segment is over 2 GB (File.ReadAllBytes' limit)
+                        using var stream = File.OpenRead(file);
+                        o.Append($"  segments/{f} {stream.Length} {Convert.ToHexStringLower(SHA256.HashData(stream))}\n");
+                    }
                 }
             }
             else if (name is not ("CURRENT" or "PREVIOUS" or ".lock")) o.Append($"  other {name}\n");
