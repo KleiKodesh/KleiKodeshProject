@@ -212,6 +212,7 @@ const viewport: PagedViewport = {
     if ((globalThis as { __pagedViewTimings?: boolean }).__pagedViewTimings)
       performance.measure(`scroller rows replaced ${change.at} -${change.removed} +${change.inserted}`, { start: began, end: performance.now() })
   },
+  rowsSettled: () => scroller.value?.whenUpdated() ?? nextTick(),
   rowsReplaced(start) {
     editTrail('page rows all replaced', () => ({ start, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
     readRows()
@@ -264,6 +265,8 @@ let positionReady = false
 function onMove(source: WindowedScrollerMoveSource) {
   const shown = view.value
   if (!shown) return
+  // overscan rows still waiting for their redraw that came into view: drawn now
+  shown.viewportScrolled()
   reportPage()
   if (!positionReady) return
   const top = shown.topBlock()
