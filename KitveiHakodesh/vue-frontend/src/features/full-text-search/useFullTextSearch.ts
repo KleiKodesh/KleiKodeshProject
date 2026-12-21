@@ -389,15 +389,29 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     void finalizeSort().catch((err) => console.error('[useFullTextSearch] sort failed:', err))
   })
 
+  /** How often a semantic search waiting for its index asks again. */
+  const SEMANTIC_INDEX_RETRY_MS = 3000
+
   /**
    * Search by meaning (settings.searchSemantic): one call, the hits best first (Pardes's order), their
    * texts riding along. Not cached and never refined in place: a filter change runs it again.
    */
   async function runSemanticSearch(q: string, scope: SearchScope, acc: FullTextSearchResult[], isSuperseded: () => boolean) {
     try {
-      const r = await semanticSearch(q, scope.rules, scope.atBookIds)
+      let r = await semanticSearch(q, scope.rules, scope.atBookIds)
+      // Otzaria's chunk keys are built in the background the first time (and after a library update): the page says
+      // the index is not ready yet and asks again until it is, as the full-text search does when its index is ready.
+      while (!r.ready && r.error === 'indexBuilding' && !isSuperseded()) {
+        searchError.value = 'indexNotReady'
+        isSearching.value = false // the results area shows the message while it waits
+        await new Promise((resolve) => setTimeout(resolve, SEMANTIC_INDEX_RETRY_MS))
+        if (isSuperseded()) return
+        isSearching.value = true
+        r = await semanticSearch(q, scope.rules, scope.atBookIds)
+      }
       if (isSuperseded()) return
       if (!r.ready) { searchError.value = r.error === 'indexBuilding' ? 'indexNotReady' : 'semanticNotReady'; return }
+      searchError.value = null
       seedSnippetTexts(r.snippetTexts)
       for (const hit of r.results ?? []) acc.push(hit)
       resultsVersion.value++

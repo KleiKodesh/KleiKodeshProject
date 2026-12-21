@@ -9,9 +9,9 @@ namespace KitveiHakodeshService.SemanticSearch;
 /// (so the first search is instant), checks Pardes's pack list once a day and updates an installed pack in the
 /// background, streams install progress. Every decision is Core's.
 /// </summary>
-public sealed class SemanticSearchService(HttpClient http, FullTextSearchService fts, ILogger<SemanticSearchService> logger) : BackgroundService
+public sealed class SemanticSearchService(HttpClient http, ILogger<SemanticSearchService> logger) : BackgroundService
 {
-    private readonly SemanticSearchLibrary _library = new(http, () => fts.Coordinator);
+    private readonly SemanticSearchLibrary _library = new(http);
     private readonly List<Channel<bool>> _subscribers = new();
     private CancellationToken _stopping;
 

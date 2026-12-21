@@ -88,8 +88,17 @@ static class JourneyCheck
     static SemanticSearchResult Search(SemanticSearchLibrary lib, string db, string query, string when)
     {
         SemanticSearchResult r;
-        try { r = lib.Search(db, new SemanticSearchRequest { Query = query, Count = 50 }); }
-        catch (Exception e) { Check(false, $"search {when} threw {e.GetType().Name}: {e.Message}"); return new SemanticSearchResult(); }
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            try { r = lib.Search(db, new SemanticSearchRequest { Query = query, Count = 50 }); }
+            catch (Exception e) { Check(false, $"search {when} threw {e.GetType().Name}: {e.Message}"); return new SemanticSearchResult(); }
+            // As the user does: Otzaria's chunk keys are built in the background the first time (and after the library
+            // changed); the page says the index is being built, and the search is asked again.
+            if (r.Error != SemanticSearcher.IndexBuilding || waited.Elapsed > TimeSpan.FromMinutes(15)) break;
+            Thread.Sleep(2000);
+        }
+        if (waited.Elapsed > TimeSpan.FromSeconds(5)) Log($"search {when}: waited {waited.Elapsed.TotalSeconds:F0} s for the index");
         Log($"search {when}: ready {r.Ready}, {r.Results.Count} hits, {r.SnippetTexts.Count} texts, error {r.Error ?? "-"}");
         return r;
     }
@@ -167,7 +176,7 @@ static class JourneyCheck
     public static async Task<int> Child(string db, long killAt)
     {
         using var http = Online();
-        using var lib = new SemanticSearchLibrary(http, () => null);
+        using var lib = new SemanticSearchLibrary(http);
         lib.StartInstall(db);
         bool told = false;
         while (!Terminal.Contains(lib.Progress.Phase))
@@ -209,7 +218,7 @@ static class JourneyCheck
         string db = Library(ZayitDir, sourceDb, release);
         string query = File.ReadLines(queries).First(q => q.Trim().Length > 0);
         using var http = Online();
-        var lib = new SemanticSearchLibrary(http, () => null);
+        var lib = new SemanticSearchLibrary(http);
 
         var tab = Show(lib, db, "first open (local status)");
         Check(!lib.Status(db).Pack.Installed && tab.Count == 0, "nothing installed: no pack, nothing offered before the check");
@@ -244,7 +253,7 @@ static class JourneyCheck
         long left = Directory.Exists(ZayitDir) ? Directory.EnumerateFiles(ZayitDir, "*.part", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length) : 0;
         Log($"left by the crash: {Mb(left)}");
         lib.Dispose();
-        lib = new SemanticSearchLibrary(http, () => null); // the app started again
+        lib = new SemanticSearchLibrary(http); // the app started again
         await lib.CheckForUpdatesAsync(default, db);
         Check(Offers(Show(lib, db, "after the crash and restart")), "after a crash the download is offered again");
         long firstReport = -1;
@@ -266,7 +275,7 @@ static class JourneyCheck
         lib.Dispose();
         using (var offline = Offline())
         {
-            var off = new SemanticSearchLibrary(offline, () => null);
+            var off = new SemanticSearchLibrary(offline);
             Check(Show(lib: off, db, "offline start").Count >= 1 && off.Status(db).Pack.Fits, "offline start: the pack is there");
             bool threw = false;
             try { await off.CheckForUpdatesAsync(default, db); } catch (Exception e) { threw = true; Log($"offline check: {e.GetType().Name} (the service logs it and goes on)"); }
@@ -274,7 +283,7 @@ static class JourneyCheck
             Check(GoodHits(Search(off, db, query, "offline")), "offline: searches work");
             off.Dispose();
         }
-        lib = new SemanticSearchLibrary(http, () => null);
+        lib = new SemanticSearchLibrary(http);
 
         // Remove, then two windows download at once into the same folder.
         long freed = lib.Remove(db);
@@ -315,7 +324,7 @@ static class JourneyCheck
             "Zayit uninstalled while open: the tab shows the pack usable only while its files are there");
         lib.Dispose();
         Uninstall(ZayitDir); // what stayed in use goes once the app closed
-        lib = new SemanticSearchLibrary(http, () => null);
+        lib = new SemanticSearchLibrary(http);
         string gone = Path.Combine(ZayitDir, "seforim.db");
         tab = Show(lib, gone, "Zayit gone, app restarted");
         Check(!lib.Status(gone).Pack.Installed, "Zayit gone: no stale pack");
@@ -344,7 +353,7 @@ static class JourneyCheck
         Extract(pardesZips, PardesDir);
         string zayitDb = Library(ZayitDir, sourceDb, release);
         using var http = Online();
-        var lib = new SemanticSearchLibrary(http, () => null);
+        var lib = new SemanticSearchLibrary(http);
 
         var s = lib.Status(pardesDb);
         Show(lib, pardesDb, "Pardes's library");
@@ -388,7 +397,7 @@ static class JourneyCheck
         // Zayit uninstalled with the app closed; Pardes stays.
         lib.Dispose();
         Uninstall(ZayitDir);
-        lib = new SemanticSearchLibrary(http, () => null);
+        lib = new SemanticSearchLibrary(http);
         Check(GoodHits(Search(lib, pardesDb, query, "Zayit gone")), "Zayit gone: Pardes searches");
         // A library of another release: Pardes's pack still serves it (Pardes's rule), not the same release.
         zayitDb = Library(ZayitDir, sourceDb, "v3-20270101000000");
@@ -399,7 +408,7 @@ static class JourneyCheck
         var biggest = new DirectoryInfo(Path.Combine(PardesDir, SemanticPackLocation.IndexDirName)).EnumerateFiles("*", SearchOption.AllDirectories).OrderByDescending(f => f.Length).First();
         lib.Dispose();
         using (var f = biggest.Open(FileMode.Open)) f.SetLength(f.Length / 2);
-        lib = new SemanticSearchLibrary(http, () => null);
+        lib = new SemanticSearchLibrary(http);
         var r = Search(lib, pardesDb, query, "damaged pack");
         Show(lib, pardesDb, "damaged pack");
         Check(!r.Ready || r.Error != null || lib.Status(pardesDb).Pack.Problem != null, "a damaged pack: reported (not ready, or a problem shown), no crash");
@@ -421,7 +430,7 @@ static class JourneyCheck
         while (fts.Status() is var st && !(st.IsReady && !st.IsIndexing)) { if (st.Failed) { Check(false, "index build failed"); return; } await Task.Delay(2000); }
         Log("full-text index ready");
         using var http = Online();
-        var lib = new SemanticSearchLibrary(http, () => fts);
+        var lib = new SemanticSearchLibrary(http);
         Check(SemanticSearchLibrary.IsOtzariaLibrary(db) && lib.Status(db).LibraryKind == "otzaria", "Otzaria's library is seen as Otzaria's");
 
         async Task OtzariaInstalls(OtzariaSemanticModel model)
@@ -432,7 +441,7 @@ static class JourneyCheck
             // installer through), and leaves no mark of ours beside its CURRENT.
             string mark = Path.Combine(OtzariaSemanticPack.VectorsDir(db), "installed-by-kitvei-hakodesh.txt");
             if (OtzariaSemanticPack.SetStamp(db) is { Length: > 0 } stamp) File.WriteAllText(mark, stamp, new System.Text.UTF8Encoding(false));
-            await OtzariaSemanticPack.InstallAsync(http, db, release, () => fts.CloseOtzariaVectors(), _ => { }, default);
+            await OtzariaSemanticPack.InstallAsync(http, db, release, () => { }, _ => { }, default); // Otzaria cannot close the app's set
             File.Delete(mark);
             Log($"Otzaria installed {model.Name} ({release.Tag})");
         }
@@ -478,9 +487,8 @@ static class JourneyCheck
         Check(GoodHits(Search(lib, db, query, "Otzaria")), "switch to Otzaria: search");
         Check(GoodHits(Search(lib, zayit, query, "Zayit again")), "back to Zayit: search");
         // Otzaria uninstalled while open.
-        fts.CloseOtzariaVectors();
         lib.Dispose();
-        lib = new SemanticSearchLibrary(http, () => fts);
+        lib = new SemanticSearchLibrary(http);
         fts.Shutdown();
         Uninstall(Path.Combine(AppData, "otzaria"));
         string gone = Path.Combine(OtzariaBooks, "seforim.db");

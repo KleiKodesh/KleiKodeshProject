@@ -19,6 +19,9 @@ static class OtzariaCheck
 
         var fts = new SeforimDbFtsIndexCoordinator(dbPath, indexDir, false,
             (level, msg, ex) => Console.WriteLine($"  [fts {level}] {msg} {ex?.Message}"));
+        // The engine's Rust resolver (the parity check's other side) reads chunk keys from the full-text index; the app's
+        // C# search has its own store and the app's build writes none.
+        FtsLib.Index.FtsSeforimIndex.BuildOtzariaChunkKeys = Environment.GetEnvironmentVariable("RESOLVER_PARITY_STORE") is { Length: > 0 } && model != null;
         fts.EnsureIndexing();
         double lastPct = -10;
         while (true)
@@ -33,7 +36,7 @@ static class OtzariaCheck
 
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh-check");
-        var lib = new SemanticSearchLibrary(http, () => fts);
+        var lib = new SemanticSearchLibrary(http);
         // null: the app's own choice and download (standalone: where the app keeps its files); a model: tandem, as Otzaria leaves it.
         bool appChoice = model == null;
         model ??= OtzariaSemanticModel.Preferred;
@@ -81,13 +84,22 @@ static class OtzariaCheck
         var times = new List<double>();
         foreach (string q in File.ReadAllLines(queriesFile).Take(20).SelectMany(q => new[] { q, q }))
         {
+            if (times.Count == 0)
+            {
+                // The first search starts the chunk-key build (the app's own store, in the background): wait for it as the page does.
+                var keys = System.Diagnostics.Stopwatch.StartNew();
+                while (lib.Search(dbPath, new SemanticSearchRequest { Query = q, Count = 150 }) is { Ready: false, Error: SemanticSearcher.IndexBuilding }
+                       && keys.Elapsed < TimeSpan.FromMinutes(30))
+                    await Task.Delay(2000);
+                Console.WriteLine($"chunk keys ready ({keys.Elapsed.TotalMinutes:F1} min)");
+            }
             var t = System.Diagnostics.Stopwatch.StartNew();
             var r = lib.Search(dbPath, new SemanticSearchRequest { Query = q, Count = 150 });
             t.Stop();
             if (!r.Ready) { Fail("search not ready: " + r.Error); break; }
             times.Add(t.Elapsed.TotalMilliseconds);
             if (r.Results.Count == 0) empty++;
-            Console.WriteLine($"  query {times.Count}: {r.Results.Count} hits, embed {r.EmbedMs:F0} ms, search {r.SearchMs:F0} ms, total {t.Elapsed.TotalMilliseconds:F0} ms; {FtsLib.Index.FtsSeforimIndex.LastOtzariaSearchStats}");
+            Console.WriteLine($"  query {times.Count}: {r.Results.Count} hits, embed {r.EmbedMs:F0} ms, search {r.SearchMs:F0} ms, total {t.Elapsed.TotalMilliseconds:F0} ms; {r.Diagnostics}");
         }
         if (empty > 0) Fail($"{empty} queries with no hits");
         // Every query is asked twice: a new one must be fast too, not only its repeat.

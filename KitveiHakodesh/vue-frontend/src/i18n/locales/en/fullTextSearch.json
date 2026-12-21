@@ -113,8 +113,7 @@
     },
     "unsupported": {
       "otzariaLibrary": "The version of this Otzaria library cannot be read. If Otzaria is updating it now, try again in a moment; otherwise update the library in Otzaria.",
-      "noLibraryRelease": "This library has no release stamp, so no vectors can be matched to it.",
-      "noFullTextIndex": "Otzaria's semantic search runs over the full-text index; build it first."
+      "noLibraryRelease": "This library has no release stamp, so no vectors can be matched to it."
     },
     "download": "Download ({size})",
     "update": "Update ({size})",

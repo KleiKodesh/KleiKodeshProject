@@ -20,4 +20,7 @@ search, kept in its own file in the semantic data folder; never part of the full
   build again, after vectors are installed or updated, or on first use). Reads are lazy: the book directory on
   open, then `ReadBook` / `ReadRows` seek to only the rows asked for, every column (null for damaged bytes).
 
-Status: chunker and store done, parity leg in CI. Not used by the app yet (part 5 switches it).
+Status: chunker and store done, parity leg in CI. The app's Otzaria search uses it (Core `OtzariaChunkKeys`: one store
+per library under `semantic\otzaria-chunk-keys\` beside the app, built in the background on first use and when the
+library file changes; `SeforimDbChunkKeyLibrary` reads seforim.db). The full-text build no longer writes chunk keys
+(only the Rust-vs-C# resolver parity check still turns them on, `FtsSeforimIndex.BuildOtzariaChunkKeys`).

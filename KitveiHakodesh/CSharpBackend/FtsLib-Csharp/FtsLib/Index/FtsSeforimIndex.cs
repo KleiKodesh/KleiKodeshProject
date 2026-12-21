@@ -80,6 +80,14 @@ namespace FtsLib.Index
 
         string _vectorsPath;   // Otzaria's vector set, reopened with the engine
 
+        /// <summary>
+        /// Off by default: the app's Otzaria search resolves vectors through KitveiHakodesh.Semantic's own chunk-key
+        /// store, so the full-text build writes no chunk keys. Only the Rust-vs-C# resolver parity check
+        /// (SemanticSearchCheck) turns it on, to search the engine's Rust path below beside the C# one; it goes with
+        /// that Rust path once the C# resolver is proven.
+        /// </summary>
+        public static bool BuildOtzariaChunkKeys { get; set; }
+
         /// <summary>Opens Otzaria's vector set (read-only) on this index unless it is open already.</summary>
         public void EnsureOtzariaVectors(string path)
         {
@@ -976,7 +984,7 @@ namespace FtsLib.Index
             long session = 0;
             int sinceCommit = 0;
             bool refreshFailed = false;
-            var semanticRows = corpus as IFtsSemanticRowsCorpus;
+            var semanticRows = BuildOtzariaChunkKeys ? corpus as IFtsSemanticRowsCorpus : null;
             long keyedBook = long.MinValue;
             foreach (var (id, text) in ordered.ReadDocumentsInResultOrder(skip, ct))
             {
