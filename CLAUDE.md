@@ -69,6 +69,9 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 
 # Two sources of truth: VS Code and LibreOffice (VITAL CANON, user 2026-12-21)
 
+- Why: LibreOffice is a real, fully featured paged layout editor like Word; VS Code has the windowed
+  rendering and fast, efficient editing style we also use. Our editor is the hybrid of the two, and it
+  wins only by learning from both, never by reinventing their hard-won solutions.
 - Every editor, viewer, layout or docx change, and anything else where VS Code or LibreOffice has an
   answer, is checked against the REAL source, read in full along the whole path, BEFORE design or
   code: VS Code (github.com/microsoft/vscode) for editing, rendering and speed; LibreOffice
