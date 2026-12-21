@@ -18,6 +18,7 @@ on:
     branches: [master]
     paths:
       - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SemanticSearch/**
+      - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Semantic/**
       - KitveiHakodesh/CSharpBackend/SemanticSearchCheck/JourneyCheck.cs
       - .github/workflows/semantic-search-journeys.yml
 

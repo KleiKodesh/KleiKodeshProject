@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The app's semantic search engine, in C#, on its own: query models (Query\), Pardes's packs (Pardes\) and
+    Otzaria's vector sets (Otzaria\). Ported from the search engine's Rust semantic crates so the engine repo
+    can drop them. Self-contained: it references no other project of the app; callers pass every path (files
+    beside the app are resolved by Core through AppFileLocator, never here). Core references it.
+    Pure managed plus ONNX Runtime (the native onnxruntime.dll ships beside the exe, see Core's csproj).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <RootNamespace>KitveiHakodesh.Semantic</RootNamespace>
+    <AssemblyName>KitveiHakodesh.Semantic</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The service publishes native AOT and links this library. -->
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Same version as Core's (the native dll beside the exe is built for it). -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.28.0" />
+  </ItemGroup>
+</Project>

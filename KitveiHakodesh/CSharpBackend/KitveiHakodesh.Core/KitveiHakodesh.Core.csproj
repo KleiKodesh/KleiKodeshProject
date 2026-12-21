@@ -66,6 +66,8 @@
   <ItemGroup>
     <!-- Full-text search: FtsLib over the SeforimLibrarySearchEngine index. -->
     <ProjectReference Include="..\FtsLib-Csharp\FtsLib\FtsLib.csproj" />
+    <!-- Semantic search (its own project: nothing semantic mixed into Core beyond the call sites). -->
+    <ProjectReference Include="..\KitveiHakodesh.Semantic\KitveiHakodesh.Semantic.csproj" />
     <!-- Word -> PDF (COM) and the Office-free OOXML -> HTML fallback (WordDocuments/).
          net10.0 leg, IsAotCompatible. -->
     <ProjectReference Include="..\DocConvertLib\DocConvertLib.csproj" />

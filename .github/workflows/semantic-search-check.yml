@@ -18,6 +18,7 @@ on:
       - KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
       - KitveiHakodesh/CSharpBackend/SemanticSearchCheck/**
       - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SemanticSearch/**
+      - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Semantic/**
       - .github/workflows/semantic-search-check.yml
 
 permissions:
