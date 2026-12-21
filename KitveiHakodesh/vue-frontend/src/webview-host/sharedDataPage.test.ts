@@ -14,7 +14,7 @@ vi.mock('@/webview-host/serviceClient', () => ({
     }
   },
 }))
-vi.mock('@/webview-host/bridge', () => ({ hasAppZoom: false, hasNativeChromeTabs: false, setPageZoom: () => {}, getHbLocalFolderFromRegistry: async () => '', setHbLocalFolderInRegistry: async () => {} }))
+vi.mock('@/webview-host/bridge', () => ({ hasAppZoom: false, hasNativeChromeTabs: false, isVstoEnvironment: false, setPageZoom: () => {}, getHbLocalFolderFromRegistry: async () => '', setHbLocalFolderInRegistry: async () => {} }))
 vi.mock('@/i18n', () => ({ t: (key: string) => key, uiLanguage: 'en' }))
 
 vi.setConfig({ testTimeout: 60_000 })   // each test imports the modules afresh, slow on a busy machine

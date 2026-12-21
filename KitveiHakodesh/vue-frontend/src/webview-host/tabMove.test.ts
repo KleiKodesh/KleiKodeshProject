@@ -10,6 +10,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 vi.mock('@/webview-host/bridge', () => ({
   hasNativeChromeTabs: true,
+  isVstoEnvironment: false,
   navigatesDestinationsInPlace: false,
   disposeLocalFileHost: vi.fn(),
   getCaptionAreas: vi.fn(() => Promise.resolve([])),

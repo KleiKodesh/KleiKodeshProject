@@ -7,6 +7,7 @@ import { createPinia, setActivePinia } from 'pinia'
 // a tab (the single-tab path navigates in place instead).
 vi.mock('@/webview-host/bridge', () => ({
   hasNativeChromeTabs: true,
+  isVstoEnvironment: false,
   navigatesDestinationsInPlace: false,
   disposeLocalFileHost: vi.fn(),
   getCaptionAreas: vi.fn(() => Promise.resolve([])),
