@@ -133,15 +133,22 @@ The user asked for this explicitly: it overrides the general limits on subagent 
 
 ## Rules (from the user and local memory; the cloud can't read local memory)
 - Claim only what was checked; unchecked = say "not checked".
-- Lazy / windowed = every layer including the DB read; never whole sets in memory.
+- No disk caches without asking. Lazy / windowed = every layer including the DB read; never whole sets in memory.
+- Files only beside the app via AppFileLocator; never %AppData% / %LocalAppData% / %TEMP%.
 - Never a Divine Name in test text.
 - Long runs only in GitHub Actions; read logs with gh and filter them. Speed comparisons in the same CI run.
 - QA review (code-review skill or a QA subagent, default model) on each staged diff before EVERY commit.
+- Commit body ends with `User-facing: new|improved|fixed - <Area>: <sentence>` + `User-facing-he: <Hebrew>`,
+  or `User-facing: none`. Never any Co-Authored-By / AI attribution line (app, engine and our Otzaria copy).
+- Every engine C ABI change bumps SE_ABI_VERSION + Dart seforimAbiVersion + C# NativeAbi.Expected together;
+  regenerate THIRD-PARTY-NOTICES.md when deps change; README current in the same commit.
 - Editor / viewport work (not expected here): VS Code dogma, KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md.
 - Branches: push to master only in this repo and the engine (never a `claude/*` branch). The WIP branches above
   were saved at the handoff stop: never push to them; check one out locally, finish it, push the result to
   master, then delete the remote WIP branch. Before committing, `git checkout -B master origin/master` (so the
-  stop hook checks master). Our Otzaria copy on `dev`.
+  stop hook checks master). Our Otzaria copy on `dev`. Submodule pins move only to
+  engine master commits whose native-windows run is green.
+- Shabbat: no work Friday after 15:45 Jerusalem time until Shabbat ends.
 - Work continuously and never get stuck: if a step fails or can't be done, say so in one line, fix or re-run
   (name the workflow and inputs), and continue. Don't wait idle on CI.
 - Replies in English, short notices. End each report with one line: whether the session can be archived now,
