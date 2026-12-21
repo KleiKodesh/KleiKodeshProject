@@ -1,0 +1,120 @@
+# Semantic search, user journeys (KitveiHakodesh/CSharpBackend/SemanticSearchCheck/JourneyCheck.cs): the tab's service
+# calls (status, update check, install + progress, cancel, search, remove) driven as users go, asserting the Hebrew
+# texts the tab shows and real hits. Other apps are laid out with their real files where the app looks for them.
+# Case list and which leg covers it: KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SemanticSearch/JOURNEYS.md.
+#   gh workflow run semantic-search-journeys.yml --ref master [-f leg=new-user]
+
+name: Semantic search journeys
+
+on:
+  workflow_dispatch:
+    inputs:
+      leg:
+        description: 'One leg only (new-user, apps, otzaria); empty = all'
+        default: ''
+  schedule:
+    - cron: "17 2 * * 0"
+  push:
+    branches: [master]
+    paths:
+      - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SemanticSearch/**
+      - KitveiHakodesh/CSharpBackend/SemanticSearchCheck/JourneyCheck.cs
+      - .github/workflows/semantic-search-journeys.yml
+
+permissions:
+  contents: read
+
+jobs:
+  journey:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [new-user, apps, otzaria]
+    steps:
+      - name: Leg filter
+        id: on
+        shell: pwsh
+        env:
+          WANT: ${{ inputs.leg }}
+        run: |
+          "run=$(([string]::IsNullOrEmpty($env:WANT) -or $env:WANT -eq '${{ matrix.leg }}').ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/checkout@v7
+        if: steps.on.outputs.run == 'true'
+        with:
+          submodules: recursive
+
+      - name: Build
+        if: steps.on.outputs.run == 'true'
+        shell: pwsh
+        run: dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
+
+      - name: Library key
+        if: steps.on.outputs.run == 'true'
+        id: lib
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ids = gh api repos/${{ github.repository }}/releases/tags/seforim-db-mirror --jq '[.assets[] | select(.name | startswith("seforim-schema7.db.zst.part-"))] | sort_by(.name) | map(.id|tostring) | join("-")'
+          "key=$ids" >> $env:GITHUB_OUTPUT
+
+      - name: Library cache
+        if: steps.on.outputs.run == 'true'
+        id: libcache
+        uses: actions/cache@v4
+        with:
+          path: C:\journeys-lib\seforim.db
+          key: journeys-seforim-db-${{ steps.lib.outputs.key }}
+
+      - name: Library
+        if: steps.on.outputs.run == 'true' && steps.libcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = 'C:\journeys-lib'  # on the drive of %AppData%: the journeys hard-link it there
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $zst = Join-Path $env:RUNNER_TEMP 'seforim.db.zst'
+          $out = [IO.File]::Create($zst)
+          foreach ($id in (gh api repos/${{ github.repository }}/releases/tags/seforim-db-mirror --jq '[.assets[] | select(.name | startswith("seforim-schema7.db.zst.part-"))] | sort_by(.name) | .[].id')) {
+            $part = Join-Path $env:RUNNER_TEMP "part-$id"
+            curl.exe -sSL -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" -o $part "https://api.github.com/repos/${{ github.repository }}/releases/assets/$id"
+            if ($LASTEXITCODE -ne 0) { throw "download failed: $id" }
+            $in = [IO.File]::OpenRead($part); $in.CopyTo($out); $in.Dispose(); Remove-Item $part
+          }
+          $out.Dispose()
+          python -m pip install --quiet zstandard
+          python -c "import sys,zstandard; zstandard.ZstdDecompressor().copy_stream(open(sys.argv[1],'rb'), open(sys.argv[2],'wb'))" $zst (Join-Path $dir 'seforim.db')
+          Remove-Item $zst
+
+      - name: Pardes's pack (as Pardes installs it)
+        if: steps.on.outputs.run == 'true' && matrix.leg == 'apps'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download semantic-f2-7-v3-20261012193827 -R efrul/Pardes -D (Join-Path $env:RUNNER_TEMP 'pack7') -p pardes-model.zip -p pardes.vec.lucene.zip
+          if ($LASTEXITCODE -ne 0) { throw 'pack download failed' }
+
+      # The app folder (portable root) with Hebrew, spaces and a long path; everything the app writes goes there.
+      - name: Journey
+        if: steps.on.outputs.run == 'true'
+        shell: pwsh
+        timeout-minutes: 90
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP ('קלי קודש בדיקה\' + ('תיקייה ארוכה עם רווחים ' * 4).Trim())
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $env:KHS_APP_ROOT = $root
+          $exe = (Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1).FullName
+          $he = 'KitveiHakodesh/vue-frontend/src/i18n/locales/he/fullTextSearch.json'
+          $db = 'C:\journeys-lib\seforim.db'
+          $q = 'KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt'
+          switch ('${{ matrix.leg }}') {
+            'new-user' { & $exe journey new-user $he $db v3-20261012193827 $q }
+            'apps'     { & $exe journey apps $he $db v3-20261012193827 (Join-Path $env:RUNNER_TEMP 'pack7') $q }
+            'otzaria'  { & $exe journey otzaria $he $db (Join-Path $env:RUNNER_TEMP 'fts-index') $q }
+          }
+          exit $LASTEXITCODE

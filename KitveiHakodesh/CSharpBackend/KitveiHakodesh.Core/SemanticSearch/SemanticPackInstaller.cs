@@ -35,6 +35,7 @@ public sealed class SemanticPackInstaller
     private const string OldName = ".old";
     private const string PendingMarker = "pending-swap";
     private const string UpdateInfoName = "pardes-update.json";
+    private const string LockName = ".install.lock";
     private const int Buffer = 1 << 20;
 
     private readonly HttpClient _http;
@@ -113,7 +114,7 @@ public sealed class SemanticPackInstaller
         File.Delete(part);
         File.Delete(part + ".resume.json");
 
-        if (swapNow && TrySwap(delta)) { p.Phase = "installed"; report(p); return; }
+        if (swapNow && TrySwap(delta)) { ClearPending(_folder); p.Phase = "installed"; report(p); return; }
         File.WriteAllText(Path.Combine(_folder, PendingMarker), delta ? "model" : "all");
         p.Phase = "staged"; p.NeedsRestart = true; report(p);
     }
@@ -123,8 +124,61 @@ public sealed class SemanticPackInstaller
     {
         string marker = Path.Combine(folder, PendingMarker);
         if (!File.Exists(marker)) return;
+        // A marker whose staged pack is gone (another window installed and swapped meanwhile): nothing to put in place.
+        if (!Directory.Exists(Path.Combine(folder, StagingName))) { File.Delete(marker); return; }
+        IDisposable? gate;
+        try { gate = TryLockFolder(folder); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; } // tried again at the next start
+        if (gate == null) return; // another window is installing here: its own install swaps
+        using var held = gate;
+        // Another window may have put the pack in place while this one waited for the folder.
+        if (!File.Exists(marker) || !Directory.Exists(Path.Combine(folder, StagingName))) return;
         bool modelOnly = File.ReadAllText(marker).Trim() == "model";
         if (TrySwap(folder, modelOnly)) File.Delete(marker);
+    }
+
+    /// <summary>
+    /// Holds <paramref name="folder"/> for one install: a lock file no other process can open while it is held (two
+    /// windows of the app, or the app and its service, would otherwise write the same download and staging folders).
+    /// Null when another process holds it. The file goes when it is closed; one left by a crash is not locked.
+    /// </summary>
+    public static IDisposable? TryLockFolder(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return new FileStream(Path.Combine(folder, LockName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1,
+                    FileOptions.DeleteOnClose);
+            }
+            // Held by another process: a sharing (or lock) violation.
+            catch (IOException e) when ((e.HResult & 0xFFFF) is 32 or 33) { return null; }
+            // The last holder's file is still being deleted (a scanner kept a handle open): a moment later it is gone.
+            catch (UnauthorizedAccessException) when (attempt < 10) { Thread.Sleep(100); }
+            // No file may be made in the folder itself (a drive root allows only subfolders): installs as before, unlocked.
+            catch (UnauthorizedAccessException) { return NoLock.Instance; }
+        }
+    }
+
+    private sealed class NoLock : IDisposable
+    {
+        public static readonly NoLock Instance = new();
+        public void Dispose() { }
+    }
+
+    /// <summary>True when <paramref name="release"/> (its pack and library release) is staged in <paramref name="folder"/>
+    /// for the next start.</summary>
+    public static bool IsStaged(string folder, SemanticPackRelease release)
+    {
+        try
+        {
+            string info = Path.Combine(folder, StagingName, SemanticPackLocation.ModelDirName, SemanticPackLocation.PackInfoName);
+            if (!File.Exists(Path.Combine(folder, PendingMarker)) || !File.Exists(info)) return false;
+            var staged = JsonSerializer.Deserialize(File.ReadAllText(info), SemanticJsonContext.Default.PackInfoJson);
+            return staged != null && staged.pack == release.Pack && string.Equals(staged.library, release.Library, StringComparison.Ordinal);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return false; }
     }
 
     /// <summary>The installer's own work folders in <paramref name="folder"/> (downloads, staging, old pack).</summary>

@@ -61,7 +61,8 @@ public sealed class SemanticSearchLibrary : IDisposable
     {
         _http = http;
         _fts = fts;
-        SemanticPackInstaller.ApplyPending(SemanticPackLocation.AppFolder);
+        try { SemanticPackInstaller.ApplyPending(SemanticPackLocation.AppFolder); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // tried again at the next start
     }
 
     /// <summary>
@@ -288,6 +289,10 @@ public sealed class SemanticSearchLibrary : IDisposable
 
     public SemanticPackProgress Progress => _progress;
 
+    /// <summary>Another window of the app is installing into the same folder: this install waits for it (then usually
+    /// finds the pack up to date). Cancel stops the wait.</summary>
+    public const string BusyElsewherePhase = "busyElsewhere";
+
     /// <summary>Starts downloading the newest pack for the library (no-op while one runs).</summary>
     public void StartInstall(string dbPath)
     {
@@ -311,6 +316,10 @@ public sealed class SemanticSearchLibrary : IDisposable
                     var newest = SemanticPackReleases.NewestFor(_releases!, dbRelease);
                     if (newest == null) { Report(new SemanticPackProgress { Phase = "none" }); return; }
                     string folder = FolderFor(dbPath);
+                    using var gate = await WaitForFolderAsync(folder, ct).ConfigureAwait(false);
+                    // Another window staged this very pack for the next start: not downloaded again.
+                    if (SemanticPackInstaller.IsStaged(folder, newest))
+                    { Report(new SemanticPackProgress { Phase = "staged", Tag = newest.Tag, NeedsRestart = true }); return; }
                     var installed = SemanticPackLocation.Find(dbPath, folder);
                     if (!SemanticPackReleases.IsNewer(newest, installed, dbRelease)) { Report(new SemanticPackProgress { Phase = "uptodate", Tag = newest.Tag }); return; }
                     bool inUse;
@@ -355,6 +364,8 @@ public sealed class SemanticSearchLibrary : IDisposable
             string folder = otzaria ? OtzariaSemanticPack.Root(dbPath) : FolderFor(dbPath);
             var pack = otzaria ? OtzariaSemanticPack.Status(dbPath) : SemanticPackLocation.Find(dbPath, folder);
             if (!CanRemove(dbPath, pack)) throw new InvalidOperationException("This semantic pack belongs to another app and is not removed here");
+            using var gate = SemanticPackInstaller.TryLockFolder(folder)
+                ?? throw new InvalidOperationException("A semantic pack download is running in another window of the app");
             string[] dirs = otzaria
                 ? [OtzariaSemanticPack.VectorsDir(dbPath), OtzariaSemanticPack.DownloadDir(dbPath),
                     .. OtzariaSemanticModel.All.Select(m => OtzariaSemanticPack.ModelDir(dbPath, m))]
@@ -388,6 +399,7 @@ public sealed class SemanticSearchLibrary : IDisposable
     private async Task InstallOtzariaAsync(string dbPath, CancellationToken ct)
     {
         OtzariaSemanticPack.RefuseAnotherAppsSet(dbPath);
+        using var gate = await WaitForFolderAsync(OtzariaSemanticPack.Root(dbPath), ct).ConfigureAwait(false);
         var release = await OtzariaSemanticPack.FindAsync(_http, OtzariaSemanticPack.LibraryVersion(dbPath),
             OtzariaSemanticPack.WantedModels(dbPath), ct).ConfigureAwait(false);
         if (release != null) release = await OtzariaSemanticPack.WithDeltaChainAsync(_http, dbPath, release, ct).ConfigureAwait(false);
@@ -400,6 +412,17 @@ public sealed class SemanticSearchLibrary : IDisposable
         CloseSearcher();
         await OtzariaSemanticPack.InstallAsync(_http, dbPath, release, () => _fts()?.CloseOtzariaVectors(), Report, ct)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>The folder's install lock; while another window holds it, reports <see cref="BusyElsewherePhase"/> and waits.</summary>
+    private async Task<IDisposable> WaitForFolderAsync(string folder, CancellationToken ct)
+    {
+        for (bool told = false; ; told = true)
+        {
+            if (SemanticPackInstaller.TryLockFolder(folder) is { } gate) return gate;
+            if (!told) Report(new SemanticPackProgress { Phase = BusyElsewherePhase });
+            await Task.Delay(2000, ct).ConfigureAwait(false);
+        }
     }
 
     private void CloseSearcher()

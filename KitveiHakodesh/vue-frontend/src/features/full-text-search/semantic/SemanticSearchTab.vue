@@ -22,7 +22,7 @@ const status = ref<SemanticSearchStatus | null>(null)
 const progress = ref<SemanticPackProgress | null>(null)
 const message = ref('')
 const removeMessage = ref('')
-const busy = computed(() => ['listing', 'downloading', 'verifying', 'unpacking'].includes(progress.value?.phase ?? ''))
+const busy = computed(() => ['listing', 'busyElsewhere', 'downloading', 'verifying', 'unpacking'].includes(progress.value?.phase ?? ''))
 
 function mb(bytes: number): string {
   if (bytes < 0) return '?'

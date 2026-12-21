@@ -136,7 +136,8 @@
       "cancelled": "Cancelled",
       "uptodate": "Up to date",
       "removed": "Removed",
-      "none": "No pack for this library release"
+      "none": "No pack for this library release",
+      "busyElsewhere": "Waiting for the download running in another window of the app…"
     },
     "consent": "Send my grades to Pardes's feedback service",
     "send": "Send now ({n})",

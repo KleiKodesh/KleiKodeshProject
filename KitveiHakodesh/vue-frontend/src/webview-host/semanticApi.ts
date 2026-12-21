@@ -8,7 +8,7 @@ import type { BookSelectionRule, FtsSnippetText } from './seforimApi'
 import type { FullTextSearchResult } from '@/features/full-text-search/fullTextSearchTypes'
 
 export interface SemanticPackProgress {
-  /** idle, listing, downloading, verifying, unpacking, staged, installed, failed, cancelled, uptodate, none */
+  /** idle, listing, downloading, verifying, unpacking, staged, installed, failed, cancelled, uptodate, none, busyElsewhere */
   phase: string
   done: number
   total: number
