@@ -8,7 +8,9 @@ using SeforimSearch.Engine;
 //        SemanticSearchCheck pardes-joint <folder with pardes-model and pardes.vec.lucene> <ref.json of joint_reference.py>
 //        SemanticSearchCheck pardes-beside <Pardes's databases folder> <seforim.db of another library> <queries.txt> (CI only: deletes lines of that db)
 //        SemanticSearchCheck otzaria-find <model> <version>... (GH_TOKEN for the API reference)
+//        SemanticSearchCheck knn-parity <pardes.vec.lucene folder> <vectors.f32> (the C# Pardes reader against the Rust one)
 //        SemanticSearchCheck journey <new-user | apps | otzaria> <he fullTextSearch.json> ... (CI only: writes the other apps' folders in %AppData%)
+if (args.Length > 0 && args[0] == "knn-parity") return KnnParityCheck.Run(Path.GetFullPath(args[1]), args[2]);
 if (args.Length > 0 && args[0] == "journey") return await JourneyCheck.Run(args[1], args[2..]);
 if (args.Length > 0 && args[0] == "journey-child") return await JourneyCheck.Child(args[1], long.Parse(args[2]));
 if (args.Length > 0 && args[0] == "embed-dump") return EmbedDump(args[1], args[2], args[3], args[4]);

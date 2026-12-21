@@ -185,6 +185,41 @@ jobs:
           & $exe.FullName pardes-beside $env:PARDES_DIR (Join-Path $env:RUNNER_TEMP 'zayit/seforim.db') KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt
           exit $LASTEXITCODE
 
+  # The C# Pardes reader (KitveiHakodesh.Semantic/Pardes) against the Rust one at the engine pin, on Pardes's
+  # real pack in one process: identical hits (ids, order, bit-equal scores), InfoJson, and timings side by side.
+  pardes-knn-parity:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build
+        shell: pwsh
+        run: dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
+
+      - name: Pardes's vectors
+        shell: pwsh
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'pack7'
+          gh release download semantic-f2-7-v3-20261012193827 -R efrul/Pardes -D $dir -p pardes.vec.lucene.zip
+          if ($LASTEXITCODE -ne 0) { throw 'pack download failed' }
+          $zip = Join-Path $dir 'pardes.vec.lucene.zip'
+          [IO.Compression.ZipFile]::ExtractToDirectory($zip, $dir); Remove-Item $zip
+          $index = Get-ChildItem $dir -Recurse -Filter 'segments_*' | Select-Object -First 1
+          "INDEX_DIR=$($index.DirectoryName)" >> $env:GITHUB_ENV
+
+      - name: Parity
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
+          & $exe.FullName knn-parity $env:INDEX_DIR KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/vectors.f32
+          exit $LASTEXITCODE
+
   # End to end on an Otzaria library (the KHS seforim-db mirror): full-text index, Otzaria's model and vectors
   # installed the way the app does, then searches.
   # merged: also attaches a small extra library (books cut from the same DB), so the index is a merged one.
