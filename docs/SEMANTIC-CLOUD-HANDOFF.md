@@ -13,6 +13,9 @@ finished, never reported as done.
   `KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SemanticSearch/`.
 
 ## User decisions (binding)
+- SeforimSemanticSearch (Otzaria/SeforimSemanticSearch, submodule engine/SeforimSemanticSearch) is the future semantic
+  library for Otzaria and KitveiHakodesh; self-sufficient, never edited by us. Planned: a lock so both apps can use
+  the same semantic data at once - remind the user when semantic work resumes.
 - The engine is a drop-in replacement for Otzaria's semantic search: exact same functionality and usage as
   otzaria_search_engine 7.6.1 `SemanticEngineBackend`; generic API; Dart as complete as C#; C# binds only what
   the app uses.

@@ -7,7 +7,7 @@ publish = false
 # real document batches through the engine's add_batch so perf can show where the Rust time goes.
 
 [dependencies]
-seforim-engine = { path = "../../../code/KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/seforim-engine" }
+seforim-engine = { path = "../../../code/KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/engine/seforim-engine" }
 
 [profile.release]
 debug = true
