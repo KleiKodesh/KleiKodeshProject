@@ -344,6 +344,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $s = $d.Sections
     }, texts)
     await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(0))
     await page.waitForTimeout(1500)
+    await waitFor('laid out at the start', async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 60_000)
     const one = await where(['פסקה לפני הכותרת 2', 'כותרת שנשמרת עם הטבלה', 'טבלה1 שורה 0 ', 'טבלה1 שורה 39 '])
     log(`TABLEKEEP case1 ${JSON.stringify(one)}`)
     const before = one.out['פסקה לפני הכותרת 2'][0], title = one.out['כותרת שנשמרת עם הטבלה'][0], first = one.out['טבלה1 שורה 0 '][0], last = one.out['טבלה1 שורה 39 '][0]
