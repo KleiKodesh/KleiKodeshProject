@@ -11,12 +11,12 @@ describe('buildFlow: keep-with-next tables', () => {
     return container.querySelector('[data-block="0"]')!.classList
   }
   it('every row\'s first cell keeps: the table keeps', () => {
-    expect(classesOf('<table><tr><td><p data-keep-next>a</p></td><td><p>b</p></td></tr></table>').contains('paged-keep-next')).toBe(true)
+    expect(classesOf('<table><tr><td><p data-keep-next data-keep-next-direct>a</p></td><td><p>b</p></td></tr></table>').contains('paged-keep-next')).toBe(true)
   })
   it('a row whose first cell does not keep: the table does not', () => {
-    expect(classesOf('<table><tr><td><p data-keep-next>a</p></td></tr><tr><td><p>b</p></td></tr></table>').contains('paged-keep-next')).toBe(false)
+    expect(classesOf('<table><tr><td><p data-keep-next data-keep-next-direct>a</p></td></tr><tr><td><p>b</p></td></tr></table>').contains('paged-keep-next')).toBe(false)
   })
-  const K = '<p data-keep-next>a</p>', N = '<p>b</p>'
+  const K = '<p data-keep-next data-keep-next-direct>a</p>', N = '<p>b</p>'
   const keeps = (html: string) => classesOf(html).contains('paged-keep-next')
   const row = (first: string, attributes = '') => `<tr${attributes}><td>${first}</td><td>${N}</td></tr>`
   it('a repeated header row is not asked (AreAllRowsKeepWithNext from GetFirstNonHeadlineRow)', () => {
@@ -43,6 +43,15 @@ describe('buildFlow: keep-with-next tables', () => {
     const nested = `<table><tr><td>${K}</td></tr></table>`
     buildFlow(container, [{ index: 0, html: `<table>${row(K)}${row(N)}${row(`<div style="max-height:9pt">${K}</div>`)}<tr><td>${N}${nested}</td></tr></table>` }], [DEFAULT_SECTION], { block: 0, offset: 0, y0: 0 })
     const rows = [...container.querySelectorAll('tr')].map(tr => tr.classList.contains('paged-row-keep'))
-    expect(rows).toEqual([true, false, true, false, false])
+    expect(rows).toEqual([true, false, true, false, false])   // the last row: never (its keep would pass up to the table)
+  })
+  it('a keep from the style only (no data-keep-next-direct): the table does not keep (bCheckParents=false)', () => {
+    expect(keeps(`<table>${row('<p data-keep-next>a</p>')}</table>`)).toBe(false)
+  })
+  it('only the last row keeps: neither the table nor its last row keeps with the text after it', () => {
+    const container = document.createElement('div')
+    buildFlow(container, [{ index: 0, html: `<table>${row(N)}${row(K)}</table>` }, { index: 1, html: N }], [DEFAULT_SECTION], { block: 0, offset: 0, y0: 0 })
+    expect(container.querySelector('[data-block="0"]')!.classList.contains('paged-keep-next')).toBe(false)
+    expect(container.querySelectorAll('tr.paged-row-keep').length).toBe(0)
   })
 })
