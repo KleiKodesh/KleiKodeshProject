@@ -194,9 +194,11 @@ jobs:
           $zayit = Join-Path $env:APPDATA 'io.github.kdroidfilter.seforimapp\databases'
           New-Item -ItemType Directory -Force $zayit | Out-Null
           New-Item -ItemType HardLink -Path (Join-Path $zayit 'seforim.db') -Target 'C:\journeys-lib\zayit\seforim.db' | Out-Null
-          Set-Content -NoNewline (Join-Path $zayit 'release_info.txt') $env:ZAYIT_RELEASE
-          Get-ChildItem -Force $zayit | Format-Table Name, Length, LastWriteTime | Out-String -Width 200
-          "release_info.txt: [$(Get-Content -Raw (Join-Path $zayit 'release_info.txt'))]"
+          # Run 50900512314: no release_info.txt right after Set-Content wrote it (cause not found): written with .NET and read back.
+          $info = Join-Path $zayit 'release_info.txt'
+          [IO.File]::WriteAllText($info, $env:ZAYIT_RELEASE)
+          if ([IO.File]::ReadAllText($info) -ne $env:ZAYIT_RELEASE) { throw "release_info.txt not written: $info" }
+          Get-ChildItem -Force $zayit | ForEach-Object { "$($_.Name)  $($_.Length)" }
 
       - name: Run the semantic scenario
         timeout-minutes: 75
