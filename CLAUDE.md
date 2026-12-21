@@ -67,6 +67,18 @@ list into memory to then serve windows from it - that is NOT lazy loading, do no
 Small metadata (counts, ids) may be fetched when needed, but nothing may rely on holding the whole
 data set. If a full read is truly unavoidable for one feature (e.g. a search), say so plainly up front.
 
+# Two sources of truth: VS Code and LibreOffice (VITAL CANON, user 2026-12-21)
+
+- Every editor, viewer, layout or docx change, and anything else where VS Code or LibreOffice has an
+  answer, is checked against the REAL source, read in full along the whole path, BEFORE design or
+  code: VS Code (github.com/microsoft/vscode) for editing, rendering and speed; LibreOffice
+  (github.com/LibreOffice/core, sw/...) for pages, layout, docx and Word semantics.
+  Never from memory or a guess; cite file:function in code comments and reports.
+- Every session follows this unreminded: each subagent brief states it, and each QA review treats a
+  citation not actually read in this session as a finding.
+- Speed and efficiency in all code: the editor as fast as VS Code / Monaco, measured side by side
+  with Monaco in the same GitHub Actions run, never assumed.
+
 # Do what was asked; claim only what was checked (VITAL, user 2026-12-11)
 
 - Do what the user asked. Never swap in another design on your own (e.g. a port instead of the
