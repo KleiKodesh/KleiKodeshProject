@@ -195,6 +195,8 @@ jobs:
           New-Item -ItemType Directory -Force $zayit | Out-Null
           New-Item -ItemType HardLink -Path (Join-Path $zayit 'seforim.db') -Target 'C:\journeys-lib\zayit\seforim.db' | Out-Null
           Set-Content -NoNewline (Join-Path $zayit 'release_info.txt') $env:ZAYIT_RELEASE
+          Get-ChildItem -Force $zayit | Format-Table Name, Length, LastWriteTime | Out-String -Width 200
+          "release_info.txt: [$(Get-Content -Raw (Join-Path $zayit 'release_info.txt'))]"
 
       - name: Run the semantic scenario
         timeout-minutes: 75
@@ -208,8 +210,8 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
-          Get-ChildItem -Force (Join-Path $env:APPDATA 'io.github.kdroidfilter.seforimapp\databases') | Format-Table Name, Length, LastWriteTime | Out-String -Width 200
-          "release_info.txt: [$(Get-Content -Raw (Join-Path $env:APPDATA 'io.github.kdroidfilter.seforimapp\databases\release_info.txt'))]"
+          Get-ChildItem -Force -Recurse (Join-Path $env:APPDATA 'io.github.kdroidfilter.seforimapp') -ErrorAction Continue | ForEach-Object { "$($_.FullName)  $($_.Length)  $($_.LastWriteTime)" }
+          Get-ChildItem -Force -Recurse $env:APPDATA -Filter release_info.txt -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName)  $($_.LastWriteTime): [$(Get-Content -Raw $_.FullName)]" }
 
       - uses: actions/upload-artifact@v4
         if: always()
