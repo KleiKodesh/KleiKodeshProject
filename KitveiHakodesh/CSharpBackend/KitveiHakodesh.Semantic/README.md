@@ -10,7 +10,7 @@ a0979552), behaviour identical, proved by Rust-vs-C# parity legs in `semantic-se
   parity leg `pardes-knn-parity`. App call sites not switched yet.
 - `Otzaria/`: Otzaria's vector sets as Otzaria 7.6.1 leaves them. Reader + set + exact scan ported (`Oxv`, `VectorSet`,
   `VectorScan`, `Kernel`); parity leg `oxv-parity` (synthetic sets, three codecs) and the otzaria job's "Vector set
-  parity" step (real Meivin / Daas sets): identical dumps. Resolver, search, install, compact: not ported yet.
+  parity" step (real Meivin / Daas sets): identical dumps. Resolver + search (`OtzariaLineSearcher`, on `ChunkKeys/`) ported for Meivin and Daas; parity in the otzaria job (Check step: meivin, daas, merged). Install, compact: not ported yet.
 - `ChunkKeys/`: Otzaria's chunk keys per line (port of the engine's chunker) in their own store file beside the app
   (path from the caller), built from seforim.db book by book; parity leg `chunk-key-parity`. App call sites not
   switched yet.

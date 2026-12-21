@@ -188,7 +188,12 @@ public static class OtzariaChunker
 
     /// <summary>chunker.rs <c>book_lines</c>, and the book's <c>textHash</c> (fingerprint.rs
     /// <c>book_content_fingerprint</c>: FNV-1a over the same joined text; 0 = none).</summary>
-    internal static List<BookLine> BookLines(IReadOnlyList<ChunkKeyRow> rows, out ulong textHash)
+    internal static List<BookLine> BookLines(IReadOnlyList<ChunkKeyRow> rows, out ulong textHash) =>
+        BookLinesFrom(rows, 0, out textHash);
+
+    /// <summary>chunker.rs <c>book_lines_from</c>: rows further in their book, <c>rows[0]</c> at book line
+    /// <paramref name="firstLine"/> (a BOM is stripped only at line 0; sections counted from <c>rows[0]</c>).</summary>
+    internal static List<BookLine> BookLinesFrom(IReadOnlyList<ChunkKeyRow> rows, long firstLine, out ulong textHash)
     {
         var result = new List<BookLine>(rows.Count);
         textHash = 0;
@@ -198,7 +203,7 @@ public static class OtzariaChunker
         foreach (var row in rows) notes.AddRange(row.Notes);
         bool hasNotes = notes.Count > 0;
         int nextNote = 0;
-        long textLine = 0;
+        long textLine = firstLine;
         bool firstRowBom = false, hasDataUri = false;
         var text = new StringBuilder();
         var rowOfLine = new List<int>(rows.Count);
@@ -208,7 +213,7 @@ public static class OtzariaChunker
             string s = Utf8.GetString(rows[r].Content);
             if (hasNotes)
             {
-                string rowText = r == 0 && s.Length > 0 && s[0] == '\uFEFF' ? s[1..] : s;
+                string rowText = r == 0 && firstLine == 0 && s.Length > 0 && s[0] == '\uFEFF' ? s[1..] : s;
                 long nextLine = textLine + 1 + Count(rowText, '\n');
                 Dictionary<long, List<ChunkKeyNote>>? bookNotes = null;
                 while (nextNote < notes.Count && notes[nextNote].LineIndex < nextLine)
@@ -227,7 +232,7 @@ public static class OtzariaChunker
                 s = rehydrated ?? rowText;
             }
             if (s.Contains("data:", StringComparison.Ordinal)) hasDataUri = true;
-            firstRowBom |= r == 0 && s.Length > 0 && s[0] == '\uFEFF';
+            firstRowBom |= r == 0 && firstLine == 0 && s.Length > 0 && s[0] == '\uFEFF';
             string prepared = StripDataUrisForIndex(s);
             int pieces = 1 + Count(prepared, '\n');
             for (int k = 0; k < pieces; k++) rowOfLine.Add(r);

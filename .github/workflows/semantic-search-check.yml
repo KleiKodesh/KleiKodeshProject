@@ -440,6 +440,8 @@ jobs:
       - name: Check
         shell: pwsh
         run: |
+          # C# port part 3(c): resolver + search parity against the Rust path (meivin, daas, merged)
+          if ('${{ matrix.model }}' -ne 'app') { $env:RESOLVER_PARITY_STORE = Join-Path $env:RUNNER_TEMP 'chunk-keys/store' }
           $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
           $extra = @(); if ($env:EXTRA_LIB) { $extra = @($env:EXTRA_LIB) }
           & $exe.FullName otzaria ${{ matrix.model }} (Join-Path $env:RUNNER_TEMP 'otzaria/books/seforim.db') (Join-Path $env:RUNNER_TEMP 'fts-index') KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt @extra

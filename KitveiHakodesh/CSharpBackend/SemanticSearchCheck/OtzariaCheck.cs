@@ -97,6 +97,10 @@ static class OtzariaCheck
             if (own.Count > 0) Console.WriteLine($"{name}: median {own[own.Count / 2]:F0} ms, slowest {own[^1]:F0} ms");
         }
         SelfCheck(lib, dbPath, Fail);
+        // C# port part 3(c): the resolver and search against the Rust path, on this library and set (a merged
+        // index too: the C# store holds the main library only, the set's books)
+        if (Environment.GetEnvironmentVariable("RESOLVER_PARITY_STORE") is { Length: > 0 } store && !appChoice)
+            failures += ResolverParityCheck.Run(fts, dbPath, model, queriesFile, store);
         fts.Shutdown();
         Console.WriteLine(failures == 0 ? "ALL OK" : $"{failures} FAILED");
         return failures == 0 ? 0 : 1;

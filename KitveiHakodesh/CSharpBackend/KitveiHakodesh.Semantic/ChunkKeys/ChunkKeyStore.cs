@@ -11,6 +11,11 @@ public interface IChunkKeyLibrary
 
     /// <summary>One book's rows in <c>lineIndex, id</c> order with their notes; empty for a book without lines.</summary>
     IReadOnlyList<ChunkKeyRow> RowsOfBook(long bookId);
+
+    /// <summary>Rows <paramref name="firstRow"/> .. <paramref name="firstRow"/> + <paramref name="count"/> of one book
+    /// (same order as <see cref="RowsOfBook(long)"/>, cut at its end): the resolver's windowed read of the rows it
+    /// recomputes keys from (a library over seforim.db reads only those rows).</summary>
+    IReadOnlyList<ChunkKeyRow> RowsOfBook(long bookId, int firstRow, int count);
 }
 
 /// <summary>Rows of one book as stored: per row its line id and its Otzaria lines (newline pieces), per piece the

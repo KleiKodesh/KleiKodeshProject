@@ -205,6 +205,13 @@ internal static class ChunkKeyParityCheck
     {
         public IReadOnlyList<long> BookIds() => books;
         public IReadOnlyList<ChunkKeyRow> RowsOfBook(long bookId) => rows(bookId);
+        // the check's corpus reads a book whole: sliced here (the app's library reads the rows alone)
+        public IReadOnlyList<ChunkKeyRow> RowsOfBook(long bookId, int firstRow, int count)
+        {
+            var all = rows(bookId);
+            int start = Math.Min(firstRow, all.Count);
+            return [.. all.Skip(start).Take(Math.Min(count, all.Count - start))];
+        }
     }
 
     /// <summary>The store over a whole library against the engine's keys of every book.</summary>
