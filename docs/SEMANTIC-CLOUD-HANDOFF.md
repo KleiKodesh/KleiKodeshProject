@@ -9,9 +9,15 @@ release readiness) are DONE; this file lists what is left.
 - App: KleiKodesh/KleiKodeshProject (this repo). Engine = submodule
   `KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine` = **Otzaria/SeforimSearchEngine** (moved and renamed;
   the old KleiKodesh/SeforimLibrarySearchEngine address redirects). Attach it with push access.
-- Engine layout (bf71683): `engine/` generic core (full-text engine, engine-ffi, thin C# and Dart bindings under
-  `engine/bindings/`), `otzaria/` only-Otzaria, `kitveihakodesh/` only-KitveiHakodesh, `semantic/` = the OLD
-  semantic code, kept until the C# port below is proven. Read the engine's README, CLAUDE.md, CONTRIBUTING.md.
+- Engine layout (909fc41, the user's design, binding): `engine/` = Rust engine only (hebrew-fts, seforim-engine,
+  test-support, user-docs, submodules tantivy + SeforimSemanticSearch); `bindings/` = the C wrapper API
+  (`bindings/c/engine-ffi`, `bindings/c/semantic-ffi`) + the C# and Dart APIs (`bindings/csharp`, `bindings/dart`);
+  `otzaria/lib` (Otzaria's code for the engine: Dart seforim_search_sqlite + otzaria-compat) and `otzaria/demo`;
+  `kitveihakodesh/lib` (SeforimSearch.SeforimDb) and `kitveihakodesh/demo` (SeforimSearch.Demo). The demos double
+  as each side's test project. Folder names are plain and language-agnostic (`lib`, `demo`); the user rejected
+  `code`, `src`, `library` and project-named folders. MORE RESTRUCTURING IS COMING from the user: ask what, do it
+  fast, push each step to engine master right away so the user sees it live in the repo (speed over waiting on CI).
+  `semantic/` = the OLD semantic code, kept until the C# port below is proven, then deleted. Read the engine's README, CLAUDE.md, CONTRIBUTING.md.
 - SeforimSemanticSearch (Otzaria/SeforimSemanticSearch) = the FUTURE semantic library for Otzaria and
   KitveiHakodesh; submodule `engine/SeforimSemanticSearch`, integrated opt-in in `engine/semantic-ffi`
   (5a63a01); self-sufficient, never edited by us.
@@ -59,6 +65,31 @@ The user asked for this explicitly: it overrides the general limits on subagent 
   design. You decide; ask the user only true user decisions. True blockers: note in one line and keep going.
 - Commit and push periodically: each finished, reviewed piece goes to master right away.
 - Report to the user in short notices only; finished, verified results.
+
+## State at the cloud handoff (2026-12-21, ~22:45 Jerusalem) - do these first
+- Engine restructure pushed as 909fc41 (QA: no broken paths; CI not checked). Follow-ups: `bindings/dart/README.md:8`
+  still lists `seforim_search_sqlite/` under bindings/dart (now otzaria/lib); the app may reference old engine paths
+  (engine/bindings/..., kitveihakodesh/csharp/...): grep and fix them when the app pin moves (our Otzaria copy stays
+  on 58de2e5: leave it). Check engine CI (ci.yml, native-windows) on 909fc41 and fix what fails.
+- Task 2 (resolver) is on app master as 5efdb09a1 (WIP branch deleted) but NOT verified: run a verifier (line by line
+  vs Rust: Repeats budget, MovedPlaces/FairPlaces, CompleteWindowSpans, BalancedContextText, DaasCleaner, penalty
+  defaults, moved-text pass order book-id vs Rust index order, row-alone notes) and read the "resolver parity:" lines
+  of the otzaria meivin/daas/merged jobs (Semantic search check runs 50886024246 / 50885990980, running at handoff).
+  `IChunkKeyLibrary.RowsOfBook` must become a real windowed seforim.db read in the app (Part 5).
+  Branch check 50886037260 failed only in vitest (task 8, not ours).
+- Task 3 (install): branch `wip/semantic-port-install-2` (2beb1722f, on 31c3c0a3d). Builds locally; Writer.cs,
+  Compact.cs, Verify.cs, per-OS disk-full check, Unix flock, parity harness (oxv-ref install_parity.rs +
+  OxvInstallParityCheck.cs) written. NOTHING run, no QA. Left: QA; add the semantic-search-check.yml job (synthetic
+  chain per codec f32/i8vec/rot; real chain otzaria-vectors-a31f7627 v43 base from release
+  vectors-qa491-windows-v43-20261212161059 + v43-v44 delta from vectors-qa491-windows-delta-v44-20261218123905;
+  cross-process lock both ways expecting busy; disk-full on a small diskpart VHD expecting no_space); iterate until
+  identical; rebase; push master; delete wip/semantic-port-install and -2.
+- Task 6 (combined search): engine branch `wip/combined-search-2` (324baa4, on 3154465), NOT rebased onto 909fc41
+  (conflicts: AGENTS.md, CLAUDE.md, the ABI line in bindings/c/engine-ffi/src/lib.rs; new files must move to
+  bindings/c/semantic-ffi/src/combined.rs, bindings/csharp/.../Semantic/CombinedSearch.cs,
+  bindings/dart/.../sss/combined.dart; ci.yml paths). Local: Rust lib tests 5/5, C# semantic tests pass, check_sync ok
+  at ABI 67 (all three bumped; the app has no own expected value). Left: rebase, dart test + dart analyze, QA, push
+  engine master, CI on 3 OSes, README item still flipped, delete wip/combined-search and -2.
 
 ## Tasks, in order (state 2026-12-21)
 1. Done on master: Query/ (parity job `query-parity`), Pardes/ (`pardes-knn-parity`), Otzaria/ vector set
