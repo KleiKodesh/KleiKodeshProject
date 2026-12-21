@@ -306,9 +306,9 @@ jobs:
           exit $LASTEXITCODE
 
   # The C# Otzaria chunker and chunk-key store (KitveiHakodesh.Semantic/ChunkKeys) against the engine's own
-  # chunker at the pin (chunkkey-ref: seforim-vectors book_column_values = what BookChunkKeys writes into the
-  # full-text index): generated books, then the store built from the real seforim.db equal for every book,
-  # with build, compute and read timings.
+  # code at the pin (chunkkey-ref: every column BookChunkKeys writes into the full-text index: chunk_key,
+  # line_hash, line_check, window_keys, text_hash): generated books, then the store built from the real
+  # seforim.db equal for every book, with build, compute and read timings.
   chunk-key-parity:
     runs-on: windows-latest
     timeout-minutes: 120
@@ -322,6 +322,7 @@ jobs:
         run: |
           dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --version
           cargo build --release --manifest-path KitveiHakodesh/CSharpBackend/SemanticSearchCheck/chunkkey-ref/Cargo.toml
           exit $LASTEXITCODE
 

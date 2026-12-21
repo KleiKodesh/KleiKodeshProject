@@ -13,16 +13,16 @@ public interface IChunkKeyLibrary
     IReadOnlyList<ChunkKeyRow> RowsOfBook(long bookId);
 }
 
-/// <summary>One book's keys as stored: per row its line id and its keys (one per newline piece).</summary>
+/// <summary>Rows of one book as stored: per row its line id and its Otzaria lines (newline pieces), per piece the
+/// columns <c>BookChunkKeys</c> writes (see <see cref="ChunkKeyColumns"/>); offsets are relative to this read.</summary>
 public sealed class ChunkKeyBook
 {
-    internal ChunkKeyBook(long bookId, int firstRow, long[] lineIds, int[] keyOffsets, ulong[] keys)
+    internal ChunkKeyBook(long bookId, int firstRow, long[] lineIds, ChunkKeyColumns columns)
     {
         BookId = bookId;
         FirstRow = firstRow;
         LineIds = lineIds;
-        KeyOffsets = keyOffsets;
-        Keys = keys;
+        Columns = columns;
     }
 
     public long BookId { get; }
@@ -30,11 +30,12 @@ public sealed class ChunkKeyBook
     public int FirstRow { get; }
     /// <summary>Each row's line id, in <c>lineIndex, id</c> order.</summary>
     public long[] LineIds { get; }
-    /// <summary>Row <c>i</c>'s keys are <c>Keys[KeyOffsets[i] .. KeyOffsets[i + 1]]</c> (offsets relative to this read).</summary>
-    public int[] KeyOffsets { get; }
-    public ulong[] Keys { get; }
+    /// <summary>The rows' columns; <c>TextHash</c> is the whole book's.</summary>
+    public ChunkKeyColumns Columns { get; }
     public int RowCount => LineIds.Length;
-    public ReadOnlySpan<ulong> KeysOfRow(int i) => Keys.AsSpan(KeyOffsets[i], KeyOffsets[i + 1] - KeyOffsets[i]);
+    /// <summary>Row <c>i</c>'s <c>chunk_key</c> values, one per piece.</summary>
+    public ReadOnlySpan<ulong> KeysOfRow(int i) =>
+        Columns.ChunkKeys.AsSpan(Columns.PieceOffsets[i], Columns.PieceOffsets[i + 1] - Columns.PieceOffsets[i]);
 }
 
 /// <summary>Progress of a store build.</summary>
@@ -46,31 +47,37 @@ public readonly record struct ChunkKeyBuildProgress(int BooksDone, int BooksTota
 /// book by book (<see cref="Build"/>: crash-safe, cancellable, with progress), read lazily: the directory of
 /// books (ids and offsets) on open, then only the rows a search asks for, by seek.
 /// <para>Format (little-endian): header <c>"KHCK"</c>, u32 version, u64 recipe identity, u32 identity length,
-/// library identity (UTF-8), u32 book count, u64 directory offset; per book a block: i64 line ids (rows),
-/// u32 key offsets (rows + 1, from the block's first key), u64 keys; at the end the directory sorted by book id:
-/// (i64 book id, i64 block offset, i32 rows, i32 keys).</para>
+/// library identity (UTF-8), u32 book count, u64 directory offset; per book a block of R rows, P pieces, W window
+/// keys: i64 line ids [R], i32 piece offsets [R + 1], u64 chunk keys [P], u64 line hashes [P], u32 line checks [P],
+/// i32 window offsets [P + 1], u64 window keys [W]; at the end the directory sorted by book id: (i64 book id,
+/// i64 block offset, i32 R, i32 P, i32 W, i32 0, u64 text hash).</para>
 /// </summary>
 public sealed class ChunkKeyStore : IDisposable
 {
     private const uint Magic = 0x4B43484B; // "KHCK"
-    private const uint Version = 1;
-    private const int DirEntry = 24;
+    private const uint Version = 2;
+    private const int DirEntry = 40;
 
     private readonly FileStream _file;
     private readonly long[] _bookIds;
     private readonly long[] _offsets;
     private readonly int[] _rows;
-    private readonly int[] _keys;
+    private readonly int[] _pieces;
+    private readonly int[] _windows;
+    private readonly ulong[] _textHashes;
     private readonly object _lock = new();
 
-    private ChunkKeyStore(FileStream file, string libraryIdentity, long[] bookIds, long[] offsets, int[] rows, int[] keys)
+    private ChunkKeyStore(FileStream file, string libraryIdentity, long[] bookIds, long[] offsets, int[] rows, int[] pieces,
+        int[] windows, ulong[] textHashes)
     {
         _file = file;
         LibraryIdentity = libraryIdentity;
         _bookIds = bookIds;
         _offsets = offsets;
         _rows = rows;
-        _keys = keys;
+        _pieces = pieces;
+        _windows = windows;
+        _textHashes = textHashes;
     }
 
     /// <summary>The caller's identity of the library the keys were built from.</summary>
@@ -121,7 +128,9 @@ public sealed class ChunkKeyStore : IDisposable
             var ids = new long[books];
             var offsets = new long[books];
             var rows = new int[books];
-            var keys = new int[books];
+            var pieces = new int[books];
+            var windows = new int[books];
+            var textHashes = new ulong[books];
             long blockEnd = 20 + idLen + 12;
             for (int i = 0; i < books; i++)
             {
@@ -129,14 +138,16 @@ public sealed class ChunkKeyStore : IDisposable
                 ids[i] = BinaryPrimitives.ReadInt64LittleEndian(e);
                 offsets[i] = BinaryPrimitives.ReadInt64LittleEndian(e[8..]);
                 rows[i] = BinaryPrimitives.ReadInt32LittleEndian(e[16..]);
-                keys[i] = BinaryPrimitives.ReadInt32LittleEndian(e[20..]);
+                pieces[i] = BinaryPrimitives.ReadInt32LittleEndian(e[20..]);
+                windows[i] = BinaryPrimitives.ReadInt32LittleEndian(e[24..]);
+                textHashes[i] = BinaryPrimitives.ReadUInt64LittleEndian(e[32..]);
                 // blocks in order after the header, none past the directory
-                if ((i > 0 && ids[i] <= ids[i - 1]) || rows[i] < 0 || keys[i] < 0
+                if ((i > 0 && ids[i] <= ids[i - 1]) || rows[i] < 0 || pieces[i] < 0 || windows[i] < 0
                     || offsets[i] < blockEnd || offsets[i] > dirAt
-                    || BlockBytes(rows[i], keys[i]) > dirAt - offsets[i]) return Fail();
-                blockEnd = offsets[i] + BlockBytes(rows[i], keys[i]);
+                    || BlockBytes(rows[i], pieces[i], windows[i]) > dirAt - offsets[i]) return Fail();
+                blockEnd = offsets[i] + BlockBytes(rows[i], pieces[i], windows[i]);
             }
-            return new ChunkKeyStore(fs, identity, ids, offsets, rows, keys);
+            return new ChunkKeyStore(fs, identity, ids, offsets, rows, pieces, windows, textHashes);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -169,7 +180,8 @@ public sealed class ChunkKeyStore : IDisposable
             try { File.Delete(f); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
-    private static long BlockBytes(int rows, int keys) => rows * 8L + (rows + 1) * 4L + keys * 8L;
+    private static long BlockBytes(int rows, int pieces, int windows) =>
+        rows * 8L + (rows + 1) * 4L + pieces * 20L + (pieces + 1) * 4L + windows * 8L;
 
     /// <summary>The books the store holds, by id (ascending).</summary>
     public IReadOnlyList<long> BookIds => _bookIds;
@@ -192,41 +204,69 @@ public sealed class ChunkKeyStore : IDisposable
     {
         int at = Array.BinarySearch(_bookIds, bookId);
         if (at < 0) return null;
-        int rows = _rows[at];
+        int rows = _rows[at], pieces = _pieces[at], windows = _windows[at];
         firstRow = Math.Clamp(firstRow, 0, rows);
         count = Math.Clamp(count, 0, rows - firstRow);
         long block = _offsets[at];
-        var lineIds = new long[count];
-        var offsets = new int[count + 1];
-        ulong[] keys;
+        long pieceOffsAt = block + rows * 8L;
+        long chunkAt = pieceOffsAt + (rows + 1) * 4L;
+        long hashAt = chunkAt + pieces * 8L;
+        long checkAt = hashAt + pieces * 8L;
+        long winOffsAt = checkAt + pieces * 4L;
+        long winAt = winOffsAt + (pieces + 1) * 4L;
         lock (_lock)
         {
-            var idBytes = new byte[count * 8];
-            ReadAt(block + firstRow * 8L, idBytes);
-            for (int i = 0; i < count; i++) lineIds[i] = BinaryPrimitives.ReadInt64LittleEndian(idBytes.AsSpan(i * 8));
-            var offBytes = new byte[(count + 1) * 4];
-            ReadAt(block + rows * 8L + firstRow * 4L, offBytes);
-            int baseKey = BinaryPrimitives.ReadInt32LittleEndian(offBytes);
-            if (baseKey < 0 || baseKey > _keys[at]) return null;
-            for (int i = 0; i <= count; i++)
-            {
-                int o = BinaryPrimitives.ReadInt32LittleEndian(offBytes.AsSpan(i * 4));
-                if (o < baseKey + (i > 0 ? offsets[i - 1] : 0) || o > _keys[at]) return null;
-                offsets[i] = o - baseKey;
-            }
-            int n = offsets[count];
-            var keyBytes = new byte[n * 8];
-            ReadAt(block + rows * 8L + (rows + 1) * 4L + baseKey * 8L, keyBytes);
-            keys = new ulong[n];
-            for (int i = 0; i < n; i++) keys[i] = BinaryPrimitives.ReadUInt64LittleEndian(keyBytes.AsSpan(i * 8));
+            var lineIds = new long[count];
+            var b = ReadAt(block + firstRow * 8L, count * 8);
+            for (int i = 0; i < count; i++) lineIds[i] = BinaryPrimitives.ReadInt64LittleEndian(b.AsSpan(i * 8));
+            var pieceOffsets = ReadOffsets(pieceOffsAt + firstRow * 4L, count + 1, pieces, out int p0);
+            if (pieceOffsets == null) return null;
+            int pn = pieceOffsets[count];
+            var chunk = ReadU64(chunkAt + p0 * 8L, pn);
+            var hash = ReadU64(hashAt + p0 * 8L, pn);
+            var check = new uint[pn];
+            b = ReadAt(checkAt + p0 * 4L, pn * 4);
+            for (int i = 0; i < pn; i++) check[i] = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(i * 4));
+            var windowOffsets = ReadOffsets(winOffsAt + p0 * 4L, pn + 1, windows, out int w0);
+            if (windowOffsets == null) return null;
+            var win = ReadU64(winAt + w0 * 8L, windowOffsets[pn]);
+            return new ChunkKeyBook(bookId, firstRow, lineIds,
+                new ChunkKeyColumns(pieceOffsets, chunk, hash, check, windowOffsets, win, _textHashes[at]));
         }
-        return new ChunkKeyBook(bookId, firstRow, lineIds, offsets, keys);
     }
 
-    private void ReadAt(long position, byte[] buffer)
+    /// <summary>Offsets read at <paramref name="position"/>, made relative to the first; null unless they rise and
+    /// stay within <paramref name="max"/>.</summary>
+    private int[]? ReadOffsets(long position, int count, int max, out int first)
     {
+        var b = ReadAt(position, count * 4);
+        var offsets = new int[count];
+        first = BinaryPrimitives.ReadInt32LittleEndian(b);
+        int previous = first;
+        for (int i = 0; i < count; i++)
+        {
+            int o = BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(i * 4));
+            if (o < previous || o > max) return null;
+            offsets[i] = o - first;
+            previous = o;
+        }
+        return first < 0 ? null : offsets;
+    }
+
+    private ulong[] ReadU64(long position, int count)
+    {
+        var b = ReadAt(position, count * 8);
+        var v = new ulong[count];
+        for (int i = 0; i < count; i++) v[i] = BinaryPrimitives.ReadUInt64LittleEndian(b.AsSpan(i * 8));
+        return v;
+    }
+
+    private byte[] ReadAt(long position, int length)
+    {
+        var buffer = new byte[length];
         _file.Position = position;
         _file.ReadExactly(buffer);
+        return buffer;
     }
 
     public void Dispose() => _file.Dispose();
@@ -246,7 +286,7 @@ public sealed class ChunkKeyStore : IDisposable
         string? dirName = Path.GetDirectoryName(Path.GetFullPath(path));
         if (dirName != null) Directory.CreateDirectory(dirName);
         var books = library.BookIds().Distinct().OrderBy(b => b).ToArray();
-        var dir = new List<(long Id, long Offset, int Rows, int Keys)>(books.Length);
+        var dir = new List<(long Id, long Offset, int Rows, int Pieces, int Windows, ulong TextHash)>(books.Length);
         long totalRows = 0;
         try
         {
@@ -276,26 +316,28 @@ public sealed class ChunkKeyStore : IDisposable
                         batch.Add((books[next], rows));
                         next++;
                     }
-                    var keyed = new ulong[batch.Count][][];
+                    var keyed = new ChunkKeyColumns[batch.Count];
                     Parallel.For(0, batch.Count, new ParallelOptions { CancellationToken = ct },
-                        i => keyed[i] = OtzariaChunker.BookChunkKeys(batch[i].Rows));
+                        i => keyed[i] = OtzariaChunker.BookColumns(batch[i].Rows));
                     for (int b = 0; b < batch.Count; b++)
                     {
-                        var (id, offset, rowCount, keyCount) = WriteBlock(fs, batch[b].Id, batch[b].Rows, keyed[b]);
-                        dir.Add((id, offset, rowCount, keyCount));
-                        totalRows += rowCount;
+                        dir.Add(WriteBlock(fs, batch[b].Id, batch[b].Rows, keyed[b]));
+                        totalRows += batch[b].Rows.Count;
                     }
                     progress?.Report(new ChunkKeyBuildProgress(next, books.Length, totalRows));
                 }
                 ct.ThrowIfCancellationRequested();
                 long dirAt = fs.Position;
                 var entry = new byte[DirEntry];
-                foreach (var (id, offset, rowCount, keyCount) in dir)
+                foreach (var d in dir)
                 {
-                    BinaryPrimitives.WriteInt64LittleEndian(entry, id);
-                    BinaryPrimitives.WriteInt64LittleEndian(entry.AsSpan(8), offset);
-                    BinaryPrimitives.WriteInt32LittleEndian(entry.AsSpan(16), rowCount);
-                    BinaryPrimitives.WriteInt32LittleEndian(entry.AsSpan(20), keyCount);
+                    BinaryPrimitives.WriteInt64LittleEndian(entry, d.Id);
+                    BinaryPrimitives.WriteInt64LittleEndian(entry.AsSpan(8), d.Offset);
+                    BinaryPrimitives.WriteInt32LittleEndian(entry.AsSpan(16), d.Rows);
+                    BinaryPrimitives.WriteInt32LittleEndian(entry.AsSpan(20), d.Pieces);
+                    BinaryPrimitives.WriteInt32LittleEndian(entry.AsSpan(24), d.Windows);
+                    BinaryPrimitives.WriteInt32LittleEndian(entry.AsSpan(28), 0);
+                    BinaryPrimitives.WriteUInt64LittleEndian(entry.AsSpan(32), d.TextHash);
                     fs.Write(entry);
                 }
                 var tail = new byte[12];
@@ -317,28 +359,22 @@ public sealed class ChunkKeyStore : IDisposable
         }
     }
 
-    private static (long Id, long Offset, int Rows, int Keys) WriteBlock(Stream fs, long bookId, IReadOnlyList<ChunkKeyRow> rows, ulong[][] keys)
+    private static (long Id, long Offset, int Rows, int Pieces, int Windows, ulong TextHash) WriteBlock(
+        Stream fs, long bookId, IReadOnlyList<ChunkKeyRow> rows, ChunkKeyColumns c)
     {
         long offset = fs.Position;
-        int keyCount = 0;
-        foreach (var k in keys) keyCount = checked(keyCount + k.Length);
-        var buf = new byte[BlockBytes(rows.Count, keyCount)];
+        int p = c.ChunkKeys.Length, w = c.WindowKeys.Length;
+        var buf = new byte[BlockBytes(rows.Count, p, w)];
         var span = buf.AsSpan();
-        for (int i = 0; i < rows.Count; i++) BinaryPrimitives.WriteInt64LittleEndian(span[(i * 8)..], rows[i].LineId);
-        int at = rows.Count * 8, sum = 0;
-        for (int i = 0; i <= rows.Count; i++)
-        {
-            BinaryPrimitives.WriteInt32LittleEndian(span[(at + i * 4)..], sum);
-            if (i < rows.Count) sum += keys[i].Length;
-        }
-        at += (rows.Count + 1) * 4;
-        foreach (var row in keys)
-            foreach (ulong k in row)
-            {
-                BinaryPrimitives.WriteUInt64LittleEndian(span[at..], k);
-                at += 8;
-            }
+        int at = 0;
+        foreach (var r in rows) { BinaryPrimitives.WriteInt64LittleEndian(span[at..], r.LineId); at += 8; }
+        foreach (int o in c.PieceOffsets) { BinaryPrimitives.WriteInt32LittleEndian(span[at..], o); at += 4; }
+        foreach (ulong k in c.ChunkKeys) { BinaryPrimitives.WriteUInt64LittleEndian(span[at..], k); at += 8; }
+        foreach (ulong h in c.LineHashes) { BinaryPrimitives.WriteUInt64LittleEndian(span[at..], h); at += 8; }
+        foreach (uint k in c.LineChecks) { BinaryPrimitives.WriteUInt32LittleEndian(span[at..], k); at += 4; }
+        foreach (int o in c.WindowOffsets) { BinaryPrimitives.WriteInt32LittleEndian(span[at..], o); at += 4; }
+        foreach (ulong k in c.WindowKeys) { BinaryPrimitives.WriteUInt64LittleEndian(span[at..], k); at += 8; }
         fs.Write(buf);
-        return (bookId, offset, rows.Count, keyCount);
+        return (bookId, offset, rows.Count, p, w, c.TextHash);
     }
 }

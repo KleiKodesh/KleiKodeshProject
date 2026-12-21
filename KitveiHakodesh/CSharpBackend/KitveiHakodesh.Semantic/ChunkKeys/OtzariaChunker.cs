@@ -16,6 +16,13 @@ public sealed record ChunkKeyNote(long LineIndex, long CharPos, bool HasMarker, 
 /// notes (<c>lineIndex, noteIndex</c> order).</summary>
 public sealed record ChunkKeyRow(long LineId, byte[] Content, IReadOnlyList<ChunkKeyNote> Notes);
 
+/// <summary>One book's columns as <c>BookChunkKeys</c> writes them. Row <c>r</c>'s Otzaria lines (newline pieces)
+/// are <c>PieceOffsets[r] .. PieceOffsets[r + 1]</c>; per piece its <c>chunk_key</c> (0 = not embedded),
+/// <c>line_hash</c>, <c>line_check</c>, and its <c>window_keys</c> <c>WindowKeys[WindowOffsets[p] .. WindowOffsets[p + 1]]</c>;
+/// <c>TextHash</c> the book's <c>text_hash</c> (0 = none).</summary>
+public sealed record ChunkKeyColumns(int[] PieceOffsets, ulong[] ChunkKeys, ulong[] LineHashes, uint[] LineChecks,
+    int[] WindowOffsets, ulong[] WindowKeys, ulong TextHash);
+
 /// <summary>
 /// Otzaria's chunk keys per book line, ported step for step from the engine's Rust
 /// (SeforimLibrarySearchEngine <c>semantic/seforim-vectors/src/chunker.rs</c> at app pin a0979552:
@@ -43,22 +50,45 @@ public static class OtzariaChunker
     /// 0 where it does not.</summary>
     public static ulong[][] BookChunkKeys(IReadOnlyList<ChunkKeyRow> rows)
     {
-        var lines = BookLines(rows);
-        var counts = new int[rows.Count];
-        foreach (var l in lines) counts[l.Row]++;
+        var c = BookColumns(rows);
         var outRows = new ulong[rows.Count][];
-        for (int r = 0; r < rows.Count; r++) outRows[r] = counts[r] == 0 ? Array.Empty<ulong>() : new ulong[counts[r]];
-        var fill = new int[rows.Count];
-        for (int i = 0; i < lines.Count; i++)
-        {
-            string? t = EmbeddedText(lines, i);
-            outRows[lines[i].Row][fill[lines[i].Row]++] = t == null ? 0 : ColumnValue(t);
-        }
+        for (int r = 0; r < rows.Count; r++) outRows[r] = c.ChunkKeys[c.PieceOffsets[r]..c.PieceOffsets[r + 1]];
         return outRows;
     }
 
-    /// <summary>One line of a book as Otzaria indexes it (chunker.rs <c>BookLine</c>, without the check).</summary>
-    internal readonly record struct BookLine(int Row, string Text, ulong Section);
+    /// <summary>Every column <c>BookChunkKeys</c> writes for a book (otzaria-semantic chunk_columns.rs
+    /// <c>set_book_chunk_keys</c>: chunker.rs <c>book_line_columns</c> per line, <c>book_content_fingerprint</c>
+    /// per book).</summary>
+    public static ChunkKeyColumns BookColumns(IReadOnlyList<ChunkKeyRow> rows)
+    {
+        var lines = BookLines(rows, out ulong textHash);
+        var pieceOffsets = new int[rows.Count + 1];
+        foreach (var l in lines) pieceOffsets[l.Row + 1]++;
+        for (int r = 0; r < rows.Count; r++) pieceOffsets[r + 1] += pieceOffsets[r];
+        int n = lines.Count;
+        var chunk = new ulong[n];
+        var hash = new ulong[n];
+        var check = new uint[n];
+        var windowOffsets = new int[n + 1];
+        var windows = new List<ulong>();
+        int piece = 0, lastRow = -1;
+        for (int i = 0; i < n; i++)
+        {
+            var line = lines[i];
+            piece = line.Row == lastRow ? piece + 1 : 0;
+            lastRow = line.Row;
+            string? t = EmbeddedText(lines, i);
+            chunk[i] = t == null ? 0 : ColumnValue(t);
+            hash[i] = LineDedupHash(line.Text);
+            check[i] = line.Check;
+            if (piece <= byte.MaxValue) LongLineWindowKeys(line.Text, (byte)piece, windows);
+            windowOffsets[i + 1] = windows.Count;
+        }
+        return new ChunkKeyColumns(pieceOffsets, chunk, hash, check, windowOffsets, windows.ToArray(), textHash);
+    }
+
+    /// <summary>One line of a book as Otzaria indexes it (chunker.rs <c>BookLine</c>).</summary>
+    internal readonly record struct BookLine(int Row, string Text, ulong Section, uint Check);
 
     /// <summary>ChunkKey::of(text).column_value(): the first eight bytes of SHA-256(UTF-8), big-endian.</summary>
     internal static ulong ColumnValue(string embeddedText)
@@ -154,9 +184,14 @@ public static class OtzariaChunker
     // Book text: chunker.rs book_lines / book_lines_from (first_line 0)
     // ------------------------------------------------------------------------------------------------
 
-    internal static List<BookLine> BookLines(IReadOnlyList<ChunkKeyRow> rows)
+    internal static List<BookLine> BookLines(IReadOnlyList<ChunkKeyRow> rows) => BookLines(rows, out _);
+
+    /// <summary>chunker.rs <c>book_lines</c>, and the book's <c>textHash</c> (fingerprint.rs
+    /// <c>book_content_fingerprint</c>: FNV-1a over the same joined text; 0 = none).</summary>
+    internal static List<BookLine> BookLines(IReadOnlyList<ChunkKeyRow> rows, out ulong textHash)
     {
         var result = new List<BookLine>(rows.Count);
+        textHash = 0;
         if (rows.Count == 0) return result;
         // The notes as the Rust takes them: every row's notes, in row order.
         var notes = new List<ChunkKeyNote>();
@@ -200,6 +235,7 @@ public static class OtzariaChunker
         }
         string all = text.ToString();
         int from = firstRowBom && hasDataUri ? 1 : 0;
+        textHash = Fingerprint(all, from);
         ulong section = 0;
         int line = 0;
         while (line < rowOfLine.Count)
@@ -208,7 +244,7 @@ public static class OtzariaChunker
             int end = nl < 0 ? all.Length : nl;
             ReadOnlySpan<char> raw = all.AsSpan(from, end - from);
             if (raw.StartsWith("<h", StringComparison.Ordinal)) section++;
-            result.Add(new BookLine(rowOfLine[line], NormalizeTextForIndexing(raw), section));
+            result.Add(new BookLine(rowOfLine[line], NormalizeTextForIndexing(raw), section, LineCheck(raw)));
             line++;
             if (nl < 0) break;
             from = nl + 1;
@@ -251,6 +287,146 @@ public static class OtzariaChunker
         if (copiedUpTo == 0) return text;
         sb!.Append(text, copiedUpTo, text.Length - copiedUpTo);
         return sb.ToString();
+    }
+
+    private const ulong FnvOffset = 0xcbf29ce484222325;
+    private const ulong FnvPrime = 0x100000001b3;
+
+    /// <summary>fingerprint.rs <c>book_content_fingerprint</c> after the read: FNV-1a over the UTF-8 of the joined
+    /// text, its BOM skipped (<paramref name="skipChars"/> 1) when the first row starts with one and a row holds
+    /// <c>data:</c>; 0 (none) when nothing is left; a hash of 0 is 1.</summary>
+    private static ulong Fingerprint(string all, int skipChars)
+    {
+        ulong h = FnvOffset;
+        Span<byte> buf = stackalloc byte[4];
+        long bytes = 0;
+        foreach (var rune in all.AsSpan(skipChars).EnumerateRunes())
+        {
+            int n = rune.EncodeToUtf8(buf);
+            for (int i = 0; i < n; i++) h = (h ^ buf[i]) * FnvPrime;
+            bytes += n;
+        }
+        return bytes == 0 ? 0 : Math.Max(h, 1);
+    }
+
+    private static readonly uint[] CrcTable = MakeCrcTable();
+
+    private static uint[] MakeCrcTable()
+    {
+        var t = new uint[256];
+        for (uint i = 0; i < 256; i++)
+        {
+            uint c = i;
+            for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
+            t[i] = c;
+        }
+        return t;
+    }
+
+    /// <summary>line_source.rs <c>line_check</c>: CRC-32 (IEEE) of the UTF-8 of the line as the indexing path handed it
+    /// to the normalizer.</summary>
+    internal static uint LineCheck(ReadOnlySpan<char> raw)
+    {
+        uint c = 0xFFFFFFFF;
+        Span<byte> buf = stackalloc byte[4];
+        foreach (var rune in raw.EnumerateRunes())
+        {
+            int n = rune.EncodeToUtf8(buf);
+            for (int i = 0; i < n; i++) c = CrcTable[(c ^ buf[i]) & 0xFF] ^ (c >> 8);
+        }
+        return ~c;
+    }
+
+    /// <summary>search_engine.rs <c>line_dedup_hash</c>: FNV-1a over the line's Hebrew letters, ASCII letters / digits
+    /// (lower-cased) and other alphanumerics (lower-cased, Rust's tables); 0 = fewer than 12 Hebrew letters; a hash of
+    /// 0 is 1.</summary>
+    internal static ulong LineDedupHash(string normalized)
+    {
+        ulong h = FnvOffset;
+        int letters = 0;
+        Span<byte> buf = stackalloc byte[4];
+        void Feed(int cp, Span<byte> b)
+        {
+            int n = new Rune(cp).EncodeToUtf8(b);
+            for (int i = 0; i < n; i++) h = (h ^ b[i]) * FnvPrime;
+        }
+        foreach (var rune in normalized.AsSpan().EnumerateRunes())
+        {
+            int c = rune.Value;
+            if (c >= 0x05D0 && c <= 0x05EA) { letters++; Feed(c, buf); continue; }
+            if (c < 128)
+            {
+                if (char.IsAsciiLetterOrDigit((char)c)) Feed(char.ToLowerInvariant((char)c), buf);
+                continue;
+            }
+            if (!RustUnicode.IsAlphanumeric(c)) continue;
+            if (c == 0x0130) { Feed('i', buf); Feed(0x0307, buf); }
+            else Feed(RustUnicode.ToLower(c), buf);
+        }
+        if (letters < 12) return 0;
+        return h == 0 ? 1 : h;
+    }
+
+    /// <summary>chunker.rs <c>book_line_columns</c> <c>window_keys</c>: the windows past the first of the line standing
+    /// alone (Chunker::embedded_windows, production: a line of more than 512 characters), each as
+    /// <c>window_column_value(key, piece, window)</c>.</summary>
+    private static void LongLineWindowKeys(string text, byte piece, List<ulong> output)
+    {
+        var trimmed = text.AsSpan().Trim();
+        if (ScalarCount(trimmed) <= MaxChunkChars) return; // n < min_meaningful or n <= max_chunk_chars: window 0 only
+        var alone = new[] { new BookLine(0, text, 0, 0) };
+        string? first = EmbeddedText(alone, 0);
+        if (first == null) return;
+        var chars = new List<int>(trimmed.Length);
+        foreach (var r in trimmed.EnumerateRunes()) chars.Add(r.Value);
+        var keys = new List<ulong> { ColumnValue(first) };
+        var full = new List<string> { first };
+        var spans = WindowSpans(chars, MaxChunkChars, WindowChars, WindowOverlapChars, MaxWindowsPerLine);
+        var sb = new StringBuilder();
+        for (int ordinal = 1; ordinal < spans.Count; ordinal++)
+        {
+            var (start, end) = spans[ordinal];
+            sb.Clear();
+            for (int k = start; k < end; k++) sb.Append(char.ConvertFromUtf32(chars[k]));
+            var pieceText = sb.ToString().AsSpan().Trim();
+            if (pieceText.IsEmpty) continue;
+            string passage = string.Concat(PassagePrefix, pieceText);
+            // ChunkKey equality is over all 16 bytes: compare the texts (same text = same key).
+            if (full.Contains(passage)) continue;
+            full.Add(passage);
+            ulong key = ColumnValue(passage);
+            output.Add((key & ~0xFFFFUL) | ((ulong)piece << 8) | (byte)ordinal);
+        }
+    }
+
+    private const int WindowChars = 512;
+    private const int WindowOverlapChars = 128;
+    private const int MaxWindowsPerLine = 6;
+
+    /// <summary>chunker.rs <c>window_spans</c> (over scalars).</summary>
+    private static List<(int Start, int End)> WindowSpans(List<int> chars, int first, int length, int overlap, int maxWindows)
+    {
+        int n = chars.Count;
+        var spans = new List<(int, int)> { (0, Math.Min(n, first)) };
+        while (true)
+        {
+            var (previousStart, previousEnd) = spans[^1];
+            if (previousEnd >= n || spans.Count >= maxWindows) break;
+            int start = Math.Max(Math.Max(previousEnd - overlap, 0), previousStart + 1);
+            if (chars[start - 1] != ' ')
+                for (int at = start; at < previousEnd; at++)
+                    if (chars[at] == ' ') { start = at + 1; break; }
+            int end = Math.Min(n, start + length);
+            if (end < n)
+            {
+                int from = start + length / 2;
+                if (from <= end)
+                    for (int at = end; at >= from; at--)
+                        if (chars[at] == ' ') { end = at; break; }
+            }
+            spans.Add((start, end));
+        }
+        return spans;
     }
 
     // ------------------------------------------------------------------------------------------------

@@ -1,5 +1,6 @@
-# The engine's own chunk keys (seforim-vectors chunker `book_column_values`, what
-# SeforimIndexWriter.BookChunkKeys writes) for the C# port's parity leg (semantic-search-check.yml).
+# The engine's own chunk columns (seforim-vectors chunker `book_line_columns` and otzaria-compat
+# `book_content_fingerprint`: what SeforimIndexWriter.BookChunkKeys writes) for the C# port's parity leg
+# (semantic-search-check.yml).
 # Books in on stdin, keys out on stdout; see src/main.rs. Not shipped.
 [package]
 name = "chunkkey-ref"
@@ -11,6 +12,7 @@ publish = false
 
 [dependencies]
 seforim-vectors = { path = "../../SeforimLibrarySearchEngine/semantic/seforim-vectors" }
+otzaria-compat = { path = "../../SeforimLibrarySearchEngine/otzaria/otzaria-compat" }
 
 [profile.release]
 opt-level = 3

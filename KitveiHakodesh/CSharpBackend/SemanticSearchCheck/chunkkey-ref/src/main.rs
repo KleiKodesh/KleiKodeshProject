@@ -1,8 +1,12 @@
-//! Reads books from stdin and writes the engine's chunk keys for each to stdout.
+//! Reads books from stdin and writes, for each, the columns the engine's `set_book_chunk_keys` writes
+//! (otzaria-semantic chunk_columns.rs: chunker `book_line_columns` per line, `book_content_fingerprint`
+//! per book) to stdout.
 //! Per book in (little-endian): u32 rows (u32::MAX ends), per row u32 length + content bytes,
 //! u32 notes, per note i64 line_index, i64 char_pos, u8 has_marker, u32 length + body (UTF-8).
-//! Per book out: u64 nanoseconds spent in `book_column_values`, u32 rows, per row u32 count + u64 keys.
-use seforim_vectors::chunker::{book_column_values, BookNote};
+//! Per book out: u64 nanoseconds spent computing, u64 text_hash (0 = none), u32 rows, per row u32 pieces,
+//! per piece u64 chunk_key, u64 line_hash, u32 line_check, u32 windows + u64 window_keys.
+use otzaria_compat::text::{book_content_fingerprint, BookNoteRow};
+use seforim_vectors::chunker::{book_line_columns, BookNote};
 use std::io::{BufReader, BufWriter, Read, Write};
 
 fn u32_of(r: &mut impl Read) -> u32 {
@@ -46,14 +50,27 @@ fn main() {
             .collect();
         let refs: Vec<&[u8]> = content.iter().map(Vec::as_slice).collect();
         let t = std::time::Instant::now();
-        let keys = book_column_values(&refs, &notes);
+        // as chunk_columns.rs set_book_chunk_keys
+        let columns = book_line_columns(&refs, &notes);
+        let note_rows: Vec<BookNoteRow> = notes
+            .iter()
+            .map(|n| BookNoteRow { line_index: n.line_index, char_pos: n.char_pos, has_marker: n.has_marker, body: n.body.clone() })
+            .collect();
+        let text_hash = book_content_fingerprint(refs.iter().copied(), &note_rows);
         let ns = t.elapsed().as_nanos() as u64;
         output.write_all(&ns.to_le_bytes()).unwrap();
-        output.write_all(&(keys.len() as u32).to_le_bytes()).unwrap();
-        for row in keys {
+        output.write_all(&text_hash.unwrap_or(0).to_le_bytes()).unwrap();
+        output.write_all(&(columns.len() as u32).to_le_bytes()).unwrap();
+        for row in columns {
             output.write_all(&(row.len() as u32).to_le_bytes()).unwrap();
-            for k in row {
-                output.write_all(&k.to_le_bytes()).unwrap();
+            for c in row {
+                output.write_all(&c.chunk_key.to_le_bytes()).unwrap();
+                output.write_all(&c.line_hash.to_le_bytes()).unwrap();
+                output.write_all(&c.line_check.to_le_bytes()).unwrap();
+                output.write_all(&(c.window_keys.len() as u32).to_le_bytes()).unwrap();
+                for w in c.window_keys {
+                    output.write_all(&w.to_le_bytes()).unwrap();
+                }
             }
         }
         output.flush().unwrap();
