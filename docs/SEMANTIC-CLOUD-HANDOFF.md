@@ -6,7 +6,7 @@ finished, never reported as done.
 
 ## Repos
 - App: KleiKodesh/KleiKodeshProject (this repo). Engine = submodule
-  `KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine` = KleiKodesh/SeforimLibrarySearchEngine (public).
+  `KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine` = Otzaria/SeforimSearchEngine (public).
 - Otzaria fork: KleiKodesh/otzaria, branch `dev`.
 - All semantic engine code lives in the engine's `semantic/` (read `semantic/README.md` and
   `semantic/OTZARIA-DROP-IN.md` first; engine CLAUDE.md has its rules). App side:

@@ -2,7 +2,7 @@
 
 You are working on KleiKodesh/KleiKodeshProject (master), the KitveiHakodesh desktop app: C# (.NET 10 +
 net48) service and Core, Vue 3 frontend, and our own Rust search engine in the submodule
-`KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine` (repo KleiKodesh/SeforimLibrarySearchEngine,
+`KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine` (repo Otzaria/SeforimSearchEngine,
 tantivy-based, C ABI `seforim_search_native.dll`). This is multi-day work: do it on a branch
 `semantic-search` in the main repo and in the engine submodule; never push to master without the user's OK.
 

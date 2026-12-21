@@ -1,4 +1,4 @@
-// Origin: KleiKodesh/SeforimLibrarySearchEngine csharp/SeforimSearch.Demo/Host/FtsQuerySyntax.cs (engine 1c70d9f),
+// Origin: Otzaria/SeforimSearchEngine csharp/SeforimSearch.Demo/Host/FtsQuerySyntax.cs (engine 1c70d9f),
 // proven equal to the engine's old query path by the engine selftest over the parity query files.
 // Copied as one file (appendix H step 4): the engine takes words + flags, each app parses its own syntax.
 using System;
