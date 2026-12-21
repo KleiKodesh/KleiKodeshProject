@@ -4,10 +4,10 @@ using KitveiHakodesh.Core.SemanticSearch;
 /// a book's rows, whole or a window of them, read from the database as asked).</summary>
 internal static class ChunkKeyLibraryCheck
 {
-    public static int Run(string db, string refExe, string storePath)
+    public static int Run(string db, string storePath)
     {
         using var library = new SeforimDbChunkKeyLibrary(db);
         var info = new FileInfo(db);
-        return ChunkKeyParityCheck.RunLibrary(library, refExe, storePath, $"{info.Length}:{info.LastWriteTimeUtc.Ticks}");
+        return ChunkKeyCheck.RunLibrary(library, storePath, $"{info.Length}:{info.LastWriteTimeUtc.Ticks}");
     }
 }

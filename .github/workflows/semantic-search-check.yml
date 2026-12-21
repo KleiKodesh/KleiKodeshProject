@@ -95,48 +95,6 @@ jobs:
           & $exe.FullName otzaria-embed $dir $ref
           exit $LASTEXITCODE
 
-  # C# port (KitveiHakodesh.Semantic), part 1: the query models through the engine's Rust path and the C# one, same
-  # queries, same runner: identical token ids and vectors, timings side by side. Goes when the Rust path goes.
-  query-parity:
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Build
-        shell: pwsh
-        run: dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
-
-      - name: Models
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $m = Join-Path $env:RUNNER_TEMP 'models'
-          gh release download model-meivin-qa491-int8-v1 -R Otzaria/otzaria-semantic-search -D (Join-Path $m 'meivin') -p query.int8.onnx -p model.json -p tokenizer.json
-          if ($LASTEXITCODE -ne 0) { throw 'meivin download failed' }
-          gh release download model-daas-p256-e4l8-v2 -R Otzaria/otzaria-semantic-search -D (Join-Path $m 'daas') -p model.onnx -p model.json -p tokenizer.json
-          if ($LASTEXITCODE -ne 0) { throw 'daas download failed' }
-          $zips = Join-Path $env:RUNNER_TEMP 'pack7'
-          gh release download semantic-f2-7-v3-20261012193827 -R efrul/Pardes -D $zips -p pardes-model.zip
-          if ($LASTEXITCODE -ne 0) { throw 'pardes download failed' }
-          [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $zips 'pardes-model.zip'), (Join-Path $m 'pardes'))
-          "MODELS=$m" >> $env:GITHUB_ENV
-
-      - name: Compare
-        shell: pwsh
-        run: |
-          $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
-          $q = 'KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt'
-          $fail = 0
-          foreach ($c in @(@('meivin', 'query.int8.onnx'), @('daas', 'model.onnx'), @('pardes/pardes-model', '-'))) {
-            & $exe.FullName query-parity (Join-Path $env:MODELS $c[0]) $c[1] $q
-            if ($LASTEXITCODE -ne 0) { $fail++ }
-          }
-          exit $fail
-
   check:
     runs-on: windows-latest
     timeout-minutes: 60
@@ -227,10 +185,8 @@ jobs:
           & $exe.FullName pardes-beside $env:PARDES_DIR (Join-Path $env:RUNNER_TEMP 'zayit/seforim.db') KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt
           exit $LASTEXITCODE
 
-  # The C# Pardes reader (KitveiHakodesh.Semantic/Pardes) against the Rust one at the engine pin, on Pardes's
-  # real pack in one process: identical hits (ids, order, bit-equal scores), InfoJson, and timings side by side.
   # C# port, part 3(a): Otzaria's vector set reader and exact scan, C# (KitveiHakodesh.Semantic\Otzaria) against the
-  # engine's Rust (oxv-ref, built from the engine pin), same run: identical dumps (info, records, decoded vectors,
+  # engine's Rust (oxv-ref, built from a fixed engine commit, see its Cargo.toml), same run: identical dumps (info, records, decoded vectors,
   # every scan's hits / scores / records). Synthetic sets of the three codecs here (base + delta, foreign records,
   # links, snapshots, aliases, dead slots); Otzaria's real Meivin and Daas sets in the otzaria job.
   oxv-parity:
@@ -273,7 +229,7 @@ jobs:
           exit $bad
 
   # C# port, part 4: Otzaria's vector set install, compaction, verify / retire / info (KitveiHakodesh.Semantic\Otzaria)
-  # against the engine's Rust (oxv-ref install_parity.rs, built from the engine pin), same run: every step's report or
+  # against the engine's Rust (oxv-ref install_parity.rs, a fixed engine commit), same run: every step's report or
   # error kind tag, then the set's files (set.json's created_at masked) byte for byte. Synthetic base + two deltas per
   # codec; Otzaria's real v43 base + v43->v44 delta; the set lock across processes both ways; a full disk.
   oxv-install-parity:
@@ -395,44 +351,10 @@ jobs:
           & $env:EXE oxv-install-parity chain $rel (Join-Path $env:RUNNER_TEMP 'chain-cs') $out
           exit $LASTEXITCODE
 
-  pardes-knn-parity:
-    runs-on: windows-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Build
-        shell: pwsh
-        run: dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
-
-      - name: Pardes's vectors
-        shell: pwsh
-        timeout-minutes: 20
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $dir = Join-Path $env:RUNNER_TEMP 'pack7'
-          gh release download semantic-f2-7-v3-20261012193827 -R efrul/Pardes -D $dir -p pardes.vec.lucene.zip
-          if ($LASTEXITCODE -ne 0) { throw 'pack download failed' }
-          $zip = Join-Path $dir 'pardes.vec.lucene.zip'
-          [IO.Compression.ZipFile]::ExtractToDirectory($zip, $dir); Remove-Item $zip
-          $index = Get-ChildItem $dir -Recurse -Filter 'segments_*' | Select-Object -First 1
-          "INDEX_DIR=$($index.DirectoryName)" >> $env:GITHUB_ENV
-
-      - name: Parity
-        shell: pwsh
-        run: |
-          $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
-          & $exe.FullName knn-parity $env:INDEX_DIR KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/vectors.f32
-          exit $LASTEXITCODE
-
-  # The C# Otzaria chunker and chunk-key store (KitveiHakodesh.Semantic/ChunkKeys) against the engine's own
-  # code at the pin (chunkkey-ref: every column BookChunkKeys writes into the full-text index: chunk_key,
-  # line_hash, line_check, window_keys, text_hash): generated books, then the store built from the real
-  # seforim.db equal for every book, with build, compute and read timings.
-  chunk-key-parity:
+  # The C# Otzaria chunker and chunk-key store (KitveiHakodesh.Semantic/ChunkKeys), C# alone: generated books
+  # whose columns' digest equals the one checked equal to the engine's Rust (run 50894979920), then the store built
+  # from the real seforim.db, read back equal to the chunker for every book, with build, compute and read timings.
+  chunk-keys:
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -444,16 +366,13 @@ jobs:
         shell: pwsh
         run: |
           dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustc --version
-          cargo build --release --manifest-path KitveiHakodesh/CSharpBackend/SemanticSearchCheck/chunkkey-ref/Cargo.toml
           exit $LASTEXITCODE
 
       - name: Generated books
         shell: pwsh
         run: |
           $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
-          & $exe.FullName chunkkey-fuzz KitveiHakodesh/CSharpBackend/SemanticSearchCheck/chunkkey-ref/target/release/chunkkey-ref.exe 100000 1
+          & $exe.FullName chunkkey-fuzz 100000 1
           exit $LASTEXITCODE
 
       - name: Library
@@ -474,11 +393,11 @@ jobs:
           python -c "import sys,zstandard; zstandard.ZstdDecompressor().copy_stream(open(sys.argv[1],'rb'), open(sys.argv[2],'wb'))" $zst (Join-Path $env:RUNNER_TEMP 'seforim.db')
           Remove-Item $zst
 
-      - name: Parity
+      - name: Store
         shell: pwsh
         run: |
           $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
-          & $exe.FullName chunkkey-parity (Join-Path $env:RUNNER_TEMP 'seforim.db') KitveiHakodesh/CSharpBackend/SemanticSearchCheck/chunkkey-ref/target/release/chunkkey-ref.exe (Join-Path $env:RUNNER_TEMP 'semantic/chunk-keys.bin')
+          & $exe.FullName chunkkey-library (Join-Path $env:RUNNER_TEMP 'seforim.db') (Join-Path $env:RUNNER_TEMP 'semantic/chunk-keys.bin')
           exit $LASTEXITCODE
 
   # End to end on an Otzaria library (the KHS seforim-db mirror): full-text index, Otzaria's model and vectors
@@ -563,8 +482,6 @@ jobs:
       - name: Check
         shell: pwsh
         run: |
-          # C# port part 3(c): resolver + search parity against the Rust path (meivin, daas, merged)
-          if ('${{ matrix.model }}' -ne 'app') { $env:RESOLVER_PARITY_STORE = Join-Path $env:RUNNER_TEMP 'chunk-keys/store' }
           $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
           $extra = @(); if ($env:EXTRA_LIB) { $extra = @($env:EXTRA_LIB) }
           & $exe.FullName otzaria ${{ matrix.model }} (Join-Path $env:RUNNER_TEMP 'otzaria/books/seforim.db') (Join-Path $env:RUNNER_TEMP 'fts-index') KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt @extra

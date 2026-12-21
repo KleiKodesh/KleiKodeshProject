@@ -4,17 +4,15 @@ using KitveiHakodesh.Semantic.Pardes;
 // Usage: SemanticSearchCheck <work folder> <testdata folder>
 //        SemanticSearchCheck otzaria <model | app> <seforim.db> <index folder> <queries.txt> [extra library db]
 //        SemanticSearchCheck otzaria-embed <model folder> <ref.json> (Daas: token ids and vectors of Otzaria's own query_encoder.py)
-//        SemanticSearchCheck query-parity <model folder> <graph or -> <queries.txt> (Rust vs C# query model, KitveiHakodesh.Semantic)
 //        SemanticSearchCheck embed-dump <model folder> <graph or -> <queries.txt> <out.jsonl> (the app's query embedders, to compare with another implementation)
 //        SemanticSearchCheck pardes-joint <folder with pardes-model and pardes.vec.lucene> <ref.json of joint_reference.py>
 //        SemanticSearchCheck pardes-beside <Pardes's databases folder> <seforim.db of another library> <queries.txt> (CI only: deletes lines of that db)
 //        SemanticSearchCheck otzaria-find <model> <version>... (GH_TOKEN for the API reference)
-//        SemanticSearchCheck knn-parity <pardes.vec.lucene folder> <vectors.f32> (the C# Pardes reader against the Rust one)
-//        SemanticSearchCheck chunkkey-fuzz <chunkkey-ref exe> <books> <seed> (the C# Otzaria chunker against the engine's, generated books)
-//        SemanticSearchCheck chunkkey-parity <seforim.db> <chunkkey-ref exe> <store file> (the C# chunk-key store against the engine's keys, every book)
+//        SemanticSearchCheck chunkkey-fuzz <books> <seed> (the C# Otzaria chunker on generated books; 100000 1: its digest equals the Rust-checked one)
+//        SemanticSearchCheck chunkkey-library <seforim.db> <store file> (the C# chunk-key store built from a real library, read back, every book)
 //        SemanticSearchCheck journey <new-user | apps | otzaria> <he fullTextSearch.json> ... (CI only: writes the other apps' folders in %AppData%)
-if (args.Length > 0 && args[0] == "chunkkey-fuzz") return ChunkKeyParityCheck.Fuzz(args[1], int.Parse(args[2]), int.Parse(args[3]));
-if (args.Length > 0 && args[0] == "chunkkey-parity") return ChunkKeyLibraryCheck.Run(Path.GetFullPath(args[1]), args[2], Path.GetFullPath(args[3]));
+if (args.Length > 0 && args[0] == "chunkkey-fuzz") return ChunkKeyCheck.Fuzz(int.Parse(args[1]), int.Parse(args[2]));
+if (args.Length > 0 && args[0] == "chunkkey-library") return ChunkKeyLibraryCheck.Run(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
 //        SemanticSearchCheck oxv-queries <model folder or -> <graph or -> <queries.txt> <dims> <out.f32> (query vectors for oxv-parity)
 //        SemanticSearchCheck oxv-parity <vector set folder> <queries.f32> <oxv-ref dump> (the C# Otzaria set reader and scan against the Rust one)
 if (args.Length > 0 && args[0] == "oxv-queries") return OxvParityCheck.Queries(args[1], args[2], args[3], int.Parse(args[4]), args[5]);
@@ -25,10 +23,8 @@ if (args.Length > 0 && args[0] == "oxv-lock-try") return OxvInstallParityCheck.L
 if (args.Length > 0 && args[0] == "oxv-rename-open") return OxvInstallParityCheck.RenameOpen(Path.GetFullPath(args[1]));
 if (args.Length > 0 && args[0] == "oxv-disk-full") return OxvInstallParityCheck.DiskFull(Path.GetFullPath(args[1]));
 if (args.Length > 0 && args[0] == "oxv-parity") return OxvParityCheck.Run(Path.GetFullPath(args[1]), args[2], args[3]);
-if (args.Length > 0 && args[0] == "knn-parity") return KnnParityCheck.Run(Path.GetFullPath(args[1]), args[2]);
 if (args.Length > 0 && args[0] == "journey") return await JourneyCheck.Run(args[1], args[2..]);
 if (args.Length > 0 && args[0] == "journey-child") return await JourneyCheck.Child(args[1], long.Parse(args[2]));
-if (args.Length > 0 && args[0] == "query-parity") return QueryParityCheck.Run(args[1], args[2], args[3]);
 if (args.Length > 0 && args[0] == "embed-dump") return EmbedDump(args[1], args[2], args[3], args[4]);
 if (args.Length > 0 && args[0] == "pardes-beside") return await PardesPackCheck.RunBeside(args[1], Path.GetFullPath(args[2]), args[3]);
 if (args.Length > 0 && args[0] == "pardes-joint") return PardesPackCheck.Run(Path.GetFullPath(args[1]), args[2]);

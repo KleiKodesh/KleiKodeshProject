@@ -64,7 +64,6 @@ namespace FtsLib.Index
                     _engine = SeforimIndex.Open(_indexPath);
                     _engineMeta = stamp;
                     _generation++;
-                    if (_vectorsPath != null) _engine.OpenVectors(_vectorsPath);
                 }
                 else if (_engineMeta != stamp)
                 {
@@ -74,97 +73,6 @@ namespace FtsLib.Index
                 }
                 return _engine;
             }
-        }
-
-        // ── Otzaria's semantic search (its vectors, resolved to lines by the index's chunk keys) ──
-
-        string _vectorsPath;   // Otzaria's vector set, reopened with the engine
-
-        /// <summary>
-        /// Off by default: the app's Otzaria search resolves vectors through KitveiHakodesh.Semantic's own chunk-key
-        /// store, so the full-text build writes no chunk keys. Only the Rust-vs-C# resolver parity check
-        /// (SemanticSearchCheck) turns it on, to search the engine's Rust path below beside the C# one; it goes with
-        /// that Rust path once the C# resolver is proven.
-        /// </summary>
-        public static bool BuildOtzariaChunkKeys { get; set; }
-
-        /// <summary>Opens Otzaria's vector set (read-only) on this index unless it is open already.</summary>
-        public void EnsureOtzariaVectors(string path)
-        {
-            var engine = Engine();
-            lock (_lock)
-            {
-                if (string.Equals(_vectorsPath, path, StringComparison.Ordinal) && ReferenceEquals(engine, _engine)) return;
-                engine.OpenVectors(path);
-                _vectorsPath = path;
-            }
-        }
-
-        /// <summary>The open vector set's info JSON ("null" when none is open).</summary>
-        public string OtzariaVectorsInfo() => Engine().VectorsInfoJson();
-
-        public void CloseOtzariaVectors()
-        {
-            lock (_lock)
-            {
-                _vectorsPath = null;
-                _engine?.CloseVectors();
-            }
-        }
-
-        /// <summary>
-        /// Otzaria's semantic search: the best <paramref name="k"/> lines for Otzaria's query vector, best
-        /// first. The engine asks for the rows it must read the lines from (Otzaria's text check); the
-        /// corpus reads them and the search runs again.
-        /// </summary>
-        public IReadOnlyList<OtzariaSemanticHit> OtzariaSemanticSearch(float[] vector, int k, ICollection<long> books, CancellationToken ct)
-        {
-            var engine = Engine();
-            var options = new OtzariaSemanticOptions { K = k, Books = books };
-            var stats = new OtzariaSearchStats();
-            LastOtzariaSearchStats = null;
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            for (int round = 0; round < 16; round++)
-            {
-                ct.ThrowIfCancellationRequested();
-                long t0 = sw.ElapsedTicks;
-                var found = engine.SemanticSearch(vector, options);
-                stats.EngineMs += (sw.ElapsedTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-                stats.Vectors = found.Vectors; stats.Unmapped = found.Unmapped;
-                if (found.NeedRows.Count == 0) { LastOtzariaSearchStats = stats; return found.Hits; }
-                stats.Rounds++;
-                stats.Rows += found.NeedRows.Count;
-                t0 = sw.ElapsedTicks;
-                using var corpus = _openCorpus();
-                var rows = corpus as IFtsSemanticRowsCorpus
-                    ?? throw new InvalidOperationException("the corpus gives no semantic rows (IFtsSemanticRowsCorpus)");
-                var read = rows.SemanticRows(found.NeedRows);
-                stats.ReadMs += (sw.ElapsedTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-                t0 = sw.ElapsedTicks;
-                engine.AddVectorRows(read);
-                stats.AddMs += (sw.ElapsedTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            }
-            throw new InvalidOperationException("Otzaria's semantic search kept asking for rows");
-        }
-
-        /// <summary>Where the last Otzaria semantic search spent its time (diagnostics).</summary>
-        public sealed class OtzariaSearchStats
-        {
-            public int Rounds, Rows;
-            public long Vectors, Unmapped;
-            public double EngineMs, ReadMs, AddMs;
-            public override string ToString() =>
-                $"rounds {Rounds}, rows {Rows}, engine {EngineMs:F0} ms, read {ReadMs:F0} ms, add {AddMs:F0} ms, vectors {Vectors}, unmapped {Unmapped}";
-        }
-
-        /// <summary>Per thread: the search runs on its caller's thread, so concurrent searches never see each other's.</summary>
-        [ThreadStatic] private static OtzariaSearchStats _lastOtzariaSearchStats;
-        public static OtzariaSearchStats LastOtzariaSearchStats { get => _lastOtzariaSearchStats; private set => _lastOtzariaSearchStats = value; }
-
-        /// <summary>The library changed: rows read for Otzaria's search are dropped.</summary>
-        public void OtzariaLibraryChanged()
-        {
-            lock (_lock) _engine?.VectorsLibraryChanged();
         }
 
         void CloseEngine()
@@ -984,8 +892,6 @@ namespace FtsLib.Index
             long session = 0;
             int sinceCommit = 0;
             bool refreshFailed = false;
-            var semanticRows = BuildOtzariaChunkKeys ? corpus as IFtsSemanticRowsCorpus : null;
-            long keyedBook = long.MinValue;
             foreach (var (id, text) in ordered.ReadDocumentsInResultOrder(skip, ct))
             {
                 ct.ThrowIfCancellationRequested();
@@ -1000,14 +906,6 @@ namespace FtsLib.Index
                 }
                 if (limit > 0 && session >= limit) break;
                 long bookId = BlockOfNext();
-                if (semanticRows != null && bookId != keyedBook)
-                {
-                    // Otzaria's chunk keys (its vectors' map to lines): the book's raw rows before
-                    // its lines; a resumed build keys its first book again.
-                    keyedBook = bookId;
-                    var rows = semanticRows.SemanticRowsOfBook(bookId);
-                    if (rows != null && rows.Count > 0) writer.BookChunkKeys(rows);
-                }
                 writer.Add(new LineDocument { LineId = id, Position = state.LinesDone, BookId = bookId, Text = text ?? "" });
                 state.LinesDone++;
                 state.LastLineId = id;
@@ -1017,9 +915,6 @@ namespace FtsLib.Index
                 {
                     writer.Commit(state.Serialize());
                     sinceCommit = 0;
-                    // a commit lets go of the chunk keys of lines not added yet (the engine's
-                    // ChunkColumns::after_commit): the book under way is keyed again at its next line
-                    keyedBook = long.MinValue;
                     onFlush?.Invoke();
                 }
                 else if (!refreshFailed && (session == FirstRefreshAt || sinceCommit % LinesPerRefresh == 0))

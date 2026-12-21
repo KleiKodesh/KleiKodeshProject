@@ -19,9 +19,6 @@ static class OtzariaCheck
 
         var fts = new SeforimDbFtsIndexCoordinator(dbPath, indexDir, false,
             (level, msg, ex) => Console.WriteLine($"  [fts {level}] {msg} {ex?.Message}"));
-        // The engine's Rust resolver (the parity check's other side) reads chunk keys from the full-text index; the app's
-        // C# search has its own store and the app's build writes none.
-        FtsLib.Index.FtsSeforimIndex.BuildOtzariaChunkKeys = Environment.GetEnvironmentVariable("RESOLVER_PARITY_STORE") is { Length: > 0 } && model != null;
         fts.EnsureIndexing();
         double lastPct = -10;
         while (true)
@@ -109,10 +106,6 @@ static class OtzariaCheck
             if (own.Count > 0) Console.WriteLine($"{name}: median {own[own.Count / 2]:F0} ms, slowest {own[^1]:F0} ms");
         }
         SelfCheck(lib, dbPath, Fail);
-        // C# port part 3(c): the resolver and search against the Rust path, on this library and set (a merged
-        // index too: the C# store holds the main library only, the set's books)
-        if (Environment.GetEnvironmentVariable("RESOLVER_PARITY_STORE") is { Length: > 0 } store && !appChoice)
-            failures += ResolverParityCheck.Run(fts, dbPath, model, queriesFile, store);
         fts.Shutdown();
         Console.WriteLine(failures == 0 ? "ALL OK" : $"{failures} FAILED");
         return failures == 0 ? 0 : 1;

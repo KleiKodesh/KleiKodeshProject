@@ -25,8 +25,8 @@ later. A recipe the store does not key (Daas p256) is resolved from line texts a
 column (`RecipeChunker.cs`: chunker.rs `Chunker` for production and Daas p256; keys recomputed only within each
 record's reach, rows read alone through `IChunkKeyLibrary.RowsOfBook(book, first, count)` when every row of the
 book is one line). Not ported: Pardes's recipe in an Otzaria set (no Otzaria set uses it); Otzaria-compat (plans,
-stale checks: the app keeps it off); install, compact. Parity: the otzaria job's Check step (`RESOLVER_PARITY_STORE`, `SemanticSearchCheck/ResolverParityCheck.cs`)
-(meivin, daas and the merged-index leg) searches the same query vectors through the Rust path (`OtzariaSemanticSearch` over the full-text index) and C#,
-unfiltered and filtered, k 10 / 50 / 150, and prints both timings. Known difference by design: the pass over the
+stale checks: the app keeps it off); install, compact. Was equal to the Rust: the otzaria job's resolver parity (meivin, daas and the merged-index leg, the
+same query vectors through the engine's `OtzariaSemanticSearch` and C#, unfiltered and filtered, k 10 / 50 / 150;
+last run 50894979920); it went with the engine's semantic code (part 5). Known difference by design: the pass over the
 library meets books in book-id order where the index meets them in its document order (only ties between books of a
 moved text could order differently).

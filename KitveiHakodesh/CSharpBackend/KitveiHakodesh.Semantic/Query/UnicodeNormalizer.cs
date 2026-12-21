@@ -11,8 +11,8 @@ namespace KitveiHakodesh.Semantic.Query;
 /// </summary>
 /// <remarks>Known limit (not matched): the Rust path's HF tokenizers normalize with Unicode 9.0 tables and the Daas cleaner
 /// with Unicode 18; Windows has its own version, so a character whose normalization changed between those versions
-/// (new since Unicode 9, mostly symbols and historic scripts) can normalize otherwise. The query-parity leg checks
-/// the real queries.</remarks>
+/// (new since Unicode 9, mostly symbols and historic scripts) can normalize otherwise. The query-parity leg checked
+/// the real queries (identical, until it went with the engine's semantic code in part 5).</remarks>
 internal static class UnicodeNormalizer
 {
     private const int ErrorInsufficientBuffer = 122;

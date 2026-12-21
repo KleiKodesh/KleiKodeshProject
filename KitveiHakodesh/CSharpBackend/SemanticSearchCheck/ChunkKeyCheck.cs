@@ -3,95 +3,35 @@ using System.Diagnostics;
 using System.Text;
 using KitveiHakodesh.Semantic.ChunkKeys;
 
-/// <summary>The C# chunker and chunk-key store (KitveiHakodesh.Semantic\ChunkKeys) against the engine's own code
-/// at the pin (seforim-vectors <c>book_line_columns</c> + otzaria-compat <c>book_content_fingerprint</c> = every
-/// column <c>BookChunkKeys</c> writes into the full-text index: chunk_key, line_hash, line_check, window_keys,
-/// text_hash), run as chunkkey-ref (SemanticSearchCheck\chunkkey-ref, Rust) over a pipe:
+/// <summary>The C# chunker and chunk-key store (KitveiHakodesh.Semantic\ChunkKeys), C# alone (the engine's Rust side
+/// left the app with part 5; the chunker was equal to it, every column BookChunkKeys wrote into the full-text index,
+/// on 100,000 generated books and every book of the seforim-db mirror in run 50894979920, at the chunker code kept here):
 /// <list type="bullet">
-/// <item><c>Fuzz</c>: generated books (markup, scripts, entities, notes, data URIs, surrogates, BOMs, newlines).</item>
-/// <item><c>Library</c>: every book of a real seforim.db: the store built by the C# chunker, read back, equal to the
-/// engine's keys for every row; build time, compute time of both chunkers, read timings.</item>
+/// <item><c>Fuzz</c>: generated books (markup, scripts, entities, notes, data URIs, surrogates, BOMs, newlines): the
+/// digest of every column equals <see cref="FuzzDigest"/>, the digest of the columns that run found equal to the Rust.</item>
+/// <item><c>Library</c>: every book of a real seforim.db: the store built by the chunker, read back (whole, a range,
+/// the library's own window read), equal to the chunker's columns for every row; build, compute and read timings.</item>
 /// </list></summary>
-internal static class ChunkKeyParityCheck
+internal static class ChunkKeyCheck
 {
-    /// <summary>The engine's keys of one book, through chunkkey-ref.</summary>
-    internal sealed class RustReference : IDisposable
+    /// <summary>SHA-256 of <see cref="Digest"/> over <c>chunkkey-fuzz 100000 1</c>'s books, from the chunker code that
+    /// run 50894979920 found equal to the engine's Rust on these same books (chunk-key-parity: 0 rows differ; the same
+    /// row, key, window and hash counts as here). The chunker has not changed since.</summary>
+    internal const string FuzzDigest = "812ac32f4832fd6a8568eebb2d27c4f575f1925dbfbc08679afd31afb359ed22";
+
+    /// <summary>Adds one book's columns, little-endian, to a running digest.</summary>
+    internal static void Digest(System.Security.Cryptography.IncrementalHash h, ChunkKeyColumns c)
     {
-        private readonly Process _process;
-        private readonly BufferedStream _in;
-        private readonly BufferedStream _out;
-        public long Nanoseconds { get; private set; }
-
-        public RustReference(string exe)
-        {
-            _process = Process.Start(new ProcessStartInfo(exe)
-            {
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                UseShellExecute = false,
-            }) ?? throw new InvalidOperationException("chunkkey-ref did not start");
-            _in = new BufferedStream(_process.StandardInput.BaseStream, 1 << 20);
-            _out = new BufferedStream(_process.StandardOutput.BaseStream, 1 << 20);
-        }
-
-        public ChunkKeyColumns Columns(IReadOnlyList<ChunkKeyRow> rows)
-        {
-            var b4 = new byte[8];
-            void U32(uint v) { BinaryPrimitives.WriteUInt32LittleEndian(b4, v); _in.Write(b4, 0, 4); }
-            void I64(long v) { BinaryPrimitives.WriteInt64LittleEndian(b4, v); _in.Write(b4, 0, 8); }
-            U32((uint)rows.Count);
-            foreach (var r in rows) { U32((uint)r.Content.Length); _in.Write(r.Content); }
-            var notes = rows.SelectMany(r => r.Notes).ToList();
-            U32((uint)notes.Count);
-            foreach (var n in notes)
-            {
-                I64(n.LineIndex);
-                I64(n.CharPos);
-                _in.WriteByte(n.HasMarker ? (byte)1 : (byte)0);
-                byte[] body = Encoding.UTF8.GetBytes(n.Body);
-                U32((uint)body.Length);
-                _in.Write(body);
-            }
-            _in.Flush();
-            uint ReadU32() { _out.ReadExactly(b4.AsSpan(0, 4)); return BinaryPrimitives.ReadUInt32LittleEndian(b4); }
-            ulong ReadU64() { _out.ReadExactly(b4); return BinaryPrimitives.ReadUInt64LittleEndian(b4); }
-            Nanoseconds += (long)ReadU64();
-            ulong textHash = ReadU64();
-            int count = (int)ReadU32();
-            var pieceOffsets = new int[count + 1];
-            var chunk = new List<ulong>();
-            var hash = new List<ulong>();
-            var check = new List<uint>();
-            var windowOffsets = new List<int> { 0 };
-            var windows = new List<ulong>();
-            for (int i = 0; i < count; i++)
-            {
-                int pieces = (int)ReadU32();
-                for (int k = 0; k < pieces; k++)
-                {
-                    chunk.Add(ReadU64());
-                    hash.Add(ReadU64());
-                    check.Add(ReadU32());
-                    int w = (int)ReadU32();
-                    for (int j = 0; j < w; j++) windows.Add(ReadU64());
-                    windowOffsets.Add(windows.Count);
-                }
-                pieceOffsets[i + 1] = chunk.Count;
-            }
-            return new ChunkKeyColumns(pieceOffsets, chunk.ToArray(), hash.ToArray(), check.ToArray(), windowOffsets.ToArray(), windows.ToArray(), textHash);
-        }
-
-        public void Dispose()
-        {
-            try
-            {
-                _in.Write(BitConverter.GetBytes(uint.MaxValue));
-                _in.Flush();
-                _process.StandardInput.Close();
-                _process.WaitForExit(10_000);
-            }
-            finally { _process.Dispose(); }
-        }
+        var b = new byte[8];
+        void I(long v) { BinaryPrimitives.WriteInt64LittleEndian(b, v); h.AppendData(b); }
+        void U(ulong v) { BinaryPrimitives.WriteUInt64LittleEndian(b, v); h.AppendData(b); }
+        I(c.PieceOffsets.Length); foreach (int v in c.PieceOffsets) I(v);
+        I(c.ChunkKeys.Length); foreach (ulong v in c.ChunkKeys) U(v);
+        I(c.LineHashes.Length); foreach (ulong v in c.LineHashes) U(v);
+        I(c.LineChecks.Length); foreach (uint v in c.LineChecks) I(v);
+        I(c.WindowOffsets.Length); foreach (int v in c.WindowOffsets) I(v);
+        I(c.WindowKeys.Length); foreach (ulong v in c.WindowKeys) U(v);
+        U(c.TextHash);
     }
 
     private static string Piece(ChunkKeyColumns c, int p) =>
@@ -107,13 +47,13 @@ internal static class ChunkKeyParityCheck
         int bad = 0;
         if (expected.PieceOffsets.Length != rows.Count + 1 || got.PieceOffsets.Length != rows.Count + 1)
         {
-            Console.WriteLine($"FAIL {what}: {rows.Count} rows, engine {expected.PieceOffsets.Length - 1}, c# {got.PieceOffsets.Length - 1}");
+            Console.WriteLine($"FAIL {what}: {rows.Count} rows, chunker {expected.PieceOffsets.Length - 1}, store {got.PieceOffsets.Length - 1}");
             return rows.Count + 1;
         }
         if (expected.TextHash != got.TextHash)
         {
             bad++;
-            if (printed++ < 20) Console.WriteLine($"FAIL {what} text_hash: engine {expected.TextHash:x16} c# {got.TextHash:x16}");
+            if (printed++ < 20) Console.WriteLine($"FAIL {what} text_hash: chunker {expected.TextHash:x16} store {got.TextHash:x16}");
         }
         for (int i = 0; i < rows.Count; i++)
         {
@@ -121,31 +61,37 @@ internal static class ChunkKeyParityCheck
             if (e == g) continue;
             bad++;
             if (printed++ < 20)
-                Console.WriteLine($"FAIL {what} row {i} (line {rows[i].LineId}):\n  engine {e}\n  c#     {g}\n  content {Convert.ToBase64String(rows[i].Content.AsSpan(0, Math.Min(600, rows[i].Content.Length)))} notes {rows[i].Notes.Count}");
+                Console.WriteLine($"FAIL {what} row {i} (line {rows[i].LineId}):\n  chunker {e}\n  store   {g}\n  content {Convert.ToBase64String(rows[i].Content.AsSpan(0, Math.Min(600, rows[i].Content.Length)))} notes {rows[i].Notes.Count}");
         }
         return bad;
     }
 
-    public static int Fuzz(string refExe, int books, int seed)
+    public static int Fuzz(int books, int seed)
     {
         var rnd = new Random(seed);
-        using var rust = new RustReference(refExe);
-        int badRows = 0, printed = 0;
+        using var digest = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
         long rows = 0, keys = 0, nonZero = 0, windows = 0, hashed = 0;
+        var sw = Stopwatch.StartNew();
         for (int b = 0; b < books; b++)
         {
             var book = FuzzBook(rnd);
-            var expected = rust.Columns(book);
             var got = OtzariaChunker.BookColumns(book);
-            badRows += Compare($"fuzz book {b}", book, expected, got, ref printed);
+            if (got.PieceOffsets.Length != book.Count + 1) { Console.WriteLine($"FAIL fuzz book {b}: {book.Count} rows, {got.PieceOffsets.Length - 1} in the columns"); return 1; }
+            Digest(digest, got);
             rows += book.Count;
             keys += got.ChunkKeys.Length;
             nonZero += got.ChunkKeys.Count(k => k != 0);
             windows += got.WindowKeys.Length;
             hashed += got.LineHashes.Count(h => h != 0);
         }
-        Console.WriteLine($"fuzz: {books} books, {rows} rows, {keys} keys ({nonZero} embedded), {windows} window keys, {hashed} line hashes, {badRows} rows differ");
-        return badRows == 0 ? 0 : 1;
+        string hex = Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant();
+        Console.WriteLine($"fuzz: {books} books, {rows} rows, {keys} keys ({nonZero} embedded), {windows} window keys, {hashed} line hashes, {sw.Elapsed.TotalSeconds:F1} s, digest {hex}");
+        if (books == 100_000 && seed == 1 && hex != FuzzDigest)
+        {
+            Console.WriteLine($"FAIL the columns changed: digest {hex}, the Rust-checked chunker's {FuzzDigest}");
+            return 1;
+        }
+        return 0;
     }
 
     private static readonly string[] Pieces =
@@ -217,8 +163,8 @@ internal static class ChunkKeyParityCheck
     static bool SameRow(ChunkKeyRow a, ChunkKeyRow b) =>
         a.LineId == b.LineId && a.Content.AsSpan().SequenceEqual(b.Content) && a.Notes.SequenceEqual(b.Notes);
 
-    /// <summary>The store over a whole library against the engine's keys of every book.</summary>
-    public static int RunLibrary(IChunkKeyLibrary library, string refExe, string storePath, string identity)
+    /// <summary>The store over a whole library against the chunker's columns of every book.</summary>
+    public static int RunLibrary(IChunkKeyLibrary library, string storePath, string identity)
     {
         int failures = 0;
         var sw = Stopwatch.StartNew();
@@ -231,7 +177,7 @@ internal static class ChunkKeyParityCheck
         Console.WriteLine($"store open: {sw.Elapsed.TotalMilliseconds:F1} ms, {store.BookCount} books");
         if (ChunkKeyStore.Open(storePath, identity + "x") != null) { failures++; Console.WriteLine("FAIL the store opened for another library"); }
 
-        using var rust = new RustReference(refExe);
+        using var digest = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
         long rows = 0, keys = 0, windows = 0, csharpTicks = 0, readTicks = 0, rangeTicks = 0, windowTicks = 0;
         int badRows = 0, printed = 0, reads = 0;
         var readMs = new List<double>();
@@ -239,10 +185,10 @@ internal static class ChunkKeyParityCheck
         foreach (long book in library.BookIds())
         {
             var bookRows = library.RowsOfBook(book);
-            var expected = rust.Columns(bookRows);
             long t0 = Stopwatch.GetTimestamp();
-            OtzariaChunker.BookColumns(bookRows);
+            var expected = OtzariaChunker.BookColumns(bookRows);
             csharpTicks += Stopwatch.GetTimestamp() - t0;
+            Digest(digest, expected);
             t0 = Stopwatch.GetTimestamp();
             var stored = store.ReadBook(book);
             long took = Stopwatch.GetTimestamp() - t0;
@@ -280,7 +226,7 @@ internal static class ChunkKeyParityCheck
         double P(double q) => readMs.Count == 0 ? 0 : readMs[Math.Min(readMs.Count - 1, (int)(q * readMs.Count))];
         double f = 1000.0 / Stopwatch.Frequency;
         Console.WriteLine($"library: {store.BookCount} books, {rows} rows, {keys} lines keyed, {windows} window keys, {badRows} rows differ");
-        Console.WriteLine($"compute, one thread: engine (Rust) {rust.Nanoseconds / 1e9:F1} s, c# {csharpTicks * f / 1000:F1} s");
+        Console.WriteLine($"compute, one thread: {csharpTicks * f / 1000:F1} s; columns digest {Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant()}");
         Console.WriteLine($"read a whole book: total {readTicks * f:F0} ms, median {P(0.5):F3} ms, p99 {P(0.99):F3} ms, max {P(1):F2} ms");
         Console.WriteLine($"read 50 rows: {reads} reads, mean {(reads == 0 ? 0 : rangeTicks * f / reads):F3} ms");
         Console.WriteLine($"library window of 51 rows: {reads} reads, mean {(reads == 0 ? 0 : windowTicks * f / reads):F3} ms");
