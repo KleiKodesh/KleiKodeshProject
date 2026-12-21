@@ -1504,6 +1504,31 @@ export function notifyTabIcons(icons: { key: string; png: string }[]): void {
   action('tabIcons', { icons }).catch(logged('bridge: action'))
 }
 
+/** One item of the taskbar jump list (desktop app): a home page history entry. */
+export interface TaskbarJumpListItem {
+  id: string
+  title: string
+  description: string
+  /** Its tab strip icon key; the host shows the matching .ico from its icon folder. */
+  iconKey: string
+}
+
+/**
+ * Sends the taskbar jump list to the host. The reply names the icon keys the host has no
+ * saved .ico for yet - only those need drawing (sendTaskbarJumpListIcons).
+ */
+export async function sendTaskbarJumpList(category: string, items: TaskbarJumpListItem[]): Promise<string[]> {
+  if (typeof window.__webviewAction !== 'function') return []
+  const reply = (await action('taskbarJumpList', { category, items })) as { missingIcons?: string[] } | null
+  return reply?.missingIcons ?? []
+}
+
+/** Icons the host asked for: one PNG per size (16 and 32 px), saved there as one .ico each. */
+export function sendTaskbarJumpListIcons(icons: { key: string; pngs: string[] }[]): void {
+  if (typeof window.__webviewAction !== 'function' || !icons.length) return
+  action('taskbarJumpListIcons', { icons }).catch(logged('bridge: taskbarJumpListIcons'))
+}
+
 /** How fetching a HebrewBooks PDF ended - `url` when it can be shown, else the reason. */
 export type HbPdfFetchResult =
   | { url: string; /** The PDF on disk (the service's copy), when it has one. */ path?: string; cancelled?: undefined; notFound?: undefined; noInternet?: undefined; error?: undefined }
