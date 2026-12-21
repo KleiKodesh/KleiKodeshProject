@@ -28,6 +28,8 @@ finished, never reported as done.
 - `otzariaCompat` stays off (the user's note: it slows search).
 - Remind the user (open question): how KitveiHakodesh uses ONNX Runtime - which package/version, where its native
   files are installed or shipped (installed, portable, dev), and whether it is shared with Otzaria's copy.
+- Remind the user: move our tantivy fork (KleiKodesh/tantivy, the engine's tantivy submodule) to the Otzaria org,
+  then update the engine's .gitmodules and references.
 - Anything faster on GitHub Actions runs there (setup counted); live tests run in GitHub Actions.
 
 ## How to work: you are the orchestrator (user, 2026-12-20)
