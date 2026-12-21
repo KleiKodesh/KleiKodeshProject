@@ -1,66 +1,78 @@
-ned to make sure proper lock in search engine
-
-fts need to eplcore more hwo filter by doc works today
-letr on plug in the new engine with lock etc so that we can use same engine as otzria 
-add option for izria to use th khs service if it exists for its indexing so it can run in background
-creat otzria plugin for teh local file sarch through khs
-
-investiage ossiiblty of vst and desktop sharing env by launching one of fteh other probably bad isea
-
-is state of bookveow paged ect prssited
-s
-swithing tabs while calculating pges wont cause it restart retehr oick up frm where was holding
-
-do extnsions db have diffent format of lonks tehn teh sforim db?
-
-make sure pdf fts is vailabel with search ptions
-
 pdf fts results are still too large
 need to be able to fit at least 4 results in one screen
 pdf rrsulst clocking on the result doent highlight teh text (is it becaus eth pdf pae has dorrent search syntax?
 also it should be balr to serach directly that page instead of searching teh whole thing first which can take time on long pdfs
 
-add save as pdf
+change how search wolrs in bookview
 
-fts rsults previw should closed autmaticaly when scrolled out of view
+fts resut ned to ficus in teh serch bar so user can click esc
 
-dont use חיפו שprefix for fts tabs
+search rulsts in bookview only highlighting cuurtn rust frst word
 
-paeg down is anoyyig
-
-need to be able to filetr by file type in loac l file search lik etyping pdf even without the dot
+add link to the typing tutor online in teh website
 
 
-does app hosory show in teh start menu?
+user added db also add eth db sign to teh cetgories
 
-explorer tmbnak preview is shoing only teh pdf thumbnal nbut it was supsed to add the app icon to it too
-make sur ethe thinmnail uses pdfium
+responsa export sorder the folders based on the otzria folders and sub folders so it gets itegrated in teh library
 
-will it be prudent to migrate 100% to pdfium with native sidecars
+why no ספרם קרובים for rspnsa db?
 
-not working!!!! bokkview!
+do fts resulst also show for teh extension dbs
 
-local file search should be second in priprty afte rthe catlog index better yet done in apraelel
-
-fts results prveiw is nt selctable!
-
-how do i know my reprts are actually oing through?
-
-zoom in fts page is broken zooms teh whole app
-
-switch fts results prview to be like teh pdf pereveiw?
-
-celandar the side panel shouldn't be reactive only teh celndar
+add zoom to fts reulst prview popup
 
 
-does build script build teh khs twixe?
-[02:03] Kitvei Hakodesh service (native AOT)
+catloge search when typing גמ' or גמרא wil find the bavli tractates
+
+srttings page use thin scrollbar if not in card mode
+
+מפרשים על פסקה זו In context enu suppsed to open in new tab or navigate similar toclicking that commntries header in teh coomntry panel
+
+מבקשים כפתור +
+רוצים תמונה מקדימה בכרטיסיות. אישרתי, אבל זה צורם לי נוראות.
+
+make a note catloge order is wrong
+
+mybe allow user to set order of rioot folders in catlog since anyhow it is dynamic
 
 
-[02:03] Word add-in (Release)
+opne book in split view for te bokview but tricky since vasyo doenst haveit
 
-  Publishing KitveiHakodeshService (Release: -c Release -r win-
-  x64) into the library payload...
+up down in bookvie wtoc need stos tiil leave focus in the search input just like th address bar (i hope)
+
+address bar no wlays selecting all ned to find out when 
+
+curuently when line is selected so next and prev buttons asre changing sleted line this si no goosd tehy ar purly nav bittons
+
+esc should close teh side pnael in bokview
+
+add fuuxy matching fall back for th commntry panel seach input
+
+ifx teh presets for גודל גופן and have dffernet dafut ones for vsto and bookview
+also need to make sur ethese settinsg aren't shared
+
+reprts not שלח עכשיו rethr שלח
+need clearee instruction for דיווח ceaer ux
+
+cntrl shifts tab
+also snalysze wehre else our keyboard differs from chomimum
+
+טור לא נמצא בספרים הקרובים של שלחן ערוך
+_____
 
 
-sitead of hading to rdeocmple teh installer each time maybe use append logic?
+app should statrt using the calendar exe and not teh widget
+sync teh swisget with googe calendar
+
+
+גסי הורח לא מצר מגסי הרוח
+
+
+fts:
+ned to make sure proper lock in search engine 
+need to eplcore more hwo filter by doc works today
+letr on plug in the new engine with lock etc so that we can use same engine as otzria 
+
+מה שכן - הייתי מקצר משמעותית את מסך ההתקנה
+(היות שכעת עדיין מצוי התקנות מידי טווח זמן קצר)
