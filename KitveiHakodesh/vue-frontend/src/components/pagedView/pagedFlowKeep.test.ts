@@ -38,4 +38,11 @@ describe('buildFlow: keep-with-next tables', () => {
   it('a grid-gap first cell (w:gridBefore) is the first cell: no paragraph, no keep', () => {
     expect(keeps(`<table><tr><td class="grid-gap"></td><td>${K}</td></tr></table>`)).toBe(false)
   })
+  it('rows whose first cell keeps are marked (SwRowFrame::ShouldRowKeepWithNext); a nested table\'s rows never', () => {
+    const container = document.createElement('div')
+    const nested = `<table><tr><td>${K}</td></tr></table>`
+    buildFlow(container, [{ index: 0, html: `<table>${row(K)}${row(N)}${row(`<div style="max-height:9pt">${K}</div>`)}<tr><td>${N}${nested}</td></tr></table>` }], [DEFAULT_SECTION], { block: 0, offset: 0, y0: 0 })
+    const rows = [...container.querySelectorAll('tr')].map(tr => tr.classList.contains('paged-row-keep'))
+    expect(rows).toEqual([true, false, true, false, false])
+  })
 })
