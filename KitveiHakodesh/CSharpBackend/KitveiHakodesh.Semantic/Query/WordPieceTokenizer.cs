@@ -433,10 +433,11 @@ internal sealed class WordPieceTokenizer
 
     /// <summary>
     /// What a tokenizer.json regex can do to a character above U+FFFF, which .NET sees as two UTF-16 halves (category Cs)
-    /// where the Rust path sees one code point. Hard unsafe (<paramref name="hard"/>): '.', a negated class or
-    /// shorthand (\W \S \D \P), a surrogate or a class range over the surrogates, an empty pattern or anything that
-    /// can match empty (* ? { ( | ^): any such text is refused. Otherwise the pattern can only match the characters
-    /// its classes name; the returned categories are the ones its \p{..} / \d classes hold (<paramref name="word"/>:
+    /// where the Rust path sees one code point. Hard unsafe (<paramref name="hard"/>, any such text refused): a
+    /// negated shorthand (\W \S \D \P), anchors and lookarounds, a surrogate or a class range over the surrogates,
+    /// a negated class or '.' that is not a greedy + or * run ending its top-level alternative (Guard also
+    /// refuses a pattern that can match empty). Otherwise a negated class or '.' takes such a character whole in
+    /// both engines, and the classes can only match the characters they name (a class inside a negated class counts as named); the returned categories are the ones its \p{..} / \d classes hold (<paramref name="word"/>:
     /// it has \w, checked per character with <see cref="IsWord"/>). A
     /// character of none of them is matched by neither engine, so the two agree on it.
     /// </summary>
@@ -446,8 +447,15 @@ internal sealed class WordPieceTokenizer
         var categories = new HashSet<UnicodeCategory>();
         hard = true;
         if (pattern.Length == 0) return categories;
-        bool inClass = false, range = false;
+        bool inClass = false, negated = false, range = false;
         int previous = -1;
+        // A negated class or '.' takes a character above U+FFFF in both engines when greedy '+' or '*' follows it
+        // (.NET: both halves, as Rust takes the code point); any other quantity counts halves.
+        // It must also end its top-level alternative (not in a group, nothing after it): anything after it could
+        // make .NET backtrack into the middle of a pair.
+        int depth = 0;
+        bool Greedy(int next) => depth == 0 && next < pattern.Length && pattern[next] is '+' or '*'
+            && (next + 1 >= pattern.Length || pattern[next + 1] == '|');
         for (int i = 0; i < pattern.Length; i++)
         {
             char c = pattern[i];
@@ -455,7 +463,9 @@ internal sealed class WordPieceTokenizer
             if (c == '\\' && i + 1 < pattern.Length)
             {
                 char n = pattern[++i];
-                if (n is 'W' or 'S' or 'D' or 'P' or 'X' or 'R' or 'N' or 'C') return categories;
+                if (n is 'W' or 'S' or 'D' or 'P' or 'X' or 'R' or 'N' or 'C' or 'b' or 'B' or 'A' or 'z' or 'Z' or 'G') return categories;
+                // A class inside a negated class counts as named too: Rust leaves the characters above U+FFFF it
+                // holds out, .NET not - such characters are refused at run time like any named one.
                 if (n == 'w') { word = true; continue; } // checked per character with IsWord
                 if (n == 'd') { categories.Add(UnicodeCategory.DecimalDigitNumber); continue; }
                 if (n == 's') continue; // White_Space is all below U+FFFF
@@ -479,14 +489,27 @@ internal sealed class WordPieceTokenizer
                 }
                 else atom = n;
             }
-            else if (!inClass && (c is '.' or '*' or '?' or '{' or '(' or '|' or '^')) return categories;
+            else if (!inClass && c == '.') { if (!Greedy(i + 1)) return categories; continue; }
+            else if (!inClass && c == '^') return categories;
+            // Lookarounds and other (?..) constructs; a plain (?: group is fine.
+            else if (!inClass && c == '(' && i + 1 < pattern.Length && pattern[i + 1] == '?'
+                     && !(i + 2 < pattern.Length && pattern[i + 2] == ':')) return categories;
+            else if (!inClass && c == '(') { depth++; continue; }
+            else if (!inClass && c == ')') { depth--; continue; }
+            else if (!inClass && c is '|' or '*' or '+' or '?' or '{' or '}' or ',') continue;
             else if (c == '[' && !inClass)
             {
-                if (i + 1 < pattern.Length && pattern[i + 1] == '^') return categories;
                 inClass = true; previous = -1; range = false;
+                negated = i + 1 < pattern.Length && pattern[i + 1] == '^';
+                if (negated) i++;
                 continue;
             }
-            else if (c == ']' && inClass) { inClass = false; continue; }
+            else if (c == ']' && inClass)
+            {
+                if (negated && !Greedy(i + 1)) return categories;
+                inClass = negated = false;
+                continue;
+            }
             else if (c == '-' && inClass && previous >= 0) { range = true; continue; }
             else atom = c;
             if (atom is >= 0xD800 and <= 0xDFFF) return categories;
@@ -534,7 +557,8 @@ internal sealed class WordPieceTokenizer
     internal static Func<string, string> Guard(string pattern)
     {
         var categories = AstralCategories(pattern, out bool hard, out bool word);
-        if (hard) return BmpOnly;
+        // A pattern that can match empty text also matches between the two halves of a pair in .NET.
+        if (hard || Compile(pattern).IsMatch("")) return BmpOnly;
         if (categories.Count == 0 && !word) return static s => s;
         return s =>
         {
