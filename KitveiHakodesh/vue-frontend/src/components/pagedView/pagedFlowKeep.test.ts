@@ -46,7 +46,11 @@ describe('buildFlow: keep-with-next tables', () => {
     expect(rows).toEqual([true, false, true, false, false])   // the last row: never (its keep would pass up to the table)
   })
   it('a keep from the style only (no data-keep-next-direct): the table does not keep (bCheckParents=false)', () => {
-    expect(keeps(`<table>${row('<p data-keep-next>a</p>')}</table>`)).toBe(false)
+    expect(keeps(`<table data-direct-keeps>${row('<p data-keep-next>a</p>')}</table>`)).toBe(false)
+    expect(keeps(`<table data-direct-keeps>${row(K)}</table>`)).toBe(true)
+  })
+  it('a table from a reader that does not tell direct keeps apart (.rtf / .odt / .doc): any keep of the first paragraph, as before', () => {
+    expect(keeps(`<table>${row('<p data-keep-next>a</p>')}</table>`)).toBe(true)
   })
   it('only the last row keeps: neither the table nor its last row keeps with the text after it', () => {
     const container = document.createElement('div')
