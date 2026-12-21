@@ -55,10 +55,14 @@ export const useLocalFileStore = defineStore('localFile', () => {
   function openInTargetPane(fields: Omit<Tab, 'id'>): string {
     return tabStore.openTab(fields).id
   }
-  /** Navigate the active tab in place; returns its id. */
+  /**
+   * Navigate the target pane in place; returns its id. In a split tab that is the pane the
+   * reader is in (keyTabOf), so a file picked from the second pane opens there, not in the first.
+   */
   function updateActiveInTargetPane(fields: Partial<Omit<Tab, 'id'>>): string {
-    tabStore.updateActiveTab(fields)
-    return tabStore.activeTabId
+    const id = tabStore.keyTabOf(tabStore.activeTabId)
+    tabStore.updateTab(id, fields)
+    return id
   }
   /**
    * True when the target pane holds nothing but a home tab — the one the store
@@ -73,7 +77,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
     if (paneTabs.length !== 1 || paneTabs[0]!.route !== '/') return false
     // In-place navigation patches the ACTIVE tab — only claim the home tab
     // when that is what it will hit, otherwise the file would land on nothing.
-    return paneTabs[0]!.id === tabStore.activeTabId
+    return paneTabs[0]!.id === tabStore.keyTabOf(tabStore.activeTabId)
   }
 
   /**
