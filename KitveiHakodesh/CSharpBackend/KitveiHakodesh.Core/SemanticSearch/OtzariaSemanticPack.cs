@@ -228,9 +228,10 @@ public static class OtzariaSemanticPack
     private const string DownloadBase = WebBase + "download/";
     private static readonly Regex LibraryTagRe = new(@"(?:^|-)(v(\d+)-\d{14})$", RegexOptions.CultureInvariant);
 
-    /// <summary>The library tags the release feed names (the recent releases): version -> tag, read off every tag that
-    /// ends in one (a library release and its vectors releases).</summary>
-    internal static async Task<Dictionary<int, string>> FeedLibraryTagsAsync(HttpClient http, CancellationToken ct)
+    /// <summary>The library tags the release feed names (the recent releases): version -> its distinct tags, newest
+    /// publish first by the tag's timestamp (not by feed place), read off every tag that ends in one (a library release
+    /// and every model's vectors releases).</summary>
+    internal static async Task<Dictionary<int, List<string>>> FeedLibraryTagsAsync(HttpClient http, CancellationToken ct)
     {
         System.Xml.Linq.XDocument feed;
         using (var response = await http.GetAsync(ReleasesFeed, ct).ConfigureAwait(false))
@@ -240,7 +241,7 @@ public static class OtzariaSemanticPack
             feed = await System.Xml.Linq.XDocument.LoadAsync(s, System.Xml.Linq.LoadOptions.None, ct).ConfigureAwait(false);
         }
         System.Xml.Linq.XNamespace atom = "http://www.w3.org/2005/Atom";
-        var tags = new Dictionary<int, string>();
+        var tags = new Dictionary<int, List<string>>();
         foreach (var href in feed.Root?.Elements(atom + "entry").SelectMany(e => e.Elements(atom + "link"))
                      .Select(l => (string?)l.Attribute("href") ?? "") ?? [])
         {
@@ -248,8 +249,13 @@ public static class OtzariaSemanticPack
             if (at < 0) continue;
             var m = LibraryTagRe.Match(Uri.UnescapeDataString(href[(at + 14)..]));
             if (m.Success && int.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int v))
-                tags.TryAdd(v, m.Groups[1].Value);
+            {
+                if (!tags.TryGetValue(v, out var list)) tags[v] = list = new List<string>();
+                if (!list.Contains(m.Groups[1].Value)) list.Add(m.Groups[1].Value);
+            }
         }
+        // "v{n}-{yyyyMMddHHmmss}": ordinal order is publish order
+        foreach (var list in tags.Values) list.Sort((a, b) => string.CompareOrdinal(b, a));
         return tags;
     }
 
@@ -262,11 +268,17 @@ public static class OtzariaSemanticPack
     }
 
     /// <summary><see cref="FindFromFeedAsync(HttpClient, int, OtzariaSemanticModel, CancellationToken)"/> on feed tags already read.</summary>
-    internal static async Task<Release?> FindFromFeedAsync(HttpClient http, Dictionary<int, string> tags, int libraryVersion, OtzariaSemanticModel model, CancellationToken ct)
+    internal static async Task<Release?> FindFromFeedAsync(HttpClient http, Dictionary<int, List<string>> tags, int libraryVersion, OtzariaSemanticModel model, CancellationToken ct)
     {
-        if (!tags.TryGetValue(libraryVersion, out string? libraryTag)) return null;
-        return await ReadReleaseAsync(http, model.VectorsTagPrefix + libraryTag, libraryTag, libraryVersion, model, "base", model.IdentityDigest, ct)
-            .ConfigureAwait(false);
+        if (!tags.TryGetValue(libraryVersion, out var libraryTags)) return null;
+        // The newest publish of the version that holds this model's vectors (another model's vectors may name a newer one).
+        foreach (string libraryTag in libraryTags)
+        {
+            var found = await ReadReleaseAsync(http, model.VectorsTagPrefix + libraryTag, libraryTag, libraryVersion, model, "base", model.IdentityDigest, ct)
+                .ConfigureAwait(false);
+            if (found != null) return found;
+        }
+        return null;
     }
 
     /// <summary>The file names of a release, from its plain github.com file list; null when there is no such release.</summary>
@@ -374,7 +386,7 @@ public static class OtzariaSemanticPack
             return target;
         try
         {
-            Dictionary<int, string>? feedTags = null;
+            Dictionary<int, List<string>>? feedTags = null;
             var chain = new List<Release>();
             long bytes = 0, maxBytes = (long)(target.Segment.Size * MaxDeltaBaseRatio);
             string? tag = target.LibraryTag;
@@ -391,7 +403,7 @@ public static class OtzariaSemanticPack
                 if (to > installedVersion)
                 {
                     feedTags ??= await FeedLibraryTagsAsync(http, ct).ConfigureAwait(false);
-                    tag = feedTags.TryGetValue(to, out var t) ? t : await ApiLibraryTagAsync(http, to, ct).ConfigureAwait(false);
+                    tag = feedTags.TryGetValue(to, out var t) ? t[0] : await ApiLibraryTagAsync(http, to, ct).ConfigureAwait(false);
                 }
             }
             return target with { Chain = chain.ToArray() };

@@ -19,7 +19,6 @@ static class OtzariaFindCheck
         // all drop out of it (then only the API finds them, as the app's FindAsync does).
         var feedTags = await OtzariaSemanticPack.FeedLibraryTagsAsync(feedHttp, default);
         if (feedTags.Count == 0) { Console.WriteLine("FAIL the release feed names no library tag (feed format changed?)"); return 1; }
-        int oldestInFeed = feedTags.Keys.Min();
         int inFeed = 0;
         foreach (int v in versions)
         {
@@ -35,9 +34,8 @@ static class OtzariaFindCheck
             // The feed lists the ten newest releases only; an older one comes from the API.
             bool listed = feedTags.ContainsKey(v);
             if (listed) inFeed++;
-            if (feed == null && listed) { failures++; Console.WriteLine($"FAIL v{v}: the feed names {feedTags[v]}, the feed path found nothing"); continue; }
-            if (feed == null && v >= oldestInFeed) { failures++; Console.WriteLine($"FAIL v{v}: not in the feed, yet not older than its oldest (v{oldestInFeed})"); continue; }
-            if (feed == null) { Console.WriteLine($"v{v}: no longer in the feed (oldest there v{oldestInFeed}), found by the API"); continue; }
+            if (feed == null && listed) { failures++; Console.WriteLine($"FAIL v{v}: the feed names {string.Join(", ", feedTags[v])}, the feed path found nothing"); continue; }
+            if (feed == null) { Console.WriteLine($"v{v}: not in the feed now, found by the API"); continue; }
             compared++;
             if (feed.Tag != api.Tag || feed.ManifestUrl != api.ManifestUrl || feed.Segment.Name != api.Segment.Name
                 || feed.Segment.Size != api.Segment.Size || feed.Segment.DownloadUrl != api.Segment.DownloadUrl
@@ -81,8 +79,8 @@ static class OtzariaFindCheck
         }
         var feedTags = await OtzariaSemanticPack.FeedLibraryTagsAsync(http, default);
         if (feedTags.Count == 0) { Console.WriteLine("FAIL the release feed names no library tag (feed format changed?)"); return 1; }
-        if (!feedTags.ContainsKey(version) && version < feedTags.Keys.Min())
-        { Console.WriteLine($"v{version} is older than the feed's oldest (v{feedTags.Keys.Min()}): Otzaria published newer releases, feed install not checked"); return 0; }
+        if (!feedTags.ContainsKey(version) && version < feedTags.Keys.Max())
+        { Console.WriteLine($"v{version} is not in the release feed now (Otzaria published newer releases): feed install not checked"); return 0; }
         var older = await OtzariaSemanticPack.FindAsync(apiHttp, from, [OtzariaSemanticModel.Meivin], default);
         if (older == null) { Console.WriteLine($"FAIL v{from}: no base found"); return 1; }
         Console.WriteLine($"base v{from}: {Describe(older)}");
