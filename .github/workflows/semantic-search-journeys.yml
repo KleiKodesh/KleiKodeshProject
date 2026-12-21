@@ -136,7 +136,7 @@ jobs:
           switch ('${{ matrix.leg }}') {
             'new-user' { & $exe journey new-user $he $db $env:ZAYIT_RELEASE $q }
             'apps'     { & $exe journey apps $he $db $env:ZAYIT_RELEASE (Join-Path $env:RUNNER_TEMP 'pack7') $q }
-            'otzaria'  { & $exe journey otzaria $he 'C:\journeys-lib\seforim.db' $db $env:ZAYIT_RELEASE (Join-Path $env:RUNNER_TEMP 'fts-index') $q }
+            'otzaria'  { & $exe journey otzaria $he 'C:\journeys-lib\seforim.db' $db $env:ZAYIT_RELEASE $q }
           }
           exit $LASTEXITCODE
 

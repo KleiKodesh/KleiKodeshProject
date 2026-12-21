@@ -165,7 +165,7 @@ static class JourneyCheck
         {
             case "new-user": await NewUser(a[1], a[2], a[3]); break;
             case "apps": await Apps(a[1], a[2], a[3], a[4]); break;
-            case "otzaria": await Otzaria(a[1], a[2], a[3], a[4], a[5]); break;
+            case "otzaria": await Otzaria(a[1], a[2], a[3], a[4]); break;
             default: throw new ArgumentException("leg: new-user | apps | otzaria");
         }
         Console.WriteLine(_failures == 0 ? "ALL OK" : $"{_failures} FAILED");
@@ -421,14 +421,11 @@ static class JourneyCheck
     /// </summary>
     /// <param name="otzariaDb">Otzaria's library; <paramref name="zayitDb"/> Zayit's of <paramref name="zayitRelease"/>, the release
     /// the Pardes pack is built on (its line ids).</param>
-    static async Task Otzaria(string otzariaDb, string zayitDb, string zayitRelease, string indexDir, string queries)
+    static async Task Otzaria(string otzariaDb, string zayitDb, string zayitRelease, string queries)
     {
         string query = File.ReadLines(queries).First(q => q.Trim().Length > 0);
         string db = Library(OtzariaBooks, otzariaDb, null);
-        var fts = new SeforimDbFtsIndexCoordinator(db, indexDir, false, (level, msg, ex) => Console.WriteLine($"  [fts {level}] {msg} {ex?.Message}"));
-        fts.EnsureIndexing();
-        while (fts.Status() is var st && !(st.IsReady && !st.IsIndexing)) { if (st.Failed) { Check(false, "index build failed"); return; } await Task.Delay(2000); }
-        Log("full-text index ready");
+        // No full-text index: Otzaria's semantic search keys the library itself (its own chunk-key store).
         using var http = Online();
         var lib = new SemanticSearchLibrary(http);
         Check(SemanticSearchLibrary.IsOtzariaLibrary(db) && lib.Status(db).LibraryKind == "otzaria", "Otzaria's library is seen as Otzaria's");
@@ -489,7 +486,6 @@ static class JourneyCheck
         // Otzaria uninstalled while open.
         lib.Dispose();
         lib = new SemanticSearchLibrary(http);
-        fts.Shutdown();
         Uninstall(Path.Combine(AppData, "otzaria"));
         string gone = Path.Combine(OtzariaBooks, "seforim.db");
         Show(lib, gone, "Otzaria uninstalled");

@@ -2,7 +2,7 @@ using KitveiHakodesh.Core.SemanticSearch;
 using KitveiHakodesh.Semantic.Pardes;
 
 // Usage: SemanticSearchCheck <work folder> <testdata folder>
-//        SemanticSearchCheck otzaria <model | app> <seforim.db> <index folder> <queries.txt> [extra library db]
+//        SemanticSearchCheck otzaria <model | app> <seforim.db> <queries.txt> [extra library db]
 //        SemanticSearchCheck otzaria-embed <model folder> <ref.json> (Daas: token ids and vectors of Otzaria's own query_encoder.py)
 //        SemanticSearchCheck embed-dump <model folder> <graph or -> <queries.txt> <out.jsonl> (the app's query embedders, to compare with another implementation)
 //        SemanticSearchCheck pardes-joint <folder with pardes-model and pardes.vec.lucene> <ref.json of joint_reference.py>
@@ -36,7 +36,7 @@ if (args.Length > 0 && args[0] == "otzaria-feed-install")
         Environment.GetEnvironmentVariable("GH_TOKEN"));
 if (args.Length > 0 && args[0] == "otzaria-catalog")
     return await OtzariaFindCheck.Catalog();
-if (args.Length > 0 && args[0] == "otzaria") return await OtzariaCheck.Run(args[1] == "app" ? null : OtzariaCheck.Model(args[1]), args[2], args[3], args[4], args.Length > 5 ? args[5] : null);
+if (args.Length > 0 && args[0] == "otzaria") return await OtzariaCheck.Run(args[1] == "app" ? null : OtzariaCheck.Model(args[1]), args[2], args[3], args.Length > 4 ? args[4] : null);
 string work = Path.GetFullPath(args[0]);
 string data = Path.GetFullPath(args[1]);
 const string Library = "v3-20261012193827";

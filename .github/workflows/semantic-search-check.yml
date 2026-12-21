@@ -400,10 +400,10 @@ jobs:
           & $exe.FullName chunkkey-library (Join-Path $env:RUNNER_TEMP 'seforim.db') (Join-Path $env:RUNNER_TEMP 'semantic/chunk-keys.bin')
           exit $LASTEXITCODE
 
-  # End to end on an Otzaria library (the KHS seforim-db mirror): full-text index, Otzaria's model and vectors
-  # installed the way the app does, then searches.
-  # merged: also attaches a small extra library (books cut from the same DB), so the index is a merged one.
-  # Otzaria's vectors cover only the main library: hits come from it alone; the leg measures merged-index speed.
+  # End to end on an Otzaria library (the KHS seforim-db mirror): Otzaria's model and vectors installed the way
+  # the app does, then searches (no full-text index: the search keys the library itself, on the first search).
+  # merged: also attaches a small extra library (books cut from the same DB), as users with added libraries have.
+  # Otzaria's vectors cover only the main library: hits come from it alone.
   otzaria:
     runs-on: windows-latest
     timeout-minutes: 150
@@ -484,7 +484,7 @@ jobs:
         run: |
           $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
           $extra = @(); if ($env:EXTRA_LIB) { $extra = @($env:EXTRA_LIB) }
-          & $exe.FullName otzaria ${{ matrix.model }} (Join-Path $env:RUNNER_TEMP 'otzaria/books/seforim.db') (Join-Path $env:RUNNER_TEMP 'fts-index') KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt @extra
+          & $exe.FullName otzaria ${{ matrix.model }} (Join-Path $env:RUNNER_TEMP 'otzaria/books/seforim.db') KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt @extra
           exit $LASTEXITCODE
 
       # C# port, part 3(a), on Otzaria's real set as the app installed it: the C# reader and scan against the
