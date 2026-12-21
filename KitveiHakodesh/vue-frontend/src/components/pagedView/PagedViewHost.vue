@@ -205,6 +205,8 @@ const viewport: PagedViewport = {
     if (change.removed > 0) editTrail('page rows replaced', () => ({ ...change, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
     const began = performance.now()
     if (change.removed > 0 || change.inserted > 0) scroller.value?.replaceRows(change.at, change.removed, change.inserted)
+    // rows that only changed size: told before the new sizes render (rows below the window then move nothing shown)
+    if (change.resized) scroller.value?.rowsResized(change.resized)
     readRows()
     // the live test's frame log: the scroller's share of a relayout (set by the test rig only)
     if ((globalThis as { __pagedViewTimings?: boolean }).__pagedViewTimings)
