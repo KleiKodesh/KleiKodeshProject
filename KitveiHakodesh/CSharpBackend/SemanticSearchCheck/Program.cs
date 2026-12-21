@@ -4,7 +4,6 @@ using SeforimSearch.Engine;
 // Usage: SemanticSearchCheck <work folder> <testdata folder>
 //        SemanticSearchCheck otzaria <model | app> <seforim.db> <index folder> <queries.txt> [extra library db]
 //        SemanticSearchCheck otzaria-embed <model folder> <ref.json> (Daas: token ids and vectors of Otzaria's own query_encoder.py)
-//        SemanticSearchCheck query-parity <model folder> <graph or -> <queries.txt> (Rust vs C# query model, KitveiHakodesh.Semantic)
 //        SemanticSearchCheck embed-dump <model folder> <graph or -> <queries.txt> <out.jsonl> (the app's query embedders, for the engine's Rust parity)
 //        SemanticSearchCheck pardes-joint <folder with pardes-model and pardes.vec.lucene> <ref.json of joint_reference.py>
 //        SemanticSearchCheck pardes-beside <Pardes's databases folder> <seforim.db of another library> <queries.txt> (CI only: deletes lines of that db)
@@ -14,7 +13,6 @@ using SeforimSearch.Engine;
 if (args.Length > 0 && args[0] == "knn-parity") return KnnParityCheck.Run(Path.GetFullPath(args[1]), args[2]);
 if (args.Length > 0 && args[0] == "journey") return await JourneyCheck.Run(args[1], args[2..]);
 if (args.Length > 0 && args[0] == "journey-child") return await JourneyCheck.Child(args[1], long.Parse(args[2]));
-if (args.Length > 0 && args[0] == "query-parity") return QueryParityCheck.Run(args[1], args[2], args[3]);
 if (args.Length > 0 && args[0] == "embed-dump") return EmbedDump(args[1], args[2], args[3], args[4]);
 if (args.Length > 0 && args[0] == "pardes-beside") return await PardesPackCheck.RunBeside(args[1], Path.GetFullPath(args[2]), args[3]);
 if (args.Length > 0 && args[0] == "pardes-joint") return PardesPackCheck.Run(Path.GetFullPath(args[1]), args[2]);

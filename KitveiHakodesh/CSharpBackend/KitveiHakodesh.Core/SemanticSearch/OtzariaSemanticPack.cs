@@ -230,7 +230,7 @@ public static class OtzariaSemanticPack
 
     /// <summary>The library tags the release feed names (the recent releases): version -> tag, read off every tag that
     /// ends in one (a library release and its vectors releases).</summary>
-    private static async Task<Dictionary<int, string>> FeedLibraryTagsAsync(HttpClient http, CancellationToken ct)
+    internal static async Task<Dictionary<int, string>> FeedLibraryTagsAsync(HttpClient http, CancellationToken ct)
     {
         System.Xml.Linq.XDocument feed;
         using (var response = await http.GetAsync(ReleasesFeed, ct).ConfigureAwait(false))
@@ -258,6 +258,12 @@ public static class OtzariaSemanticPack
     public static async Task<Release?> FindFromFeedAsync(HttpClient http, int libraryVersion, OtzariaSemanticModel model, CancellationToken ct)
     {
         var tags = await FeedLibraryTagsAsync(http, ct).ConfigureAwait(false);
+        return await FindFromFeedAsync(http, tags, libraryVersion, model, ct).ConfigureAwait(false);
+    }
+
+    /// <summary><see cref="FindFromFeedAsync(HttpClient, int, OtzariaSemanticModel, CancellationToken)"/> on feed tags already read.</summary>
+    internal static async Task<Release?> FindFromFeedAsync(HttpClient http, Dictionary<int, string> tags, int libraryVersion, OtzariaSemanticModel model, CancellationToken ct)
+    {
         if (!tags.TryGetValue(libraryVersion, out string? libraryTag)) return null;
         return await ReadReleaseAsync(http, model.VectorsTagPrefix + libraryTag, libraryTag, libraryVersion, model, "base", model.IdentityDigest, ct)
             .ConfigureAwait(false);

@@ -95,48 +95,6 @@ jobs:
           & $exe.FullName otzaria-embed $dir $ref
           exit $LASTEXITCODE
 
-  # C# port (KitveiHakodesh.Semantic), part 1: the query models through the engine's Rust path and the C# one, same
-  # queries, same runner: identical token ids and vectors, timings side by side. Goes when the Rust path goes.
-  query-parity:
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Build
-        shell: pwsh
-        run: dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
-
-      - name: Models
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $m = Join-Path $env:RUNNER_TEMP 'models'
-          gh release download model-meivin-qa491-int8-v1 -R Otzaria/otzaria-semantic-search -D (Join-Path $m 'meivin') -p query.int8.onnx -p model.json -p tokenizer.json
-          if ($LASTEXITCODE -ne 0) { throw 'meivin download failed' }
-          gh release download model-daas-p256-e4l8-v2 -R Otzaria/otzaria-semantic-search -D (Join-Path $m 'daas') -p model.onnx -p model.json -p tokenizer.json
-          if ($LASTEXITCODE -ne 0) { throw 'daas download failed' }
-          $zips = Join-Path $env:RUNNER_TEMP 'pack7'
-          gh release download semantic-f2-7-v3-20261012193827 -R efrul/Pardes -D $zips -p pardes-model.zip
-          if ($LASTEXITCODE -ne 0) { throw 'pardes download failed' }
-          [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $zips 'pardes-model.zip'), (Join-Path $m 'pardes'))
-          "MODELS=$m" >> $env:GITHUB_ENV
-
-      - name: Compare
-        shell: pwsh
-        run: |
-          $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
-          $q = 'KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt'
-          $fail = 0
-          foreach ($c in @(@('meivin', 'query.int8.onnx'), @('daas', 'model.onnx'), @('pardes/pardes-model', '-'))) {
-            & $exe.FullName query-parity (Join-Path $env:MODELS $c[0]) $c[1] $q
-            if ($LASTEXITCODE -ne 0) { $fail++ }
-          }
-          exit $fail
-
   check:
     runs-on: windows-latest
     timeout-minutes: 60

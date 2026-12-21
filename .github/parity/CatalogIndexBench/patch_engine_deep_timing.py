@@ -15,25 +15,25 @@ def patch(rel, old, new, once=True):
 
 
 # Rust: decode vs add_document (add_document blocks while the indexing threads are behind).
-patch("engine/seforim-engine/src/documents/batch.rs",
+patch("seforim-engine/src/documents/batch.rs",
       "        let doc_count = r.varint()? as usize;",
       "        let bench_t0 = std::time::Instant::now();\n        let doc_count = r.varint()? as usize;")
-patch("engine/seforim-engine/src/documents/batch.rs",
+patch("seforim-engine/src/documents/batch.rs",
       "        for doc in docs {\n            self.writer.add_document(doc)?;\n        }",
       "        let bench_t1 = std::time::Instant::now();\n"
       "        for doc in docs {\n            self.writer.add_document(doc)?;\n        }\n"
       "        BENCH_DECODE_NS.fetch_add((bench_t1 - bench_t0).as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);\n"
       "        BENCH_ADD_NS.fetch_add(bench_t1.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);")
-patch("engine/seforim-engine/src/documents/batch.rs",
+patch("seforim-engine/src/documents/batch.rs",
       "const MAGIC: &[u8; 4] = b\"SDB1\";",
       "const MAGIC: &[u8; 4] = b\"SDB1\";\n"
       "pub static BENCH_DECODE_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);\n"
       "pub static BENCH_ADD_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);")
-patch("engine/seforim-engine/src/documents.rs",
+patch("seforim-engine/src/documents.rs",
       "        let mut prepared = self.writer.prepare_commit()?;",
       "        let bench_c0 = std::time::Instant::now();\n"
       "        let mut prepared = self.writer.prepare_commit()?;")
-patch("engine/seforim-engine/src/documents.rs",
+patch("seforim-engine/src/documents.rs",
       "        prepared.commit()?;\n        self.index.reload()",
       "        prepared.commit()?;\n"
       "        if payload.is_some() {\n"
@@ -45,27 +45,27 @@ patch("engine/seforim-engine/src/documents.rs",
       "        self.index.reload()")
 
 # Rust: time inside add_value (building the tantivy document) apart from parsing.
-patch("engine/seforim-engine/src/documents/batch.rs",
+patch("seforim-engine/src/documents/batch.rs",
       "                self.add_value(&mut out, *field, spec, value)?;",
       "                let bench_v0 = std::time::Instant::now();\n"
       "                self.add_value(&mut out, *field, spec, value)?;\n"
       "                BENCH_VALUE_NS.fetch_add(bench_v0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);")
-patch("engine/seforim-engine/src/documents/batch.rs",
+patch("seforim-engine/src/documents/batch.rs",
       "pub static BENCH_ADD_NS:",
       "pub static BENCH_VALUE_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);\npub static BENCH_ADD_NS:")
-patch("engine/seforim-engine/src/documents.rs",
+patch("seforim-engine/src/documents.rs",
       "eprintln!(\"RUSTTIME decode {:.1}s,",
       "eprintln!(\"RUSTTIME add_value {:.1}s of\", batch::BENCH_VALUE_NS.load(Relaxed) as f64 / 1e9);\n"
       "            eprintln!(\"RUSTTIME decode {:.1}s,")
 
 # Optional: mimalloc as the native library's allocator (argv[2] == "mimalloc").
 if len(sys.argv) > 2 and sys.argv[2] == "mimalloc":
-    patch("engine/engine-ffi/Cargo.toml", "[dependencies]\n", "[dependencies]\nmimalloc = { version = \"0.1\", default-features = false }\n")
-    patch("engine/engine-ffi/src/lib.rs", "pub const SE_ABI_VERSION", "#[global_allocator]\nstatic BENCH_GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;\n\npub const SE_ABI_VERSION")
+    patch("engine-ffi/Cargo.toml", "[dependencies]\n", "[dependencies]\nmimalloc = { version = \"0.1\", default-features = false }\n")
+    patch("engine-ffi/src/lib.rs", "pub const SE_ABI_VERSION", "#[global_allocator]\nstatic BENCH_GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;\n\npub const SE_ABI_VERSION")
     print("engine-ffi uses mimalloc")
 
 # C#: time spent interning strings in the batch writer.
-patch("engine/bindings/csharp/SeforimSearch.Engine/DocumentBatch.cs",
+patch("csharp/SeforimSearch.Engine/DocumentBatch.cs",
       "        private int StringId(string s)\n        {\n            if (_stringIds.TryGetValue(s, out int id)) return id;",
       "        public static long BenchStringIdTicks, BenchStringIdCalls;\n"
       "        private int StringId(string s)\n        {\n"
