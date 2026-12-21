@@ -229,6 +229,49 @@ jobs:
 
   # The C# Pardes reader (KitveiHakodesh.Semantic/Pardes) against the Rust one at the engine pin, on Pardes's
   # real pack in one process: identical hits (ids, order, bit-equal scores), InfoJson, and timings side by side.
+  # C# port, part 3(a): Otzaria's vector set reader and exact scan, C# (KitveiHakodesh.Semantic\Otzaria) against the
+  # engine's Rust (oxv-ref, built from the engine pin), same run: identical dumps (info, records, decoded vectors,
+  # every scan's hits / scores / records). Synthetic sets of the three codecs here (base + delta, foreign records,
+  # links, snapshots, aliases, dead slots); Otzaria's real Meivin and Daas sets in the otzaria job.
+  oxv-parity:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet build failed' }
+          cargo build --release --manifest-path KitveiHakodesh/CSharpBackend/SemanticSearchCheck/oxv-ref/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+
+      - name: Parity
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1).FullName
+          $ref = 'KitveiHakodesh/CSharpBackend/SemanticSearchCheck/oxv-ref/target/release/oxv-ref.exe'
+          $q = Join-Path $env:RUNNER_TEMP 'q64.f32'
+          & $exe oxv-queries - - - 64 $q
+          $bad = 0
+          foreach ($codec in 'f32', 'i8vec', 'rot') {
+            $set = Join-Path $env:RUNNER_TEMP "set-$codec"
+            & $ref gen $set $codec
+            if ($LASTEXITCODE -ne 0) { throw "gen $codec failed" }
+            $dump = Join-Path $env:RUNNER_TEMP "rust-$codec.txt"
+            & $ref $set $q $dump 2>&1 | Select-String -NotMatch 'time query'
+            if ($LASTEXITCODE -ne 0) { throw "oxv-ref $codec failed" }
+            "== $codec"
+            # full JIT optimization from the start: the app's service runs AOT-compiled code
+          $env:DOTNET_TieredCompilation = "0"
+          & $exe oxv-parity $set $q $dump | Select-String -NotMatch 'time query'
+            if ($LASTEXITCODE -ne 0) { $bad++ }
+          }
+          exit $bad
+
   pardes-knn-parity:
     runs-on: windows-latest
     timeout-minutes: 60
@@ -399,4 +442,29 @@ jobs:
           $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
           $extra = @(); if ($env:EXTRA_LIB) { $extra = @($env:EXTRA_LIB) }
           & $exe.FullName otzaria ${{ matrix.model }} (Join-Path $env:RUNNER_TEMP 'otzaria/books/seforim.db') (Join-Path $env:RUNNER_TEMP 'fts-index') KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt @extra
+          exit $LASTEXITCODE
+
+      # C# port, part 3(a), on Otzaria's real set as the app installed it: the C# reader and scan against the
+      # engine's Rust (oxv-ref), queries embedded by the set's own model plus random ones.
+      - name: Vector set parity (C# vs Rust)
+        if: ${{ !matrix.merged && matrix.model != 'app' }}
+        shell: pwsh
+        run: |
+          cargo build --release --manifest-path KitveiHakodesh/CSharpBackend/SemanticSearchCheck/oxv-ref/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+          $exe = (Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1).FullName
+          $ref = 'KitveiHakodesh/CSharpBackend/SemanticSearchCheck/oxv-ref/target/release/oxv-ref.exe'
+          $set = Join-Path $env:RUNNER_TEMP 'otzaria/vectors'
+          $model = (Get-ChildItem (Join-Path $env:RUNNER_TEMP 'otzaria/books') -Recurse -Filter model.json | Select-Object -First 1).DirectoryName
+          $graph = (Get-ChildItem $model -Filter *.onnx | Select-Object -First 1).Name
+          "set $set, model $model ($graph)"
+          $q = Join-Path $env:RUNNER_TEMP 'oxv-q.f32'
+          & $exe oxv-queries $model $graph KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt 0 $q
+          if ($LASTEXITCODE -ne 0) { throw 'query vectors failed' }
+          $dump = Join-Path $env:RUNNER_TEMP 'oxv-rust.txt'
+          & $ref $set $q $dump 2>&1 | Select-String -NotMatch 'time query'
+          if ($LASTEXITCODE -ne 0) { throw 'oxv-ref failed' }
+          # full JIT optimization from the start: the app's service runs AOT-compiled code
+          $env:DOTNET_TieredCompilation = "0"
+          & $exe oxv-parity $set $q $dump | Select-String -NotMatch 'time query'
           exit $LASTEXITCODE

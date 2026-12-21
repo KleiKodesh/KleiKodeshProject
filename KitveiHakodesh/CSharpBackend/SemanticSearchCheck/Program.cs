@@ -15,6 +15,10 @@ using SeforimSearch.Engine;
 //        SemanticSearchCheck journey <new-user | apps | otzaria> <he fullTextSearch.json> ... (CI only: writes the other apps' folders in %AppData%)
 if (args.Length > 0 && args[0] == "chunkkey-fuzz") return ChunkKeyParityCheck.Fuzz(args[1], int.Parse(args[2]), int.Parse(args[3]));
 if (args.Length > 0 && args[0] == "chunkkey-parity") return ChunkKeyLibraryCheck.Run(Path.GetFullPath(args[1]), args[2], Path.GetFullPath(args[3]));
+//        SemanticSearchCheck oxv-queries <model folder or -> <graph or -> <queries.txt> <dims> <out.f32> (query vectors for oxv-parity)
+//        SemanticSearchCheck oxv-parity <vector set folder> <queries.f32> <oxv-ref dump> (the C# Otzaria set reader and scan against the Rust one)
+if (args.Length > 0 && args[0] == "oxv-queries") return OxvParityCheck.Queries(args[1], args[2], args[3], int.Parse(args[4]), args[5]);
+if (args.Length > 0 && args[0] == "oxv-parity") return OxvParityCheck.Run(Path.GetFullPath(args[1]), args[2], args[3]);
 if (args.Length > 0 && args[0] == "knn-parity") return KnnParityCheck.Run(Path.GetFullPath(args[1]), args[2]);
 if (args.Length > 0 && args[0] == "journey") return await JourneyCheck.Run(args[1], args[2..]);
 if (args.Length > 0 && args[0] == "journey-child") return await JourneyCheck.Child(args[1], long.Parse(args[2]));
