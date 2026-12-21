@@ -5,9 +5,11 @@ Ported from the search engine's Rust semantic crates (SeforimLibrarySearchEngine
 a0979552), behaviour identical, proved by Rust-vs-C# parity legs in `semantic-search-check.yml`.
 
 - `Query/`: query models (Otzaria's `model.json`, Pardes's `pardes-model.json`), tokenizers, cleaners, ONNX.
+  Ported; parity leg `query-parity` (identical token ids; vectors equal in run 50837618857, gate 1e-5). App call sites not switched yet.
 - `Pardes/`: Pardes's packs (Lucene HNSW vector index), k-NN: `VectorKnnIndex` (same API as the engine's), ported;
   parity leg `pardes-knn-parity`. App call sites not switched yet.
-- `Otzaria/`: Otzaria's vector sets as Otzaria 7.6.1 leaves them: search, hybrid, nearest, resolver, install.
+- `Otzaria/`: Otzaria's vector sets as Otzaria 7.6.1 leaves them: reader, scan, resolver, search, install (planned).
+- `ChunkKeys/`: Otzaria's chunk keys (vectors to lines): chunker and their own file beside the app (planned).
 
 Rules: read only what a search needs from disk (memory-mapped / seek), never a whole vector set in memory; no
 disk caches; no paths of its own (callers pass them; Core resolves files beside the app).
