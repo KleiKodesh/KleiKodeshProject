@@ -1009,6 +1009,9 @@ namespace FtsLib.Index
                 {
                     writer.Commit(state.Serialize());
                     sinceCommit = 0;
+                    // a commit lets go of the chunk keys of lines not added yet (the engine's
+                    // ChunkColumns::after_commit): the book under way is keyed again at its next line
+                    keyedBook = long.MinValue;
                     onFlush?.Invoke();
                 }
                 else if (!refreshFailed && (session == FirstRefreshAt || sinceCommit % LinesPerRefresh == 0))
