@@ -490,6 +490,10 @@ public sealed class FastDocViewSelectionTextArgs
     public int Offset { get; set; }
     public int EndBlock { get; set; }
     public int EndOffset { get; set; }
+    /// <summary>The selection starts after the content standing at <see cref="Offset"/> that offsets do not count (a link holding a field's code).</summary>
+    public bool StartsPastNested { get; set; }
+    /// <summary>The selection takes such content at <see cref="EndOffset"/>; null: not told, taken at the paragraph's end only.</summary>
+    public bool? EndsPastNested { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -1184,14 +1188,14 @@ public sealed partial class FastDocViewOpenDocuments
 
     /// <summary>The plain text of a selection (copy / cut, select-all included): paragraphs joined by '\n', as edit offsets count it.</summary>
     public string SelectionText(FastDocViewSelectionTextArgs args) =>
-        Use(args.DocumentId, document => Editable(document).SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset));
+        Use(args.DocumentId, document => Editable(document).SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.StartsPastNested, args.EndsPastNested));
 
     /// <summary>
     /// The selection as clipboard HTML (copy / cut over paragraphs): Word-like paragraphs, headings and lists with each run's
     /// formatting inline (<see cref="DocxWindowedDocument.SelectionHtml"/>), read in windows of blocks.
     /// </summary>
     public string SelectionHtml(FastDocViewSelectionTextArgs args) =>
-        Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset));
+        Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.StartsPastNested, args.EndsPastNested));
 
     private static DocxWindowedDocument Editable(IWordWindowedDocument document) =>
         document as DocxWindowedDocument ?? throw new DocxEditRefusedException("Only .docx documents are edited.");

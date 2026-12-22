@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, domOffset, domPosition, domText, lineAround, meetsLinkEdge, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph } from './notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, drawnTextBeside, readDrawing, readsAs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, meetsLinkEdge, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -169,5 +169,29 @@ describe('alignDrawing: a drawing whose fields and links read otherwise in the f
     const [before, field, after] = [...root.firstChild!.childNodes]
     const counts = [[before!, 5], [field!.firstChild!, 0], [field!.firstChild!, 1], [after!, 0], [root.firstChild!, 1], [root.firstChild!, 2]] as const
     expect(counts.map(([node, offset]) => fieldPartsBefore(root, node, offset))).toEqual([0, 0, 1, 1, 0, 1])
+  })
+})
+
+describe('a link the file does not count, its page number drawn as a field', () => {
+  const drawn = (html: string) => { const root = document.createElement('div'); root.innerHTML = html; return root }
+  const CODED = '<a href="#x">Title <span data-field="PAGEREF" contenteditable="false">#</span></a>'
+  it('is one piece with its field', () => {
+    const at = alignDrawing(drawn(`<p>see ${CODED} now</p>`), 'see  now')
+    expect([at.hasLinkIn(0, 14), at.hasLinkIn(4, 10), at.hasLinkIn(0, 9), at.hasLinkIn(5, 14), at.hasLinkIn(10, 14)]).toEqual([true, true, false, false, false])
+    expect([at.placeAt(4, 0), at.placeAt(7, 0), at.placeAt(10, 1), at.placeAt(14, 1)]).toEqual([4, null, 4, 8])
+  })
+  it('a copy\'s ends know its two sides, and take it whole from inside', () => {
+    const at = alignDrawing(drawn(`<p>see ${CODED} now</p>`), 'see  now')
+    expect([at.copyEnd(4, 0, false), at.copyEnd(10, 1, false), at.copyEnd(6, 0, false), at.copyEnd(6, 0, true), at.copyEnd(12, 1, true)]).toEqual([
+      { offset: 4, isPastNested: false }, { offset: 4, isPastNested: true }, { offset: 4, isPastNested: false }, { offset: 4, isPastNested: true }, { offset: 6, isPastNested: false }])
+    const number = alignDrawing(drawn('<p>see <a href="#x"><span data-field="PAGEREF" contenteditable="false">#</span></a> now</p>'), 'see  now')
+    expect([number.copyEnd(4, 0, true), number.copyEnd(4, 1, true)]).toEqual([{ offset: 4, isPastNested: false }, { offset: 4, isPastNested: true }])
+    expect(alignDrawing(drawn('<p>old text</p>'), 'new text').copyEnd(3, 0, false)).toBeNull()
+  })
+  it('reads as the file\'s text only without it, cell by cell', () => {
+    expect([readsAs(readDrawing(drawn(`<p>see ${CODED} now</p>`)), 'see  now'), readsAs(readDrawing(drawn('<p>see <a href="#x">it</a></p>')), 'see it'), readsAs(readDrawing(drawn('<p></p>')), '')]).toEqual([false, true, true])
+    const table = drawn('<table><tbody><tr><td><p>ab</p><p>c</p></td><td><p></p></td></tr></tbody></table>')
+    expect([readsAs(readDrawing(table), 'ab\rc\x07'), readsAs(readDrawing(table), 'ab\rc'), readsAs(readDrawing(table), 'a\rbc\x07')]).toEqual([true, false, false])
+    expect(drawnTextBeside(readDrawing(table), 'x\ry\x07z')).toBe('ab\rc\x07')
   })
 })

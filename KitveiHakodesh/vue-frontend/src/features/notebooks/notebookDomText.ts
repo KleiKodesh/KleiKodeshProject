@@ -103,7 +103,7 @@ function linkOf(root: Node, node: Node): Element | null {
 }
 
 /** Text drawn as the file holds it, or (`part`) a field or a link, whose text in the file is another or none. */
-interface DrawnPiece { text: string; part: 'field' | 'link' | null; start: number; fields: number; inFile: { start: number; end: number } | null }
+export interface DrawnPiece { text: string; part: 'field' | 'link' | null; start: number; fields: number; inFile: { start: number; end: number } | null }
 
 /**
  * A drawing lined up with the file's `text` of the same paragraph or table, where fields and some links read otherwise: the
@@ -111,12 +111,37 @@ interface DrawnPiece { text: string; part: 'field' | 'link' | null; start: numbe
  * paragraph's (the service's DocxLinks) and is lined up as plain text; only where that does not fit (a reference drawn as a
  * link, a link holding text the file does not count) is a link a part of its own.
  */
-export function alignDrawing(root: Element, text: string): {
+export const alignDrawing = (root: Element, text: string): DrawingInFile => alignDrawn(readDrawing(root), text)
+
+export interface DrawingInFile {
   /** The drawn place in `text`; `fields`: fieldPartsBefore. Null: inside a link, or not known for certain. */
   placeAt(offset: number, fields?: number): number | null
-  /** A link whose text the file's does not count is drawn in from..to. */
+  /** A link whose text the file's does not count is drawn in from..to (with the fields in it: one piece). */
   hasLinkIn(from: number, to: number): boolean
-} {
+  /**
+   * The drawn end of a copy: `offset` in `text`, and whether it is past a link or a field there whose text the file's does not count (it
+   * has no length in the file: the offset alone does not tell its two sides). Inside one the end goes out of it: it
+   * is taken whole. Null: not known for certain.
+   */
+  copyEnd(offset: number, fields: number | undefined, isEnd: boolean): { offset: number; isPastNested: boolean } | null
+}
+
+/** A paragraph's or table's drawing as its pieces, one list for each (cell) paragraph: what is left of it when its row is taken out of the page. */
+export type DrawnText = DrawnPiece[][]
+/** The text of the drawing (domText of the element it was read from), a table's marks as one kind. */
+const paragraphTextOf = (pieces: DrawnPiece[]) => pieces.map((piece) => piece.text).join('')
+/** Whether the drawing reads as the file's `text`, no field or link in it aside. */
+export const readsAs = (drawn: DrawnText, text: string) => text.length === drawn.reduce((length, pieces) => length + paragraphTextOf(pieces).length, drawn.length - 1)
+  && text.split(/[\r\x07]/).every((paragraph, index) => !!drawn[index] && paragraphTextOf(drawn[index]) === paragraph)
+
+/** The drawing's text as domText reads it, a table's marks taken from the file's `text` (null: not as many paragraphs). */
+export function drawnTextBeside(drawn: DrawnText, text: string): string | null {
+  const marks = text.replace(/[^\r\x07]/g, '')
+  if (marks.length !== drawn.length - 1) return null
+  return drawn.map((pieces, index) => paragraphTextOf(pieces) + (marks[index] ?? '')).join('')
+}
+
+export function readDrawing(root: Element): DrawnText {
   const paragraphs: DrawnPiece[][] = []
   let length = 0, fields = 0, link: Element | null = null
   const open = (part: DrawnPiece['part']) => {
@@ -143,7 +168,13 @@ export function alignDrawing(root: Element, text: string): {
     return false
   }, undefined, () => { endParagraph(); length++; startParagraph(); return false })
   endParagraph()
+  return paragraphs
+}
 
+/** alignDrawing over a drawing read before. */
+export function alignDrawn(drawn: DrawnText, text: string): DrawingInFile {
+  const paragraphs = drawn.map((pieces) => pieces.map((piece) => ({ ...piece })))
+  const fields = paragraphs.at(-1)!.at(-1)!.fields
   const inFile = text.split(/[\r\x07]/)
   if (inFile.length === paragraphs.length) {
     let start = 0
@@ -155,13 +186,31 @@ export function alignDrawing(root: Element, text: string): {
     })
   }
   const pieces = paragraphs.flat()
+  // a link with the fields in it, or a field (w:fldSimple), none of whose text the file's counts: from its first piece to the plain text after it
+  const left: { isLink: boolean; start: number; end: number; fieldsBefore: number; fieldsAfter: number; inFile: number }[] = []
+  for (let i = 0; i < pieces.length; i++) {
+    if (!pieces[i]!.part) continue
+    let next = i
+    while (pieces[next]!.part) next++
+    const parts = pieces.slice(i, next), first = parts[0]!, after = pieces[next]!
+    if (first.inFile && first.inFile.start === first.inFile.end)
+      left.push({ isLink: parts.some((one) => one.part === 'link'), start: first.start, end: after.start, fieldsBefore: first.fields, fieldsAfter: after.fields, inFile: first.inFile.start })
+    i = next
+  }
   return {
     placeAt(offset, before) {
       const piece = pieces.find((one) => !one.part && offset >= one.start && offset <= one.start + one.text.length && (before === undefined || one.fields === Math.min(before, fields)))
       return piece?.inFile ? piece.inFile.start + offset - piece.start : null
     },
-    hasLinkIn: (from, to) => pieces.some((one) => one.part === 'link' && one.text !== '' && one.start >= from && one.start + one.text.length <= to
-      && !!one.inFile && one.inFile.start === one.inFile.end),
+    hasLinkIn: (from, to) => from < to && left.some((one) => one.isLink && one.start >= from && one.end <= to),
+    copyEnd(offset, before, isEnd) {
+      // (a link that is a field alone, a page number, has no length in the drawing either: its fields tell the sides)
+      const isAfter = (one: typeof left[number]) => offset > one.start || (offset === one.start && one.start === one.end && before !== undefined && before >= one.fieldsAfter)
+      const inside = left.find((one) => offset > one.start && offset < one.end)
+      if (inside) return { offset: inside.inFile, isPastNested: isEnd }
+      const at = this.placeAt(offset, before)
+      return at === null ? null : { offset: at, isPastNested: left.some((one) => one.inFile === at && isAfter(one)) }
+    },
   }
 }
 
@@ -200,10 +249,15 @@ function fit(pieces: DrawnPiece[], text: string, base: number): boolean {
   last[0] = 0
   if (plain.length > 1 && plain[0]!.text.length > last[1]!) return false
   plain.forEach((piece, i) => { if (first[i] === last[i]) piece.inFile = { start: base + first[i]!, end: base + first[i]! + piece.text.length } })
-  pieces.forEach((piece, i) => {
-    const before = pieces[i - 1]?.inFile, after = pieces[i + 1]?.inFile
-    if (piece.part && before && after) piece.inFile = { start: before.end, end: after.start }
-  })
+  // the parts between two plain pieces (a link with the fields in it: several) are there together
+  for (let i = 0; i < pieces.length; i++) {
+    if (!pieces[i]!.part) continue
+    let next = i
+    while (pieces[next]!.part) next++
+    const before = pieces[i - 1]!.inFile, after = pieces[next]!.inFile
+    if (before && after) for (; i < next; i++) pieces[i]!.inFile = { start: before.end, end: after.start }
+    i = next
+  }
   return true
 }
 
