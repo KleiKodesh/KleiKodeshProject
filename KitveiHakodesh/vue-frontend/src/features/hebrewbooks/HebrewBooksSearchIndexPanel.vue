@@ -4,7 +4,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import FolderIndexLocationRow from '@/features/user-space/FolderIndexLocationRow.vue'
 import AppPill from '@/components/AppPill.vue'
-import type { FolderIndexState, HebrewBooksDtSearchStatus } from '@/webview-host/bridge'
+import { folderIndexSetPaused, type FolderIndexState, type HebrewBooksDtSearchStatus } from '@/webview-host/bridge'
 
 /**
  * The HebrewBooks search page's "index" tab in the options panel: the HebrewBooks folder's full-text index - its state (books
@@ -33,6 +33,15 @@ const emit = defineEmits<{
 const confirming = ref(false)
 
 const isBuilding = (s: FolderIndexState) => s.phase === 'opening' || s.phase === 'queued' || s.phase === 'building'
+/** Building or still reading PDF texts: the work a pause stops. */
+const hasWork = (s: FolderIndexState) => isBuilding(s) || s.pdfsWaitingForText > 0
+const pausing = ref(false)
+async function setPaused(s: FolderIndexState, paused: boolean) {
+  pausing.value = true
+  try { await folderIndexSetPaused(s.folder, paused) }
+  catch (error) { console.error('HebrewBooks index: pause/resume failed', error) }
+  finally { pausing.value = false }
+}
 </script>
 
 <template>
@@ -87,10 +96,14 @@ const isBuilding = (s: FolderIndexState) => s.phase === 'opening' || s.phase ===
         <template v-else>{{ $t('hebrewBooks.fts.booksIndexed', { n: index.documents.toLocaleString() }) }}</template>
         <template v-if="index.pdfsWaitingForText"> · {{ $t('hebrewBooks.fts.pdfsWaiting', { n: index.pdfsWaitingForText.toLocaleString() }) }}</template>
       </div>
-      <p class="hb-index-hint">{{ $t('hebrewBooks.fts.autoUpdate') }}</p>
+      <p v-if="index.paused" class="hb-index-hint">{{ $t('hebrewBooks.fts.paused') }}</p>
+      <p v-else class="hb-index-hint">{{ $t('hebrewBooks.fts.autoUpdate') }}</p>
       <MessageBanner v-if="index.error" :message="$t('userSpace.folderIndex.error')" :details="index.error" severity="error" :dismissible="false" />
       <MessageBanner v-if="index.pdfFailures" :message="$t('userSpace.folderIndex.pdfsFailedDetails', { n: index.pdfsFailed })" :details="index.pdfFailures" severity="warning" :dismissible="false" />
       <p v-if="!own" class="hb-index-hint">{{ $t('hebrewBooks.fts.coveredBy', { folder: index.folder }) }}</p>
+      <button v-if="own && (index.paused || hasWork(index))" type="button" class="hb-index-delete" :disabled="pausing" @click="setPaused(index, !index.paused)">
+        {{ index.paused ? $t('hebrewBooks.fts.resume') : $t('hebrewBooks.fts.pause') }}
+      </button>
       <button v-if="own" type="button" class="hb-index-delete" @click="confirming = true">
         {{ isBuilding(index) ? $t('hebrewBooks.fts.cancelBuild') : $t('hebrewBooks.fts.deleteIndex') }}
       </button>

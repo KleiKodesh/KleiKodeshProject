@@ -2153,6 +2153,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.RemoveFolderAsync(a.Folder ?? "")));
                 }
 
+                // Pauses or resumes a folder's index (kept across restarts): a pause stops its pass and PDF reading, a resume goes on.
+                case "userSpaceFolderIndexSetPaused":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexFolderArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.SetPausedAsync(a.Folder ?? "", a.Paused)));
+                }
+
                 // TOC paths of indexed-search hits in FastDocView formats (their kept index's headings; Core UserSpaceFolderIndexes).
                 case "userSpaceFolderIndexTocPaths":
                 {

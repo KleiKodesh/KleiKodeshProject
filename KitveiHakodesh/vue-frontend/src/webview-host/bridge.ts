@@ -949,6 +949,8 @@ export type FolderIndexState = {
   fmSidecarProblem: string
   /** False while the folder's drive is not connected: its files are hidden, not deleted. */
   connected?: boolean
+  /** The user paused this index: no building until resumed. */
+  paused?: boolean
 }
 export type FolderIndexStatus = { indexes: FolderIndexState[] }
 
@@ -1019,6 +1021,11 @@ export async function folderIndexAdd(folder: string, location?: FolderIndexLocat
 /** Removes a folder's index and deletes its directory; `deleteError` names files left behind ("" when none). */
 export async function folderIndexRemove(folder: string): Promise<{ removed: boolean; deleteError: string; directory: string }> {
   return serviceCall('userSpaceFolderIndexRemove', { folder })
+}
+
+/** Pauses or resumes a folder's index (kept across restarts); false when no index holds the folder. */
+export async function folderIndexSetPaused(folder: string, paused: boolean): Promise<boolean> {
+  return serviceCall('userSpaceFolderIndexSetPaused', { folder, paused })
 }
 
 /** The two places folder indexes are kept (Core UserSpaceFolderIndexLocations): the HebrewBooks folder's index, and every other. */
