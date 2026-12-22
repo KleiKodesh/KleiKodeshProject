@@ -29,6 +29,9 @@ public sealed class CatalogTocHit
     /// <summary>Internal (not on the wire): <see cref="RankKeys.IsLiteral"/>.</summary>
     [MessagePack.IgnoreMember]
     public bool IsLiteral => Keys.IsLiteral;
+    /// <summary>Internal (not on the wire): <see cref="RankKeys.IsExact"/>.</summary>
+    [MessagePack.IgnoreMember]
+    public bool IsExact => Keys.IsExact;
     /// <summary>Internal (not on the wire): which TOC structure the entry came from
     /// (0 = the regular TOC).</summary>
     [MessagePack.IgnoreMember]

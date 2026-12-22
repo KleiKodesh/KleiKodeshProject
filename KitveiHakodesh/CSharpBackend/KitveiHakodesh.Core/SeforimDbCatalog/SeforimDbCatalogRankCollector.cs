@@ -46,8 +46,8 @@ public sealed partial class SeforimDbCatalogIndex
     private static Dictionary<int, CoveredTitle> CoveredTitles(DocumentsIndex index, HashSet<string> queryWords, int queryWordCount, CancellationToken ct)
     {
         var covered = new Dictionary<int, CoveredTitle>();
-        // "sefer" is not counted on the book side either (see GenericTitleWord).
-        var words = queryWords.Where(w => !string.Equals(w, SeforimDbCatalogRankingKeys.GenericTitleWord, StringComparison.Ordinal)).ToList();
+        // "sefer" and "al" are not counted on the book side either (see IsOptionalTitleWord).
+        var words = queryWords.Where(w => !SeforimDbCatalogRankingKeys.IsOptionalTitleWord(w)).ToList();
         if (words.Count == 0) return covered;
         using var matches = index.Search(Q.Terms(FieldBookTitle, words),
             Q.Request([FieldBookTitleWordsDv, FieldBookTitleWordCountDv, FieldBookIdDv], words.Select(w => (FieldBookTitle, w))), ct);
@@ -87,6 +87,7 @@ public sealed partial class SeforimDbCatalogIndex
         private readonly int[][] _variantsOf;          // per word: the slots of its variants
         private readonly int[] _countWord;             // per QueryWordCounts entry: the slot
         private readonly int[] _countWanted;           //   ...and how many times it was typed
+        private readonly int _queryWordTotal;          // sum of _countWanted: every typed word, with repeats
         private readonly int[] _orderWord;             // per order word: the slot
         private readonly int[][][] _tokenSlots;       // per token, per alternative: the slots of its words
         private readonly int[] _leafWord;              // the slots of the query words (leaf coverage)
@@ -159,7 +160,7 @@ public sealed partial class SeforimDbCatalogIndex
             _countWord = new int[queryCounts.Count];
             _countWanted = new int[queryCounts.Count];
             int c = 0;
-            foreach (var (word, wanted) in queryCounts) { _countWord[c] = Slot(word); _countWanted[c++] = wanted; }
+            foreach (var (word, wanted) in queryCounts) { _countWord[c] = Slot(word); _countWanted[c++] = wanted; _queryWordTotal += wanted; }
             _tokenSlots = tokens.Select(t => t.Alternatives.Select(alt => alt.Select(w => _wordIndex[w]).ToArray()).ToArray()).ToArray();
             _orderWord = orderWords.Select(Slot).ToArray();
             _leafWord = queryWords.Select(Slot).ToArray();
@@ -294,6 +295,10 @@ public sealed partial class SeforimDbCatalogIndex
                 keys.LeafAddsWord = keys.LeafCovered && _columns[ColLeafAdds][m] != 0;
             }
             keys.WordsMatched = WordsMatched();
+            // The query IS this entry's address (issue #440): it names the whole title, the leaf,
+            // and every typed word lands on the path. Normalization (abbreviations, "." / ":" amud
+            // marks, spelling) already made both sides the same tokens, so those count as exact.
+            keys.IsExact = keys.TitleCovered && keys.LeafCovered && keys.WordsMatched == _queryWordTotal;
             _proximity?.Measure(_positionsOfOrderWord, ref keys);
 
             if (CanPrune && level > 0 && !keys.LeafAddsWord)

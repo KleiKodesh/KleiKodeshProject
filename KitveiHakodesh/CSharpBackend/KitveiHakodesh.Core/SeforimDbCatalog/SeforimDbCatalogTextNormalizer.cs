@@ -260,7 +260,8 @@ public static class SeforimDbCatalogTextNormalizer
             int before = flat.Count;
             // Only daf-numeral words (1-3 letters + mark, IsNumeralAfterCounter's shape) get
             // the amud on their own: a stray "ברכות." must not add MUST terms to title search.
-            EmitNormalizedToken(raws[i], flat, anyWordAmud: IsDafNumeralWithMark(raws[i]));
+            EmitNormalizedToken(raws[i], flat, anyWordAmud: IsDafNumeralWithMark(raws[i])
+                || raws[i] is "." or ":" && i > 0 && IsDafNumeralWithMark(raws[i - 1] + raws[i]));
             for (int j = before; j < flat.Count; j++)
                 result.Add(new QueryToken(flat[j]));
             i++;
@@ -427,6 +428,14 @@ public static class SeforimDbCatalogTextNormalizer
         // trailing ":" means עמוד ב. Applies to any דף TOC (and to queries typed the same
         // way), and must see the mark before stripping.
         string? amud = null;
+        // A mark typed apart from its page ("דף ב :", issue #440) belongs to the word before it.
+        if (tok is "." or ":" && tokens.Count > 0
+            && (anyWordAmud || tokens.Count > 1 && (tokens[^2] == "דף" || tokens[^2] == "\u05EA\u05DC\u05DE\u05D5\u05D3")))
+        {
+            tokens.Add("עמוד");
+            tokens.Add(tok == "." ? "א" : "ב");
+            return;
+        }
         // "talmud X." is the Meiri's way of writing "daf X." — same amud marks.
         // Query side (anyWordAmud): any word gets the mark, so "X ג." finds "X דף ג עמוד א".
         if ((anyWordAmud || tokens.Count > 0 && (tokens[^1] =="דף" || tokens[^1] == "\u05EA\u05DC\u05DE\u05D5\u05D3")) && tok.Length > 1)

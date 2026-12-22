@@ -224,7 +224,8 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
     // v33: authors' quoted acronyms also indexed bare (no glued he-prefix) in the author field.
     // v34: the index moves from Lucene to the search engine's documents API (same fields, plus
     //      docSeq; the DB hash is the final commit's payload, no ver file).
-    public const string IndexFormatVersion = "v37";
+    // v38: the "query names the book" word count also leaves out "al" (issue #440).
+    public const string IndexFormatVersion = "v38";
 
     /// <summary>Fingerprint of the seforim DB the index answers for — the shared
     /// <see cref="SeforimDbContentFingerprint"/>, prefixed with this index's format version so a

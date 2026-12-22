@@ -237,7 +237,8 @@ public sealed partial class SeforimDbCatalogIndex
                 b.AddTokens(FieldBookTitle, "", pathWords);
                 b.AddString(FieldBookTitleJoined, string.Join(" ", pathWords));
                 var neededWords = new HashSet<string>(pathWords, StringComparer.Ordinal);
-                if (neededWords.Count > 1) neededWords.Remove(SeforimDbCatalogRankingKeys.GenericTitleWord);
+                if (neededWords.Count > 1) neededWords.RemoveWhere(SeforimDbCatalogRankingKeys.IsOptionalTitleWord);
+                if (neededWords.Count == 0) neededWords.UnionWith(pathWords);
                 b.AddU64(FieldBookTitleWordsDv, (ulong)neededWords.Count);
                 b.AddU64(FieldBookTitleWordCountDv, (ulong)pathWords.Count);
             }

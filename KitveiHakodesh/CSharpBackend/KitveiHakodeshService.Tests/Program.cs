@@ -85,6 +85,7 @@ for (int i = 0; i < args.Length; i++)
         case "--combined-search-live": return KitveiHakodeshService.Tests.CombinedSearchCheck.Live(args[++i], args[++i]) == 0 ? 0 : 1;
         case "--userspace-selftest": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Run() == 0 ? 0 : 1;
         case "--userspace-bench": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Bench(args[++i], args[++i], args.Skip(i + 1).ToArray());
+        case "--exact-check": return KitveiHakodeshService.Tests.ExactMatchCheck.Run(args[++i], args[++i], args.Skip(i + 1).ToArray());
         case "--files-golden": return KitveiHakodeshService.Tests.FilesGoldenRig.Run(args[++i], args[++i], args[++i]);
         case "--files-golden-engine": return KitveiHakodeshService.Tests.FilesGoldenRig.RunEngine(args[++i], args[++i]);
         case "--files-addin-check": return KitveiHakodeshService.Tests.FilesGoldenRig.AddinCheck(args[++i]);
