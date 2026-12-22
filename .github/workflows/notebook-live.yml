@@ -70,8 +70,15 @@ jobs:
           KH_EDIT_TIMINGS: '1'
         shell: pwsh
         run: |
+          # throwaway: which process has the cores, every 250 ms
+          @'
+          $last=@{}; $cores=[Environment]::ProcessorCount; "cores $cores"
+          while($true){ $now=Get-Date; $rows=foreach($p in [Diagnostics.Process]::GetProcesses()){ try{ $c=$p.TotalProcessorTime.TotalMilliseconds; $d=$c-($last[$p.Id] ?? $c); $last[$p.Id]=$c; if($d -ge 15){ [pscustomobject]@{n="$($p.ProcessName)#$($p.Id)";d=$d} } }catch{} }
+            "$($now.ToUniversalTime().ToString('HH:mm:ss.fff')) " + (($rows | Sort-Object d -Descending | Select-Object -First 7 | ForEach-Object { "$($_.n)=$([int]$_.d)" }) -join ' '); Start-Sleep -Milliseconds 250 }
+          '@ | Set-Content "$env:RUNNER_TEMP\cpu.ps1"
+          $sampler = Start-Process pwsh -ArgumentList '-NoProfile','-File',"$env:RUNNER_TEMP\cpu.ps1" -RedirectStandardOutput "$env:RUNNER_TEMP\cpu.txt" -PassThru -WindowStyle Hidden
           node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_replace_speed && format('--replace-speed ../FastDocView/samples/dor-hamelaktim-shabbat.docx --profile {0}/replace.cpuprofile', runner.temp) || inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
-          exit $LASTEXITCODE
+          $code = $LASTEXITCODE; Stop-Process -Id $sampler.Id; Get-Content "$env:RUNNER_TEMP\cpu.txt" | Select-Object -Last 700 | ForEach-Object { "CPU $_" }; exit $code
 
       # Monaco on the same runner, same text, same Replace All, undo, redo: its numbers beside ours
       - name: Monaco's Replace All, undo, redo
