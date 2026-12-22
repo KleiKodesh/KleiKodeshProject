@@ -798,8 +798,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   const journalWritten = (): Promise<void> => journalWriting ?? Promise.resolve()
   // Not in the edit queue: an undo or a key pressed meanwhile never waits for the disk (the first write also copies the
   // original). As VS Code's backups: their own IO queue (workingCopyBackupService.ts ioOperationQueues), scheduled after the
-  // content changes (workingCopyBackupTracker.ts scheduleBackup), never in the edit path. The service serializes the call
-  // with the edits on the document; the journal holds every edit already applied there.
+  // content changes (workingCopyBackupTracker.ts scheduleBackup), never in the edit path. The service writes beside the
+  // edits: every edit made before the call is on the disk after it, one made meanwhile is the next write's.
   const scheduleJournalToDisk = useDebounceFn(() => {
     if (journalWriting) { scheduleJournalToDisk(); return }
     journalWriting = journalToDisk()
