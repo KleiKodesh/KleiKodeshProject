@@ -132,6 +132,9 @@ const COMMANDS = [
   { id: 'delete table', scopes: ['cell'], tab: 'insert', button: 'delete-table', monaco: 'deleteLine', monacoScope: 'table' },
 ]
 
+/** In the Pages view each undo of any edit takes the same way (the whole document laid out again, seconds), so it is timed for these only. */
+const UNDONE_IN_PAGES = ['type a letter / caret', 'Enter / caret', 'cut (keys) / lines', 'paste 5 paragraphs (keys) / caret', 'bold (keys) / word', 'align centre (keys) / caret', 'list / lines', 'insert table 3x3 / caret', 'table row below / cell']
+
 /** In our page: what the meter looks at, when the editor is idle, and how a selection is put. */
 function installHands() {
   window.__pagedViewTimings = true
@@ -150,6 +153,7 @@ function installHands() {
   const hook = () => window.__fastDocViewTest
   meter.idle = () => {
     if (hook().state().editorIdle === false) return false
+    if (!meter.onScreen && !meter.near().length) return false      // Pages: blank until the layout reaches the place again
     // Pages: the edit's own layout pass done. Not the idle passes over the rest of the document: after an undo they last for minutes
     return !passSince || performance.now() - passSince > 5000      // (a pass given up tells no end)
   }
@@ -162,9 +166,9 @@ function installHands() {
   /** Only rows inside the viewport count (a jump: its target is shown once it is on the screen). */
   meter.onScreen = false
   /** The rows around the command as drawn: what is in them, how they look, where they stand against the first. */
+  meter.near = () => { const [from, to] = meter.window; return meter.rows().filter((row) => row.index >= from && row.index <= to) }
   meter.signature = () => {
-    const [from, to] = meter.window
-    let near = meter.rows().filter((row) => row.index >= from && row.index <= to).map((row) => ({ ...row, box: row.text.getBoundingClientRect() }))
+    let near = meter.near().map((row) => ({ ...row, box: row.text.getBoundingClientRect() }))
     if (meter.onScreen) near = near.filter(({ box }) => box.top > 100 && box.bottom < innerHeight)
     near.sort((a, b) => a.index - b.index || a.box.top - b.box.top)
     const top = near.length ? near[0].box.top : 0
@@ -350,11 +354,42 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
     redo: () => keys('Control+z'), 'zoom-in': () => page.evaluate(() => window.__fastDocViewTest.setZoom(100)), toc: () => sideShown(false),
   }
 
+  const heading = HEADINGS[place === 'end' ? 0 : 1]
+  const showPages = async (on) => {
+    await page.evaluate((shown) => window.__fastDocViewTest.setPagesView(shown), on)
+    await waitFor(`the ${on ? 'pages' : 'flow'} view`, async () => on ? ((await pages())?.mountedPages ?? 0) > 0 : (await pages()) === null, 60_000)
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().waitFor({ timeout: 60_000 })
+    if (on) await waitFor('the layout settled', () => page.evaluate(() => window.__speedMeter.isLaidOut()), 120_000)
+  }
+  /**
+   * The Pages view after a round. An undo there drops every page and leaves the whole document to idle passes for minutes, so the next
+   * round would be timed beside them. `restore` (the block count and the texts kept): the undo made in the file and the blocks read again;
+   * else: undone in the flow view and the pages laid out afresh.
+   */
+  const afterPagesRound = (how, top, isNote = false) => async (isUndone) => {
+    if (isNote) await page.keyboard.press('Escape')
+    if (how === 'restore') {
+      const told = await page.evaluate(async ([first, last]) => {
+        const undone = await window.__fastDocViewTest.serviceEdit({ action: 'undo' })
+        await window.__fastDocViewTest.refetchRange(first, last)
+        return undone
+      }, [top, top + 12])
+      if (told.error) throw new Error(`restoring: ${told.error}`)
+    } else {
+      await showPages(false)
+      if (!isUndone) { await scrollTo(top); await page.evaluate(() => window.__speedMeter.focusText()); await page.keyboard.press('Control+z') }
+      await settled()
+      await showPages(true)
+      await scrollTo(top)
+    }
+    await settled()
+  }
+
   let tab = 'home'
-  async function run(command, scope, rounds) {
+  /** `how`: 'undo' = undo and redo timed too; Pages only: 'restore', 'afresh' (afterPagesRound) = the command alone. */
+  async function run(command, scope, rounds, how) {
     if ((command.tab ?? 'home') !== tab) { tab = command.tab ?? 'home'; await page.locator(`[data-test="ribbon-tab-${tab}"]`).click() }
     const isLow = ['cell', 'cells', 'lastCell', 'listItem'].includes(scope)      // the table and the list, under the paragraphs
-    const heading = HEADINGS[place === 'end' ? 0 : 1]
     await page.evaluate(([range, onScreen]) => Object.assign(window.__speedMeter, { window: range, onScreen }),
       command.side ? [[heading, heading + 1], true] : [isLow ? [base + 5, base + 11] : [base - 1, base + 7], false])
     const top = isLow ? base + 4 : base - 1
@@ -376,17 +411,19 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
     }
     try {
       return await timeCommand({
-        page, rounds, type: command.key ? 'keydown' : command.strip === 'zoom-in' ? 'pointerdown' : 'click', firstFrame: command.firstFrame, undoable: command.undoable,
+        page, rounds, type: command.key ? 'keydown' : command.strip === 'zoom-in' ? 'pointerdown' : 'click', firstFrame: command.firstFrame,
+        undoable: how === 'undo' && command.undoable !== false, undoesLast: view === 'flow',
         select: async () => { if (command.side) { await scrollTo(top); await settled() } await select(scope) },
         prepare: press(command, scope),
         beforeUndo: async () => { if (command.note) await page.keyboard.press('Escape'); await page.evaluate(() => window.__speedMeter.focusText()) },
-        cleanup: command.id === 'show marks' ? () => keys('Control+Shift+Digit8') : cleanups[command.strip],
+        cleanup: command.id === 'show marks' ? () => keys('Control+Shift+Digit8') : command.strip || command.undoable === false ? cleanups[command.strip] : view === 'pages' ? afterPagesRound(how, top, command.note) : undefined,
       })
     } finally {
       if (scope === 'find') await page.locator('[data-test="find-close"]').first().click().catch(() => {})
       await page.keyboard.press('Escape')      // a menu a failure left open
       if (command.side) await sideShown(false).catch(() => {})
-      if (isBolded) { await page.evaluate(() => window.__speedMeter.focusText()); await keys('Control+z').catch(() => {}) }
+      if (isBolded && view === 'pages') await afterPagesRound('restore', top)(false).catch(() => {})
+      else if (isBolded) { await page.evaluate(() => window.__speedMeter.focusText()); await keys('Control+z').catch(() => {}) }
     }
   }
 
@@ -395,40 +432,44 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   /** The service calls of the round nearest the median, for the cause. */
   const callsOf = (rounds) => [...rounds].sort((a, b) => a.ms - b.ms)[rounds.length >> 1].calls
   const longFrame = (rounds) => rounds.map((r) => r.long).filter(Boolean).sort((a, b) => b.ms - a.ms)[0] ?? null
-  for (const command of COMMANDS) {
-    if (only && !only.test(command.id)) continue
-    for (const scope of command.scopes) {
-      const name = `${command.id} / ${scope}`
-      await check(`command speed ${part}: ${name}`, async () => {
-        const blocks = (await state()).blockCount
-        let timed
-        try { timed = await run(command, scope, ROUNDS) } catch (error) {
-          failures.push(`${name}: ${error.message.split('\n')[0]}`)
-          if (error.told) log(`NOTSHOWN ${name}\n  want ${String(error.told.want).slice(0, 2500)}\n  seen ${String(error.told.seen).slice(0, 2500)}`)
-          await page.evaluate(() => { window.__speedMeter.armed = null })
-          for (let i = 0; i < 4 && (await state()).blockCount !== blocks; i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(500) }
-          await page.screenshot({ path: path.join(artifacts, `${part}-${name.replace(/\W+/g, '-')}.png`) }).catch(() => {})
-          throw new Error(`not measured: ${error.message}`)
+  const wanted = COMMANDS.filter((command) => !only || only.test(command.id))
+  /** Pages: the commands that keep the texts and the count first, on a layout no undo has dropped. */
+  const isInPlace = (command) => ['mark', 'lineMark', 'indent', 'outdent'].includes(command.monaco) && !command.strip && !command.tab
+  const jobs = wanted.flatMap((command) => command.scopes.map((scope) => ({ command, scope, how: view === 'flow' || UNDONE_IN_PAGES.includes(`${command.id} / ${scope}`) ? 'undo' : isInPlace(command) ? 'restore' : 'afresh' })))
+  jobs.push(...jobs.filter((job) => view === 'pages' && job.how === 'undo' && isInPlace(job.command)).map((job) => ({ ...job, how: 'restore' })))
+  const order = ({ command, how }) => view === 'flow' ? 0 : ['undo', 'redo', 'undo-list'].includes(command.strip) ? 3 : { restore: 0, afresh: 1, undo: 2 }[how]
+  jobs.sort((a, b) => order(a) - order(b))
+  for (const { command, scope, how } of jobs) {
+    const name = `${command.id} / ${scope}${view === 'pages' && how === 'undo' ? ' (undo, redo)' : ''}`
+    await check(`command speed ${part}: ${name}`, async () => {
+      const blocks = (await state()).blockCount
+      let timed
+      try { timed = await run(command, scope, ROUNDS, how) } catch (error) {
+        failures.push(`${name}: ${error.message.split('\n')[0]}`)
+        if (error.told) log(`NOTSHOWN ${name}\n  want ${String(error.told.want).slice(0, 2500)}\n  seen ${String(error.told.seen).slice(0, 2500)}`)
+        await page.evaluate(() => { window.__speedMeter.armed = null })
+        for (let i = 0; i < 4 && (await state()).blockCount !== blocks; i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(500) }
+        await page.screenshot({ path: path.join(artifacts, `${part}-${name.replace(/\W+/g, '-')}.png`) }).catch(() => {})
+        throw new Error(`not measured: ${error.message}`)
+      }
+      const told = [], shown = []
+      for (const action of ['do', 'undo', 'redo']) {
+        if (!timed[action].length || (action === 'do' && results.some((r) => r.command === command.id && r.scope === scope && r.action === 'do'))) continue
+        const ours = summary(timed[action]), theirs = monaco.results[`${command.monaco}|${command.monacoScope ?? scope}|${command.monacoAction ?? action}`] ?? null
+        const line = { view, place, command: command.id, scope, action, ours, monaco: theirs, monacoCommand: command.monaco, ratio: theirs && rounded(ours.ms / theirs.ms), long: longFrame(timed[action]), calls: callsOf(timed[action]) }
+        results.push(line)
+        shown.push(`${action} ${ours.ms}/${theirs?.ms ?? '?'}`)
+        log(`RESULT command-speed ${JSON.stringify(line)}`)
+        if (!theirs) told.push(`${action}: Monaco's ${command.monaco} was not measured`)
+        else if (ours.ms > theirs.ms || ours.longest > theirs.longest) {
+          told.push(`${action} ${ours.ms} ms, longest frame ${ours.longest} (Monaco ${theirs.ms}, ${theirs.longest})`)
+          over.push({ command, scope, how, excess: ours.ms - theirs.ms })
         }
-        const told = [], shown = []
-        for (const action of ['do', 'undo', 'redo']) {
-          if (!timed[action].length) continue
-          const ours = summary(timed[action]), theirs = monaco.results[`${command.monaco}|${command.monacoScope ?? scope}|${command.monacoAction ?? action}`] ?? null
-          const line = { view, place, command: command.id, scope, action, ours, monaco: theirs, monacoCommand: command.monaco, ratio: theirs && rounded(ours.ms / theirs.ms), long: longFrame(timed[action]), calls: callsOf(timed[action]) }
-          results.push(line)
-          shown.push(`${action} ${ours.ms}/${theirs?.ms ?? '?'}`)
-          log(`RESULT command-speed ${JSON.stringify(line)}`)
-          if (!theirs) told.push(`${action}: Monaco's ${command.monaco} was not measured`)
-          else if (ours.ms > theirs.ms || ours.longest > theirs.longest) {
-            told.push(`${action} ${ours.ms} ms, longest frame ${ours.longest} (Monaco ${theirs.ms}, ${theirs.longest})`)
-            over.push({ command, scope, excess: ours.ms - theirs.ms })
-          }
-        }
-        if (told.length) throw new Error(`over Monaco: ${told.join('; ')}`)
-        return `ours / Monaco ms: ${shown.join(', ')}`
-      }, 240_000)
-      fs.writeFileSync(path.join(artifacts, `command-speed-${part}.json`), JSON.stringify({ part, monaco, results, failures }, null, 1))
-    }
+      }
+      if (told.length) throw new Error(`over Monaco: ${told.join('; ')}`)
+      return `ours / Monaco ms: ${shown.join(', ')}`
+    }, 600_000)
+    fs.writeFileSync(path.join(artifacts, `command-speed-${part}.json`), JSON.stringify({ part, monaco, results, failures }, null, 1))
   }
 
   // why: the commands furthest over Monaco (by more than a frame) once more under the CPU profiler, its own cost in the numbers
@@ -437,11 +478,11 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
     for (const one of over) if (one.excess > 17 && one.excess > (worstOf.get(one.command.id)?.excess ?? 0)) worstOf.set(one.command.id, one)
     const session = await page.context().newCDPSession(page)
     const chosen = [...worstOf.values()].sort((a, b) => b.excess - a.excess).slice(0, 12)
-    for (const { command, scope } of chosen) {
+    for (const { command, scope, how } of chosen) {
       await session.send('Profiler.enable')
       await session.send('Profiler.setSamplingInterval', { interval: 200 })
       await session.send('Profiler.start')
-      try { await run(command, scope, 3) } catch (error) { log(`profile of ${command.id}: ${error.message}`) }
+      try { await run(command, scope, 3, how) } catch (error) { log(`profile of ${command.id}: ${error.message}`) }
       const { profile } = await session.send('Profiler.stop')
       logProfile(`${command.id} / ${scope}`, profile, 18)
       fs.writeFileSync(path.join(artifacts, `${part}-${command.id.replace(/\W+/g, '-')}.cpuprofile`), JSON.stringify(profile))

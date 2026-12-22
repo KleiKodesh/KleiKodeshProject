@@ -32,7 +32,7 @@ on:
 jobs:
   notebook:
     runs-on: windows-latest
-    timeout-minutes: ${{ inputs.only_command_speed && 120 || 60 }}
+    timeout-minutes: ${{ inputs.only_command_speed && 180 || 60 }}
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
@@ -85,7 +85,7 @@ jobs:
         # a command of Monaco's that failed to measure fails the run, but ours are still measured
         if: success() || (inputs.only_command_speed && !cancelled())
         # a healthy run takes 5-7 min; a hang (runs 49294997937 etc. sat 58 min) now fails fast and still uploads the log
-        timeout-minutes: ${{ inputs.only_command_speed && 75 || 20 }}
+        timeout-minutes: ${{ inputs.only_command_speed && 130 || 20 }}
         working-directory: KitveiHakodesh/vue-frontend
         env:
           NOTEBOOK_ARTIFACTS: ${{ github.workspace }}\notebook-artifacts

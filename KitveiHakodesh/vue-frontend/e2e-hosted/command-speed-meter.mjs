@@ -65,7 +65,7 @@ export function installMeter() {
   }
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   /** Idle, and the look unchanged for `quiet` ms: what the command's result looks like. */
-  meter.settled = async (quiet = 300, timeout = 20_000) => {
+  meter.settled = async (quiet = 300, timeout = 60_000) => {
     const end = performance.now() + timeout
     let last = meter.signature(), since = performance.now()
     while (performance.now() < end) {
@@ -76,7 +76,7 @@ export function installMeter() {
     }
     throw new Error(`not idle within ${timeout} ms`)
   }
-  meter.result = async (timeout = 8_000) => {
+  meter.result = async (timeout = 40_000) => {
     const run = meter.armed
     if (run.want !== null && run.base === run.want) { meter.armed = null; return { failed: 'the result was on the screen before the command', want: run.want, seen: run.base } }
     const end = performance.now() + timeout
@@ -125,9 +125,10 @@ export function summary(rounds) {
 /**
  * One command: a calibration round that learns what the result looks like, then `rounds` of command, undo, redo and an undo that is not
  * timed. `select` puts the selection; `prepare` does what comes before the timed press (a menu opened) and returns the press; `type`: the
- * event the press makes; `firstFrame`: nothing to look for in the text, timed to the first frame drawn; `cleanup`: after each round.
+ * event the press makes; `firstFrame`: nothing to look for in the text, timed to the first frame drawn; `cleanup`: after each round, told
+ * whether the command is undone already (`undoesLast` false: the last undo of a round is left to it).
  */
-export async function timeCommand({ page, select, prepare, type, firstFrame = false, undoable = true, beforeUndo, cleanup, rounds = ROUNDS }) {
+export async function timeCommand({ page, select, prepare, type, firstFrame = false, undoable = true, undoesLast = true, beforeUndo, cleanup, rounds = ROUNDS }) {
   const settled = (quiet) => page.evaluate((ms) => window.__speedMeter.settled(ms), quiet)
   const timed = async (kind, wanted, press) => {
     await page.evaluate(([t, w]) => window.__speedMeter.arm(t, w), [kind, wanted])
@@ -145,7 +146,7 @@ export async function timeCommand({ page, select, prepare, type, firstFrame = fa
   if (!firstFrame && after === start) throw new Error('the command changed nothing that is drawn')
   let before = null
   if (undoable) { await undo(); before = await settled(800) }
-  await cleanup?.()
+  await cleanup?.(undoable)
   const out = { do: [], undo: [], redo: [] }
   for (let round = 0; round < rounds; round++) {
     await select()
@@ -159,10 +160,10 @@ export async function timeCommand({ page, select, prepare, type, firstFrame = fa
       await settled()
       out.redo.push(await timed('keydown', after, () => page.keyboard.press('Control+y')))
       await settled()
-      await undo()
+      if (undoesLast) await undo()
     }
     await settled()
-    await cleanup?.()
+    await cleanup?.(undoable && undoesLast)
   }
   return out
 }
