@@ -1064,6 +1064,50 @@ export function folderIndexSearchStream(options: FolderIndexSearchOptions, folde
   return serviceStream<FolderIndexSearchFrame>('userSpaceFolderIndexSearchStream', { options, folders }, signal)
 }
 
+/** The user's DT search (hbsearch.exe, Core HebrewBooksDtSearchHost): exe ("" = the installed service's) and library ("" = found by hbsearch). */
+export type HebrewBooksDtSearchConfig = { exePath: string; dataRoot: string }
+export type HebrewBooksDtSearchStatus = {
+  installedExePath: string
+  exePath: string
+  usesInstalledService: boolean
+  running: boolean
+  searchable: boolean
+  warmingUp: boolean
+  reason: string
+  dataRoot: string
+  error: string
+}
+
+/** The DT search's state; `start`: start hbsearch when nothing answers. Never rejects for hbsearch's own failures (they are in `error`). */
+export async function hebrewBooksDtSearchStatus(config: HebrewBooksDtSearchConfig, start: boolean): Promise<HebrewBooksDtSearchStatus> {
+  return serviceCall('hebrewBooksDtSearchStatus', { config, start })
+}
+
+/** Stops our own copy of hbsearch.exe (the installed service is never touched). */
+export async function hebrewBooksDtSearchStop(): Promise<void> {
+  await serviceCall('hebrewBooksDtSearchStop', {})
+}
+
+/** The HebrewBooks search through the DT search: frames shaped as `folderIndexSearchStream`'s (a PDF page hit per book). */
+export function hebrewBooksDtSearchStream(config: HebrewBooksDtSearchConfig, options: FolderIndexSearchOptions, signal?: AbortSignal): AsyncGenerator<FolderIndexSearchFrame, void, void> {
+  return serviceStream<FolderIndexSearchFrame>('hebrewBooksDtSearchStream', { config, options }, signal)
+}
+
+/** The user picks hbsearch.exe (only picks: the page saves it); null = cancelled. */
+export async function pickHbsearchExe(): Promise<string | null> {
+  try {
+    const picked = typeof window.__webviewAction === 'function'
+      ? await action<{ path?: string; cancelled?: boolean; error?: string }>('pickHbsearchExe')
+      : await serviceCall<{ path?: string; cancelled?: boolean }>('pickHbsearchExe', {})
+    if (picked && 'error' in picked && picked.error) console.error('[bridge] pickHbsearchExe failed in the host: ' + picked.error)
+    if (!picked || picked.cancelled || !picked.path) return null
+    return picked.path
+  } catch (err) {
+    console.error('[bridge] pickHbsearchExe failed:', err)
+    return null
+  }
+}
+
 /** Why a computer folder cannot be a UserSpace root yet ("" when it can). */
 export type UserSpaceFolderReason = '' | 'notFound' | 'notIndexedDrive' | 'excluded' | 'systemFolder'
 

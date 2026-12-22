@@ -3,7 +3,7 @@ import { useTabText } from '@/composables/useTabText'
 import { ref, shallowRef, computed, nextTick, onMounted, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
-import { watchDebounced } from '@vueuse/core'
+import { useIntervalFn, watchDebounced } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -15,7 +15,7 @@ import { useLocalFileStore } from '@/stores/localFileStore'
 import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { lsDelete, lsGet, lsSet } from '@/utils/persistence'
-import { logError } from '@/utils/errorLog'
+import { logError, logged } from '@/utils/errorLog'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import SearchBanner from '@/features/full-text-search/SearchBanner.vue'
 import SearchStageRow from '@/features/full-text-search/SearchStageRow.vue'
@@ -36,9 +36,13 @@ import { useFolderIndexes } from '@/features/user-space/useFolderIndexes'
 import { isSameOrUnder } from '@/features/user-space/folderSearchScope'
 import FullTextSearchFilterPanel from '@/features/full-text-search/FullTextSearchFilterPanel.vue'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
-import { folderIndexUnsearchableFiles, listLocalFolder, navigatesDestinationsInPlace } from '@/webview-host/bridge'
+import {
+  folderIndexUnsearchableFiles, hebrewBooksDtSearchStatus, hebrewBooksDtSearchStop, listLocalFolder, navigatesDestinationsInPlace, pickFolder, pickHbsearchExe,
+  type HebrewBooksDtSearchStatus,
+} from '@/webview-host/bridge'
 import HebrewBooksSearchIndexPanel from './HebrewBooksSearchIndexPanel.vue'
 import FolderIndexLocationChoice from '@/features/user-space/FolderIndexLocationChoice.vue'
+import HebrewBooksDtSearchChoice from './HebrewBooksDtSearchChoice.vue'
 import { hebrewBooksSearchOwner } from './hebrewBooksSearchOwner'
 
 /**
@@ -46,6 +50,10 @@ import { hebrewBooksSearchOwner } from './hebrewBooksSearchOwner'
  * bar, options and results) over that folder's full-text index (Core UserSpaceFolderIndexes, the user-space search's indexes; PDF
  * page texts extracted by the service). Offered only when the user chose a HebrewBooks folder. The first visit asks whether to
  * build the index; a book downloaded into the folder is taken into it at once (the service queues the update).
+ *
+ * Or, by the user's choice (first visit, or the index tab at any time): the user's DT search - hbsearch.exe of the HebrewBooks
+ * plugin for Otzaria, over their HebrewBooks DT library (often on an external / USB drive). Its hits come in our own hit shape
+ * (Core HebrewBooksDtSearch: a PDF page hit per book at its first hit page), so the results look and behave as our index's.
  */
 
 const { t } = useI18n()
@@ -58,7 +66,9 @@ const tabStore = useTabStore()
 const localFileStore = useLocalFileStore()
 const pathDisplay = useLocalPathDisplayStore()
 const settings = useSettingsStore()
-const { hebrewBooksLocalFolder: folder, hebrewBooksFtsAsked } = storeToRefs(settings)
+const { hebrewBooksLocalFolder: folder, hebrewBooksFtsAsked, hebrewBooksSearchEngine: engine, hebrewBooksDtExePath: dtExePath, hebrewBooksDtDataRoot: dtDataRoot } = storeToRefs(settings)
+/** The page searches through the user's DT search (hbsearch.exe) instead of our index. */
+const dtMode = computed(() => engine.value === 'dt')
 
 // Its own owner id: the tab may also show the user-space search, whose stored search is not this page's.
 const folderSearch = useFolderTextSearch(hebrewBooksSearchOwner(tabId))
@@ -70,7 +80,7 @@ const ownIndex = computed(() => (index.value && isSameOrUnder(index.value.folder
 /** The index can be searched: its first listing finished (PDF texts may still be coming in). */
 const indexReady = computed(() => !!index.value && index.value.lastPassUtcMs > 0)
 /** First visit with no index: the page asks whether to build one. */
-const askBuild = computed(() => indexesLoaded.value && !!folder.value && !index.value && !hebrewBooksFtsAsked.value)
+const askBuild = computed(() => !dtMode.value && indexesLoaded.value && !!folder.value && !index.value && !hebrewBooksFtsAsked.value)
 const building = ref(false)
 const buildError = ref('')
 
@@ -105,6 +115,41 @@ function declineBuild() {
   hebrewBooksFtsAsked.value = true
 }
 
+// ── The DT search (hbsearch.exe): its state, started when the page uses it; asked again while it cannot search yet ──
+const dtConfig = computed(() => ({ exePath: dtExePath.value, dataRoot: dtDataRoot.value }))
+const dtStatus = ref<HebrewBooksDtSearchStatus | null>(null)
+const dtChecking = ref(false)
+async function refreshDt() {
+  if (!dtMode.value || dtChecking.value) return
+  dtChecking.value = true
+  try {
+    dtStatus.value = await hebrewBooksDtSearchStatus({ ...dtConfig.value }, true)
+  } catch (e) {
+    logError('hebrewbooks search: DT search status', e)
+    dtStatus.value = null
+  } finally {
+    dtChecking.value = false
+  }
+}
+/** Switches what the page searches with (results of the other one go: they are another search's). */
+function setEngine(next: 'ours' | 'dt') {
+  hebrewBooksFtsAsked.value = true
+  if (engine.value === next) return
+  engine.value = next
+  onClear()
+  if (next === 'ours') void hebrewBooksDtSearchStop().catch(logged('hebrewbooks search: stop the DT search'))
+}
+async function chooseDtExe() {
+  const picked = await pickHbsearchExe()
+  if (picked) dtExePath.value = picked
+}
+async function chooseDtDataRoot() {
+  const picked = await pickFolder(t('hebrewBooks.fts.dt.pickLibrary'))
+  if (picked) dtDataRoot.value = picked
+}
+/** Ready to search: the DT search answers with an open index, or our index finished its first listing. */
+const searchReady = computed(() => (dtMode.value ? !!dtStatus.value?.searchable : indexReady.value))
+
 /** The index's build: the library search's progress bar. */
 const progress = useFolderIndexProgress(computed(() => (index.value ? [index.value] : [])))
 
@@ -124,14 +169,19 @@ function setPageToggle(id: string, on: boolean) {
 const optionsPanel = useOptionsPanelBinding({ maxWordDistance, requireOrdered, allWords, setAllWords, perWord, query: searchQuery, pageToggles, setPageToggle })
 const restoring = ref(false)
 // While the index list is still loading the card already shows (no flash of the docked layout first).
-const showOptionsCard = computed(() => (!indexesLoaded.value || indexReady.value) && !searched.value && !isOptionsOpen.value
+const showOptionsCard = computed(() => (dtMode.value || !indexesLoaded.value || indexReady.value) && !searched.value && !isOptionsOpen.value
   // a restore with a saved query ends in results: no card meanwhile; with none, the card shows at once
   && !(restoring.value && !!searchQuery.value))
 
 const zoom = ref<number>(ZOOM_CONFIG.DEFAULT)
 const isSearchActive = computed(() => paneNavigation.activeTab?.route === '/hebrewbooks-search')
 // a book downloaded since is being indexed: its progress shows when the page is back
-watch(isSearchActive, (active) => { if (active) void refreshIndexes() })
+watch(isSearchActive, (active) => { if (active) { void refreshIndexes(); void refreshDt() } })
+watch([dtMode, dtConfig], () => { dtStatus.value = null; void refreshDt() }, { immediate: true })
+// the library's drive not connected yet, or hbsearch still reading its indexes: asked again while the page shows
+useIntervalFn(() => {
+  if (dtMode.value && isSearchActive.value && (!dtStatus.value?.searchable || dtStatus.value.warmingUp)) void refreshDt()
+}, 5000)
 const resultsListRef = ref<InstanceType<typeof FolderTextSearchResultsList> | null>(null)
 function onResultsKeydown(event: KeyboardEvent): boolean {
   return resultsListRef.value?.onNavigationKeydown(event) ?? false
@@ -229,18 +279,22 @@ watch(checkedFilePaths, (checked) => {
 folderSearch.setScope(null)
 
 async function onSearch(q: string) {
-  if (!q.trim() || !folder.value || !indexReady.value) return
+  if (!q.trim() || (!dtMode.value && !folder.value) || !searchReady.value) return
   await startSearch(q)
 }
 async function startSearch(term: string) {
-  const sent = applyWordOptions(term.replace(/\|/g, ' | '), allWords.value, perWord.value)
-  const options = { query: sent, maxWordDistance: maxWordDistance.value, requireOrdered: requireOrdered.value, ocrVariants: settings.hebrewBooksOcrVariants }
+  // the DT search has its own query language: the words go as typed (our word options are our engine's)
+  const sent = dtMode.value ? term.trim() : applyWordOptions(term.replace(/\|/g, ' | '), allWords.value, perWord.value)
+  const options = {
+    query: sent, maxWordDistance: maxWordDistance.value, requireOrdered: requireOrdered.value, ocrVariants: settings.hebrewBooksOcrVariants,
+    dt: dtMode.value ? { ...dtConfig.value } : undefined,
+  }
   if (!(await folderSearch.admit(term, options))) return
   searched.value = true
   lsSet(queryMirrorKey, term)
   tabStore.updateTabWithoutHistory(tabId, { userSpaceSearchBlank: undefined })   // no longer blank: a reload restores this search
   forgetScroll()
-  void folderSearch.start(term, [folder.value], [], options)
+  void folderSearch.start(term, [dtMode.value ? dtStatus.value?.dataRoot || 'hbsearch' : folder.value], [], options)
 }
 function onClear() {
   searched.value = false
@@ -251,7 +305,7 @@ function onClear() {
 
 // An option changed after a search: the same words are searched again under it.
 watchDebounced(
-  () => [allWords.value, perWord.value, maxWordDistance.value, requireOrdered.value, settings.hebrewBooksOcrVariants] as const,
+  () => [allWords.value, perWord.value, maxWordDistance.value, requireOrdered.value, settings.hebrewBooksOcrVariants, dtConfig.value] as const,
   () => {
     if (searched.value && folderSearch.query.value) void startSearch(folderSearch.query.value)
   },
@@ -324,7 +378,7 @@ async function restoreSavedResults() {
   const mirror = lsGet<{ i: number; o: number }>(scrollMirrorKey)
   if (mirror) restoredScroll.value = mirror
   else if (saved?.searchScrollIndex != null) restoredScroll.value = { i: saved.searchScrollIndex, o: saved.searchScrollOffset ?? 0 }
-  const search = await folderSearch.restore()
+  const search = await folderSearch.restore({ dt: dtMode.value })
   if (!search) { restoredScroll.value = null; return }
   searchQuery.value = typedDraft ?? search.typed
   searched.value = true
@@ -345,11 +399,12 @@ onMounted(async () => {
 <template>
   <div class="hb-search-page">
     <!-- No HebrewBooks folder (it was cleared in Settings): nothing to search. -->
-    <div v-if="!folder" class="hb-search-state">{{ $t('hebrewBooks.fts.noFolder') }}</div>
+    <div v-if="!folder && !dtMode" class="hb-search-state">{{ $t('hebrewBooks.fts.noFolder') }}</div>
 
     <!-- First visit: build the index? -->
     <!-- First visit: build the index, and where to keep it? -->
     <FolderIndexLocationChoice v-else-if="askBuild" location="hebrewBooks" :intro="$t('hebrewBooks.fts.askText')" @chosen="buildIndex">
+      <HebrewBooksDtSearchChoice @chosen="setEngine('dt')" />
       <button type="button" class="hb-search-btn not-now" @click="declineBuild">{{ $t('hebrewBooks.fts.notNow') }}</button>
     </FolderIndexLocationChoice>
 
@@ -362,7 +417,8 @@ onMounted(async () => {
       :options-binding="optionsPanel"
       :card-filter-label="$t('hebrewBooks.fts.filterBooks')"
       :card-filter-active="checkedFilePaths.size > 0"
-      dock-filter-button
+      :no-filter="dtMode"
+      :dock-filter-button="!dtMode"
       :dock-filter-active="checkedFilePaths.size > 0"
       @toggle-filter="isFilterOpen = !isFilterOpen"
       @bar-in-card="searchBarRef?.focus({ silent: true })"
@@ -371,7 +427,13 @@ onMounted(async () => {
       @close-options="isOptionsOpen = false"
     >
       <template #options-extra>
-        <HebrewBooksSearchIndexPanel :folder="folder" :index="index" :building="building" :own="!!ownIndex" @build="buildIndex" @delete="deleteIndex" />
+        <HebrewBooksSearchIndexPanel
+          :folder="folder" :index="index" :building="building" :own="!!ownIndex"
+          :engine="engine" :dt-status="dtStatus" :dt-checking="dtChecking" :dt-exe-path="dtExePath" :dt-data-root="dtDataRoot"
+          @build="buildIndex" @delete="deleteIndex" @set-engine="setEngine"
+          @choose-dt-exe="chooseDtExe" @choose-dt-data-root="chooseDtDataRoot" @reset-dt-exe="dtExePath = ''" @reset-dt-data-root="dtDataRoot = ''"
+          @refresh-dt="refreshDt"
+        />
       </template>
       <template #bar>
         <FullTextSearchBar
@@ -391,7 +453,7 @@ onMounted(async () => {
           :is-options-active="isOptionsActive"
           :show-options-toggle="!showOptionsCard"
           :show-filter-toggle="false"
-          :disabled="!indexReady"
+          :disabled="!searchReady"
           @search="onSearch"
           @cancel="folderSearch.cancel()"
           @clear="onClear"
@@ -429,12 +491,22 @@ onMounted(async () => {
             @cancel="folderSearch.answerConflict(false)"
           />
           <!-- No index (the user said "not now" before): the button builds it. -->
-          <div v-if="indexesLoaded && !index" class="hb-search-noindex">
+          <template v-if="dtMode">
+            <div v-if="dtStatus && !dtStatus.exePath" class="hb-search-noindex">
+              <span>{{ $t('hebrewBooks.fts.dt.noExe') }}</span>
+              <button type="button" class="hb-search-btn primary" @click="chooseDtExe">{{ $t('hebrewBooks.fts.dt.chooseExe') }}</button>
+            </div>
+            <SearchBanner v-else-if="dtStatus?.error" severity="error" :dismissible="false" :message="$t('hebrewBooks.fts.dt.failed', { error: dtStatus.error })" />
+            <SearchBanner v-else-if="dtStatus && !dtStatus.searchable" severity="info" :dismissible="false" :message="dtStatus.reason || $t('hebrewBooks.fts.dt.notSearchable')" />
+            <SearchBanner v-else-if="dtStatus?.warmingUp && !searched" severity="info" :dismissible="false" :message="$t('hebrewBooks.fts.dt.warmingUp')" />
+            <SearchBanner v-else-if="!dtStatus && dtChecking" severity="info" :dismissible="false" :message="$t('hebrewBooks.fts.dt.starting')" />
+          </template>
+          <div v-else-if="indexesLoaded && !index" class="hb-search-noindex">
             <span>{{ $t('hebrewBooks.fts.noIndex') }}</span>
             <button type="button" class="hb-search-btn primary" :disabled="building" @click="buildIndex">{{ $t('hebrewBooks.fts.build') }}</button>
           </div>
-          <SearchBanner v-if="buildError" severity="error" :dismissible="false" :message="$t('hebrewBooks.fts.buildFailed', { error: buildError })" />
-          <SearchBanner v-if="index?.error" severity="error" :dismissible="false" :message="$t('userSpace.folderIndex.error')" />
+          <SearchBanner v-if="buildError && !dtMode" severity="error" :dismissible="false" :message="$t('hebrewBooks.fts.buildFailed', { error: buildError })" />
+          <SearchBanner v-if="index?.error && !dtMode" severity="error" :dismissible="false" :message="$t('userSpace.folderIndex.error')" />
           <SearchBanner v-if="folderSearch.error.value" severity="error" :dismissible="false" :message="folderSearch.error.value" />
           <SearchBanner v-if="indexNotice" severity="info" :dismissible="false" :message="indexNotice" />
           <SearchStageRow v-if="searched" split>
@@ -457,7 +529,7 @@ onMounted(async () => {
         </div>
       </template>
     <template #overlay>
-      <FullTextSearchIndexingOverlay v-if="progress.shown.value" :state="progress.state.value">
+      <FullTextSearchIndexingOverlay v-if="progress.shown.value && !dtMode" :state="progress.state.value">
         <template #message>{{ $t(`userSpace.folderIndex.progress.${progress.stage.value ?? 'done'}`) }}</template>
         <template #count>{{ progress.count.value }}</template>
       </FullTextSearchIndexingOverlay>

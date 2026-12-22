@@ -97,6 +97,7 @@ namespace KitveiHakodeshLib
                         // Speed rig only (host test mode): an echo, to time this channel's round trip.
                         case "khPing" when HostTestMode.IsOn: _bridge.Reply(id, new { ok = true }); break;
                         case "pickLibraryArchive": HandlePickLibraryArchiveDialog(id); break;
+                        case "pickHbsearchExe": HandlePickHbsearchExeDialog(id); break;
                         case "resetSettings": HandleResetSettings(id); break;
                         // The page's "try again" after the service was unavailable: bring the
                         // service (or a console copy) up again. Never an admin prompt.
@@ -395,6 +396,29 @@ namespace KitveiHakodeshLib
                     {
                         dlg.Title  = HostText.PickLibraryArchiveTitle;
                         dlg.Filter = HostText.LibraryArchiveFiles + " (*.zst;*.part-*;*.manifest.json)|*.zst;*.part-*;*.manifest.json|" + HostText.AllFiles + " (*.*)|*.*";
+                        dlg.CheckFileExists = true;
+                        if (dlg.ShowDialog(this) != DialogResult.OK) { _bridge.Reply(id, new { cancelled = true }); return; }
+                        _bridge.Reply(id, new { path = dlg.FileName });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _bridge.Reply(id, new { error = ex.ToString() });
+                }
+            }));
+        }
+
+        /// <summary>The HebrewBooks search page's DT search: the user picks hbsearch.exe (only picks - the page saves it).</summary>
+        private void HandlePickHbsearchExeDialog(string id)
+        {
+            BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    using (var dlg = new OpenFileDialog())
+                    {
+                        dlg.Title  = HostText.PickHbsearchExeTitle;
+                        dlg.Filter = "hbsearch.exe|hbsearch.exe|" + HostText.Programs + " (*.exe)|*.exe|" + HostText.AllFiles + " (*.*)|*.*";
                         dlg.CheckFileExists = true;
                         if (dlg.ShowDialog(this) != DialogResult.OK) { _bridge.Reply(id, new { cancelled = true }); return; }
                         _bridge.Reply(id, new { path = dlg.FileName });

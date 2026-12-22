@@ -1,7 +1,7 @@
 import { onScopeDispose, ref, shallowRef, watch } from 'vue'
 import {
-  folderChangeMarker, folderChangeScan, folderIndexSearchStream, folderIndexSnippets, folderTextSearchCancel, folderTextSearchPoll, folderTextSearchStart,
-  type FolderChangeMarker, type FolderTextSearchChunk, type FolderTextSearchScope,
+  folderChangeMarker, folderChangeScan, folderIndexSearchStream, hebrewBooksDtSearchStream, folderIndexSnippets, folderTextSearchCancel, folderTextSearchPoll, folderTextSearchStart,
+  type FolderChangeMarker, type FolderTextSearchChunk, type FolderTextSearchScope, type HebrewBooksDtSearchConfig,
 } from '@/webview-host/bridge'
 import { splitByIndex } from './useFolderIndexes'
 import { logError, logged } from '@/utils/errorLog'
@@ -35,6 +35,8 @@ export interface FolderWordSearch {
   requireOrdered: boolean
   /** Also match common Hebrew OCR misreadings (HebrewBooks search). */
   ocrVariants?: boolean
+  /** Search through the user's DT search (hbsearch.exe) instead of our index (HebrewBooks search): the query goes as typed. */
+  dt?: HebrewBooksDtSearchConfig
 }
 
 /** What one run of the service reads. */
@@ -151,6 +153,7 @@ export function useFolderTextSearch(tabId: string) {
       maxWordDistance: wordSearch?.maxWordDistance ?? 10,
       requireOrdered: wordSearch?.requireOrdered ?? false,
       ocrVariants: wordSearch?.ocrVariants ?? false,
+      dt: wordSearch?.dt ? { ...wordSearch.dt } : undefined,
       folders: [...folders],
       skipped: [...skipped],
       searched: copyScopes(),
@@ -160,12 +163,12 @@ export function useFolderTextSearch(tabId: string) {
   /** What the shown results were searched with: the query as sent (the options written onto its words), distance and order. Null before a search. */
   function searchedWith(): FolderWordSearch | null {
     const text = wordSearch?.query ?? query.value
-    return text ? { query: text, maxWordDistance: wordSearch?.maxWordDistance ?? 10, requireOrdered: wordSearch?.requireOrdered ?? false, ocrVariants: wordSearch?.ocrVariants ?? false } : null
+    return text ? { query: text, maxWordDistance: wordSearch?.maxWordDistance ?? 10, requireOrdered: wordSearch?.requireOrdered ?? false, ocrVariants: wordSearch?.ocrVariants ?? false, dt: wordSearch?.dt } : null
   }
 
   /** The identity of the search `text` with `options` is: the same query read the same way finds the same hits. */
   function keyOf(text: string, options?: FolderWordSearch | null): string {
-    return folderSearchKey(options?.query ?? text.trim(), options?.maxWordDistance ?? 10, options?.requireOrdered ?? false, options?.ocrVariants ?? false)
+    return folderSearchKey(options?.query ?? text.trim(), options?.maxWordDistance ?? 10, options?.requireOrdered ?? false, options?.ocrVariants ?? false, options?.dt)
   }
 
   /**
@@ -295,6 +298,15 @@ export function useFolderTextSearch(tabId: string) {
     const mine = runToken
     const described = description(folders, skipped)
     const key = keyOf(text, options)
+    // The DT search (hbsearch.exe) answers at once, as an index does: never continued from a stored one.
+    if (options?.dt) {
+      needsRestart = false
+      await asRunningSearch(async () => {
+        await beginFolderSearchCache(tabId, described, null)
+        await runDt(options.dt!, mine)
+      })
+      return
+    }
     // Folders an index covers: searched through the indexes, the rest by the folder search after them (see the top).
     const split = await splitByIndex(folders)
     if (mine !== runToken) return
@@ -316,7 +328,7 @@ export function useFolderTextSearch(tabId: string) {
     // a focused search stopped half way has no file prefix to continue from: searched afresh
     if (stored && stored.meta.focused && !stored.meta.complete) stored = null
     // A stricter query than a stored, finished one only matches in the files that had that one's hits: it starts from them.
-    const focus = stored || running ? null : await findFolderFocusSource((old) => isStricterQuery(
+    const focus = stored || running ? null : await findFolderFocusSource((old) => !old.dt && isStricterQuery(
       { query: described.sent, maxWordDistance: described.maxWordDistance, requireOrdered: described.requireOrdered, ocrVariants: described.ocrVariants },
       { query: old.sent, maxWordDistance: old.maxWordDistance, requireOrdered: old.requireOrdered, ocrVariants: old.ocrVariants }))
     if (mine !== runToken) return
@@ -385,7 +397,7 @@ export function useFolderTextSearch(tabId: string) {
     results.flush()
     const search = meta.search
     query.value = search.typed
-    wordSearch = { query: search.sent, maxWordDistance: search.maxWordDistance, requireOrdered: search.requireOrdered, ocrVariants: search.ocrVariants ?? false }
+    wordSearch = { query: search.sent, maxWordDistance: search.maxWordDistance, requireOrdered: search.requireOrdered, ocrVariants: search.ocrVariants ?? false, dt: search.dt }
     searched.length = 0
     searched.push(...search.searched)
     marker = meta.marker
@@ -700,6 +712,51 @@ export function useFolderTextSearch(tabId: string) {
     running.value = false
   }
 
+  /** A search through the user's DT search (hbsearch.exe): its frames carry complete PDF page hits (no snippets to ask for). */
+  async function runDt(dt: HebrewBooksDtSearchConfig, mine: number) {
+    running.value = true
+    lastComplete = false
+    error.value = null
+    const abort = new AbortController()
+    indexAbort = abort
+    let finished = false
+    try {
+      const options = {
+        query: wordSearch?.query ?? query.value, maxWordDistance: wordSearch?.maxWordDistance, requireOrdered: wordSearch?.requireOrdered ?? false,
+        ocrVariants: wordSearch?.ocrVariants ?? false,
+      }
+      let sentRevision = results.supersedeRevision
+      let lastYield = performance.now()
+      for await (const frame of hebrewBooksDtSearchStream(dt, options, abort.signal)) {
+        if (mine !== runToken) return
+        if (frame.notices?.length) notices.value = [...notices.value, ...frame.notices]
+        if (frame.unreadableHits) unreadableHits.value += frame.unreadableHits
+        const first = !frame.done && results.totalHits === 0
+        if (frame.chunks?.length) sentRevision = deliver(frame.chunks, sentRevision)
+        if (frame.done) { finished = true; break }
+        if (first || performance.now() - lastYield > YIELD_MS) {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          lastYield = performance.now()
+          if (mine !== runToken) return
+        }
+      }
+    } catch (e) {
+      if (!abort.signal.aborted) {
+        logError('folder search: DT search (hbsearch)', e)
+        if (mine === runToken) error.value = e instanceof Error ? e.message : String(e)
+      }
+    } finally {
+      if (indexAbort === abort) indexAbort = null
+      if (!finished && mine === runToken) running.value = false
+    }
+    if (!finished || mine !== runToken) return
+    lastComplete = true
+    interrupted.value = false
+    saveFolderSearchFiles(tabId, results.allPaths())
+    updateFolderSearchState(tabId, { complete: true, searched: copyScopes(), superseded: results.supersededState() })
+    running.value = false
+  }
+
   /** Tells the tabs attached to this search which files' hits were replaced at the end of its run. */
   function broadcastSuperseded() {
     if (!myRun) return
@@ -753,14 +810,18 @@ export function useFolderTextSearch(tabId: string) {
    * the changed files are read again, in the background. Resolves to what the search was (to fill the field and the options), or null
    * when the tab has none.
    */
-  async function restore(): Promise<FolderSearchDescription | null> {
+  async function restore(engine?: { dt: boolean }): Promise<FolderSearchDescription | null> {
     const cached = await loadFolderSearchCache(tabId)
     if (!cached) return null
+    // searched with the other engine (the HebrewBooks page's DT search vs our index): not this page's results now
+    if (engine && !!cached.meta.search.dt !== engine.dt) return null
     reset()
     currentMeta = cached.meta
     applyStored(cached.meta, cached.chunks)
     restored.value = true
     const search = cached.meta.search
+    // a DT search (hbsearch.exe) is shown as stored: it has no files of ours to read again (pressing search searches it afresh)
+    if (search.dt) return search
     // in the background; when another search is running it stays as stored (pressing search again continues it)
     void asRunningSearch(() => continueStored(search.folders, search.skipped), true)
     return search

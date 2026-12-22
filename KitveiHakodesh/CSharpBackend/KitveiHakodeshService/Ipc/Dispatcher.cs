@@ -1086,6 +1086,31 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(libraryDownload.Progress));
                 }
 
+                // HebrewBooks DT search (the user's hbsearch.exe, Core HebrewBooksDtSearchHost): its state, started when asked.
+                case "hebrewBooksDtSearchStatus":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearchStatusArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearchHost.StatusAsync(a.Config ?? new(), a.Start, ct)));
+                }
+
+                // Stops our own copy of hbsearch.exe (the page left the DT search); the installed service is never touched.
+                case "hebrewBooksDtSearchStop":
+                {
+                    await global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearchHost.StopOwnAsync();
+                    return RpcResponse.Ok(MsgPack.Ser(new PickFolderResult()));
+                }
+
+                // Dev (no WebView2 host): the service shows the open-file dialog for hbsearch.exe.
+                case "pickHbsearchExe":
+                {
+                    string? picked = await NativeFilePicker.PickAsync(
+                        global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearchHost.ExePickerFilter,
+                        global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearchHost.ExePickerTitle);
+                    return RpcResponse.Ok(MsgPack.Ser(picked is null
+                        ? new PickFolderResult { Cancelled = true }
+                        : new PickFolderResult { Path = picked }));
+                }
+
                 // Dev (no WebView2 host): the service shows the open-file dialog for the import.
                 case "pickSeforimLibraryArchive":
                 {
@@ -2362,6 +2387,16 @@ public sealed class Dispatcher(
                 IdleMemoryTrimmer.Touch();
                 var a = MsgPack.De<UserSpaceFolderIndexSearchArgs>(req.Args);
                 await userSpaceFolderIndexes.SearchAsync(a.Options ?? new(), a.Folders ?? new(),
+                    frame => writeFrame(RpcResponse.Ok(MsgPack.Ser(frame))), ct);
+                return true;
+            }
+
+            // HebrewBooks search through the user's DT search (hbsearch.exe): frames shaped as the indexed folder search's (Core HebrewBooksDtSearch).
+            case "hebrewBooksDtSearchStream":
+            {
+                IdleMemoryTrimmer.Touch();
+                var a = MsgPack.De<global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearchArgs>(req.Args);
+                await global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearch.SearchAsync(a,
                     frame => writeFrame(RpcResponse.Ok(MsgPack.Ser(frame))), ct);
                 return true;
             }

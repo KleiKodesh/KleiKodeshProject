@@ -1,0 +1,330 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using KitveiHakodesh.Core.Common;
+using Microsoft.Win32;
+
+namespace KitveiHakodesh.Core.HebrewBooks.DtSearch;
+
+/// <summary>
+/// Finds, starts and asks the user's hbsearch.exe (Y-PLONI/hbsearch: a 32-bit process over the dtSearch engine, so it cannot be
+/// loaded into this 64-bit service). The installed Windows service (OtzariaHebrewBooksSearch, HTTP on 127.0.0.1:8080) is used when
+/// it answers and the user named no other exe or library; otherwise this starts its own copy on a free loopback port
+/// (`--serve --listen 127.0.0.1 --port N [--data-root R]`), tied to this process by a job object (it dies with the service), and
+/// restarts it when the exe or the library changes. Its log goes to logs\hbsearch.log beside the app.
+/// hbsearch itself keeps its settings in %APPDATA%\HebrewBooks (its code, not ours).
+/// </summary>
+public static class HebrewBooksDtSearchHost
+{
+    private const string ServiceName = "OtzariaHebrewBooksSearch";
+    private const string InstallerDataRootKey = @"Software\Otzaria\HebrewBooksSearch";
+    private const int InstalledPort = 8080;
+    private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(20);
+
+    /// <summary>The service's own picker (dev, no WebView2 host): Win32 \0-separated filter and title.</summary>
+    public const string ExePickerFilter = "hbsearch.exe\0hbsearch.exe\0תוכניות (*.exe)\0*.exe\0כל הקבצים (*.*)\0*.*\0\0";
+    public const string ExePickerTitle = "בחר את hbsearch.exe (חיפוש DT של היברו-בוקס)";
+
+    internal static readonly HttpClient Http = new(new SocketsHttpHandler { UseProxy = false, PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30) })
+    {
+        Timeout = Timeout.InfiniteTimeSpan,
+    };
+
+    private static readonly SemaphoreSlim Gate = new(1, 1);
+    private static Process? _own;
+    private static string _ownExe = "";
+    private static string _ownRoot = "";
+    private static int _ownPort;
+    private static IntPtr _job;
+
+    /// <summary>The installed service's hbsearch.exe ("" = not installed): the WinSW wrapper's folder, runtime\hbsearch.exe.</summary>
+    public static string InstalledExePath()
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + ServiceName);
+            string? image = key?.GetValue("ImagePath") as string;
+            if (string.IsNullOrWhiteSpace(image)) return "";
+            image = Environment.ExpandEnvironmentVariables(image.Trim());
+            // "C:\...\HebrewBooksSearchService.exe" [args]
+            string wrapper = image.StartsWith('"') ? image[1..Math.Max(1, image.IndexOf('"', 1))] : image.Split(' ')[0];
+            string? dir = Path.GetDirectoryName(wrapper);
+            if (dir == null) return "";
+            string exe = Path.Combine(dir, "runtime", "hbsearch.exe");
+            return File.Exists(exe) ? exe : "";
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"[hbsearch] reading the installed service failed: {e}");
+            return "";
+        }
+    }
+
+    /// <summary>The address of an hbsearch that answers for <paramref name="config"/>, starting our own copy when needed.</summary>
+    public static async Task<(string BaseUrl, bool Installed)> EnsureAsync(HebrewBooksDtSearchConfig config, CancellationToken ct)
+    {
+        string installed = InstalledExePath();
+        string exe = string.IsNullOrWhiteSpace(config.ExePath) ? installed : config.ExePath.Trim();
+        string root = config.DataRoot?.Trim() ?? "";
+        bool sameAsInstalled = installed.Length > 0 && exe.Length > 0 && string.Equals(Path.GetFullPath(exe), Path.GetFullPath(installed), StringComparison.OrdinalIgnoreCase);
+        // the installed service serves the library its installer chose: used when the user asked for nothing else
+        if ((exe.Length == 0 || sameAsInstalled) && root.Length == 0 && await HealthAsync(Url(InstalledPort), ct) != null)
+            return (Url(InstalledPort), true);
+        if (exe.Length == 0) throw new InvalidOperationException("hbsearch.exe was not found: choose it.");
+        if (!File.Exists(exe)) throw new FileNotFoundException("hbsearch.exe is not there: " + exe, exe);
+        await Gate.WaitAsync(ct);
+        try
+        {
+            if (_own is { HasExited: false } && string.Equals(_ownExe, exe, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(_ownRoot, root, StringComparison.OrdinalIgnoreCase))
+                return (Url(_ownPort), false);
+            StopOwnLocked();
+            int port = FreePort();
+            var start = new ProcessStartInfo
+            {
+                FileName = exe, WorkingDirectory = Path.GetDirectoryName(exe) ?? "", UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardError = true, RedirectStandardOutput = true,
+            };
+            foreach (string arg in new[] { "--serve", "--listen", "127.0.0.1", "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture) })
+                start.ArgumentList.Add(arg);
+            if (root.Length > 0) { start.ArgumentList.Add("--data-root"); start.ArgumentList.Add(root); }
+            var process = Process.Start(start) ?? throw new InvalidOperationException("hbsearch.exe did not start: " + exe);
+            AssignToJob(process);
+            PipeLog(process);
+            _own = process; _ownExe = exe; _ownRoot = root; _ownPort = port;
+            Console.Error.WriteLine($"[hbsearch] started {exe} on port {port}" + (root.Length > 0 ? $" for {root}" : ""));
+            var until = DateTime.UtcNow + StartTimeout;
+            while (DateTime.UtcNow < until)
+            {
+                if (process.HasExited)
+                    throw new InvalidOperationException($"hbsearch.exe exited at start (code {process.ExitCode}; logs\\hbsearch.log has its words)");
+                if (await HealthAsync(Url(port), ct) != null) return (Url(port), false);
+                await Task.Delay(250, ct);
+            }
+            throw new TimeoutException("hbsearch.exe did not answer within " + StartTimeout.TotalSeconds + " s");
+        }
+        finally { Gate.Release(); }
+    }
+
+    /// <summary>Stops our own copy (the installed service is never touched).</summary>
+    public static async Task StopOwnAsync()
+    {
+        await Gate.WaitAsync();
+        try { StopOwnLocked(); } finally { Gate.Release(); }
+    }
+
+    /// <summary>The state for the index tab: never throws (errors land in <see cref="HebrewBooksDtSearchStatus.Error"/>).</summary>
+    public static async Task<HebrewBooksDtSearchStatus> StatusAsync(HebrewBooksDtSearchConfig config, bool start, CancellationToken ct)
+    {
+        string installed = InstalledExePath();
+        var status = new HebrewBooksDtSearchStatus
+        {
+            InstalledExePath = installed,
+            ExePath = string.IsNullOrWhiteSpace(config.ExePath) ? installed : config.ExePath.Trim(),
+        };
+        try
+        {
+            string baseUrl;
+            if (start) (baseUrl, status.UsesInstalledService) = await EnsureAsync(config, ct);
+            else if (_own is { HasExited: false }) baseUrl = Url(_ownPort);
+            else if (string.IsNullOrWhiteSpace(config.DataRoot) && await HealthAsync(Url(InstalledPort), ct) != null) { baseUrl = Url(InstalledPort); status.UsesInstalledService = true; }
+            else return status;
+            using var health = await HealthAsync(baseUrl, ct);
+            if (health == null) return status;
+            var h = health.RootElement;
+            status.Running = true;
+            status.Searchable = h.TryGetProperty("searchable", out var s) && s.ValueKind == JsonValueKind.True;
+            status.WarmingUp = status.Searchable && h.TryGetProperty("ready", out var r) && r.ValueKind == JsonValueKind.False;
+            if (h.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String) status.Reason = reason.GetString() ?? "";
+            status.DataRoot = ResolveDataRoot(config, status.UsesInstalledService);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"[hbsearch] status failed: {e}");
+            status.Error = e.Message;
+        }
+        return status;
+    }
+
+    /// <summary>
+    /// The library the hits' PDFs are read from (hbsearch's /health names no paths): the user's choice; else, for the installed
+    /// service, the folder its installer recorded; else hbsearch's own saved choice (its settings.json) or the drive scan it does
+    /// itself (&lt;drive&gt;\HebrewBooks\App\Katalog.db). "" = not found.
+    /// </summary>
+    public static string ResolveDataRoot(HebrewBooksDtSearchConfig config, bool installedService)
+    {
+        if (!string.IsNullOrWhiteSpace(config.DataRoot)) return IsLibrary(config.DataRoot.Trim()) ? config.DataRoot.Trim() : "";
+        if (installedService)
+        {
+            try
+            {
+                using var key = Registry.LocalMachine.OpenSubKey(InstallerDataRootKey);
+                if (key?.GetValue("DataRoot") is string fromInstaller && IsLibrary(fromInstaller)) return fromInstaller;
+            }
+            catch (Exception e) { Console.Error.WriteLine($"[hbsearch] reading the installer's library folder failed: {e}"); }
+        }
+        try
+        {
+            // hbsearch's own settings (another app's file, read only): Paths.LastDataRootPath
+            string settings = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HebrewBooks", "settings.json");
+            if (File.Exists(settings))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllBytes(settings));
+                if (doc.RootElement.TryGetProperty("Paths", out var paths) && paths.TryGetProperty("LastDataRootPath", out var last)
+                    && last.ValueKind == JsonValueKind.String && IsLibrary(last.GetString() ?? ""))
+                    return last.GetString()!;
+            }
+        }
+        catch (Exception e) { Console.Error.WriteLine($"[hbsearch] reading hbsearch's settings failed: {e}"); }
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            try
+            {
+                if (!drive.IsReady || drive.DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Network)) continue;
+                string candidate = Path.Combine(drive.RootDirectory.FullName, "HebrewBooks");
+                if (IsLibrary(candidate)) return candidate;
+            }
+            catch (Exception e) { Console.Error.WriteLine($"[hbsearch] scanning {drive.Name} failed: {e.Message}"); }
+        }
+        return "";
+    }
+
+    public static bool IsLibrary(string root) =>
+        root.Length > 0 && File.Exists(Path.Combine(root, HebrewBooksDtSearchCatalogDbQueries.CatalogRelativePath));
+
+    internal static string Url(int port) => "http://127.0.0.1:" + port.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/";
+
+    /// <summary>/health when it is hbsearch that answers, else null.</summary>
+    internal static async Task<JsonDocument?> HealthAsync(string baseUrl, CancellationToken ct)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(2));
+            using var response = await Http.GetAsync(baseUrl + "health", timeout.Token);
+            if (!response.IsSuccessStatusCode) return null;
+            var doc = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token));
+            if (doc.RootElement.TryGetProperty("service", out var service) && service.GetString() == "hbsearch") return doc;
+            doc.Dispose();
+            return null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception) { return null; }   // nothing answers there: not running
+    }
+
+    private static void StopOwnLocked()
+    {
+        var process = _own;
+        _own = null;
+        if (process == null) return;
+        try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+        catch (Exception e) { Console.Error.WriteLine($"[hbsearch] stopping our copy failed: {e}"); }
+        process.Dispose();
+    }
+
+    private static int FreePort()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    private static void PipeLog(Process process)
+    {
+        string log = AppFileLocator.ResolveWritablePath(Path.Combine("logs", "hbsearch.log"));
+        Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+        var writer = new StreamWriter(new FileStream(log, FileMode.Create, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true };
+        var sync = new object();
+        int open = 2;   // the two streams: the file closes when both have ended (Exited can come before their last lines)
+        void Write(string? line)
+        {
+            lock (sync)
+            {
+                if (open == 0) return;
+                if (line != null) { writer.WriteLine(line); return; }
+                if (--open == 0) writer.Dispose();
+            }
+        }
+        process.ErrorDataReceived += (_, e) => Write(e.Data);
+        process.OutputDataReceived += (_, e) => Write(e.Data);
+        process.EnableRaisingEvents = true;
+        process.BeginErrorReadLine();
+        process.BeginOutputReadLine();
+    }
+
+    // ── Job object: our copy is killed when this process ends, however it ends ──
+
+    private static void AssignToJob(Process process)
+    {
+        if (_job == IntPtr.Zero)
+        {
+            IntPtr job = CreateJobObjectW(IntPtr.Zero, null);
+            if (job == IntPtr.Zero) { Console.Error.WriteLine($"[hbsearch] CreateJobObject failed: {Marshal.GetLastPInvokeError()}"); return; }
+            var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+            info.BasicLimitInformation.LimitFlags = JobObjectLimitKillOnJobClose;
+            if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, ref info, (uint)Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>()))
+            {
+                Console.Error.WriteLine($"[hbsearch] SetInformationJobObject failed: {Marshal.GetLastPInvokeError()}");
+                CloseHandle(job);
+                return;
+            }
+            _job = job;   // held for the process's life: its close (our exit) kills the job's processes
+        }
+        if (!AssignProcessToJobObject(_job, process.Handle))
+            Console.Error.WriteLine($"[hbsearch] AssignProcessToJobObject failed: {Marshal.GetLastPInvokeError()}");
+    }
+
+    private const uint JobObjectLimitKillOnJobClose = 0x2000;
+    private const int JobObjectExtendedLimitInformation = 9;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
+    {
+        public long PerProcessUserTimeLimit;
+        public long PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize;
+        public UIntPtr MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass;
+        public uint SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IO_COUNTERS
+    {
+        public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    {
+        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+        public IO_COUNTERS IoInfo;
+        public UIntPtr ProcessMemoryLimit;
+        public UIntPtr JobMemoryLimit;
+        public UIntPtr PeakProcessMemoryUsed;
+        public UIntPtr PeakJobMemoryUsed;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateJobObjectW(IntPtr attributes, string? name);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION info, uint length);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr handle);
+}

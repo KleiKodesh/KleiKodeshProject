@@ -25,8 +25,8 @@ public static class HebrewBooksFileTitles
         for (int i = 0; i < paths.Count; i++)
         {
             titles.Add("");
-            if (string.IsNullOrWhiteSpace(folder) || (i < isFolder.Count && isFolder[i])) continue;
-            if (BookIdOf(paths[i], folder) is int id) { ids[i] = id; wanted.Add(id); }
+            if (i < isFolder.Count && isFolder[i]) continue;
+            if (((string.IsNullOrWhiteSpace(folder) ? null : BookIdOf(paths[i], folder)) ?? DtLibraryBookIdOf(paths[i])) is int id) { ids[i] = id; wanted.Add(id); }
         }
         if (wanted.Count == 0 || Catalog.Value is not { } catalog) return titles;
 
@@ -34,6 +34,32 @@ public static class HebrewBooksFileTitles
         for (int i = 0; i < paths.Count; i++)
             if (ids[i] is int id && byId.TryGetValue(id, out string? title)) titles[i] = title;
         return titles;
+    }
+
+    /// <summary>
+    /// The book id of a PDF of a HebrewBooks DT library (the one hbsearch.exe serves: &lt;root&gt;\Books\&lt;folder&gt;\{bookId}.pdf beside
+    /// &lt;root&gt;\App\Katalog.db), whose hits the HebrewBooks search page shows when it searches through the DT search.
+    /// </summary>
+    // A library folder is one disk probe (its Katalog.db), not one per result row; a folder may become one later (a drive plugged in):
+    // only the yes answers are kept.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> LibraryRoots = new(StringComparer.OrdinalIgnoreCase);
+
+    public static int? DtLibraryBookIdOf(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase)) return null;
+        string name = Path.GetFileNameWithoutExtension(path);
+        if (!HebrewBooksLocalFolder.IsValidBookId(name) || name.Length > 9) return null;
+        string? folder = Path.GetDirectoryName(path);
+        string? books = folder == null ? null : Path.GetDirectoryName(folder);
+        if (books == null || !string.Equals(Path.GetFileName(books), "Books", StringComparison.OrdinalIgnoreCase)) return null;
+        string? root = Path.GetDirectoryName(books);
+        if (root == null) return null;
+        if (!LibraryRoots.ContainsKey(root))
+        {
+            if (!DtSearch.HebrewBooksDtSearchHost.IsLibrary(root)) return null;
+            LibraryRoots.TryAdd(root, true);
+        }
+        return int.Parse(name, System.Globalization.CultureInfo.InvariantCulture);
     }
 
     /// <summary>The book id of <paramref name="path"/> when it is {bookId}.pdf directly in <paramref name="folder"/>.</summary>
