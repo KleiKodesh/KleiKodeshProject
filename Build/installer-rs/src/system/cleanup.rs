@@ -19,8 +19,10 @@ pub fn delete_folder_at_sign_in(layout: &Layout, folder: &std::path::Path) {
 }
 
 /// The cleanup scheduled for the next sign-in deletes this folder (an uninstall left it behind).
+/// Windows paths: compared without regard to case.
 pub fn deletes_folder(layout: &Layout, folder: &std::path::Path) -> bool {
-    Hkcu::new(layout).get_str(RUN_ONCE, NAME).is_some_and(|command| command.contains(&format!("\"{}\"", folder.display())))
+    let quoted = format!("\"{}\"", folder.display()).to_lowercase();
+    Hkcu::new(layout).get_str(RUN_ONCE, NAME).is_some_and(|command| command.to_lowercase().contains(&quoted))
 }
 
 pub fn cancel(layout: &Layout) {

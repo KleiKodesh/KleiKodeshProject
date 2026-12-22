@@ -72,6 +72,17 @@ jobs:
           Check ((Setup '--silent', '--uninstall') -eq 0) 'silent uninstall: exit 0'
           Check (-not (Test-Path $key)) 'saved state removed'
           Check (-not (Test-Path "$sb\Install\KleiKodeshSetup.exe")) 'setup copy removed'
+          # Only a setup copy that an uninstall left for the next-sign-in cleanup: nothing counts as installed.
+          New-Item -ItemType Directory "$sb\Install" -Force | Out-Null
+          Copy-Item $exe "$sb\Install\KleiKodeshSetup.exe"
+          $runOnce = 'HKCU:\Software\KleiKodeshSetupSandbox\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+          New-Item $runOnce -Force | Out-Null
+          # Other letter case than the install folder's path: the match ignores case.
+          Set-ItemProperty $runOnce KleiKodeshCleanup "cmd.exe /c rmdir /s /q `"$("$sb\Install".ToUpper())`""
+          Check ((Setup '--silent', '--uninstall') -eq 0) 'leftover setup copy pending cleanup: silent uninstall exit 0'
+          Check (-not (Test-Path "$sb\Install\setup.log")) 'no setup.log written'
+          Check ((Setup '--silent') -eq 1) 'leftover setup copy pending cleanup: install refused (exit 1)'
+          Check (-not (Test-Path "$sb\Install\setup.log")) 'still no setup.log'
           Remove-Item 'HKCU:\Software\KleiKodeshSetupSandbox' -Recurse -Force -ErrorAction SilentlyContinue
           if ($failed) { exit 1 }
       - name: BMP to PNG

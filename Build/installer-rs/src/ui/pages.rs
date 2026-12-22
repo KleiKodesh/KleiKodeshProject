@@ -918,7 +918,7 @@ impl<'a> P<'a> {
                 self.tr("כ־1 MB", "about 1 MB"),
                 Some("calendar"),
                 !only_remove,
-                app.calendar_selected,
+                if only_remove { app.calendar_installed } else { app.calendar_selected },
                 Act::Calendar,
             ));
         }
