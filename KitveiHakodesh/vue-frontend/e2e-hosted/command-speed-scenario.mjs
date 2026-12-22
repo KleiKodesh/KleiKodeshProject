@@ -311,7 +311,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
       case 'undo': await keys('Control+b'); return click(await stripButton('ribbon-undo', docLabels((l) => l.ribbon.undo)))
       case 'redo': await keys('Control+b', 'Control+z'); return click(await stripButton('ribbon-redo', docLabels((l) => l.ribbon.redo)))
       case 'undo-list': {
-        await keys('Control+b', 'Control+i', 'Control+u')
+        await keys('Control+b', 'Control+i', 'Control+b')
         await page.locator('[data-test="ribbon-undo-list"]').click({ timeout: 10_000 })
         const steps = page.locator('.edit-history-step')
         await steps.nth(2).waitFor({ timeout: 10_000 })
@@ -387,6 +387,39 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
     await settled()
   }
 
+  /** After a command that failed: whatever it left in the document undone in the file (every timed round undoes its own), and all read again. */
+  const cleaned = async (blocks) => {
+    if (view === 'pages') await showPages(false)
+    for (let i = 0; i < 30; i++) if ((await page.evaluate(() => window.__fastDocViewTest.serviceEdit({ action: 'undo' }))).error) break
+    await page.evaluate(() => window.__fastDocViewTest.reloadAll())
+    await waitFor('the document as it was', async () => (await state()).blockCount === blocks, 30_000)
+    await scrollTo(base - 1)
+    await settled()
+    if (view === 'pages') await showPages(true)
+  }
+
+  if (view === 'pages') {
+    await check(`command speed ${part}: the text's own keys`, async () => {
+      const routes = () => page.evaluate(() => window.__khTest.tabStore.tabs.map((one) => one.route))
+      const before = await routes(), blocks = (await state()).blockCount
+      await select('word')
+      await page.keyboard.press('Control+u')
+      await page.waitForTimeout(1500)
+      const after = await routes()
+      if (after.length === before.length) return 'Ctrl+U underlines, and opens no page of the app'
+      await page.evaluate((path) => { const { tabStore } = window.__khTest; tabStore.activeTabId = tabStore.tabs.find((one) => one.localFilePath === path).id }, file)
+      await waitFor('the document shown again', async () => (await state())?.isIndexComplete, 60_000)
+      await cleaned(blocks)
+      throw new Error(`Ctrl+U in the text opened ${after.at(-1)}: the app's keys are taken in the Pages view too (useAppTitleBarShortcuts.ts isTextEditingKey knows only the flow view's host)`)
+    })
+    // The app acts on Ctrl+B, E, M... there besides the text (it folds its bars, which lays the pages out again). Timed as for a reader who
+    // unbound those app keys in Settings: the command alone. Ctrl+U and Ctrl+Shift+V are fixed keys: the button, and left out.
+    await page.evaluate((ids) => {
+      const store = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('shortcuts')
+      for (const id of ids) store.clear(id)
+    }, ['view.toolbar', 'view.theme', 'view.zoomIn', 'view.appBar', 'nav.addressBar', 'nav.mainMenu', 'nav.sidebar', 'doc.notes', 'doc.cleanText', 'widget.biographies'])
+  }
+
   let tab = 'home'
   /** `how`: 'undo' = undo and redo timed too; Pages only: 'restore', 'afresh' (afterPagesRound) = the command alone. */
   async function run(command, scope, rounds, how) {
@@ -435,6 +468,8 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   const callsOf = (rounds) => [...rounds].sort((a, b) => a.ms - b.ms)[rounds.length >> 1].calls
   const longFrame = (rounds) => rounds.map((r) => r.long).filter(Boolean).sort((a, b) => b.ms - a.ms)[0] ?? null
   const wanted = COMMANDS.filter((command) => !only || only.test(command.id))
+    .filter((command) => view === 'flow' || !command.painted)       // Ctrl+Shift+C / V are the app's there (see "the text's own keys")
+    .map((command) => view === 'pages' && command.key === 'Control+u' ? { ...command, key: undefined, button: 'underline' } : command)
   /** Pages: the commands that keep the texts and the count first, on a layout no undo has dropped. */
   const isInPlace = (command) => ['mark', 'lineMark', 'indent', 'outdent'].includes(command.monaco) && !command.strip && !command.tab
   const jobs = wanted.flatMap((command) => command.scopes.map((scope) => ({ command, scope, how: view === 'flow' || UNDONE_IN_PAGES.includes(`${command.id} / ${scope}`) ? 'undo' : isInPlace(command) ? 'restore' : 'afresh' })))
@@ -457,7 +492,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
           await waitFor('the document shown again', async () => (await state())?.isIndexComplete, 60_000)
           await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), view === 'pages')
         }
-        for (let i = 0; i < 4 && (await state()).blockCount !== blocks; i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(500) }
+        await cleaned(blocks)
         throw new Error(`not measured: ${error.message}`)
       }
       const told = [], shown = []
