@@ -62,7 +62,7 @@ export function useFastDocViewFormatting(options: {
       return
     }
     looks.value = editor.selectionLooks()
-    selectionBlock.value = editor.captureFormatTarget()?.places?.[0].block ?? editor.caretBlock.value
+    selectionBlock.value = editor.captureFormatTarget(false)?.places?.[0].block ?? editor.caretBlock.value
     const drawn = readRunLooks(selection!)
     // a caret format (a size or colour set with nothing selected): shown as the text typed next will look
     const pending = editor.caretFormatHere()?.format
