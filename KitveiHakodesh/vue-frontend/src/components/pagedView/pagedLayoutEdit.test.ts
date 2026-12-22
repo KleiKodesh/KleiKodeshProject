@@ -139,6 +139,23 @@ describe('PagedLayout: a changed paragraph is laid out again only until its page
     expect(layout.regions.length).toBeGreaterThan(1)                     // the old behaviour: a gap left to the pump
   })
 
+  it('a paper change with the pages the reader is at laid out first: the pages after them meet the ones before, as one measure of the whole', async () => {
+    // two paragraphs a page; on the new paper the first fills a page alone, so every break after it moves by one
+    const before = Array.from({ length: 60 }, () => ({ lines: 5 })), after = before.map((p, i) => i === 0 ? { lines: 10 } : p)
+    const { doc, cache, layout } = setUp(before, 3)
+    await layOutWhole(layout)
+    doc[0] = html(after[0]!); cache.splice(0, 0, 0)
+    // the blocks not laid out on the new paper yet, as PagedView.reflowing: a step's own are taken out before it is measured
+    let old = after.map((_, i) => i)
+    const step = async (first: number, last: number) => {
+      old = old.filter(block => block < first || block > last)
+      ;(await layout.planBlocksChanged(first, last, last, null, () => true, false, block => old.includes(block)))!()
+    }
+    await step(20, 31)                                                   // the shown pages, from where the old page there starts
+    for (const [first, last] of [[0, 9], [10, 19], [32, 39], [40, 59]] as const) await step(first, last)
+    expect(startsOf(layout)).toEqual(await expectedStarts(after))
+  })
+
   it('keep-with-next: the paragraph before a grown paragraph goes to the next page with it', async () => {
     const paragraphs: Paragraph[] = []
     for (let page = 0; page < 40; page++) paragraphs.push({ lines: 3 }, { lines: 2 }, { lines: 2, keepNext: true }, { lines: 2 })
