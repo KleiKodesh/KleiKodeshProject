@@ -33,6 +33,7 @@ import { runNotebookChecks } from './notebook-scenario.mjs'
 import { fileEditingScenario } from './file-editing-scenario.mjs'
 import { runReplaceSpeed } from './replace-speed-scenario.mjs'
 import { runPageLayoutChecks } from './page-layout-scenario.mjs'
+import { runCommandSpeed } from './command-speed-scenario.mjs'
 import { runUserSpaceChecks, runServiceBannerChecks, cleanupSetupStub } from './userspace-scenario.mjs'
 import { runSemanticChecks } from './semantic-scenario.mjs'
 import { runPdfGlyphDesktopChecks } from './pdf-glyph/pdf-glyph-desktop.mjs'
@@ -82,7 +83,9 @@ if (flag('--replace-speed') && !replaceSpeed) throw new Error('--replace-speed n
 const semantic = flag('--semantic')
 // --page-layout: Layout > Page Setup (Margins, Orientation, Size) on 50,000 paragraphs in the Pages view (page-layout-scenario.mjs)
 const pageLayout = flag('--page-layout')
-const noFileLaunch = semantic || !!replaceSpeed || pageLayout || notebook || fileEditing || userspace || !!pdfGlyphDir
+// --command-speed <flow|pages>-<start|middle|end> --monaco <results.json>: every small command timed beside Monaco's (command-speed-scenario.mjs)
+const commandSpeed = option('--command-speed', null)
+const noFileLaunch = !!commandSpeed || semantic || !!replaceSpeed || pageLayout || notebook || fileEditing || userspace || !!pdfGlyphDir
 // --require-all: a check that could not run here (NOT-CHECKED) fails the run (CI: every check must run)
 const requireAll = flag('--require-all')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
@@ -194,7 +197,7 @@ async function waitFor(what, fn, timeoutMs = 60_000, stepMs = 200) {
 function startProcess(name, exe, args, env) {
   log(`start ${name}: ${exe}`)
   const child = spawn(exe, args, { cwd: path.dirname(exe), env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: false })
-  idle(child)
+  if (!commandSpeed) idle(child)       // Monaco, beside it, runs at the normal priority too
   child.stdout.on('data', (d) => process.stdout.write(`[${name}] ${d}`))
   child.stderr.on('data', (d) => process.stderr.write(`[${name}] ${d}`))
   started.push({ name, child })
@@ -463,6 +466,7 @@ async function main() {
   await attachAndRun(port, async (page, consoleErrors) => {
     if (replaceSpeed) await runReplaceSpeed({ page, check, waitFor, root, log, doc: path.resolve(replaceSpeed), find: option('--find', 'שבת'), replace: option('--replace', 'קקק'), profileTo: option('--profile', null) })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
+    else if (commandSpeed) await runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part: commandSpeed, monacoResults: path.resolve(option('--monaco', 'monaco-command-speed.json')) })
     else if (pageLayout) await runPageLayoutChecks({ page, check, waitFor, root, log, frontendDir })
     else if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log })
     else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })
@@ -564,7 +568,7 @@ async function attachAndRun(port, run) {
     page.on('console', (m) => { if (m.type() === 'error') { const at = m.location(); consoleErrors.push(m.text() + (at?.url ? `  @ ${at.url}:${at.lineNumber}` : '')) } })
     page.on('pageerror', (e) => consoleErrors.push(e.stack || String(e)))
     // the notebook run prints the whole page console into the log
-    if (replaceSpeed || semantic || pageLayout || notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
+    if (replaceSpeed || commandSpeed || semantic || pageLayout || notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
     await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
     // a fresh profile shows the first-run wizard over everything: seed the two settings it checks
     // (settingsStore app.setupDone / app.termsAccepted under the persistence prefix) and reload once

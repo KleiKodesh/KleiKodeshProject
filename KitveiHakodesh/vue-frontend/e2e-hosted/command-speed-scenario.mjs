@@ -1,0 +1,426 @@
+/**
+ * `--command-speed <view>-<place> --monaco <results.json>` scenario of the hosted rig: every small command of the notebook editor on a
+ * 50,000-paragraph .docx, each from the places it lives in (keyboard, ribbon, tab strip, side bar, right-click menu, find bar), beside
+ * Monaco's nearest command (monaco-command-speed.mjs, run just before on the same runner with the same meter, command-speed-meter.mjs).
+ * Timed from the browser's own time stamp of the key / click to the end of the first frame that shows the finished result; with it the
+ * longest frame until the editor is idle again, and the time in the service, the redraw and the page layout. A command over Monaco's
+ * fails its check; the worst are then run again under the CPU profiler.
+ *
+ *   <view>: flow | pages; <place>: start | middle | end (one run each: all six in one are over the job's hour)
+ *
+ * Not timed here, and why: the Font / Paragraph / Notes dialog and menus opening, find next / its options - no edit (the dialog's OK makes the edits
+ * timed here); character formats at a bare caret - nothing in the text changes until a key; Layout > Page Setup and Columns
+ * - page-layout-scenario.mjs; Replace All - replace-speed-scenario.mjs; style create / update / rename / delete - over the whole document;
+ * inline suggestions - need a library; save, AutoSave, read aloud, the View tab's toolbar - not edits. The editor has no page break or link command yet.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { writeDocxParts } from './notebook-scenario.mjs'
+import { logProfile } from './replace-speed-scenario.mjs'
+import { HEADINGS, LINES, LIST_AT, PARAGRAPHS, PLACES, ROUNDS, TABLE_AT, TABLE_ROWS, WORD, installMeter, kindOf, rounded, summary, textOf, timeCommand } from './command-speed-meter.mjs'
+
+const HEADING_TEXT = (i) => `כותרת ${i}`
+
+/** The .docx: 50,000 paragraphs, the places' tables and list items among them, Word's usual styles. */
+function writeDocument(file, scratch) {
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  const w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml'
+  const paragraph = (properties, text) => `<w:p><w:pPr>${properties}</w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`
+  const borders = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="auto"/>`).join('')
+  const rows = TABLE_ROWS.map((row) => `<w:tr>${row.map((text) => `<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${paragraph('<w:bidi/>', text)}</w:tc>`).join('')}</w:tr>`).join('')
+  const table = `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders>${borders}</w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${'<w:gridCol w:w="3000"/>'.repeat(3)}</w:tblGrid>${rows}</w:tbl>`
+  const body = Array.from({ length: PARAGRAPHS }, (_, i) => {
+    switch (kindOf(i)) {
+      case 'table': return table
+      case 'heading': return paragraph('<w:pStyle w:val="Heading1"/><w:bidi/>', HEADING_TEXT(i))
+      case 'list': return paragraph('<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:bidi/>', textOf(i))
+      case 'target': return paragraph('<w:bidi/><w:ind w:left="720"/>', textOf(i))
+      default: return paragraph('<w:bidi/>', textOf(i))
+    }
+  }).join('')
+  const heading = (n, size) => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/><w:pPr><w:outlineLvl w:val="${n - 1}"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="${size}"/><w:szCs w:val="${size}"/></w:rPr></w:style>`
+  const levels = [0, 1, 2].map((level) => `<w:lvl w:ilvl="${level}"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%${level + 1}."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${720 * (level + 1)}" w:hanging="360"/></w:pPr></w:lvl>`).join('')
+  const part = (name) => `<Override PartName="/word/${name}.xml" ContentType="${type}.${name === 'document' ? 'document.main' : name}+xml"/>`
+  writeDocxParts(file, {
+    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${['document', 'styles', 'numbering'].map(part).join('')}</Types>`,
+    '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`,
+    'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${rel}/numbering" Target="numbering.xml"/></Relationships>`,
+    'word/styles.xml': `${head}<w:styles ${w}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>${heading(1, 32)}${heading(2, 28)}${heading(3, 24)}</w:styles>`,
+    'word/numbering.xml': `${head}<w:numbering ${w}><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="multilevel"/>${levels}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
+    'word/document.xml': `${head}<w:document ${w}><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+  }, scratch)
+}
+
+const RANGES = ['word', 'paragraph', 'lines'], PARAGRAPH_SCOPES = ['caret', 'paragraph', 'lines'], TEXT_SCOPES = ['caret', 'word', 'lines']
+/**
+ * Every command. Its press: `key`; `button` (a ribbon control, on `tab`), then the `item` (its label) or `test` (its data-test) picked in the
+ * menu it opens; `style` (a gallery tile); `menu` (an item of the text's right-click menu); `strip` (the tab strip's end); `side` (the side bar).
+ * `monaco`: its pair in monaco-command-speed.mjs, the reason there; `monacoScope` / `monacoAction` when they differ.
+ */
+const COMMANDS = [
+  { id: 'type a letter', scopes: TEXT_SCOPES, key: 'q', monaco: 'type' },
+  { id: 'Enter', scopes: TEXT_SCOPES, key: 'Enter', monaco: 'enter' },
+  { id: 'Backspace', scopes: TEXT_SCOPES, key: 'Backspace', monaco: 'backspace' },
+  { id: 'Delete', scopes: ['caret'], key: 'Delete', monaco: 'delete' },
+  { id: 'Ctrl+Backspace', scopes: ['caret'], key: 'Control+Backspace', monaco: 'deleteWord' },
+  { id: 'Backspace joins paragraphs', scopes: ['lineStart'], key: 'Backspace', monaco: 'joinBack', monacoScope: 'lineStart' },
+  { id: 'cut (keys)', scopes: ['word', 'lines'], key: 'Control+x', monaco: 'cut' },
+  { id: 'copy (keys)', scopes: ['word', 'lines'], key: 'Control+c', monaco: 'copy', firstFrame: true, undoable: false },
+  { id: 'paste (keys)', scopes: ['caret'], key: 'Control+v', monaco: 'paste', clip: 'word' },
+  { id: 'paste 5 paragraphs (keys)', scopes: ['caret'], key: 'Control+v', monaco: 'pasteLines', clip: 'lines' },
+  { id: 'cut (right-click menu)', scopes: ['word'], menu: (b) => b.edit.cut, monaco: 'cut' },
+  { id: 'paste (right-click menu)', scopes: ['caret'], menu: (b) => b.edit.paste, monaco: 'paste', clip: 'word' },
+  { id: 'select all (keys)', scopes: ['caret'], key: 'Control+a', monaco: 'selectAll', undoable: false, firstFrame: true },
+  { id: 'replace one (find bar)', scopes: ['find'], test: 'replace-one', monaco: 'replaceOne', monacoScope: 'caret' },
+  { id: 'undo (tab strip)', scopes: ['word'], strip: 'undo', monaco: 'mark', monacoAction: 'undo', undoable: false },
+  { id: 'redo (tab strip)', scopes: ['word'], strip: 'redo', monaco: 'mark', monacoAction: 'redo', undoable: false },
+  { id: 'undo 3 steps (tab strip list)', scopes: ['word'], strip: 'undo-list', monaco: 'mark', monacoAction: 'undo', undoable: false },
+  { id: 'zoom in (tab strip)', scopes: ['caret'], strip: 'zoom-in', monaco: 'zoom', undoable: false },
+  { id: 'side bar opened (tab strip)', scopes: ['caret'], strip: 'toc', monaco: 'narrow', undoable: false },
+  { id: 'heading picked (side bar)', scopes: ['caret'], side: 'heading', monaco: 'reveal', undoable: false },
+  { id: 'bold (keys)', scopes: RANGES, key: 'Control+b', monaco: 'mark' },
+  { id: 'bold (ribbon)', scopes: ['word'], button: 'bold', monaco: 'mark' },
+  { id: 'italic', scopes: RANGES, key: 'Control+i', monaco: 'mark' },
+  { id: 'underline', scopes: RANGES, key: 'Control+u', monaco: 'mark' },
+  { id: 'underline style', scopes: RANGES, button: 'underline-menu', item: (l) => l.font.underlineStyles.double, monaco: 'mark' },
+  { id: 'strikethrough', scopes: RANGES, button: 'strike', monaco: 'mark' },
+  { id: 'subscript', scopes: RANGES, key: 'Control+Equal', monaco: 'mark' },
+  { id: 'superscript', scopes: RANGES, key: 'Control+Shift+Equal', monaco: 'mark' },
+  { id: 'font name', scopes: RANGES, button: 'font-name-menu', item: () => 'Tahoma', monaco: 'mark' },
+  { id: 'font size', scopes: RANGES, button: 'font-size-menu', item: () => '20', monaco: 'mark' },
+  { id: 'grow font', scopes: RANGES, key: 'Control+Shift+Period', monaco: 'mark' },
+  { id: 'shrink font', scopes: RANGES, key: 'Control+Shift+Comma', monaco: 'mark' },
+  { id: 'text colour', scopes: RANGES, button: 'font-color', monaco: 'mark' },
+  { id: 'highlight', scopes: RANGES, button: 'highlight', monaco: 'mark' },
+  { id: 'change case', scopes: RANGES, key: 'Shift+F3', monaco: 'case' },
+  { id: 'clear formatting (Ctrl+Space)', scopes: ['formatted'], key: 'Control+Space', monaco: 'mark', monacoScope: 'word' },
+  { id: 'clear all formatting (ribbon)', scopes: PARAGRAPH_SCOPES, button: 'clear-formatting', monaco: 'lineMark' },
+  { id: 'format painter (paste format)', scopes: RANGES, key: 'Control+Shift+v', monaco: 'mark', painted: true },
+  { id: 'align centre (keys)', scopes: PARAGRAPH_SCOPES, key: 'Control+e', monaco: 'lineMark' },
+  { id: 'align left (ribbon)', scopes: PARAGRAPH_SCOPES, button: 'align-left', monaco: 'lineMark' },
+  { id: 'justify (keys)', scopes: PARAGRAPH_SCOPES, key: 'Control+j', monaco: 'lineMark' },
+  { id: 'indent', scopes: PARAGRAPH_SCOPES, key: 'Control+m', monaco: 'indent' },
+  { id: 'outdent', scopes: PARAGRAPH_SCOPES, key: 'Control+Shift+m', monaco: 'outdent' },
+  { id: 'left to right', scopes: PARAGRAPH_SCOPES, button: 'ltr', monaco: 'lineMark' },
+  { id: 'line spacing', scopes: PARAGRAPH_SCOPES, button: 'line-spacing', item: () => '2.0', monaco: 'lineMark' },
+  { id: 'space after', scopes: PARAGRAPH_SCOPES, button: 'line-spacing', item: (l) => l.paragraphGroup.addSpaceAfter, monaco: 'lineMark' },
+  { id: 'shading', scopes: PARAGRAPH_SCOPES, button: 'shading', monaco: 'lineMark' },
+  { id: 'border', scopes: PARAGRAPH_SCOPES, button: 'borders', monaco: 'lineMark' },
+  { id: 'list', scopes: PARAGRAPH_SCOPES, button: 'list', monaco: 'lineMark' },
+  { id: 'Hebrew numbering', scopes: PARAGRAPH_SCOPES, button: 'list-menu', test: 'ribbon-number-library-hebrew1', monaco: 'lineMark' },
+  { id: 'heading 1 (keys)', scopes: PARAGRAPH_SCOPES, key: 'Control+Alt+Digit1', monaco: 'lineMark' },
+  { id: 'style (gallery)', scopes: PARAGRAPH_SCOPES, style: 'Heading2', monaco: 'lineMark' },
+  { id: 'sort', scopes: ['lines'], button: 'sort', item: (l) => l.paragraphGroup.sortDescending, monaco: 'sort' },
+  { id: 'show marks', scopes: ['caret'], key: 'Control+Shift+Digit8', monaco: 'showMarks', undoable: false },
+  { id: 'list item a level down', scopes: ['listItem'], key: 'Control+m', monaco: 'indent', monacoScope: 'caret' },
+  { id: 'Enter in a list', scopes: ['listItem'], key: 'Enter', monaco: 'enter', monacoScope: 'caret' },
+  { id: 'footnote', scopes: ['caret'], key: 'Control+Alt+f', monaco: 'snippet', note: true },
+  { id: 'endnote', scopes: ['caret'], key: 'Control+Alt+d', monaco: 'snippet', note: true },
+  { id: 'type in a table cell', scopes: ['cell'], key: 'q', monaco: 'type', monacoScope: 'caret' },
+  { id: 'insert table 3x3', scopes: ['caret'], tab: 'insert', button: 'insert-table', test: 'ribbon-table-3x3', monaco: 'tableSnippet' },
+  { id: 'table row above', scopes: ['cell'], tab: 'insert', button: 'table-row-above', monaco: 'insertLineAbove', monacoScope: 'caret' },
+  { id: 'table row below', scopes: ['cell'], tab: 'insert', button: 'table-row-below', monaco: 'insertLineBelow', monacoScope: 'caret' },
+  { id: 'table new row (Tab in the last cell)', scopes: ['lastCell'], key: 'Tab', monaco: 'insertLineBelow', monacoScope: 'caret' },
+  { id: 'table delete row', scopes: ['cell'], tab: 'insert', button: 'table-delete-row', monaco: 'deleteLine', monacoScope: 'caret' },
+  { id: 'table column right', scopes: ['cell'], tab: 'insert', button: 'table-column-right', monaco: 'indent', monacoScope: 'table' },
+  { id: 'table column left', scopes: ['cell'], tab: 'insert', button: 'table-column-left', monaco: 'indent', monacoScope: 'table' },
+  { id: 'table delete column', scopes: ['cell'], tab: 'insert', button: 'table-delete-column', monaco: 'outdent', monacoScope: 'table' },
+  { id: 'table merge cells', scopes: ['cells'], tab: 'insert', button: 'table-merge-cells', monaco: 'join', monacoScope: 'caret' },
+  { id: 'table split cell', scopes: ['cell'], tab: 'insert', button: 'table-split-cell', test: 'ribbon-table-2x2', monaco: 'enter', monacoScope: 'caret' },
+  { id: 'delete table', scopes: ['cell'], tab: 'insert', button: 'delete-table', monaco: 'deleteLine', monacoScope: 'table' },
+]
+
+/** In our page: what the meter looks at, when the editor is idle, and how a selection is put. */
+function installHands() {
+  window.__pagedViewTimings = true
+  console.debug = () => {}      // the edit trail's log lines are the rig's, not the command's (its performance measures stay)
+  const meter = window.__speedMeter
+  const hook = () => window.__fastDocViewTest
+  meter.idle = () => {
+    if (hook().state().editorIdle === false) return false
+    const pages = hook().pagesState()
+    return !pages || (pages.dirtyBlocks === 0 && !pages.hasLayoutWork)
+  }
+  meter.rows = () => [...document.querySelectorAll('[data-fast-doc-view-text-root]')].map((text) => {
+    const row = text.closest('[data-index], .paged-block[data-block]')
+    return row && row.offsetParent !== null ? { text, index: Number(row.dataset.index ?? row.dataset.block) } : null
+  }).filter(Boolean)
+  meter.window = [0, 0]
+  /** Only rows inside the viewport count (a jump: its target is shown once it is on the screen). */
+  meter.onScreen = false
+  /** The rows around the command as drawn: what is in them, how they look, where they stand against the first. */
+  meter.signature = () => {
+    const [from, to] = meter.window
+    let near = meter.rows().filter((row) => row.index >= from && row.index <= to).map((row) => ({ ...row, box: row.text.getBoundingClientRect() }))
+    if (meter.onScreen) near = near.filter(({ box }) => box.top > 100 && box.bottom < innerHeight)
+    near.sort((a, b) => a.index - b.index || a.box.top - b.box.top)
+    const top = near.length ? near[0].box.top : 0
+    const marks = document.querySelector('.fdv-show-marks') ? 'marks\n' : ''
+    return marks + near.map(({ text, index, box }) => `${index} ${Math.round(box.left)},${Math.round(box.top - top)} ${Math.round(box.width)}x${Math.round(box.height)} ${text.getAttribute('style') ?? ''} ${text.innerHTML}`).join('\n')
+  }
+  const host = () => document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
+  meter.focusText = () => { if (document.activeElement !== host()) host().focus({ preventScroll: true }) }
+  const place = (element, offset) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    let last = null
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement.closest('[contenteditable="false"]')) continue
+      last = node
+      if (offset <= node.data.length) return [node, offset]
+      offset -= node.data.length
+    }
+    return last ? [last, last.data.length] : [element, 0]
+  }
+  /** Selects from { block, cell?, at } to `to` (none: a caret); `at`: an offset, -1 for the text's end. */
+  meter.select = (from, to = from) => {
+    const of = ({ block, cell, at }) => {
+      const row = meter.rows().find((one) => one.index === block)
+      if (!row) throw new Error(`block ${block} is not drawn, only ${meter.rows().map((one) => one.index)}`)
+      return place(cell === undefined ? row.text : row.text.querySelectorAll('td')[cell], at < 0 ? Infinity : at)
+    }
+    host().focus({ preventScroll: true })
+    getSelection().setBaseAndExtent(...of(from), ...of(to))
+  }
+}
+
+export async function runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part, monacoResults }) {
+  const [view, place] = part.split('-')
+  if (!['flow', 'pages'].includes(view) || !(place in PLACES)) throw new Error(`--command-speed ${part}: <flow|pages>-<start|middle|end>`)
+  const base = PLACES[place]
+  const monaco = JSON.parse(fs.readFileSync(monacoResults, 'utf8'))
+  // COMMAND_SPEED_ONLY=<regular expression>: while working on one command, only those it matches
+  const only = process.env.COMMAND_SPEED_ONLY ? new RegExp(process.env.COMMAND_SPEED_ONLY) : null
+  const locale = (name) => ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, `${name}.json`), 'utf8')))
+  const docLabels = (pick) => locale('fastDocView').map(pick), bookLabels = (pick) => locale('bookView').map(pick)
+  const artifacts = path.resolve(process.env.NOTEBOOK_ARTIFACTS ?? path.join(root, 'notebook-artifacts'))
+  fs.mkdirSync(artifacts, { recursive: true })
+  const scratch = path.join(root, 'command-speed-scratch')
+  fs.mkdirSync(scratch, { recursive: true })
+  const file = path.join(root, 'command-speed-50k.docx')
+  writeDocument(file, scratch)
+
+  // the meter's listeners before the page's own, so an event a handler of the app stops is still seen
+  await page.addInitScript(installMeter)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await waitFor('test hooks after the reload', () => page.evaluate(() => !!window.__khTest && !!window.__speedMeter?.arm), 60_000)
+  await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
+  await page.evaluate(installHands)
+  const settled = () => page.evaluate(() => window.__speedMeter.settled())
+  const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
+  const pages = () => page.evaluate(() => window.__fastDocViewTest?.pagesState() ?? null)
+
+  let opened = false
+  await check(`command speed ${part}: the 50k document open for editing`, async () => {
+    await page.evaluate((p) => {
+      const name = p.split(/[\\/]/).pop()
+      window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p })
+    }, file)
+    await waitFor('the text', async () => ((await state())?.blockCount ?? 0) > 0, 90_000)
+    await waitFor('the index', async () => (await state()).isIndexComplete, 120_000)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().waitFor({ timeout: 60_000 })
+    await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), view === 'pages')
+    await waitFor(`the ${view} view`, async () => view === 'pages' ? ((await pages())?.mountedPages ?? 0) > 0 : (await pages()) === null, 60_000)
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+    const began = Date.now()
+    await page.waitForTimeout(3000)
+    await waitFor('the layout settled', () => page.evaluate(() => window.__speedMeter.idle()), 240_000)
+    const seen = await page.evaluate(() => ({ window: [innerWidth, innerHeight], ratio: devicePixelRatio, agent: navigator.userAgent }))
+    if ((await state()).blockCount !== PARAGRAPHS) throw new Error(`${(await state()).blockCount} blocks`)
+    opened = true
+    return `layout settled after ${Date.now() - began} ms, ${JSON.stringify(seen)}`
+  }, 600_000)
+  if (!opened) return
+
+  // ── the hands: scrolling, selection, buttons, menus ──
+  const scrollTo = async (block) => {
+    await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), block)
+    await waitFor(`block ${block} drawn`, () => page.evaluate((b) => window.__speedMeter.rows().some((row) => row.index === b), block), 15_000)
+  }
+  const wordAt = textOf(base).indexOf(WORD)
+  const target = (block, at, cell) => ({ block: base + block, at, cell })
+  const selections = {
+    caret: [target(0, wordAt + 3)], lineStart: [target(1, 0)], word: [target(0, wordAt), target(0, wordAt + WORD.length)],
+    paragraph: [target(0, 0), target(0, -1)], lines: [target(0, 0), target(LINES - 1, -1)], listItem: [target(LIST_AT + 1, -1)],
+    cell: [target(TABLE_AT, 2, 4)], lastCell: [target(TABLE_AT, -1, 8)], cells: [target(TABLE_AT, 0, 1), target(TABLE_AT, -1, 4)],
+    away: [target(5, textOf(base + 5).indexOf(WORD)), target(5, textOf(base + 5).indexOf(WORD) + WORD.length)],
+  }
+  selections.formatted = selections.word
+  selections.find = selections.caret
+  const select = (scope) => page.evaluate((places) => window.__speedMeter.select(...places), selections[scope])
+  const click = (locator) => () => locator.click({ timeout: 10_000 })
+  /** A ribbon control, behind its group's "more" button when the window is too narrow for it. */
+  const control = async (test) => {
+    const wanted = page.locator(`[data-test="${test}"]`).first()
+    if (await wanted.count()) return wanted
+    const more = page.locator('[data-test^="ribbon-overflow-"]')
+    for (let i = 0; i < await more.count(); i++) {
+      await more.nth(i).click()
+      if (await wanted.count()) return wanted
+      await more.nth(i).click()
+    }
+    throw new Error(`no "${test}" on the open ribbon tab, nor behind its more buttons`)
+  }
+  const menuItem = async (names) => {
+    const items = page.locator('.context-menu .context-menu-item')
+    await items.first().waitFor({ timeout: 10_000 })
+    const texts = await items.evaluateAll((all) => all.map((item) => (item.querySelector('.item-label') ?? item).textContent.trim()))
+    const at = texts.findIndex((text) => names.includes(text))
+    if (at < 0) throw new Error(`no menu item ${names.join(' / ')} among ${texts.join(', ')}`)
+    return items.nth(at)
+  }
+  /** A button at the tab strip's end, or its row in the layout menu when it does not fit there. */
+  const stripButton = async (test, names) => {
+    const button = page.locator(`[data-test="${test}"]`).first()
+    if (await button.count()) return button
+    await page.locator('[data-test="ribbon-fold"]').click()
+    return menuItem(names)
+  }
+  const isSideOpen = () => page.locator('.reader-side-bar').count().then((count) => count > 0)
+  const sideShown = async (shown) => { if (await isSideOpen() !== shown) { await page.locator('[data-test="ribbon-toc"]').click(); await page.locator('.reader-side-bar').waitFor({ state: shown ? 'visible' : 'detached', timeout: 10_000 }) } }
+  const keys = async (...pressed) => { for (const key of pressed) { await page.keyboard.press(key); await settled() } }
+
+  async function stripPress(strip) {
+    switch (strip) {
+      case 'undo': await keys('Control+b'); return click(await stripButton('ribbon-undo', docLabels((l) => l.ribbon.undo)))
+      case 'redo': await keys('Control+b', 'Control+z'); return click(await stripButton('ribbon-redo', docLabels((l) => l.ribbon.redo)))
+      case 'undo-list': {
+        await keys('Control+b', 'Control+i', 'Control+u')
+        await page.locator('[data-test="ribbon-undo-list"]').click({ timeout: 10_000 })
+        const steps = page.locator('.edit-history-step')
+        await steps.nth(2).waitFor({ timeout: 10_000 })
+        return click(steps.nth(2))
+      }
+      case 'zoom-in': return click(page.locator('[data-test="ribbon-zoom-in"]'))
+      case 'toc': return click(page.locator('[data-test="ribbon-toc"]'))
+    }
+  }
+  const press = (command, scope) => async () => {
+    if (command.key) return () => page.keyboard.press(command.key)
+    if (command.strip) return stripPress(command.strip)
+    if (command.side) {
+      await sideShown(true)
+      const row = page.locator('.reader-side-bar').getByText(HEADING_TEXT(HEADINGS[place === 'end' ? 0 : 1])).first()
+      await row.waitFor({ timeout: 10_000 })
+      return click(row)
+    }
+    if (command.menu) {
+      const at = await page.evaluate(() => { const box = getSelection().getRangeAt(0).getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 } })
+      await page.mouse.click(at.x, at.y, { button: 'right' })
+      return click(await menuItem(bookLabels(command.menu)))
+    }
+    if (command.style) {
+      const styles = page.locator('[data-test="ribbon-style"]')
+      const at = (await styles.evaluateAll((all) => all.map((tile) => tile.dataset.style.replace(/\s/g, '').toLowerCase()))).indexOf(command.style.toLowerCase())
+      if (at < 0) throw new Error(`no style ${command.style} in the gallery's row`)
+      return click(styles.nth(at))
+    }
+    if (scope === 'find') return click(page.locator(`[data-test="${command.test}"]`))
+    const button = await control(`ribbon-${command.button}`)
+    if (!command.item && !command.test) return click(button)
+    await button.click({ timeout: 10_000 })
+    return click(command.item ? await menuItem(docLabels(command.item)) : page.locator(`[data-test^="${command.test}"]`).first())
+  }
+  /** After a round of a command that Ctrl+Z does not take back (it is no edit, or is itself an undo). */
+  const cleanups = {
+    redo: () => keys('Control+z'), 'zoom-in': () => page.evaluate(() => window.__fastDocViewTest.setZoom(100)), toc: () => sideShown(false),
+  }
+
+  let tab = 'home'
+  async function run(command, scope, rounds) {
+    if ((command.tab ?? 'home') !== tab) { tab = command.tab ?? 'home'; await page.locator(`[data-test="ribbon-tab-${tab}"]`).click() }
+    const isLow = ['cell', 'cells', 'lastCell', 'listItem'].includes(scope)      // the table and the list, under the paragraphs
+    const heading = HEADINGS[place === 'end' ? 0 : 1]
+    await page.evaluate(([range, onScreen]) => Object.assign(window.__speedMeter, { window: range, onScreen }),
+      command.side ? [[heading, heading + 1], true] : [isLow ? [base + 5, base + 11] : [base - 1, base + 7], false])
+    const top = isLow ? base + 4 : base - 1
+    await scrollTo(top)
+    await settled()
+    if (command.clip) { await select(command.clip); await page.keyboard.press('Control+c'); await page.waitForTimeout(300) }
+    const isBolded = scope === 'formatted' || command.painted
+    if (isBolded) {       // a bold word: what Ctrl+Space clears, or what the painter copies from
+      await select(command.painted ? 'away' : 'word')
+      await keys('Control+b')
+      if (command.painted) await page.keyboard.press('Control+Shift+c')
+    }
+    if (scope === 'find') {
+      await select('caret')
+      await page.keyboard.press('Control+h')
+      await page.locator('[data-test="find-input"]').first().fill(textOf(base).slice(0, wordAt + WORD.length))
+      await page.locator('[data-test="replace-input"]').first().fill('other words')
+      await waitFor('the match', async () => { const { search } = await state(); return !search.isSearching && search.matchCount > 0 }, 30_000)
+    }
+    try {
+      return await timeCommand({
+        page, rounds, type: command.key ? 'keydown' : command.strip === 'zoom-in' ? 'pointerdown' : 'click', firstFrame: command.firstFrame, undoable: command.undoable,
+        select: async () => { if (command.side) { await scrollTo(top); await settled() } await select(scope) },
+        prepare: press(command, scope),
+        beforeUndo: async () => { if (command.note) await page.keyboard.press('Escape'); await page.evaluate(() => window.__speedMeter.focusText()) },
+        cleanup: command.id === 'show marks' ? () => keys('Control+Shift+Digit8') : cleanups[command.strip],
+      })
+    } finally {
+      if (scope === 'find') await page.locator('[data-test="find-close"]').first().click().catch(() => {})
+      await page.keyboard.press('Escape')      // a menu a failure left open
+      if (command.side) await sideShown(false).catch(() => {})
+      if (isBolded) { await page.evaluate(() => window.__speedMeter.focusText()); await keys('Control+z').catch(() => {}) }
+    }
+  }
+
+  // ── the table ──
+  const results = [], failures = [], over = []
+  const longFrame = (rounds) => rounds.map((r) => r.long).filter(Boolean).sort((a, b) => b.ms - a.ms)[0] ?? null
+  for (const command of COMMANDS) {
+    if (only && !only.test(command.id)) continue
+    for (const scope of command.scopes) {
+      const name = `${command.id} / ${scope}`
+      await check(`command speed ${part}: ${name}`, async () => {
+        const blocks = (await state()).blockCount
+        let timed
+        try { timed = await run(command, scope, ROUNDS) } catch (error) {
+          failures.push(`${name}: ${error.message.split('\n')[0]}`)
+          if (error.told) log(`NOTSHOWN ${name}\n  want ${String(error.told.want).slice(0, 2500)}\n  seen ${String(error.told.seen).slice(0, 2500)}`)
+          await page.evaluate(() => { window.__speedMeter.armed = null })
+          for (let i = 0; i < 4 && (await state()).blockCount !== blocks; i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(500) }
+          throw new Error(`not measured: ${error.message}`)
+        }
+        const told = [], shown = []
+        for (const action of ['do', 'undo', 'redo']) {
+          if (!timed[action].length) continue
+          const ours = summary(timed[action]), theirs = monaco.results[`${command.monaco}|${command.monacoScope ?? scope}|${command.monacoAction ?? action}`] ?? null
+          const line = { view, place, command: command.id, scope, action, ours, monaco: theirs, monacoCommand: command.monaco, ratio: theirs && rounded(ours.ms / theirs.ms), long: longFrame(timed[action]) }
+          results.push(line)
+          shown.push(`${action} ${ours.ms}/${theirs?.ms ?? '?'}`)
+          log(`RESULT command-speed ${JSON.stringify(line)}`)
+          if (!theirs) told.push(`${action}: Monaco's ${command.monaco} was not measured`)
+          else if (ours.ms > theirs.ms || ours.longest > theirs.longest) {
+            told.push(`${action} ${ours.ms} ms, longest frame ${ours.longest} (Monaco ${theirs.ms}, ${theirs.longest})`)
+            over.push({ command, scope, excess: ours.ms - theirs.ms })
+          }
+        }
+        if (told.length) throw new Error(`over Monaco: ${told.join('; ')}`)
+        return `ours / Monaco ms: ${shown.join(', ')}`
+      }, 240_000)
+      fs.writeFileSync(path.join(artifacts, `command-speed-${part}.json`), JSON.stringify({ part, monaco, results, failures }, null, 1))
+    }
+  }
+
+  // why: the commands furthest over Monaco (by more than a frame) once more under the CPU profiler, its own cost in the numbers
+  await check(`command speed ${part}: CPU profiles of the commands over Monaco`, async () => {
+    const worstOf = new Map()
+    for (const one of over) if (one.excess > 17 && one.excess > (worstOf.get(one.command.id)?.excess ?? 0)) worstOf.set(one.command.id, one)
+    const session = await page.context().newCDPSession(page)
+    const chosen = [...worstOf.values()].sort((a, b) => b.excess - a.excess).slice(0, 12)
+    for (const { command, scope } of chosen) {
+      await session.send('Profiler.enable')
+      await session.send('Profiler.setSamplingInterval', { interval: 200 })
+      await session.send('Profiler.start')
+      try { await run(command, scope, 3) } catch (error) { log(`profile of ${command.id}: ${error.message}`) }
+      const { profile } = await session.send('Profiler.stop')
+      logProfile(`${command.id} / ${scope}`, profile, 18)
+      fs.writeFileSync(path.join(artifacts, `${part}-${command.id.replace(/\W+/g, '-')}.cpuprofile`), JSON.stringify(profile))
+    }
+    return `${chosen.length} profiled of ${over.length} timings over Monaco`
+  }, 900_000)
+}
