@@ -150,7 +150,9 @@ internal static class IndexBookOrderCheck
         Directory.CreateDirectory(folder);
         string db = CreateDb(folder);
         var gone = new SeforimDbFtsIndexCoordinator(db, Path.Combine(folder, "index"), indexIsExternal: false, log: Log);
-        Check(WaitReady(gone), "autocomplete: index ready");
+        bool isReady = WaitReady(gone);
+        Check(isReady, "autocomplete: index ready");
+        if (!isReady) { gone.Shutdown(); return; }   // a build still holds the file: it cannot be moved away
         SqliteConnection.ClearAllPools();
         File.Move(db, db + ".away");
         ExpectNone(gone, db, "autocomplete: library file gone, nothing offered");

@@ -105,7 +105,11 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     public FtsCompleteResult Complete(FtsCompleteRequest request, SeforimDbQueries queries, SeforimDbCatalogIndex? catalog, CancellationToken ct)
     {
         var result = new FtsCompleteResult { Text = request.Text };
-        if (!HasDb) return result;   // no library, or its file gone: as Search, whatever the index holds
+        if (!HasDb)   // no library, or its file gone: as Search, whatever the index holds
+        {
+            lock (_completions) DropIdleCompletions();
+            return result;
+        }
         CompletionRun run;
         CancellationTokenSource mine;
         lock (_completions)
