@@ -440,12 +440,54 @@ export function afterEmptyDrawnPart(root: Node, node: Node, offset: number): boo
  * model types outside a link before its first character and after its last (the service's DocxLinks.OutsideAt, as LibreOffice),
  * where the browser types into the link's element: the key is the model's to type there, not the page's.
  */
-export function meetsLinkEdge(root: Element, node: Node, from: number, to: number): boolean {
-  return [...root.querySelectorAll('a')].some((link) => {
-    const start = textBefore(root, link), end = start + domText(link).length
-    if (from === to) return from === end || (from === start && link.contains(node))
-    return from <= end && to >= start && !(from > start && to < end)
-  })
+export function meetsLinkEdge(root: Element, node: Node, offset: number, from: number, to: number): boolean {
+  if (root.getElementsByTagName('a').length === 0) return false
+  if (from === to) {
+    // a caret (every key typed): its own link's text alone, or the text just before it
+    const own = linkOf(root, node)
+    if (!own) return linkEndsBefore(root, node, offset)
+    const at = domOffset(own, node, offset)
+    return at === 0 || at === domText(own).length
+  }
+  // a selection: the links' places in one walk
+  let length = 0, link: Element | null = null, start = 0, meets = false
+  const close = () => { if (link && from <= length && to >= start && !(from > start && to < length)) meets = true }
+  walk(root, (one) => {
+    const own = isOwnTextNode(one) ? (one as Text).data : one.nodeName === 'BR' ? '\n' : lockedText(one)
+    if (!own) return false
+    const inLink = linkOf(root, one)
+    if (inLink !== link) { close(); link = inLink; start = length }
+    length += own.length
+    return meets
+  }, undefined, () => { close(); link = null; length += 1; return meets })
+  close()
+  return meets
+}
+
+/** The last text before (node, offset), in its own cell paragraph, is a link's. */
+function linkEndsBefore(root: Element, node: Node, offset: number): boolean {
+  if (node.nodeType === Node.TEXT_NODE && offset > 0) return false
+  const isText = node.nodeType === Node.TEXT_NODE
+  let before = isText ? node.previousSibling : offset > 0 ? node.childNodes[offset - 1] ?? null : null
+  let parent = isText ? node.parentNode : node      // whose child `before` is
+  for (;;) {
+    while (!before) {
+      if (!parent || parent === root || cellOfParagraph(parent)) return false
+      before = parent.previousSibling
+      parent = parent.parentNode
+    }
+    if (cellOfParagraph(before)) return false
+    if (domText(before) !== '') break
+    before = before.previousSibling
+  }
+  // its last text (what is drawn whole, a tab, counts as one)
+  let last: Node = before
+  while (lockedText(last) === null && last.firstChild) {
+    let child: Node = last.lastChild!
+    while (domText(child) === '' && child.previousSibling) child = child.previousSibling
+    last = child
+  }
+  return linkOf(root, last) !== null
 }
 
 /** The drawn-only part with no text right before (node, offset) - no text between - or null. */
