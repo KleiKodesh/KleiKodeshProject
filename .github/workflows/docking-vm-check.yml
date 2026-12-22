@@ -30,6 +30,7 @@ on:
 
 permissions:
   contents: read
+  actions: read     # test_run: the release.yml test run's artifact
 
 jobs:
   check:
