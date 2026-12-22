@@ -112,6 +112,8 @@ interface NotebookView {
 
 /** Files whose unsaved edits were saved as a separate file (its path), not told yet: kept when the file's views go away. */
 const rescuedPaths = new Map<string, string>()
+/** Files whose unsaved edits could not be made again and were dropped, not told yet: told to the next view when none was left. */
+const droppedEditsPaths = new Set<string>()
 
 let nextKey = 0
 const block = (kind: string, html: string): NotebookBlock => ({ kind, html, key: nextKey++ })
@@ -344,8 +346,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   /** The first view, which speaks for the notebook (asks, tells). */
   const firstView = () => (views.values().next().value as NotebookView | undefined) ?? (location.filePath ? lastView : undefined)
 
-  /** Told again to a view that comes after, until a user answers. */
+  /** Told again to a view that comes after, until a user answers; dropped edits once, to a view still there (their journal is gone: never told again). */
   function tellRescued(view: NotebookView | undefined): void {
+    if (path && view && views.has(view) && droppedEditsPaths.delete(path)) view.notify('droppedEdits')
     const rescued = path ? rescuedPaths.get(path) : undefined
     if (rescued) view?.notify('rescuedEdits', rescued)
   }
@@ -360,7 +363,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     void previous?.release().catch((error) => console.error('[notebooks] closing the stale copy failed', error))
     summary.value = opened.summary
     const started = await fastDocViewEdit(opened.documentId, { action: 'start' })
-    if (started.droppedEdits) firstView()?.notify('droppedEdits')
+    if (started.droppedEdits) droppedEditsPaths.add(filePath)
     if (started.rescuedPath) rescuedPaths.set(filePath, started.rescuedPath)
     tellRescued(firstView())
     // the journal replayed edits: views of the copy that opened before draw them
