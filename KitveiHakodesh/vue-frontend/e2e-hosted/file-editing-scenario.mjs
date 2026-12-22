@@ -102,7 +102,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       const why = await page.evaluate(() => ({
         buttons: [...document.querySelectorAll('[data-test="edit-file-enable"]')].map((one) => ({ class: one.className, width: one.getBoundingClientRect().width, isShown: one.offsetParent !== null })),
         tabs: window.__khTest.tabStore.tabs.map((one) => ({ path: one.localFilePath, editing: one.editingFile, isActive: one.id === window.__khTest.tabStore.activeTabId })),
-        toolbarVisible: window.__khTest.settingsStore.toolbarVisible, isPagesView: [...document.querySelectorAll('.paged-view')].some((one) => one.offsetParent !== null),
+        toolbarVisible: window.__khTest.settingsStore.toolbarVisible, isPagesView: [...document.querySelectorAll('.paged-view-frame')].some((one) => one.offsetParent !== null),
       }))
       throw new Error(`${e.message} ${JSON.stringify(why)}`)
     })
