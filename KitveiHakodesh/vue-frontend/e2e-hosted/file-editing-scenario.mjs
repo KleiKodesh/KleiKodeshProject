@@ -98,7 +98,13 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await waitFor(`${what}: ${editing ? 'editing' : 'reading'}`, async () => await isEditing() === editing, 30_000)
     }
     const idle = () => waitFor('the keys typed taken in', () => page.evaluate(() => window.__fastDocViewTest?.state()?.editorIdle !== false), 30_000)
-    const pressEdit = () => page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+    const pressEdit = () => page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 }).catch(async (e) => {
+      const why = await page.evaluate(() => ({
+        buttons: [...document.querySelectorAll('[data-test="edit-file-enable"]')].map((one) => ({ class: one.className, width: one.getBoundingClientRect().width, isShown: one.offsetParent !== null })),
+        tabs: window.__khTest.tabStore.tabs.map((one) => ({ path: one.localFilePath, editing: one.editingFile, isActive: one.id === window.__khTest.tabStore.activeTabId })),
+      }))
+      throw new Error(`${e.message} ${JSON.stringify(why)}`)
+    })
     const startEditing = async () => {
       await pressEdit()
       await drawn(true, 'edit pressed')
@@ -144,7 +150,33 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       return waitFor(what, () => { try { last = savedText(file) } catch (e) { last = String(e); return false } return last.includes(text) }, 20_000, 400)
         .catch((e) => { throw new Error(`${e.message}; the file holds "${last}"`) })
     }
-    return { tab, tabOf, show, open, shows, shownText, isEditing, drawn, pressEdit, startEditing, stopEditing, type, unsaved, nothingUnsaved, fileMenu, closeTab, closed, answer, noDialog, answerHost, onDisk, idle }
+    /**
+     * A check that opens its own tabs: failed, it leaves the app as it found it (a question answered, its tabs closed with nothing
+     * saved, the clipboard and the AutoSave setting put back), so the checks after it run for themselves.
+     */
+    const checkAlone = (name, work) => check(name, async () => {
+      const before = await page.evaluate(() => ({ tabs: window.__khTest.tabStore.tabs.map((one) => one.id), active: window.__khTest.tabStore.activeTabId, autoSave: window.__khTest.settingsStore.fastDocViewAutoSave }))
+      try { return await work() } catch (error) {
+        try { await putBack(before) } catch (e) { error.message += `; not cleaned up after: ${e.message}` }
+        throw error
+      }
+    })
+    const putBack = async ({ tabs, active, autoSave }) => {
+      if (await dialogButtons.count() > 0) await answer('cancel')
+      await page.evaluate((on) => {
+        window.__khTest.settingsStore.fastDocViewAutoSave = on
+        if (window.__rigRealClipboard) Object.assign(navigator.clipboard, window.__rigRealClipboard)
+      }, autoSave)
+      const opened = await page.evaluate((known) => window.__khTest.tabStore.tabs.map((one) => one.id).filter((id) => !known.includes(id)), tabs)
+      for (const id of opened) {
+        await closeTab(id)
+        await waitFor('the tab closed or asking', async () => !(await tab(id)) || await dialogButtons.count() > 0, 15_000)
+        if (await dialogButtons.count() > 0) await answer('confirm')
+        await closed(id)
+      }
+      if (await tab(active)) await show(active)
+    }
+    return { checkAlone, tab, tabOf, show, open, shows, shownText, isEditing, drawn, pressEdit, startEditing, stopEditing, type, unsaved, nothingUnsaved, fileMenu, closeTab, closed, answer, noDialog, answerHost, onDisk, idle }
   }
 
   const noErrors = (consoleErrors) => {
@@ -383,7 +415,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       return hasWord ? 'through Word' : 'no Word here: the failure told, the rest with Word\'s answer played'
     })
 
-    for (const pages of [false, true]) await check(`own file (${pages ? 'Pages' : 'continuous'} view): part of a link takes bold; text typed before and after it is beside it, typed inside is in it`, async () => {
+    for (const pages of [false, true]) await d.checkAlone(`own file (${pages ? 'Pages' : 'continuous'} view): part of a link takes bold; text typed before and after it is beside it, typed inside is in it`, async () => {
       const linked = makeDocx(pages ? 'קישור בעמודים.docx' : 'קישור.docx', LINK_PARTS)
       const linkTab = await d.open(linked)
       await d.drawn(false, 'opened')
@@ -393,14 +425,20 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
         [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].some((one) => one.offsetParent !== null) === on, pages), 30_000)
       await d.shows(BASE, 'the view asked for')
       await d.idle()
+      // the text nodes of the drawn link: it is drawn as an <a> for each of its runs, the run's look on an element around that <a>
+      await page.evaluate(() => {
+        window.__rigLinkTexts = (within = '') => [...document.querySelectorAll(`${within}[data-fast-doc-view-text-root] a`)]
+          .filter((a) => a.offsetParent !== null && !a.closest('.paged-page[data-retiring]'))
+          .flatMap((a) => { const walk = document.createTreeWalker(a, NodeFilter.SHOW_TEXT), texts = []; while (walk.nextNode()) texts.push(walk.currentNode); return texts })
+      })
       /** The page's selection over [from, to) of the text drawn in the link (from === to: a caret there). */
       const selectInLink = async (from, to) => {
         await page.evaluate(([start, end]) => {
-          const link = [...document.querySelectorAll('[contenteditable="true"] [data-fast-doc-view-text-root] a')].find((a) => a.offsetParent !== null && !a.closest('.paged-page[data-retiring]'))
-          link.closest('[contenteditable="true"]').focus()
+          const texts = window.__rigLinkTexts('[contenteditable="true"] ')
+          texts[0].parentElement.closest('[contenteditable="true"]').focus()
           const at = (offset) => {
-            const walk = document.createTreeWalker(link, NodeFilter.SHOW_TEXT)
-            for (let node = walk.nextNode(), left = offset; node; node = walk.nextNode()) {
+            let left = offset
+            for (const node of texts) {
               if (left <= node.data.length) return [node, left]
               left -= node.data.length
             }
@@ -412,8 +450,10 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       }
       await selectInLink(3, 8)
       await page.keyboard.press('Control+b')
-      await waitFor('the bold part drawn', () => page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root] a')].some((a) =>
-        a.offsetParent !== null && [...a.querySelectorAll('*')].some((e) => e.textContent === 'המקום' && Number(getComputedStyle(e).fontWeight) >= 600))), 15_000)
+      const boldDrawn = () => page.evaluate(() => window.__rigLinkTexts().filter((node) => Number(getComputedStyle(node.parentElement).fontWeight) >= 600).map((node) => node.data).join(''))
+      await waitFor('the bold part drawn', async () => await boldDrawn() === 'המקום', 15_000).catch(async (e) => {
+        throw new Error(`${e.message}; bold: "${await boldDrawn()}", drawn: ${await page.evaluate(() => window.__rigLinkTexts()[0]?.parentElement.closest('[data-fast-doc-view-text-root]').innerHTML)}`)
+      })
       await d.idle()
       await selectInLink(12, 12)
       await page.keyboard.type('אחרי', { delay: 20 })
@@ -441,7 +481,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await d.closed(linkTab)
       return paragraphs[0]
     })
-    for (const pages of [false, true]) await check(`own file (${pages ? 'Pages' : 'continuous'} view): a selection begun after a link that holds a page number: copied and formatted at its place, scrolled away too; a cut that is refused leaves the clipboard`, async () => {
+    for (const pages of [false, true]) await d.checkAlone(`own file (${pages ? 'Pages' : 'continuous'} view): a selection begun after a link that holds a page number: copied and formatted at its place, scrolled away too; a cut that is refused leaves the clipboard`, async () => {
       const coded = makeDocx(pages ? 'קישור לעמוד בעמודים.docx' : 'קישור לעמוד.docx', CODED_LINK_PARTS)
       const codedTab = await d.open(coded)
       await d.drawn(false, 'opened')
@@ -494,7 +534,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await select('מילים', 2, null)
       await page.keyboard.press('Control+Shift+End')
       await sleep(300)
-      for (let i = 0; i < 40; i++) { await page.evaluate(() => { const host = [...document.querySelectorAll('[contenteditable="true"]')].find((one) => one.offsetParent !== null && one.querySelector('[data-fast-doc-view-text-root]')); host.scrollTop = host.scrollHeight }); await sleep(100) }
+      await page.evaluate((last) => window.__fastDocViewTest.scrollToBlock(last), FILLER.length)
       await d.shows(FILLER.at(-1), 'the end scrolled to')
       const isDrawn = (await d.shownText()).includes(BASE)
       await page.keyboard.press('Control+b')
@@ -519,7 +559,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await d.closed(codedTab)
       return `copied after the link; bold and Delete with its row ${isDrawn ? 'kept in the page' : 'out of the page'}`
     })
-    await check('own file: an unsaved edit in a file another program will change; its original is kept', async () => {
+    await d.checkAlone('own file: an unsaved edit in a file another program will change; its original is kept', async () => {
       makeDocx(path.basename(changed.file))
       await d.open(changed.file)
       await waitFor('the file for reading', async () => !(await d.isEditing()) && await d.shownText() === BASE, 30_000)
@@ -529,7 +569,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
         .catch((e) => { throw new Error(`${e.message}; kept: ${keptForRecovery()}`) })
       return 'kept'
     })
-    await check('own file: an unsaved edit waits for the app to die', async () => {
+    await d.checkAlone('own file: an unsaved edit waits for the app to die', async () => {
       makeDocx(path.basename(crash.file))
       await d.open(crash.file)
       await waitFor('the file for reading', async () => !(await d.isEditing()) && await d.shownText() === BASE, 30_000)
