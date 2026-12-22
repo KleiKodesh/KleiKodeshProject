@@ -130,9 +130,9 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     } finally { await stopProfile() }
     const allMs = Date.now() - began + shown.shownMs
     const frames = await page.evaluate(() => (window.__rigFrames ?? []).filter((f) => f.startTime >= window.__rigT0 - 5).map((f) => Math.round(f.duration)))
-    // the long frames' scripts (long-animation-frame attribution): what ran in them
-    const longFrames = await page.evaluate(() => (window.__rigFrames ?? []).filter((f) => f.startTime >= window.__rigT0 - 5 && f.duration > 90)
-      .sort((a, b) => b.duration - a.duration).slice(0, 5).map((f) => ({ measures: performance.getEntriesByType('measure').filter((m) => m.startTime < f.startTime + f.duration && m.startTime + m.duration > f.startTime).map((m) => `${m.name} ${Math.round(m.duration)}`).slice(0, 8), at: Math.round(f.startTime - window.__rigT0), ms: Math.round(f.duration),
+    // the longest frame's scripts, and every frame's over 90 ms (long-animation-frame attribution): what ran in them
+    const longFrames = await page.evaluate(() => (window.__rigFrames ?? []).filter((f) => f.startTime >= window.__rigT0 - 5)
+      .sort((a, b) => b.duration - a.duration).filter((f, i) => i === 0 || f.duration > 90).slice(0, 5).map((f) => ({ measures: performance.getEntriesByType('measure').filter((m) => m.startTime < f.startTime + f.duration && m.startTime + m.duration > f.startTime).map((m) => `${m.name} ${Math.round(m.duration)}`).slice(0, 16), at: Math.round(f.startTime - window.__rigT0), ms: Math.round(f.duration),
         layoutMs: Math.round(f.styleAndLayoutStart ? f.startTime + f.duration - f.styleAndLayoutStart : 0),
         scripts: (f.scripts ?? []).slice(0, 8).map((x) => ({ ms: Math.round(x.duration), forcedLayoutMs: Math.round(x.forcedStyleAndLayoutDuration ?? 0), fn: x.sourceFunctionName, invoker: x.invoker, at: `${(x.sourceURL || '').split('/').pop()}:${x.sourceCharPosition}` })) })))
     for (const frame of longFrames) log(`LONGFRAME pageLayout.${name} ${JSON.stringify(frame)}`)
