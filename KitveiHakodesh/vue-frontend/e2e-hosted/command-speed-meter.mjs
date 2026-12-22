@@ -33,6 +33,11 @@ export function installMeter() {
   const channel = new MessageChannel()
   const loafs = []
   try { new PerformanceObserver((list) => loafs.push(...list.getEntries())).observe({ type: 'long-animation-frame', buffered: false }) } catch { /* not in this browser */ }
+  // the service calls of the page: which one is under way while a command waits
+  const calls = []
+  try {
+    new PerformanceObserver((list) => { for (const one of list.getEntries()) if (one.name.includes('/rpc')) calls.push(one); calls.splice(0, calls.length - 200) }).observe({ type: 'resource' })
+  } catch { /* not in this browser */ }
   const isModifier = (event) => event.type === 'keydown' && ['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)
   for (const type of ['keydown', 'click', 'pointerdown']) window.addEventListener(type, (event) => {
     const run = meter.armed
@@ -93,8 +98,10 @@ export function installMeter() {
       stages[name] = (stages[name] ?? 0) + one.duration
     }
     const long = loafs.filter((f) => f.startTime + f.duration > run.t0).sort((a, b) => b.duration - a.duration)[0]
+    const near = calls.filter((c) => c.startTime < shownAt && c.responseEnd > run.t0 - 50)
+      .map((c) => `${/op=(\w+)/.exec(c.name)?.[1] ?? c.name.replace(/^.*?\/rpc/, 'rpc')} ${Math.round(c.startTime - run.t0)}+${Math.round(c.responseEnd - c.startTime)} (${Math.round(c.requestStart - c.startTime)} before sent, ${Math.round(c.responseStart - c.requestStart)} wait)`)
     return {
-      ms: run.shown, first: run.first, frames: run.frames, longest: run.longest, settled, meterCost: run.meterCost, stages,
+      calls: near, ms: run.shown, first: run.first, frames: run.frames, longest: run.longest, settled, meterCost: run.meterCost, stages,
       long: long && { at: long.startTime - run.t0, ms: long.duration, layout: long.styleAndLayoutStart ? long.startTime + long.duration - long.styleAndLayoutStart : 0,
         scripts: (long.scripts ?? []).slice(0, 4).map((s) => `${s.invoker}|${s.sourceFunctionName} ${Math.round(s.duration)}ms (layout ${Math.round(s.forcedStyleAndLayoutDuration)})`) },
     }
@@ -121,7 +128,7 @@ export function summary(rounds) {
  * event the press makes; `firstFrame`: nothing to look for in the text, timed to the first frame drawn; `cleanup`: after each round.
  */
 export async function timeCommand({ page, select, prepare, type, firstFrame = false, undoable = true, beforeUndo, cleanup, rounds = ROUNDS }) {
-  const settled = () => page.evaluate(() => window.__speedMeter.settled())
+  const settled = (quiet) => page.evaluate((ms) => window.__speedMeter.settled(ms), quiet)
   const timed = async (kind, wanted, press) => {
     await page.evaluate(([t, w]) => window.__speedMeter.arm(t, w), [kind, wanted])
     await press()
@@ -134,10 +141,10 @@ export async function timeCommand({ page, select, prepare, type, firstFrame = fa
   const calibrated = await prepare()
   const start = await settled()
   await calibrated()
-  const after = await settled()
+  const after = await settled(800)
   if (!firstFrame && after === start) throw new Error('the command changed nothing that is drawn')
   let before = null
-  if (undoable) { await undo(); before = await settled() }
+  if (undoable) { await undo(); before = await settled(800) }
   await cleanup?.()
   const out = { do: [], undo: [], redo: [] }
   for (let round = 0; round < rounds; round++) {

@@ -136,13 +136,24 @@ const COMMANDS = [
 function installHands() {
   window.__pagedViewTimings = true
   console.debug = () => {}      // the edit trail's log lines are the rig's, not the command's (its performance measures stay)
+  // the paged view tells its layout passes on the console (pagedView.ts trace): counted here, not printed
+  let passSince = 0
+  const info = console.info
+  console.info = (...told) => {
+    if (told[0] !== '[paged trace]' || (told[1] !== 'run start' && told[1] !== 'run end')) { info.apply(console, told); return }
+    const pass = JSON.parse(told[2])
+    if (pass.kind === 'idle') return
+    passSince = told[1] === 'run start' ? performance.now() : 0
+    if (told[1] === 'run end') performance.measure(`paged pass over ${pass.newLast - pass.first > 1000 ? 'the whole document' : 'the changed blocks'}`, { start: performance.now() - pass.ms, duration: pass.ms })
+  }
   const meter = window.__speedMeter
   const hook = () => window.__fastDocViewTest
   meter.idle = () => {
     if (hook().state().editorIdle === false) return false
-    const pages = hook().pagesState()
-    return !pages || (pages.dirtyBlocks === 0 && !pages.hasLayoutWork)
+    // Pages: the edit's own layout pass done. Not the idle passes over the rest of the document: after an undo they last for minutes
+    return !passSince || performance.now() - passSince > 5000      // (a pass given up tells no end)
   }
+  meter.isLaidOut = () => { const pages = hook().pagesState(); return !pages || (pages.dirtyBlocks === 0 && !pages.hasLayoutWork) }
   meter.rows = () => [...document.querySelectorAll('[data-fast-doc-view-text-root]')].map((text) => {
     const row = text.closest('[data-index], .paged-block[data-block]')
     return row && row.offsetParent !== null ? { text, index: Number(row.dataset.index ?? row.dataset.block) } : null
@@ -158,7 +169,7 @@ function installHands() {
     near.sort((a, b) => a.index - b.index || a.box.top - b.box.top)
     const top = near.length ? near[0].box.top : 0
     const marks = document.querySelector('.fdv-show-marks') ? 'marks\n' : ''
-    return marks + near.map(({ text, index, box }) => `${index} ${Math.round(box.left)},${Math.round(box.top - top)} ${Math.round(box.width)}x${Math.round(box.height)} ${text.getAttribute('style') ?? ''} ${text.innerHTML}`).join('\n')
+    return marks + near.map(({ text, index, box }) => `${index} ${Math.round(box.left)},${Math.round(box.top - top)} ${Math.round(box.width)}x${Math.round(box.height)} ${text.getAttribute('style') ?? ''} ${text.innerHTML.replace(/ data-note-id="\d+"/g, '')}`).join('\n')
   }
   const host = () => document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
   meter.focusText = () => { if (document.activeElement !== host()) host().focus({ preventScroll: true }) }
@@ -205,6 +216,8 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   await page.addInitScript(installMeter)
   await page.reload({ waitUntil: 'domcontentloaded' })
   await waitFor('test hooks after the reload', () => page.evaluate(() => !!window.__khTest && !!window.__speedMeter?.arm), 60_000)
+  // the right-click menu's paste reads the clipboard, which WebView2 asks the user about: allowed, as the user would
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch((error) => log(`clipboard permission: ${error.message}`))
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   await page.evaluate(installHands)
   const settled = () => page.evaluate(() => window.__speedMeter.settled())
@@ -231,7 +244,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
     await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
     const began = Date.now()
     await page.waitForTimeout(3000)
-    await waitFor('the layout settled', () => page.evaluate(() => window.__speedMeter.idle()), 240_000)
+    await waitFor('the layout settled', () => page.evaluate(() => window.__speedMeter.isLaidOut()), 240_000)
     const seen = await page.evaluate(() => ({ window: [innerWidth, innerHeight], ratio: devicePixelRatio, agent: navigator.userAgent }))
     // (the service counts the section's end as a block of its own: the last one)
     if ((await state()).blockCount < PARAGRAPHS) throw new Error(`${(await state()).blockCount} blocks`)
@@ -253,7 +266,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
     away: [target(5, textOf(base + 5).indexOf(WORD)), target(5, textOf(base + 5).indexOf(WORD) + WORD.length)],
   }
   selections.formatted = selections.word
-  selections.find = selections.caret
+  selections.find = [target(0, 0), target(0, wordAt + WORD.length)]      // on the match, so one press replaces it (useVsCodeFind.ts replaceOne)
   const select = (scope) => page.evaluate((places) => window.__speedMeter.select(...places), selections[scope])
   const click = (locator) => () => locator.click({ timeout: 10_000 })
   /** A ribbon control, behind its group's "more" button when the window is too narrow for it. */
@@ -326,6 +339,10 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
     const button = await control(`ribbon-${command.button}`)
     if (!command.item && !command.test) return click(button)
     await button.click({ timeout: 10_000 })
+    if (command.item && !await page.locator('.context-menu .context-menu-item').first().waitFor({ timeout: 2_000 }).then(() => true, () => false)) {
+      log(`${command.id}: the menu did not open at the first click`)
+      await button.click({ timeout: 10_000 })
+    }
     return click(command.item ? await menuItem(docLabels(command.item)) : page.locator(`[data-test^="${command.test}"]`).first())
   }
   /** After a round of a command that Ctrl+Z does not take back (it is no edit, or is itself an undo). */
@@ -375,6 +392,8 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
 
   // ── the table ──
   const results = [], failures = [], over = []
+  /** The service calls of the round nearest the median, for the cause. */
+  const callsOf = (rounds) => [...rounds].sort((a, b) => a.ms - b.ms)[rounds.length >> 1].calls
   const longFrame = (rounds) => rounds.map((r) => r.long).filter(Boolean).sort((a, b) => b.ms - a.ms)[0] ?? null
   for (const command of COMMANDS) {
     if (only && !only.test(command.id)) continue
@@ -388,13 +407,14 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
           if (error.told) log(`NOTSHOWN ${name}\n  want ${String(error.told.want).slice(0, 2500)}\n  seen ${String(error.told.seen).slice(0, 2500)}`)
           await page.evaluate(() => { window.__speedMeter.armed = null })
           for (let i = 0; i < 4 && (await state()).blockCount !== blocks; i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(500) }
+          await page.screenshot({ path: path.join(artifacts, `${part}-${name.replace(/\W+/g, '-')}.png`) }).catch(() => {})
           throw new Error(`not measured: ${error.message}`)
         }
         const told = [], shown = []
         for (const action of ['do', 'undo', 'redo']) {
           if (!timed[action].length) continue
           const ours = summary(timed[action]), theirs = monaco.results[`${command.monaco}|${command.monacoScope ?? scope}|${command.monacoAction ?? action}`] ?? null
-          const line = { view, place, command: command.id, scope, action, ours, monaco: theirs, monacoCommand: command.monaco, ratio: theirs && rounded(ours.ms / theirs.ms), long: longFrame(timed[action]) }
+          const line = { view, place, command: command.id, scope, action, ours, monaco: theirs, monacoCommand: command.monaco, ratio: theirs && rounded(ours.ms / theirs.ms), long: longFrame(timed[action]), calls: callsOf(timed[action]) }
           results.push(line)
           shown.push(`${action} ${ours.ms}/${theirs?.ms ?? '?'}`)
           log(`RESULT command-speed ${JSON.stringify(line)}`)
