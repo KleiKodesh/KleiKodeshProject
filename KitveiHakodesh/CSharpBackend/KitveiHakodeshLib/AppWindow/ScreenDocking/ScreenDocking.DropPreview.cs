@@ -16,6 +16,8 @@ namespace KitveiHakodeshLib.AppWindow
         private static void ShowDropPreview(Rectangle bounds)
         {
             if (_dropPreview == null || _dropPreview.IsDisposed) _dropPreview = new DropZonePreview();
+            Color sheet = DropZonePreview.SheetColor;
+            if (_dropPreview.BackColor != sheet) _dropPreview.BackColor = sheet;
             if (_dropPreview.Bounds != bounds) _dropPreview.Bounds = bounds;
             if (!_dropPreview.Visible) _dropPreview.Show();
             RaiseDockGuide();
@@ -26,7 +28,10 @@ namespace KitveiHakodeshLib.AppWindow
             if (_dropPreview != null && !_dropPreview.IsDisposed && _dropPreview.Visible) _dropPreview.Hide();
         }
 
-        /// <summary>The see-through sheet that marks where a dropped window will land. Never takes focus or clicks.</summary>
+        /// <summary>
+        /// The see-through sheet that marks where a dropped window will land, as Windows 11 Snap draws
+        /// it: neutral gray, rounded corners (users, 2026-12-21). Never takes focus or clicks.
+        /// </summary>
         private sealed class DropZonePreview : Form
         {
             public DropZonePreview()
@@ -34,8 +39,17 @@ namespace KitveiHakodeshLib.AppWindow
                 FormBorderStyle = FormBorderStyle.None;
                 ShowInTaskbar = false;
                 StartPosition = FormStartPosition.Manual;
-                BackColor = AccentColor;
-                Opacity = 0.28;
+                BackColor = SheetColor;
+                Opacity = 0.5;
+            }
+
+            public static Color SheetColor => DarkMode ? Color.FromArgb(60, 60, 60) : Color.FromArgb(200, 200, 200);
+
+            protected override void OnHandleCreated(EventArgs e)
+            {
+                base.OnHandleCreated(e);
+                int round = DWMWCP_ROUND;
+                DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
             }
 
             protected override bool ShowWithoutActivation => true;
