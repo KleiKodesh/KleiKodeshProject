@@ -211,12 +211,17 @@ namespace KitveiHakodeshLib
             }
 
             // ── Otzaria's logo ───────────────────────────────────────────────────
-            // Bottom right corner; twice the version line's height, so it follows the screen's scaling.
+            // Bottom right corner; about the version line's height (follows the screen's scaling),
+            // shrunk further in a narrow window such as the Word pane: never over 8% of the shorter side.
             if (_otzariaLogo != null && !bookOnly)
             {
-                int side = _versionFont.Height * 2;
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.DrawImage(_otzariaLogo, new Rectangle(w - side - 14, h - side - 14, side, side));
+                int side = Math.Min((int)(_versionFont.Height * 1.25f), Math.Min(w, h) * 8 / 100);
+                int margin = Math.Min(14, Math.Max(4, side / 3));
+                if (side >= 8)
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(_otzariaLogo, new Rectangle(w - side - margin, h - side - margin, side, side));
+                }
             }
         }
 
