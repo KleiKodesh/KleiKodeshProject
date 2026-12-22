@@ -388,7 +388,7 @@ export function useFastDocViewEditor(options: {
     return [await inFile(start, false), await inFile(end, true)]
   }
 
-  /** Table `block`'s drawing `drawn` is the file's as it was last fetched (a link's text in it, which the file's text does not count): waiting for another is in vain. */
+  /** Table `block`'s drawing `drawn` is the file's as it was last fetched (text in it that the file's does not count: a link holding a field's code, a tracked insertion): waiting for another is in vain. */
   function isDrawnAsFetched(block: number, drawn: string): boolean {
     const html = fastDocument.isBlockFresh(block) ? fastDocument.blockAt(block)?.html : undefined
     if (html === undefined) return false
@@ -819,7 +819,7 @@ export function useFastDocViewEditor(options: {
     if (kind === 'insert' && anchor && anchorRoot && afterEmptyDrawnPart(anchorRoot, anchor, selection!.anchorOffset)
         && domText(anchorRoot) !== '') return refuse('after a mark')
     // at a link's edge the model types beside the link, the browser into it
-    if (kind === 'insert' && anchor && anchorRoot && meetsLinkEdge(anchorRoot, anchor, start.offset, end.offset)) return refuse('at a link')
+    if (kind === 'insert' && anchor && anchorRoot && meetsLinkEdge(anchorRoot, anchor, selection!.anchorOffset, start.offset, end.offset)) return refuse('at a link')
     const block = start.block
     const sentText = drawnTextKnown(block)
     if (sentText === null) return refuse(typing?.block === block ? 'typing' : !isTextKind(kindAt(block)) ? `not a paragraph (${kindAt(block) ?? 'unknown'})`
@@ -976,7 +976,7 @@ export function useFastDocViewEditor(options: {
         for (let tries = 0; tries < 60; tries++) {
           const element = elementShowing(place)
           const drawn = element && text !== undefined ? domText(element) : undefined
-          // a table with text the file's does not count (a link): never the same, its cell is found once the drawing is the file's
+          // a table with text the file's does not count (a link holding a field's code): never the same, its cell is found once the drawing is the file's
           const isOther = drawn !== undefined && text !== undefined && drawn !== text && kindAt(place.block) === 'table'
             && (tries === 59 || (tries % 5 === 4 && isDrawnAsFetched(place.block, drawn)))
           const offset = drawn === text ? place.offset : isOther ? sameCellParagraph(text!, drawn!, place.offset) : null
@@ -1781,7 +1781,7 @@ export function useFastDocViewEditor(options: {
   async function stepCell([start, end]: readonly [Place, Place], back: boolean, fromModel: boolean): Promise<Place | null> {
     const { block } = start
     const text = await session.paragraphText(block)
-    // the drawing first shows the file's text - or is the file's, with a link's text more
+    // the drawing first shows the file's text - or is the file's, with text more that the file's does not count (a link holding a field's code)
     let root = blockElement(block)
     for (let frame = 0; frame < 60 && !(root && domText(root) === text); frame++) {
       if (root && frame % 5 === 4 && isDrawnAsFetched(block, domText(root))) break
@@ -2941,8 +2941,8 @@ export function useFastDocViewEditor(options: {
   /**
    * A format's range as the file counts it. Its ends come from the drawing: a run format's are checked against the file, as a
    * replace's (a block that is no text is the service's to skip); a paragraph format's need only their cell paragraph. An end
-   * in a table whose drawing differs (text the file does not count in a cell) leaves that table out of a range over several blocks. `isPartial`: part
-   * of the range is left as it is (such a table, a link holding text the file does not count).
+   * in a table whose drawing differs (text in a cell that the file does not count: a link holding a field's code) leaves that table out of a range over several blocks. `isPartial`: part
+   * of the range is left as it is (such a table, a link whose text the file does not count).
    */
   async function formatEnds(start: Place, end: Place, isRunFormat: boolean, isEndInFile: boolean): Promise<{ start: Place; end: Place; isPartial: boolean }> {
     const severalBlocks = start.block !== end.block
@@ -2960,7 +2960,7 @@ export function useFastDocViewEditor(options: {
     // the document's end was asked from the file, not read from the drawing
     const last = isEndInFile ? end : severalBlocks ? await checked(end) : null
     const first = await checked(start)
-    // a link holding text the file does not count (a tracked insertion in it): a run format leaves that
+    // a link none of whose text the file counts (one holding a field's code, as a table of contents' entry): a run format leaves it
     const leavesLink = async (from: number) => {
       const element = isRunFormat && isTextKind(kindAt(end.block)) ? blockElement(end.block) : null
       return !!element?.querySelector('a') && alignDrawing(element, await session.paragraphText(end.block, true)).hasLinkIn(from, isEndInFile ? Infinity : end.offset)
