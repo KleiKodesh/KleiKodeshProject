@@ -5,8 +5,8 @@
 //! <batches.bin> <index dir>
 use std::time::Instant;
 
-use seforim_engine::documents::DocIndex;
-use seforim_engine::schema::SchemaSpec;
+use seforim_engine::index::documents::DocIndex;
+use seforim_engine::index::schema::SchemaSpec;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

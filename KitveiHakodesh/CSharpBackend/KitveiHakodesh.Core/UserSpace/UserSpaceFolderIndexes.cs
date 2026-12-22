@@ -2,7 +2,8 @@ using System.Collections.Concurrent;
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.LocalFiles;
 using KitveiHakodesh.Core.Settings;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
+using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
 
 namespace KitveiHakodesh.Core.UserSpace;
 
@@ -267,16 +268,16 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         bool connected = IsConnected(entry, volumes);
         if (!connected) entry.VolumeStop.Cancel();
         else RememberMount(entry, volumes);
-        lock (entry.State) { entry.State.Documents = engine.Index.Documents().Count; entry.State.Connected = connected; }
+        lock (entry.State) { entry.State.Documents = engine.Documents().Count; entry.State.Connected = connected; }
         return entry;
     }
 
-    /// <summary>Opens the folder's engine index. One of an older layout - one the engine no longer reads, or one built before
-    /// a field was added to the line schema (it would open, but could not be searched together with the folder indexes built
-    /// now) - is created fresh in its place (<see cref="UserSpaceIndex.OpenOrRebuild"/>), like an add: the meta is kept with
+    /// <summary>Opens the folder's engine index. One of an older layout - one the engine no longer reads (e.g. written before the
+    /// documents registry moved into the app's commit payload), or one built before a field was added to the line schema (it
+    /// would open, but could not be searched together with the folder indexes built now) - is created fresh in its place (<see cref="UserSpaceIndex.OpenOrRebuild"/>), like an add: the meta is kept with
     /// its change marker cleared, so the queued pass lists the whole folder again and indexes every file (the new index holds
     /// no documents, so no stamp matches), and its PDFs are extracted again.</summary>
-    private static UserSpaceIndex OpenOrRebuild(string directory, UserSpaceFolderIndexMeta meta)
+    internal static UserSpaceIndex OpenOrRebuild(string directory, UserSpaceFolderIndexMeta meta)
     {
         string engineDirectory = UserSpaceFolderIndexPaths.EngineDirectory(directory);
         UserSpaceIndex engine = UserSpaceIndex.OpenOrRebuild(engineDirectory, new IndexOptions(), out bool rebuilt);
@@ -412,8 +413,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             CloseLives();
             DropFileReads();   // its files may hold the index directory
             DetachSet();
-            foreach (UserSpaceFolderIndexEntry other in Entries()) other.Engine.Index.AttachUserIndexes(Array.Empty<UserSpaceIndex>());
-            entry.Engine.Index.AttachUserIndexes(Array.Empty<UserSpaceIndex>());
+            foreach (UserSpaceFolderIndexEntry other in Entries()) UserSpaceIndex.AttachTo(other.Engine.Index, Array.Empty<UserSpaceIndex>());
+            UserSpaceIndex.AttachTo(entry.Engine.Index, Array.Empty<UserSpaceIndex>());
             entry.Engine.Dispose();
         }
     }
@@ -916,7 +917,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
 
     private void DetachSetLocked()
     {
-        if (_set is not null) foreach (UserSpaceFolderIndexEntry entry in _setEntries) if (!entry.IsRemoved) entry.Engine.Index.AttachUserIndexes(Array.Empty<UserSpaceIndex>());
+        if (_set is not null) foreach (UserSpaceFolderIndexEntry entry in _setEntries) if (!entry.IsRemoved) UserSpaceIndex.AttachTo(entry.Engine.Index, Array.Empty<UserSpaceIndex>());
         _set = null;
         _setEntries = new();
     }
@@ -1025,7 +1026,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             lock (entry.State) pending = new HashSet<string>(entry.Meta.PdfsWaitingForText, StringComparer.OrdinalIgnoreCase);
             foreach (string path in pending)
                 if (UserSpaceFolderIndexPaths.IsSameOrUnder(path, folder)) result.TextPending.Add(External(path, volumes));
-            foreach (UserDocumentInfo document in entry.Engine.Index.Documents())
+            foreach (UserDocumentInfo document in entry.Engine.Documents())
             {
                 if (document.Lines > 0) continue;
                 string path = UserSpaceFolderIndexPaths.WindowsForm(document.Path);
@@ -1112,7 +1113,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         CloseLives();
         DropFileReads();
         DetachSet();
-        foreach (UserSpaceFolderIndexEntry entry in entries) entry.Engine.Index.AttachUserIndexes(Array.Empty<UserSpaceIndex>());
+        foreach (UserSpaceFolderIndexEntry entry in entries) UserSpaceIndex.AttachTo(entry.Engine.Index, Array.Empty<UserSpaceIndex>());
         foreach (UserSpaceFolderIndexEntry entry in entries) entry.Engine.Dispose();
     }
 }

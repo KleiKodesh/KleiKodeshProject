@@ -308,6 +308,44 @@ export const curatedGroups = [
         files: [L + 'onnxruntime-LICENSE.txt', L + 'onnxruntime-ThirdPartyNotices.txt'],
       },
       {
+        name: 'SeforimSemanticSearch',
+        use: 'Semantic search compiled into the search engine library (KitveiHakodeshService\\seforim_search_native.dll): ' +
+          'its crates seforim-semantic, seforim-text, line-keys and the rest of its workspace. Its third-party notice covers ' +
+          'the code ported from otzaria_search_engine (MIT)',
+        copyright: 'Copyright (c) 2026 pcinfogmach and the Otzaria Project',
+        license: 'Personal Use License 1.0 (its LICENSE)',
+        url: 'https://github.com/Otzaria/SeforimSemanticSearch',
+        files: [
+          'KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/engine/SeforimSemanticSearch/LICENSE',
+          'KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/engine/SeforimSemanticSearch/THIRD_PARTY_NOTICES.md',
+        ],
+      },
+      {
+        name: 'FAISS',
+        use: 'Vector search inside the search engine library (statically linked into KitveiHakodeshService\\seforim_search_native.dll)',
+        copyright: 'Copyright (c) Facebook, Inc. and its affiliates',
+        license: 'MIT',
+        url: 'https://github.com/facebookresearch/faiss',
+        files: [L + 'faiss-MIT.txt'],
+      },
+      {
+        name: 'OpenBLAS',
+        use: 'Linear algebra under FAISS (statically linked into KitveiHakodeshService\\seforim_search_native.dll)',
+        copyright: 'Copyright (c) 2011-2014, The OpenBLAS Project',
+        license: 'BSD-3-Clause',
+        url: 'https://github.com/OpenMathLib/OpenBLAS',
+        files: [L + 'OpenBLAS-BSD-3.txt'],
+      },
+      {
+        name: 'LAPACK (reference, inside OpenBLAS)',
+        use: 'Linear algebra under FAISS (statically linked into KitveiHakodeshService\\seforim_search_native.dll)',
+        copyright: 'Copyright (c) 1992-2023 The University of Tennessee and The University of Tennessee Research Foundation; ' +
+          'Copyright (c) 2000-2023 The University of California Berkeley; Copyright (c) 2006-2023 The University of Colorado Denver',
+        license: 'BSD-3-Clause (modified)',
+        url: 'https://www.netlib.org/lapack/',
+        files: [L + 'LAPACK-BSD.txt'],
+      },
+      {
         name: 'PDF.js',
         use: 'The PDF viewer',
         copyright: 'Copyright Mozilla Foundation and contributors',

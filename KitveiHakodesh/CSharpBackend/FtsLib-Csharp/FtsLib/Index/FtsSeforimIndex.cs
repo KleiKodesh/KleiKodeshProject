@@ -2,7 +2,7 @@ using FtsLib.Indexing;
 using FtsLib.Search;
 using FtsLib.SeforimDb;
 using FtsLib.Snippets;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -809,8 +809,11 @@ namespace FtsLib.Index
             using (SeforimIndex.Create(fresh, new IndexOptions { Positions = false })) { }
             if (Directory.GetDirectories(fresh).Length > 0)
                 throw new InvalidOperationException("the engine created a subfolder: moving its files up would lose it");
-            // meta.json last: the folder is an index or not one at every point of the move
-            foreach (string f in Directory.GetFiles(fresh).OrderBy(f => Path.GetFileName(f) == IndexFileName))
+            // meta.json last: the folder is an index or not one at every point of the move. The engine's lock files
+            // (.seforim-*, engine ABI 70: the open lock other handles hold, the update lock) stay where they are: replacing
+            // the folder's live open lock would hide its holders from the next wipe or create.
+            foreach (string f in Directory.GetFiles(fresh).Where(f => !IsEngineLockFile(Path.GetFileName(f)))
+                                                          .OrderBy(f => Path.GetFileName(f) == IndexFileName))
             {
                 string target = Path.Combine(_indexPath, Path.GetFileName(f));
                 if (File.Exists(target)) File.Delete(target);
@@ -819,9 +822,13 @@ namespace FtsLib.Index
             Directory.Delete(fresh, recursive: true);
         }
 
-        /// <summary>The engine's own files only (its meta files, lock files, segment files named
+        /// <summary>The engine's lock files of engine ABI 70 (its locks::is_lock_file): the open lock every handle holds and
+        /// the update lock. Never deleted or replaced by the host.</summary>
+        static bool IsEngineLockFile(string name) => name.StartsWith(".seforim-", StringComparison.Ordinal);
+
+        /// <summary>The engine's own files only (its meta files, tantivy's lock files, segment files named
         /// by a 32-hex segment id, the block runs): the host's files in the folder (Core's stamps,
-        /// FtsLib's write lock) stay.</summary>
+        /// FtsLib's write lock) and the engine's .seforim-* locks stay.</summary>
         void DeleteEngineFiles()
         {
             foreach (string f in Directory.GetFiles(_indexPath))
@@ -887,6 +894,9 @@ namespace FtsLib.Index
             for (long i = 0; i < skipBlocks; i++) BlockOfNext();
 
             using var writer = Engine().OpenWriter();
+            // same-section scopes: Otzaria's rule (a new section at each heading line), continued from the last commit
+            // on a resume; the writer stores the key it is given (engine 4338336)
+            var scopes = new SectionScopeKeys(writer.ScopeOf, writer.ScopeBefore);
             long skip = resume ? state.LinesDone - 1 : 0;
             bool verifyFirst = resume, sawFirst = false;
             long session = 0;
@@ -906,7 +916,10 @@ namespace FtsLib.Index
                 }
                 if (limit > 0 && session >= limit) break;
                 long bookId = BlockOfNext();
-                writer.Add(new LineDocument { LineId = id, Position = state.LinesDone, BookId = bookId, Text = text ?? "" });
+                var line = new LineDocument { LineId = id, Position = state.LinesDone, BookId = bookId, Text = text ?? "" };
+                line.ScopeKey = scopes.Next(line.LineId, line.BookId, line.Position, line.Text, anchor: null);
+                writer.Add(line);
+                scopes.Accept();
                 state.LinesDone++;
                 state.LastLineId = id;
                 session++;

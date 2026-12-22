@@ -6,7 +6,7 @@ using FtsLib.Index;
 using KitveiHakodesh.Core.SeforimDb;
 using KitveiHakodesh.Core.SeforimDbCatalog;
 using MessagePack;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
 
 namespace KitveiHakodesh.Core.SeforimDbFullTextSearch;
 

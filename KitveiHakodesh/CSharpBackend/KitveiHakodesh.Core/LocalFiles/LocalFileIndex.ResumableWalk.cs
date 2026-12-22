@@ -282,7 +282,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             // the path and date fast columns: no stored document is decoded
             using var matches = _view.Index.Search(queryJson, "{\"fast\":[\"" + FLD_PATH + "\",\"" + FLD_DATE + "\"]}");
             string[][] paths = matches.Strings(0);
-            SeforimSearch.Engine.DocumentNumbers dates = matches.Numbers(1);
+            KitveiHakodesh.Search.DocumentNumbers dates = matches.Numbers(1);
             int dateAt = 0;
             for (int i = 0; i < paths.Length; i++)
             {

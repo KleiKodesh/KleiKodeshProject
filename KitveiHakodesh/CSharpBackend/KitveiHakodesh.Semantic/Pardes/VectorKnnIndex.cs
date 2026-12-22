@@ -42,7 +42,7 @@ public sealed class KnnOptions
 
 /// <summary>A Lucene index of int8 vectors (Pardes's <c>pardes.vec.lucene</c>) searched as Lucene 10.5 searches it:
 /// the C# port of the engine's <c>seforim-vectors/src/lucene.rs</c> + <c>lucene/hnsw.rs</c> (the same API shape as
-/// <c>SeforimSearch.Engine.VectorKnnIndex</c>, the same results). The vector and graph files are memory-mapped:
+/// the engine binding's former <c>SeforimSearch.Engine.VectorKnnIndex</c>, removed in engine 3b4b27e; the same results). The vector and graph files are memory-mapped:
 /// a search reads only the pages it visits; the small per-document id / group arrays are read once at Open, as
 /// the Rust reader does. Read-only; thread-safe.</summary>
 public sealed unsafe class VectorKnnIndex : IDisposable

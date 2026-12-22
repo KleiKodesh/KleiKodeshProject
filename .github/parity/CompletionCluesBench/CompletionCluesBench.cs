@@ -18,7 +18,7 @@ using KitveiHakodesh.Core.SeforimDb;
 using KitveiHakodesh.Core.SeforimDbCatalog;
 using KitveiHakodesh.Core.SeforimDbFullTextSearch;
 using Microsoft.Data.Sqlite;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
 using Clues = KitveiHakodesh.Core.SeforimDbFullTextSearch.SeforimDbCompletionClues;
 
 static class CompletionCluesBench

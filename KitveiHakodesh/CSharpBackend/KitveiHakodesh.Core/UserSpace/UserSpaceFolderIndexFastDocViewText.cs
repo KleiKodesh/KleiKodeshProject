@@ -1,7 +1,8 @@
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.FastDocView;
 using global::FastDocView;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
+using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
 
 namespace KitveiHakodesh.Core.UserSpace;
 
@@ -48,10 +49,10 @@ public static class UserSpaceFolderIndexFastDocViewText
     /// its FULL index kept as a sidecar in <paramref name="sidecarDirectory"/> (the folder index's own; a valid one is reused,
     /// a stale one rebuilt) and hands its text DURING that one pass (<see cref="WordDocumentIndexing.IndexWithText"/>: each
     /// part of the file read once). FAST and windowed: each batch of blocks goes straight into the engine
-    /// (<see cref="SeforimIndexWriter.AddDocumentLines"/>), never the whole document's text at once; notes (their locator needs
+    /// (<see cref="UserSpaceWriter.AddDocumentLines"/>), never the whole document's text at once; notes (their locator needs
     /// the finished index's references) are added at the end. A failure part way removes the partial document again.
     /// </summary>
-    public static void IndexFile(SeforimIndexWriter writer, string filePath, string enginePath, string stamp, string sidecarDirectory, CancellationToken token)
+    public static void IndexFile(UserSpaceWriter writer, string filePath, string enginePath, string stamp, string sidecarDirectory, CancellationToken token)
     {
         Directory.CreateDirectory(sidecarDirectory);
         var policy = new WordIndexPolicy { CacheDirectory = sidecarDirectory, ForcedMode = WordIndexMode.Sidecar };
@@ -61,13 +62,16 @@ public static class UserSpaceFolderIndexFastDocViewText
         {
             var notes = new List<(int Index, string Text)>();
             var lines = new List<UserDocumentLine>();
+            // the document's same-section scopes, over every batch in feed order: the body is one section (the heading
+            // rule still starts a scope at each heading), each note its own
+            var scopes = new DocumentSectionScopes();
             using (IWordWindowedDocument document = WordDocumentIndexing.IndexWithText(filePath, policy, batch =>
             {
                 lines.Clear();
                 foreach (WordDocumentIndexTextEntry entry in batch.Entries)
                 {
                     if (entry.Kind == WordDocumentIndexTextKind.Note) notes.Add((entry.Index, entry.Text));
-                    else lines.Add(new UserDocumentLine(entry.Text, UserSpaceFolderIndexLocator.Block(entry.Index), sectionId: 0));
+                    else lines.Add(new UserDocumentLine(entry.Text, UserSpaceFolderIndexLocator.Block(entry.Index), scopes.Next(entry.Text, 0)));
                 }
                 if (lines.Count > 0) writer.AddDocumentLines(lines);
             }, token))
@@ -80,7 +84,7 @@ public static class UserSpaceFolderIndexFastDocViewText
                     if (index >= references.Count) continue;
                     WordDocumentNoteReference reference = references[index];
                     lines.Add(new UserDocumentLine(text,
-                        UserSpaceFolderIndexLocator.Note(index, reference.BlockIndex, reference.Kind == WordDocumentNoteKind.Endnote), sectionId: index + 1));
+                        UserSpaceFolderIndexLocator.Note(index, reference.BlockIndex, reference.Kind == WordDocumentNoteKind.Endnote), scopes.Next(text, index + 1)));
                     if (lines.Count >= NotesPerBatch) { writer.AddDocumentLines(lines); lines.Clear(); }
                 }
                 if (lines.Count > 0) writer.AddDocumentLines(lines);
@@ -94,7 +98,7 @@ public static class UserSpaceFolderIndexFastDocViewText
             {
                 // closed and taken out again: a document left open refuses the writer's commit, and a partial one would
                 // stand under the file's stamp (never indexed again until it changes)
-                try { writer.EndDocument(); } catch (SeforimEngineException) { }
+                try { writer.EndDocument(); } catch (Exception exception) when (exception is SeforimEngineException or InvalidOperationException) { }
                 // never hides the error that got here (a read error, a cancel): this one is reported on its own
                 try { writer.DeleteDocuments(new[] { enginePath }); }
                 catch (Exception exception) { HandledErrorLog.Report($"Folder index: the partial document of {filePath} could not be taken out", exception); }

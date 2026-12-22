@@ -1072,8 +1072,8 @@ return failures == 0 ? 0 : 1;
 static void CommitCatalogPayload(string dir, string? payload, bool fresh)
 {
     using var index = fresh
-        ? SeforimSearch.Engine.DocumentsIndex.Create(dir, "{\"fields\":[{\"name\":\"n\",\"type\":\"u64\",\"fast\":true}]}")
-        : SeforimSearch.Engine.DocumentsIndex.Open(dir);
+        ? global::KitveiHakodesh.Search.DocumentsIndex.Create(dir, "{\"fields\":[{\"name\":\"n\",\"type\":\"u64\",\"fast\":true}]}")
+        : global::KitveiHakodesh.Search.DocumentsIndex.Open(dir);
     using var writer = index.OpenWriter(16L * 1024 * 1024, 1);
     writer.Add("[{\"n\":1}]");
     writer.Commit(payload);
