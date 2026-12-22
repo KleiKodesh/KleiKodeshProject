@@ -41,6 +41,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { chromium } from 'playwright'
+import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
 
 const argv = process.argv.slice(2)
 const options = (name) => argv.flatMap((a, i) => (a === name ? [argv[i + 1]] : []))
@@ -212,7 +213,8 @@ async function traceStartup(side) {
   await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: [
     'devtools.timeline', 'disabled-by-default-devtools.timeline', 'loading', 'blink.user_timing', 'toplevel', 'v8', 'netlog', 'disabled-by-default-netlog',
     'disabled-by-default-v8.compile', 'v8.execute', 'blink', 'blink.resource', 'renderer.scheduler', 'disabled-by-default-renderer.scheduler',
-    'disabled-by-default-loading', 'navigation', 'benchmark', 'disabled-by-default-toplevel.flow', 'ipc', 'mojom'] } })
+    'disabled-by-default-loading', 'navigation', 'benchmark', 'disabled-by-default-toplevel.flow', 'ipc', 'mojom',
+    'disabled-by-default-v8.cpu_profiler'] } })
   const startedAt = Date.now() - run.t0
   try {
     await waitFor('contentReady in the host log', async () => 'page contentReady' in hostStages(run), 120_000, 25)
@@ -273,6 +275,63 @@ async function traceStartup(side) {
       [...inner.entries()].sort((x, y) => y[1] - x[1]).slice(0, 10).map(([n, v]) => `${n} ${Math.round(v / 1000)}`).join(', '))
   }
   log(`TRACE ${side.name}: heaviest main-thread work (own ms): ` + [...own.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([n, v]) => `${n} ${Math.round(v / 1000)}`).join(', '))
+  profileStartup(side, events, pid, t0, end, ms)
+}
+
+/**
+ * The page's JS by self time between index.html and contentReady, from V8's sampling profiler in the trace
+ * (Profile / ProfileChunk events), mapped to source files and functions through the build's hidden source maps
+ * (the rig's build writes them, vite.config.ts). Printed as PROFILE lines.
+ */
+function profileStartup(side, events, pid, t0, end, ms) {
+  const profiles = new Map()   // profile id -> { nodes: Map(id -> node), samples: [[nodeId, ts]] }
+  for (const e of events) {
+    if (e.pid !== pid || (e.name !== 'Profile' && e.name !== 'ProfileChunk')) continue
+    let p = profiles.get(e.id)
+    if (!p) profiles.set(e.id, p = { nodes: new Map(), samples: [], time: 0 })
+    const d = e.args?.data ?? {}
+    if (e.name === 'Profile') { p.time = d.startTime ?? e.ts; continue }
+    for (const n of d.cpuProfile?.nodes ?? []) p.nodes.set(n.id, n)
+    const ids = d.cpuProfile?.samples ?? [], deltas = d.timeDeltas ?? []
+    for (let i = 0; i < ids.length; i++) { p.time += deltas[i] ?? 0; p.samples.push([ids[i], p.time]) }
+  }
+  const maps = new Map()
+  const sourceOf = (url, line, column) => {
+    const m = /\/(assets\/[^/?#]+\.js)/.exec(url ?? '')
+    if (!m) return null
+    if (!maps.has(m[1])) {
+      let tm = null
+      try { tm = new TraceMap(fs.readFileSync(path.join(side.dir, 'KitveiHakodesh', m[1] + '.map'), 'utf8')) } catch { /* no map */ }
+      maps.set(m[1], tm)
+    }
+    const tm = maps.get(m[1])
+    if (!tm) return { file: m[1], name: null }
+    const o = originalPositionFor(tm, { line: line + 1, column })
+    return o.source ? { file: o.source.replace(/^.*?(src\/|node_modules\/)/, '$1'), name: o.name } : { file: m[1], name: null }
+  }
+  const byFile = new Map(), byFunction = new Map()
+  let total = 0
+  for (const p of profiles.values()) {
+    p.samples.sort((a, b) => a[1] - b[1])
+    for (let i = 0; i + 1 < p.samples.length; i++) {
+      const [id, ts] = p.samples[i]
+      if (ts < t0 || ts > end) continue
+      const dt = p.samples[i + 1][1] - ts
+      const n = p.nodes.get(id)
+      const cf = n?.callFrame ?? {}
+      const src = cf.url ? sourceOf(cf.url, cf.lineNumber ?? 0, cf.columnNumber ?? 0) : null
+      const file = src?.file ?? (cf.functionName || '(native)')
+      const fn = `${src?.name || cf.functionName || '(anonymous)'} @ ${file}`
+      byFile.set(file, (byFile.get(file) ?? 0) + dt)
+      byFunction.set(fn, (byFunction.get(fn) ?? 0) + dt)
+      total += dt
+    }
+  }
+  if (!total) { log(`PROFILE ${side.name}: no CPU samples in the trace`); return }
+  const top = (m, k) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, k).map(([n, v]) => `${Math.round(v / 1000)} ${n}`)
+  log(`PROFILE ${side.name}: ${Math.round(total / 1000)} ms sampled up to contentReady (${ms(end)} ms)`)
+  for (const l of top(byFile, 25)) log(`PROFILE ${side.name} file: ${l}`)
+  for (const l of top(byFunction, 30)) log(`PROFILE ${side.name} fn: ${l}`)
 }
 
 /**
