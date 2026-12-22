@@ -2033,15 +2033,15 @@ public sealed class Dispatcher(
                 case "catalogTocStatus":
                     return RpcResponse.Ok(MsgPack.Ser(catalogToc.Status()));
 
-                // The home and address bars' quick search: catalog + HebrewBooks + files in ONE
-                // answer (Core GlobalQuickSearch), so the dropdown draws once per query.
+                // The home and address bars' quick search: catalog, HebrewBooks, files; the page asks each
+                // source in its own call (Sources) so a slow one never blocks the rest (Core GlobalQuickSearch).
                 case "globalSearch":
                 {
                     var a = MsgPack.De<GlobalSearchArgs>(req.Args);
                     int[] order = a.SegmentOrder is { Length: 4 } o ? o : [0, 2, 3, 1];
                     return RpcResponse.Ok(MsgPack.Ser(await global::KitveiHakodesh.Core.QuickSearch.GlobalQuickSearch.SearchAsync(
                         a.Query ?? "", string.IsNullOrWhiteSpace(a.FileQuery) ? a.Query ?? "" : a.FileQuery,
-                        a.LocalFolder, order, a.SegmentMask == 0 ? 15 : a.SegmentMask,
+                        a.LocalFolder, order, a.SegmentMask == 0 ? 15 : a.SegmentMask, a.Sources == 0 ? 15 : a.Sources,
                         catalogToc.Coordinator, locator.Coordinator,
                         (query, localFolder, limit, token) => hebrewBooks.Search(query, localFolder, limit, supersedePrevious: false, token, quickSearch: true).Books,
                         globalSearchSessions, ct)));

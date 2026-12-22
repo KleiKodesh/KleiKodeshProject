@@ -1,7 +1,8 @@
 /**
  * Unified quick search across three sources, shared by the home page's hero
- * search bar and the title bar's AddressBar. ONE service call (`globalSearch`,
- * Core GlobalQuickSearch) answers all three, so the dropdown draws once per query:
+ * search bar and the title bar's AddressBar. Each source is its OWN service call (`globalSearch`
+ * with `sources`, Core GlobalQuickSearch), shown the moment it lands in the order the query's
+ * prefix asks for, so a slow source (the file index) never holds the others back (issue #445):
  *   1. Book catalog — the catalog TOC index, the SAME engine the catalog
  *      page uses (see useBookCatalogSearch): book-title docs and full-TOC-path
  *      docs are searched together and come back ranked. Level-0 hits become the
@@ -18,9 +19,7 @@
  *   2. Document Locator (file system)
  *   3. HebrewBooks
  *
- * The three used to be separate calls on separate debounces, each writing its own
- * list when it landed - one keystroke changed the dropdown up to three times, and
- * it jittered. Now all four lists are written in one tick.
+ * They were once one merged call; a stuck file search then froze the whole dropdown (#445).
  *
  * A source that is not ready (an index still building) never holds the others
  * back: the answer says so and the dropdown shows a placeholder pill for it
@@ -187,7 +186,6 @@ export function parseQueryPrefix(rawQuery: string): ParsedQuery {
 
 /** One row of the dropdown's search list, as the page keeps it (bare data; shown, then dropped). */
 export type SearchRow =
-  | { kind: 'book'; bookId: number }
   | { kind: 'toc'; item: TocFsItem }
   | { kind: 'hebrewbooks'; book: HebrewBook }
   | { kind: 'file'; file: FileSearchResult }
@@ -203,17 +201,32 @@ const ALL_SEGMENTS_MASK = 15
 const FETCH_CHUNK = 60
 const KEEP_AROUND = 240
 
-interface SearchState {
+/** The three service calls of one search: each runs one source and answers on its own. */
+const SOURCES = [
+  { bits: 1 << 0 }, // catalog
+  { bits: 1 << 1 }, // HebrewBooks
+  { bits: (1 << 2) | (1 << 3) }, // files + add-ins (one file search)
+] as const
+/** The call (index into SOURCES) that answers a segment. */
+const SOURCE_OF_SEGMENT = [0, 1, 2, 2]
+
+/** One source's answer: its open search in the service, its segments' counts, and its first rows. */
+interface SourceAnswer {
   searchId: string
   counts: number[]
-  /** The rows of the service's list from 0, read with `firstRowsMask`. */
+  /** The source's rows from 0 over `firstRowsMask`, in segment order. */
   firstRows: GlobalSearchRow[]
   firstRowsMask: number
+}
+
+interface SearchState {
+  /** Per SOURCES entry; null = not answered (yet). */
+  answers: (SourceAnswer | null)[]
   /** Rows the page puts before the service's list (a pasted address's book). */
   leadRows: SearchRow[]
 }
 
-const EMPTY_STATE: SearchState = { searchId: '', counts: [0, 0, 0, 0], firstRows: [], firstRowsMask: ALL_SEGMENTS_MASK, leadRows: [] }
+const EMPTY_STATE: SearchState = { answers: [null, null, null], leadRows: [] }
 
 function toFileResult(item: FileSystemSearchHit): FileSearchResult {
   return {
@@ -253,7 +266,7 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
   const settingsStore = useSettingsStore()
 
   const sourcePriority = ref<SearchSourcePriority>('catalog')
-  /** A search is in flight (one call answers every source, so there is one flag). */
+  /** Some source's call is still in flight. */
   const isLoading = ref(false)
   /** How many rows the list has: the page's lead rows plus the service's, over the shown segments. */
   const total = ref(0)
@@ -263,11 +276,9 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
   const segmentMask = ref(0)
   const effectiveMask = () => (segmentMask.value === 0 ? ALL_SEGMENTS_MASK : segmentMask.value)
 
-  // Bare data only: the counts and the rows around the viewport. Everything else stays in the
-  // service and is read by range when the scroller asks, then dropped when it scrolls away.
-  let searchId = ''
-  let counts = [0, 0, 0, 0]
-  let leadRows: SearchRow[] = []
+  // Bare data only: each source's counts and the rows around the viewport. Everything else stays in
+  // the service and is read by range when the scroller asks, then dropped when it scrolls away.
+  let shown: SearchState = EMPTY_STATE
   const rows = shallowReactive(new Map<number, SearchRow>())
 
   // When the dropdown has keyboard focus the user is scrolling through results.
@@ -284,32 +295,55 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     if (pending !== null) { show(pending); pending = null }
   }
 
-  function serviceTotal(): number {
-    const mask = effectiveMask()
-    let sum = 0
-    for (let segment = 0; segment < counts.length; segment++) if (mask & (1 << segment)) sum += counts[segment] ?? 0
-    return sum
+  function countOf(segment: number): number {
+    return shown.answers[SOURCE_OF_SEGMENT[segment]!]?.counts[segment] ?? 0
   }
 
-  /** Puts a whole list on screen in one step: counts, first rows and key change together, so the dropdown draws once. */
-  function show(state: SearchState) {
-    searchId = state.searchId
-    counts = state.counts
-    leadRows = state.leadRows
-    rows.clear()
-    leadRows.forEach((row, i) => rows.set(i, row))
-    if (state.firstRowsMask === effectiveMask()) {
-      state.firstRows.forEach((wire, i) => {
-        const row = toSearchRow(wire)
-        if (row) rows.set(leadRows.length + i, row)
-      })
+  /** The shown segments in display order, each with where it starts in the list (after the lead rows). */
+  function layout(): { segment: number; start: number; count: number }[] {
+    const mask = effectiveMask()
+    const out: { segment: number; start: number; count: number }[] = []
+    let start = shown.leadRows.length
+    for (const segment of SEGMENT_ORDER[sourcePriority.value]) {
+      if (!(mask & (1 << segment))) continue
+      const count = countOf(segment)
+      out.push({ segment, start, count })
+      start += count
     }
-    total.value = leadRows.length + serviceTotal()
+    return out
+  }
+
+  /** Puts the first rows every answered source sent where its segments sit now. */
+  function placeFirstRows() {
+    rows.clear()
+    shown.leadRows.forEach((row, i) => rows.set(i, row))
+    const mask = effectiveMask()
+    const segments = layout()
+    shown.answers.forEach((answer, source) => {
+      if (!answer || answer.firstRowsMask !== (mask & SOURCES[source]!.bits)) return
+      // The source's first rows run over its shown segments in display order.
+      let k = 0
+      for (const { segment, start, count } of segments) {
+        if (SOURCE_OF_SEGMENT[segment] !== source) continue
+        for (let i = 0; i < count && k < answer.firstRows.length; i++, k++) {
+          const row = toSearchRow(answer.firstRows[k]!)
+          if (row) rows.set(start + i, row)
+        }
+      }
+    })
+    const last = segments[segments.length - 1]
+    total.value = last ? last.start + last.count : shown.leadRows.length
+  }
+
+  /** Puts a list on screen in one step: counts, first rows and key change together, so the dropdown draws once. */
+  function show(state: SearchState) {
+    shown = state
+    placeFirstRows()
     listVersion.value++
   }
 
-  // The search runs on every keystroke and each answer shows as it lands (an older one is dropped
-  // by `generation`), so the list follows the typing with no wait of its own.
+  // Each source's answer shows as it lands (an older search's is dropped by `generation`), always in
+  // the priority order the query asks for (\ HebrewBooks first, \\ files first, else the catalog).
   function apply(state: SearchState) {
     if (isPaused.value) { pending = state; return }
     show(state)
@@ -317,6 +351,10 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
 
   // Newer searches bump this; an older answer that lands later is discarded.
   let generation = 0
+  // The current search's state, filled as its sources answer.
+  let current: SearchState = EMPTY_STATE
+  // The query the current search runs (applied the moment its first source lands).
+  let currentQuery: string | null = null
   // The effective query whose results are currently applied (null when cleared).
   // refDebounced writes debouncedQuery with a plain assignment, so re-typing the SAME
   // text within the debounce window is a no-op write that fires no watcher. Without
@@ -346,15 +384,65 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     }
   }
 
-  function stateOf(response: GlobalSearchResponse, lead: SearchRow[], mask: number): SearchState {
-    return { searchId: response.searchId, counts: response.counts, firstRows: response.firstRows, firstRowsMask: mask, leadRows: lead }
+  /** One source's answer lands: the current search gets it and the list shows it. */
+  function land(mine: number, source: number, answer: SourceAnswer) {
+    if (mine !== generation) return
+    appliedQuery = currentQuery
+    const answers = current.answers.slice()
+    answers[source] = answer
+    current = { answers, leadRows: current.leadRows }
+    apply(current)
+  }
+
+  const answerOf = (response: GlobalSearchResponse, mask: number): SourceAnswer =>
+    ({ searchId: response.searchId, counts: response.counts, firstRows: response.firstRows, firstRowsMask: mask })
+
+  type Ask = (sourceBits: number) => Promise<GlobalSearchResponse>
+
+  /** The catalog's call: retried while its index builds or a newer call raced it. */
+  async function searchCatalog(mine: number, ask: Ask) {
+    const bits = SOURCES[0].bits
+    for (;;) {
+      const mask = effectiveMask() & bits
+      const response = await ask(bits)
+      if (mine !== generation) return
+      const catalog = response.catalog
+      reportCatalogTocSearchResponse(catalog)
+      // A hard failure (index missing or unreadable, or no seforim DB) is terminal -
+      // retrying it would poll forever and hold the spinner on for the life of the query.
+      if (catalog.error || catalog.dbMissing || catalog.buildFailure || (catalog.ready && !catalog.superseded)) {
+        land(mine, 0, answerOf(response, mask))
+        return
+      }
+      // Not ready (index still building): keep polling slowly. Superseded: re-issue promptly.
+      if (!catalog.superseded) land(mine, 0, answerOf(response, mask))
+      await new Promise((resolve) => setTimeout(resolve, catalog.superseded ? SUPERSEDED_RETRY_MS : INDEX_NOT_READY_RETRY_MS))
+      if (mine !== generation) return
+    }
+  }
+
+  /** HebrewBooks' or the files' call: one answer (a superseded one is asked again). */
+  async function searchOther(mine: number, source: 1 | 2, ask: Ask) {
+    const bits = SOURCES[source].bits
+    for (;;) {
+      const mask = effectiveMask() & bits
+      const response = await ask(bits)
+      if (mine !== generation) return
+      if (response.catalog.superseded) {
+        await new Promise((resolve) => setTimeout(resolve, SUPERSEDED_RETRY_MS))
+        if (mine !== generation) return
+        continue
+      }
+      if (source === 2) reportFileIndex(response)
+      land(mine, source, answerOf(response, mask))
+      return
+    }
   }
 
   /**
-   * Run one search - ONE service call answering the catalog, HebrewBooks and the files - and put
-   * its list on screen in one step, unless a newer search has started meanwhile. A source that is
-   * not ready never holds the others back: its pill says so. Nothing is capped; the rows beyond
-   * the first window are read by range as the list scrolls (ensureRows).
+   * Run one search as THREE service calls - the catalog, HebrewBooks and the files - each shown the
+   * moment it lands, so a slow or stuck source (the file index, issue #445) never holds the others
+   * back. Nothing is capped; the rows beyond the first window are read by range (ensureRows).
    */
   async function runSearch(effectiveQuery: string): Promise<void> {
     const mine = ++generation
@@ -367,48 +455,28 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     const engineQuery = address
       ? `${address.book.title} ${address.tocPath.replace(/[\\/]/g, ' ')}`.replace(/\s+/g, ' ').trim()
       : effectiveQuery
-    const lead: SearchRow[] = address ? [{ kind: 'book', bookId: address.book.id }] : []
+    currentQuery = effectiveQuery
+    current = { answers: [null, null, null], leadRows: address ? [{ kind: 'book', bookId: address.book.id }] : [] }
     const localFolder = settingsStore.hebrewBooksLocalFolder || undefined
-    try {
-      // Retry while the catalog index is still building - a newer search supersedes the loop.
-      for (;;) {
-        const mask = effectiveMask()
-        const response = await globalSearch(
-          engineQuery, normalizeAddinQuery(effectiveQuery), localFolder, SEGMENT_ORDER[sourcePriority.value], segmentMask.value,
-        )
-        if (mine !== generation) return
-        const catalog = response.catalog
-        reportCatalogTocSearchResponse(catalog)
-        reportFileIndex(response)
-
-        // A hard failure (index missing or unreadable, or no seforim DB) is terminal -
-        // retrying it would poll forever and hold the spinner on for the life of the query.
-        if (catalog.error || catalog.dbMissing || catalog.buildFailure) {
-          apply(stateOf(response, lead, mask))
-          appliedQuery = effectiveQuery
-          break
-        }
-        if (catalog.ready && !catalog.superseded) {
-          apply(stateOf(response, lead, mask))
-          appliedQuery = effectiveQuery
-          break
-        }
-        // Not ready (index still building): show what the other sources found now, keep polling slowly.
-        // Superseded (requests raced on the pipe): re-issue promptly, nothing to show yet.
-        if (!catalog.superseded) apply(stateOf(response, lead, mask))
-        await new Promise((resolve) =>
-          setTimeout(resolve, catalog.superseded ? SUPERSEDED_RETRY_MS : INDEX_NOT_READY_RETRY_MS),
-        )
-        if (mine !== generation) return
-      }
-    } catch {
-      if (mine === generation) {
-        reportSearchIndexStatus('catalogToc', { kind: 'unavailable', reason: 'serviceError' })
-        apply(EMPTY_STATE)
-        appliedQuery = effectiveQuery
-      }
-    } finally {
-      if (mine === generation) isLoading.value = false
+    const fileQuery = normalizeAddinQuery(effectiveQuery)
+    const ask: Ask = (sourceBits) => globalSearch(
+      engineQuery, fileQuery, localFolder, SEGMENT_ORDER[sourcePriority.value], effectiveMask() & sourceBits, sourceBits,
+    )
+    const settle = (source: number, work: Promise<void>) => work.catch(() => {
+      if (mine !== generation) return
+      if (source === 0) reportSearchIndexStatus('catalogToc', { kind: 'unavailable', reason: 'serviceError' })
+      land(mine, source, { searchId: '', counts: [0, 0, 0, 0], firstRows: [], firstRowsMask: 0 })
+    })
+    // A source the pills hide is not searched at all (a hidden slow source never costs anything).
+    const wanted = (source: number) => (effectiveMask() & SOURCES[source]!.bits) !== 0
+    await Promise.all([
+      wanted(0) ? settle(0, searchCatalog(mine, ask)) : null,
+      wanted(1) ? settle(1, searchOther(mine, 1, ask)) : null,
+      wanted(2) ? settle(2, searchOther(mine, 2, ask)) : null,
+    ])
+    if (mine === generation) {
+      appliedQuery = effectiveQuery
+      isLoading.value = false
     }
   }
 
@@ -424,40 +492,47 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
 
   /**
    * The scroller's row source: reads the rows [start, end) it is about to mount from the service
-   * (at least a chunk, so a steady scroll finds the next rows waiting) and drops the rows that lie
-   * far from the viewport. Resolves when the rows are in; a search the service no longer holds is run again.
+   * (at least a chunk, so a steady scroll finds the next rows waiting), each segment from its own
+   * source's open search, and drops the rows that lie far from the viewport.
    */
   async function ensureRows(start: number, end: number): Promise<void> {
-    const id = searchId
+    const state = shown
     const last = Math.min(end, total.value)
     let first = -1
     for (let i = Math.max(0, start); i < last; i++) if (!rows.has(i)) { first = i; break }
-    if (first < 0 || !id) return
-    const lead = leadRows.length
-    const from = Math.max(0, first - lead)
-    const to = Math.min(serviceTotal(), Math.max(end - lead, from + FETCH_CHUNK))
-    if (from >= to) return
+    if (first < 0) return
+    const want = Math.min(total.value, Math.max(end, first + FETCH_CHUNK))
     const mask = effectiveMask()
-    const read = await globalSearchRows(id, mask, from, to)
-    if (id !== searchId || mask !== effectiveMask()) return
-    if (!read.found) { searchAgain(); return }
-    read.rows.forEach((wire, k) => {
-      const row = toSearchRow(wire)
-      if (row) rows.set(from + lead + k, row)
-    })
+    const reads: Promise<void>[] = []
+    for (const { segment, start: segStart, count } of layout()) {
+      const from = Math.max(first, segStart), to = Math.min(want, segStart + count)
+      if (from >= to) continue
+      const id = state.answers[SOURCE_OF_SEGMENT[segment]!]?.searchId
+      if (!id) continue
+      reads.push(globalSearchRows(id, 1 << segment, from - segStart, to - segStart).then((read) => {
+        if (state !== shown || mask !== effectiveMask()) return
+        if (!read.found) { searchAgain(); return }
+        read.rows.forEach((wire, k) => {
+          const row = toSearchRow(wire)
+          if (row) rows.set(from + k, row)
+        })
+      }))
+    }
+    await Promise.all(reads)
+    const lead = shown.leadRows.length
     for (const index of [...rows.keys()]) {
       if (index >= lead && (index < start - KEEP_AROUND || index > end + KEEP_AROUND)) rows.delete(index)
     }
   }
 
-  /** The dropdown's pills pick which segments the list shows: the same open search, read over another mask. */
+  /** The dropdown's pills pick which segments the list shows: the same open searches, read over another mask. */
   function setSegmentMask(mask: number) {
     if (mask === segmentMask.value) return
+    // A pill showing a source this search skipped while hidden: search again with it.
+    const unsearched = shown.answers.some((answer, source) => !answer && (mask === 0 ? ALL_SEGMENTS_MASK : mask) & SOURCES[source]!.bits)
     segmentMask.value = mask
-    if (!searchId) return
-    rows.clear()
-    leadRows.forEach((row, i) => rows.set(i, row))
-    total.value = leadRows.length + serviceTotal()
+    if (unsearched && appliedQuery !== null) { searchAgain(); return }
+    placeFirstRows()
     listVersion.value++
   }
 
@@ -465,6 +540,7 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     generation++
     appliedQuery = null
     pending = null
+    current = EMPTY_STATE
     apply(EMPTY_STATE)
     isLoading.value = false
   }
@@ -525,6 +601,7 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     generation++
     appliedQuery = null
     pending = null
+    current = EMPTY_STATE
     apply(EMPTY_STATE)
     isLoading.value = false
     sourcePriority.value = 'catalog'
