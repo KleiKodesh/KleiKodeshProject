@@ -43,9 +43,13 @@ own, from this and earlier conversations; the cloud cannot read the local memory
   branch, even when the stop hook reports unpushed commits on it).
 - Submodule pins move only to commits on the submodule's master: every FastDocView commit is pushed to FastDocView
   master, then the new pin is committed + pushed in the parent right away; pins only move forward.
-- ONE exception, approved by the user on 2026-12-20: the Pages view Layout/Insert feature work (task 2) goes on a
-  branch `pages-layout` in both repos (the app branch pins FastDocView's `pages-layout` commits). Rebase it on
-  master as master moves; merging it into master needs the user's OK.
+- ONE exception, approved by the user on 2026-12-20: the Pages view Layout tab work lives on branches
+  `pages-layout-rebased` in the app, FastDocView and vue-windowed-scroller (the app branch pins the other two's
+  branch commits). The user APPROVED (2026-12-21) merging them into master once the checks pass: fast-forward each
+  master (scroller and FastDocView first, then the app); if master moved, rebase onto a NEW branch name and re-pin,
+  never force-push. After the merge, all further Layout/Insert work goes straight to master (no branch).
+- Merge bar: golden (keep-with-next corpus) and notebook-live only_page_layout green; branch-check green except the
+  known `isVstoEnvironment` vitest mock failures (another session's; report them, do not fix them).
 - After pushing master: dispatch the build check
   `gh api -X POST repos/KleiKodesh/KleiKodeshProject/actions/workflows/branch-check.yml/dispatches -f ref=master`
   and report its result.
@@ -61,44 +65,57 @@ own, from this and earlier conversations; the cloud cannot read the local memory
 - End each report with one line: whether the session can be archived now (all pushed, CI result known) or what
   still blocks it.
 
-## State at handoff
+## State at handoff (updated 2026-12-22)
 
-Pushed: app master e953ba11f, FastDocView master b5cc78d4 (pinned). Plus an untested FastDocView branch
-`wip/replace-speed` (b7035003): find reads paragraphs into a per-thread char buffer (no strings), short kept stretches
-read once, layout pass budget 25 ms. It builds for net48; its tests were stopped before the end (0 FAIL so far); never
-run on GitHub. Finish its tests, QA it, measure it on GitHub, then merge to FastDocView master and move the pin.
+Rules added since 2026-12-20 (see root CLAUDE.md "Two sources of truth"): VS Code and LibreOffice real source are
+the two sources of truth, read and cited every time without being reminded; speed and efficiency in all code.
+The user also said (2026-12-21): only work verified working goes to master; the notebook editor stays dev-gated until
+the user chooses to show it.
 
-Not done for the last pushed commits (FastDocView a2cf5201..b5cc78d4, app 96b96c16f..e953ba11f, by the speed
-subagent): QA review, branch-check.yml, the full FastDocView suite. Do these first.
+Task 1 (Replace All speed): on master (app 9a65cedaa era, FastDocView 558ef091), measured in notebook-live 50697812445,
+ours vs Monaco ms: Replace All shown 511/522/731 vs 582/572/572; undo 93/125/287 vs 751/418/433; redo 136/86/96 vs
+687/424/427; round-3 longest frame 134. Unmerged FastDocView branch `wip/replace-speed` (tip 2d9fb25e):
+- f9dd7f78 = round-3 Replace All fix (aimPages), QA'd, golden never finished.
+- e02a2432, 24ea6b3f, 2d9fb25e = table page-break fix for bug59058.docx (table page starts depended on where a pass
+  started inside the table) + QA fixes; 24ea6b3f and 2d9fb25e not QA'd. Golden: head != verify on files 2, 250, 687
+  (run 50714588931); 2d9fb25e meant to fix 687, unverified; golden file not re-recorded.
+- Remove `paged-view/playwright/corpus-trace.txt` and the `--trace` option before merging.
+Next: QA 24ea6b3f..2d9fb25e, get golden with zero DIFF lines on head, verify and tiny for every file, files 2 and 250 included (re-record the golden file only after the layout is
+right, verify the diff), then merge to FastDocView master, move the pin, run notebook-live only_replace_speed.
 
-Last numbers (GitHub run 50554474366, 123,007 paragraphs, 52,879 replacements, same runner; ours vs Monaco, ms, 3 rounds):
-- Replace All shown: ours 959 / 1350 / 1428, Monaco 644 / 661 / 508  <- the gap to close
-- Undo shown: ours 119 / 282 / 314, Monaco 672 / 403 / 389
-- Redo shown: ours 199 / 172 / 177, Monaco 612 / 384 / 373
-- Longest frame: ours 72-102, Monaco 377-765 (Monaco does each in one blocking frame)
-- The match count after Replace All takes 1.2-2.1 s more (Monaco's count not timed).
-Runner noise is large (the same build: service 570 ms in one run, 1400 ms in another): compare within one run.
+Task 2 (Pages view Layout tab): margins, orientation, paper size, columns, keep-with-next and table keep are done on
+branches `pages-layout-rebased` (FastDocView 51078e35, app c596ac8ff pinning it, vue-windowed-scroller c677759).
+The user APPROVED merging them into master in all 3 repos once checks pass (fast-forward where possible, never force).
+Final QA of 51078e35 was clean; local pagedView tests 23/23, net48 build, type check pass. The last two CI runs on it
+FAILED and were not yet read: golden keep-with-next corpus 50766851864 (FastDocView, input
+corpus=playwright/layout-keepnext.txt) and notebook-live only_page_layout 50766857121 (app; first run of the new live
+table-keep check: a kept table taller than a page starts on the next page and splits, as LibreOffice tdf91083).
+Note: corpus files 9 and 11 (first-page headers) already differ on master: golden file likely stale there.
+Next: read both failures, fix, re-run until green, then merge all 3 repos and dispatch branch-check on master. If it
+cannot be fixed, fall back to FastDocView 20032e47 / app d6b411222 (notebook-live 50752153159 green; its golden result
+not on record - run paged-layout-golden.yml on it with corpus=playwright/layout-keepnext.txt first).
+Open QA nits on 51078e35 (fix when touched): C# tests for a conditional table-style part (firstRow tblStylePr) and a
+basedOn style keepNext; unknown pStyle edge case; DocxStyleCascade.cs:351 simplify.
+branch-check on these branches fails only on master's known vitest mock missing `isVstoEnvironment` in
+`@/webview-host/bridge` (sharedDataPage, tabStore, tabMove, useBookViewLinesScroll) - another session's change.
 
-Where Replace All's time goes (service log): service 840-1115 ms = find 560-800 (reading 180-250, the rest decoding
-~92 MB of document XML in parallel) + build 223-258 (copying short unchanged stretches 124-157, per-block index text
-update `TextOnlyChangesFound.AddTextOnly` ~90) + tree/index/journal/lock < 30. The page's call is ~120 ms over the
-service's (main thread busy). Undo/redo in the service 8-76 ms; the rest is the page.
-Page CPU profile: the Pages view's background layout (`pagedLayout.ts` measurePass -> `pagedMeasurer.ts`
-measure / rectOf -> getBoundingClientRect) 0.75-1.5 s per window; buildFlow 115-230 ms; placeTabs ~100 ms; passes
-26-68 ms each. The pass/idle time budgets (pagedLayout.ts passTook, pagedView.ts idleLayoutStep) cite LibreOffice's
-SwLayAction / SwLayIdle by NAME ONLY - read their real source (sw/source/core/layout/layact.cxx) and check the design.
+Sections (section breaks, per-section columns, headers/footers): research doc KitveiHakodesh/docs/SECTIONS-MILESTONE.md
+on pages-layout; NO section-break code until the user reviews it.
 
-Earlier, done: one-step plain Replace All in the service (FindPlain / DocxParagraphReplacePlain), the Pages view lays
-out only the changed paragraphs after Replace All (changed blocks listed by the service; visible pages first, rest
-in idle steps), all QA'd.
+Temp branches only the user can delete (403 from the cloud proxy): app pages-layout-bisect-scroller-old, -aim-old,
+-no-floor, -no-guard, -head-old-scroller; scroller bisect-no-floor, bisect-no-guard; FastDocView bisect/bug59058.
+After the merge, the old `pages-layout` branches too (ask the user).
+
+Earlier, done: one-step plain Replace All in the service, Pages view relayout of only changed paragraphs, input yield
+(SwLayIdle), all QA'd.
 
 ## Tasks, in order (run 1 and 2 in parallel)
 
-1. Replace All as fast as Monaco, then undo/redo and the longest frame at or under Monaco's (see the state above for
-   the last numbers and where the time goes). Workflow notebook-live.yml with input only_replace_speed=true
+1. Finish task 1 (state above). Replace All as fast as Monaco, then undo/redo and the longest frame at or under Monaco's (state above). Done = every round at or under Monaco for Replace All, undo, redo and the longest frame, in one
+   notebook-live run. Workflow notebook-live.yml with input only_replace_speed=true
    (rig vue-frontend/e2e-hosted/replace-speed-scenario.mjs; it prints per-stage times, frames over 50 ms, a CPU
    profile's heaviest functions, and Monaco's numbers beside ours).
-2. Pages view: Word's Layout and Insert tab features, on branch `pages-layout` (see above): inventory first, then
+2. Finish task 2 (state above): fix the two failed runs, merge. Then, on master, the rest of Word's Layout and Insert tab features: inventory first, then
    margins, orientation, paper size, columns, breaks (page, column, section), line numbers, hyphenation; page
    break, blank page, headers and footers edited on the page (different first page / odd-even), page numbers,
    date and time. Each: Word's semantics ([MS-OI29500]) and LibreOffice's source for layout and editing
