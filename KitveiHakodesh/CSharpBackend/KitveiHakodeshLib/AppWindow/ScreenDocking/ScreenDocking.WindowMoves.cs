@@ -103,7 +103,9 @@ namespace KitveiHakodeshLib.AppWindow
                     window.BeginInvoke(new Action(() =>
                     {
                         if (target.IsDisposed || SnappedByWindows(window)) return;
-                        DockBeside(window, target, side);
+                        Rectangle? place = DockBesidePreview(target, side, window);
+                        if (place.HasValue && MergeIntoDocked(window, null, place.Value)) return;
+                        DockBesideAndFill(window, target, side);
                     }));
                     return;
 
@@ -112,7 +114,9 @@ namespace KitveiHakodeshLib.AppWindow
                     window.BeginInvoke(new Action(() =>
                     {
                         if (SnappedByWindows(window)) return;
-                        DockToScreen(window, screen, cell);
+                        if (MergeIntoDocked(window, null, ScreenCellRect(screen, cell, window))) return;
+                        // A docking layout: the next of our windows behind it takes the rest first.
+                        ArrangeOnScreen(window, NextWindowBehind(screen, window), screen, cell);
                     }));
                     return;
 

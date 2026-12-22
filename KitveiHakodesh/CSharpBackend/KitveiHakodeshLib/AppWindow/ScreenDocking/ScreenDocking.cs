@@ -116,6 +116,25 @@ namespace KitveiHakodeshLib.AppWindow
 
         public static Color AccentColor { get; set; } = Color.FromArgb(124, 92, 252);
 
+        /// <summary>
+        /// Windows' own accent color (Settings > Personalization > Colors), so the guide and the floating
+        /// tab look like part of Windows 11 (users, 2026-12-21); the app's accent when Windows has none.
+        /// </summary>
+        private static Color WindowsAccent
+        {
+            get
+            {
+                try
+                {
+                    // ABGR, as DWM keeps it.
+                    if (Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\DWM", "AccentColor", null) is int abgr)
+                        return Color.FromArgb(abgr & 0xFF, (abgr >> 8) & 0xFF, (abgr >> 16) & 0xFF);
+                }
+                catch (Exception swallowed) { ChromeTabsHandledErrors.Report("ScreenDocking.WindowsAccent", swallowed); }
+                return AccentColor;
+            }
+        }
+
         private static IEnumerable<Form> AllAppWindows() => Windows.ToArray();
 
         private static bool IsDropTarget(Form window)

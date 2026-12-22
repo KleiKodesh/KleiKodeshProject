@@ -102,10 +102,9 @@ namespace KitveiHakodeshLib.AppWindow
         }
 
         /// <summary>
-        /// Where a window dropped at a side of another goes (null: nowhere). Only the dropped window is
-        /// snapped; the other one never moves, as in Windows Snap (user, 2026-12-15). Beside a window not
-        /// snapped: that half of the screen. Beside a snapped one: the free space next to it, else that
-        /// half of its place when it spans the screen that way.
+        /// Where a window dropped at a side of another goes (null: nowhere). Beside a window not snapped:
+        /// that half of the screen (the other window takes the rest, DockBesideAndFill). Beside a snapped
+        /// one: the free space next to it, else that half of its own place (it keeps the other half).
         /// </summary>
         private static Rectangle? DockBesidePreview(Form target, DropSide side, Form moving)
         {
@@ -126,9 +125,14 @@ namespace KitveiHakodeshLib.AppWindow
             Rectangle inside = Rectangle.Inflate(zone, -EdgeTolerance, -EdgeTolerance);
             if ((sideways ? zone.Width : zone.Height) >= least && !SnappedFramesOn(screen, moving, target).Exists(f => f.IntersectsWith(inside)))
                 return zone;
+            // Split only where both halves are places Windows Snap has: a window spanning the screen that
+            // way (a half into two quarters, the full screen into two halves). A quarter never splits.
             bool spans = sideways ? own.Width >= area.Width - 2 * EdgeTolerance : own.Height >= area.Height - 2 * EdgeTolerance;
-            zone = HalfOf(own, side);
-            return spans && (sideways ? zone.Width : zone.Height) >= least ? zone : (Rectangle?)null;
+            Rectangle split = HalfOf(own, side);
+            if (spans && (sideways ? split.Width : split.Height) >= least) return split;
+            // No split (a quarter): the place next to it on that side, even with another window there -
+            // the dropped one docks over it, as a tab dropped on that place would (users, 2026-12-22).
+            return (sideways ? zone.Width : zone.Height) >= least ? zone : (Rectangle?)null;
         }
 
         private static void DockBeside(Form window, Form target, DropSide side)

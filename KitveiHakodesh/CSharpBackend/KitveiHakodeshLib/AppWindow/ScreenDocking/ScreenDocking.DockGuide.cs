@@ -226,7 +226,7 @@ namespace KitveiHakodeshLib.AppWindow
             // A button: a small window, its part that the drop takes filled in.
             private void DrawSpot(Graphics g, GuideSpot spot, bool hot)
             {
-                Color accent = AccentColor;
+                Color accent = WindowsAccent;
                 Color card = hot ? accent : _dark ? Color.FromArgb(45, 45, 45) : Color.White;
                 Color hairline = hot ? accent : _dark ? Color.FromArgb(64, 255, 255, 255) : Color.FromArgb(28, 0, 0, 0);
                 Color line = hot ? Color.White : _dark ? Color.FromArgb(240, 240, 240) : Color.FromArgb(26, 26, 26);

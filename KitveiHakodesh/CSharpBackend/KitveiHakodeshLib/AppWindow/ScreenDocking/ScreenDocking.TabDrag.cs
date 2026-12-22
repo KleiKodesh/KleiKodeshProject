@@ -322,19 +322,27 @@ namespace KitveiHakodeshLib.AppWindow
                     return;
 
                 case DropKind.BesideWindow:
-                    if (target == null || target.IsDisposed || !DockBesidePreview(target, side, onlyTab ? source : null).HasValue) return;
-                    if (onlyTab) { DockBeside(source, target, side); }
-                    else OpenWindowForTab(source, tab, window => { DockBeside(window, target, side); });
+                    Rectangle? besidePlace = target == null || target.IsDisposed ? null : DockBesidePreview(target, side, onlyTab ? source : null);
+                    if (!besidePlace.HasValue) return;
+                    if (MergeIntoDocked(source, onlyTab ? null : tab, besidePlace.Value)) return;
+                    // Beside a window not snapped: the dropped one takes that half of the screen, and that
+                    // window the other half - no Snap Assist chooser to answer (users, 2026-12-21).
+                    if (onlyTab) { DockBesideAndFill(source, target, side); }
+                    else OpenWindowForTab(source, tab, window => { DockBesideAndFill(window, target, side); });
                     return;
 
                 case DropKind.ScreenCell:
                     Screen screen = _dropScreenAtDrop;
                     SnapCell cell = _dropCellAtDrop;
-                    if (onlyTab) { DockToScreen(source, screen, cell); }
+                    if (MergeIntoDocked(source, onlyTab ? null : tab, area)) return;
+                    if (onlyTab)
+                    {
+                        // The window itself moved: the next of our windows behind it fills the rest.
+                        ArrangeOnScreen(source, NextWindowBehind(screen, source), screen, cell);
+                    }
                     else OpenWindowForTab(source, tab, window =>
                     {
-                        FillOtherHalf(source, screen, cell);
-                        DockToScreen(window, screen, cell); // last: it activates the new window
+                        ArrangeOnScreen(window, source, screen, cell);
                     });
                     return;
 
@@ -359,15 +367,130 @@ namespace KitveiHakodeshLib.AppWindow
 
         // A tab dropped on a screen's half or quarter: the window it came from takes the free half
         // across from it (user, 2026-12-21), when it is on that screen and not already snapped.
-        private static void FillOtherHalf(Form source, Screen screen, SnapCell cell)
+        private static bool FillOtherHalf(Form source, Screen screen, SnapCell cell)
         {
-            if (source.IsDisposed || !source.IsHandleCreated || screen == null) return;
+            if (source == null) return false;
             SnapCell? other = OtherHalf(cell);
-            if (!other.HasValue) return;
-            if (source.FormBorderStyle == FormBorderStyle.None || source.WindowState == FormWindowState.Minimized) return; // full screen / hidden
-            if (Screen.FromHandle(source.Handle).DeviceName != screen.DeviceName) return;
-            if (source.WindowState == FormWindowState.Normal && Placer.IsSnapped(source)) return;
-            SnapInto(source, ScreenCellRect(screen, other.Value, source));
+            return other.HasValue && screen != null && FillInto(source, screen, ScreenCellRect(screen, other.Value, source));
+        }
+
+        // A window not docked yet (free or maximized) on that screen snapped into a place, in front while
+        // the shell snaps it. False when it is docked already, hidden, full screen or elsewhere.
+        private static bool FillInto(Form window, Screen screen, Rectangle place)
+        {
+            if (window == null || window.IsDisposed || !window.IsHandleCreated) return false;
+            if (window.FormBorderStyle == FormBorderStyle.None || window.WindowState == FormWindowState.Minimized) return false;
+            if (Screen.FromHandle(window.Handle).DeviceName != screen.DeviceName) return false;
+            if (window.WindowState == FormWindowState.Normal && Placer.IsSnapped(window)) return false;
+            window.Activate();
+            SnapInto(window, place);
+            return true;
+        }
+
+        /// <summary>
+        /// A docking layout from a drop on a screen's half or quarter, nothing left empty for Windows'
+        /// chooser (users, 2026-12-22): `other` takes the half across; for a quarter, the next window
+        /// behind takes the quarter beside it in that column, and with none the dropped window takes
+        /// that whole column. The dropped one is snapped last.
+        /// </summary>
+        private static void ArrangeOnScreen(Form dropped, Form other, Screen screen, SnapCell cell)
+        {
+            if (dropped.IsDisposed || screen == null) return;
+            bool otherPlaced = FillOtherHalf(other, screen, cell);
+            if (IsQuarter(cell))
+            {
+                bool left = cell == SnapCell.TopLeft || cell == SnapCell.BottomLeft, top = cell == SnapCell.TopLeft || cell == SnapCell.TopRight;
+                SnapCell sibling = left ? (top ? SnapCell.BottomLeft : SnapCell.TopLeft) : (top ? SnapCell.BottomRight : SnapCell.TopRight);
+                Rectangle beside = ScreenCellRect(screen, sibling, dropped);
+                Rectangle inside = Rectangle.Inflate(beside, -EdgeTolerance, -EdgeTolerance);
+                bool empty = !SnappedFramesOn(screen, dropped).Exists(f => f.IntersectsWith(inside));
+                if (empty && !FillInto(NextWindowBehind(screen, dropped, other), screen, beside))
+                    cell = left ? SnapCell.Left : SnapCell.Right;
+            }
+            DockToScreen(dropped, screen, cell);
+        }
+
+        private static void DockBesideAndFill(Form window, Form target, DropSide side)
+        {
+            if (window.IsDisposed || target.IsDisposed) return;
+            bool targetFree = target.WindowState != FormWindowState.Normal || !Placer.IsSnapped(target);
+            // The other window first, the dropped one last: its snap completes the layout, so Windows has
+            // no empty half to offer in its chooser.
+            if (targetFree) FillOtherHalf(target, Screen.FromHandle(target.Handle), (SnapCell)side);
+            else
+            {
+                // A snapped window split in two: it keeps the other half of its own place.
+                Rectangle own = VisibleBounds(target);
+                Rectangle? zone = DockBesidePreview(target, side, window);
+                if (zone.HasValue && own.Contains(zone.Value))
+                {
+                    DropSide across = side == DropSide.Left ? DropSide.Right : side == DropSide.Right ? DropSide.Left : side == DropSide.Top ? DropSide.Bottom : DropSide.Top;
+                    Rectangle rest = HalfOf(own, across);
+                    target.Activate();
+                    SnapInto(target, rest);
+                    SnapInto(window, zone.Value);
+                    window.Activate();
+                    return;
+                }
+            }
+            DockBeside(window, target, side);
+        }
+
+        // Frames this close are the same docked place.
+        private const int SamePlaceTolerance = 8;
+
+        // One of our tab windows docked on that place now (its frame on it), apart from `skip`.
+        private static FluentChromeTabsForm WindowDockedOn(Rectangle place, Form skip)
+        {
+            foreach (Form w in AllAppWindows())
+            {
+                if (w == skip || !(w is FluentChromeTabsForm tabs) || !IsDropTarget(w) || w.WindowState != FormWindowState.Normal) continue;
+                Rectangle f = VisibleBounds(w);
+                if (Math.Abs(f.Left - place.Left) <= SamePlaceTolerance && Math.Abs(f.Top - place.Top) <= SamePlaceTolerance
+                    && Math.Abs(f.Right - place.Right) <= SamePlaceTolerance && Math.Abs(f.Bottom - place.Bottom) <= SamePlaceTolerance)
+                    return tabs;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// A drop on a place where one of our windows is docked already: the tab (or, with tab null, every
+        /// tab of the moved window) joins that window instead of a new window on top (users, 2026-12-22).
+        /// </summary>
+        private static bool MergeIntoDocked(Form source, FluentTab tab, Rectangle place)
+        {
+            FluentChromeTabsForm into = WindowDockedOn(place, source);
+            if (into == null) return false;
+            if (tab != null && source is FluentChromeTabsForm from) { MoveTab(from, tab, into, -1); into.Activate(); }
+            else if (source is FluentChromeTabsForm moved) MergeThenActivate(moved, into);
+            else _host?.MergeIntoTabs(source, into); // activates it itself
+            return true;
+        }
+
+        // Every tab of a moved window into another; that one comes forward once they are there.
+        private static async void MergeThenActivate(FluentChromeTabsForm moved, FluentChromeTabsForm into)
+        {
+            try
+            {
+                await MergeWindowIntoAsync(moved, new List<FluentTab>(moved.Tabs), into, -1);
+                if (!into.IsDisposed) into.Activate();
+            }
+            catch (Exception ex) { ChromeTabsHandledErrors.Report("ScreenDocking.MergeThenActivate", ex); }
+        }
+
+        // The topmost of our windows on that screen apart from `skip` (null: none).
+        private static Form NextWindowBehind(Screen screen, params Form[] skip)
+        {
+            for (IntPtr h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, GW_HWNDNEXT))
+            {
+                if (!IsWindowVisible(h) || skip.Any(w => w != null && w.IsHandleCreated && w.Handle == h)) continue;
+                foreach (Form open in AllAppWindows())
+                    if (!open.IsDisposed && open.IsHandleCreated && open.Handle == h && IsDropTarget(open)
+                        && open.WindowState != FormWindowState.Minimized
+                        && Screen.FromHandle(h).DeviceName == screen.DeviceName)
+                        return open;
+            }
+            return null;
         }
 
         // The largest free place across from a cell: the opposite half; for a quarter, the half

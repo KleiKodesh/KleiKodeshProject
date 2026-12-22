@@ -38,7 +38,7 @@ namespace KitveiHakodeshLib.AppWindow
                 _icon = icon;
                 _scale = dpi / 96f;
                 _dark = DarkMode;
-                _accent = AccentColor;
+                _accent = WindowsAccent;
                 FormBorderStyle = FormBorderStyle.None;
                 ShowInTaskbar = false;
                 StartPosition = FormStartPosition.Manual;
