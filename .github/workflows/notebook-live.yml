@@ -28,6 +28,10 @@ on:
         description: "Only timings: every small command on 50,000 paragraphs beside Monaco's; one of flow-start, flow-middle, flow-end, pages-start, pages-middle, pages-end"
         type: string
         default: ''
+      command_speed_filter:
+        description: 'With only_command_speed: only the commands this regular expression matches, without Monaco (to look at one command)'
+        type: string
+        default: ''
 
 jobs:
   notebook:
@@ -69,7 +73,7 @@ jobs:
 
       # Monaco first, on the same runner: the scenario after it sets each command beside Monaco's number
       - name: Monaco's small commands
-        if: inputs.only_command_speed
+        if: inputs.only_command_speed && !inputs.command_speed_filter
         timeout-minutes: 25
         working-directory: KitveiHakodesh/vue-frontend
         shell: pwsh
@@ -92,6 +96,7 @@ jobs:
           NB_NO_MARK_STOP: ${{ inputs.no_mark_stop && '1' || '' }}
           VITE_KH_EDIT_TRAIL: '1'
           KH_EDIT_TIMINGS: '1'
+          COMMAND_SPEED_ONLY: ${{ inputs.command_speed_filter }}
         shell: pwsh
         run: |
           node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_command_speed && format('--command-speed {0} --monaco {1}/monaco-command-speed.json --profile unused', inputs.only_command_speed, runner.temp) || inputs.only_replace_speed && format('--replace-speed ../FastDocView/samples/dor-hamelaktim-shabbat.docx --profile {0}/replace.cpuprofile', runner.temp) || inputs.only_page_layout && '--page-layout' || inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"

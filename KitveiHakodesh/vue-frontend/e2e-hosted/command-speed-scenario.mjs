@@ -197,6 +197,8 @@ function installHands() {
     }
     host().focus({ preventScroll: true })
     getSelection().setBaseAndExtent(...of(from), ...of(to))
+    const active = document.activeElement
+    meter.focused = `${active.tagName}.${active.className} ${host().contains(active) ? 'the text' : 'not the text'}, ${document.querySelectorAll('[contenteditable="true"]:has([data-fast-doc-view-text-root])').length} hosts`
   }
 }
 
@@ -204,7 +206,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   const [view, place] = part.split('-')
   if (!['flow', 'pages'].includes(view) || !(place in PLACES)) throw new Error(`--command-speed ${part}: <flow|pages>-<start|middle|end>`)
   const base = PLACES[place]
-  const monaco = JSON.parse(fs.readFileSync(monacoResults, 'utf8'))
+  const monaco = fs.existsSync(monacoResults) ? JSON.parse(fs.readFileSync(monacoResults, 'utf8')) : { results: {} }
   // COMMAND_SPEED_ONLY=<regular expression>: while working on one command, only those it matches
   const only = process.env.COMMAND_SPEED_ONLY ? new RegExp(process.env.COMMAND_SPEED_ONLY) : null
   const locale = (name) => ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, `${name}.json`), 'utf8')))
@@ -447,9 +449,15 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
       try { timed = await run(command, scope, ROUNDS, how) } catch (error) {
         failures.push(`${name}: ${error.message.split('\n')[0]}`)
         if (error.told) log(`NOTSHOWN ${name}\n  want ${String(error.told.want).slice(0, 2500)}\n  seen ${String(error.told.seen).slice(0, 2500)}`)
-        await page.evaluate(() => { window.__speedMeter.armed = null })
-        for (let i = 0; i < 4 && (await state()).blockCount !== blocks; i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(500) }
         await page.screenshot({ path: path.join(artifacts, `${part}-${name.replace(/\W+/g, '-')}.png`) }).catch(() => {})
+        const seen = await page.evaluate(() => { window.__speedMeter.armed = null; return { focusedAtSelect: window.__speedMeter.focused, isOpen: !!window.__fastDocViewTest, tab: window.__khTest.tabStore.activeTab?.route } })
+        log(`FAILED ${name}: ${JSON.stringify(seen)}`)
+        if (!seen.isOpen) {      // the key went to the app and opened another tab: back to the document, for the commands after
+          await page.evaluate((file) => { const { tabStore } = window.__khTest; const tab = tabStore.tabs.find((one) => one.localFilePath === file); tabStore.activeTabId = tab.id }, file)
+          await waitFor('the document shown again', async () => (await state())?.isIndexComplete, 60_000)
+          await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), view === 'pages')
+        }
+        for (let i = 0; i < 4 && (await state()).blockCount !== blocks; i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(500) }
         throw new Error(`not measured: ${error.message}`)
       }
       const told = [], shown = []
