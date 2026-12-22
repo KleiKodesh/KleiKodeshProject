@@ -261,12 +261,27 @@ describe('the document\'s own edges, and the last keys', () => {
     if (refused) {
       expect([t.edits, t.written]).toEqual([[], []])
       expect(warned).toHaveBeenCalledWith(expect.stringContaining('2 key(s) typed while closing were dropped'))
+      expect(showToast).toHaveBeenCalledTimes(1)
     } else {
       expect(t.written).toEqual(['copied'])
       expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 0, offset: 6, endBlock: 1, endOffset: 1 }), expect.objectContaining({ action: 'text', block: 0, offset: 6, text: 'x' })])
     }
     warned.mockRestore()
   })
+})
+
+it('keys waiting at close, their caret in a paragraph with such a link: not typed at the drawn place, counted and told', async () => {
+  const t = setUp([LINKED, '<p>two</p>'], [LINKED_IN_FILE, 'two'])
+  const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  t.editor.caretTo({ block: 0, offset: 'see Title  now'.length })
+  t.host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'x', bubbles: true, cancelable: true }))
+  t.host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'y', bubbles: true, cancelable: true }))
+  await t.editor.flush()
+  await t.settled()
+  expect(t.edits).toEqual([])
+  expect(warned).toHaveBeenCalledWith(expect.stringContaining('2 key(s) typed while closing were dropped'))
+  expect(showToast).toHaveBeenCalledTimes(1)
+  warned.mockRestore()
 })
 
 it('a format over such a link tells that a part was left', async () => {

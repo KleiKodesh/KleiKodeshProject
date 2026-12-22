@@ -945,6 +945,7 @@ export function useFastDocViewEditor(options: {
       for (const left of [input, ...taken]) if (left.cut) queuedCuts.delete(left.cut)
       const dropped = taken.length + 1
       console.warn(`[FastDocView] ${dropped} typed key(s) dropped: the caret did not land in the text`)
+      tellKeysDropped(dropped)
       return
     }
     if (input.type === 'insertFromPaste' || input.type === 'insertFromDrop') {
@@ -978,6 +979,7 @@ export function useFastDocViewEditor(options: {
       const [start, end] = at ?? (selected ? await rangeOf(selected) : null) ?? (caret ? [caret, caret] : [null, null])
       if (!start || !end) {
         console.warn('[FastDocView] a queued key was dropped: no caret place is known', type)
+        tellKeysDropped(1)
         return null
       }
       const collapsed = start.block === end.block && start.offset === end.offset
@@ -2741,7 +2743,23 @@ export function useFastDocViewEditor(options: {
     const waiting = replay.takeAll()
     if (waiting.length === 0) return Promise.resolve()
     // after the edit running now has reached the session (the keys were typed after it), from where it left the caret
-    return editsDone.then(() => typeClosingKeys(waiting, lastCaret, 0))
+    return editsDone.then(() => typeClosingKeys(waiting, closingCaret(), 0))
+  }
+
+  /** Where the keys left at close go: the caret's last place in the file's text. Null: its paragraph shows a field the drawing counts otherwise, where typing is refused (checkEditable). */
+  function closingCaret(): Place | null {
+    const at = lastCaret
+    const element = at && !at.isInFile ? blockElement(at.block) : null
+    if (!at || !element) return at
+    const drawn = readDrawing(element)
+    if (!drawn.some((pieces) => pieces.some((piece) => piece.part === 'field'))) return at
+    const known = session.knownText(at.block)
+    return known !== undefined && readsAs(drawn, known) ? at : null
+  }
+
+  /** Typed keys that reached no place in the text: told, not only logged. */
+  function tellKeysDropped(count: number): void {
+    showToast(t('notebooks.keysDropped', { count }), { variant: 'error', duration: 6000 })
   }
 
   /**
@@ -2790,7 +2808,10 @@ export function useFastDocViewEditor(options: {
         at = { block: place.block, offset: place.offset - size }
       } else dropped++
     }
-    if (dropped) console.warn(`[FastDocView] ${dropped} key(s) typed while closing were dropped`)
+    if (dropped) {
+      console.warn(`[FastDocView] ${dropped} key(s) typed while closing were dropped`)
+      tellKeysDropped(dropped)
+    }
     return Promise.resolve()
   }
 
