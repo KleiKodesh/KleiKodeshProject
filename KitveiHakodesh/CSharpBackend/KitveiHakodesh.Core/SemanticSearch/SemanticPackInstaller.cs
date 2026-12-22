@@ -18,6 +18,8 @@ public sealed class SemanticPackProgress
     public long Total { get; set; }
     public string Tag { get; set; } = "";
     public string? Error { get; set; }
+    /// <summary>A failed install from a folder: the code the tab words (fullTextSearch.semantic.folder.error.*).</summary>
+    public string? ErrorCode { get; set; }
     /// <summary>True when the new pack waits for the next start (the old one was in use).</summary>
     public bool NeedsRestart { get; set; }
 }

@@ -32,3 +32,4 @@ folders: `--semantic-pack-selftest` (KitveiHakodeshService.Tests/SemanticPackChe
 | No library at all (none installed or chosen): status answers, a search says not ready, Remove refuses | SemanticSearchLibrary.Status / Lease / Remove | journeys new-user |
 | A library in Zayit's / Pardes's own folder without its release stamp is theirs, never Otzaria's | SemanticSearchLibrary.LibraryKind / IsOtzariaLibrary | selftest |
 | Otzaria library whose version cannot be read: the tab says to retry or update it in Otzaria | SemanticSearchStatus.Unsupported otzariaLibrary | selftest (kind), text he + en |
+| Offline: vectors installed from a folder prepared with Otzaria's mirror tool (plan first, progress, cancel; never into Otzaria / Pardes / Zayit folders; no mirror / older OXV / newer format told apart) | SemanticFolderInstall (engine SemanticUpdate MirrorDir / CheckOnly), SemanticSearchTab.vue | selftest (guards, stand-in empty mirror) |

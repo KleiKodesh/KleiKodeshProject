@@ -123,6 +123,25 @@
     "checking": "Checking for a download...",
     "removeConfirm": "Remove semantic search? This deletes its files ({size}). You can download it again later.",
     "removed": "Removed, {size} freed",
+    "folder": {
+      "button": "Install from a folder…",
+      "help": "No internet? Prepare a folder on another computer with Otzaria's mirror tool, bring it on a drive, and install the vectors from it here.",
+      "plan": "This folder has {n} release(s) for this library, {size} in all (model {model}).",
+      "upToDate": "The vectors from this folder are already installed.",
+      "install": "Install ({size})",
+      "error": {
+        "noMirror": "This folder is not an Otzaria mirror (no otzaria-mirror-api.json at its root). Prepare it with Otzaria's mirror tool.",
+        "noVectorsForVersion": "This folder has no vectors for this library's version. Prepare it again with Otzaria's mirror tool.",
+        "needsAppUpdate": "These vectors are in a newer format than this app reads. Update the app.",
+        "olderFormat": "These vectors are in Otzaria's earlier format (OXV), not the current keyed format. Prepare the folder again with a current Otzaria mirror tool.",
+        "noSpace": "Not enough free disk space for these vectors.",
+        "busy": "Another install of these vectors is running. Try again when it ends.",
+        "notOtzariaLibrary": "Installing vectors from a folder needs an Otzaria library.",
+        "noLibrary": "No library is installed.",
+        "tandem": "Not installed: the target is a folder another app (Otzaria, Pardes or Zayit) keeps its own files in.",
+        "failed": "The install failed: {error}"
+      }
+    },
     "phase": {
       "idle": "",
       "listing": "Checking…",

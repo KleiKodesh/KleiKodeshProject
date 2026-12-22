@@ -9,7 +9,8 @@ import { useI18n } from 'vue-i18n'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import {
   semanticStatus, semanticCheckUpdates, semanticInstall, semanticCancelInstall, semanticRemove, semanticProgressStream, semanticSetConsent, semanticSendFeedback, semanticDeleteFeedback,
-  type SemanticSearchStatus, type SemanticPackProgress,
+  semanticFolderCheck, semanticFolderInstall,
+  type SemanticSearchStatus, type SemanticPackProgress, type SemanticFolderPlan,
 } from '@/webview-host/semanticApi'
 import { listAdditionalLibraries } from '@/webview-host/seforimApi'
 
@@ -69,6 +70,7 @@ const downloadBytes = computed(() => status.value?.updateBytes || status.value?.
 const phaseText = computed(() => {
   const p = progress.value
   if (!p || !p.phase || p.phase === 'idle') return ''
+  if (p.phase === 'failed' && p.errorCode) return t(`fullTextSearch.semantic.folder.error.${p.errorCode}`, { error: p.error ?? '' })
   return t(`fullTextSearch.semantic.phase.${p.phase}`, { error: p.error ?? '' })
 })
 /** While downloading: "45% · 120 MB / 900 MB"; verifying / unpacking: the phase. */
@@ -81,6 +83,31 @@ const percent = computed(() => progress.value && progress.value.total > 0 ? Math
 
 async function download() { progress.value = await semanticInstall() }
 async function cancel() { progress.value = await semanticCancelInstall() }
+
+/** Install from a folder (Otzaria's mirror tool): pick, show the engine's plan, then install with the same progress. */
+const folderPlan = ref<SemanticFolderPlan | null>(null)
+const folderChecking = ref(false)
+async function pickFolder() {
+  folderChecking.value = true
+  try {
+    const plan = await semanticFolderCheck()
+    folderPlan.value = plan.mirrorDir ? plan : null
+  } catch (err) { console.error('[SemanticSearchTab] folder check failed:', err) }
+  finally { folderChecking.value = false }
+}
+const folderPlanText = computed(() => {
+  const p = folderPlan.value
+  if (!p) return ''
+  if (p.errorCode) return t(`fullTextSearch.semantic.folder.error.${p.errorCode}`, { error: p.error ?? '' })
+  if (p.upToDate) return t('fullTextSearch.semantic.folder.upToDate')
+  return t('fullTextSearch.semantic.folder.plan', { n: p.releases.length, size: mb(p.bytes), model: p.modelLabel })
+})
+async function installFromFolder() {
+  const p = folderPlan.value
+  if (!p?.ok) return
+  folderPlan.value = null
+  progress.value = await semanticFolderInstall(p.mirrorDir)
+}
 
 async function remove() {
   if (!status.value) return
@@ -132,6 +159,17 @@ async function deleteSent() {
         <div v-if="phaseText" class="progress">{{ phaseText }}</div>
       </template>
       <div v-if="removeMessage" class="dim">{{ removeMessage }}</div>
+
+      <div v-if="!busy && status.libraryKind !== 'zayit' && status.libraryKind !== 'pardes'" class="section">
+        <div class="dim">{{ t('fullTextSearch.semantic.folder.help') }}</div>
+        <div class="buttons">
+          <button :disabled="folderChecking" @click="pickFolder">{{ t('fullTextSearch.semantic.folder.button') }}</button>
+          <button v-if="folderPlan?.ok" class="primary" @click="installFromFolder">
+            {{ t('fullTextSearch.semantic.folder.install', { size: mb(folderPlan.bytes) }) }}
+          </button>
+        </div>
+        <div v-if="folderPlanText" :class="folderPlan?.errorCode ? 'warn' : 'dim'">{{ folderPlanText }}</div>
+      </div>
 
       <div v-if="status.pack.fits" class="section">
         <label class="row"><input type="checkbox" :checked="status.feedback.consent"
