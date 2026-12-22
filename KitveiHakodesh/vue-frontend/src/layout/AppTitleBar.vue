@@ -33,7 +33,7 @@ import AppTitleBarTocBreadcrumb from './AppTitleBarTocBreadcrumb.vue'
 import AppTitleBarHistoryButton from './AppTitleBarHistoryButton.vue'
 import WorkspaceSubmenu from './WorkspaceSubmenu.vue'
 const WidgetsDropdown = defineAsyncComponent(() => import('@/features/widgets/WidgetsDropdown.vue'))
-import { IconWrench20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconAppsAddIn20Regular } from '@iconify-prerendered/vue-fluent'
 import BreadcrumbChevronDropdown from '@/components/BreadcrumbChevronDropdown.vue'
 import { useAppTitleBarTocBreadcrumb } from './useAppTitleBarTocBreadcrumb'
 import { useAppTitleBarShortcuts } from './useAppTitleBarShortcuts'
@@ -333,7 +333,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
   if (!isSplit.value)
     // Short label in the menu (as the tab menu's); the long explanation is its tooltip.
     items.push({ label: t('layout.tabStrip.splitTab'), title: splitLabel.value, shortcut: splitShortcut.value || undefined, icon: IconSplitVertical20Regular, action: toggleSplit })
-  items.push({ label: t('layout.widgets.title'), icon: IconWrench20Regular, action: () => { widgetsOpen.value = true } })
+  items.push({ label: t('layout.widgets.title'), icon: IconAppsAddIn20Regular, action: () => { widgetsOpen.value = true } })
   items.push({ label: t('layout.workspaces'), icon: workspacesIcon.icon24, action: () => { void nextTick(() => workspacesSubmenu.value?.toggle()) } })
   items.push({ label: isDarkTheme.value ? t('theme.toLight') : t('theme.toDark'), icon: isDarkTheme.value ? IconWeatherMoon20Regular : IconBrightnessHigh20Regular, action: () => themeStore.toggleDarkMode() })
   if (isHtmlTab.value)
@@ -492,7 +492,7 @@ ${updateItem.text}` : t('layout.menu')"
         data-widgets-button
         @click.stop="widgetsOpen = !widgetsOpen"
       >
-        <IconWrench20Regular />
+        <IconAppsAddIn20Regular />
       </button>
       <ThemeToggle v-if="!splitPane && !barNarrow" tabindex="-1" />
       <button

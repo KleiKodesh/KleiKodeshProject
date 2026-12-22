@@ -49,6 +49,7 @@ import {
   dropHistory,
   popCurrentAndGoBack,
   clearHistory,
+  copyHistory,
   canGoBack as historyCanGoBack,
   canGoForward as historyCanGoForward,
 } from './navHistory'
@@ -578,6 +579,7 @@ export const useTabStore = defineStore('tabs', () => {
     reorderTab(tab.id, index)
     restoreLocalFile(tab)
     if (split) openSplitPaneFrom(tab.id, split)
+    return tab
   }
 
   // A local file is served under a per-tab address (not saved with the tab): a new tab gets its own.
@@ -741,7 +743,9 @@ export const useTabStore = defineStore('tabs', () => {
     const tab = tabs.value.find((t) => t.id === tabId)
     if (!tab || !canDuplicateTab(tabId)) return
     const windowKey = tab.windowKey ?? ''
-    openTabAt(withoutTransientFields(toRaw(tab)), capturePosition(tab), windowKey, tabsIn(windowKey).indexOf(tab) + 1, false, splitSnapshotOf(tabId))
+    const copy = openTabAt(withoutTransientFields(toRaw(tab)), capturePosition(tab), windowKey, tabsIn(windowKey).indexOf(tab) + 1, false, splitSnapshotOf(tabId))
+    // Back/Forward come along, as in a browser.
+    if (copy) copyHistory(tabId, copy.id)
   }
 
   // What the reader closed, newest last: each step is one tab, or the tabs one "close others / to the
