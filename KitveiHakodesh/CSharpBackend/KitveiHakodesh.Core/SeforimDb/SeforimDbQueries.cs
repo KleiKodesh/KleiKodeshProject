@@ -1415,6 +1415,72 @@ namespace KitveiHakodesh.Core.SeforimDb
             tx.Commit();
         }
 
+        // ── Stored folded titles (thinking in SeforimDbBookFoldedTitleTable.cs) ─────────────────
+
+        /// <summary>The library file the stored folded titles were built from, or null when the tables are missing.</summary>
+        internal (string Path, long Length, long Ticks)? ReadBookFoldedTitleStamp()
+        {
+            using var conn = Open();
+            if (!CompanionHasTable(conn, SeforimDbSqlStrings.BookFoldedTitleTableName)
+                || !CompanionHasTable(conn, SeforimDbSqlStrings.BookFoldedTitleStateTableName)) return null;
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.StoredBookFoldedTitleStamp;
+            using var r = cmd.ExecuteReader();
+            if (!r.Read()) return null;
+            return (r.GetString(0), r.GetInt64(1), r.GetInt64(2));
+        }
+
+        /// <summary>Replaces the stored folded titles (and the library file they came from) in the
+        /// companion file, creating it when missing. One writer transaction; the library is not touched.</summary>
+        internal void WriteBookFoldedTitles(List<(string Fold, int Id)> rows, string libraryPath, long length, long ticks, string companionPath)
+        {
+            using var write = SqliteConnectionFactory.OpenCompanionWrite(companionPath);
+            using var tx = write.BeginTransaction();
+            using (var create = write.CreateCommand())
+            {
+                create.Transaction = tx;
+                create.CommandText = SeforimDbSqlStrings.ReplaceBookFoldedTitleTables;
+                create.ExecuteNonQuery();
+            }
+            using (var insert = write.CreateCommand())
+            {
+                insert.Transaction = tx;
+                insert.CommandText = SeforimDbSqlStrings.InsertBookFoldedTitle;
+                var fold = insert.Parameters.Add("$fold", SqliteType.Text);
+                var id = insert.Parameters.Add("$id", SqliteType.Integer);
+                foreach (var row in rows)
+                {
+                    fold.Value = row.Fold;
+                    id.Value = row.Id;
+                    insert.ExecuteNonQuery();
+                }
+            }
+            using (var state = write.CreateCommand())
+            {
+                state.Transaction = tx;
+                state.CommandText = SeforimDbSqlStrings.InsertBookFoldedTitleState;
+                state.Parameters.AddWithValue("$path", libraryPath);
+                state.Parameters.AddWithValue("$length", length);
+                state.Parameters.AddWithValue("$ticks", ticks);
+                state.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+
+        /// <summary>The books whose stored folded title is one of <paramref name="keys"/>, in book order.</summary>
+        internal List<(string Fold, int Id, string Title, int CategoryId)> ReadBooksByFoldedTitles(List<string> keys)
+        {
+            var list = new List<(string, int, string, int)>();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetBooksByFoldedTitles(keys.Count);
+            for (int i = 0; i < keys.Count; i++) cmd.Parameters.AddWithValue("@k" + i, keys[i]);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                list.Add((r.GetString(0), r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2), r.IsDBNull(3) ? 0 : r.GetInt32(3)));
+            return list;
+        }
+
         // ── Related-book pairs (thinking in SeforimDbRelatedBookPairs.cs) ───────────────────────
 
         /// <summary>The companion's related-book state (signature, library stamp), or nulls when its tables are missing.</summary>
