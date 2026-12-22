@@ -211,6 +211,11 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const pages = () => page.evaluate(() => window.__fastDocViewTest?.pagesState() ?? null)
 
+  const scrollTo = async (block) => {
+    await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), block)
+    await waitFor(`block ${block} drawn`, () => page.evaluate((b) => window.__speedMeter.rows().some((row) => row.index === b), block), 15_000)
+  }
+
   let opened = false
   await check(`command speed ${part}: the 50k document open for editing`, async () => {
     await page.evaluate((p) => {
@@ -228,17 +233,17 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
     await page.waitForTimeout(3000)
     await waitFor('the layout settled', () => page.evaluate(() => window.__speedMeter.idle()), 240_000)
     const seen = await page.evaluate(() => ({ window: [innerWidth, innerHeight], ratio: devicePixelRatio, agent: navigator.userAgent }))
-    if ((await state()).blockCount !== PARAGRAPHS) throw new Error(`${(await state()).blockCount} blocks`)
+    // (the service counts the section's end as a block of its own: the last one)
+    if ((await state()).blockCount < PARAGRAPHS) throw new Error(`${(await state()).blockCount} blocks`)
+    await scrollTo(base)
+    const text = await page.evaluate((block) => window.__speedMeter.rows().find((row) => row.index === block).text.textContent, base)
+    if (text !== textOf(base)) throw new Error(`block ${base} is "${text}"`)
     opened = true
     return `layout settled after ${Date.now() - began} ms, ${JSON.stringify(seen)}`
   }, 600_000)
   if (!opened) return
 
-  // ── the hands: scrolling, selection, buttons, menus ──
-  const scrollTo = async (block) => {
-    await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), block)
-    await waitFor(`block ${block} drawn`, () => page.evaluate((b) => window.__speedMeter.rows().some((row) => row.index === b), block), 15_000)
-  }
+  // ── the hands: selection, buttons, menus ──
   const wordAt = textOf(base).indexOf(WORD)
   const target = (block, at, cell) => ({ block: base + block, at, cell })
   const selections = {

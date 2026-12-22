@@ -77,16 +77,20 @@ try {
     const meter = window.__speedMeter
     meter.window = [0, 0]
     meter.marks = false
-    /** The lines around the command as drawn (Monaco keeps a changing number of lines outside the viewport, so only those). */
+    /**
+     * The text of the lines around the command as drawn (Monaco keeps a changing number of lines outside the viewport, so only those).
+     * The text, not the markup: Monaco marks brackets and unusual letters in it about 100 ms later, which is not the command's result.
+     */
     meter.signature = () => {
       const [from, to] = meter.window
       const height = editor.getOption(monaco.editor.EditorOption.lineHeight)
       const top = editor.getDomNode().getBoundingClientRect().top - editor.getScrollTop()
-      const near = [...document.querySelectorAll('.view-lines > .view-line')].map((line) => ({ number: Math.round((line.getBoundingClientRect().top - top) / height) + 1, html: line.innerHTML }))
-        .filter(({ number }) => number >= from && number <= to).sort((a, b) => a.number - b.number)
+      const drawn = new Map([...document.querySelectorAll('.view-lines > .view-line')].map((line) => [Math.round(line.getBoundingClientRect().top - top), line.textContent]))
+      const near = []
+      for (let number = from; number <= to; number++) near.push({ number, text: drawn.get(Math.round(editor.getTopForLineNumber(number))) })
       // whitespace is drawn over the text (whitespace.ts), not in it
       const marks = meter.marks ? document.querySelectorAll('.view-overlays svg').length > 0 : ''
-      return `${document.querySelector('.monaco-editor').offsetWidth} ${height} ${marks}\n${near.map(({ number, html }) => `${number} ${html}`).join('\n')}`
+      return `${document.querySelector('.monaco-editor').offsetWidth} ${height} ${marks}\n${near.map(({ number, text }) => `${number} ${text}`).join('\n')}`
     }
   }, [lines.join('\n'), `\n${'${1:a}\t${2:b}\t${3:c}\n'.repeat(3)}$0`, away])
   const version = JSON.parse(fs.readFileSync(path.join(monacoDir, 'package.json'), 'utf8')).version
@@ -125,6 +129,8 @@ try {
       const find = () => page.evaluate((text) => {
         const controller = window.editor.getContribution('editor.contrib.findController')
         controller.start({ forceRevealReplace: true, seedSearchStringFromSelection: 'never', shouldFocus: 2, shouldAnimate: false, updateSearchScope: false, loop: true })
+        const at = window.editor.getModel().findMatches(text, false, false, true, null, false, 1)[0].range
+        window.editor.setSelection(at)       // on the match, so one press replaces it (findModel.ts replace)
         controller.getState().change({ searchString: text, replaceString: 'other words', isReplaceRevealed: true }, false)
       }, textOf(base).slice(0, textOf(base).indexOf(WORD) + WORD.length))
       const timed = await timeCommand({

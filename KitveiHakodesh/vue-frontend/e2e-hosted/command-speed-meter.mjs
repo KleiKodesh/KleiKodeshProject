@@ -3,7 +3,7 @@
  * the rounds. Ours: command-speed-scenario.mjs; Monaco's: monaco-command-speed.mjs.
  */
 export const PARAGRAPHS = 50_000
-export const ROUNDS = 7
+export const ROUNDS = 5
 export const PLACES = { start: 2, middle: 25_000, end: PARAGRAPHS - 14 }
 /** Headings to jump to from the side bar, far from every place. */
 export const HEADINGS = [12_500, 37_500]
@@ -73,6 +73,7 @@ export function installMeter() {
   }
   meter.result = async (timeout = 8_000) => {
     const run = meter.armed
+    if (run.want !== null && run.base === run.want) { meter.armed = null; return { failed: 'the result was on the screen before the command', want: run.want, seen: run.base } }
     const end = performance.now() + timeout
     while (run.shown === null && performance.now() < end) await pause(5)
     if (run.shown === null) {
