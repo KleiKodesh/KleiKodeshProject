@@ -13,7 +13,7 @@ namespace DocDesignTaskPane.Paragraphs
 {
     public class FirstWordStyle : PargaraphsBase
     {
-        string _selectedStyle = "מילה ראשונה";
+        string _selectedStyle = FirstWordStyleName();
         ObservableCollection<string> _styles = new ObservableCollection<string>();
         public string SelectedStyle
         {
@@ -35,9 +35,8 @@ namespace DocDesignTaskPane.Paragraphs
         {
             if (Vsto.Application == null) return;
 
-            // Ensure the style exists first (must be on UI/COM thread)
-            CreateFirstWordStyle();
-
+            // Only list styles here: creating the first-word style on open put
+            // font and style steps in Word's undo list (issue #443). Apply creates it.
             RefreshStyles();
         }
 
@@ -77,10 +76,14 @@ namespace DocDesignTaskPane.Paragraphs
             }
 
             // Create as character style based on מילה ראשונה — inherits all its presets
-            Style baseStyle = CreateFirstWordStyle();
-            Style newStyle = Vsto.ActiveDocument.Styles.Add(name, WdStyleType.wdStyleTypeCharacter);
-            object baseStyleObj = baseStyle;
-            newStyle.set_BaseStyle(ref baseStyleObj);
+            Style newStyle;
+            using (new UndoRecordHelper(Properties.Strings.UndoFirstWordStyle))
+            {
+                Style baseStyle = CreateFirstWordStyle();
+                newStyle = Vsto.ActiveDocument.Styles.Add(name, WdStyleType.wdStyleTypeCharacter);
+                object baseStyleObj = baseStyle;
+                newStyle.set_BaseStyle(ref baseStyleObj);
+            }
 
             // Refresh list and auto-select the new style
             RefreshStyles();
@@ -156,6 +159,9 @@ namespace DocDesignTaskPane.Paragraphs
         void ApplyNames(List<string> names)
         {
             {
+                // The default style is created on first apply; list it before that too.
+                string defaultName = FirstWordStyleName();
+                if (!names.Any(n => string.Equals(n, defaultName, StringComparison.OrdinalIgnoreCase))) names.Insert(0, defaultName);
                 // Diff — only rebuild if the list actually changed
                 bool changed = names.Count != Styles.Count
                             || !names.SequenceEqual(Styles);
@@ -180,6 +186,11 @@ namespace DocDesignTaskPane.Paragraphs
 
             using (new UndoRecordHelper(Properties.Strings.UndoFirstWordStyle))
             {
+                if (!StyleExists(SelectedStyle))
+                {
+                    if (!string.Equals(SelectedStyle, FirstWordStyleName(), StringComparison.OrdinalIgnoreCase)) return;
+                    SelectedStyle = CreateFirstWordStyle().NameLocal;
+                }
                 PrepareFootnotes(selectionRange);
                 var paragraphs = ValidParagraphs(selectionRange, styles, minLineCount);
                 counter = 0;
@@ -239,11 +250,23 @@ namespace DocDesignTaskPane.Paragraphs
         }
 
 
+        static bool StyleExists(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            foreach (Style s in Vsto.ActiveDocument.Styles)
+                if (string.Equals(s.NameLocal, name, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        static string FirstWordStyleName()
+        {
+            string name = Interaction.GetSetting("KleiKodesh", "Settings", "FirstWordStyle", "מילה ראשונה");
+            return string.IsNullOrEmpty(name) ? "מילה ראשונה" : name;
+        }
+
         public Style CreateFirstWordStyle()
         {
-            string targetStyleName = Interaction.GetSetting("KleiKodesh", "Settings", "FirstWordStyle", "מילה ראשונה");
-            if (string.IsNullOrEmpty(targetStyleName))
-                targetStyleName = "מילה ראשונה";
+            string targetStyleName = FirstWordStyleName();
 
             foreach (Style targetStyle in Vsto.ActiveDocument.Styles)
                 if (targetStyle.NameLocal == targetStyleName)
