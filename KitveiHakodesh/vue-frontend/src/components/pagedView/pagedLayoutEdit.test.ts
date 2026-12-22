@@ -4,7 +4,7 @@ import { PagedBlockCache } from '../../../../FastDocView/paged-view/src/pagedBlo
 import { DEFAULT_SECTION } from '../../../../FastDocView/paged-view/src/pagedGeometry'
 import type { PagedDocumentSource } from '../../../../FastDocView/paged-view/src/pagedDocumentSource'
 import type { MeasuredPass, PagedMeasurer } from '../../../../FastDocView/paged-view/src/pagedMeasurer'
-import { compareStarts, keepsWithNext, SPLIT_OFFSET_BASE, type PageStart } from '../../../../FastDocView/paged-view/src/pagedFlow'
+import { compareStarts, isTextOffset, keepsWithNext, placeOffset, type PageStart } from '../../../../FastDocView/paged-view/src/pagedFlow'
 
 /**
  * PagedLayout's edit planning over a stand-in measurer (the real one is Chromium's multi-column layout): a page holds
@@ -286,7 +286,7 @@ describe('PagedLayout: every page start is after the one before it', () => {
         const start = args[2], pass = plain(...args)
         if (start.block === 0 && isFirst) { isFirst = false; pass.starts[2] = { block: 2, offset: 5, y0: 0, repeatsHeader: true }; pass.starts.length = 3; pass.isComplete = false }
         pass.starts[0] = start
-        if (start.block !== 2 || start.offset >= SPLIT_OFFSET_BASE) return pass
+        if (start.block !== 2 || !isTextOffset(start.offset)) return pass
         tries.push(start)
         if (tries.length <= stuck) { pass.starts[1] = { ...start }; pass.starts.length = 2; pass.isComplete = false }
         return pass
@@ -319,7 +319,7 @@ describe('PagedLayout: every page start is after the one before it', () => {
     await layOutWhole(layout)
     const starts = all(layout)
     expect(starts[3]!.block).toBe(2)
-    expect(starts[3]!.offset).toBe(SPLIT_OFFSET_BASE + Math.round(starts[3]!.y0))
+    expect(starts[3]!.offset).toBe(placeOffset(6, starts[3]!.y0))
     expect(starts[3]!.y0).toBeGreaterThan(40)
     for (let i = 1; i < starts.length; i++) expect(compareStarts(starts[i]!, starts[i - 1]!)).toBeGreaterThan(0)
     expect(starts.at(-1)!.block).toBe(5)
