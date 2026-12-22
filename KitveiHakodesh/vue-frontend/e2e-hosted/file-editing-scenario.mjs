@@ -102,6 +102,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       const why = await page.evaluate(() => ({
         buttons: [...document.querySelectorAll('[data-test="edit-file-enable"]')].map((one) => ({ class: one.className, width: one.getBoundingClientRect().width, isShown: one.offsetParent !== null })),
         tabs: window.__khTest.tabStore.tabs.map((one) => ({ path: one.localFilePath, editing: one.editingFile, isActive: one.id === window.__khTest.tabStore.activeTabId })),
+        toolbarVisible: window.__khTest.settingsStore.toolbarVisible, isPagesView: [...document.querySelectorAll('.paged-view')].some((one) => one.offsetParent !== null),
       }))
       throw new Error(`${e.message} ${JSON.stringify(why)}`)
     })
@@ -129,6 +130,11 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await page.getByText(textOf(pick, true)).last().click({ timeout: 10_000 })
     }
     const closeTab = (id) => page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), id)
+    /** Back to the continuous view, drawn, before the tab closes: the next file does not open in the pages. */
+    const leavePagesView = async () => {
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+      await waitFor('the pages gone', () => page.evaluate(() => ![...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].some((one) => one.offsetParent !== null)), 30_000)
+    }
     const closed = (id) => waitFor('the tab closed', async () => !(await tab(id)), 15_000)
     const answer = async (which) => {
       await page.locator(`.dlg-btn[data-answer="${which}"]:visible`).click({ timeout: 15_000 })
@@ -152,10 +158,12 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
     }
     /**
      * A check that opens its own tabs: failed, it leaves the app as it found it (a question answered, its tabs closed with nothing
-     * saved, the clipboard and the AutoSave setting put back), so the checks after it run for themselves.
+     * saved, the clipboard and the AutoSave setting put back), so the checks after it run for themselves. Every check starts with
+     * the reading toolbar shown (the Edit button is on it), whatever the one before left.
      */
     const checkAlone = (name, work) => check(name, async () => {
       const before = await page.evaluate(() => ({ tabs: window.__khTest.tabStore.tabs.map((one) => one.id), active: window.__khTest.tabStore.activeTabId, autoSave: window.__khTest.settingsStore.fastDocViewAutoSave }))
+      await page.evaluate(() => { window.__khTest.settingsStore.toolbarVisible = true })
       try { return await work() } catch (error) {
         try { await putBack(before) } catch (e) { error.message += `; not cleaned up after: ${e.message}` }
         throw error
@@ -176,7 +184,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       }
       if (await tab(active)) await show(active)
     }
-    return { checkAlone, tab, tabOf, show, open, shows, shownText, isEditing, drawn, pressEdit, startEditing, stopEditing, type, unsaved, nothingUnsaved, fileMenu, closeTab, closed, answer, noDialog, answerHost, onDisk, idle }
+    return { checkAlone, tab, tabOf, show, open, shows, shownText, isEditing, drawn, pressEdit, startEditing, stopEditing, type, unsaved, nothingUnsaved, fileMenu, closeTab, leavePagesView, closed, answer, noDialog, answerHost, onDisk, idle }
   }
 
   const noErrors = (consoleErrors) => {
@@ -477,7 +485,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       must(links.length === 1 && links[0].includes('w:anchor="place"') && text(links[0]) === 'אלבתוך המקום הזה', `the link: ${links.join(' ')}`)
       const bold = links[0].split('</w:r>').filter((run) => /<w:b\/>/.test(run)).map(text)
       must(bold.length === 1 && bold[0] === 'המקום', `bold in the link: ${JSON.stringify(bold)}`)
-      if (pages) await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+      if (pages) await d.leavePagesView()
       await d.closeTab(linkTab)
       await d.closed(linkTab)
       return paragraphs[0]
@@ -558,7 +566,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       must(text(written[0]) === `${BASE}כותרת 7 עכשיו ועוד מילים` && bold(written[0]) === 'לים', `bold in the first line: "${bold(written[0])}" of "${text(written[0])}"`)
       must(written.slice(1).every((one, index) => bold(one) === FILLER[index]), 'a line after it is not bold whole')
       await page.evaluate(() => { Object.assign(navigator.clipboard, window.__rigRealClipboard) })
-      if (pages) await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+      if (pages) await d.leavePagesView()
       await d.closeTab(codedTab)
       await d.closed(codedTab)
       return `copied after the link; bold and Delete from the end of the document`
