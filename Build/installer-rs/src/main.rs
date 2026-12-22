@@ -48,7 +48,7 @@ fn main() {
     // install (products, saved state, uninstall entry or setup copy) it opens on the Manage screen so Uninstall
     // works; install::apply refuses everything else. On Windows 7 setup.exe itself most likely does not start
     // (the Rust standard library targets Windows 10; not checked on a Windows 7 machine).
-    let old_windows = !layout.sandboxed && !install::prereqs::windows10_or_later();
+    let old_windows = install::prereqs::older_than_windows10(&layout);
     if old_windows && !install::state::anything_installed(&layout) {
         if flag("--silent") && flag("--uninstall") {
             std::process::exit(0);

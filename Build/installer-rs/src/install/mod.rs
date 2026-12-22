@@ -142,7 +142,7 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
     // Before anything changes on disk (a clean install removes the previous one first): Windows 10 or later only.
     // On older Windows setup only uninstalls (Action::Uninstall never comes here); install, update, Modify and
     // Repair all stop here.
-    if !prereqs::windows10_or_later() {
+    if prereqs::older_than_windows10(layout) {
         return Err(windows_too_old());
     }
     // A cleanup an earlier uninstall left for the next sign-in must not touch this install.

@@ -882,21 +882,33 @@ impl<'a> P<'a> {
     fn manage(&self) -> Node<'a> {
         let app = self.app;
         let t = self.t;
-        let mut v = vec![self.page_title(
-            self.tr("שינוי ההתקנה", "Change your installation"),
-            self.tr("הוסיפו או הסירו רכיבים, תקנו את ההתקנה או הסירו את כלי קודש.", "Add or remove parts, repair the installation, or remove Klei Kodesh."),
-            false,
-        )];
+        // Windows older than 10: only Remove works (install::apply refuses Change and Repair there).
+        let only_remove = app.only_remove;
+        let (title, subtitle) = if only_remove {
+            let why = crate::install::windows_too_old().text;
+            let only = if self.en {
+                format!("{} Only removal is possible here.", why.en)
+            } else {
+                format!("{} כאן אפשר רק להסיר את ההתקנה.", why.he)
+            };
+            (self.tr("הסרת כלי קודש", "Remove Klei Kodesh"), only)
+        } else {
+            let what =
+                self.tr("הוסיפו או הסירו רכיבים, תקנו את ההתקנה או הסירו את כלי קודש.", "Add or remove parts, repair the installation, or remove Klei Kodesh.");
+            (self.tr("שינוי ההתקנה", "Change your installation"), what.to_string())
+        };
+        let mut v = vec![self.page_title(title, &subtitle, false)];
         // Confirming an uninstall that found data outside the install folder: the data list takes the products' place (the page
         // has no scrolling, and nothing is being chosen among the products now).
         let asking_external = app.confirm_uninstall && !app.external.is_empty();
-        for (i, p) in app.products.iter().enumerate().filter(|_| !asking_external) {
+        // Uninstall only: just what is installed, greyed (nothing can be ticked or unticked).
+        for (i, p) in app.products.iter().enumerate().filter(|(_, p)| !asking_external && (!only_remove || p.installed)) {
             let title = if p.installed { format!("{}{}", p.title, self.tr(" (מותקן)", " (installed)")) } else { p.title.clone() };
             let detail = if p.available { &p.description } else { &p.note };
-            v.push(self.check_row(&title, detail, &p.size, Some(p.id), p.available, p.selected, Act::Product(i)));
+            v.push(self.check_row(&title, detail, &p.size, Some(p.id), p.available && !only_remove, p.selected, Act::Product(i)));
         }
         // The calendar app is a Kitvei Hakodesh option; once installed (or ticked) it is listed too.
-        if !asking_external && (app.calendar_installed || app.calendar_selected) {
+        if !asking_external && (app.calendar_installed || (app.calendar_selected && !only_remove)) {
             v.push(self.check_row(
                 if app.calendar_installed { self.tr("לוח שנה (מותקן)", "Calendar (installed)") } else { self.tr("לוח שנה", "Calendar") },
                 self.tr(
@@ -905,24 +917,24 @@ impl<'a> P<'a> {
                 ),
                 self.tr("כ־1 MB", "about 1 MB"),
                 Some("calendar"),
-                true,
+                !only_remove,
                 app.calendar_selected,
                 Act::Calendar,
             ));
         }
         let mut opts = Vec::new();
-        if self.en && app.addin_selected {
+        if self.en && app.addin_selected && !only_remove {
             opts.push(self.button("Add-in options", false, true, 70.0, Act::AddinOptions(Page::Manage)));
         }
-        if app.apps_selected {
+        if app.apps_selected && !only_remove {
             opts.push(self.button(self.tr("אפשרויות", "Options"), false, true, 70.0, Act::Options(Page::Manage)));
         }
-        if !self.en && app.addin_selected {
+        if !self.en && app.addin_selected && !only_remove {
             opts.push(self.button("אפשרויות התוסף", false, true, 70.0, Act::AddinOptions(Page::Manage)));
         }
         if !asking_external {
             v.push(Node::hbox(8.0, NONE, if self.en { Align::Start } else { Align::End }, opts));
-            if app.kitvei_installed && !app.kitvei_selected {
+            if app.kitvei_installed && !app.kitvei_selected && !only_remove {
                 v.push(self.kitvei_removal_notice(0.0));
             }
             v.push(Node::rect().vstretch(1.0));
@@ -953,8 +965,6 @@ impl<'a> P<'a> {
             );
         }
         let body = Node::vbox(14.0, [24.0, 8.0, 24.0, 0.0], Align::Stretch, v).vstretch(1.0);
-        // Windows older than 10: only Remove works (install::apply refuses Change and Repair there).
-        let only_remove = app.ctx.uninstall_only;
         let can = app.can_change() && !only_remove;
         let row = if self.en {
             vec![

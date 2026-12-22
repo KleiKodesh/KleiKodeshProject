@@ -45,7 +45,35 @@ jobs:
           timeout 300 target/release/kleikodesh-setup.exe --sandbox "$(cygpath -w "$RUNNER_TEMP/sandbox")" --shot "$(cygpath -w "$RUNNER_TEMP/shots")" || true
           echo "setup exe: $SETUP_SIZE bytes" | tee "$RUNNER_TEMP/shots/size.txt"
           cat "$RUNNER_TEMP/shots/perf.txt" || true
-          test "$(ls "$RUNNER_TEMP/shots"/*.bmp | wc -l)" -eq 48
+          test "$(ls "$RUNNER_TEMP/shots"/*.bmp | wc -l)" -eq 52
+      - name: Windows older than 10, faked in a sandbox (KK_FAKE_OLD_WINDOWS works only with --sandbox)
+        shell: pwsh
+        env: { KK_FAKE_OLD_WINDOWS: "1" }
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path target/release/kleikodesh-setup.exe).Path
+          $sb = Join-Path $env:RUNNER_TEMP 'old-windows'
+          $key = 'HKCU:\Software\KleiKodeshSetupSandbox\Software\KleiKodesh'
+          function Setup([string[]]$a) { $p = Start-Process $exe -ArgumentList (@('--sandbox', "`"$sb`"") + $a) -Wait -PassThru -NoNewWindow; $p.ExitCode }
+          function Check([bool]$ok, [string]$what) { if ($ok) { "ok   $what" } else { "FAIL $what"; $script:failed = $true } }
+          $failed = $false
+          # Nothing installed: an install stops before writing anything; a silent uninstall has nothing to do.
+          Check ((Setup '--silent') -eq 1) 'install refused (exit 1)'
+          Check (-not (Test-Path "$sb\Install")) 'nothing written (no install folder, no setup.log)'
+          Check ((Setup '--silent', '--uninstall') -eq 0) 'silent uninstall with nothing installed: exit 0'
+          Check (-not (Test-Path "$sb\Install")) 'still nothing written'
+          # Installed (saved state + setup copy): an update is refused, the uninstall removes everything.
+          New-Item -ItemType Directory "$sb\Install" -Force | Out-Null
+          Copy-Item $exe "$sb\Install\KleiKodeshSetup.exe"
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key Products 'tutor'; Set-ItemProperty $key Version '1.0.0'
+          Check ((Setup '--silent') -eq 1) 'update refused (exit 1)'
+          Check ((Get-Content "$sb\Install\setup.log" -Raw) -match 'windows older than 10') 'setup.log names the reason'
+          Check ((Setup '--silent', '--uninstall') -eq 0) 'silent uninstall: exit 0'
+          Check (-not (Test-Path $key)) 'saved state removed'
+          Check (-not (Test-Path "$sb\Install\KleiKodeshSetup.exe")) 'setup copy removed'
+          Remove-Item 'HKCU:\Software\KleiKodeshSetupSandbox' -Recurse -Force -ErrorAction SilentlyContinue
+          if ($failed) { exit 1 }
       - name: BMP to PNG
         shell: pwsh
         working-directory: ${{ runner.temp }}/shots

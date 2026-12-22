@@ -29,6 +29,13 @@ pub fn windows10_or_later() -> bool {
     registry::hklm_dword(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentMajorVersionNumber").is_some_and(|major| major >= 10)
 }
 
+/// Setup behaves as on Windows older than 10: it only uninstalls. Test hook (installer-ui.yml): in a
+/// `--sandbox` run only, where every file and registry value is redirected, `KK_FAKE_OLD_WINDOWS` pretends
+/// so; a real (non-sandbox) run never reads it.
+pub fn older_than_windows10(layout: &crate::layout::Layout) -> bool {
+    (layout.sandboxed && std::env::var_os("KK_FAKE_OLD_WINDOWS").is_some()) || !windows10_or_later()
+}
+
 pub fn dotnet48_installed() -> bool {
     registry::hklm_dword(r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full", "Release").is_some_and(|release| release >= DOTNET_48_RELEASE)
 }

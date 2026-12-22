@@ -18,6 +18,11 @@ pub fn delete_folder_at_sign_in(layout: &Layout, folder: &std::path::Path) {
     schedule(layout, &format!("cmd.exe /c rmdir /s /q \"{}\"", folder.display()));
 }
 
+/// The cleanup scheduled for the next sign-in deletes this folder (an uninstall left it behind).
+pub fn deletes_folder(layout: &Layout, folder: &std::path::Path) -> bool {
+    Hkcu::new(layout).get_str(RUN_ONCE, NAME).is_some_and(|command| command.contains(&format!("\"{}\"", folder.display())))
+}
+
 pub fn cancel(layout: &Layout) {
     Hkcu::new(layout).delete_value(RUN_ONCE, NAME);
 }
