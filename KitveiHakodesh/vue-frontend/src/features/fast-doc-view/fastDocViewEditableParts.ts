@@ -11,6 +11,20 @@ export const FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE = 'data-fast-doc-view-text-root'
 /** The ghost text of an inline suggestion (useFastDocViewInlineCompletion): drawn in the line, never its text. */
 export const GHOST_TEXT_CLASS = 'fast-doc-view-ghost-text'
 
+/** A page or column break of a .docx (w:br w:type="page" / "column"): drawn, never entered, one '\n' of the text (notebookDomText.ts lockedText). */
+export const FAST_DOC_VIEW_BREAK_SELECTOR = '.page-break, .column-break'
+
+/** The empty line a page draws for a paragraph mark that stands after a break (pagedFlow.ts markLine): the page's, never text. */
+export const PAGE_MARK_LINE_CLASS = 'paged-mark-line'
+/** On a break before the page's start in its block: it broke the page before, and breaks nothing on this one (pagedFlow.ts markBreaksDone). */
+const PAGE_BREAK_DONE_CLASS = 'paged-break-done'
+
+/** Takes out of a copy of a block's drawing what the page it is on added around a break: other pages are laid out from that copy. */
+export function removePageDrawing(copy: Element): void {
+  for (const line of copy.querySelectorAll(`.${PAGE_MARK_LINE_CLASS}`)) line.remove()
+  for (const done of copy.querySelectorAll(`.${PAGE_BREAK_DONE_CLASS}`)) done.classList.remove(PAGE_BREAK_DONE_CLASS)
+}
+
 /**
  * The parts of a block's HTML that are drawn, not typed: field results, note marks, list labels, tab fills,
  * pictures, shapes, charts, math, form controls, breaks. In editable text the caret never enters them.
@@ -20,7 +34,7 @@ export const FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR = [
   '.note-reference', '.note-mark', '.footnote-marker', '.list-marker', '.te-label', '.tab', '.toc-leader',
   'img', 'svg', '.word-picture', '.word-shape', '.word-chart', '.word-art', '[data-fontwork]', '[data-autogrow]',
   '.omath', '.odf-formula', '.form-checkbox', '.image-placeholder', '.unsupported',
-  '.page-break', '.column-break', '.section-break',
+  FAST_DOC_VIEW_BREAK_SELECTOR, '.section-break', `.${PAGE_MARK_LINE_CLASS}`,
   // the header rows a page repeats over a table cut by the page before: a copy (pagedFlow.ts repeatHeaderOverCut)
   '.paged-repeated-header',
   `.${GHOST_TEXT_CLASS}`,

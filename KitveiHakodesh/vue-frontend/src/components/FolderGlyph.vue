@@ -1,5 +1,5 @@
 <!--
-  A catalog folder's glyph: the plain folder, or the folder with a plus badge in its library's
+  A catalog folder's glyph: the plain folder, or the folder with a database badge in its library's
   colour when the folder exists only in an extra library (Settings > Library). A folder the main
   library also has keeps the main library's id, so it stays plain. The books' twin is BookGlyph.
 -->

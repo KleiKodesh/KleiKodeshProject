@@ -610,6 +610,9 @@ public sealed class GlobalSearchArgs
     public int[]? SegmentOrder { get; set; }
     /// <summary>Bit mask of the segments the list shows (bit n = segment n); 0 = all.</summary>
     public int SegmentMask { get; set; }
+    /// <summary>Which sources this call runs (bit n = segment n; files and add-ins are one source); 0 = all.
+    /// The page asks each source in its own call, so a slow one never holds the others back.</summary>
+    public int Sources { get; set; }
 }
 
 /// <summary>Args for <c>catalogSearch</c> (the book catalog page): the query and the shelves to narrow to (empty = the whole library).</summary>

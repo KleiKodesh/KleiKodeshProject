@@ -1,4 +1,4 @@
-import type { FastDocViewSelectionSides, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
 
@@ -34,9 +34,9 @@ export interface FastDocViewEditingSession {
   /** Draws every view from the file again (after a drawn edit failed, an IME changed the DOM). */
   reloadAll(): Promise<void>
   /** The text between two places (copy / cut over a selection whose rows are not all drawn), after the edits queued before. */
-  selectionText(block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string>
+  selectionText(block: number, offset: number, endBlock: number, endOffset: number): Promise<string>
   /** The same range as clipboard HTML (paragraphs, headings, lists, run formatting inline), after the edits queued before. */
-  selectionHtml?(block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string>
+  selectionHtml?(block: number, offset: number, endBlock: number, endOffset: number): Promise<string>
   /** The note referenced `ordinal`-th in paragraph `block` as it is edited in place, after the edits queued before. */
   noteText(block: number, ordinal: number): Promise<FastDocViewNoteText>
   /** The footnote and endnote properties (Word's "Footnote and Endnote" dialog), after the edits queued before. */

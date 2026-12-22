@@ -801,13 +801,15 @@ export type GlobalSearchResponse = {
  * The home bar's and address bar's quick search: catalog, HebrewBooks and computer files in ONE
  * service call. `query` has its source prefix already removed; `fileQuery` is the same query as the
  * file index spells it; `segmentOrder` lists the four segments in display order and `segmentMask`
- * picks the ones shown (0 = all). Nothing is capped: read rows by range with `globalSearchRows`.
+ * picks the ones shown (0 = all); `sources` (same bits, 0 = all) says which sources this call runs.
+ * Nothing is capped: read rows by range with `globalSearchRows`.
  */
 export async function globalSearch(
   query: string, fileQuery: string, localFolder: string | undefined, segmentOrder: number[], segmentMask: number,
+  sources = 0,
 ): Promise<GlobalSearchResponse> {
   return serviceCall<GlobalSearchResponse>('globalSearch', {
-    query, fileQuery, localFolder: localFolder ?? '', segmentOrder, segmentMask,
+    query, fileQuery, localFolder: localFolder ?? '', segmentOrder, segmentMask, sources,
   })
 }
 
