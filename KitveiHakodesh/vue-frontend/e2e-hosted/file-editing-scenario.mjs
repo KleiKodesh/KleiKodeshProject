@@ -374,15 +374,20 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       return hasWord ? 'through Word' : 'no Word here: the failure told, the rest with Word\'s answer played'
     })
 
-    await check('own file: part of a link takes bold; text typed at its end is beside it, typed inside is in it', async () => {
-      const linked = makeDocx('קישור.docx', LINK_PARTS)
+    for (const pages of [false, true]) await check(`own file (${pages ? 'Pages' : 'continuous'} view): part of a link takes bold; text typed before and after it is beside it, typed inside is in it`, async () => {
+      const linked = makeDocx(pages ? 'קישור בעמודים.docx' : 'קישור.docx', LINK_PARTS)
       const linkTab = await d.open(linked)
       await d.drawn(false, 'opened')
       await d.startEditing()
+      await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), pages)
+      await waitFor(pages ? 'pages drawn' : 'the continuous view', () => page.evaluate((on) =>
+        [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].some((one) => one.offsetParent !== null) === on, pages), 30_000)
+      await d.shows(BASE, 'the view asked for')
+      await d.idle()
       /** The page's selection over [from, to) of the text drawn in the link (from === to: a caret there). */
       const selectInLink = async (from, to) => {
         await page.evaluate(([start, end]) => {
-          const link = [...document.querySelectorAll('[contenteditable="true"] [data-fast-doc-view-text-root] a')].find((a) => a.offsetParent !== null)
+          const link = [...document.querySelectorAll('[contenteditable="true"] [data-fast-doc-view-text-root] a')].find((a) => a.offsetParent !== null && !a.closest('.paged-page[data-retiring]'))
           link.closest('[contenteditable="true"]').focus()
           const at = (offset) => {
             const walk = document.createTreeWalker(link, NodeFilter.SHOW_TEXT)
@@ -405,6 +410,10 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await page.keyboard.type('אחרי', { delay: 20 })
       await sleep(700)
       await d.idle()
+      await selectInLink(0, 0)
+      await page.keyboard.type('לפני', { delay: 20 })
+      await sleep(700)
+      await d.idle()
       await selectInLink(2, 2)
       await page.keyboard.type('בתוך', { delay: 20 })
       await sleep(700)
@@ -412,12 +421,13 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await page.keyboard.press('Control+s')
       await d.onDisk(linked, 'אחרי', 'Ctrl+S wrote the file')
       const { documentXml, paragraphs } = readDocx(linked, scratch)
-      must(paragraphs[0] === `${BASE}אלבתוך המקום הזהאחרי וסוף`, `the file holds "${paragraphs[0]}"`)
+      must(paragraphs[0] === `${BASE}לפניאלבתוך המקום הזהאחרי וסוף`, `the file holds "${paragraphs[0]}"`)
       const links = [...documentXml.matchAll(/<w:hyperlink\b[^>]*>[\s\S]*?<\/w:hyperlink>/g)].map((m) => m[0])
       const text = (xml) => [...xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join('')
       must(links.length === 1 && links[0].includes('w:anchor="place"') && text(links[0]) === 'אלבתוך המקום הזה', `the link: ${links.join(' ')}`)
       const bold = links[0].split('</w:r>').filter((run) => /<w:b\/>/.test(run)).map(text)
       must(bold.length === 1 && bold[0] === 'המקום', `bold in the link: ${JSON.stringify(bold)}`)
+      if (pages) await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
       await d.closeTab(linkTab)
       await d.closed(linkTab)
       return paragraphs[0]
