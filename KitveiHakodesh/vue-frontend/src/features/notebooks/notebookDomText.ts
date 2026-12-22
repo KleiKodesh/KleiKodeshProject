@@ -67,7 +67,7 @@ function isOwnTextNode(node: Node): boolean {
 
 /**
  * The cell paragraph `offset` of a table's text `from` is in, found in `to` - the same table's text read another way (the
- * drawing counts a link's text, the file's text does not): where it starts and ends in `to`, the place as far into it as it
+ * drawing leaves a field's text out, the file's text counts it): where it starts and ends in `to`, the place as far into it as it
  * goes, and whether the paragraph reads the same in both. Null when the two do not have the same cells and paragraphs.
  */
 export function cellParagraphIn(from: string, to: string, offset: number): { start: number; end: number; offset: number; isSame: boolean; length: number } | null {
@@ -108,8 +108,10 @@ function linkOf(root: Node, node: Node): Element | null {
 interface DrawnPiece { text: string; part: 'field' | 'link' | null; start: number; fields: number; inFile: { start: number; end: number } | null }
 
 /**
- * A drawing lined up with the file's `text` of the same paragraph or table, where fields and links read otherwise: the
- * plain text between them is found in the file's, in order, and only where it fits in one way.
+ * A drawing lined up with the file's `text` of the same paragraph or table, where fields and some links read otherwise: the
+ * plain text between them is found in the file's, in order, and only where it fits in one way. A link's text is the
+ * paragraph's (the service's DocxLinks) and is lined up as plain text; only where that does not fit (a reference drawn as a
+ * link, a link holding text the file does not count) is a link a part of its own.
  */
 export function alignDrawing(root: Element, text: string): {
   /** The drawn place in `text`; `fields`: fieldPartsBefore. Null: inside a link, or not known for certain. */
@@ -147,7 +149,12 @@ export function alignDrawing(root: Element, text: string): {
   const inFile = text.split(/[\r\x07]/)
   if (inFile.length === paragraphs.length) {
     let start = 0
-    paragraphs.forEach((pieces, index) => { fit(pieces, inFile[index]!, start); start += inFile[index]!.length + 1 })
+    paragraphs.forEach((pieces, index) => {
+      const withLinks = linksAsText(pieces)
+      if (pieces.some((one) => one.part === 'link') && fit(withLinks, inFile[index]!, start)) paragraphs[index] = withLinks
+      else fit(pieces, inFile[index]!, start)
+      start += inFile[index]!.length + 1
+    })
   }
   const pieces = paragraphs.flat()
   return {
@@ -160,14 +167,25 @@ export function alignDrawing(root: Element, text: string): {
   }
 }
 
-/** Where each of a paragraph's pieces is in its `text` of the file (at `base`): plain ones where they fit in one way, a part between them. */
-function fit(pieces: DrawnPiece[], text: string, base: number): void {
+/** The pieces with the links' text joined to the plain text around it: plain text and fields in turn. */
+function linksAsText(pieces: DrawnPiece[]): DrawnPiece[] {
+  const joined: DrawnPiece[] = []
+  for (const piece of pieces) {
+    const last = joined.at(-1)
+    if (last && last.part !== 'field' && piece.part !== 'field') last.text += piece.text
+    else joined.push({ ...piece, part: piece.part === 'field' ? 'field' : null })
+  }
+  return joined
+}
+
+/** Where each of a paragraph's pieces is in its `text` of the file (at `base`): plain ones where they fit in one way, a part between them. False: they do not fit. */
+function fit(pieces: DrawnPiece[], text: string, base: number): boolean {
   const plain = pieces.filter((piece) => !piece.part)
   const first: number[] = [], last: number[] = []
   let at = 0
   for (let i = 0; i < plain.length; i++) {
     const found = i === 0 ? (text.startsWith(plain[0]!.text) ? 0 : -1) : text.indexOf(plain[i]!.text, at)
-    if (found < 0) return
+    if (found < 0) return false
     first.push(found)
     at = found + plain[i]!.text.length
   }
@@ -175,19 +193,20 @@ function fit(pieces: DrawnPiece[], text: string, base: number): void {
   for (let i = plain.length - 1; i >= 0; i--) {
     const from = end - plain[i]!.text.length
     const found = from < 0 ? -1 : i === plain.length - 1 ? (text.endsWith(plain[i]!.text) ? from : -1) : text.lastIndexOf(plain[i]!.text, from)
-    if (found < 0) return
+    if (found < 0) return false
     last[i] = end = found
   }
   // the first is at the start and the last at the end; they may not overlap
-  if (last[0] !== 0 && plain.length === 1) return
+  if (last[0] !== 0 && plain.length === 1) return false
   first[plain.length - 1] = last[plain.length - 1]!
   last[0] = 0
-  if (plain.length > 1 && plain[0]!.text.length > last[1]!) return
+  if (plain.length > 1 && plain[0]!.text.length > last[1]!) return false
   plain.forEach((piece, i) => { if (first[i] === last[i]) piece.inFile = { start: base + first[i]!, end: base + first[i]! + piece.text.length } })
   pieces.forEach((piece, i) => {
     const before = pieces[i - 1]?.inFile, after = pieces[i + 1]?.inFile
     if (piece.part && before && after) piece.inFile = { start: before.end, end: after.start }
   })
+  return true
 }
 
 /** The block's text: every text node in order, a <br> or a page / column break as '\n'. */
@@ -414,6 +433,19 @@ function indexOf(node: Node): number {
  */
 export function afterEmptyDrawnPart(root: Node, node: Node, offset: number): boolean {
   return emptyDrawnPartBefore(root, node, offset) !== null
+}
+
+/**
+ * True when text typed over [from, to) of `root`'s text (from === to: at the caret (node, offset)) meets the edge of a link. The
+ * model types outside a link before its first character and after its last (the service's DocxLinks.OutsideAt, as LibreOffice),
+ * where the browser types into the link's element: the key is the model's to type there, not the page's.
+ */
+export function meetsLinkEdge(root: Element, node: Node, from: number, to: number): boolean {
+  return [...root.querySelectorAll('a')].some((link) => {
+    const start = textBefore(root, link), end = start + domText(link).length
+    if (from === to) return from === end || (from === start && link.contains(node))
+    return from <= end && to >= start && !(from > start && to < end)
+  })
 }
 
 /** The drawn-only part with no text right before (node, offset) - no text between - or null. */

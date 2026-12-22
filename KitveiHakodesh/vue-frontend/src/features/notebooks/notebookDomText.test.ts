@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph } from './notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -115,7 +115,15 @@ describe('alignDrawing: a drawing whose fields and links read otherwise in the f
     expect(alignDrawing(drawn('<p>old text</p>'), 'new text').placeAt(3, 0)).toBeNull()
     expect(alignDrawing(drawn(`<p>ab${FIELD}bc</p>`), 'abc').placeAt(2, 0)).toBeNull()
   })
-  it('a link: its ends, never inside, and told as left', () => {
+  it('a link whose text the file counts is plain text, beside a field too', () => {
+    const at = alignDrawing(drawn(`<p>see <a href="#x">the link</a> on ${FIELD}, <a href="#y">two</a><a href="#z">three</a></p>`), 'see the link on 12, twothree')
+    expect([at.placeAt(0, 0), at.placeAt(6, 0), at.placeAt(12, 0), at.placeAt(16, 0), at.placeAt(16, 1), at.placeAt(20, 1), at.placeAt(26, 1)]).toEqual([0, 6, 12, 16, 18, 22, 28])
+    expect(at.hasLinkIn(0, Infinity)).toBe(false)
+    // a link alone in a cell, beside a field in another
+    const cells = alignDrawing(drawn(`<table><tr><td><p><a href="#x">link</a></p></td><td><p>a ${FIELD}</p></td></tr></table>`), 'link\x07a 12')
+    expect([cells.placeAt(1, 0), cells.placeAt(4, 0), cells.hasLinkIn(0, Infinity)]).toEqual([1, 4, false])
+  })
+  it('a link whose text the file does not count: its ends, never inside, and told as left', () => {
     const at = alignDrawing(drawn('<p>see <a href="#x">link</a> now</p>'), 'see  now')
     expect([at.placeAt(4), at.placeAt(6), at.placeAt(8), at.placeAt(12)]).toEqual([4, null, 4, 8])
     expect([at.hasLinkIn(0, 8), at.hasLinkIn(0, 4), at.hasLinkIn(8, 12)]).toEqual([true, false, false])
@@ -139,6 +147,14 @@ describe('alignDrawing: a drawing whose fields and links read otherwise in the f
     const root = drawn(`<table><tbody><tr><td><p>ab${FIELD}</p></td><td><p>cd</p></td></tr></tbody></table>`)
     const at = alignDrawing(root, domText(root).replace('ab', 'ab7'))
     expect([at.placeAt(2, 0), at.placeAt(2, 1), at.placeAt(3, 1), at.placeAt(5, 1)]).toEqual([2, 3, 4, 6])
+  })
+  it('knows the text typed at a link\'s edge from the text typed inside it', () => {
+    const root = drawn('<p>see <a href="#x">link</a> now</p>')
+    const [before, link, after] = [...root.firstChild!.childNodes]
+    const text = link!.firstChild!
+    expect([meetsLinkEdge(root, before!, 4, 4), meetsLinkEdge(root, text, 4, 4), meetsLinkEdge(root, text, 6, 6), meetsLinkEdge(root, text, 8, 8), meetsLinkEdge(root, after!, 8, 8), meetsLinkEdge(root, after!, 9, 9)])
+      .toEqual([false, true, false, true, true, false])
+    expect([meetsLinkEdge(root, text, 5, 7), meetsLinkEdge(root, text, 4, 6), meetsLinkEdge(root, before!, 1, 3), meetsLinkEdge(root, before!, 2, 10)]).toEqual([false, true, false, true])
   })
   it('counts the fields before a drawn place, inside one past its start', () => {
     const root = drawn(`<p>Page ${FIELD} of</p>`)
