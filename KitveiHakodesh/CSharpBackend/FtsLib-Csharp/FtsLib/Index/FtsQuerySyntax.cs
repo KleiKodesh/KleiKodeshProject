@@ -5,7 +5,7 @@ using System;
 using System.Collections.Generic;
 using FtsLib.Search;
 using System.Globalization;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
 
 namespace FtsLib.Index
 {

@@ -92,7 +92,7 @@ internal static class FilesGoldenRig
               {"name":"date","type":"u64","fast":true,"stored":true},
               {"name":"name_seq","type":"text","indexed":true,"positions":true}]}
             """;
-        using (var index = SeforimSearch.Engine.DocumentsIndex.Create(dir, spec))
+        using (var index = global::KitveiHakodesh.Search.DocumentsIndex.Create(dir, spec))
         {
             using (var w = index.OpenWriter(50L << 20, 1))
             {
@@ -114,7 +114,7 @@ internal static class FilesGoldenRig
             Check(dates.Values.Length == 2 && dates.Values[1] == 7, "date fast column");
             Check(pos.Counts.Length == 2 && pos.Counts[0] == 1 && pos.Counts[1] == 2, "name_seq positions per match");
         }
-        using (var again = SeforimSearch.Engine.DocumentsIndex.Open(dir))
+        using (var again = global::KitveiHakodesh.Search.DocumentsIndex.Open(dir))
             Check(again.Info().NumDocs == 2, "reopened");
         Console.WriteLine(failures == 0 ? "engine smoke: ok" : $"engine smoke: {failures} failure(s)");
         return failures == 0 ? 0 : 1;
@@ -227,7 +227,7 @@ internal static class FilesGoldenRig
         string indexDir = Path.Combine(workDir, "engine-" + tag);
         if (Directory.Exists(indexDir)) Directory.Delete(indexDir, true);
         var sw = Stopwatch.StartNew();
-        using var engine = SeforimSearch.Engine.DocumentsIndex.Create(indexDir, LocalFileIndex.EngineSchemaSpec);
+        using var engine = global::KitveiHakodesh.Search.DocumentsIndex.Create(indexDir, LocalFileIndex.EngineSchemaSpec);
         WithDatedFiles(workDir, paths, () =>
         {
             using var w = new LocalFileIndex.EngineWriter(engine.OpenWriter(64L << 20, 1));

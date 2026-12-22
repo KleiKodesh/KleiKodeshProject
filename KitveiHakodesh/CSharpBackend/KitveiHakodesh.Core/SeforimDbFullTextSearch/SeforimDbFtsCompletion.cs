@@ -6,7 +6,7 @@ using FtsLib.Index;
 using KitveiHakodesh.Core.SeforimDb;
 using KitveiHakodesh.Core.SeforimDbCatalog;
 using MessagePack;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
 
 namespace KitveiHakodesh.Core.SeforimDbFullTextSearch;
 
@@ -99,12 +99,17 @@ public sealed partial class SeforimDbFtsIndexCoordinator
 
     /// <summary>
     /// The continuation of <see cref="FtsCompleteRequest.Text"/>, or no words: nothing yet, more
-    /// than one continuation, the phrase too common so far, or the index not built. A newer
+    /// than one continuation, the phrase too common so far, no library, or the index not built. A newer
     /// request from the same editor cancels this one (throws <see cref="OperationCanceledException"/>).
     /// </summary>
     public FtsCompleteResult Complete(FtsCompleteRequest request, SeforimDbQueries queries, SeforimDbCatalogIndex? catalog, CancellationToken ct)
     {
         var result = new FtsCompleteResult { Text = request.Text };
+        if (!HasDb)   // no library, or its file gone: as Search, whatever the index holds
+        {
+            lock (_completions) DropIdleCompletions();
+            return result;
+        }
         CompletionRun run;
         CancellationTokenSource mine;
         lock (_completions)
@@ -116,6 +121,17 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             mine = CancellationTokenSource.CreateLinkedTokenSource(ct);
             run.Current = mine;
             run.LastUsed = DateTime.UtcNow;
+        }
+        // a reset waits for it before closing the engine; while the index is not ready, nothing
+        lock (_lock)
+        {
+            if (!_isReady)
+            {
+                lock (_completions) if (run.Current == mine) run.Current = null;
+                mine.Dispose();
+                return result;
+            }
+            _activeOneShotSearches++;
         }
         try
         {
@@ -180,6 +196,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         }
         finally
         {
+            lock (_lock) _activeOneShotSearches--;
             lock (_completions)
                 if (run.Current == mine) run.Current = null;
             mine.Dispose();

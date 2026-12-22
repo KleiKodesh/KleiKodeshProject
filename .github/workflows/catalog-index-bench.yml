@@ -57,17 +57,17 @@ jobs:
           set -o pipefail
           engine=code/KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
           python .github/parity/CatalogIndexBench/patch_engine_timing.py \
-            $engine/engine/bindings/csharp/SeforimSearch.Engine/DocumentsIndex.cs
+            $engine/kitveihakodesh/lib/DocumentsIndex.cs
           native=""
           if [ -n "${{ inputs.tantivy_ref }}" ]; then
             git -C $engine/engine/tantivy fetch -q origin "${{ inputs.tantivy_ref }}" && git -C $engine/engine/tantivy checkout -q FETCH_HEAD
             echo "tantivy at $(git -C $engine/engine/tantivy log -1 --format='%h %s')"
-            (cd $engine && cargo build --release -p engine-ffi 2>&1 | tail -3)
+            (cd $engine && f="$(dev/faiss-prebuilt/fetch_prebuilt.sh)" && { ! command -v cygpath >/dev/null || f="$(cygpath -m "$f")"; } && export OTZARIA_FAISS_DIR="$f" && cargo build --release -p seforim-engine 2>&1 | tail -3)
             native="-p:SeforimFetchPrebuiltNative=false"
           fi
           if [ "${{ inputs.deep }}" = "true" ]; then
             python .github/parity/CatalogIndexBench/patch_engine_deep_timing.py $engine ${{ inputs.allocator }}
-            (cd $engine && cargo build --release -p engine-ffi 2>&1 | tail -3)
+            (cd $engine && f="$(dev/faiss-prebuilt/fetch_prebuilt.sh)" && { ! command -v cygpath >/dev/null || f="$(cygpath -m "$f")"; } && export OTZARIA_FAISS_DIR="$f" && cargo build --release -p seforim-engine 2>&1 | tail -3)
             native="-p:SeforimFetchPrebuiltNative=false"
           fi
           dotnet build -c Release .github/parity/CatalogIndexBench -o rig -v q $native \
@@ -109,6 +109,8 @@ jobs:
           sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
           t=code/KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/engine/tantivy
           if [ -n "${{ inputs.tantivy_ref }}" ]; then git -C $t fetch -q origin "${{ inputs.tantivy_ref }}" && git -C $t checkout -q FETCH_HEAD; fi
+          # the engine links a prebuilt static FAISS (its semantic search)
+          export OTZARIA_FAISS_DIR="$(code/KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/dev/faiss-prebuilt/fetch_prebuilt.sh)"
           cargo build --release --manifest-path .github/parity/CatalogBatchReplay/Cargo.toml 2>&1 | tail -3
           bin=.github/parity/CatalogBatchReplay/target/release/catalog-batch-replay
           $bin dump/spec.json dump/batches.bin /tmp/replay-index

@@ -1,0 +1,497 @@
+{
+  "bundled": "{\n  \"schemaVersion\": 1,\n  \"revision\": 2,\n  \"recommended\": \"daas-p256-e4l8-v2\",\n  \"replaceLegacySelection\": true,\n  \"profiles\": [\n    {\n      \"id\": \"daas-p256-e4l8-v2\",\n      \"label\": \"דעת\",\n      \"baseUrl\": \"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-daas-p256-e4l8-v2\",\n      \"vectorReleasePrefix\": \"vectors-daas-p256-windows-\",\n      \"identityJson\": \"{\\n  \\\"family_id\\\": \\\"otzaria/Daas-P256-v1\\\",\\n  \\\"tokenizer_checksum\\\": \\\"ad4573ad3076ecb58509d044a79578d05fa695f7ef32fcb287327e3586bff94b\\\",\\n  \\\"embedding_dim\\\": 256,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"01fe459ce37d169522ac1d0eeee5f17b4e8c8fa199cf671607fa4730e58ba4a3\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    },\\n    {\\n      \\\"checksum\\\": \\\"42ef8fd6b4c75d5fae2831c7b685113809f660d33aba8be1326e0ed674864842\\\",\\n      \\\"quantization\\\": \\\"fp32\\\"\\n    }\\n  ]\\n}\\n\",\n      \"graph\": {\n        \"name\": \"model.onnx\",\n        \"size\": 146849632,\n        \"sha256\": \"6eefb91b4a9f3f001a9e0ddeac021b03f6f12e26e559513711a8d8ff310797cf\"\n      },\n      \"tokenizer\": {\n        \"name\": \"tokenizer.json\",\n        \"size\": 3511582,\n        \"sha256\": \"ad4573ad3076ecb58509d044a79578d05fa695f7ef32fcb287327e3586bff94b\"\n      },\n      \"identity\": {\n        \"name\": \"model.json\",\n        \"size\": 618,\n        \"sha256\": \"75c718d582312bd8b2397be50557e4fc5d2676eff6a63b0b51f39f3ac2fe9cb6\"\n      },\n      \"license\": {\n        \"name\": \"LICENSE\",\n        \"size\": 11558,\n        \"sha256\": \"1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6\"\n      },\n      \"notice\": {\n        \"name\": \"NOTICE.md\",\n        \"size\": 1386,\n        \"sha256\": \"29cd003e76a3f270c0f2f42c91a5c812ba3458a61b54ae71a67f747ede5917fe\"\n      }\n    }\n  ]\n}\n",
+  "cases": [
+    {
+      "name": "otzaria shipped catalog, revision 2",
+      "catalog": "{\n  \"schemaVersion\": 1,\n  \"revision\": 2,\n  \"recommended\": \"daas-p256-e4l8-v2\",\n  \"replaceLegacySelection\": true,\n  \"profiles\": [\n    {\n      \"id\": \"daas-p256-e4l8-v2\",\n      \"label\": \"דעת\",\n      \"baseUrl\": \"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-daas-p256-e4l8-v2\",\n      \"vectorReleasePrefix\": \"vectors-daas-p256-windows-\",\n      \"identityJson\": \"{\\n  \\\"family_id\\\": \\\"otzaria/Daas-P256-v1\\\",\\n  \\\"tokenizer_checksum\\\": \\\"ad4573ad3076ecb58509d044a79578d05fa695f7ef32fcb287327e3586bff94b\\\",\\n  \\\"embedding_dim\\\": 256,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"01fe459ce37d169522ac1d0eeee5f17b4e8c8fa199cf671607fa4730e58ba4a3\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    },\\n    {\\n      \\\"checksum\\\": \\\"42ef8fd6b4c75d5fae2831c7b685113809f660d33aba8be1326e0ed674864842\\\",\\n      \\\"quantization\\\": \\\"fp32\\\"\\n    }\\n  ]\\n}\\n\",\n      \"graph\": {\n        \"name\": \"model.onnx\",\n        \"size\": 146849632,\n        \"sha256\": \"6eefb91b4a9f3f001a9e0ddeac021b03f6f12e26e559513711a8d8ff310797cf\"\n      },\n      \"tokenizer\": {\n        \"name\": \"tokenizer.json\",\n        \"size\": 3511582,\n        \"sha256\": \"ad4573ad3076ecb58509d044a79578d05fa695f7ef32fcb287327e3586bff94b\"\n      },\n      \"identity\": {\n        \"name\": \"model.json\",\n        \"size\": 618,\n        \"sha256\": \"75c718d582312bd8b2397be50557e4fc5d2676eff6a63b0b51f39f3ac2fe9cb6\"\n      },\n      \"license\": {\n        \"name\": \"LICENSE\",\n        \"size\": 11558,\n        \"sha256\": \"1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6\"\n      },\n      \"notice\": {\n        \"name\": \"NOTICE.md\",\n        \"size\": 1386,\n        \"sha256\": \"29cd003e76a3f270c0f2f42c91a5c812ba3458a61b54ae71a67f747ede5917fe\"\n      }\n    }\n  ]\n}\n",
+      "expect": {
+        "revision": 2,
+        "recommended": "daas-p256-e4l8-v2",
+        "replaceLegacySelection": true,
+        "profiles": [
+          {
+            "id": "daas-p256-e4l8-v2",
+            "label": "דעת",
+            "familyId": "otzaria/Daas-P256-v1",
+            "vectorsTagPrefix": "vectors-daas-p256-windows-",
+            "baseUrl": "https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-daas-p256-e4l8-v2",
+            "normalizationVersion": 4,
+            "textVersion": 3,
+            "files": [
+              {
+                "name": "model.onnx",
+                "size": 146849632,
+                "sha256": "6eefb91b4a9f3f001a9e0ddeac021b03f6f12e26e559513711a8d8ff310797cf"
+              },
+              {
+                "name": "tokenizer.json",
+                "size": 3511582,
+                "sha256": "ad4573ad3076ecb58509d044a79578d05fa695f7ef32fcb287327e3586bff94b"
+              },
+              {
+                "name": "model.json",
+                "size": 618,
+                "sha256": "75c718d582312bd8b2397be50557e4fc5d2676eff6a63b0b51f39f3ac2fe9cb6"
+              },
+              {
+                "name": "LICENSE",
+                "size": 11558,
+                "sha256": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6"
+              },
+              {
+                "name": "NOTICE.md",
+                "size": 1386,
+                "sha256": "29cd003e76a3f270c0f2f42c91a5c812ba3458a61b54ae71a67f747ede5917fe"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "two profiles, second recommended",
+      "catalog": "{\"schemaVersion\":1,\"revision\":3,\"recommended\":\"model-b\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-b\",\"label\":\"Model model-b\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-b\",\"vectorReleasePrefix\":\"vectors-model-b-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/B\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":473,\"sha256\":\"a3b658baafe38d0c0c10452466ed62a25ccdff13785192d0bd6dbef8b88fae2b\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": {
+        "revision": 3,
+        "recommended": "model-b",
+        "replaceLegacySelection": false,
+        "profiles": [
+          {
+            "id": "model-a",
+            "label": "Model model-a",
+            "familyId": "test/Model-A",
+            "vectorsTagPrefix": "vectors-model-a-",
+            "baseUrl": "https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a",
+            "normalizationVersion": 4,
+            "textVersion": 3,
+            "files": [
+              {
+                "name": "model.onnx",
+                "size": 11,
+                "sha256": "26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3"
+              },
+              {
+                "name": "tokenizer.json",
+                "size": 19,
+                "sha256": "4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c"
+              },
+              {
+                "name": "model.json",
+                "size": 479,
+                "sha256": "9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6"
+              },
+              {
+                "name": "LICENSE",
+                "size": 12,
+                "sha256": "086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26"
+              }
+            ]
+          },
+          {
+            "id": "model-b",
+            "label": "Model model-b",
+            "familyId": "test/B",
+            "vectorsTagPrefix": "vectors-model-b-",
+            "baseUrl": "https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-b",
+            "normalizationVersion": 4,
+            "textVersion": 3,
+            "files": [
+              {
+                "name": "model.onnx",
+                "size": 11,
+                "sha256": "26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3"
+              },
+              {
+                "name": "tokenizer.json",
+                "size": 19,
+                "sha256": "4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c"
+              },
+              {
+                "name": "model.json",
+                "size": 473,
+                "sha256": "a3b658baafe38d0c0c10452466ed62a25ccdff13785192d0bd6dbef8b88fae2b"
+              },
+              {
+                "name": "LICENSE",
+                "size": 12,
+                "sha256": "086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "notice file",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"},\"notice\":{\"name\":\"NOTICE\",\"size\":11,\"sha256\":\"fde642281dc30aa41b60917009112da4ffbf00002820c1924757ae2a2d376455\"}}]}",
+      "expect": {
+        "revision": 1,
+        "recommended": "model-a",
+        "replaceLegacySelection": false,
+        "profiles": [
+          {
+            "id": "model-a",
+            "label": "Model model-a",
+            "familyId": "test/Model-A",
+            "vectorsTagPrefix": "vectors-model-a-",
+            "baseUrl": "https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a",
+            "normalizationVersion": 4,
+            "textVersion": 3,
+            "files": [
+              {
+                "name": "model.onnx",
+                "size": 11,
+                "sha256": "26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3"
+              },
+              {
+                "name": "tokenizer.json",
+                "size": 19,
+                "sha256": "4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c"
+              },
+              {
+                "name": "model.json",
+                "size": 479,
+                "sha256": "9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6"
+              },
+              {
+                "name": "LICENSE",
+                "size": 12,
+                "sha256": "086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26"
+              },
+              {
+                "name": "NOTICE",
+                "size": 11,
+                "sha256": "fde642281dc30aa41b60917009112da4ffbf00002820c1924757ae2a2d376455"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "replaceLegacySelection",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}],\"replaceLegacySelection\":true}",
+      "expect": {
+        "revision": 1,
+        "recommended": "model-a",
+        "replaceLegacySelection": true,
+        "profiles": [
+          {
+            "id": "model-a",
+            "label": "Model model-a",
+            "familyId": "test/Model-A",
+            "vectorsTagPrefix": "vectors-model-a-",
+            "baseUrl": "https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a",
+            "normalizationVersion": 4,
+            "textVersion": 3,
+            "files": [
+              {
+                "name": "model.onnx",
+                "size": 11,
+                "sha256": "26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3"
+              },
+              {
+                "name": "tokenizer.json",
+                "size": 19,
+                "sha256": "4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c"
+              },
+              {
+                "name": "model.json",
+                "size": 479,
+                "sha256": "9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6"
+              },
+              {
+                "name": "LICENSE",
+                "size": 12,
+                "sha256": "086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown recipe",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 12345,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":465,\"sha256\":\"f9ce99879eba88ab65c74d80bf9a50f6f469dc8a74dc6ec61a2d6079df1cd873\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "recipe versions disagree",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 2,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"d218b1a2452b85491f4d0c35df4fe62803f415d7f434b81541df4d84d038d81e\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "bundled family",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"otzaria/Meivin-Embed-QA491-native256\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":503,\"sha256\":\"547f144d24d2dfc00b4498ae3a063fcb036e137c791ce58069b00d7d8326f22d\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "untrusted origin",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://example.com/Otzaria/otzaria-semantic-search/releases/download/x\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "latest tag",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/latest\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "package checksum",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"f2f1e6bb29ab343945ca82c27c976f477bde57faa9a9e5e7496b77ebca7d2744\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "identity file",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":1,\"sha256\":\"2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "bad slug",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"Bad_ID\",\"profiles\":[{\"id\":\"Bad_ID\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "bad vectors prefix",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-x\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "duplicate family",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-c\",\"label\":\"Model model-c\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-c\",\"vectorReleasePrefix\":\"vectors-model-c-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "unknown recommended",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"nope\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "schema 2",
+      "catalog": "{\"schemaVersion\":2,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "embedding dim 0",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 0,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"86e6d0d59edc3a7ea70f881ae1ec2c5bf2966fa12286d04912cec841e2468603\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "bundled Pardes family",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"otzaria/Pardes-QA491-int8-384\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":496,\"sha256\":\"3c7749671c79b5fab0646dab518f763f7d6863917ebb51462a6d01be6881ed69\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "base URL with a trailing slash",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-a/\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "percent-encoded tag",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-%61\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": {
+        "revision": 1,
+        "recommended": "model-a",
+        "replaceLegacySelection": false,
+        "profiles": [
+          {
+            "id": "model-a",
+            "label": "Model model-a",
+            "familyId": "test/Model-A",
+            "vectorsTagPrefix": "vectors-model-a-",
+            "baseUrl": "https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-%61",
+            "normalizationVersion": 4,
+            "textVersion": 3,
+            "files": [
+              {
+                "name": "model.onnx",
+                "size": 11,
+                "sha256": "26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3"
+              },
+              {
+                "name": "tokenizer.json",
+                "size": 19,
+                "sha256": "4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c"
+              },
+              {
+                "name": "model.json",
+                "size": 479,
+                "sha256": "9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6"
+              },
+              {
+                "name": "LICENSE",
+                "size": 12,
+                "sha256": "086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "base URL with a query",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-a?x=1\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "recipe numbers as decimals",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512.0,\\n  \\\"query_max_tokens\\\": 128.0,\\n  \\\"embedding_text_version\\\": 3.0,\\n  \\\"normalization_version\\\": 4.0,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":487,\"sha256\":\"997ce3459e94207aa3e5e6c7519c6b82fd2db7e5a1e2666d579d196acbd9a409\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": {
+        "revision": 1,
+        "recommended": "model-a",
+        "replaceLegacySelection": false,
+        "profiles": [
+          {
+            "id": "model-a",
+            "label": "Model model-a",
+            "familyId": "test/Model-A",
+            "vectorsTagPrefix": "vectors-model-a-",
+            "baseUrl": "https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a",
+            "normalizationVersion": 4,
+            "textVersion": 3,
+            "files": [
+              {
+                "name": "model.onnx",
+                "size": 11,
+                "sha256": "26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3"
+              },
+              {
+                "name": "tokenizer.json",
+                "size": 19,
+                "sha256": "4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c"
+              },
+              {
+                "name": "model.json",
+                "size": 487,
+                "sha256": "997ce3459e94207aa3e5e6c7519c6b82fd2db7e5a1e2666d579d196acbd9a409"
+              },
+              {
+                "name": "LICENSE",
+                "size": 12,
+                "sha256": "086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "embedding dim as a decimal",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8.0,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":481,\"sha256\":\"f279a155e61b5706147b0aeb9db37f8094d0a010c4699db321fdd1ff278034e5\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "schemaVersion 1.0",
+      "catalog": "{\"schemaVersion\":1.0,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": {
+        "revision": 1,
+        "recommended": "model-a",
+        "replaceLegacySelection": false,
+        "profiles": [
+          {
+            "id": "model-a",
+            "label": "Model model-a",
+            "familyId": "test/Model-A",
+            "vectorsTagPrefix": "vectors-model-a-",
+            "baseUrl": "https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a",
+            "normalizationVersion": 4,
+            "textVersion": 3,
+            "files": [
+              {
+                "name": "model.onnx",
+                "size": 11,
+                "sha256": "26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3"
+              },
+              {
+                "name": "tokenizer.json",
+                "size": 19,
+                "sha256": "4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c"
+              },
+              {
+                "name": "model.json",
+                "size": 479,
+                "sha256": "9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6"
+              },
+              {
+                "name": "LICENSE",
+                "size": 12,
+                "sha256": "086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "revision 0",
+      "catalog": "{\"schemaVersion\":1,\"revision\":0,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "replaceLegacySelection not a bool",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}],\"replaceLegacySelection\":\"yes\"}",
+      "expect": "reject"
+    },
+    {
+      "name": "recommended null",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":null,\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": {
+        "revision": 1,
+        "recommended": null,
+        "replaceLegacySelection": false,
+        "profiles": [
+          {
+            "id": "model-a",
+            "label": "Model model-a",
+            "familyId": "test/Model-A",
+            "vectorsTagPrefix": "vectors-model-a-",
+            "baseUrl": "https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a",
+            "normalizationVersion": 4,
+            "textVersion": 3,
+            "files": [
+              {
+                "name": "model.onnx",
+                "size": 11,
+                "sha256": "26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3"
+              },
+              {
+                "name": "tokenizer.json",
+                "size": 19,
+                "sha256": "4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c"
+              },
+              {
+                "name": "model.json",
+                "size": 479,
+                "sha256": "9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6"
+              },
+              {
+                "name": "LICENSE",
+                "size": 12,
+                "sha256": "086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "notice named like the license",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"},\"notice\":{\"name\":\"LICENSE\",\"size\":11,\"sha256\":\"fde642281dc30aa41b60917009112da4ffbf00002820c1924757ae2a2d376455\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "file size 12.0",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"Model model-a\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12.0,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "empty label",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-a\",\"profiles\":[{\"id\":\"model-a\",\"label\":\"\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-a\",\"vectorReleasePrefix\":\"vectors-model-a-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/Model-A\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":479,\"sha256\":\"9dc59d18675229987c8f1d9107dd7cd1531d96a526d5649cc3d22b83fa11bec6\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    },
+    {
+      "name": "17 profiles",
+      "catalog": "{\"schemaVersion\":1,\"revision\":1,\"recommended\":\"model-0\",\"profiles\":[{\"id\":\"model-0\",\"label\":\"Model model-0\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-0\",\"vectorReleasePrefix\":\"vectors-model-0-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F0\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":474,\"sha256\":\"9ec28c09024c0b87712bedc992a3f3de3eaa3e57f142f76317c91e35588620e9\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-1\",\"label\":\"Model model-1\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-1\",\"vectorReleasePrefix\":\"vectors-model-1-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F1\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":474,\"sha256\":\"72cd62727862af7570b3ea7a657cc98f1da6f3f8f2a99461df757a50bcb4b8ac\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-2\",\"label\":\"Model model-2\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-2\",\"vectorReleasePrefix\":\"vectors-model-2-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F2\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":474,\"sha256\":\"49aa713c254b0460e1898fe57653dc207d304960d32b1e1b8554365af6f21a1d\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-3\",\"label\":\"Model model-3\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-3\",\"vectorReleasePrefix\":\"vectors-model-3-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F3\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":474,\"sha256\":\"9ef56a62f82976360cda8b584a9a0a211437d34a9b778180926dad02e47e8fbf\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-4\",\"label\":\"Model model-4\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-4\",\"vectorReleasePrefix\":\"vectors-model-4-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F4\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":474,\"sha256\":\"925fc2cf2fc0390f501fb10623a2d7a5266f025ec5d87b7ba759650b05e62989\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-5\",\"label\":\"Model model-5\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-5\",\"vectorReleasePrefix\":\"vectors-model-5-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F5\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":474,\"sha256\":\"bfbc14e15a4f364ac4f465118a4d18d413afe1c1999b4190cb0b6a5f91b310df\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-6\",\"label\":\"Model model-6\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-6\",\"vectorReleasePrefix\":\"vectors-model-6-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F6\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":474,\"sha256\":\"c8ac13c793ff1cf88dd25a048176bdec359696ac0eff9767b22fcfecfbda19d0\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-7\",\"label\":\"Model model-7\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-7\",\"vectorReleasePrefix\":\"vectors-model-7-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F7\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":474,\"sha256\":\"ec305977e90772a43591b8fc1ba311b5fb4918ffb94d0927e095e83c2059579d\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-8\",\"label\":\"Model model-8\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-8\",\"vectorReleasePrefix\":\"vectors-model-8-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F8\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":474,\"sha256\":\"757dc67b2ef894bee18b0ad8468f022f04481d1ab07918333d3064d78129d7fd\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-9\",\"label\":\"Model model-9\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-9\",\"vectorReleasePrefix\":\"vectors-model-9-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F9\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":474,\"sha256\":\"c9780d7461b4813bbe69b5f8741404b54de516438c0799357ee2674ff47a32d0\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-10\",\"label\":\"Model model-10\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-10\",\"vectorReleasePrefix\":\"vectors-model-10-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F10\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":475,\"sha256\":\"2ab688e9e0e5466edd768efe21c2e20c41526e2999c9b0f686be6f3f6ddb0595\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-11\",\"label\":\"Model model-11\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-11\",\"vectorReleasePrefix\":\"vectors-model-11-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F11\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":475,\"sha256\":\"efab4ef09054d1c4020282f5517190048edadbeee9ab3701606e6cc4237d664b\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-12\",\"label\":\"Model model-12\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-12\",\"vectorReleasePrefix\":\"vectors-model-12-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F12\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":475,\"sha256\":\"0e606ae5d7caca97a02ed59dd693b6a2df22ee3861fa48f7d97ae52dbe3d6e6c\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-13\",\"label\":\"Model model-13\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-13\",\"vectorReleasePrefix\":\"vectors-model-13-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F13\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":475,\"sha256\":\"4dbe14feff0a0b424ff21d64297c52ee1cf95c575c42480d071a7f7cc846cf95\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-14\",\"label\":\"Model model-14\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-14\",\"vectorReleasePrefix\":\"vectors-model-14-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F14\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":475,\"sha256\":\"7e85fd350164f9a6c7cc810ec5c7b53d8666c92256a2ba14c549fc35a01ca229\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-15\",\"label\":\"Model model-15\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-15\",\"vectorReleasePrefix\":\"vectors-model-15-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F15\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":475,\"sha256\":\"f5aaa8cd70f2c63a9294bff50d60887dc8d42ff45f792f4a5a7ab67ad62d44e0\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}},{\"id\":\"model-16\",\"label\":\"Model model-16\",\"baseUrl\":\"https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-model-16\",\"vectorReleasePrefix\":\"vectors-model-16-\",\"identityJson\":\"{\\n  \\\"family_id\\\": \\\"test/F16\\\",\\n  \\\"tokenizer_checksum\\\": \\\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\\\",\\n  \\\"embedding_dim\\\": 8,\\n  \\\"pooling\\\": \\\"in-graph\\\",\\n  \\\"max_tokens\\\": 512,\\n  \\\"query_max_tokens\\\": 128,\\n  \\\"embedding_text_version\\\": 3,\\n  \\\"normalization_version\\\": 4,\\n  \\\"chunking_identity\\\": 5649720201833056504,\\n  \\\"query_packages\\\": [\\n    {\\n      \\\"checksum\\\": \\\"4f2a1055619dad9579ef551b96b6e7918cd8d0c1afb379ba1adb86dabad8a6a1\\\",\\n      \\\"quantization\\\": \\\"int8\\\"\\n    }\\n  ]\\n}\",\"graph\":{\"name\":\"model.onnx\",\"size\":11,\"sha256\":\"26d0900dac51fc6d16dfda2b932b2eeb10c2b3c1517d6e6365e224d05c23fcc3\"},\"tokenizer\":{\"name\":\"tokenizer.json\",\"size\":19,\"sha256\":\"4e5792732eb207ff71750227009b1cfcbf6f5879a8384462927d565ca84c610c\"},\"identity\":{\"name\":\"model.json\",\"size\":475,\"sha256\":\"c71bd3d4d3ce9c6b598684fb025798b45dd5768070d34d2ebdd72fe847f7ddc4\"},\"license\":{\"name\":\"LICENSE\",\"size\":12,\"sha256\":\"086ef1421303f033b3b925a9c783576ff65dc9d44a1aeadbd5fac5e61953ca26\"}}]}",
+      "expect": "reject"
+    }
+  ]
+}

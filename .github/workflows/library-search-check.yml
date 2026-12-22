@@ -21,8 +21,6 @@ permissions:
 
 env:
   LIBRARY_REPO: YairDaniel11/Otzarya-Unofficial-Books
-  LIBRARY_TAG: db-v53
-  LIBRARY_ASSET: otzarya-unofficial-books-53.db.zst
 
 jobs:
   check:
@@ -51,6 +49,16 @@ jobs:
           urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
           for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
           echo "Otzaria release: $tag"; ls -l /c/dlwork/seforim.db
+      # The newest db-v* release (older ones are taken down): its tag and .db.zst asset.
+      - name: Find the community library release
+        if: matrix.mode == 'combined'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          rel=$(gh api "repos/$LIBRARY_REPO/releases?per_page=30" --jq '[.[]|select(.tag_name|startswith("db-v"))|select(.assets|map(.name)|any(endswith(".db.zst")))][0]')
+          tag=$(jq -r .tag_name <<<"$rel"); asset=$(jq -r '[.assets[].name|select(endswith(".db.zst"))][0]' <<<"$rel")
+          test -n "$tag" && test "$tag" != null
+          echo "LIBRARY_TAG=$tag" >> "$GITHUB_ENV"; echo "LIBRARY_ASSET=$asset" >> "$GITHUB_ENV"
+          echo "community library: $tag $asset"
       - name: Cache the community library
         if: matrix.mode == 'combined'
         id: library-cache

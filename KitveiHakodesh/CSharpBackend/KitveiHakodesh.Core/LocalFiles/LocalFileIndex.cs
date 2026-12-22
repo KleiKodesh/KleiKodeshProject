@@ -8,7 +8,7 @@ using System.IO;
 using System.Threading;
 using KitveiHakodesh.Core.SeforimDbCatalog;
 using KitveiHakodesh.Core.Common;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
 
 namespace KitveiHakodesh.Core.LocalFiles
 {

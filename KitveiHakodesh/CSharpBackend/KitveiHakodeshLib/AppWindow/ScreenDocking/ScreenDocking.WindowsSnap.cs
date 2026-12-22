@@ -49,6 +49,8 @@ namespace KitveiHakodeshLib.AppWindow
                     if (window.Bounds != began) window.Bounds = began;
                 }
                 HalfSnapped.Remove(window);
+                // Every snap of ours is a place the app chose: never Windows' chooser after it (ScreenDocking.SnapAssist.cs).
+                CloseSnapAssistAfterOurSnap(window);
                 int result = TrySnapByWindows(window, zone);
                 if (result == WinSnapApi.NoRoute && SnapThroughHalf(window, zone)) { Mimic.Forget(window); return; }
                 // Windows took it. Pending: it finishes in its own time. OffZone: it is still on its way, or

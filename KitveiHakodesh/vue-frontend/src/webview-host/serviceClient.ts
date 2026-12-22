@@ -336,6 +336,8 @@ interface HostedWebview {
 
 /** Frames consumed between `/rpc-stream-ack` credits; below the relay's StreamFrameWindow. */
 const STREAM_ACK_EVERY = 8
+/** Tries of one ack before it is reported as an error (each failure carries its credits to the next). */
+const STREAM_ACK_ATTEMPTS = 6
 
 async function* hostedRelayStream<T>(
   op: string,
@@ -388,12 +390,41 @@ async function* hostedRelayStream<T>(
   // frames (after each yield resumes). That carries the pipe's backpressure through the
   // fire-and-forget push, so a slow consumer holds back the service instead of piling
   // every frame of a huge result set up in the queue (renderer out of memory).
+  // A lost ack would stall the stream (the relay waits for credits it never gets back), so a failed one is
+  // sent again with its credits, like postRpc's retries. One ack is in flight at a time; credits consumed
+  // meanwhile go with the next. A stream that ended or was closed (a page going away cancels every fetch in
+  // flight) needs none. A run of failures ends the stream with an error instead of a silent hang.
   let unacked = 0
+  let acking = false // an ack in flight, or a failed one waiting for its retry
+  let ackFailures = 0
+  let ackGaveUp = false
+  let closed = false
   const ack = () => {
+    if (acking || closed || ended || !unacked) return
+    acking = true
     const n = unacked
     unacked = 0
+    const failed = (why: string): number => {
+      unacked += n
+      if (closed || ended) return 0
+      if (++ackFailures >= STREAM_ACK_ATTEMPTS) {
+        ackGaveUp = true // the relay still holds the stream: the finally below cancels it
+        endStream(`service '${op}' stream: credits not returned (${why})`)
+        return 0
+      }
+      console.warn(`[service] stream ${op} ack attempt ${ackFailures}: ${why}`)
+      return 60 + ackFailures * 80
+    }
     fetch(`${HOSTED_RELAY_ENDPOINT.base}/rpc-stream-ack?id=${encodeURIComponent(streamId)}&n=${n}`, { method: 'POST' })
-      .catch(logged('serviceClient: ack'))
+      .then(
+        (res) => res.ok ? (ackFailures = 0, 0) : failed(`${res.status} ${res.statusText}`),
+        (e: unknown) => failed(e instanceof Error ? e.message : String(e)),
+      )
+      .then((retryIn) => {
+        if (retryIn) { setTimeout(() => { acking = false; ack() }, retryIn); return }
+        acking = false
+        ack() // credits consumed while this one was in flight
+      })
   }
   const onAbort = () => { ended = true; notify() }
   signal?.addEventListener('abort', onAbort, { once: true })
@@ -420,11 +451,12 @@ async function* hostedRelayStream<T>(
       await new Promise<void>((resolve) => { wake = resolve })
     }
   } finally {
+    closed = true // no more acks: the stream is over or cancelled below
     unregister()
     signal?.removeEventListener('abort', onAbort)
     // Closing early (abort, or the consumer broke out of the loop) must close the pipe, or the
     // service keeps streaming into nobody. A stream that ended on its own is already closed.
-    if (!ended || signal?.aborted)
+    if (!ended || signal?.aborted || ackGaveUp)
       fetch(`${HOSTED_RELAY_ENDPOINT.base}/rpc-stream-cancel?id=${encodeURIComponent(streamId)}`, { method: 'POST' })
         .catch(logged('serviceClient: if'))
   }

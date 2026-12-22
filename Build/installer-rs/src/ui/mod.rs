@@ -141,6 +141,8 @@ pub struct Context {
     pub payload: Option<Arc<Payload>>,
     pub installed: HashSet<Product>,
     pub start_in_manage: bool,
+    /// Windows older than 10: open on the Manage screen, whose Uninstall is the only action that works there.
+    pub uninstall_only: bool,
 }
 
 /// The window's state: what the Slint version kept in its `Installer` global, plus the mouse,
@@ -200,6 +202,9 @@ pub struct App {
     pub back_to_manage: bool,
     pub done_title: String,
     pub done_text: String,
+    /// Windows older than 10 (`Context::uninstall_only`; a screenshot scene sets it too): the Manage screen
+    /// lists what is installed and offers only Remove.
+    pub only_remove: bool,
     pub confirm_uninstall: bool,
     /// Data outside the install folder, and whether uninstall deletes it (asked on confirm).
     pub external: Vec<(install::state::ExternalData, bool)>,
@@ -883,6 +888,8 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
     };
     app.clean_install = scene == "welcome-major";
     app.confirm_uninstall = scene == "manage-remove";
+    // Windows older than 10: what is installed, greyed; Change, Repair and the options off; Remove on.
+    app.only_remove = scene == "manage-old-windows";
     app.delete_kitvei_files = true;
     (app.desktop_shortcut, app.file_associations, app.pdf_preview, app.seforim_db) = (false, true, true, String::new());
     (app.installed_desktop_shortcut, app.installed_file_associations, app.installed_pdf_preview, app.installed_seforim_db) =
@@ -914,7 +921,7 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
         "whats-new" => Page::WhatsNew,
         "progress" | "progress-close" => Page::Progress,
         "done" | "done-failed" => Page::Done,
-        "manage" | "manage-remove" => Page::Manage,
+        "manage" | "manage-remove" | "manage-old-windows" => Page::Manage,
         _ => Page::Welcome,
     };
     // Each scene starts fresh (as the Slint screens were made anew).
@@ -1229,7 +1236,7 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
         let fresh = ctx.installed.is_empty();
         // A fresh install offers every program ticked. An update and Modify tick what is installed:
         // a product the user left out (Kitvei Hakodesh, say) never comes back by itself.
-        let landing = fake.is_some() || !(!fresh && (ctx.start_in_manage || ctx.payload.is_none()));
+        let landing = !ctx.uninstall_only && (fake.is_some() || !(!fresh && (ctx.start_in_manage || ctx.payload.is_none())));
         let products: Vec<Row> = ALL
             .iter()
             .filter(|p| p.in_main_list())
@@ -1237,7 +1244,8 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
                 let available = p != Product::WordAddin || word_installed;
                 Row {
                     id: p.id(),
-                    selected: available && (fresh || ctx.installed.contains(&p)),
+                    // Uninstall only (Windows < 10): nothing is offered, only what is installed is listed.
+                    selected: available && ((fresh && !ctx.uninstall_only) || ctx.installed.contains(&p)),
                     installed: ctx.installed.contains(&p),
                     available,
                     ..Default::default()
@@ -1245,7 +1253,7 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             })
             .collect();
         let calendar_installed = ctx.installed.contains(&Product::CalendarApp);
-        let updating = (!fresh && ctx.payload.is_some()) || fake.is_some();
+        let updating = !ctx.uninstall_only && ((!fresh && ctx.payload.is_some()) || fake.is_some());
         let fake_kind = fake.as_deref().map(|f| match f {
             "major" => 2,
             "minor" => 1,
@@ -1317,6 +1325,7 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             back_to_manage: false,
             done_title: String::new(),
             done_text: String::new(),
+            only_remove: ctx.uninstall_only,
             confirm_uninstall: false,
             external: Vec::new(),
             gallery: [0; 3],

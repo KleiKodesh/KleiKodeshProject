@@ -76,7 +76,8 @@ function progressPercent(s: FolderIndexState): number {
 </script>
 
 <template>
-  <div class="folder-index-panel">
+  <!-- data-loaded: the indexes were read (before that the place question cannot show yet); the live test waits on it -->
+  <div class="folder-index-panel" :data-loaded="loaded || undefined">
     <FolderIndexLocationChoice v-if="askLocation" location="userSpace" class="fi-location-choice" @chosen="userSpaceIndexLocationAsked = true" />
     <template v-else>
     <FolderIndexLocationRow location="userSpace" />

@@ -20,14 +20,23 @@ public sealed class SemanticSearchService(HttpClient http, ILogger<SemanticSearc
 
     public SemanticSearchLibrary Library => _library;
 
-    public bool IsBusy => _library.Progress.Phase is "listing" or "downloading" or "verifying" or "unpacking";
+    public bool IsBusy => Busy(_library.Progress) || Busy(_folderProgress);
+    private static bool Busy(SemanticPackProgress? p) => p?.Phase is "listing" or "downloading" or "verifying" or "unpacking";
+
+    // Install from a folder (Core SemanticFolderInstall): its progress takes the stream's place while it is the latest.
+    private SemanticPackProgress? _folderProgress;
+    private CancellationTokenSource? _folderCts;
+    private Task? _folderTask;
+
+    /// <summary>What the progress stream shows: the folder install while it runs or just ended, else the library's.</summary>
+    public SemanticPackProgress Progress => _folderProgress ?? _library.Progress;
 
     public static string DbPath => SeforimDbLocator.Resolve() ?? "";
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _stopping = stoppingToken;
-        _library.ProgressChanged += _ => Notify();
+        _library.ProgressChanged += _ => { _folderProgress = null; Notify(); };
         try
         {
             await Task.Delay(StartupDelay, stoppingToken);
@@ -37,7 +46,8 @@ public sealed class SemanticSearchService(HttpClient http, ILogger<SemanticSearc
                 try { SemanticSearchLibrary.ApplyPendingFor(db); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { logger.LogWarning("Staged semantic pack not put in place: {Message}", ex.Message); }
             }
-            if (db.Length > 0 && _library.Status(db).Pack.Fits)
+            // (a pack, or a keyed vector set: Status says Ready when one serves the library)
+            if (db.Length > 0 && _library.Status(db) is { } now && (now.Pack.Fits || now.Ready))
                 await Task.Run(() => _library.Warm(db), stoppingToken);
             while (!stoppingToken.IsCancellationRequested)
             {
@@ -83,7 +93,50 @@ public sealed class SemanticSearchService(HttpClient http, ILogger<SemanticSearc
         _library.StartInstall(DbPath);
     }
 
-    public void CancelInstall() => _library.CancelInstall();
+    public void CancelInstall()
+    {
+        _library.CancelInstall();
+        _folderCts?.Cancel();
+    }
+
+    /// <summary>The engine's check-only plan of a mirror folder (releases, size); nothing is written.</summary>
+    public SemanticFolderPlan CheckFolder(string mirrorDir, CancellationToken ct)
+    {
+        _folderProgress = null;
+        Notify();
+        return SemanticFolderInstall.Check(DbPath, mirrorDir, ct: ct);
+    }
+
+    /// <summary>Starts the install from a mirror folder; progress arrives on the progress stream.</summary>
+    public SemanticPackProgress StartFolderInstall(string mirrorDir)
+    {
+        lock (_subscribers)
+        {
+            if (_folderTask is { IsCompleted: false } || Busy(_library.Progress)) return Progress;
+            logger.LogInformation("Semantic vectors install from a folder requested");
+            _folderCts?.Dispose();
+            _folderCts = CancellationTokenSource.CreateLinkedTokenSource(_stopping);
+            var ct = _folderCts.Token;
+            string db = DbPath;
+            _folderProgress = new SemanticPackProgress { Phase = "listing", Tag = "folder" };
+            // The keyed set being written is not searched until the install ends; the next search then opens the new one.
+            _library.KeyedVectorsInstalling = true;
+            _folderTask = Task.Run(() =>
+            {
+                try
+                {
+                    SemanticFolderInstall.Install(db, mirrorDir, p =>
+                    {
+                        _folderProgress = p;
+                        if (p.Phase == "failed") logger.LogInformation("Semantic install from a folder failed: {Code} {Error}", p.ErrorCode, p.Error);
+                        Notify();
+                    }, ct);
+                }
+                finally { _library.KeyedVectorsInstalling = false; }
+            });
+        }
+        return Progress;
+    }
 
     public long Remove()
     {
@@ -104,11 +157,11 @@ public sealed class SemanticSearchService(HttpClient http, ILogger<SemanticSearc
         lock (_subscribers) _subscribers.Add(changed);
         try
         {
-            await emit(_library.Progress);
+            await emit(Progress);
             while (true)
             {
                 await changed.Reader.ReadAsync(ct);
-                await emit(_library.Progress);
+                await emit(Progress);
             }
         }
         catch (OperationCanceledException) { /* client left */ }
@@ -128,6 +181,7 @@ public sealed class SemanticSearchService(HttpClient http, ILogger<SemanticSearc
 
     public override void Dispose()
     {
+        _folderCts?.Cancel();
         _library.Dispose();
         base.Dispose();
     }

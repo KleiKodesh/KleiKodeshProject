@@ -79,8 +79,11 @@
     <!-- The user-space folder indexes (one per folder the user indexes): KleiKodesh's Hebrew search engine
          (tantivy, FtsLib's query language), a git submodule at CSharpBackend\SeforimLibrarySearchEngine. Its
          native seforim_search_native.dll is fetched on build for the pinned commit (the engine repo's
-         native-windows.yml builds it); no Rust toolchain needed. -->
-    <ProjectReference Include="..\SeforimLibrarySearchEngine\engine\bindings\csharp\SeforimSearch.Engine\SeforimSearch.Engine.csproj" />
+         native-windows-dll-per-commit.yml builds it); no Rust toolchain needed. -->
+    <ProjectReference Include="..\SeforimLibrarySearchEngine\kitveihakodesh\lib\KitveiHakodesh.Search.csproj" />
+    <!-- The user indexes' registry, ids and path rules (UserSpaceIndex) over the engine's generic peers API live in the
+         engine's Kitvei HaKodesh host project (same SQLite / zstd packages as Core). -->
+    <ProjectReference Include="..\SeforimLibrarySearchEngine\kitveihakodesh\lib\SeforimDbReading\KitveiHakodesh.SeforimDbReading.csproj" />
     <!-- PDF page text for the folder indexes and their snippets (PdfText/PdfiumTextExtractor.cs): PDFium, prebuilt by
          bblanchon/pdfium-binaries; the service ships win-x64, so only runtimes\win-x64\native\pdfium.dll is used. -->
     <PackageReference Include="bblanchon.PDFium.Win32" Version="160.0.8193" />
@@ -122,9 +125,9 @@
   </ItemGroup>
 
   <!-- The Visual C++ runtime the search engine's seforim_search_native.dll imports (since semantic search:
-       vcruntime140, vcruntime140_1, msvcp140, vcomp140; x64). Shipped app-local beside it, so the app runs
-       on a PC with no Visual C++ redistributable (Microsoft's app-local deployment); the installed one is
-       never relied on. Fetched like the engine DLL itself, from the same prerelease native-<engine submodule
+       vcruntime140, vcruntime140_1, msvcp140, vcomp140; x64). Shipped app-local beside it (Microsoft's
+       app-local deployment), so the app runs on Windows 10 or later (the only Windows it supports; they need
+       its Universal CRT) with no Visual C++ redistributable installed; the installed one is never relied on. Fetched like the engine DLL itself, from the same prerelease native-<engine submodule
        commit>, where the engine's native-windows-dll-per-commit.yml puts them (copied from the Visual Studio
        that built that DLL), and checked against the release's vc-runtime.sha256 before use. The engine
        target's switch -p:SeforimFetchPrebuiltNative=false applies too: the DLLs already here are kept.
@@ -190,7 +193,7 @@
     </ItemGroup>
     <RemoveDir Condition="'@(_EvBadHash)' != ''" Directories="$(_EvTemp)" />
     <Error Condition="'@(_EvBadHash)' != ''"
-           Text="KitveiHakodesh.Core: @(_EvBadHash) from release native-$(_EvCommit) do not match its vc-runtime.sha256 (download damaged or release changed); nothing was replaced. Build again." />
+           Text="KitveiHakodesh.Core: @(_EvBadHash) from release native-$(_EvCommit) do not match the release's vc-runtime.sha256; nothing was replaced. Build again; if it fails again, check that release's assets." />
     <Copy Condition="'$(_EvNeedFetch)' == 'true'" SourceFiles="@(EngineVcRuntimeDll->'$(_EvTemp)%(Identity)')" DestinationFolder="$(_EvDir)" Retries="5" RetryDelayMilliseconds="200" />
     <RemoveDir Condition="'$(_EvNeedFetch)' == 'true'" Directories="$(_EvTemp)" />
     <WriteLinesToFile Condition="'$(_EvNeedFetch)' == 'true'" File="$(_EvStamp)" Lines="$(_EvCommit)" Overwrite="true" />

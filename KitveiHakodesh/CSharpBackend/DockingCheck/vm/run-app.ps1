@@ -1,9 +1,7 @@
-# The published setup and the portable app on an old Windows, in the virtual machine only.
-# "before": .NET 4.8 is not installed yet, the setup must say so. "after": everything the app needs is
-# (WebView2, the VSTO runtime; never the Visual C++ redistributable, which the app does not need).
-# PowerShell 2 (Windows 7). Every step is a line in app-steps.txt; pictures are taken by the host
-# when a shot-<name>.txt appears in the shared folder.
-param([string]$when)
+# The setup and the portable app on Windows 10 in the virtual machine, once everything the app needs from
+# outside is there (WebView2, the VSTO runtime; never the Visual C++ redistributable: the app ships its runtime).
+# Every step is a line in app-steps.txt; pictures are taken by the host when a shot-<name>.txt appears in the
+# shared folder.
 $out = 'C:\OEM\out'; $app = 'C:\OEM\app'; $share = '\\host.lan\Data'
 $setupLog = Join-Path $env:LOCALAPPDATA 'KleiKodesh\setup.log'
 
@@ -26,18 +24,11 @@ function SetupLog([string]$name) {
     else { Step "no setup.log ($name)" }
 }
 
-if ($when -eq 'before') {
-    Run 'setup-without-dotnet' "$app\KleiKodeshSetup.exe" '--silent --lang en' 90
-    SetupLog 'without-dotnet'
-    # The same in its window: what the user sees.
-    Run 'setup-window-without-dotnet' "$app\KleiKodeshSetup.exe" '--lang en' 25
-    return
-}
 
 Run 'webview2-setup' "$app\MicrosoftEdgeWebview2Setup.exe" '/silent /install' 600
 Run 'vsto-runtime-setup' "$app\vstor_redist.exe" '/q /norestart' 400
 Run 'setup' "$app\KleiKodeshSetup.exe" '--silent --lang en' 400
-SetupLog 'with-dotnet'
+SetupLog 'run'
 Run 'setup-window' "$app\KleiKodeshSetup.exe" '--lang en' 25
 
 foreach ($key in 'HKLM:\SOFTWARE\Wow6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}') {

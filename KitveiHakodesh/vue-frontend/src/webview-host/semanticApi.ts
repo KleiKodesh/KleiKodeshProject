@@ -14,7 +14,23 @@ export interface SemanticPackProgress {
   total: number
   tag: string
   error?: string | null
+  /** A failed install from a folder: fullTextSearch.semantic.folder.error.* */
+  errorCode?: string | null
   needsRestart: boolean
+}
+
+/** The engine's check-only plan of a mirror folder (Otzaria's mirror tool), shown before installing from it. */
+export interface SemanticFolderPlan {
+  /** '' when the picker was closed */
+  mirrorDir: string
+  ok: boolean
+  upToDate: boolean
+  releases: { tag: string, from?: number | null, to: number, bytes: number }[]
+  bytes: number
+  modelBytes: number
+  modelLabel: string
+  errorCode?: string | null
+  error?: string | null
 }
 
 export interface SemanticPackStatus {
@@ -82,6 +98,10 @@ export const semanticStatus = () => serviceCall<SemanticSearchStatus>('semanticS
 export const semanticCheckUpdates = () => serviceCall<SemanticSearchStatus>('semanticCheckUpdates')
 export const semanticInstall = () => serviceCall<SemanticPackProgress>('semanticInstall')
 export const semanticCancelInstall = () => serviceCall<SemanticPackProgress>('semanticCancelInstall')
+/** Opens the folder picker, then reads the folder's plan; nothing is written. */
+export const semanticFolderCheck = () => serviceCall<SemanticFolderPlan>('semanticFolderCheck', { mirrorDir: '' })
+/** Installs from the folder whose plan was shown; progress arrives on semanticProgressStream. */
+export const semanticFolderInstall = (mirrorDir: string) => serviceCall<SemanticPackProgress>('semanticFolderInstall', { mirrorDir })
 /** Deletes the pack to free the disk; it can be downloaded again. */
 export const semanticRemove = () => serviceCall<{ freed: number, error: string }>('semanticRemove')
 

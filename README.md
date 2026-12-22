@@ -21,8 +21,9 @@
 
 **Windows 10 or later**, with .NET Framework 4.8 (the installer checks for it and opens the download page).
 
-Windows 7, 8 and 8.1 are not supported. Tested in December 2026: on a fresh 8.1 the app does not start up fully,
-and on 7 the installer itself does not open.
+Windows 7, 8 and 8.1 are not supported: the installer refuses them. Tested in December 2026: on 8.1 the search
+engine and other native parts do not load, and on 7 the installer itself does not open. No Visual C++
+redistributable is needed: the app ships the runtime its native parts use.
 
 ## מבנה המאגר
 

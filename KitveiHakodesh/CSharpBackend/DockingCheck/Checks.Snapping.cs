@@ -182,7 +182,8 @@ namespace DockingCheck
                     Rectangle before = Frame(target);
                     DropOnButton(moved, target, side);
                     CheckPlace("B: " + side + " of a floating window, that half", moved, Half(side));
-                    CheckUnmoved("B: the floating window stays (" + side + ")", target, before);
+                    // Docking (users, 2026-12-22): the window dropped beside takes the other half.
+                    CheckPlace("B: the floating window takes the other half (" + side + ")", target, Half(side == "Right" ? "Left" : "Right"));
                 });
             Scenario("B beside a snapped window", () =>
             {
@@ -200,7 +201,8 @@ namespace DockingCheck
                 Drag(moved, new Point(_work.Left + (int)(_work.Width * 0.75), _work.Top + (int)(_work.Height * 0.4)));
                 DropOnButton(moved, target, "Bottom");
                 CheckPlace("B: below a full-height window, its lower half", moved, Rectangle.FromLTRB(own.Left, own.Top + own.Height / 2, own.Right, own.Bottom));
-                CheckUnmoved("B: the full-height window stays", target, own);
+                // Docking: a full-height window split in two keeps its upper half.
+                CheckPlace("B: the full-height window keeps its upper half", target, Rectangle.FromLTRB(own.Left, own.Top, own.Right, own.Top + own.Height / 2));
             });
             if (_mode == "mimic") { Report.Skip("B: a layout Windows made", "Windows' snap is off in this run"); return; }
             Scenario("B a layout Windows made", () =>

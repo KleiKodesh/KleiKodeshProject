@@ -191,7 +191,8 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         {
             for (int restart = 0; ; restart++)
             {
-                string? etag = await ProbeRangeETagAsync(asset, cancellationToken).ConfigureAwait(false);
+                string? etag = await ProbeRangeETagAsync(asset, record.DoneChunks is { Count: > 0 }, cancellationToken)
+                    .ConfigureAwait(false);
                 if (etag == null) return false;
 
                 int chunkCount = (int)((asset.Size + ChunkBytes - 1) / ChunkBytes);
@@ -283,7 +284,11 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
 
         /// <summary>The strong ETag of a 206 answer to a one-byte range, or null when the server
         /// cannot serve guarded ranges of this exact file.</summary>
-        private async Task<string?> ProbeRangeETagAsync(SeforimLibraryReleaseAsset asset, CancellationToken cancellationToken)
+        /// <param name="keepsSlices">Slices are already written: a server that stays busy or answers with an error (an
+        /// expired link, 403 / 404) fails the download, the part kept for the next try, instead of falling back to one
+        /// stream, which would throw those slices away. Only a server that truly cannot serve guarded ranges of this
+        /// file (a whole body, another size, no strong ETag) still falls back.</param>
+        private async Task<string?> ProbeRangeETagAsync(SeforimLibraryReleaseAsset asset, bool keepsSlices, CancellationToken cancellationToken)
         {
             for (int attempt = 1; ; attempt++)
             {
@@ -295,6 +300,15 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                     stall.CancelAfter(StallTimeout);
                     using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stall.Token)
                         .ConfigureAwait(false);
+                    // A busy or failing server says nothing about ranges: tried again, so a resumable part is not
+                    // thrown away for the one-stream path.
+                    if (IsRetryStatus(response.StatusCode))
+                    {
+                        if (attempt >= MaxAttempts && !keepsSlices) return null;
+                        throw new HttpRequestException($"range probe: {(int)response.StatusCode}", null, response.StatusCode);
+                    }
+                    if (keepsSlices && !response.IsSuccessStatusCode)
+                        throw new HttpRequestException($"range probe: {(int)response.StatusCode}", null, response.StatusCode);
                     if (response.StatusCode != HttpStatusCode.PartialContent) return null;
                     if (response.Content.Headers.ContentRange?.Length != asset.Size) return null;
                     return response.Headers.ETag is { IsWeak: false } strong ? strong.ToString() : null;
@@ -370,6 +384,10 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             ex is HttpRequestException
             || (ex is OperationCanceledException && !userCancel.IsCancellationRequested)
             || (ex is IOException && ex.InnerException is System.Net.Sockets.SocketException);
+
+        private static bool IsRetryStatus(HttpStatusCode status) =>
+            status is HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable
+                or HttpStatusCode.GatewayTimeout or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests;
 
         private static long LengthOf(string path)
         {

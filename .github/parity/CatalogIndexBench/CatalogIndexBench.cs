@@ -29,7 +29,7 @@ for (int run = 1; run <= runs; run++)
     Console.WriteLine($"BUILD run {run}: {sw.Elapsed.TotalSeconds:F1}s, {docs} docs, index {bytes / (1024 * 1024)} MB");
     Console.WriteLine($"STAGES run {run}: {index.LastBuildStages}");
     // Set only when the workflow patched the engine checkout (patch_engine_timing.py).
-    var writerType = typeof(SeforimSearch.Engine.DocumentsWriter);
+    var writerType = typeof(global::KitveiHakodesh.Search.DocumentsWriter);
     long Ticks(string name) => (long)(writerType.GetField(name)?.GetValue(null) ?? 0L);
     double Sec(long t) => t / (double)Stopwatch.Frequency;
     Console.WriteLine($"ENGINE run {run}: C# serialization {Sec(Ticks("BenchSerializeTicks")):F1}s, native add {Sec(Ticks("BenchNativeTicks")):F1}s, wire {Ticks("BenchWireBytes") / (1024 * 1024)} MB");
@@ -38,7 +38,7 @@ for (int run = 1; run <= runs; run++)
     if (writerType.GetField("BenchWireHash")?.GetValue(null) is IncrementalHash hash)
         Console.WriteLine($"WIREHASH run {run}: {Convert.ToHexString(hash.GetHashAndReset())}");
     // Set only by patch_engine_deep_timing.py: time spent interning strings in DocumentBatch.
-    var batchType = typeof(SeforimSearch.Engine.DocumentBatch);
+    var batchType = typeof(global::KitveiHakodesh.Search.DocumentBatch);
     if (batchType.GetField("BenchStringIdTicks") is { } internTicks && batchType.GetField("BenchStringIdCalls") is { } internCalls)
     {
         Console.WriteLine($"INTERN run {run}: {Sec((long)internTicks.GetValue(null)!):F1}s in {(long)internCalls.GetValue(null)!} string lookups");

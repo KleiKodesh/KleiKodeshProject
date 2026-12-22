@@ -39,7 +39,7 @@
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
     <!-- The full-text index: Index\FtsSeforimIndex.cs over SeforimLibrarySearchEngine (tantivy),
          which replaced FtsLib's SQLite FTS5 index on 2026-12-02. -->
-    <ProjectReference Include="..\..\SeforimLibrarySearchEngine\engine\bindings\csharp\SeforimSearch.Engine\SeforimSearch.Engine.csproj" />
+    <ProjectReference Include="..\..\SeforimLibrarySearchEngine\kitveihakodesh\lib\KitveiHakodesh.Search.csproj" />
   </ItemGroup>
 
   <!-- ZstdSharp.Port and the net48 Microsoft.VisualBasic reference used to live here for the

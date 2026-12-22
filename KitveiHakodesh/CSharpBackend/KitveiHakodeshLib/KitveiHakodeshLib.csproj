@@ -345,8 +345,8 @@
     <KhsPublishInput Include="$(KhsCSharpBackend)\FtsLib-Csharp\FtsLib\**\*.cs;$(KhsCSharpBackend)\FtsLib-Csharp\FtsLib\**\*.csproj"
                      Exclude="$(KhsCSharpBackend)\FtsLib-Csharp\FtsLib\bin\**;$(KhsCSharpBackend)\FtsLib-Csharp\FtsLib\obj\**" />
     <!-- The folder indexes' engine and PDF text wrappers (submodules); a new pin also brings another native DLL. -->
-    <KhsPublishInput Include="$(KhsCSharpBackend)\SeforimLibrarySearchEngine\engine\bindings\csharp\SeforimSearch.Engine\**\*.cs;$(KhsCSharpBackend)\SeforimLibrarySearchEngine\engine\bindings\csharp\SeforimSearch.Engine\**\*.csproj"
-                     Exclude="$(KhsCSharpBackend)\SeforimLibrarySearchEngine\engine\bindings\csharp\SeforimSearch.Engine\bin\**;$(KhsCSharpBackend)\SeforimLibrarySearchEngine\engine\bindings\csharp\SeforimSearch.Engine\obj\**" />
+    <KhsPublishInput Include="$(KhsCSharpBackend)\SeforimLibrarySearchEngine\kitveihakodesh\lib\**\*.cs;$(KhsCSharpBackend)\SeforimLibrarySearchEngine\kitveihakodesh\lib\**\*.csproj"
+                     Exclude="$(KhsCSharpBackend)\SeforimLibrarySearchEngine\kitveihakodesh\lib\**\bin\**;$(KhsCSharpBackend)\SeforimLibrarySearchEngine\kitveihakodesh\lib\**\obj\**" />
     <!-- FtsLib's search-expansion artifact ships with the service as Content. -->
     <KhsPublishInput Include="$(KhsCSharpBackend)\FtsLib-Csharp\SearchExpansion\**\*.db" />
     <KhsPublishInput Include="$(KhsCSharpBackend)\DocConvertLib\**\*.cs;$(KhsCSharpBackend)\DocConvertLib\**\*.csproj"

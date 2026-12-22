@@ -81,6 +81,8 @@ for (int i = 0; i < args.Length; i++)
         case "--line-phrase-selftest": return KitveiHakodeshService.Tests.LinePhraseMatchCheck.Run(args[++i]) == 0 ? 0 : 1;
         case "--semantic-catalog-parity": return KitveiHakodeshService.Tests.SemanticCatalogParityCheck.Run(i + 1 < args.Length ? args[++i] : KitveiHakodeshService.Tests.SemanticCatalogParityCheck.DefaultCases) == 0 ? 0 : 1;
         case "--semantic-pack-selftest": return KitveiHakodeshService.Tests.SemanticPackCheck.Run() == 0 ? 0 : 1;
+        case "--combined-search-selftest": return KitveiHakodeshService.Tests.CombinedSearchCheck.Run() == 0 ? 0 : 1;
+        case "--combined-search-live": return KitveiHakodeshService.Tests.CombinedSearchCheck.Live(args[++i], args[++i]) == 0 ? 0 : 1;
         case "--userspace-selftest": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Run() == 0 ? 0 : 1;
         case "--userspace-bench": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Bench(args[++i], args[++i], args.Skip(i + 1).ToArray());
         case "--files-golden": return KitveiHakodeshService.Tests.FilesGoldenRig.Run(args[++i], args[++i], args[++i]);
@@ -102,6 +104,8 @@ for (int i = 0; i < args.Length; i++)
         case "--personal-books-selftest": return KitveiHakodeshService.Tests.PersonalBooksMergeCheck.Run() == 0 ? 0 : 1;
         case "--notesbook-selftest": return KitveiHakodeshService.Tests.NotesBookCheck.Run() == 0 ? 0 : 1;
         case "--fts-scope-selftest": return KitveiHakodeshService.Tests.FtsSelectionScopeCheck.Run() == 0 ? 0 : 1;
+        case "--fts-shared-selftest": return KitveiHakodeshService.Tests.FtsSharedFolderCheck.Run() == 0 ? 0 : 1;
+        case "--fts-shared-child": return KitveiHakodeshService.Tests.FtsSharedFolderCheck.Child(args.Skip(i + 1).ToArray());
         case "--index-order-selftest": return KitveiHakodeshService.Tests.IndexBookOrderCheck.Run() == 0 ? 0 : 1;
         case "--index-order-probe": return KitveiHakodeshService.Tests.IndexBookOrderCheck.Probe(args[++i]);
         case "--library-selftest": return KitveiHakodeshService.Tests.SeforimLibraryDownloadCheck.SelfTest() == 0 ? 0 : 1;
@@ -1072,8 +1076,8 @@ return failures == 0 ? 0 : 1;
 static void CommitCatalogPayload(string dir, string? payload, bool fresh)
 {
     using var index = fresh
-        ? SeforimSearch.Engine.DocumentsIndex.Create(dir, "{\"fields\":[{\"name\":\"n\",\"type\":\"u64\",\"fast\":true}]}")
-        : SeforimSearch.Engine.DocumentsIndex.Open(dir);
+        ? global::KitveiHakodesh.Search.DocumentsIndex.Create(dir, "{\"fields\":[{\"name\":\"n\",\"type\":\"u64\",\"fast\":true}]}")
+        : global::KitveiHakodesh.Search.DocumentsIndex.Open(dir);
     using var writer = index.OpenWriter(16L * 1024 * 1024, 1);
     writer.Add("[{\"n\":1}]");
     writer.Commit(payload);

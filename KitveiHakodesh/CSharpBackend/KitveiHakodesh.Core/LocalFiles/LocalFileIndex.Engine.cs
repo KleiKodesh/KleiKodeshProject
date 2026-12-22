@@ -1,6 +1,6 @@
 #nullable enable
 using System.Text;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
 
 namespace KitveiHakodesh.Core.LocalFiles
 {

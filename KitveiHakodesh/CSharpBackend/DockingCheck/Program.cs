@@ -236,6 +236,9 @@ namespace DockingCheck
             }).All(same => same);
         }
 
+        private static bool DockingFillsTheRest(string step)
+            => step == "pair: 1 snapped" || step == "three: 1 snapped" || step == "three: 2 snapped";
+
         public static int Compare()
         {
             int failed = 0, passed = 0, skipped = 0;
@@ -268,6 +271,14 @@ namespace DockingCheck
                             want = Windows11Wants(recorded, want, Screen.PrimaryScreen.WorkingArea);
                         }
                         if (!rows.TryGetValue(step, out string got)) { Line("FAIL", mode, step, "step missing; control " + want); continue; }
+                        // Windows leaves the other windows floating and offers its chooser; our docking snaps
+                        // the window behind into the rest (users, 2026-12-22): only its own snap is compared.
+                        if (DockingFillsTheRest(step))
+                        {
+                            bool first = Bare(got).Split(';')[0].Trim() == Bare(want).Split(';')[0].Trim();
+                            Line(first ? "PASS" : "FAIL", mode, step, got + " (docking fills the rest; control: " + want + ")");
+                            continue;
+                        }
                         bool places = byWindows11 ? SamePlaces(got, want) : Bare(got) == Bare(want);
                         // The mimic's windows are never snapped for Windows: only their places count.
                         bool same = mode == "mimic" || byWindows11 ? places : got == want;

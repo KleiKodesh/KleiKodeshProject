@@ -212,10 +212,9 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// Identifies the build generation that currently owns the status fields. Bumped by
     /// every reset, so a build cancelled by that reset can be recognised as STALE.
     ///
-    /// This is what makes a zombie build harmless. DoReset waits only 30s for the old
-    /// build to unwind; past that it deletes the directory anyway (documented, and the
-    /// right call — a build wedged on a merge must not block the reset forever). But the
-    /// zombie is still running, and its progress callbacks re-marked _isReady while its
+    /// This is what makes a zombie build harmless. DoReset once waited only 30s for the old
+    /// build to unwind and then deleted the directory anyway (it now waits until the build
+    /// has ended, see DoReset). The zombie was still running, and its progress callbacks re-marked _isReady while its
     /// finally cleared _isIndexing — over the NEW build's state. The reset then looked
     /// finished while the index was a half-deleted directory, so EnsureIndexing early-
     /// returned on _isReady and searched a corpus that was not there. Background-priority
@@ -255,6 +254,70 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     private Timer? _notReadyRetry;
     private string? _lastNotReadyReason;
     private static readonly TimeSpan NotReadyRetryDelay = TimeSpan.FromMinutes(1);
+
+    /// <summary>One-shot retry of EnsureIndexing while another program (another copy of the app
+    /// sharing the index folder) holds the folder's update lock: the build or stale-index reset
+    /// waits for it, searches go on over the index as it is. Searches and status polls also retry.</summary>
+    private Timer? _busyRetry;
+
+    /// <summary>One-shot retry of EnsureIndexing after Prepare could not read the database (see
+    /// EnsureIndexing): the index is verified then.</summary>
+    private Timer? _unreadableRetry;
+    private static readonly TimeSpan BusyRetryDelay = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long DoReset waits between tries while another program updates the folder.</summary>
+    private static readonly TimeSpan ResetBusyRetryDelay = TimeSpan.FromSeconds(2);
+
+    /// <summary>A build is still needed although the index is searchable (ready): this app's build
+    /// found the folder busy, or another program left the index unfinished. EnsureIndexing then
+    /// checks the index again instead of returning at "ready".</summary>
+    private bool _buildPending;
+
+    /// <summary>This app's stamp and another program's, when that program's commit of a different
+    /// library or index settings asked for a check of the index (see OnCommittedElsewhere); cleared
+    /// by the check (EnsureIndexing).</summary>
+    private (string Ours, string Theirs)? _foreignCheck;
+
+    /// <summary>The pair of <see cref="_foreignCheck"/> for which this app last rebuilt the index.
+    /// The same pair again means the two programs rebuild the folder over each other.</summary>
+    private (string Ours, string Theirs)? _foreignRebuildPair;
+
+    /// <summary>Under _lock: drops an engine opened with another book order or set of extra
+    /// libraries than the coordinator's now (the next use opens one with these).</summary>
+    private void DropEngineIfSettingsChanged()
+    {
+        if (_engine != null && (_engine.BookOrder != _bookOrder
+                                || !SeforimDbFtsLibrarySet.SameLibraries(_engine.AdditionalLibraries, _libraries)))
+        {
+            _engine.Invalidate();
+            _engine = null;
+        }
+    }
+
+    /// <summary>Under _lock: another program keeps rebuilding the shared index folder from a
+    /// different library or settings; reported as failed (no build until the next start).</summary>
+    private void FailSharedWithOtherLibrary()
+    {
+        _log(FtsIndexLogLevel.Error,
+            "FTS: another program keeps rebuilding this index folder from a different library or index settings"
+            + " - give each program its own index folder; not rebuilding again this session", null);
+        _isReady = false;
+        _buildFailed = true;
+        _buildPending = false;
+        _buildStarted = true;   // latched: no build until the next start
+        _isIndexing = false;
+        NotifyProgress();
+    }
+
+    private void RetryWhenNotBusy()
+    {
+        lock (_lock)
+        {
+            if (_shuttingDown) return;
+            _busyRetry ??= new Timer(_ => { lock (_lock) _busyRetry = null; EnsureIndexing(); },
+                                     null, BusyRetryDelay, Timeout.InfiniteTimeSpan);
+        }
+    }
 
     /// <summary>True from the moment a reset is accepted until its wipe-and-rebuild has been
     /// handed off. Guards against a second reset stacking on the first — see ResetIndex.</summary>
@@ -296,6 +359,13 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             if (_isIndexing || !_sessions.IsEmpty || _activeOneShotSearches > 0) return false;
             bool released = _engine?.IsOpen == true;
             _engine?.Invalidate();
+            // Another program's commits are noticed only by an open engine (each reload): while it
+            // is released one could land unseen, so the next search checks the index once (Prepare).
+            if (released && _isReady && !_external && !_buildFailed)
+            {
+                _buildPending = true;
+                _buildStarted = false;
+            }
             return released;
         }
     }
@@ -308,7 +378,85 @@ public sealed partial class SeforimDbFtsIndexCoordinator
 
     private SeforimDbFtsEngine GetEngine()
     {
-        lock (_lock) { return _engine ??= new SeforimDbFtsEngine(_indexPath, _dbPath!, _bookOrder, _libraries); }
+        lock (_lock)
+        {
+            if (_engine == null)
+            {
+                // An index handed to the host (FTS_INDEX_PATH) is not ours: opened read-only.
+                var engine = new SeforimDbFtsEngine(_indexPath, _dbPath!, _bookOrder, _libraries, readOnly: _external);
+                engine.CommittedElsewhere += record => OnCommittedElsewhere(engine, record);
+                _engine = engine;
+            }
+            return _engine;
+        }
+    }
+
+    /// <summary>
+    /// A search saw a commit another program (another copy of the app sharing the folder) made to
+    /// the index. Unless it is a finished build of this app's library (trusted), the index is
+    /// checked again: EnsureIndexing (Prepare: the stamps and the commit's own record) resumes a
+    /// build of this library once the folder is free, and resets anything else - an index of
+    /// another library or index settings, one emptied, one left unfinished - searches going on
+    /// meanwhile over what is searchable. Off the searching thread. Two programs pointing one
+    /// index folder at different libraries would rebuild it over each other forever: when the same
+    /// pair of libraries comes back after this app rebuilt it once, the index is reported failed.
+    /// </summary>
+    private void OnCommittedElsewhere(SeforimDbFtsEngine engine, FtsLib.Index.CommitRecord record)
+    {
+        if (_external || _shuttingDown) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                // this app's own build or reset holds the folder: its own commits are what it shows
+                lock (_lock) { if (!ReferenceEquals(engine, _engine) || _buildTask is { IsCompleted: false } || _resetInFlight) return; }
+
+                // An extra library added or removed meanwhile changes this app's stamp (as in RebuildIfDbChanged).
+                var libraries = SeforimDbFtsLibrarySet.Current();
+                lock (_lock)
+                {
+                    if (!SeforimDbFtsLibrarySet.SameLibraries(libraries, _libraries))
+                    {
+                        _libraries = libraries;
+                        _indexer = null;
+                    }
+                }
+                string? current = null;
+                try { current = Indexer.CurrentStamp(); }
+                catch (KitveiHakodesh.Core.SeforimDb.SeforimDbUnreadableException) { }   // cannot tell now: checked below
+
+                if (current != null && record.IsBuild && record.Complete
+                    && string.Equals(record.Source, current, StringComparison.OrdinalIgnoreCase))
+                {
+                    lock (_lock) DropEngineIfSettingsChanged();   // a library set that changed: the engine reads the new one
+                    return;   // a finished build of this library: trusted
+                }
+
+                string? change = current != null && record.Source != null
+                    ? KitveiHakodesh.Core.SeforimDb.SeforimDbContentFingerprint.DescribeChange(record.Source, current)
+                    : null;
+                bool searchable = engine.HasSearchableLines();
+                lock (_lock)
+                {
+                    // again, together with the changes: a build, reset or another check may have
+                    // started meanwhile
+                    if (!ReferenceEquals(engine, _engine) || _buildTask is { IsCompleted: false } || _resetInFlight || _buildFailed) return;
+                    if (change != null)
+                    {
+                        if (_foreignCheck != (current!, record.Source!))
+                            _log(FtsIndexLogLevel.Warning, "FTS: another program committed an index of a different library or index settings: " + change, null);
+                        _foreignCheck = (current!, record.Source!);
+                    }
+                    _buildPending = true;
+                    _buildStarted = false;
+                    // emptied, or another library's lines (its ids are not this database's): not served
+                    if (!searchable || change != null) _isReady = false;
+                }
+                NotifyProgress();
+                EnsureIndexing();
+            }
+            catch (Exception ex) { _log(FtsIndexLogLevel.Error, "FTS: checking another program's commit failed", ex); }
+        });
     }
 
     /// <summary>
@@ -334,10 +482,10 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// </summary>
     public void EnsureIndexing()
     {
-        if (!HasDb || _isReady || _shuttingDown) return;
+        if (!HasDb || (_isReady && !_buildPending) || _shuttingDown) return;
         lock (_lock)
         {
-            if (_isReady || _shuttingDown) return;
+            if ((_isReady && !_buildPending) || _shuttingDown) return;
 
             // The index is still being carried over: touch nothing; FinishIndexMove calls back.
             if (_movingIndex) return;
@@ -373,6 +521,10 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             // the progress file on the next service start.
             if (_buildStarted) return;
 
+            // Another program holds the folder, or the database could not be read: the retry timer
+            // comes back (no Prepare and no log line on every search meanwhile).
+            if (_busyRetry != null || _unreadableRetry != null) return;
+
             // Another app may be writing the database right now (an Otzaria update, a Zayit
             // reinstall). Comparing stamps against a half-written file would wipe the index
             // and rebuild from half a library. Wait, without latching, and try again.
@@ -384,8 +536,9 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 // Meanwhile serve a COMPLETED index if there is one, as the catalog index does.
                 // Its provenance is checked once the file is ready: the DB-change watcher keeps
                 // re-checking an update in progress, and RebuildIfDbChanged wipes it if stale.
-                if (Indexer.HasCompletedIndex()) _isReady = true;
-                else
+                // (not while another program's commit of a different library is still to be checked)
+                if (_foreignCheck == null && Indexer.HasCompletedIndex()) _isReady = true;
+                if (!_isReady || _buildPending)
                     _notReadyRetry ??= new Timer(_ => { _notReadyRetry = null; EnsureIndexing(); },
                                                  null, NotReadyRetryDelay, Timeout.InfiniteTimeSpan);
                 return;
@@ -407,20 +560,61 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             }
             catch (Exception ex) { _log(FtsIndexLogLevel.Debug, "FTS trial folder not removed yet", ex); }
 
+            // Another program sharing the folder rebuilt it from a different library or index
+            // settings, after this app rebuilt it over the same program's index once already: they
+            // would rebuild it over each other forever. Reported instead (until the next start).
+            if (_foreignCheck is { } foreign && _foreignRebuildPair == foreign)
+            {
+                _foreignCheck = null;
+                FailSharedWithOtherLibrary();
+                return;
+            }
+
+            // The engine carries the book order and extra libraries it reads: one opened before
+            // they changed (another program's commit noticed a new library set, a change during a
+            // reset that waited) must not build or search under the new stamp.
+            DropEngineIfSettingsChanged();
+
             SeforimDbFtsIndexPlan plan;
             try
             {
                 plan = Indexer.Prepare();
             }
+            catch (SeforimDbFtsIndexLockedException ex)
+            {
+                // Another program updates the folder (a stale index cannot be reset now, or it is
+                // being replaced): nothing changed; searches go on over what is there; try again.
+                _log(FtsIndexLogLevel.Information, "FTS: the index is being updated by another program - will retry", ex);
+                _engine?.Invalidate();
+                _buildPending = true;
+                RetryWhenNotBusy();
+                return;
+            }
             catch (Exception ex)
             {
-                _log(FtsIndexLogLevel.Error, "FTS stale-index wipe failed", ex);
+                // A wipe that failed half-way (a file held open elsewhere a moment): not served,
+                // tried again shortly.
+                _log(FtsIndexLogLevel.Error, "FTS stale-index wipe failed - will retry", ex);
+                _engine?.Invalidate();
+                _isReady = false;
+                _buildPending = true;
+                RetryWhenNotBusy();
                 return;
             }
 
             if (plan.DbUnreadable)
+            {
+                // Cannot compare with the database now: a completed index is served unverified
+                // (one already served stays served); nothing is built from a database that cannot be
+                // read; checked again shortly (a quiet app too).
                 _log(FtsIndexLogLevel.Warning,
                     "FTS: seforim DB could not be read right now — keeping the existing index unverified", null);
+                if (plan.IsReady && !_isReady) { _isReady = true; WarmBookPositionsInBackground(); }
+                _buildPending = true;
+                _unreadableRetry ??= new Timer(_ => { lock (_lock) _unreadableRetry = null; EnsureIndexing(); },
+                                               null, NotReadyRetryDelay, Timeout.InfiniteTimeSpan);
+                return;
+            }
 
             if (plan.KeptUnverifiableCompletedIndex)
                 _log(FtsIndexLogLevel.Information,
@@ -428,12 +622,25 @@ public sealed partial class SeforimDbFtsIndexCoordinator
 
             if (plan.WipedStaleState)
                 _engine?.Invalidate(); // never let an already-open engine answer over the wiped directory
+            _foreignCheck = null;
+            if (plan.WipedSource != null && plan.CurrentStamp != null)
+            {
+                // The index emptied was built from another library or settings: the same pair once
+                // more means two programs rebuild this folder over each other.
+                if (_foreignRebuildPair == (plan.CurrentStamp, plan.WipedSource))
+                {
+                    FailSharedWithOtherLibrary();
+                    return;
+                }
+                _foreignRebuildPair = (plan.CurrentStamp, plan.WipedSource);
+            }
 
             // A completed service-owned build against the CURRENT DB → ready, no rebuild.
             if (plan.IsReady)
             {
                 _isReady = true;
                 _buildStarted = true;
+                _buildPending = false;
                 WarmBookPositionsInBackground();
                 return;
             }
@@ -442,6 +649,10 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             _pendingBuildReason = null;
 
             _buildStarted = true;
+            _buildPending = false;
+            // Not ready until the build has looked: the index may have just been emptied (here, or
+            // by another program). RunBuild sets it again at once when the index has lines.
+            _isReady = false;
             _isIndexing = true;
             _buildFailed = false;   // a fresh attempt clears the terminal failure state
             _buildCts = new CancellationTokenSource();
@@ -458,7 +669,15 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     {
         try
         {
-            var engine = GetEngine();
+            // the engine and the indexer (its stamp) for the same book order and library set
+            SeforimDbFtsEngine engine;
+            SeforimDbFtsIndexer indexer;
+            lock (_lock)
+            {
+                DropEngineIfSettingsChanged();
+                engine = GetEngine();
+                indexer = Indexer;
+            }
 
             // Everything mechanical about a build — the at-start and at-completion stamps, the
             // resume state, the write-lock retry, background priority, the force merge and
@@ -466,8 +685,10 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             // What stays here is this host's own bookkeeping: the generation guard that stops a
             // superseded build writing over the one that replaced it, and the progress fields
             // the RPC stream reads.
-            // Existing segments (resume) are already searchable.
-            if (IsCurrentBuild(generation) && SegmentsExist()) _isReady = true;
+            // Lines already in the index (a resume) are searchable. An index just emptied for a
+            // rebuild has its files but no line: not yet.
+            // (Another program having emptied the index makes a "ready" one not ready any more.)
+            if (IsCurrentBuild(generation)) _isReady = engine.HasSearchableLines();
 
             _log(FtsIndexLogLevel.Information, $"FTS build starting — index={_indexPath}", null);
 
@@ -476,7 +697,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             int lastLoggedStep = -1;
             var buildClock = System.Diagnostics.Stopwatch.StartNew();
 
-            bool ok = Indexer.Build(
+            bool ok = indexer.Build(
                 engine,
                 // Core's own count, so the status stream reports a real total even on a corpus
                 // too small to produce a single line tick.
@@ -486,13 +707,13 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 },
                 onProgress: (indexed, totalLines) =>
                 {
-                    // A reset that gave up waiting for this build leaves it running; its
+                    // A reset supersedes this build while it may still be unwinding; its
                     // progress must not be written over the new build's state.
                     if (!IsCurrentBuild(generation)) return;
                     if (totalLines <= 0) return;
                     _pct = Math.Min(99.9, indexed * 100.0 / totalLines);
                     _processed = (int)Math.Min(indexed, int.MaxValue);
-                    if (!_isReady && SegmentsExist()) _isReady = true; // first segment → searchable
+                    if (!_isReady && engine.HasSearchableLines()) _isReady = true; // first lines → searchable
                     NotifyProgress();
                     int step = (int)(_pct / 5);
                     if (step > lastLoggedStep)
@@ -505,7 +726,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 onSegmentFlushed: () =>
                 {
                     if (!IsCurrentBuild(generation)) return; // see onProgress
-                    if (!_isReady && SegmentsExist()) _isReady = true;
+                    if (!_isReady && engine.HasSearchableLines()) _isReady = true;
                     NotifyProgress();
                 },
                 onMergeProgress: (done, expected) =>
@@ -552,16 +773,27 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         }
         catch (SeforimDbFtsIndexLockedException ex)
         {
-            // Retries exhausted — the write lock is still held (unusually long-lived prior
-            // instance, or a genuinely concurrent writer). Re-arm the build latch so a later
+            // Retries exhausted — the folder's update lock is still held (a slow-exiting prior
+            // instance, or another program sharing the folder updating it). Re-arm the build latch so a later
             // EnsureIndexing() (search / status poll / next start) can resume, rather than
             // abandoning the index permanently and leaving every restart to re-resume a
             // never-finishing build.
-            _log(FtsIndexLogLevel.Warning, "FTS index write-lock still held after retries — will resume later", ex);
+            _log(FtsIndexLogLevel.Warning, "FTS index is being updated by another program (update lock held after retries) — will resume later", ex);
             // Only if this build still owns the state: re-arming a latch that a concurrent
             // reset is holding on purpose would let a search's EnsureIndexing start a build
-            // into the directory that reset is still deleting.
-            lock (_lock) { if (IsCurrentBuild(generation)) _buildStarted = false; }
+            // into the index that reset is still emptying.
+            // Pending: EnsureIndexing must not stop at "ready" (the index may be searchable, unfinished).
+            // Searches go on over the index as it is; a quiet app retries on its own too (the timer
+            // armed in the same lock, so no EnsureIndexing in between starts a second build).
+            lock (_lock)
+            {
+                if (IsCurrentBuild(generation))
+                {
+                    _buildStarted = false;
+                    _buildPending = true;
+                    RetryWhenNotBusy();
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -619,16 +851,27 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         // comparable; both answer "not stale" so a live index is never wiped over them.
         string? staleBecause;
         try { staleBecause = Indexer.WhyIndexIsStale(); } catch { return false; }
-        if (staleBecause == null) return false;
+        if (staleBecause == null)
+        {
+            lock (_lock) DropEngineIfSettingsChanged();   // a library set that changed: the engine reads the new one
+            return false;
+        }
 
-        ResetIndex("changed while running: " + staleBecause); // cancels the in-flight build, wipes, re-arms, and rebuilds
+        // cancels the in-flight build, wipes, re-arms, and rebuilds - unless, once the folder is
+        // free, the index is by now a finished build of this database (another copy of the app
+        // sharing the folder rebuilt it first)
+        ResetIndex("changed while running: " + staleBecause, onlyIfStale: true);
         return true;
     }
 
     /// <summary>Wipe the FTS index and rebuild it from scratch (dev "reset search index").
     /// Runs on a background thread and returns immediately — progress is streamed.</summary>
     /// <param name="reason">Why, for the log and the status (<see cref="LastBuildReason"/>).</param>
-    public void ResetIndex(string reason = "reset requested")
+    public void ResetIndex(string reason = "reset requested") => ResetIndex(reason, onlyIfStale: false);
+
+    /// <param name="onlyIfStale">The reset is because the index went stale: kept when, once the
+    /// folder's update lock is held, it is a finished build of the current database.</param>
+    private void ResetIndex(string reason, bool onlyIfStale)
     {
         if (_external) return; // an externally-supplied index (FTS_INDEX_PATH) isn't ours to wipe
         if (_shuttingDown) return; // a late watcher callback must not wipe the index on the way out
@@ -644,10 +887,13 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         {
             if (_resetInFlight)
             {
+                // an explicit reset during a stale-only one: that one empties the index whatever it finds
+                if (!onlyIfStale) _resetOnlyIfStale = false;
                 _log(FtsIndexLogLevel.Information, "FTS reset already in progress — ignoring the duplicate request", null);
                 return;
             }
             _resetInFlight = true;
+            _resetOnlyIfStale = onlyIfStale;
             _pendingBuildReason = reason;
         }
 
@@ -664,7 +910,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         {
             // Supersede the running build FIRST: from here its callbacks and its finally
             // are recognised as stale and stop writing these fields, so the state set
-            // below cannot be clobbered by a build that outlives DoReset's 30s wait.
+            // below cannot be clobbered by a superseded build still unwinding.
             _buildGeneration++;
             _isReady = false;
             _isIndexing = true;
@@ -686,26 +932,26 @@ public sealed partial class SeforimDbFtsIndexCoordinator
 
     private void DoReset()
     {
+        bool resetSkipped = false, explicitAfterSkip = false;
         // A reset asked for while the index is still arriving waits for it: wiping the folder now
         // would delete a half-copied index (this runs on a background thread, never a request's).
         try { _indexMove?.Wait(); }
         catch (Exception ex) { _log(FtsIndexLogLevel.Warning, "FTS reset: the index move had failed", ex); }
         try
         {
-            // 1) Stop the running build (its `using IndexWriteLock` releases on return) and wait.
+            // 1) Stop the running build (its update lock hold releases on return) and wait.
             Task? build;
             lock (_lock)
             {
                 _buildCts?.Cancel();
                 build = _buildTask;
             }
-            // The build MUST be gone before the directory is deleted, and the wait therefore
-            // escalates instead of expiring. Deleting under a live build is not merely untidy:
-            // Directory.Delete removes write.lock itself, so the zombie's OS lock stops
-            // excluding anything and the rebuild happily takes a FRESH lock on the same
-            // directory — two writers, interleaved segment writes, a corrupt index. (The
-            // 30s cap that used to sit here is what made that reachable; a build wedged on a
-            // long merge simply outlived it.)
+            // The build MUST be gone before the index is emptied, and the wait therefore
+            // escalates instead of expiring: this process's builds share one update-lock hold,
+            // so only the wait keeps a zombie build from writing beside the rebuild — two
+            // writers, interleaved segment writes, a corrupt index. (The 30s cap that used to
+            // sit here is what made that reachable; a build wedged on a long merge simply
+            // outlived it.)
             //
             // A cancelled build unwinds in seconds: BuildIndex observes the token between
             // lines and IndexWriter.Dispose drains the flush+merge pipeline. Waiting the
@@ -718,7 +964,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 if (!build.Wait(TimeSpan.FromSeconds(30)))
                     _log(FtsIndexLogLevel.Warning,
                         "FTS reset: the cancelled build has not unwound after 30s (likely a long merge) — "
-                        + "still waiting; the index directory cannot be deleted while it writes", null);
+                        + "still waiting; the index cannot be emptied while it writes", null);
                 // Unconditional: returns at once when the wait above already completed, and
                 // surfaces a build that ended in a fault rather than by cancellation.
                 try { build.Wait(); }
@@ -728,7 +974,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             // 2) Cancel in-flight search sessions so nothing keeps reading the old segments, then WAIT
             //    for them to unwind. Cancelling is not releasing: a search that is mid-fetch still
             //    holds its lease on the segment files, and deleting the directory under it is exactly
-            //    what produces the "could not delete" path below. Every session removes itself in its
+            //    what produces the "could not empty" path below. Every session removes itself in its
             //    own finally, so an empty dictionary means every reader has let go.
             // ObjectDisposedException: that session finished and disposed its CTS while we were
             // iterating — it is already gone, which is the state we are asking for.
@@ -736,22 +982,25 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             {
                 try { kv.Value.Cts.Cancel(); } catch (ObjectDisposedException) { }
             }
-            for (int i = 0; i < 50 && !_sessions.IsEmpty; i++) Thread.Sleep(100); // bounded: up to 5s
-            if (!_sessions.IsEmpty)
+            // One-shot searches too: the engine is closed below.
+            for (int i = 0; i < 50 && (!_sessions.IsEmpty || Volatile.Read(ref _activeOneShotSearches) > 0); i++) Thread.Sleep(100); // bounded: up to 5s
+            bool searchesLeft = !_sessions.IsEmpty || Volatile.Read(ref _activeOneShotSearches) > 0;
+            if (searchesLeft)
                 _log(FtsIndexLogLevel.Warning,
-                    $"FTS reset: {_sessions.Count} search session(s) still unwinding after 5s — deleting anyway", null);
+                    $"FTS reset: {_sessions.Count} search session(s) still unwinding after 5s — emptying the index anyway (in place under them)", null);
             _sessions.Clear();
 
-            // 3) Detach the in-memory state, then delete the directory OUTSIDE the lock. The
-            //    recursive delete of a multi-gigabyte index takes seconds, and holding _lock
-            //    through it (as this used to) blocked every status stream, Status() call, and
-            //    search for the whole delete — they all enter EnsureIndexing, which takes the
-            //    lock. Nothing can repopulate _index while the delete runs: searches bail on
-            //    !_isReady before ever calling GetEngine, and EnsureIndexing is latched out by
-            //    the _buildStarted ResetIndex set.
+            // 3) Detach the in-memory state, then empty the index OUTSIDE the lock. A wipe of a
+            //    multi-gigabyte index takes seconds, and holding _lock through it (as this used
+            //    to) blocked every status stream, Status() call, and search for the whole wipe —
+            //    they all enter EnsureIndexing, which takes the lock. Nothing can repopulate
+            //    _index meanwhile: searches bail on !_isReady before ever calling GetEngine, and
+            //    EnsureIndexing is latched out by the _buildStarted ResetIndex set.
             lock (_lock)
             {
-                _engine?.Invalidate(); // drop the SegmentStore so it holds no file references
+                // Closed now when no search is left (its open lock gone, so the reset wipes the
+                // folder instead of replacing the index in place); else when it is collected.
+                _engine?.Invalidate(close: !searchesLeft);
                 // A fresh engine on next use: it carries the book order, which a SetBookOrder
                 // may just have changed.
                 if (_engine != null && (_engine.BookOrder != _bookOrder ||
@@ -769,12 +1018,40 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 // all, the mirror image of the bug the early flag-setting fixed.
                 _buildFailed = false;
             }
-            try
+            // The engine's create, never a folder delete: with no handle open it wipes the folder;
+            // while another program (another copy of the app) has the index open it replaces the
+            // index in place, so no file is deleted under it. Another program updating the folder:
+            // wait for it (this is a background task; the index is not "ready" meanwhile).
+            for (bool logged = false; ; )
             {
-                if (Directory.Exists(_indexPath))
-                    Directory.Delete(_indexPath, recursive: true);
+                try
+                {
+                    bool onlyIfStale;
+                    lock (_lock) onlyIfStale = _resetOnlyIfStale;   // per try: an explicit reset may arrive meanwhile
+                    if (!Indexer.ResetIndexFolder(onlyIfStale))
+                    {
+                        resetSkipped = true;
+                        _log(FtsIndexLogLevel.Information, "FTS reset: not needed any more - the index is a finished build of this database (another program rebuilt it)", null);
+                    }
+                    break;
+                }
+                catch (SeforimDbFtsIndexLockedException ex)
+                {
+                    if (_shuttingDown)
+                    {
+                        _log(FtsIndexLogLevel.Information, "FTS reset: shutting down while another program updates the index - the index was not reset (the next start checks it again)", ex);
+                        break;
+                    }
+                    if (!logged) _log(FtsIndexLogLevel.Information, "FTS reset: another program is updating the index - waiting for it", ex);
+                    logged = true;
+                    Thread.Sleep(ResetBusyRetryDelay);
+                }
+                catch (Exception ex)
+                {
+                    _log(FtsIndexLogLevel.Error, $"FTS reset: could not empty {_indexPath}", ex);
+                    break;
+                }
             }
-            catch (Exception ex) { _log(FtsIndexLogLevel.Error, $"FTS reset: could not delete {_indexPath}", ex); }
         }
         finally
         {
@@ -795,6 +1072,17 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 _isMerging = false; _mergePassesDone = 0; _mergePassesExpected = 0;
                 _buildTask = null;
                 _buildCts = null;
+                // A busy retry left from before the reset must not hold up the rebuild below,
+                // nor another program's commit seen before it count against the rebuild.
+                _busyRetry?.Dispose();
+                _busyRetry = null;
+                _unreadableRetry?.Dispose();
+                _unreadableRetry = null;
+                _foreignCheck = null;
+                // An explicit reset that arrived after this stale-only one found nothing to do
+                // (it was dropped as a duplicate): run it now.
+                explicitAfterSkip = resetSkipped && !_resetOnlyIfStale;
+                if (resetSkipped) _pendingBuildReason = null;   // no build of that reason follows
                 // Released HERE, before the rebuild is started — not after it. The wipe is
                 // already done, so nothing is left for another reset to race. Holding the
                 // flag across EnsureIndexing instead made RebuildIfDbChanged DROP a real DB
@@ -803,7 +1091,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 // PREVIOUS database, so the new one waited for the next watcher settle.
                 _resetInFlight = false;
             }
-            _log(FtsIndexLogLevel.Information, "FTS index reset — rebuilding from scratch", null);
+            if (!resetSkipped) _log(FtsIndexLogLevel.Information, "FTS index reset — rebuilding from scratch", null);
             EnsureIndexing();
             lock (_lock)
             {
@@ -812,6 +1100,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 if (_buildTask == null) _isIndexing = false;
             }
             NotifyProgress();
+            if (explicitAfterSkip) ResetIndex("reset requested");
         }
     }
 
@@ -826,6 +1115,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     {
         _notReadyRetry?.Dispose();
         _notReadyRetry = null;
+        lock (_lock) { _busyRetry?.Dispose(); _busyRetry = null; _unreadableRetry?.Dispose(); _unreadableRetry = null; }
         Task? build;
         lock (_lock)
         {
@@ -1001,6 +1291,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     {
         if (!HasDb || !_isReady || lineIds.Count == 0 || string.IsNullOrWhiteSpace(query)) return new FtsEvaluateResult();
         if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query)) query = RewriteRelated(query);
+        lock (_lock) _activeOneShotSearches++;   // a reset waits for it before closing the engine
         try
         {
             var terms = new FtsTermTable();
@@ -1011,6 +1302,10 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         {
             _log(FtsIndexLogLevel.Error, "FTS evaluate lines failed", ex);
             throw;
+        }
+        finally
+        {
+            lock (_lock) _activeOneShotSearches--;
         }
     }
 
@@ -1334,6 +1629,9 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// <summary>A reset's reason, carried to the build EnsureIndexing starts after the wipe
     /// (whose own plan would only say "no index yet").</summary>
     private string? _pendingBuildReason;
+
+    /// <summary>The reset in flight is because the index went stale (see ResetIndex).</summary>
+    private bool _resetOnlyIfStale;
 
     private void NoteBuildReason(string reason)
     {
