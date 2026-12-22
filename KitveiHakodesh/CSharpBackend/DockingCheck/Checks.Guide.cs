@@ -343,7 +343,10 @@ namespace DockingCheck
             Wait(1800);
             CloseSnapAssist();
             CheckNothingLeft(c + ": nothing left after the drop on " + spot);
-            CheckUnmoved(c + ": drop on " + spot + ", the target stays", target, over);
+            // Docking (users, 2026-12-22): a floating target takes the other half; Into leaves it.
+            if (spot == "Into") CheckUnmoved(c + ": drop on Into, the target stays", target, over);
+            else CheckPlace(c + ": drop on " + spot + ", the target takes the other half", target,
+                Half(spot == "Left" ? "Right" : spot == "Right" ? "Left" : spot == "Top" ? "Bottom" : "Top"));
             if (spot == "Into")
             {
                 bool joined = tab ? Tabs(target) == 3 && Tabs(source) == 1 : Tabs(target) == 4 && source.IsDisposed;

@@ -382,6 +382,9 @@ namespace KitveiHakodeshLib.AppWindow
             if (window.FormBorderStyle == FormBorderStyle.None || window.WindowState == FormWindowState.Minimized) return false;
             if (Screen.FromHandle(window.Handle).DeviceName != screen.DeviceName) return false;
             if (window.WindowState == FormWindowState.Normal && Placer.IsSnapped(window)) return false;
+            // Only into space no snapped window uses (ours or another program's): never over a layout.
+            Rectangle inside = Rectangle.Inflate(place, -EdgeTolerance, -EdgeTolerance);
+            if (SnappedFramesOn(screen, window).Exists(f => f.IntersectsWith(inside))) return false;
             window.Activate();
             SnapInto(window, place);
             return true;
