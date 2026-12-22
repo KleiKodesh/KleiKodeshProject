@@ -265,8 +265,6 @@ let positionReady = false
 function onMove(source: WindowedScrollerMoveSource) {
   const shown = view.value
   if (!shown) return
-  // overscan rows still waiting for their redraw that came into view: drawn now
-  shown.viewportScrolled()
   reportPage()
   if (!positionReady) return
   const top = shown.topBlock()
