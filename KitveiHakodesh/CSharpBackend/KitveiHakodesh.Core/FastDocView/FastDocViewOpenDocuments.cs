@@ -296,6 +296,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
             bool mirrorMargins = (document as IWordDocumentWithPageSides)?.HasMirrorMargins ?? false;
             bool largerParagraphSpacing = (document as IWordDocumentWithParagraphSpacing)?.UsesLargerParagraphSpacing ?? false;
             int? compatibilityMode = (document as IWordDocumentWithCompatibilityMode)?.WordCompatibilityMode;
+            bool markLineAfterPageBreak = (document as IWordDocumentWithCompatibilityMode)?.HasMarkLineAfterPageBreak ?? false;
             var sections = new List<FastDocViewPageSection>(document.Sections.Count);
             foreach (WordDocumentSection s in document.Sections)
                 sections.Add(new FastDocViewPageSection
@@ -315,6 +316,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
                     HasMirrorMargins = mirrorMargins,
                     UsesLargerParagraphSpacing = largerParagraphSpacing,
                     WordCompatibilityMode = compatibilityMode,
+                    HasMarkLineAfterPageBreak = markLineAfterPageBreak,
                     VerticalAlignment = s.VerticalAlignment.ToString(),
                     PageBorders = PageBordersOf(s.PageBorders),
                     PageFootnotes = document is IWordDocumentWithNoteNumbering notes
