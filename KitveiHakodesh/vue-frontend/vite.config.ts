@@ -1103,6 +1103,9 @@ export default defineConfig({
     ],
   },
   build: {
+    // The speed rig's build (VITE_KH_TEST_HOOKS) writes source maps beside the chunks so its CPU profile names
+    // source files; 'hidden' adds no comment to the JS, so the page itself is the same as a release build's.
+    sourcemap: process.env.VITE_KH_TEST_HOOKS === '1' ? 'hidden' : false,
     // WebView2 is current Chromium: no down-levelling, and top-level await works (src/i18n loads English that way).
     target: 'es2022',
     assetsInlineLimit: Number.MAX_SAFE_INTEGER,

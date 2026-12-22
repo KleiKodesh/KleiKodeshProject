@@ -72,7 +72,7 @@ export function wrapRtlHtml(innerHtml: string): string {
  * would run the last word of one line straight into the first word of the next
  * (observed live with the PDF viewer's per-row divs).
  */
-export function htmlToPlainText(html: string): string {
+export function htmlToPlainText(html: string, keepEmptyLines = false): string {
   // The newline goes BEFORE each block's closing tag, which stays. Replacing the tag
   // left every block unclosed, so each line nested inside the one before it, and past
   // Chromium's 512-deep parser limit the content was re-parented out of order — a copy
@@ -83,7 +83,12 @@ export function htmlToPlainText(html: string): string {
     .replace(/(?:<\/(?:div|p|h[1-6]|li)>\s*)+/gi, '\n$&')
   const tempDiv = document.createElement('div')
   tempDiv.innerHTML = withBreaks
-  return (tempDiv.textContent ?? '').trim()
+  // One line per text line, no empty ones (issue #442): the selection's markup holds empty
+  // blocks (the row a drag starts in, layout wrappers, source newlines), and each became a
+  // blank line in "Keep Text Only" pastes and plain-text editors. A user's own document
+  // (the notebook) keeps its empty paragraphs.
+  const text = tempDiv.textContent ?? ''
+  return (keepEmptyLines ? text : text.replace(/[ \t]*\n\s*/g, '\n')).trim()
 }
 
 /**

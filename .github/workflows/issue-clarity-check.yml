@@ -15,6 +15,7 @@ on:
 
 permissions:
   issues: write
+  contents: read # lessons file
 
 jobs:
   check:
@@ -76,6 +77,13 @@ jobs:
           set -o pipefail
           TITLE=$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json title -q .title)
           BODY=$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json body -q .body)
+          # Lessons learned from past corrections (issue-lessons.yml); missing file = none.
+          LESSONS=$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/bot/issue-lessons.md" -H "Accept: application/vnd.github.raw" 2>/dev/null | head -c 8000) || LESSONS=""
+          if [ -n "$LESSONS" ]; then
+            SYSTEM_PROMPT="$SYSTEM_PROMPT
+          LESSONS from the maintainer's past corrections of this bot (follow them; they override the defaults above where they conflict):
+          $LESSONS"
+          fi
           OTHERS=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 1000 --json number,title | jq -r --argjson cur "$ISSUE" '.[] | select(.number != $cur) | "#\(.number) \(.title)"')
           payload=$(jq -n --arg sys "$SYSTEM_PROMPT" --arg user "Title: $TITLE
 

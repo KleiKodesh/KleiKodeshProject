@@ -15,7 +15,7 @@ import { onScopeDispose, watch, type Ref } from 'vue'
 import { useEventListener, useThrottleFn } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { domOffset, domPosition, domText } from '@/features/notebooks/notebookDomText'
-import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, lockDrawnPartsIfEditable, removePageDrawing } from './fastDocViewEditableParts'
+import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, lockDrawnPartsIfEditable } from './fastDocViewEditableParts'
 
 const PAGE_BLOCK = '.paged-block[data-block]'
 
@@ -217,7 +217,6 @@ export function useFastDocViewPagedEditing(options: {
     const cutRest = copy.querySelector(':scope > .paged-cut-rest')
     if (cutRest?.firstElementChild) cutRest.replaceWith(...cutRest.firstElementChild.childNodes)
     for (const row of copy.querySelectorAll('.paged-row-shown-before')) row.classList.remove('paged-row-shown-before')
-    removePageDrawing(copy)
     for (const locked of copy.querySelectorAll('[contenteditable]')) locked.removeAttribute('contenteditable')
     for (const mark of copy.querySelectorAll('mark.search-match, mark.search-match-continued')) mark.replaceWith(...mark.childNodes)
     // an inline suggestion's ghost text is the line's drawing only (useFastDocViewInlineCompletion)
