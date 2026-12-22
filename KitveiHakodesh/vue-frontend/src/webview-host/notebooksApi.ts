@@ -458,8 +458,11 @@ export async function fastDocViewSaveEdits(documentId: string, overwrite = false
 /**
  * On which side of content the offsets do not count (a link holding a field's code, no length in them) the range's ends are:
  * `startsPastNested` - it starts after the one at `offset`; `endsPastNested` - it takes the one at `endOffset` (not told: only at the paragraph's end).
+ * `cutOffset`, `cutEndOffset`: the text is asked for a cut, whose "replace" will have these offsets: refused where the edit would be, nothing is edited.
  */
-export interface FastDocViewSelectionSides { startsPastNested?: boolean; endsPastNested?: boolean }
+export interface FastDocViewSelectionSides { startsPastNested?: boolean; endsPastNested?: boolean; cutOffset?: number; cutEndOffset?: number }
+/** In a "replace": `offset`, the document's start with all that stands there; `endOffset`, its end (the service's DocxParagraphReplaceRange.DocumentEdge). */
+export const FAST_DOC_VIEW_DOCUMENT_EDGE = -1
 
 /** The range [block offset, endBlock endOffset) as clipboard HTML (Word-like paragraphs, headings, lists, run formatting inline). */
 export async function fastDocViewSelectionHtml(documentId: string, block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string> {
