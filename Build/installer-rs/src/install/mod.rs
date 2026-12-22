@@ -139,6 +139,11 @@ pub fn run(layout: &Layout, payload: Option<&Payload>, request: &Request, report
 
 fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter: &dyn Reporter) -> Result<(), Failure> {
     let wanted = &request.products;
+    // Before anything changes on disk (a clean install removes the previous one first): Windows 10 or later only.
+    // Uninstall does not come here, so it still works on any Windows.
+    if !prereqs::windows10_or_later() {
+        return Err(Failure::new(Text::new("התוכנה דורשת Windows 10 ומעלה.", "This software requires Windows 10 or later."), "windows older than 10"));
+    }
     // A cleanup an earlier uninstall left for the next sign-in must not touch this install.
     // Cancelled first: the clean step and the leftover sweep below schedule their own.
     crate::system::cleanup::cancel(layout);
@@ -365,9 +370,6 @@ fn remove_service(layout: &Layout, reporter: &dyn Reporter) {
 }
 
 fn check_prerequisites(layout: &Layout, wanted: &HashSet<Product>, reporter: &dyn Reporter) -> Result<(), Failure> {
-    if !prereqs::windows10_or_later() {
-        return Err(Failure::new(Text::new("התוכנה דורשת Windows 10 ומעלה.", "This software requires Windows 10 or later."), "windows older than 10"));
-    }
     let core = wanted.iter().any(|p| p.needs_core_files());
     if core && !prereqs::dotnet48_installed() {
         prereqs::open_page(prereqs::DOTNET_PAGE);
