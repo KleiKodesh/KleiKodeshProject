@@ -3,51 +3,43 @@ import { describe, expect, it } from 'vitest'
 import { buildFlow } from '../../../../FastDocView/paged-view/src/pagedFlow'
 import { DEFAULT_SECTION } from '../../../../FastDocView/paged-view/src/pagedGeometry'
 
-/** buildFlow gives the keep class (break-after / break-inside: avoid) to a table that keeps with the next block as Word's. */
+/**
+ * buildFlow gives the keep class (break-after / break-inside: avoid) to a table every row of which keeps (data-row-keep, written by
+ * FastDocView's renderers: its C# TableKeepDataTest), by the document's Word compatibility mode. Word's pages: wordPagesCheck.mjs there.
+ */
 describe('buildFlow: keep-with-next tables', () => {
-  const classesOf = (html: string) => {
+  const KEEP = ' data-row-keep', HEADER = ' data-header-row'
+  const row = (attributes = '', cell = '<p>a</p>') => `<tr${attributes}><td>${cell}</td><td><p>b</p></td></tr>`
+  const flow = (html: string, wordCompatibilityMode?: number) => {
     const container = document.createElement('div')
-    buildFlow(container, [{ index: 0, html }, { index: 1, html: '<p>x</p>' }], [DEFAULT_SECTION], { block: 0, offset: 0, y0: 0 })
-    return container.querySelector('[data-block="0"]')!.classList
+    buildFlow(container, [{ index: 0, html: `<table>${html}</table>` }, { index: 1, html: '<p>x</p>' }], [{ ...DEFAULT_SECTION, wordCompatibilityMode }], { block: 0, offset: 0, y0: 0 })
+    return container
   }
-  it('every row\'s first cell keeps: the table keeps', () => {
-    expect(classesOf('<table><tr><td><p data-keep-next>a</p></td><td><p>b</p></td></tr></table>').contains('paged-keep-next')).toBe(true)
+  const tableKeeps = (html: string, mode?: number) => flow(html, mode).querySelector('[data-block="0"]')!.classList.contains('paged-keep-next')
+  const rowsKept = (html: string, mode?: number) => [...flow(html, mode).querySelectorAll('tr')].map(tr => tr.classList.contains('paged-row-keep'))
+
+  it('every row keeps: the table keeps, whatever its length', () => {
+    expect(tableKeeps(row(KEEP))).toBe(true)
+    expect(tableKeeps(row(KEEP).repeat(130))).toBe(true)
   })
-  it('a row whose first cell does not keep: the table does not', () => {
-    expect(classesOf('<table><tr><td><p data-keep-next>a</p></td></tr><tr><td><p>b</p></td></tr></table>').contains('paged-keep-next')).toBe(false)
+  it('a row that does not keep: the table does not', () => {
+    expect(tableKeeps(row(KEEP) + row())).toBe(false)
   })
-  const K = '<p data-keep-next>a</p>', N = '<p>b</p>'
-  const keeps = (html: string) => classesOf(html).contains('paged-keep-next')
-  const row = (first: string, attributes = '') => `<tr${attributes}><td>${first}</td><td>${N}</td></tr>`
-  it('a repeated header row is not asked (AreAllRowsKeepWithNext from GetFirstNonHeadlineRow)', () => {
-    expect(keeps(`<table>${row(N, ' data-header-row')}${row(K)}</table>`)).toBe(true)
+  it('a repeated header row is asked up to mode 14 and always keeps from mode 15', () => {
+    for (const mode of [undefined, 11, 12, 14]) {
+      expect(tableKeeps(row(HEADER) + row(KEEP), mode)).toBe(false)
+      expect(rowsKept(row(HEADER) + row(KEEP), mode)).toEqual([false, false])
+    }
+    expect(tableKeeps(row(HEADER) + row(KEEP), 15)).toBe(true)
+    expect(rowsKept(row(HEADER) + row() + row(), 15)).toEqual([true, false, false])
   })
-  it('a table of a header row only: no row asked, no keep', () => {
-    expect(keeps(`<table>${row(K, ' data-header-row')}</table>`)).toBe(false)
+  it('a nested table\'s rows do not count for the table around it', () => {
+    const nested = (attributes: string) => `<table>${row(attributes)}</table>`
+    expect(tableKeeps(row(KEEP, nested('')))).toBe(true)
+    expect(tableKeeps(row('', nested(KEEP)))).toBe(false)
   })
-  it('a first cell starting with a nested table: no keep (ShouldRowKeepWithNext wants a text frame first)', () => {
-    expect(keeps(`<table>${row(`<table><tr><td>${K}</td></tr></table>${K}`)}</table>`)).toBe(false)
-  })
-  it('an exact-height row\'s clipping div around the first paragraph: still read', () => {
-    expect(keeps(`<table>${row(`<div style="max-height:12pt;overflow:hidden">${K}</div>`)}</table>`)).toBe(true)
-  })
-  it('a table of any length keeps (Word keeps one of 70 rows; LibreOffice stops at 64, bLargeTable)', () => {
-    expect(keeps(`<table>${row(K).repeat(70)}</table>`)).toBe(true)
-  })
-  it('a grid-gap first cell (w:gridBefore) is the first cell: no paragraph, no keep', () => {
-    expect(keeps(`<table><tr><td class="grid-gap"></td><td>${K}</td></tr></table>`)).toBe(false)
-  })
-  it('rows whose first cell keeps are marked (SwRowFrame::ShouldRowKeepWithNext); a nested table\'s rows never', () => {
-    const container = document.createElement('div')
-    const nested = `<table><tr><td>${K}</td></tr></table>`
-    buildFlow(container, [{ index: 0, html: `<table>${row(K)}${row(N)}${row(`<div style="max-height:9pt">${K}</div>`)}<tr><td>${N}${nested}</td></tr></table>` }], [DEFAULT_SECTION], { block: 0, offset: 0, y0: 0 })
-    const rows = [...container.querySelectorAll('tr')].map(tr => tr.classList.contains('paged-row-keep'))
-    expect(rows).toEqual([true, false, true, false, false])   // the last row: never (its keep would pass up to the table)
-  })
-  it('only the last row keeps: neither the table nor its last row keeps with the text after it', () => {
-    const container = document.createElement('div')
-    buildFlow(container, [{ index: 0, html: `<table>${row(N)}${row(K)}</table>` }, { index: 1, html: N }], [DEFAULT_SECTION], { block: 0, offset: 0, y0: 0 })
-    expect(container.querySelector('[data-block="0"]')!.classList.contains('paged-keep-next')).toBe(false)
-    expect(container.querySelectorAll('tr.paged-row-keep').length).toBe(0)
+  it('rows that keep are marked, the last one never (its keep would pass up to the table)', () => {
+    expect(rowsKept(row(KEEP) + row() + row(KEEP) + row(KEEP))).toEqual([true, false, true, false])
+    expect(tableKeeps(row() + row(KEEP))).toBe(false)
   })
 })

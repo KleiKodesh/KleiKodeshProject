@@ -245,6 +245,8 @@ export interface FastDocViewPageSection {
   hasMirrorMargins?: boolean
   /** Two paragraphs the larger of space after / before apart (FastDocView IWordDocumentWithParagraphSpacing). */
   usesLargerParagraphSpacing?: boolean
+  /** The Word version the document is laid out for: 11, 12, 14, 15 (FastDocView IWordDocumentWithCompatibilityMode); null = no Word format. */
+  wordCompatibilityMode?: number | null
   /** Where the section's text sits between the margins (.docx w:vAlign): 'Top', 'Center', 'Bottom', 'Justified'. */
   verticalAlignment?: string
   /** The page border (.docx w:pgBorders); null = none. */
