@@ -195,6 +195,7 @@ const viewport: PagedViewport = {
     return knownSize
   },
   showRow: (row, offset) => scroller.value ? scroller.value.scrollToIndex(row, { offsetPx: offset }) : Promise.resolve(false),
+  nudge: px => scroller.value?.nudge(px),
   scrollAcross(left) {
     pendingAcross = left
     // after the rows took their new size (the next render)
