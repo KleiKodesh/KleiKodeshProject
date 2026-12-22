@@ -220,6 +220,20 @@ watch([() => props.listVersion, () => headItems.value.length], () => {
   activeIndex.value = -1
 })
 
+// Issue #440: when the top search row is exactly the typed address ("דף ב :" for "דף ב עמוד ב")
+// and the next one is not, highlight it, so Enter opens it instead of a full-text search.
+// Only the rows already shown decide: nothing waits for a source still answering.
+const exactTopIndex = computed(() => {
+  if (props.total === 0) return -1
+  const isExact = (row: SearchRow | null) => !!row && (row.kind === 'book' || row.kind === 'toc') && !!row.exact
+  if (!isExact(props.rowAt(0)) || isExact(props.rowAt(1))) return -1
+  return headItems.value.length
+})
+watch([exactTopIndex, () => props.listVersion], ([index], [previous]) => {
+  if (index >= 0) activeIndex.value = index
+  else if (previous !== undefined && previous >= 0 && activeIndex.value === previous) activeIndex.value = -1
+}, { flush: 'post' })
+
 /** Is the highlighted entry the head row `match` finds, or the search row at `index`? */
 const isHeadFocused = (match: (item: HeadItem) => boolean) =>
   activeIndex.value === headItems.value.findIndex(match)

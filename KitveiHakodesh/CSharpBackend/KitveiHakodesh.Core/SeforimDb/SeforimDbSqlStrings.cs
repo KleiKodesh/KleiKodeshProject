@@ -803,6 +803,10 @@ namespace KitveiHakodesh.Core.SeforimDb
                    {(hasIsBaseBook ? "COALESCE(SUM(id * COALESCE(isBaseBook, 0)), 0)" : "0")}
             FROM book";
 
+        /// <summary>Every book's id, title and category, on the file's OWN connection (unqualified): the
+        /// small metadata the added-library filter (SeforimDbLibraryBookFilter.cs) compares.</summary>
+        public const string AllBookTitlesAndCategories = "SELECT id, title, categoryId FROM book";
+
         /// <summary>Run on the companion file's OWN connection (unqualified names): rebuilds its tables.</summary>
         public const string ReplaceBookTreeOrderTables = @"
             DROP TABLE IF EXISTS book_tree_order;

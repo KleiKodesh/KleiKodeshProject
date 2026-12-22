@@ -21,11 +21,11 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import {
-  FAST_DOC_VIEW_EDIT_REFUSED, NO_EDIT_HISTORY,
-  type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
+  FAST_DOC_VIEW_DOCUMENT_EDGE, FAST_DOC_VIEW_EDIT_REFUSED, NO_EDIT_HISTORY,
+  type FastDocViewSelectionSides, type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
-import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE } from '@/features/notebooks/notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf } from './fastDocViewSelectionLooks'
@@ -38,8 +38,14 @@ import { caretBox, edgeRowParagraph, isOnBlockEdgeLine, offsetAt, paragraphAt, t
 import { FastDocViewTypingInFlight, characterStep, drawnTextMatch, moveOverDrawnRows } from './fastDocViewTypingInFlight'
 import { FastDocViewStaleFetchError, type useFastDocViewDocument } from './useFastDocViewDocument'
 
-/** `fields`: a drawn place's fieldPartsBefore (a page number counts no text in the drawing, its saved result does in the file). */
-interface Place { block: number; offset: number; fields?: number }
+/**
+ * `fields`: a drawn place's fieldPartsBefore (a page number counts no text in the drawing, its saved result does in the file).
+ * `drawn`: an end of a selection, the drawing its offset was read from: its row may be out of the page by the time the
+ * selection is used (VS Code turns a view position into the model's when the cursor is set and edits by that, oneCursor.ts Cursor._setState ->
+ * convertViewPositionToModelPosition; here the file's text is the service's, so what the conversion needs is kept instead). `isInFile`: the offset counts the file's text, not a drawing's.
+ * `isDocumentEdge`: the document's own start or end: all that stands there goes with a deletion, what the offsets do not count too.
+ */
+interface Place { block: number; offset: number; fields?: number; drawn?: DrawnText; isInFile?: true; isDocumentEdge?: true }
 /** A virtual selection's end: a place, or the document's own start / end (found when needed). */
 type Edge = Place | 'documentStart' | 'documentEnd'
 type TypingKind = 'insert' | 'delete'
@@ -134,7 +140,7 @@ export function useFastDocViewEditor(options: {
   }
 
   /** The block and text offset of a DOM position in the host, or null outside every block's text. */
-  function placeOf(node: Node, offset: number): Place | null {
+  function placeOf(node: Node, offset: number, keepsDrawing = false): Place | null {
     const root = host.value
     if (!root || !root.contains(node)) return null
     let element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
@@ -150,15 +156,16 @@ export function useFastDocViewEditor(options: {
     if (!row || !text) return null
     const block = rowBlock(row)
     if (!text.contains(node)) return { block, offset: node.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING ? 0 : domText(text).length, fields: node.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING ? 0 : Infinity }
-    return { block, offset: domOffset(text, node, offset), fields: fieldPartsBefore(text, node, offset) }
+    return { block, offset: domOffset(text, node, offset), fields: fieldPartsBefore(text, node, offset), ...(keepsDrawing ? { drawn: readDrawing(text) } : {}) }
   }
 
-  function selectionPlaces(): [Place, Place] | null {
+  /** The selection's two ends. `keepsDrawing`: to be used later, when their rows may be gone (it reads the ends' whole blocks: not at every selectionchange). */
+  function selectionPlaces(keepsDrawing = true): [Place, Place] | null {
     const selection = hostWindow.getSelection()
     if (!selection || selection.rangeCount === 0) return null
     const range = selection.getRangeAt(0)
-    const start = placeOf(range.startContainer, range.startOffset)
-    const end = placeOf(range.endContainer, range.endOffset) ?? (start ? bodyEndBefore(range.endContainer) : null)
+    const start = placeOf(range.startContainer, range.startOffset, keepsDrawing && !range.collapsed)
+    const end = placeOf(range.endContainer, range.endOffset, keepsDrawing && !range.collapsed) ?? (start ? bodyEndBefore(range.endContainer) : null)
     return start && end ? [start, end] : null
   }
 
@@ -220,7 +227,7 @@ export function useFastDocViewEditor(options: {
     const anchorOffset = selection.anchorOffset
     // the selection's anchor stays; a virtual selection's own anchor is the end that does not move; the model's caret
     // when the queued inputs set one (cursor.ts: the cursor state is the model's; run in turn after them, inTurn)
-    const anchor: Edge | null = virtual ? (toEnd ? virtual.start : virtual.end) : modelCaretFor(movesBefore) ?? placeOf(anchorNode, anchorOffset)
+    const anchor: Edge | null = virtual ? (toEnd ? virtual.start : virtual.end) : modelCaretFor(movesBefore) ?? placeOf(anchorNode, anchorOffset, true)
     if (!anchor) return
     selectVirtual(toEnd ? anchor : 'documentStart', toEnd ? 'documentEnd' : anchor, (shown, root) =>
       shown.setBaseAndExtent(anchorNode, anchorOffset, root, toEnd ? root.childNodes.length : 0))
@@ -237,11 +244,12 @@ export function useFastDocViewEditor(options: {
       if (kind !== 'other') break
       last--
     }
-    return { block: last, offset: (await session.paragraphText(last, true)).length }
+    return { block: last, offset: (await session.paragraphText(last, true)).length, isInFile: true }
   }
 
   async function placeOfEdge(edge: Edge): Promise<Place> {
-    return edge === 'documentStart' ? { block: 0, offset: 0 } : edge === 'documentEnd' ? documentEnd() : edge
+    if (edge === 'documentStart') return { block: 0, offset: 0, isInFile: true, isDocumentEdge: true }
+    return edge === 'documentEnd' ? { ...await documentEnd(), isDocumentEdge: true } : edge
   }
 
   /** The ends of what an input acts on: the virtual selection's (`snapshot`, taken when the input came), else the DOM's. */
@@ -296,20 +304,28 @@ export function useFastDocViewEditor(options: {
 
   /**
    * The paragraph's length, when its drawing shows its text as the file holds it (`shown`: the text shown before an IME
-   * changed it). A row not mounted (a selection's far end) is the service's to check. A drawing found to differ is
+   * changed it). A row not mounted (a selection's far end): by the drawing its place was read from (Place.drawn). A drawing found to differ is
    * fetched from the file again first (a stale drawing never makes a paragraph uneditable); still differing (a list
    * number, a field), the edit is refused.
    */
-  async function checkEditable(block: number, shown?: string): Promise<number> {
+  async function checkEditable(at: number | Place, shown?: string): Promise<number> {
+    const place = typeof at === 'number' ? undefined : at
+    const block = typeof at === 'number' ? at : at.block
     const kind = kindAt(block)
     if (kind !== undefined && !isTextKind(kind)) throw new RefusedEdit()
+    // no place in the paragraph's drawing: it may show what it likes
+    if (place?.isDocumentEdge) return place.offset
     const text = await session.paragraphText(block)
     if (shown !== undefined) {
       if (shown !== text) throw new RefusedEdit()
       return text.length
     }
     const element = blockElement(block)
-    if (!element || domText(element) === text) return text.length
+    if (!element) {
+      if (place?.drawn && !readsAs(place.drawn, text)) throw new RefusedEdit()
+      return text.length
+    }
+    if (domText(element) === text) return text.length
     fastDocument.refetchBlocks([block])
     // the edit's offsets come from the drawing: never send them against different text (refused, even while hidden)
     if (!(await drawnWith(block, text))) throw new RefusedEdit()
@@ -324,8 +340,9 @@ export function useFastDocViewEditor(options: {
     if (kindAt(place.block) !== 'table') return place
     const text = await session.paragraphText(place.block, true)
     const element = blockElement(place.block)
-    if (!element) return place
-    const offset = sameCellParagraph(domText(element), text, place.offset)
+    if (!element && !place.drawn) return place
+    const drawn = element ? domText(element) : drawnTextBeside(place.drawn!, text)
+    const offset = drawn === null ? null : sameCellParagraph(drawn, text, place.offset)
     if (offset !== null) return { block: place.block, offset }
     if (!(await drawnWith(place.block, text))) throw new RefusedEdit()
     return place
@@ -338,7 +355,14 @@ export function useFastDocViewEditor(options: {
   async function placeToFormat(place: Place): Promise<Place> {
     const element = blockElement(place.block)
     if (!element) {
-      // scrolled away: how it was drawn is not known, so a paragraph holding a field is refused, but for its start
+      // scrolled away: by the drawing the place was read from
+      if (place.drawn) {
+        const text = await session.paragraphText(place.block, true)
+        const offset = readsAs(place.drawn, text) ? place.offset : alignDrawn(place.drawn, text).placeAt(place.offset, place.fields)
+        if (offset === null) throw new RefusedEdit()
+        return { block: place.block, offset }
+      }
+      // not read from a drawing: a paragraph holding a field is refused, but for its start
       if (place.offset > 0 || place.fields) await session.paragraphText(place.block)
       return place
     }
@@ -366,29 +390,39 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * The ends of a copy as the file counts them. In a cell whose drawing shows more than the file's text (a link) the place in
-   * it is not known: the whole cell paragraph is copied. A table the service does not edit is copied whole by it.
+   * The ends of a copy as the file counts them, and the side of a link whose text it does not count (one holding a field's
+   * code) they are on; an end inside such a link takes it whole. In a cell drawn with more text otherwise (a tracked insertion)
+   * the place is not known: the whole cell paragraph is copied. A block the service does not edit is copied whole by it.
    */
-  async function copyEnds(start: Place, end: Place): Promise<[Place, Place]> {
-    const inFile = async (place: Place, isEnd: boolean): Promise<Place> => {
-      const element = kindAt(place.block) === 'table' ? blockElement(place.block) : null
-      if (!element) return place
+  async function copyEnds(start: Place, end: Place): Promise<{ start: Place; end: Place; sides: FastDocViewSelectionSides }> {
+    const inFile = async (place: Place, isEnd: boolean): Promise<Place & { isPastNested?: boolean }> => {
+      if (place.isInFile) return place
+      const element = blockElement(place.block)
+      const read = element ? readDrawing(element) : place.drawn
+      if (!read) return place
       let text: string
       try { text = await session.paragraphText(place.block) } catch (error) {
         if (formatRefusal(error)) return place
         throw error
       }
-      const drawn = domText(element)
-      const at = cellParagraphIn(drawn, text, place.offset)
-      if (!at) return place
+      // a drawing that reads as the file's text may still hold a field, or a link that is one alone (a page number), beside the end
+      const reads = readsAs(read, text)
+      if (reads && !read.some((pieces) => pieces.some((piece) => piece.part === 'field'))) return place
+      const found = alignDrawn(read, text).copyEnd(place.offset, place.fields, isEnd)
+      if (found) return { block: place.block, ...found }
+      if (reads) return place
+      const drawn = kindAt(place.block) === 'table' ? element ? domText(element) : drawnTextBeside(read, text) : null
+      const at = drawn === null ? null : cellParagraphIn(drawn, text, place.offset)
+      if (drawn === null || !at) return place
       const within = place.offset - lineAround(drawn, place.offset).start
       const offset = at.isSame ? at.offset : isEnd ? (within === 0 ? at.start : at.end) : (within === at.length ? at.end : at.start)
       return { block: place.block, offset }
     }
-    return [await inFile(start, false), await inFile(end, true)]
+    const [from, to] = [await inFile(start, false), await inFile(end, true)]
+    return { start: from, end: to, sides: { ...(from.isPastNested ? { startsPastNested: true } : {}), ...(to.isPastNested === undefined ? {} : { endsPastNested: to.isPastNested }) } }
   }
 
-  /** Table `block`'s drawing `drawn` is the file's as it was last fetched (a link's text in it, which the file's text does not count): waiting for another is in vain. */
+  /** Table `block`'s drawing `drawn` is the file's as it was last fetched (text in it that the file's does not count: a link holding a field's code, a tracked insertion): waiting for another is in vain. */
   function isDrawnAsFetched(block: number, drawn: string): boolean {
     const html = fastDocument.isBlockFresh(block) ? fastDocument.blockAt(block)?.html : undefined
     if (html === undefined) return false
@@ -407,24 +441,18 @@ export function useFastDocViewEditor(options: {
    * ends are checked (the blocks between need not be mounted; the service checks them).
    */
   async function replaceLines(start: Place, end: Place, lines: string[], shown?: string, paragraphs?: FastDocViewPastedParagraph[], typed?: TypedTextFields): Promise<Place> {
-    if (start.block === end.block && lines.length === 1 && !paragraphs) {
-      await checkEditable(start.block, shown)
+    // (an end that is the document's goes in a "replace" only; a caret format in a "text" only)
+    const takesEdge = !!(start.isDocumentEdge || end.isDocumentEdge) && !typed
+    if (start.block === end.block && lines.length === 1 && !paragraphs && !takesEdge) {
+      await checkEditable(start, shown)
       if (end.offset > start.offset || lines[0]!.length > 0)
         await editHere({ action: 'text', block: start.block, offset: start.offset, length: end.offset - start.offset, text: lines[0]!, ...typed })
       return { block: start.block, offset: start.offset + lines[0]!.length }
     }
-    // a selection ending in body-level markup (the final section break) ends at the paragraph before's end
-    if (kindAt(end.block) === 'other') {
-      const previous = previousParagraph(end.block)
-      if (previous < start.block) throw new RefusedEdit()
-      end = { block: previous, offset: (await session.paragraphText(previous)).length }
-    }
-    if (start.block !== end.block) await checkEditable(end.block)
-    await checkEditable(start.block)
+    [start, end] = await checkRange(start, end)
     const startsInTable = kindAt(start.block) === 'table'
-    await editHere(paragraphs
-      ? { action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines, paragraphs }
-      : { action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines })
+    const range = { block: start.block, offset: replacedOffset(start), endBlock: end.block, endOffset: replacedOffset(end) }
+    await editHere(paragraphs ? { action: 'replace', ...range, lines, paragraphs } : { action: 'replace', ...range, lines })
     // new lines in a table's cell are paragraphs of that cell: the same block. (A selection from a table's very start to a
     // later block takes the whole table out: the lines are paragraphs of the document then.)
     if (startsInTable && (start.block === end.block || start.offset > 0))
@@ -435,6 +463,22 @@ export function useFastDocViewEditor(options: {
   }
 
   /** Pasted text as plain lines: a vertical tab / form feed breaks a line; other control characters but the tab dropped. */
+  /** A place in a "replace": the document's own edge is told as such (its offset does not tell what stands there without a length, a contents link). */
+  const replacedOffset = (place: Place) => place.isDocumentEdge ? FAST_DOC_VIEW_DOCUMENT_EDGE : place.offset
+
+  /** Both ends of a range to delete or replace, checked against the file (no edit is made); refused as the edit would be. */
+  async function checkRange(start: Place, end: Place): Promise<[Place, Place]> {
+    // a selection ending in body-level markup (the final section break) ends at the paragraph before's end
+    if (kindAt(end.block) === 'other') {
+      const previous = previousParagraph(end.block)
+      if (previous < start.block) throw new RefusedEdit()
+      end = { block: previous, offset: (await session.paragraphText(previous)).length, ...(end.isDocumentEdge ? { isInFile: true, isDocumentEdge: true } : {}) }
+    }
+    if (start.block !== end.block) await checkEditable(end)
+    await checkEditable(start)
+    return [start, end]
+  }
+
   function insertLines(start: Place, end: Place, text: string): Promise<Place> {
     return replaceLines(start, end, text.replace(PASTED_LINE_BREAK, '\n').replace(PASTED_CONTROL, '').split('\n'))
   }
@@ -818,6 +862,8 @@ export function useFastDocViewEditor(options: {
     // (an empty paragraph has no text on either side of a drawn part - a new paragraph's placeholder: typed in the page)
     if (kind === 'insert' && anchor && anchorRoot && afterEmptyDrawnPart(anchorRoot, anchor, selection!.anchorOffset)
         && domText(anchorRoot) !== '') return refuse('after a mark')
+    // at a link's edge the model types beside the link, the browser into it
+    if (kind === 'insert' && anchor && anchorRoot && meetsLinkEdge(anchorRoot, anchor, selection!.anchorOffset, start.offset, end.offset)) return refuse('at a link')
     const block = start.block
     const sentText = drawnTextKnown(block)
     if (sentText === null) return refuse(typing?.block === block ? 'typing' : !isTextKind(kindAt(block)) ? `not a paragraph (${kindAt(block) ?? 'unknown'})`
@@ -974,7 +1020,7 @@ export function useFastDocViewEditor(options: {
         for (let tries = 0; tries < 60; tries++) {
           const element = elementShowing(place)
           const drawn = element && text !== undefined ? domText(element) : undefined
-          // a table with text the file's does not count (a link): never the same, its cell is found once the drawing is the file's
+          // a table with text the file's does not count (a link holding a field's code): never the same, its cell is found once the drawing is the file's
           const isOther = drawn !== undefined && text !== undefined && drawn !== text && kindAt(place.block) === 'table'
             && (tries === 59 || (tries % 5 === 4 && isDrawnAsFetched(place.block, drawn)))
           const offset = drawn === text ? place.offset : isOther ? sameCellParagraph(text!, drawn!, place.offset) : null
@@ -1256,13 +1302,13 @@ export function useFastDocViewEditor(options: {
   useEventListener(hostWindow.document, 'selectionchange', () => {
     if (caretOutOfLabel() || caretBeforeMark()) return       // the selection moved: this runs again for the new place
     // a click or an arrow into the section mark: the caret goes to the text before it (this runs again for the new place)
-    const caret = hostWindow.getSelection()?.isCollapsed ? selectionPlaces() : null
+    const caret = hostWindow.getSelection()?.isCollapsed ? selectionPlaces(false) : null
     if (caret && caretOutOfBodyMarkup(caret[0])) return
     // the selection moved while no input waits and no caret is landing: the user's (Ctrl+A, a find landing, a note jump,
     // a touch) - the next key goes there, not where the last queued edit left the model's caret
     if (pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) modelCaret = null
     if (virtual && !virtualShown()) virtual = null
-    const places = selectionPlaces()
+    const places = selectionPlaces(false)
     caretPlace.value = places && places[0].block === places[1].block && places[0].offset === places[1].offset ? places[0] : null
     if (caretPlace.value) lastCaret = caretPlace.value
     // (the selection gone to a field of the ribbon leaves it as it was)
@@ -1779,7 +1825,7 @@ export function useFastDocViewEditor(options: {
   async function stepCell([start, end]: readonly [Place, Place], back: boolean, fromModel: boolean): Promise<Place | null> {
     const { block } = start
     const text = await session.paragraphText(block)
-    // the drawing first shows the file's text - or is the file's, with a link's text more
+    // the drawing first shows the file's text - or is the file's, with text more that the file's does not count (a link holding a field's code)
     let root = blockElement(block)
     for (let frame = 0; frame < 60 && !(root && domText(root) === text); frame++) {
       if (root && frame % 5 === 4 && isDrawnAsFetched(block, domText(root))) break
@@ -2171,10 +2217,10 @@ export function useFastDocViewEditor(options: {
    * selection over several paragraphs. Resolves true once the clipboard holds it, false when that failed, and null
    * when the selection is the browser's to copy (drawn rows only).
    */
-  function copySelection(cut = false): Promise<boolean | null> {
+  function copySelection(): Promise<boolean | null> {
     const captured = captureSelection()
     if (!captured || (!captured.selected && captured.places![0].block === captured.places![1].block)) return Promise.resolve(null)
-    return copyCaptured(captured, cut)
+    return copyCaptured(captured, false)
   }
 
   /** The selection as it is now (a virtual one, or the text's): null when nothing is selected. */
@@ -2186,8 +2232,10 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * Copies a captured selection from the service (and with `cut`, deletes it as one replace). Its work is queued on the
-   * edits at once (synchronously): keys queued after it run after it.
+   * Copies a captured selection from the service, and with `cut` deletes it then, as one replace: VS Code's order (clipboard.ts
+   * registerExecCommandImpl writes, then deletes). Whether the delete will be refused is asked before the write (checkRange, and
+   * the service with the text), so a refused cut leaves the clipboard as it was; a write or a delete that fails after all leaves the
+   * text in the document. Its work is queued on the edits at once (synchronously): keys queued after it run after it.
    */
   function copyCaptured({ selected, places }: CapturedSelection, cut: boolean): Promise<boolean> {
     if (cut) {
@@ -2200,9 +2248,10 @@ export function useFastDocViewEditor(options: {
         try {
           const range = selected ? await rangeOf(selected) : places
           if (!range) return null
-          const [start, end] = range
+          let [start, end] = range
           if (samePlace(start, end)) return selected?.fate?.isReplaced ? start : null      // replaced meanwhile (a Tab): nothing to copy, the clipboard stays
-          await writeSelectionToClipboard(start, end)
+          if (cut) [start, end] = await checkRange(start, end)
+          await (await selectionForClipboard(start, end, cut))()
           written = true
           resolve(true)
           return cut ? await replace(start, end, '') : null
@@ -2214,29 +2263,46 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * [start, end) onto the clipboard from the service: its plain text and, as VS Code's copy writes text/html beside
+   * [start, end) read from the service, and written onto the clipboard when the result is called: its plain text and, as VS Code's copy writes text/html beside
    * text/plain (clipboardUtils.ts ClipboardEventUtils.setTextData), its HTML - Word-like paragraphs, headings, lists and run
    * formatting, built by the service in windows of blocks. Both read after the edits queued before (one queue).
+   * `cut`: refused where deleting the range would be.
    */
-  async function writeSelectionToClipboard(start: Place, end: Place): Promise<void> {
-    ;[start, end] = await copyEnds(start, end)
+  async function selectionForClipboard(from: Place, to: Place, cut: boolean): Promise<() => Promise<void>> {
+    const { start, end, sides } = await copyEnds(from, to)
     const [text, html] = await Promise.all([
-      session.selectionText(start.block, start.offset, end.block, end.offset),
-      session.selectionHtml?.(start.block, start.offset, end.block, end.offset) ?? Promise.resolve(''),
+      session.selectionText(start.block, start.offset, end.block, end.offset, cut ? { ...sides, ...cutOffsets(from, to) } : sides),
+      session.selectionHtml?.(start.block, start.offset, end.block, end.offset, sides) ?? Promise.resolve(''),
     ])
     const clipboard = hostWindow.navigator.clipboard
-    if (!html) { await clipboard.writeText(text); return }
+    if (!html) return () => clipboard.writeText(text)
     const wrapped = `<html><body><!--StartFragment-->${html}<!--EndFragment--></body></html>`
     // the clipboard item and its blobs of the window the editor is drawn in (every window alike)
     const realm = hostWindow as unknown as typeof globalThis
-    await clipboard.write([new realm.ClipboardItem({
+    return () => clipboard.write([new realm.ClipboardItem({
       'text/html': new realm.Blob([wrapped], { type: 'text/html' }),
       'text/plain': new realm.Blob([text], { type: 'text/plain' }),
     })])
   }
 
+  const cutOffsets = (start: Place, end: Place) => ({ cutOffset: replacedOffset(start), cutEndOffset: replacedOffset(end) })
+
+  /**
+   * Whether the browser's own copy or cut does for the selection: inside one block, and for a cut one whose drawing is the file's text.
+   * Chromium's cut writes the clipboard before it asks (clipboard_commands.cc ExecuteCut: WriteSelectionToClipboard, then
+   * the beforeinput deleteByCut), so one that would be refused here must not begin.
+   */
+  function isBrowsersToCopy(cut: boolean): boolean {
+    if (virtual) return false
+    const places = selectionPlaces(false)
+    if (!places) return true
+    if (places[0].block !== places[1].block) return false
+    if (!cut || samePlace(places[0], places[1])) return true
+    const element = blockElement(places[0].block)
+    return !!element && domText(element) === (typing?.block === places[0].block ? typing.text : textKnownHere(places[0].block))
+  }
+
   function onCopyOrCut(event: ClipboardEvent, cut: boolean) {
-    const multiParagraph = (() => { const places = selectionPlaces(); return !!places && places[0].block !== places[1].block })()
     // a cut over paragraphs is one replace here
     // a cut while a caret is landing: its range taken now, the cut (copy + one replace) done in its turn on that range
     if (cut && !replay.typingNow && (awaitingCaret > 0 || replay.pending)) {
@@ -2255,10 +2321,11 @@ export function useFastDocViewEditor(options: {
     }
     // a copy over paragraphs is the service's too (text and HTML, as VS Code's copy handles the event itself): one paragraph's
     // drawn text stays the browser's
-    if (!virtual && !multiParagraph) return
+    if (isBrowsersToCopy(cut)) return
     event.preventDefault()
     event.stopPropagation()
-    copySelection(cut).catch((error) => console.error('[FastDocView] copying the selection failed', error))
+    const captured = captureSelection()
+    if (captured) copyCaptured(captured, cut).catch((error) => console.error('[FastDocView] copying the selection failed', error))
   }
 
   /** Ctrl+Home / Ctrl+End: the caret to the document's start or end (landed there: the rows are windowed). */
@@ -2678,27 +2745,24 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * Types keys left at close, in order, from `at`. A cut over a virtual selection (select all) needs its range read first
-   * (documentEnd: a couple of blocks): the keys after it are typed once that read is done, so none overtakes it.
+   * Types keys left at close, in order, from `at` (null: not known, they are dropped). A cut reads its range (documentEnd: a couple
+   * of blocks) and writes the clipboard first: the keys after it are typed once that is done, so none overtakes it.
    */
   function typeClosingKeys(waiting: FastDocViewReplayedInput[], at: Place | null, dropped: number): Promise<void> {
     for (let index = 0; index < waiting.length; index++) {
       const input = waiting[index]!
       if (input.cut) {
         queuedCuts.delete(input.cut)
-        if (input.cut.places) {
-          at = closingCut(input.cut.places)
-          continue
-        }
-        const selected = input.cut.selected
+        const { selected, places } = input.cut
         const rest = waiting.slice(index + 1)
         const before = at
-        return rangeOf(selected).then((range) => {
+        return (places ? Promise.resolve(places) : rangeOf(selected)).then(async (range) => {
           if (!range) {
             console.warn('[FastDocView] a select-all cut typed while closing was dropped: its range could not be read', selected)
             return typeClosingKeys(rest, before, dropped + 1)
           }
-          return typeClosingKeys(rest, closingCut(range), dropped)
+          const after = await closingCut(range)
+          return typeClosingKeys(rest, after, after ? dropped : dropped + 1)
         }, (error) => {
           console.error('[FastDocView] a select-all cut typed while closing failed: its range could not be read', { selected, error })
           return typeClosingKeys(rest, before, dropped + 1)
@@ -2731,14 +2795,24 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * A cut at close over [start, end): its text copied from the service (queued before the delete, so it reads the text
-   * first), then one replace. The caret's place after it: its start.
+   * A cut at close over [start, end): its text written to the clipboard, then one replace, as copyCaptured (the clipboard may take
+   * nothing from a hidden window: the text stays then). The caret's place after it: its start. Null: refused, its place in the file is not known.
    */
-  function closingCut([start, end]: [Place, Place]): Place {
-    session.selectionText(start.block, start.offset, end.block, end.offset)
-      .then((text) => hostWindow.navigator.clipboard.writeText(text))
-      .catch((error) => console.error('[FastDocView] copying a cut typed while closing failed', { start, end, error }))
-    sendClosing({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines: [''] }, 'deleteByCut')
+  async function closingCut([start, end]: [Place, Place]): Promise<Place | null> {
+    // an end read from a drawing that is not the file's text, or not known to be: not cut (its place in the file is not known)
+    for (const place of [start, end]) {
+      const known = place.drawn && session.knownText(place.block)
+      if (!place.drawn || (known === undefined ? place.drawn.every((pieces) => pieces.every((piece) => !piece.part)) : readsAs(place.drawn, known))) continue
+      console.warn('[FastDocView] a cut typed while closing was dropped: its paragraph shows text the file does not count', { block: place.block })
+      return null
+    }
+    try {
+      await hostWindow.navigator.clipboard.writeText(await session.selectionText(start.block, start.offset, end.block, end.offset, cutOffsets(start, end)))
+    } catch (error) {
+      console.error('[FastDocView] a cut typed while closing was not made: its text was not copied', { start, end, error })
+      return start
+    }
+    sendClosing({ action: 'replace', block: start.block, offset: replacedOffset(start), endBlock: end.block, endOffset: replacedOffset(end), lines: [''] }, 'deleteByCut')
     return start
   }
 
@@ -2758,9 +2832,9 @@ export function useFastDocViewEditor(options: {
   // ---- The formatting bar: run formatting / paragraph style over the selection (one edit each, drawn from the file after) ----
 
   /** What the formatting bar acts on, taken before its control takes the focus: the selection, else the caret. */
-  function captureFormatTarget(): CapturedSelection | null {
+  function captureFormatTarget(keepsDrawing = true): CapturedSelection | null {
     if (virtual) return { selected: virtual, places: null }
-    let places = selectionPlaces() ?? (lastCaret ? [lastCaret, lastCaret] as [Place, Place] : null)
+    let places = selectionPlaces(keepsDrawing) ?? (lastCaret ? [lastCaret, lastCaret] as [Place, Place] : null)
     // a caret while keys still wait in the model (Ctrl+B right after typing): the caret is where they end (the model's
     // caret, VS Code), not where the drawing has it now
     const queuedCaret = pendingInputs > 0 || awaitingCaret > 0 || replay.pending ? modelCaretFor(caretMoves) : null
@@ -2939,8 +3013,8 @@ export function useFastDocViewEditor(options: {
   /**
    * A format's range as the file counts it. Its ends come from the drawing: a run format's are checked against the file, as a
    * replace's (a block that is no text is the service's to skip); a paragraph format's need only their cell paragraph. An end
-   * in a table whose drawing differs (a link in a cell) leaves that table out of a range over several blocks. `isPartial`: part
-   * of the range is left as it is (such a table, a link at its end).
+   * in a table whose drawing differs (text in a cell that the file does not count: a link holding a field's code) leaves that table out of a range over several blocks. `isPartial`: part
+   * of the range is left as it is (such a table, a link whose text the file does not count).
    */
   async function formatEnds(start: Place, end: Place, isRunFormat: boolean, isEndInFile: boolean): Promise<{ start: Place; end: Place; isPartial: boolean }> {
     const severalBlocks = start.block !== end.block
@@ -2958,10 +3032,12 @@ export function useFastDocViewEditor(options: {
     // the document's end was asked from the file, not read from the drawing
     const last = isEndInFile ? end : severalBlocks ? await checked(end) : null
     const first = await checked(start)
-    // a link is drawn with its text, which the file's text does not count and a run format leaves
+    // a link none of whose text the file counts (one holding a field's code, as a table of contents' entry): a run format leaves it
     const leavesLink = async (from: number) => {
       const element = isRunFormat && isTextKind(kindAt(end.block)) ? blockElement(end.block) : null
-      return !!element?.querySelector('a') && alignDrawing(element, await session.paragraphText(end.block, true)).hasLinkIn(from, isEndInFile ? Infinity : end.offset)
+      const drawn = element ? element.querySelector('a') ? readDrawing(element) : undefined : isRunFormat ? end.drawn : undefined
+      return !!drawn?.some((pieces) => pieces.some((piece) => piece.part === 'link'))
+        && alignDrawn(drawn, await session.paragraphText(end.block, true)).hasLinkIn(from, isEndInFile ? Infinity : end.offset)
     }
     if (!severalBlocks) {
       const to = last ?? (await checked(end))!
@@ -3053,7 +3129,7 @@ export function useFastDocViewEditor(options: {
     if (!caretFormat) return
     // keys still queued before it (no user move since): their redraws move the drawn caret on to the format's place
     if (pendingInputs > 0 && caretFormat.moves === caretMoves) return
-    const places = selectionPlaces()
+    const places = selectionPlaces(false)
     if (places && (!samePlace(places[0], caretFormat.at) || !samePlace(places[1], caretFormat.at))) caretFormat = null
   })
   /** Bumped when a caret format is set after the keys queued before it: the ribbon reads its looks again. */
@@ -3094,7 +3170,7 @@ export function useFastDocViewEditor(options: {
   }
   /** The caret format at the caret now (a collapsed selection at its place), for the ribbon to show. */
   function caretFormatHere(): { format: FastDocViewRunFormat; clear: boolean } | null {
-    const places = caretFormat ? selectionPlaces() : null
+    const places = caretFormat ? selectionPlaces(false) : null
     return places && samePlace(places[0], places[1]) ? caretFormatAt(places[0]) : null
   }
   /** The edit fields of a caret format (a text edit typed at its place). */
@@ -3387,11 +3463,11 @@ export function useFastDocViewEditor(options: {
       selectionBack(target).catch((error) => console.error('[FastDocView] putting the selection back failed', { target, error }))
     },
     /** The caret (a selection's end), else where it last was: where Next Footnote counts from. */
-    caretOrLast: (): Place | null => (virtual ? null : selectionPlaces()?.[1]) ?? caretPlace.value ?? lastCaret,
+    caretOrLast: (): Place | null => (virtual ? null : selectionPlaces(false)?.[1]) ?? caretPlace.value ?? lastCaret,
     /** Select all (the context menu's too): the whole document, as a virtual selection. */
     selectAll,
     /** The selection's text to the clipboard when the rows are not all drawn (select all, paragraphs): awaited before "into Word". */
-    copySelection: () => copySelection(false),
+    copySelection,
     /** The caret's row: pinned while editing (windowing never unmounts it). */
     caretBlock: computed(() => caretPlace.value?.block ?? null),
     captureFormatTarget,

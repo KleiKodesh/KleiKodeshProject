@@ -158,7 +158,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
             finally
             {
-                bool stillConfigured = SeforimDbAdditionalLibraries.GetAll()
+                bool stillConfigured = SeforimDbAdditionalLibraries.GetAllIncludingDisabled()
                     .Any(l => l.Slot == library.Slot && string.Equals(l.Path, library.Path, StringComparison.OrdinalIgnoreCase));
                 lock (_backLinkLock)
                 {

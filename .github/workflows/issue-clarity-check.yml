@@ -12,6 +12,10 @@ on:
       issue:
         description: Issue number
         required: true
+      dry_run:
+        description: Only print the prompt's lessons and the model's answer; change nothing
+        type: boolean
+        default: false
 
 permissions:
   issues: write
@@ -26,6 +30,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
           SYSTEM_PROMPT: |
             You review new issues for a Hebrew Torah-library program. It has two parts:
             - "Klei Kodesh": Word add-in ribbon tools (Kitvei Hakodesh pane, Kiwix library, HebrewBooks, Websites, Torah formatting,
@@ -103,6 +108,11 @@ jobs:
           # Safety: anything malformed -> post nothing, change nothing.
           if ! printf '%s' "$reply" | jq -e 'type == "object"' >/dev/null 2>&1; then
             echo "model output is not a JSON object - nothing posted"; exit 1
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "lessons loaded: $(printf '%s' "$LESSONS" | grep -c '^- ') rules"
+            printf '%s\n' "$reply" | jq .
+            echo "dry run - nothing changed"; exit 0
           fi
           new_title=$(printf '%s' "$reply" | jq -r '.new_title // "" | tostring | gsub("[\r\n]"; " ")')
           comment=$(printf '%s' "$reply" | jq -r '.comment // "" | tostring')

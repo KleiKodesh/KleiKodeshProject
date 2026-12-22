@@ -164,7 +164,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         private List<(int Source, long LocalId, long GlobalId, long Count)> MergedBlocks()
         {
             if (_mergedBlocks != null) return _mergedBlocks;
-            var rank = new SeforimDbQueries(_mainPath).GetMergedBookTreeOrder();
+            var rank = SeforimDbQueries.ForIndexBuild(_mainPath).GetMergedBookTreeOrder();
             int RankOfGlobal(long bookId) => rank.TryGetValue(checked((int)bookId), out int r) ? r : int.MaxValue;
 
             var main = new List<(int Source, long LocalId, long GlobalId, long Count, int Rank)>();
@@ -249,7 +249,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     foreach (var (blockId, _) in blocks) globalBooks.Add(checked((int)LiftBook(source, blockId)));
             if (globalBooks.Count == 0) return keys;
 
-            foreach (var chain in new SeforimDbQueries(_mainPath).GetBookCategoryChains(globalBooks))
+            foreach (var chain in SeforimDbQueries.ForIndexBuild(_mainPath).GetBookCategoryChains(globalBooks))
             {
                 var bookKeys = new List<string>(chain.CategoryIds.Count + 1) { SeforimDbFtsSelectionScope.BookKey(chain.BookId) };
                 foreach (int categoryId in chain.CategoryIds) bookKeys.Add(SeforimDbFtsSelectionScope.CategoryKey(categoryId));

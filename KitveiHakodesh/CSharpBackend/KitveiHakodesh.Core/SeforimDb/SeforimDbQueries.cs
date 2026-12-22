@@ -1260,7 +1260,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             SqliteConnection conn, List<(SeforimDbAdditionalLibrary Library, string Reason)>? skipped = null)
         {
             var attached = new List<SeforimDbAdditionalLibrary>();
-            foreach (var library in SeforimDbAdditionalLibraries.GetAll())
+            foreach (var library in LibrariesInUse())
             {
                 // SQLite allows 10 attached databases and the companion takes one: leave headroom.
                 if (attached.Count >= MaxAttachedLibraries)
@@ -1950,6 +1950,19 @@ namespace KitveiHakodesh.Core.SeforimDb
                 while (r.Read()) source.DirectBookCounts[r.GetInt32(0)] = r.GetInt32(1);
             }
             return source;
+        }
+
+        /// <summary>Every book of THIS file (id, title, categoryId or null): small metadata, no text.</summary>
+        internal List<(int Id, string Title, int? CategoryId)> ReadAllBookTitlesAndCategories()
+        {
+            var rows = new List<(int, string, int?)>();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.AllBookTitlesAndCategories;
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                rows.Add((r.GetInt32(0), r.IsDBNull(1) ? "" : r.GetString(1), r.IsDBNull(2) ? null : r.GetInt32(2)));
+            return rows;
         }
 
         /// <summary>The book ids (library-local) filed directly in one category of the primary library

@@ -19,7 +19,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <summary>The configured extra libraries whose file is on disk, ascending by slot.</summary>
         public static IReadOnlyList<SeforimDbAdditionalLibrary> Current()
         {
-            var all = SeforimDbAdditionalLibraries.GetAll();
+            var all = SeforimDbAdditionalLibraries.GetAllIncludingDisabled();
             if (all.Count == 0) return Array.Empty<SeforimDbAdditionalLibrary>();
             var present = new List<SeforimDbAdditionalLibrary>(all.Count);
             foreach (var library in all) if (File.Exists(library.Path)) present.Add(library);

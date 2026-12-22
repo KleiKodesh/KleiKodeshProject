@@ -455,13 +455,22 @@ export async function fastDocViewSaveEdits(documentId: string, overwrite = false
  * paragraph the editor does not model (a field, a tracked deletion), gives all its paragraphs whole: offsets are not
  * applied inside it (a selection starting or ending there takes all of that block).
  */
+/**
+ * On which side of content the offsets do not count (a link holding a field's code, no length in them) the range's ends are:
+ * `startsPastNested` - it starts after the one at `offset`; `endsPastNested` - it takes the one at `endOffset` (not told: only at the paragraph's end).
+ * `cutOffset`, `cutEndOffset`: the text is asked for a cut, whose "replace" will have these offsets: refused where the edit would be, nothing is edited.
+ */
+export interface FastDocViewSelectionSides { startsPastNested?: boolean; endsPastNested?: boolean; cutOffset?: number; cutEndOffset?: number }
+/** In a "replace": `offset`, the document's start with all that stands there; `endOffset`, its end (the service's DocxParagraphReplaceRange.DocumentEdge). */
+export const FAST_DOC_VIEW_DOCUMENT_EDGE = -1
+
 /** The range [block offset, endBlock endOffset) as clipboard HTML (Word-like paragraphs, headings, lists, run formatting inline). */
-export async function fastDocViewSelectionHtml(documentId: string, block: number, offset: number, endBlock: number, endOffset: number): Promise<string> {
-  return (await serviceCall<string>('fastDocViewSelectionHtml', { documentId, block, offset, endBlock, endOffset })) ?? ''
+export async function fastDocViewSelectionHtml(documentId: string, block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string> {
+  return (await serviceCall<string>('fastDocViewSelectionHtml', { documentId, block, offset, endBlock, endOffset, ...sides })) ?? ''
 }
 
-export async function fastDocViewSelectionText(documentId: string, block: number, offset: number, endBlock: number, endOffset: number): Promise<string> {
-  return (await serviceCall<string>('fastDocViewSelectionText', { documentId, block, offset, endBlock, endOffset })) ?? ''
+export async function fastDocViewSelectionText(documentId: string, block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string> {
+  return (await serviceCall<string>('fastDocViewSelectionText', { documentId, block, offset, endBlock, endOffset, ...sides })) ?? ''
 }
 
 export interface FastDocViewSaveCopyResult {

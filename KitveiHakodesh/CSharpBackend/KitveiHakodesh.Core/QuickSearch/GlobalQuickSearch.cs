@@ -27,6 +27,8 @@ public sealed class GlobalQuickSearchRow
     public string TocPath { get; set; } = "";
     public int Level { get; set; }
     public long TreeOrder { get; set; }
+    /// <summary>Catalog: the query is exactly this entry's address (CatalogTocHit.IsExact; issue #440).</summary>
+    public bool Exact { get; set; }
     public HebrewBook? HebrewBook { get; set; }
     public FileHit? File { get; set; }
 }
@@ -116,7 +118,7 @@ internal sealed class GlobalQuickSearchSession : IDisposable
                     rows.Add(new GlobalQuickSearchRow
                     {
                         Kind = segment, BookId = hit.BookId, LineIndex = hit.LineIndex,
-                        TocPath = hit.TocPath, Level = hit.Level, TreeOrder = hit.TreeOrder,
+                        TocPath = hit.TocPath, Level = hit.Level, TreeOrder = hit.TreeOrder, Exact = hit.IsExact,
                     });
                 break;
             case GlobalQuickSearchSegment.HebrewBooks:

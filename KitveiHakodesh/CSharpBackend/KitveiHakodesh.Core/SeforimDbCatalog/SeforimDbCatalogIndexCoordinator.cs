@@ -116,7 +116,8 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             Func<string?> resolveDatabasePath,
             string indexPath,
             Action<CatalogIndexLogLevel, string, Exception?> log,
-            Func<IReadOnlyCollection<int>>? hiddenCategoryIds = null)
+            Func<IReadOnlyCollection<int>>? hiddenCategoryIds = null,
+            Func<IReadOnlySet<int>>? hiddenBookIds = null)
         {
             if (resolveDatabasePath == null) throw new ArgumentNullException(nameof(resolveDatabasePath));
             if (string.IsNullOrWhiteSpace(indexPath))
@@ -127,6 +128,18 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             _indexPath = indexPath;
             _log = log;
             _hiddenCategoryIds = hiddenCategoryIds;
+            _hiddenBookIds = hiddenBookIds;
+        }
+
+        /// <summary>Single books every search leaves out (switched-off libraries, hidden duplicates:
+        /// SeforimDbQueries.GetLibraryHiddenBookIds). Null = none.</summary>
+        private readonly Func<IReadOnlySet<int>>? _hiddenBookIds;
+
+        /// <summary>Never fails a search: a provider that throws hides nothing for this search.</summary>
+        private IReadOnlySet<int>? HiddenBookIds()
+        {
+            try { return _hiddenBookIds?.Invoke() is { Count: > 0 } ids ? ids : null; }
+            catch (Exception) { return null; }
         }
 
         /// <summary>The hidden shelf's category ids (SeforimDbQueries.GetHiddenCategoryIds): every
@@ -722,6 +735,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
                 // A reset racing in here disposes this index, which is the
                 // ObjectDisposedException the catch below turns into Superseded.
                 result.Results = index.Search(query, categoryIds, HiddenCategoryIds(), cts.Token);
+                if (HiddenBookIds() is { } hiddenBooks) result.Results.RemoveAll(hit => hiddenBooks.Contains(hit.BookId));
             }
             catch (OperationCanceledException)
             {
@@ -783,7 +797,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             }
             try
             {
-                var matches = index.SearchOrdered(query, categoryIds is { Count: > 0 } ? categoryIds : null, HiddenCategoryIds(), cts.Token, booksOnly);
+                var matches = index.SearchOrdered(query, categoryIds is { Count: > 0 } ? categoryIds : null, HiddenCategoryIds(), cts.Token, booksOnly, HiddenBookIds());
                 status.TotalMatches = matches?.Count ?? 0;
                 return matches;
             }
@@ -830,7 +844,9 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             if (string.IsNullOrWhiteSpace(query)) return result;
             try
             {
-                result.BookIds = index.SearchTitles(query, HiddenCategoryIds()).ToArray();
+                var titleIds = index.SearchTitles(query, HiddenCategoryIds());
+                if (HiddenBookIds() is { } hiddenBooks) titleIds.RemoveAll(hiddenBooks.Contains);
+                result.BookIds = titleIds.ToArray();
             }
             catch (Exception ex) when (ex is ObjectDisposedException
                                           or DirectoryNotFoundException

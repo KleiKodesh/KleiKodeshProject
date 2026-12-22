@@ -302,7 +302,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 }
                 context.Catalog = catalog;
             }
-            if (SeforimDbAdditionalLibraries.GetAll().Count > 0)
+            if (LibrariesInUse().Count > 0)
             {
                 context.BackIndexes = ReadyBackLinkIndexes();
                 if (context.BackIndexes.Count > 0)

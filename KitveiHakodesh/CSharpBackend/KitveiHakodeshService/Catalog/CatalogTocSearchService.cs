@@ -43,7 +43,9 @@ public sealed class CatalogTocSearchService
                 }
             },
             // The hidden shelf never shows in any search (Core's one rule).
-            hiddenCategoryIds: () => seforimDb.Queries.GetHiddenCategoryIdsOrEmpty());
+            hiddenCategoryIds: () => seforimDb.Queries.GetHiddenCategoryIdsOrEmpty(),
+            // Switched-off libraries and hidden duplicates (issue #439), book by book.
+            hiddenBookIds: () => seforimDb.Queries.GetLibraryHiddenBookIdsOrEmpty());
     }
 
     private static string ResolveIndexPath()

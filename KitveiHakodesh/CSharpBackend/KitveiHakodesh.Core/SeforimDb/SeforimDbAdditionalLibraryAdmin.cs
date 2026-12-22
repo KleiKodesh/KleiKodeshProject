@@ -20,6 +20,18 @@ namespace KitveiHakodesh.Core.SeforimDb
         public bool HasUpdateSource { get; set; }
         /// <summary>The user turned automatic updates on for this library.</summary>
         public bool AutoUpdate { get; set; }
+        /// <summary>False when the user switched the library off: its books are hidden everywhere.</summary>
+        public bool Enabled { get; set; } = true;
+        /// <summary>Its books that the main library already has (same folder, same title) are hidden.</summary>
+        public bool HideDuplicates { get; set; }
+    }
+
+    /// <summary>One on/off option of one library (switched on, hide duplicates).</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class AdditionalLibraryOptionArgs
+    {
+        public int Slot { get; set; }
+        public bool Value { get; set; }
     }
 
     [MessagePackObject(keyAsPropertyName: true)]
@@ -65,7 +77,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         public AdditionalLibrariesResult GetAdditionalLibraries()
         {
             var result = new AdditionalLibrariesResult();
-            foreach (var library in SeforimDbAdditionalLibraries.GetAll())
+            foreach (var library in SeforimDbAdditionalLibraries.GetAllIncludingDisabled())
             {
                 string problem = File.Exists(library.Path) ? (ProbeLibraryFile(library.Path) ?? "") : "the file is not on disk";
                 result.Rows.Add(new AdditionalLibraryRow
@@ -76,6 +88,8 @@ namespace KitveiHakodesh.Core.SeforimDb
                     Problem = problem,
                     HasUpdateSource = problem.Length == 0 && SeforimDbLibraryUpdateCheck.HasUpdateSource(library.Path),
                     AutoUpdate = SeforimDbAdditionalLibraries.GetAutoUpdate(library.Slot),
+                    Enabled = !SeforimDbAdditionalLibraries.GetDisabled(library.Slot),
+                    HideDuplicates = SeforimDbAdditionalLibraries.GetHideDuplicates(library.Slot),
                 });
             }
             return result;
@@ -126,7 +140,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         public async System.Threading.Tasks.Task<AdditionalLibraryUpdateResult> CheckAdditionalLibraryUpdateAsync(
             int slot, System.Threading.CancellationToken ct = default)
         {
-            var library = SeforimDbAdditionalLibraries.GetAll().FirstOrDefault(l => l.Slot == slot)
+            var library = SeforimDbAdditionalLibraries.GetAllIncludingDisabled().FirstOrDefault(l => l.Slot == slot)
                 ?? throw new InvalidOperationException("There is no library in slot " + slot + ".");
             return await SeforimDbLibraryUpdateCheck.CheckAsync(library, ct);
         }
@@ -141,7 +155,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// "update"); progress is read with <see cref="GetAdditionalLibraryUpdateStatus"/>.</summary>
         public AdditionalLibraryUpdateStatus StartAdditionalLibraryUpdate(int slot)
         {
-            var library = SeforimDbAdditionalLibraries.GetAll().FirstOrDefault(l => l.Slot == slot)
+            var library = SeforimDbAdditionalLibraries.GetAllIncludingDisabled().FirstOrDefault(l => l.Slot == slot)
                 ?? throw new InvalidOperationException("There is no library in slot " + slot + ".");
             SeforimDbLibraryUpdateApply.Start(library);
             return SeforimDbLibraryUpdateApply.StatusOf(slot);
@@ -154,12 +168,36 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// address can have them on.</summary>
         public AdditionalLibrariesResult SetAdditionalLibraryAutoUpdate(int slot, bool enabled)
         {
-            var library = SeforimDbAdditionalLibraries.GetAll().FirstOrDefault(l => l.Slot == slot)
+            var library = SeforimDbAdditionalLibraries.GetAllIncludingDisabled().FirstOrDefault(l => l.Slot == slot)
                 ?? throw new InvalidOperationException("There is no library in slot " + slot + ".");
             if (enabled && !SeforimDbLibraryUpdateCheck.HasUpdateSource(library.Path))
                 throw new InvalidOperationException("This library does not provide an update address, so it cannot be updated automatically.");
             SeforimDbAdditionalLibraries.SetAutoUpdate(slot, enabled);
             return GetAdditionalLibraries();
+        }
+
+        /// <summary>Switches a library on or off. Off: its books leave the tree, links and every search, and
+        /// nothing of it is deleted; no index is rebuilt (searches hide it, SeforimDbLibraryBookFilter.cs).</summary>
+        public AdditionalLibrariesResult SetAdditionalLibraryEnabled(int slot, bool enabled)
+        {
+            RequireLibrary(slot);
+            SeforimDbAdditionalLibraries.SetDisabled(slot, !enabled);
+            return GetAdditionalLibraries();
+        }
+
+        /// <summary>Hides (or shows again) the library's books that the main library already has in the same
+        /// folder under the very same title.</summary>
+        public AdditionalLibrariesResult SetAdditionalLibraryHideDuplicates(int slot, bool hide)
+        {
+            RequireLibrary(slot);
+            SeforimDbAdditionalLibraries.SetHideDuplicates(slot, hide);
+            return GetAdditionalLibraries();
+        }
+
+        private static void RequireLibrary(int slot)
+        {
+            if (!SeforimDbAdditionalLibraries.GetAllIncludingDisabled().Any(l => l.Slot == slot))
+                throw new InvalidOperationException("There is no library in slot " + slot + ".");
         }
 
         /// <summary>
@@ -169,7 +207,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// </summary>
         public AdditionalLibrariesResult RemoveAdditionalLibrary(int slot)
         {
-            var library = SeforimDbAdditionalLibraries.GetAll().FirstOrDefault(l => l.Slot == slot);
+            var library = SeforimDbAdditionalLibraries.GetAllIncludingDisabled().FirstOrDefault(l => l.Slot == slot);
             if (library != null && SeforimDbLibraryUpdateApply.StatusOf(slot).Phase is not ("idle" or "done"))
                 throw new InvalidOperationException("An update of this library is running; wait until it has finished, then remove it.");
             SeforimDbAdditionalLibraries.Remove(slot);

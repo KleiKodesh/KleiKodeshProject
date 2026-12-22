@@ -775,6 +775,8 @@ export type GlobalSearchRow = {
   tocPath: string
   level: number
   treeOrder: number
+  /** Catalog: the query is exactly this entry's address (issue #440). */
+  exact?: boolean
   hebrewBook?: import('@/features/hebrewbooks/hebrewBooksCatalog').HebrewBook | null
   file?: FileSystemSearchHit | null
 }

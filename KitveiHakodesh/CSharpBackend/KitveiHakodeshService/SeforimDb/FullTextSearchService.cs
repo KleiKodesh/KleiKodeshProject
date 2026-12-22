@@ -54,8 +54,8 @@ public sealed class FullTextSearchService
                 }
             },
             relatedFormExpander: expansion.Expander,
-            // The hidden shelf never shows in search (Core's one rule).
-            hiddenBookIds: () => seforimDb.Queries.GetHiddenBookIdsOrEmpty(),
+            // The hidden shelf, switched-off libraries and hidden duplicates never show in search.
+            hiddenBookIds: () => seforimDb.Queries.GetSearchHiddenBookIdsOrEmpty(),
             indexMove: indexMove);
     }
 
