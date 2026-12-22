@@ -781,6 +781,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
           <!-- Search bar (floats inside content-area) -->
           <BookViewSearchBar
             ref="searchBarRef"
+            :class="{ 'below-top-toolbar': toolbarPosition === 'top' }"
             :visible="searchVisible"
             :toolbar-position="toolbarPosition"
             :match-count="activeMatchCount"
@@ -838,5 +839,9 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
   min-width: 0;
 }
 
-
+/* The search bar floats in .content-area, which also holds a top toolbar (inside the
+   reading frame): hang it below that toolbar, not over its buttons (issue #444). */
+.content-area > .search-bar.below-top-toolbar {
+  top: calc(var(--toolbar-horizontal-height) + 4px);
+}
 </style>
