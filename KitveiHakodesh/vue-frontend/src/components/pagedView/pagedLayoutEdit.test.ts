@@ -15,7 +15,7 @@ const LINES_PER_PAGE = 10
 interface Paragraph { lines: number; keepNext?: boolean; table?: boolean }
 /** A table block: one row whose first cell's paragraph keeps with the next (PagedLayout keepsWithNext reads it as Word does). */
 const html = (p: Paragraph) => p.table
-  ? `<table data-lines="${p.lines}"><tr><td><p${p.keepNext ? ' data-keep-next' : ''}>x</p></td></tr></table>`
+  ? `<table data-lines="${p.lines}"><tr${p.keepNext ? ' data-row-keep' : ''}><td><p>x</p></td></tr></table>`
   : `<p data-lines="${p.lines}"${p.keepNext ? ' data-keep-next' : ''}>x</p>`
 const linesOf = (h: string) => Number(/data-lines="(\d+)"/.exec(h)![1])
 /** As buildFlow gives the keep class: a paragraph with data-keep-next, a table whose rows keep as Word's (keepsWithNext). */
