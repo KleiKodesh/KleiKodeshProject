@@ -1,5 +1,5 @@
 <!--
-  A book's glyph: the book for the main library, the book with a plus badge in its library's colour for a book from an
+  A book's glyph: the book for the main library, the book with a database badge in its library's colour for a book from an
   extra library (Settings > Library). Every book list uses it, so the two are told apart everywhere. In the notebooks
   catalog every book is a notebook and shows the notebook icon.
 -->

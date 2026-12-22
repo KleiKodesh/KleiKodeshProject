@@ -1,6 +1,6 @@
 <!--
   The book glyph of a book from an extra library (a database added in Settings > Library): the
-  usual book (IconLibraryGradient, in the surrounding book colour) with a small plus badge in
+  usual book (IconLibraryGradient, in the surrounding book colour) with a small database badge in
   the library's own colour (one colour per added library), at its bottom-left corner. Everything is attributes and there is exactly one <svg>, which
   the native tab strip's rasterizer (rasterizeTabIcons) reads back.
 -->
@@ -8,7 +8,7 @@
 import ExtensionLibraryBadge from '@/components/ExtensionLibraryBadge.vue'
 import { EXTENSION_LIBRARY_COLOR } from '@/utils/extensionLibrary'
 
-/** The library's own badge colour (extensionLibraryColor); green when not given. */
+/** The library's own badge colour (extensionLibraryColor); rail green when not given. */
 withDefaults(defineProps<{ badgeColor?: string }>(), { badgeColor: EXTENSION_LIBRARY_COLOR })
 </script>
 

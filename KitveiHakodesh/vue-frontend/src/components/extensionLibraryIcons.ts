@@ -4,7 +4,7 @@ import IconExtensionLibrary from '@/components/IconExtensionLibrary.vue'
 import { EXTENSION_LIBRARY_COLORS, extensionLibraryColorIndex, extensionLibrarySlot } from '@/utils/extensionLibrary'
 
 /**
- * One ready icon component per badge colour: the book with that library's coloured plus. Lists
+ * One ready icon component per badge colour: the book with that library's coloured database badge. Lists
  * that take a component (cards, document icons, the tab strip rasterizer) use these; templates can
  * also use IconExtensionLibrary with :badge-color directly.
  */

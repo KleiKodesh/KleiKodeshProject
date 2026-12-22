@@ -104,7 +104,7 @@ export interface DocumentIcon {
 const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   // One filled book glyph, spine on the right, for every book.
   book:     { key: 'book',     color: '#B5451B', icon20: IconLibraryGradient,       icon24: IconLibraryGradient },
-  // A book from an extra library (database added in Settings): the book with a plus badge in
+  // A book from an extra library (database added in Settings): the book with a database badge in
   // that library's colour, one key per colour (extensionBook1 = the first colour).
   ...(Object.fromEntries(EXTENSION_LIBRARY_ICONS.map((icon, i) => {
     const key = `extensionBook${i + 1}` as ExtensionBookIconKey
