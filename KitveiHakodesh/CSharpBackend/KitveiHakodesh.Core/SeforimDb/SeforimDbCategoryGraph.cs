@@ -77,6 +77,10 @@ namespace KitveiHakodesh.Core.SeforimDb
             return ChainOf(folder.GlobalId)?.ConvertAll(step => step.Title);
         }
 
+        /// <summary>The merged-tree folder (global id) a library's category shows in; null for an unknown category.</summary>
+        public int? FolderIdOf(int slot, int localCategoryId) =>
+            _bySource.TryGetValue((slot, localCategoryId), out var folder) ? folder.GlobalId : null;
+
         /// <summary>The ids (global, root first) of the merged-tree chain of a library's category - the
         /// folder it joined and every folder above it. Null for an unknown category.</summary>
         public List<int>? ChainIds(int slot, int localCategoryId)

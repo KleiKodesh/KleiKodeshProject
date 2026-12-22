@@ -17,6 +17,8 @@ import {
   deleteAdditionalLibraryUserData,
   checkAdditionalLibraryUpdate,
   setAdditionalLibraryAutoUpdate,
+  setAdditionalLibraryEnabled,
+  setAdditionalLibraryHideDuplicates,
   renameAdditionalLibrary,
   startAdditionalLibraryUpdate,
   additionalLibraryUpdateStatus,
@@ -336,6 +338,14 @@ async function setAutoUpdate(slot: number, box: HTMLInputElement) {
   }
 }
 
+// Switched off (its books hidden everywhere, nothing deleted) and "hide books the main library has" (#439).
+async function setLibraryOption(slot: number, option: 'enabled' | 'hideDuplicates', box: HTMLInputElement) {
+  await changeLibraries(() =>
+    option === 'enabled' ? setAdditionalLibraryEnabled(slot, box.checked) : setAdditionalLibraryHideDuplicates(slot, box.checked),
+  )
+  box.checked = libraries.value.find((l) => l.slot === slot)?.[option] ?? box.checked   // the box shows what is really set
+}
+
 // Removing a library: when the user has highlights, notes, bookmarks or added editions on its books, ask whether
 // they go too (Enter keeps them - the safe answer).
 const pendingRemoval = ref<{ slot: number; count: number } | null>(null)
@@ -410,7 +420,7 @@ async function finishRemoval(deleteData: boolean) {
     <div class="settings-group-title" :title="$t('settings.libraries.desc')">{{ $t('settings.libraries.title') }}</div>
     <div class="libraries">
         <p v-if="!isLibrariesLoading && libraries.length === 0" class="libraries-empty">{{ $t('settings.libraries.empty') }}</p>
-        <div v-for="library in libraries" :key="library.slot" class="libraries-item">
+        <div v-for="library in libraries" :key="library.slot" class="libraries-item" :class="{ 'libraries-off': !library.enabled }">
           <!-- The same mark its books carry everywhere: the book with this library's colour. -->
           <IconExtensionLibrary class="libraries-icon" :badge-color="extensionLibraryColor(library.slot)" />
           <div class="libraries-text">
@@ -442,6 +452,26 @@ async function finishRemoval(deleteData: boolean) {
               />
               <span>{{ $t('settings.libraries.autoUpdate') }}</span>
             </label>
+            <span class="libraries-options">
+              <label class="libraries-auto" :title="$t('settings.libraries.enabledHint')">
+                <input
+                  type="checkbox"
+                  :checked="library.enabled"
+                  :disabled="isLibrariesBusy"
+                  @change="setLibraryOption(library.slot, 'enabled', $event.target as HTMLInputElement)"
+                />
+                <span>{{ $t('settings.libraries.enabled') }}</span>
+              </label>
+              <label class="libraries-auto" :title="$t('settings.libraries.hideDuplicatesHint')">
+                <input
+                  type="checkbox"
+                  :checked="library.hideDuplicates"
+                  :disabled="isLibrariesBusy || !library.enabled"
+                  @change="setLibraryOption(library.slot, 'hideDuplicates', $event.target as HTMLInputElement)"
+                />
+                <span>{{ $t('settings.libraries.hideDuplicates') }}</span>
+              </label>
+            </span>
           </div>
           <button
             v-if="canUpdate(library.slot)"
@@ -598,6 +628,19 @@ async function finishRemoval(deleteData: boolean) {
   color: var(--status-danger);
 }
 /* Fluent subtle icon button. */
+/* A switched-off library: dimmed, its checkboxes still usable. */
+.libraries-off .libraries-icon,
+.libraries-off .libraries-label,
+.libraries-off .libraries-path {
+  opacity: 0.5;
+}
+
+.libraries-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
 .libraries-remove {
   flex: none;
   display: inline-flex;

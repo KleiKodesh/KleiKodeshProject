@@ -136,7 +136,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 if (reader == null) continue;
                 // The folders are those of the MERGED catalog tree (a library file need not have
                 // category_closure), leaf first like the main library's chains.
-                var graph = CategoryGraphFor(SeforimDbAdditionalLibraries.GetAll());
+                var graph = CategoryGraphFor(LibrariesInUse());
                 foreach (var (local, title, categoryId) in reader.ReadBookTitlesAndCategories(locals))
                 {
                     int? globalCategory = categoryId is int category ? SeforimDbLibraryId.ToGlobalSmall(slot, category) : null;

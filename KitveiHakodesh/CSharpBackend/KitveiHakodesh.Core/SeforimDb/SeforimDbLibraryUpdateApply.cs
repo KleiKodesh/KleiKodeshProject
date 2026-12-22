@@ -277,7 +277,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         private static void SwapVerified(SeforimDbAdditionalLibrary library, string target, string staged, LibraryUpdateManifest manifest)
         {
             Report(library.Slot, "replacing", 0, 0);
-            if (!SeforimDbAdditionalLibraries.GetAll().Any(l => l.Slot == library.Slot &&
+            if (!SeforimDbAdditionalLibraries.GetAllIncludingDisabled().Any(l => l.Slot == library.Slot &&
                     string.Equals(l.Path, target, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("The library was removed while it was being updated; the file was left as it was.");
             // The user's rows on this library's lines follow the lines to their ids in the new file (a new version may

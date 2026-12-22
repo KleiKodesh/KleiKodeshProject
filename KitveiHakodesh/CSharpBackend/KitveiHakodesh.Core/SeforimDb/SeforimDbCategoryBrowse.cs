@@ -23,7 +23,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 return new CategoryContents { BookIds = AllOrphanBookIds() };
 
             // Additional libraries configured: one merged tree. None: the primary library alone, as always.
-            var libraries = SeforimDbAdditionalLibraries.GetAll();
+            var libraries = LibrariesInUse();
             if (libraries.Count > 0) return GetMergedCategoryContents(categoryId, libraries);
 
             var (folders, bookIds) = ReadCategoryContents(categoryId, orphans: false);
@@ -55,7 +55,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         }
 
         /// <summary>The merged folder tree of the main library and every extra library that opens (cached while the files stay).</summary>
-        internal SeforimDbCategoryGraph MergedCategoryGraph() => CategoryGraphFor(SeforimDbAdditionalLibraries.GetAll());
+        internal SeforimDbCategoryGraph MergedCategoryGraph() => CategoryGraphFor(LibrariesInUse());
 
         /// <summary>Whether a library file has Otzaria's personal-books folder at its top level. A file that is
         /// locked right now throws <see cref="SeforimDbUnreadableException"/> ("cannot tell": an index stamp
@@ -105,6 +105,9 @@ namespace KitveiHakodesh.Core.SeforimDb
             foreach (var (slot, localId) in graph.SourcesOf(categoryId.Value) ?? System.Array.Empty<(int, int)>())
                 foreach (int bookId in ReadCategoryBookIdsIn(slot, localId))
                     contents.BookIds.Add(SeforimDbLibraryId.ToGlobalSmall(slot, bookId));
+            // "Hide duplicates" (SeforimDbLibraryBookFilter.cs): a library's copy of a book this folder already has.
+            var hiddenBooks = GetLibraryHiddenBookIdsOrEmpty();
+            if (hiddenBooks.Count > 0) contents.BookIds.RemoveAll(hiddenBooks.Contains);
             return contents;
         }
 
@@ -152,7 +155,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// is not in the primary tables), else null: the primary library answers.</summary>
         private List<CategoryChainStep>? MergedCategoryChain(int categoryId)
         {
-            var libraries = SeforimDbAdditionalLibraries.GetAll();
+            var libraries = LibrariesInUse();
             if (libraries.Count == 0) return null;
             var chain = CategoryGraphFor(libraries).ChainOf(categoryId);
             return chain?.ConvertAll(step => new CategoryChainStep { Id = step.Id, Title = step.Title });
@@ -162,7 +165,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// call; same order as the ids.</summary>
         public List<List<CategoryChainStep>> GetCategoryChains(IReadOnlyList<int> categoryIds)
         {
-            if (SeforimDbAdditionalLibraries.GetAll().Count > 0)
+            if (LibrariesInUse().Count > 0)
             {
                 var merged = new List<List<CategoryChainStep>>(categoryIds.Count);
                 foreach (int id in categoryIds) merged.Add(GetCategoryChain(id));

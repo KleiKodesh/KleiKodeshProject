@@ -48,11 +48,37 @@ namespace KitveiHakodesh.Core.Settings
 
         private static readonly object Gate = new();
 
-        /// <summary>Every configured library, in the order added.</summary>
+        /// <summary>Every library that is switched ON, in the order added: what the catalog, the tree,
+        /// links and book opening read. A switched-off library is left out of all of them.</summary>
         public static IReadOnlyList<SeforimDbAdditionalLibrary> GetAll()
+        {
+            lock (Gate) return Read().FindAll(l => !GetDisabled(l.Slot));
+        }
+
+        /// <summary>Every configured library, switched on or off, in the order added: for the settings
+        /// list, updates, and the search indexes (which keep a switched-off library's books and hide
+        /// them at search time, so switching never rebuilds an index).</summary>
+        public static IReadOnlyList<SeforimDbAdditionalLibrary> GetAllIncludingDisabled()
         {
             lock (Gate) return Read();
         }
+
+        // ── Switched off / duplicates hidden (both off by default, library by library) ───────
+
+        private static string DisabledKey(int slot) => "AdditionalLibraryDisabled" + slot.ToString(CultureInfo.InvariantCulture);
+        private static string HideDuplicatesKey(int slot) => "AdditionalLibraryHideDuplicates" + slot.ToString(CultureInfo.InvariantCulture);
+
+        /// <summary>Whether the user switched this library off (its books leave the app; its settings stay).</summary>
+        public static bool GetDisabled(int slot) => AppSettingsRegistry.Get(App, Section, DisabledKey(slot), "") == "1";
+
+        public static void SetDisabled(int slot, bool disabled) =>
+            AppSettingsRegistry.Set(App, Section, DisabledKey(slot), disabled ? "1" : "");
+
+        /// <summary>Whether this library's books that the main library already has (same folder, same title) are hidden.</summary>
+        public static bool GetHideDuplicates(int slot) => AppSettingsRegistry.Get(App, Section, HideDuplicatesKey(slot), "") == "1";
+
+        public static void SetHideDuplicates(int slot, bool hide) =>
+            AppSettingsRegistry.Set(App, Section, HideDuplicatesKey(slot), hide ? "1" : "");
 
         /// <summary>
         /// Adds the file at <paramref name="path"/> (or returns the entry it already has - the same
@@ -109,6 +135,8 @@ namespace KitveiHakodesh.Core.Settings
                 if (removed == 0) return false;
                 Write(all);
                 SetAutoUpdate(slot, false);
+                SetDisabled(slot, false);
+                SetHideDuplicates(slot, false);
                 AppSettingsRegistry.Set(App, Section, LastCheckKey(slot), "");
                 AppSettingsRegistry.Set(App, Section, AutoAttemptKey(slot), "");
                 AppSettingsRegistry.Set(App, Section, "AdditionalLibraryUpdateKey" + slot.ToString(CultureInfo.InvariantCulture), "");   // the pinned update key

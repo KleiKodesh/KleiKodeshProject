@@ -21,7 +21,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>The reader of the library in <paramref name="slot"/>, or null when the user no longer has it configured.</summary>
         private SeforimDbQueries? ReaderOfLibrary(int slot)
         {
-            var library = SeforimDbAdditionalLibraries.GetAll().FirstOrDefault(l => l.Slot == slot);
+            var library = LibrariesInUse().FirstOrDefault(l => l.Slot == slot);
             if (library == null) return null;
             lock (_libraryReadersLock)
             {
@@ -45,7 +45,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             // The path shown is the one in the merged catalog tree, root first.
             var category = reader.ReadBookTitlesAndCategories(new List<int> { localId });
             if (category.Count > 0 && category[0].CategoryId is int categoryId &&
-                CategoryGraphFor(SeforimDbAdditionalLibraries.GetAll()).PathTitles(slot, categoryId) is { } path)
+                CategoryGraphFor(LibrariesInUse()).PathTitles(slot, categoryId) is { } path)
                 book.CategoryPath = path;
             return book;
         }
@@ -92,7 +92,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         private Dictionary<int, List<int>> ReadBookCategoryChainsOfAdditionalLibraries(List<int> globalBookIds)
         {
             var chains = new Dictionary<int, List<int>>();
-            var libraries = SeforimDbAdditionalLibraries.GetAll();
+            var libraries = LibrariesInUse();
             if (libraries.Count == 0) return chains;
             var graph = CategoryGraphFor(libraries);
             foreach (var group in globalBookIds.Distinct().GroupBy(id => SeforimDbLibraryId.ResolveSmall(id).Slot))
@@ -185,7 +185,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
                 var reader = ReaderOfLibrary(slot);
                 if (reader == null) continue;
-                var libraries = SeforimDbAdditionalLibraries.GetAll();
+                var libraries = LibrariesInUse();
                 string label = libraries.FirstOrDefault(l => l.Slot == slot)?.Label ?? "";
                 var graph = CategoryGraphFor(libraries);
                 var authors = reader.ReadBookAuthorsOf(locals);

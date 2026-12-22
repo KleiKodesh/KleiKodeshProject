@@ -471,7 +471,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
             AddLibraryBooks(libraryScans, books, firstLines, catalogPathByBook, ancestorsByBook, mainWorkByBook);
             // ONE order over the merged catalog: an extra library's books sit among the main ones where the
             // merged tree puts them (the main books keep their relative order).
-            bookRank = new SeforimDbQueries(dbPath).GetMergedBookTreeOrder();
+            bookRank = SeforimDbQueries.ForIndexBuild(dbPath).GetMergedBookTreeOrder();
         }
 
         // A progress tick commits what was added so far, so searches see it during the build,
@@ -598,9 +598,9 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         Dictionary<int, int[]> ancestorsByBook,
         Dictionary<int, int> mainWorkByBook)
     {
-        var graph = new SeforimDbQueries(dbPath).MergedCategoryGraph();
+        var graph = SeforimDbQueries.ForIndexBuild(dbPath).MergedCategoryGraph();
         // The main-work tier of each library book: its own flags, else judged from the merged catalog path.
-        var tiers = new SeforimDbQueries(dbPath).GetLibraryBookTiers();
+        var tiers = SeforimDbQueries.ForIndexBuild(dbPath).GetLibraryBookTiers();
         foreach (var library in libraries)
         {
             using var session = SeforimDbQueries.OpenScanSession(library.Path, scanTuning: false);
