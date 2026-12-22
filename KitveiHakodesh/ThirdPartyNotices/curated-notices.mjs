@@ -253,6 +253,13 @@ export const curatedGroups = [
     title: 'Libraries bundled by hand',
     entries: [
       {
+        name: 'Microsoft Visual C++ runtime (vcruntime140, vcruntime140_1, msvcp140, vcomp140)',
+        use: 'The runtime the folder search engine (seforim_search_native.dll) needs, shipped beside it so no Visual C++ redistributable has to be installed',
+        copyright: 'Copyright (c) Microsoft Corporation',
+        license: 'Microsoft Visual Studio license terms: distributable code (redist.txt), redistributed unmodified with the app',
+        url: 'https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files',
+      },
+      {
         name: 'qpdf',
         use: 'Lossless PDF compression in the PDF viewer (PdfCompress\\kk_qpdf.dll)',
         copyright: 'Copyright (c) 2005-2025 Jay Berkenbilt, Copyright (c) 2022-2025 Jay Berkenbilt and Manfred Holger',

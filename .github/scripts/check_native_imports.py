@@ -19,7 +19,9 @@ import sys
 
 API_SET = re.compile(r"^(api-ms-win-|ext-ms-)", re.IGNORECASE)
 VC_RUNTIME = re.compile(
-    r"^(vcruntime\d+(_\d+)?|msvcp\d+(_\w+)?|msvcr\d+|vcomp\d+|concrt\d+|vccorlib\d+|mfcm?\d+u?|ucrtbased|vcruntime\d+d)\.dll$",
+    # msvcp140_1 / _2 / _atomic_wait / _codecvt_ids are the C++ runtime's; msvcp140_clr0400.dll is .NET Framework's.
+    r"^(vcruntime\d+(_\d+)?d?|msvcp\d+(_\d+|_atomic_wait|_codecvt_ids)?d?|msvcr\d+d?|vcomp\d+d?|concrt\d+d?|vccorlib\d+d?"
+    r"|mfcm?\d+u?d?|ucrtbased)\.dll$",
     re.IGNORECASE,
 )
 ENGINE = "seforim_search_native.dll"
@@ -40,7 +42,9 @@ def read_pe(path):
     opt_size, = struct.unpack_from("<H", data, pe + 20)
     opt = pe + 24
     magic, = struct.unpack_from("<H", data, opt)
-    dirs = opt + (112 if magic == 0x20B else 96)
+    pe32plus = magic == 0x20B
+    dirs = opt + (112 if pe32plus else 96)
+    n_dirs, = struct.unpack_from("<I", data, opt + (108 if pe32plus else 92))  # NumberOfRvaAndSizes
     sections = []
     for i in range(n_sections):
         s = opt + opt_size + 40 * i
@@ -54,6 +58,8 @@ def read_pe(path):
         raise ValueError(f"RVA {rva:#x} in no section")
 
     def table(index, size, name_field):
+        if index >= n_dirs:
+            return []
         rva, _ = struct.unpack_from("<II", data, dirs + 8 * index)
         names = []
         if not rva:
@@ -100,8 +106,15 @@ def main():
                         continue
                     shipped = beside.get(low)
                     if shipped:
-                        other = read_pe(shipped)
-                        if other and other[0] != machine:
+                        try:
+                            other = read_pe(shipped)
+                        except (ValueError, struct.error) as e:
+                            errors.append(f"{path}: imports {dll}; the file beside it is not a readable PE image ({e})")
+                            continue
+                        if other is None:
+                            errors.append(f"{path}: imports {dll}; the file beside it is not a PE image")
+                            continue
+                        if other[0] != machine:
                             errors.append(f"{path}: {dll} beside it is {MACHINES.get(other[0], hex(other[0]))}, "
                                           f"the file is {MACHINES.get(machine, hex(machine))}")
                         if not low.endswith(".dll") or low not in windows or VC_RUNTIME.match(low):

@@ -1,5 +1,6 @@
 # The published setup and the portable app on an old Windows, in the virtual machine only.
-# "before": .NET 4.8 is not installed yet, the setup must say so. "after": everything the app needs is.
+# "before": .NET 4.8 is not installed yet, the setup must say so. "after": everything the app needs is
+# (WebView2, the VSTO runtime; never the Visual C++ redistributable, which the app does not need).
 # PowerShell 2 (Windows 7). Every step is a line in app-steps.txt; pictures are taken by the host
 # when a shot-<name>.txt appears in the shared folder.
 param([string]$when)
@@ -84,12 +85,11 @@ function TryApp([string]$name) {
     StopApp
 }
 
+# No Visual C++ redistributable is installed here: the app ships the runtime its native parts need beside them
+# (root CLAUDE.md, "Native DLLs ship beside the app"), so every part must load and the app must run as it is.
+# The workflow fails on a part that FAILS or an app that ended or did not start.
 LoadParts 'as-is'
 TryApp 'as-is'
-# Windows 7 and 8.1 get the C runtime only from an update or from other programs: the same with it.
-Run 'vc-runtime-setup' "$app\vc_redist.x64.exe" '/install /quiet /norestart' 400
-LoadParts 'with-vc-runtime'
-TryApp 'with-vc-runtime'
 
 $n = 0
 foreach ($log in @(Get-ChildItem "$app\portable" -Recurse -Include '*.log', '*error*.txt' | Where-Object { $_.Length -gt 0 -and $_.FullName -notlike '*EBWebView*' })) {

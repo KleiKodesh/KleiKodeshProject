@@ -4,8 +4,9 @@
 #   windows-8.1  Windows 8.1 Enterprise
 #   windows-10   Windows 10 Enterprise 22H2
 # Windows 8.0 has no .NET Framework 4.8, so the app cannot run there.
-# check = app runs the latest published setup and portable app there instead (vm/run-app.ps1): does the
-# setup notice a missing .NET 4.8, and does the app itself start. Read the log: it has no pass mark.
+# check = app runs the latest published setup and portable app there instead (vm/run-app.ps1), or those of a
+# release.yml test run (test_run = its run id): does the setup notice a missing .NET 4.8, and do the app's native
+# parts load and the app run with no Visual C++ redistributable installed (it fails if not).
 name: Docking VM check
 run-name: Docking VM check (${{ inputs.windows }}, ${{ inputs.check }})
 
@@ -22,6 +23,10 @@ on:
         type: choice
         options: [docking, app]
         default: docking
+      test_run:
+        description: "check = app: a release.yml test run id whose setup and portable app to use (empty = the latest release)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -66,7 +71,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p vm/oem/app/portable vm/release
-          gh release download -R "$GITHUB_REPOSITORY" -p 'KleiKodeshSetup-*.exe' -p 'KitveiHakodeshPortable-*.zip' -D vm/release
+          if [ -n "${{ inputs.test_run }}" ]; then
+            gh run download "${{ inputs.test_run }}" -R "$GITHUB_REPOSITORY" -p 'test-release-*' -D vm/test-release
+            find vm/test-release \( -name 'KleiKodeshSetup-*.exe' -o -name 'KitveiHakodeshPortable-*.zip' \) -exec mv {} vm/release/ \;
+          else
+            gh release download -R "$GITHUB_REPOSITORY" -p 'KleiKodeshSetup-*.exe' -p 'KitveiHakodeshPortable-*.zip' -D vm/release
+          fi
           ls -l vm/release
           mv vm/release/KleiKodeshSetup-*.exe vm/oem/app/KleiKodeshSetup.exe
           # A plain name for the app's exe: the Hebrew one may not survive the way into the machine.
@@ -79,8 +89,6 @@ jobs:
           assert os.path.exists(to + '/KitveiHakodesh.exe'), os.listdir(to)
           P
           curl -fL --no-progress-meter --retry 5 -o vm/oem/app/vstor_redist.exe https://download.microsoft.com/download/5/d/2/5d24f8f8-efbb-4b63-aa33-3785e3104713/vstor_redist.exe
-          # 14.29 is of the last line that supports Windows 7.
-          curl -fL --no-progress-meter --retry 5 -o vm/oem/app/vc_redist.x64.exe https://aka.ms/vs/16/release/vc_redist.x64.exe
           curl -fL --no-progress-meter --retry 5 -o vm/oem/app/MicrosoftEdgeWebview2Setup.exe 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
 
       - name: Build
@@ -190,6 +198,11 @@ jobs:
               [ -f "$f" ] && { echo "::group::$f"; tr -d '\r\000' < "$f" | tail -n 250; echo "::endgroup::"; }
             done
             grep -q '  end' app-steps.txt || { echo "the app check did not run to its end"; exit 1; }
+            steps=$(tr -d '\r' < app-steps.txt)
+            if grep -E 'as-is  .*: FAILS|as-is  the app (ended|did not start)' <<<"$steps"; then
+              echo "a native part did not load or the app did not run, with no Visual C++ redistributable installed"; exit 1
+            fi
+            grep -q 'as-is  the app runs' <<<"$steps" || { echo "the app never ran"; exit 1; }
             exit 0
           fi
           [ -f table.txt ] || { echo "no table: the check did not run to its end"; exit 1; }
