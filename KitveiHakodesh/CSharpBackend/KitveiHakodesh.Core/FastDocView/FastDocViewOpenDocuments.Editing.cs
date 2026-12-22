@@ -637,9 +637,8 @@ public sealed partial class FastDocViewOpenDocuments
     private FastDocViewEditResult ApplyEditActionCore(FastDocViewEditArgs args)
     {
         var total = System.Diagnostics.Stopwatch.StartNew();
-        double waited = -1, journalMs = 0;
-        DocxWindowedDocument.OriginalCopyPlan? originalPlan = null;
-        DocxWindowedDocument? planner = null;
+        double waited = -1;
+        DocxWindowedDocument? flushed = null;
         FastDocViewEditResult edited = Use(args.DocumentId, document =>
         {
             waited = total.Elapsed.TotalMilliseconds;
@@ -844,18 +843,7 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "undo": caret = args.Steps <= 1 ? docx.Undo(out undoneBlocks) ?? -1 : StepThrough(args.Steps, docx.Undo); break;
                 case "redo": caret = args.Steps <= 1 ? docx.Redo(out undoneBlocks) ?? -1 : StepThrough(args.Steps, docx.Redo); break;
-                case "flush":
-                {
-                    long flushStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                    docx.FlushJournalToDisk();
-                    journalMs = (System.Diagnostics.Stopwatch.GetTimestamp() - flushStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-                    // the original is copied after this call, outside the document's lock (the copy reads only the file on disk):
-                    // the calls after the flush (an undo, a block fetch) do not wait for it - as VS Code's backups run on their
-                    // own IO queue (workingCopyBackupService.ts ioOperationQueues), never in the model's edit path
-                    originalPlan = docx.PlanOriginalCopy();
-                    planner = docx;
-                    break;
-                }
+                case "flush": flushed = docx; break;      // written to the disk below, outside the document's lock
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
             }
             int[]? told = args.Action is "undo" or "redo" ? undoneBlocks : outcome.ChangedBlocks;
@@ -872,25 +860,37 @@ public sealed partial class FastDocViewOpenDocuments
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
-        if (originalPlan is not null)
+        if (flushed is not null)
         {
+            // the journal, then the original, outside the document's lock: the calls after the flush (an undo, a block fetch) do not wait
+            // for the disk - as VS Code's backups run on their own IO queue (workingCopyBackupService.ts ioOperationQueues), never in the
+            // model's edit path. An edit made meanwhile is the next flush's: the page asks for one after every edit
+            long flushStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { flushed.FlushJournalToDisk(); }
+            catch (ObjectDisposedException) { throw new FastDocViewSourceChangedException("the document was closed"); }
+            double journalMs = (System.Diagnostics.Stopwatch.GetTimestamp() - flushStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             long copyStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            DocxWindowedDocument.OriginalCopyPlan? originalPlan = null;
             try
             {
-                DocxWindowedDocument.CopyOriginal(originalPlan);
-                Use(args.DocumentId, document => { (document as DocxWindowedDocument)?.CompleteOriginalCopy(originalPlan); return 0; });
+                originalPlan = Use(args.DocumentId, _ => flushed.PlanOriginalCopy());
+                if (originalPlan is not null)
+                {
+                    DocxWindowedDocument.CopyOriginal(originalPlan);
+                    Use(args.DocumentId, _ => { flushed.CompleteOriginalCopy(originalPlan); return 0; });
+                }
             }
             // the edits are safe in the journal already (written above): whatever keeps the original from being copied now (the
             // disk, the file changed or closed meanwhile) is logged and tried at the next flush - the flush itself succeeded
             // (Use turns a closed copy into FastDocViewSourceChangedException); any other failure is a bug and surfaces
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FastDocViewSourceChangedException or FastDocViewChangedOutsideException)
             { HandledErrorLog.Report("Keeping the original of an edited document", exception); }
-            finally { planner!.DropOriginalCopy(originalPlan); }
+            finally { if (originalPlan is not null) flushed.DropOriginalCopy(originalPlan); }
             if (LogsEditTimings)
-                Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms keepOriginal (outside the lock)={(System.Diagnostics.Stopwatch.GetTimestamp() - copyStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:0.0}ms"));
+                Console.Error.WriteLine(originalPlan is null
+                    ? FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms (no original to copy)")
+                    : FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms keepOriginal={(System.Diagnostics.Stopwatch.GetTimestamp() - copyStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:0.0}ms"));
         }
-        else if (LogsEditTimings && args.Action == "flush")
-            Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms (no original to copy)"));
         if (args.Action == "revert") Close(args.DocumentId);
         if (LogsEditTimings && args.Action is "replacePlain" or "replaceEach" or "undo" or "redo")
             Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service {args.Action}: total={total.Elapsed.TotalMilliseconds:0.0}ms lockWait={waited:0.0}ms {LastStagesOf(args.DocumentId)}"));
