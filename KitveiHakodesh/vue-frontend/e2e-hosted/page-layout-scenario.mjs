@@ -296,24 +296,22 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $s = $d.Sections
     return o.stdout.trim()
   }, 240_000)
 
-  // a kept table taller than a page (every row's first paragraph w:keepNext: Word's table keep as LibreOffice emulates it,
-  // tabfrm.cxx SwTabFrame::MakeAll bEmulateTableKeep): it moves to the next page whole, once, and splits there
-  // (CheckMoveFwd once, tabfrm.cxx:2554-2557; bEmulateTableKeepSplitAllowed, :3063-3066). Case 1 is LibreOffice's tdf91083_tableKeep2
-  // layout (ww8export tesTdf91083_tableKeep2: text, a keeping paragraph, then the table - "Page 2 starts with a paragraph/title, not a
-  // table", the table follows it there); case 2: half a page of plain text, then the table. Word's own pages are logged beside ours.
-  await check('page layout: a kept table taller than a page starts on the next page and splits there (LibreOffice tdf91083)', async () => {
+  // a kept table taller than a page (every row's first paragraph w:keepNext) moves to the next page whole, with the title that keeps
+  // with it, and splits there. FastDocView's fixture (test-data/paged-tables, make-table-keep-fixtures.py) and Word's own pages of its
+  // texts (word-pages.txt, read from Word). Case One is LibreOffice's tdf91083_tableKeep2 layout (ww8export tesTdf91083_tableKeep2:
+  // text, a keeping paragraph, the table), case Two 22 lines of text, then the table
+  await check('page layout: a kept table taller than a page starts on the next page and splits there, on Word\'s pages', async () => {
+    const fixtures = path.join(frontendDir, '..', 'FastDocView', 'test-data', 'paged-tables')
+    const fixture = 'table-keep-no-mode-v1.docx'
     const keepFile = path.join(root, 'page-layout-table-keep.docx')
-    const p = (text, keep) => `<w:p><w:pPr>${keep ? '<w:keepNext/>' : ''}<w:bidi/></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`
-    const table = (name) => `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:bidiVisual/></w:tblPr><w:tblGrid><w:gridCol w:w="4500"/><w:gridCol w:w="4500"/></w:tblGrid>${
-      Array.from({ length: 40 }, (_, i) => `<w:tr><w:tc>${p(`${name} שורה ${i} תא ראשון`, true)}${p('שורה שניה בתא', true)}</w:tc><w:tc>${p('תא שני')}</w:tc></w:tr>`).join('')}</w:tbl>`
-    const pageBreak = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
-    const body = [p('פסקה לפני הכותרת 1'), p('פסקה לפני הכותרת 2'), p('כותרת שנשמרת עם הטבלה', true), table('טבלה1'), p('אחרי הטבלה הראשונה'), pageBreak,
-      ...Array.from({ length: 22 }, (_, i) => p(`טקסט רגיל ${i}`)), table('טבלה2'), p('אחרי הטבלה השניה')].join('')
-    writeDocxParts(keepFile, {
-      '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
-      '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relationships}/officeDocument" Target="word/document.xml"/></Relationships>`,
-      'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}${SECT_PR}</w:body></w:document>`,
-    }, scratch)
+    fs.copyFileSync(path.join(fixtures, fixture), keepFile)
+    // case -> [text, page counted from the case's first text]
+    const wanted = Object.fromEntries(fs.readFileSync(path.join(fixtures, 'word-pages.txt'), 'utf8').split(/\r?\n/).map((line) => line.split('\t'))
+      .filter(([file]) => file === fixture).map(([, name, texts]) => [name, texts.split(' ').map((text) => {
+        const [, kind, n, pageOffset] = /^([a-z]+)(\d+):(\d+)$/.exec(text)
+        return [kind === 'row' ? `${name} row ${n} line 0` : kind === 'text' ? `${name} text ${n}` : `${name} ${kind}`, Number(pageOffset)]
+      })]))
+    if (!wanted.One || !wanted.Two) throw new Error(`word-pages.txt has no cases One and Two of ${fixture}`)
     await page.evaluate((f) => {
       const name = f.split(/[\\/]/).pop()
       window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: f })
@@ -323,43 +321,43 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $s = $d.Sections
     await page.locator('[data-fast-doc-view-text-root]:visible').first().waitFor({ timeout: 60_000 })
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
     await waitFor('laid out', async () => { const s = await pages(); return s && s.mountedPages > 0 && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 60_000)
-    // the page (in order) each text is shown on: a text counts on a page when its box lies inside the page's body
-    const where = async (texts) => page.evaluate((wanted) => {
-      const bodies = [...document.querySelectorAll('.paged-page')].map((pg) => ({ pg, body: pg.querySelector(':scope > .paged-page-body') }))
-        .filter((x) => x.body).sort((a, b) => a.pg.getBoundingClientRect().top - b.pg.getBoundingClientRect().top)
-      const out = {}
-      for (const text of wanted) {
-        out[text] = []
-        bodies.forEach(({ body }, index) => {
-          const box = body.getBoundingClientRect()
-          for (const el of body.querySelectorAll('p, td')) {
-            if (el.children.length > 0 && el.tagName === 'TD') continue
-            if (!el.textContent.includes(text)) continue
-            const r = el.getBoundingClientRect()
-            if (r.height > 0 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1) { out[text].push(index); break }
-          }
-        })
-      }
-      return { out, pages: bodies.length }
-    }, texts)
-    await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(0))
-    await page.waitForTimeout(1500)
-    await waitFor('laid out at the start', async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 60_000)
-    const one = await where(['פסקה לפני הכותרת 2', 'כותרת שנשמרת עם הטבלה', 'טבלה1 שורה 0 ', 'טבלה1 שורה 39 '])
-    log(`TABLEKEEP case1 ${JSON.stringify(one)}`)
-    const before = one.out['פסקה לפני הכותרת 2'][0], title = one.out['כותרת שנשמרת עם הטבלה'][0], first = one.out['טבלה1 שורה 0 '][0], last = one.out['טבלה1 שורה 39 '][0]
-    const failures = []
-    if (!(title === before + 1 && first === title)) failures.push(`case 1: text page ${before}, title page ${title}, first row page ${first} (want title and first row on the page after the text)`)
-    if (!(last > first)) failures.push(`case 1: the table is not split (first row page ${first}, last row page ${last})`)
+    // text -> the numbers of the pages showing it. Only the pages near the window are in the DOM, so they are read at each place
+    // scrolled to. A page's body holds the next pages' text too, in columns beside it that the page clips: a text is shown where
+    // its box lies inside the body across as well as down
+    const shownOn = new Map()
+    const readPages = async () => {
+      const shown = await page.evaluate(() => [...document.querySelectorAll('.paged-page')].flatMap((pageElement) => {
+        const body = pageElement.querySelector(':scope > .paged-page-body')
+        // data-number: the page's number, then whether it is exact (every page before it laid out)
+        const number = /^(\d+)true$/.exec(pageElement.dataset.number ?? '')
+        if (!body || !number) return []
+        const box = body.getBoundingClientRect(), range = document.createRange()
+        return [...body.querySelectorAll('p')].filter((paragraph) => {
+          range.selectNodeContents(paragraph)
+          const r = range.getBoundingClientRect()
+          return r.height > 0 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && r.left >= box.left - 1 && r.right <= box.right + 1
+        }).map((paragraph) => [paragraph.textContent.trim(), Number(number[1])])
+      }))
+      for (const [text, number] of shown) shownOn.set(text, (shownOn.get(text) ?? new Set()).add(number))
+    }
     const blockCount = (await state()).blockCount
-    await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), blockCount - 3)
-    await page.waitForTimeout(1500)
-    await waitFor('laid out at the end', async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 60_000)
-    const two = await where(['טקסט רגיל 21', 'טבלה2 שורה 0 ', 'טבלה2 שורה 39 '])
-    log(`TABLEKEEP case2 ${JSON.stringify(two)}`)
-    const text2 = two.out['טקסט רגיל 21'][0], first2 = two.out['טבלה2 שורה 0 '][0], last2 = two.out['טבלה2 שורה 39 '][0]
-    if (!(first2 === text2 + 1)) failures.push(`case 2: text page ${text2}, first row page ${first2} (want the page after the text)`)
-    if (!(last2 > first2)) failures.push(`case 2: the table is not split (first row page ${first2}, last row page ${last2})`)
+    // the texts, both tables and the lines after them: blocks 0 and 1, title 2, table 3, after 4, then case Two
+    for (const block of [0, 3, 4, 5, blockCount - 3, blockCount - 2, blockCount - 1]) {
+      await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), block)
+      await page.waitForTimeout(700)
+      await waitFor(`laid out at block ${block}`, async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 60_000)
+      await readPages()
+    }
+    const failures = [], summary = []
+    for (const [name, texts] of Object.entries(wanted)) {
+      const ours = texts.map(([text]) => [...(shownOn.get(text) ?? [])])
+      log(`TABLEKEEP case ${name}: ${texts.map(([text, offset], i) => `${text} page ${ours[i].join('+') || 'none'} (Word +${offset})`).join(', ')}`)
+      const first = ours[0][0]
+      texts.forEach(([text, offset], i) => {
+        if (ours[i].length !== 1 || ours[i][0] - first !== offset) failures.push(`${text}: on page ${ours[i].join(' and ') || 'none'}, Word ${offset} after page ${first}`)
+      })
+      summary.push(`${name} ${ours.map((numbers) => numbers.join('+')).join('/')}`)
+    }
     // Word's pages for the same document, logged beside ours (when Word is on the runner)
     const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', "if (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Winword.exe' -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }"], { encoding: 'utf8' })
     if (r.stdout.includes('yes')) {
@@ -371,7 +369,7 @@ $d.Close($false) } finally { $w.Quit() }`
       log(`TABLEKEEP word ${o.stdout.trim().replace(/\r?\n/g, ' | ')} ${o.stderr.trim()}`)
     } else log('NOT-CHECKED page-layout table-keep word: Word is not installed on this runner')
     if (failures.length > 0) throw new Error(failures.join('; '))
-    return `case 1 pages ${before}/${title}/${first}-${last}, case 2 pages ${text2}/${first2}-${last2}`
+    return summary.join(', ')
   }, 300_000)
 }
 
