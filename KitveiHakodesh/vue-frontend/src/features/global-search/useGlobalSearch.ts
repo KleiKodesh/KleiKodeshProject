@@ -186,6 +186,7 @@ export function parseQueryPrefix(rawQuery: string): ParsedQuery {
 
 /** One row of the dropdown's search list, as the page keeps it (bare data; shown, then dropped). */
 export type SearchRow =
+  | { kind: 'book'; bookId: number }
   | { kind: 'toc'; item: TocFsItem }
   | { kind: 'hebrewbooks'; book: HebrewBook }
   | { kind: 'file'; file: FileSearchResult }
