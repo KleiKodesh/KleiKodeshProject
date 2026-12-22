@@ -152,9 +152,17 @@ describe('alignDrawing: a drawing whose fields and links read otherwise in the f
     const root = drawn('<p>see <a href="#x">link</a> now</p>')
     const [before, link, after] = [...root.firstChild!.childNodes]
     const text = link!.firstChild!
-    expect([meetsLinkEdge(root, before!, 4, 4), meetsLinkEdge(root, text, 4, 4), meetsLinkEdge(root, text, 6, 6), meetsLinkEdge(root, text, 8, 8), meetsLinkEdge(root, after!, 8, 8), meetsLinkEdge(root, after!, 9, 9)])
+    expect([meetsLinkEdge(root, before!, 4, 4, 4), meetsLinkEdge(root, text, 0, 4, 4), meetsLinkEdge(root, text, 2, 6, 6), meetsLinkEdge(root, text, 4, 8, 8), meetsLinkEdge(root, after!, 0, 8, 8), meetsLinkEdge(root, after!, 1, 9, 9)])
       .toEqual([false, true, false, true, true, false])
-    expect([meetsLinkEdge(root, text, 5, 7), meetsLinkEdge(root, text, 4, 6), meetsLinkEdge(root, before!, 1, 3), meetsLinkEdge(root, before!, 2, 10)]).toEqual([false, true, false, true])
+    expect([meetsLinkEdge(root, text, 1, 5, 7), meetsLinkEdge(root, text, 0, 4, 6), meetsLinkEdge(root, before!, 1, 1, 3), meetsLinkEdge(root, before!, 2, 2, 10)]).toEqual([false, true, false, true])
+    // formatted parts, an empty wrapper, a mark between; a link in another cell paragraph
+    const parts = drawn('<p><a href="#x"><b>li</b><i>nk</i></a><span></span><sup class="note-mark" contenteditable="false"></sup><b>x</b></p>')
+    const [bold, italic] = [...parts.querySelector('a')!.children].map((one) => one.firstChild!), x = parts.querySelector('p > b')!.firstChild!
+    expect([meetsLinkEdge(parts, bold!, 0, 0, 0), meetsLinkEdge(parts, bold!, 2, 2, 2), meetsLinkEdge(parts, italic!, 0, 2, 2), meetsLinkEdge(parts, italic!, 2, 4, 4),
+      meetsLinkEdge(parts, x, 0, 4, 4), meetsLinkEdge(parts, x, 1, 5, 5), meetsLinkEdge(parts, parts.firstChild!, 1, 4, 4)]).toEqual([true, false, false, true, true, false, true])
+    const cells = drawn('<table><tbody><tr><td><p><a href="#x">link</a></p></td><td><p>next</p></td></tr></tbody></table>')
+    const next = cells.querySelectorAll('p')[1]!.firstChild!
+    expect([meetsLinkEdge(cells, next, 0, 5, 5), meetsLinkEdge(cells, next, 0, 5, 7), meetsLinkEdge(cells, cells.querySelector('a')!.firstChild!, 4, 4, 4)]).toEqual([false, false, true])
   })
   it('counts the fields before a drawn place, inside one past its start', () => {
     const root = drawn(`<p>Page ${FIELD} of</p>`)
