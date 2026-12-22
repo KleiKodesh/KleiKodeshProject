@@ -25,7 +25,7 @@ import {
   type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
-import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE } from '@/features/notebooks/notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf } from './fastDocViewSelectionLooks'
@@ -1622,6 +1622,15 @@ export function useFastDocViewEditor(options: {
     // a Backspace / Delete at a cell paragraph's edge (or beside a table): the model says what it joins, not the browser's range
     if (targetPlaces?.[0] && targetPlaces[1] && type.startsWith('delete') && hostWindow.getSelection()?.isCollapsed
         && goesOverTableEdge(targetPlaces[0], targetPlaces[1])) targetPlaces = null
+    // at a page's first line the range may start in the copy of the same paragraph the page before holds, hidden past its
+    // break: its end comes before its start, and is no text to delete
+    if (targetPlaces?.[0] && targetPlaces[1] && type.startsWith('delete') && hostWindow.getSelection()?.isCollapsed
+        && targetPlaces[0].block === targetPlaces[1].block && targetPlaces[0].offset > targetPlaces[1].offset) targetPlaces = null
+    // beside a page or column break the browser's range is empty (it draws the break as a block, and joins nothing): the model
+    // takes the one character (VS Code cursorDeleteOperations.ts deleteLeft / deleteRight, LibreOffice delete.cxx DelLeft)
+    const isOverBreak = (type === 'deleteContentBackward' || type === 'deleteContentForward') && !!target
+      && !!hostWindow.getSelection()?.isCollapsed && !!breakAtCaret(type === 'deleteContentForward')
+    if (isOverBreak) targetPlaces = null
     // a target over drawn-only parts alone (a picture, a list label): nothing of the text to delete - never the char before
     if (target && !target.collapsed && targetPlaces?.[0] && targetPlaces[1] && targetPlaces[0].block === targetPlaces[1].block
         && targetPlaces[0].offset === targetPlaces[1].offset && type.startsWith('delete')) {
@@ -2509,6 +2518,10 @@ export function useFastDocViewEditor(options: {
                && lineMoveHere(event.key === 'ArrowDown', event.shiftKey)) {
       event.preventDefault()
       event.stopPropagation()
+    } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !control && !event.altKey && !composing.value && !virtual
+               && breakStepHere(event.key === 'ArrowRight' ? 'right' : 'left', event.shiftKey)) {
+      event.preventDefault()
+      event.stopPropagation()
     } else if ((event.key === 'Home' || event.key === 'End') && control) {
       event.preventDefault()
       event.stopPropagation()
@@ -2527,6 +2540,34 @@ export function useFastDocViewEditor(options: {
       // the caret's line start / end and word moves, not the scroller's or the page's jumps
       event.stopPropagation()
     }
+  }
+
+  /** The drawn caret (a selection's moving end) beside a page or column break: its block's text root and its offset there, or null. */
+  function breakAtCaret(forward: boolean): { root: HTMLElement; offset: number } | null {
+    const selection = hostWindow.getSelection()
+    const node = selection?.focusNode
+    const row = node && host.value?.contains(node) ? elementOfNode(node)?.closest<HTMLElement>(BLOCK_ROW) : null
+    const root = row && rowTextRoot(row)
+    if (!selection || !node || !root?.contains(node) || !breakBeside(root, node, selection.focusOffset, forward)) return null
+    return { root, offset: domOffset(root, node, selection.focusOffset) }
+  }
+
+  /**
+   * Left / Right over a page or column break: one character of the text (VS Code cursorMoveOperations.ts leftPosition /
+   * rightPosition), where the browser's caret first stops at a second place with the same offset. False: the browser's move.
+   */
+  function breakStepHere(direction: 'left' | 'right', extend: boolean): boolean {
+    const selection = hostWindow.getSelection()
+    if (!selection?.focusNode || (!extend && !selection.isCollapsed)) return false
+    const block = placeOf(selection.focusNode, selection.focusOffset)?.block
+    if (block === undefined) return false
+    const forward = (direction === 'right') !== blockIsRtl(block)
+    const at = breakAtCaret(forward)
+    if (!at) return false
+    const [anchorNode, anchorOffset] = [selection.anchorNode, selection.anchorOffset]
+    placeCaret(at.root, at.offset + (forward ? 1 : -1))
+    if (extend && anchorNode?.isConnected) selection.setBaseAndExtent(anchorNode, anchorOffset, selection.focusNode!, selection.focusOffset)
+    return true
   }
 
   /** A word move now (nothing queued) from the drawn caret, placed at once; false when the browser's move is kept. */
