@@ -454,6 +454,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await waitFor('the bold part drawn', async () => await boldDrawn() === 'המקום', 15_000).catch(async (e) => {
         throw new Error(`${e.message}; bold: "${await boldDrawn()}", drawn: ${await page.evaluate(() => window.__rigLinkTexts()[0]?.parentElement.closest('[data-fast-doc-view-text-root]').innerHTML)}`)
       })
+      must(await page.evaluate(() => window.__khTest.settingsStore.toolbarVisible), 'Ctrl+B in the text also hid the reading toolbar')
       await d.idle()
       await selectInLink(12, 12)
       await page.keyboard.type('אחרי', { delay: 20 })
@@ -536,7 +537,10 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await sleep(300)
       await page.evaluate((last) => window.__fastDocViewTest.scrollToBlock(last), FILLER.length)
       await d.shows(FILLER.at(-1), 'the end scrolled to')
-      const isDrawn = (await d.shownText()).includes(BASE)
+      // both views keep the rows of a selection's ends mounted (useVirtualizedTextSelection, PagedViewHost pinSelectionRows), the lines between go; a row gone is useFastDocViewEditor.links.test.ts's
+      const shown = await d.shownText()
+      must(shown.includes(BASE), 'the row of the selection\'s start is not kept in the page')
+      must(!shown.includes(FILLER[100]), 'a line far from both ends is still in the page')
       await page.keyboard.press('Control+b')
       await sleep(1500)
       await d.idle()
@@ -557,7 +561,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       if (pages) await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
       await d.closeTab(codedTab)
       await d.closed(codedTab)
-      return `copied after the link; bold and Delete with its row ${isDrawn ? 'kept in the page' : 'out of the page'}`
+      return `copied after the link; bold and Delete from the end of the document`
     })
     await d.checkAlone('own file: an unsaved edit in a file another program will change; its original is kept', async () => {
       makeDocx(path.basename(changed.file))

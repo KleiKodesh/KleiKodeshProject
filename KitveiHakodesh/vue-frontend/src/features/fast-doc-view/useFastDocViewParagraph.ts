@@ -83,7 +83,7 @@ export function useFastDocViewParagraph(options: {
   let asked = 0
   const refresh = useDebounceFn(async () => {
     if (!options.looksOf) return
-    const at = editor.captureFormatTarget()?.places?.[0]
+    const at = editor.captureFormatTarget(false)?.places?.[0]
     const block = at?.block ?? editor.caretBlock.value ?? 0 // not pressed in the text yet: its start
     const ask = ++asked
     try {
