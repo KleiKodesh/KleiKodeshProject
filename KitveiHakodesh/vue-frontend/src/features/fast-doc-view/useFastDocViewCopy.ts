@@ -83,7 +83,7 @@ export function useFastDocViewCopy(options: FastDocViewCopyOptions) {
     const clipboard = hostWindow.navigator.clipboard
     await clipboard.write([new ClipboardItem({
       'text/html': new Blob([wrapped], { type: 'text/html' }),
-      'text/plain': new Blob([htmlToPlainText(html)], { type: 'text/plain' }),
+      'text/plain': new Blob([htmlToPlainText(html, true)], { type: 'text/plain' }),
     })])
   }
 
