@@ -1,6 +1,6 @@
 # The published setup and the portable app on an old Windows, in the virtual machine only.
 # "before": .NET 4.8 is not installed yet, the setup must say so. "after": everything the app needs is
-# (WebView2, the VSTO runtime; never the Visual C++ redistributable, which the app does not need).
+# (WebView2, the VSTO runtime; never the Visual C++ redistributable: the app ships its runtime, Windows 10+).
 # PowerShell 2 (Windows 7). Every step is a line in app-steps.txt; pictures are taken by the host
 # when a shot-<name>.txt appears in the shared folder.
 param([string]$when)

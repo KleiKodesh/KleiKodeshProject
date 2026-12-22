@@ -1,5 +1,7 @@
 """Checks that every native DLL / exe in an app output folder finds what it imports without
 anything installed on the PC beyond Windows itself (root CLAUDE.md, "Native DLLs ship beside the app").
+Windows means Windows 10 or later, the only Windows the app supports (user, 2026-12-22): its API sets
+(api-ms-win-crt-* = the Universal CRT) and ucrtbase.dll are part of it, so they are never shipped.
 
     python -I -X utf8 .github/scripts/check_native_imports.py FOLDER [FOLDER ...]
 

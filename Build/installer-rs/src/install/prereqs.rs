@@ -1,5 +1,7 @@
 //! What the products need from Windows, and getting it where we can.
 //!
+//!  * Windows 10 or later - everything (user, 2026-12-22): the native parts and their shipped Visual C++
+//!    runtime need Windows 10's Universal CRT and API sets; Windows 7 / 8.1 are refused.
 //!  * .NET Framework 4.8  - the add-in and the app. Built into Windows 10 1903+ / 11;
 //!    on older systems we point to the download page.
 //!  * VSTO runtime        - the add-in. Ships with current Office; otherwise we point to
@@ -8,7 +10,8 @@
 //!    Evergreen bootstrapper installs it silently, per user.
 //!
 //! The Visual C++ runtime is not checked: the app ships the DLLs its native files import beside them
-//! (root CLAUDE.md, "Native DLLs ship beside the app"), so the installed redistributable is never needed.
+//! (root CLAUDE.md, "Native DLLs ship beside the app"), so on Windows 10 and later the installed
+//! redistributable is never needed.
 
 use std::path::Path;
 
@@ -19,6 +22,12 @@ pub const VSTO_PAGE: &str = "https://www.microsoft.com/download/details.aspx?id=
 const WEBVIEW2_BOOTSTRAPPER: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 const WEBVIEW2_CLIENT: &str = r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 const DOTNET_48_RELEASE: u32 = 528_040;
+
+/// Windows 10 or later. `CurrentMajorVersionNumber` exists only from Windows 10 on, and unlike
+/// GetVersionEx it does not depend on the exe's manifest.
+pub fn windows10_or_later() -> bool {
+    registry::hklm_dword(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentMajorVersionNumber").is_some_and(|major| major >= 10)
+}
 
 pub fn dotnet48_installed() -> bool {
     registry::hklm_dword(r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full", "Release").is_some_and(|release| release >= DOTNET_48_RELEASE)

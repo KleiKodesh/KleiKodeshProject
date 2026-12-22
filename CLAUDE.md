@@ -27,7 +27,8 @@ portable, dev). Registry settings and file associations are outside this rule; a
 
 # Native DLLs ship beside the app - no installed runtime (VITAL, user 2026-12-21)
 
-- The app never relies on an installed Visual C++ redistributable. The search engine's
+- Windows 10 or later only (user, 2026-12-22; the installer refuses older). The app never relies on an
+  installed Visual C++ redistributable. The search engine's
   `seforim_search_native.dll` imports `vcruntime140`, `vcruntime140_1`, `msvcp140`, `vcomp140`; they ship
   beside it (service folder, x64), fetched by Core's csproj (`FetchEngineVcRuntime`) from the engine's
   `native-<pinned sha>` release, which copies them from the Visual Studio that built the DLL.

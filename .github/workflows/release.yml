@@ -202,7 +202,7 @@ jobs:
           if ($p.ExitCode -ne 0 -or $missing) { throw "test install failed; missing: $($missing -join ', ')" }
 
       # Installed and portable: every native file finds its imports in Windows or beside it, so the app needs
-      # no Visual C++ redistributable on the PC (root CLAUDE.md, "Native DLLs ship beside the app").
+      # no Visual C++ redistributable on the PC, Windows 10 or later (root CLAUDE.md, "Native DLLs ship beside the app").
       - name: Native DLLs ship their runtime
         shell: pwsh
         run: |

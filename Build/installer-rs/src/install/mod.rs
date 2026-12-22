@@ -365,6 +365,9 @@ fn remove_service(layout: &Layout, reporter: &dyn Reporter) {
 }
 
 fn check_prerequisites(layout: &Layout, wanted: &HashSet<Product>, reporter: &dyn Reporter) -> Result<(), Failure> {
+    if !prereqs::windows10_or_later() {
+        return Err(Failure::new(Text::new("התוכנה דורשת Windows 10 ומעלה.", "This software requires Windows 10 or later."), "windows older than 10"));
+    }
     let core = wanted.iter().any(|p| p.needs_core_files());
     if core && !prereqs::dotnet48_installed() {
         prereqs::open_page(prereqs::DOTNET_PAGE);
