@@ -266,20 +266,24 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
   // the scroller extends its window for two frames after a background relayout's redraw, and rows it adds out of view then wait for
   // their own task (PagedView.settleRows): a jump in those frames brings rows into view that must be drawn at once, never a blank frame
   await check('page layout: a jump right after a margin change shows its pages at once', async () => {
-    await openMenu('margins')
-    const outcome = await page.evaluate(async (label) => {
+    await page.evaluate(() => {
       const frame = () => new Promise((resolve) => requestAnimationFrame(() => { const channel = new MessageChannel(); channel.port1.onmessage = resolve; channel.port2.postMessage(0) }))
-      /** The rows in view that hold no page (a page still being read stands there as its own element). */
+      /** What each row in view that holds no page waits for (PagedView.tellWaiting; a page still being read stands there as its own element). */
       const blank = () => [...document.querySelectorAll('.paged-row')].filter((row) => {
         const box = row.getBoundingClientRect()
         return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight && !row.querySelector('.paged-page')
-      }).length
-      const jump = async (block) => {
-        window.__fastDocViewTest.scrollToBlock(block)
-        let blanks = 0
-        for (let i = 0; i < 6; i++) { await frame(); blanks += blank() }        // after each frame is painted
+      }).map((row) => row.dataset.pagedWaits ?? 'not known')
+      window.__rigJump = async (i) => {
+        window.__fastDocViewTest.scrollToBlock(5000 + (i * 7919) % 40_000)
+        const blanks = []
+        for (let k = 0; k < 6; k++) { await frame(); for (const why of blank()) blanks.push(`frame ${k}: ${why}`) }        // after each frame is painted
         return blanks
       }
+    })
+    // the same jumps with no layout going on, to compare
+    const quiet = await page.evaluate(async () => { const all = []; for (let i = 0; i < 12; i++) all.push(await window.__rigJump(i)); return all })
+    await openMenu('margins')
+    const outcome = await page.evaluate(async (label) => {
       const item = [...document.querySelectorAll('.context-menu *')].filter((one) => one.children.length === 0 || one.matches('button, [role^="menuitem"]'))
         .find((one) => label.some((l) => one.textContent.trim().startsWith(l)))
       if (!item) return { failed: `no menu item ${label.join(' / ')}` }
@@ -291,19 +295,19 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
         const began = performance.now()
         while (!window.__pagedSettling && performance.now() - began < 5000) await new Promise((resolve) => setTimeout(resolve))
         if (!window.__pagedSettling) break
-        jumps.push(await jump(5000 + (i * 7919) % 40_000))
+        jumps.push(await window.__rigJump(i))
       }
-      const during = window.__pagedSettlingDraws
-      return { jumps, drawnWhileSettling: during }
+      return { jumps, drawnWhileSettling: window.__pagedSettlingDraws }
     }, labels((l) => l.margins.normal.split(' (')[0]))
+    outcome.quiet = quiet
     log(`JUMPS ${JSON.stringify(outcome)}`)
     if (outcome.failed) throw new Error(outcome.failed)
-    if (outcome.jumps.length === 0 || outcome.drawnWhileSettling === 0) throw new Error(`no jump met the frames after a relayout: ${JSON.stringify(outcome)}`)
-    if (outcome.jumps.some((blanks) => blanks > 0)) throw new Error(`rows in view without a page after a jump: ${JSON.stringify(outcome)}`)
     // back as it was: the checks below read narrow margins
     await openMenu('margins')
     await page.locator('.context-menu *').filter({ hasText: new RegExp(`^\\s*(${labels((l) => l.margins.narrow.split(' (')[0]).join('|')})`) }).last().click()
     await waitFor('settled after the jumps', async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 180_000)
+    if (outcome.jumps.length === 0 || outcome.drawnWhileSettling === 0) throw new Error(`no jump met the frames after a relayout: ${JSON.stringify(outcome)}`)
+    if (outcome.jumps.some((blanks) => blanks.length > 0)) throw new Error(`rows in view without a page after a jump: ${JSON.stringify(outcome)}`)
     return JSON.stringify(outcome)
   }, 300_000)
   await check('page layout: no row hidden in any frame of any step', async () => {
