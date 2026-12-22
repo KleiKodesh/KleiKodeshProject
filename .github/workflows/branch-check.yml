@@ -31,6 +31,15 @@ jobs:
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --semantic-pack-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --semantic-catalog-parity
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fastdocview-replace-undo-selftest
+      # The full-text index on small synthetic libraries: book order, scopes, notes books, and the index folder shared
+      # with a second process (the engine's update lock, a reset in place, another library's commit, read-only).
+      - name: Full-text index selftests
+        shell: bash
+        run: |
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --index-order-selftest
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fts-scope-selftest
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --notesbook-selftest
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fts-shared-selftest
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - name: Type check the frontend

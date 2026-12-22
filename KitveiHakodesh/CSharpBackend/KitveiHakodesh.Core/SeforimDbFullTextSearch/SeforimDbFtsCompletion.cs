@@ -117,6 +117,17 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             run.Current = mine;
             run.LastUsed = DateTime.UtcNow;
         }
+        // a reset waits for it before closing the engine; while the index is not ready, nothing
+        lock (_lock)
+        {
+            if (!_isReady)
+            {
+                lock (_completions) if (run.Current == mine) run.Current = null;
+                mine.Dispose();
+                return result;
+            }
+            _activeOneShotSearches++;
+        }
         try
         {
             run.Gate.Wait(mine.Token);
@@ -180,6 +191,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         }
         finally
         {
+            lock (_lock) _activeOneShotSearches--;
             lock (_completions)
                 if (run.Current == mine) run.Current = null;
             mine.Dispose();

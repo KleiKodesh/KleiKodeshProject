@@ -34,8 +34,14 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         private readonly string _bookOrder;
         private readonly IReadOnlyList<SeforimDbAdditionalLibrary> _libraries;
 
+        private readonly bool _readOnly;
+
         private FtsSeforimIndex? _index;
         private bool _disposed;
+
+        /// <summary>The name this app gives the index folder's update lock, shown to another program
+        /// (another copy of the app, Otzaria) that finds the folder being updated.</summary>
+        public const string UpdateOwner = "Kitvei HaKodesh";
 
         /// <param name="indexPath">The index directory.</param>
         /// <param name="seforimDbPath">The library the index is built from.</param>
@@ -44,8 +50,11 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <param name="additionalLibraries">The extra libraries the index covers after the main one
         /// (<see cref="SeforimDbFtsLibrarySet.Current"/>), ascending by slot; null or empty = the
         /// main library alone, exactly as before extra libraries existed.</param>
+        /// <param name="readOnly">The index is not this app's (an index handed to it to use as built):
+        /// opened read-only, never built into or reset.</param>
         public SeforimDbFtsEngine(string indexPath, string seforimDbPath, string? bookOrder = null,
-                                  IReadOnlyList<SeforimDbAdditionalLibrary>? additionalLibraries = null)
+                                  IReadOnlyList<SeforimDbAdditionalLibrary>? additionalLibraries = null,
+                                  bool readOnly = false)
         {
             if (string.IsNullOrWhiteSpace(indexPath))
                 throw new ArgumentException("indexPath is required", nameof(indexPath));
@@ -56,9 +65,23 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             _seforimDbPath = seforimDbPath;
             _bookOrder = SeforimDbFtsBookOrder.Normalize(bookOrder);
             _libraries = additionalLibraries ?? Array.Empty<SeforimDbAdditionalLibrary>();
+            _readOnly = readOnly;
         }
 
         public string BookOrder => _bookOrder;
+
+        /// <summary>The index is not this app's: read-only, never built into or reset.</summary>
+        public bool IsReadOnly => _readOnly;
+
+        /// <summary>Raised when a search found that another handle or program committed to the
+        /// index (a build, a reset), with that commit's record (whether it is a finished build, and
+        /// the library fingerprint <see cref="SeforimDbFtsIndexer"/> stamps). Called on the searching
+        /// thread, outside every lock.</summary>
+        internal event Action<FtsLib.Index.CommitRecord>? CommittedElsewhere;
+
+        /// <summary>Whether the index holds any line as the engine sees it now (a commit or a
+        /// build's refresh): "searchable". An index just emptied for a rebuild holds none.</summary>
+        public bool HasSearchableLines() => Index.HasLines();
 
         /// <summary>The extra libraries this engine's corpus covers (empty = the main library alone).</summary>
         public IReadOnlyList<SeforimDbAdditionalLibrary> AdditionalLibraries => _libraries;
@@ -83,9 +106,18 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     // factory (not an instance) is what IFtsCorpus requires: a search returns a
                     // LAZY sequence that must outlive this call, and concurrent searches cannot
                     // share one connection — so the engine opens one per operation and disposes it.
-                    return _index ?? (_index = new FtsSeforimIndex(
-                        _indexPath,
-                        () => OpenCorpus()));
+                    if (_index == null)
+                    {
+                        _index = new FtsSeforimIndex(_indexPath, () => OpenCorpus(), _readOnly, UpdateOwner);
+                        var opened = _index;
+                        opened.CommittedElsewhere += record =>
+                        {
+                            // another build: its book positions, read again
+                            lock (_lock) { if (ReferenceEquals(_index, opened)) { _bookPositions = null; _bookPositionsGeneration++; } }
+                            CommittedElsewhere?.Invoke(record);
+                        };
+                    }
+                    return _index;
                 }
             }
         }
@@ -127,6 +159,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         // a pass over the whole line table and the notes table, seconds - and stored into it.
         // Kept in memory per engine; dropped with it (an idle release, a wipe) and read back.
         private Dictionary<long, (long First, long Count)>? _bookPositions;
+        private int _bookPositionsGeneration;   // bumped when they are dropped: a read begun before stores nothing
         private readonly object _bookPositionsLock = new object();
 
         /// <summary>
@@ -139,7 +172,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             lock (_lock) { if (_bookPositions != null) return _bookPositions; }
             lock (_bookPositionsLock)
             {
-                lock (_lock) { if (_bookPositions != null) return _bookPositions; }
+                int generation;
+                lock (_lock) { if (_bookPositions != null) return _bookPositions; generation = _bookPositionsGeneration; }
                 var index = Index;
                 var positions = index.ReadBlockPositions();
                 if (positions == null)
@@ -152,7 +186,12 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     catch (Microsoft.Data.Sqlite.SqliteException) { }
                     catch (System.IO.IOException) { }
                 }
-                lock (_lock) { _bookPositions ??= positions; return _bookPositions; }
+                lock (_lock)
+                {
+                    if (generation != _bookPositionsGeneration) return positions;   // dropped meanwhile: not kept
+                    _bookPositions ??= positions;
+                    return _bookPositions;
+                }
             }
         }
 
@@ -291,22 +330,30 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <summary>
         /// Drops the open engine so the next caller opens a fresh one.
         ///
-        /// Call this BEFORE deleting the index directory. The engine holds file handles under
-        /// it, so wiping underneath a live instance leaves it answering over deleted files —
-        /// and on Windows the delete itself can fail against the open handles.
+        /// Call this BEFORE emptying the index (a reset): the next caller then opens the index
+        /// as the reset left it, instead of answering from the old snapshot.
         /// </summary>
-        public void Invalidate()
+        /// <param name="close">Also close the dropped engine's files now (and its shared open lock,
+        /// so this app's own reset wipes the folder instead of replacing the index in place). Only
+        /// once nothing searches through it any more; otherwise they close when it is collected.</param>
+        public void Invalidate(bool close = false)
         {
-            lock (_lock) { _index = null; _bookPositions = null; }
+            FtsSeforimIndex? dropped;
+            lock (_lock) { dropped = _index; _index = null; _bookPositions = null; _bookPositionsGeneration++; }
+            if (close) dropped?.Dispose();
         }
 
+        /// <summary>Closes the engine's files. Only once nothing searches through it any more.</summary>
         public void Dispose()
         {
+            FtsSeforimIndex? index;
             lock (_lock)
             {
+                index = _index;
                 _index = null;
                 _disposed = true;
             }
+            index?.Dispose();
         }
     }
 }

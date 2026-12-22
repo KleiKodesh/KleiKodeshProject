@@ -170,8 +170,20 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// finishes" is gated on.</summary>
         /// <summary>A finished build is on disk (its completion stamp and its index file) — whether
         /// it still matches the database is <see cref="IsIndexStale"/>'s question.</summary>
-        public bool HasCompletedIndex() =>
-            File.Exists(Path.Combine(_indexPath, CompletedStampFileName)) && SegmentsExist();
+        public bool HasCompletedIndex()
+        {
+            if (!File.Exists(Path.Combine(_indexPath, CompletedStampFileName)) || !SegmentsExist()) return false;
+            // and the index's own last commit says so (another program may have emptied it since),
+            // of the database the completion stamp names (no read of the database, which may be
+            // being written right now: its provenance is checked once it is ready)
+            try
+            {
+                if (FtsSeforimIndex.ReadCommittedRecord(_indexPath) is not { IsBuild: true, Complete: true } record) return false;
+                return record.Source == null
+                       || string.Equals(record.Source, ReadStamp(Path.Combine(_indexPath, CompletedStampFileName)), StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception) { return false; }
+        }
 
         public bool SegmentsExist()
         {
@@ -188,8 +200,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
         /// <summary>
         /// Validates the on-disk index against the CURRENT database and clears anything that
-        /// cannot be trusted. Call BEFORE constructing the engine over this directory — never
-        /// with one open, since clearing stale state deletes the files under it.
+        /// cannot be trusted. Call BEFORE this app's engine searches this directory: clearing
+        /// stale state empties the index (in place while a handle has it open).
         ///
         /// The rules, in order:
         ///   • A recorded stamp in an older STAMP FORMAT cannot be compared at all. For a
@@ -218,7 +230,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             // now names the FTS5 file. Left in place it would also hold ~650 MB of dead segments.
             if (HasFtsLibSegments())
             {
-                Directory.Delete(_indexPath, recursive: true);
+                // its segment files first (they are what marks it), then the engine's create
+                // empties the rest without deleting files another program may have open
+                foreach (string segment in Directory.GetFiles(_indexPath, FtsLibSegmentFilePattern)) File.Delete(segment);
+                ResetIndexFolder();
                 plan.WipedStaleState = true;
                 plan.IsReady = false;
                 plan.BuildReason = "an index from the old FtsLib engine was found";
@@ -231,7 +246,23 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
             bool hasResumeWatermark = File.Exists(Path.Combine(_indexPath, ResumeWatermarkFileName));
             bool hasIndexState = SegmentsExist() || hasResumeWatermark;
-            bool completedBuild = File.Exists(completedStampPath) && SegmentsExist() && !hasResumeWatermark;
+
+            // The index's own last commit, written atomically with it (the stamp files beside it are
+            // not): it says whether the build finished and, since commits record it, which library
+            // it is of. Being replaced by another program right now: try again later.
+            FtsLib.Index.CommitRecord? record = null;
+            bool unreadable = false;
+            if (SegmentsExist())
+            {
+                try { record = FtsSeforimIndex.ReadCommittedRecord(_indexPath); }
+                catch (IndexWriteLockException ex)
+                {
+                    throw new SeforimDbFtsIndexLockedException("The full-text index is being replaced by another program: " + ex.Message, ex);
+                }
+                catch (KitveiHakodesh.Search.SeforimEngineException) { unreadable = true; }
+            }
+            bool commitComplete = record is { IsBuild: true, Complete: true };
+            bool completedBuild = File.Exists(completedStampPath) && SegmentsExist() && !hasResumeWatermark && commitComplete;
 
             string currentStamp;
             try { currentStamp = SeforimDbContentFingerprint.Compute(_seforimDbPath, StampPrefix); }
@@ -252,17 +283,51 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 recordedStamp = currentStamp;   // unverifiable — but not evidence of a different DB
             }
 
-            if (hasIndexState && !string.Equals(recordedStamp, currentStamp, StringComparison.OrdinalIgnoreCase))
+            // The stamp files match: the commit's own record still decides. Another program sharing
+            // the folder (another copy of this app) may have built it from another library, or left
+            // something that is no build of this app. A build before commits recorded the library
+            // has none: the stamp files decide alone.
+            if (hasIndexState && string.Equals(recordedStamp, currentStamp, StringComparison.OrdinalIgnoreCase)
+                && CommitDisagrees(record, unreadable, currentStamp) is string why)
             {
-                Directory.Delete(_indexPath, recursive: true);
-                plan.WipedStaleState = true;
-                plan.BuildReason = change;
+                recordedStamp = null;
+                change = why;
             }
 
-            plan.IsReady = File.Exists(completedStampPath) && SegmentsExist();
+            if (hasIndexState && !string.Equals(recordedStamp, currentStamp, StringComparison.OrdinalIgnoreCase))
+            {
+                // Checked again once the folder's update lock is held: another copy of the app
+                // sharing the folder may have rebuilt it from this database meanwhile (then the
+                // whole check runs again on what it left).
+                if (!ResetIndexFolder(onlyIfStale: true)) return Prepare();
+                plan.WipedStaleState = true;
+                plan.BuildReason = change;
+                // what the emptied index's last commit said it was built from, when not this database
+                if (record?.Source != null && !string.Equals(record.Source, currentStamp, StringComparison.OrdinalIgnoreCase))
+                {
+                    plan.WipedSource = record.Source;
+                    plan.CurrentStamp = currentStamp;
+                }
+            }
+
+            // Ready only when the stamps AND the index's own last commit say the build finished.
+            plan.IsReady = !plan.WipedStaleState && File.Exists(completedStampPath) && SegmentsExist() && commitComplete;
             if (!plan.IsReady && plan.BuildReason == null)
                 plan.BuildReason = hasIndexState ? "resuming an interrupted build" : "no index yet";
             return plan;
+        }
+
+        /// <summary>Why the index's last commit (<paramref name="record"/>) cannot be trusted for the
+        /// library stamped <paramref name="currentStamp"/>; null when it can (it records this library,
+        /// or none: a build before commits recorded it).</summary>
+        private static string? CommitDisagrees(FtsLib.Index.CommitRecord? record, bool unreadable, string currentStamp)
+        {
+            if (unreadable) return "the index cannot be read";
+            if (record == null) return null;
+            if (!record.IsBuild) return "the index's last commit is no build of this app";
+            if (record.Source != null && !string.Equals(record.Source, currentStamp, StringComparison.OrdinalIgnoreCase))
+                return "the index's last commit is of another library: " + SeforimDbContentFingerprint.DescribeChange(record.Source, currentStamp);
+            return null;
         }
 
         /// <summary>
@@ -275,8 +340,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         ///
         /// Returns true when the build completed (and stamped fts.ver), false when the engine
         /// stopped early — cancellation surfaces as <see cref="OperationCanceledException"/>
-        /// instead. <see cref="IndexWriteLockException"/> propagates once the retries are
-        /// exhausted; whether to re-arm and try again later is host policy.
+        /// instead. Another program holding the folder's update lock past the retries:
+        /// <see cref="SeforimDbFtsIndexLockedException"/>; whether to re-arm and try again later
+        /// is host policy. A read-only engine: <see cref="InvalidOperationException"/>.
         /// </summary>
         /// <param name="index">The engine over <see cref="IndexPath"/>. Passed in, not owned:
         /// one engine instance serves both this build and concurrent searches, and its owner
@@ -289,8 +355,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// without one, and the merge phase would then report a total of zero.</param>
         /// <param name="onSegmentFlushed">A segment just reached disk — from the first of
         /// these on, the index answers searches.</param>
-        /// <param name="isStillCurrent">Asked once, after the build succeeds and BEFORE the
-        /// completion stamp is written. A host that can supersede a build — an app reset
+        /// <param name="isStillCurrent">Asked once, after the build succeeds, while it still holds
+        /// the update lock and BEFORE the completion stamp is written. A host that can supersede a build — an app reset
         /// starting a replacement — answers false for the old one, and nothing is recorded.
         /// Writing the stamp anyway would mark the NEW build's directory as a finished index of
         /// the OLD build's content, and the next launch would skip the rebuild entirely.
@@ -311,6 +377,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             CancellationToken cancellationToken = default)
         {
             if (engine == null) throw new ArgumentNullException(nameof(engine));
+            if (engine.IsReadOnly) throw new InvalidOperationException("the index is not this app's (read-only): " + _indexPath);
             var index = engine.Index;
 
             Directory.CreateDirectory(_indexPath);
@@ -318,9 +385,11 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             // The at-START stamp — before any segment or watermark exists, so an interrupted
             // build is attributable to its database on the next launch. A resume session
             // rewrites the same value; Prepare already proved it matches.
-            File.WriteAllText(
-                Path.Combine(_indexPath, StartedStampFileName),
-                SeforimDbContentFingerprint.Compute(_seforimDbPath, StampPrefix));
+            string startStamp = SeforimDbContentFingerprint.Compute(_seforimDbPath, StampPrefix);
+            // (written once the build holds the folder's update lock: onUpdateLockHeld below)
+            // Every commit records it too, so a resume continues only a build of this library and
+            // whoever opens the index (another copy of the app sharing the folder) can check it.
+            index.SourceStamp = startStamp;
 
             // Resume state lives in the engine; the total is cached there from the prior
             // session so resuming never rescans the corpus just to size the progress bar.
@@ -350,7 +419,29 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                         // build ~2x slower on an idle PC and starved it for hours on a busy one
                         // (CI fts-build-speed: 3.4 min -> 4.8 h with the CPU kept busy).
                         backgroundPriority: false,
-                        onMergeProgress: onMergeProgress);
+                        onMergeProgress: onMergeProgress,
+                        // The at-START stamp, under the update lock (another program sharing the
+                        // folder may be emptying it until then).
+                        onUpdateLockHeld: () => File.WriteAllText(Path.Combine(_indexPath, StartedStampFileName), startStamp),
+                        // A build from the start emptied the folder (the engine's create wipes it,
+                        // these stamps too, or replaces the index in place): the at-start stamp
+                        // again, and no completion stamp of what was there before.
+                        onFreshIndex: () =>
+                        {
+                            DeleteStamps();
+                            File.WriteAllText(Path.Combine(_indexPath, StartedStampFileName), startStamp);
+                        },
+                        // The at-COMPLETION stamp, written while the build still holds the update
+                        // lock: no other program can have emptied the index in between. From here on,
+                        // launches trust these segments for the database the build read (the one its
+                        // commits record), and any later database change invalidates them. A
+                        // superseded build records nothing: its segments are already gone, and
+                        // recording it would be actively wrong.
+                        onComplete: () =>
+                        {
+                            if (isStillCurrent != null && !isStillCurrent()) return;
+                            File.WriteAllText(Path.Combine(_indexPath, CompletedStampFileName), startStamp);
+                        });
                     break;
                 }
                 catch (IndexWriteLockException) when (attempt < WriteLockRetries)
@@ -363,24 +454,13 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     // to do — re-arm and resume later, typically — without having to reference
                     // the engine library to name the exception.
                     throw new SeforimDbFtsIndexLockedException(
-                        "The full-text index write lock is still held after " + WriteLockRetries
-                        + " retries.", ex);
+                        "The full-text index is still being updated elsewhere after " + WriteLockRetries
+                        + " retries: " + ex.Message, ex);
                 }
             }
 
-            // A superseded build has had its segments deleted by whatever replaced it, so there
-            // is nothing left of it to record — and recording it would be actively wrong.
-            if (completed && isStillCurrent != null && !isStillCurrent())
-                return completed;
-
             if (completed)
             {
-                // The at-COMPLETION stamp: from here on, launches trust these segments for
-                // this database, and any later database change invalidates them.
-                File.WriteAllText(
-                    Path.Combine(_indexPath, CompletedStampFileName),
-                    SeforimDbContentFingerprint.Compute(_seforimDbPath, StampPrefix));
-
                 // The watermark has served its purpose. If this delete fails the leftover is
                 // benign — its stamp matches, so the next launch "resumes" past the last line
                 // and finds nothing to do — which is why this is not worth failing a
@@ -401,6 +481,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// Checks fts.ver first and falls back to fts.src, because a database swapped
         /// MID-BUILD must count as changed: the interrupted build's segments came from the old
         /// database and appending the new one's lines onto them would interleave two corpora.
+        /// With matching stamps, the index's own last commit is checked too: one that records
+        /// another library is stale.
         /// No stamp at all means nothing built yet — nothing to be stale. A legacy-format
         /// stamp is not comparable, and calling it "changed" would wipe a live index over a
         /// format change, so it reads as not-stale; the next build re-stamps it.
@@ -415,19 +497,83 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             string current;
             try { current = SeforimDbContentFingerprint.Compute(_seforimDbPath, StampPrefix); }
             catch (SeforimDbUnreadableException) { return null; }   // cannot tell — not stale
-            return SeforimDbContentFingerprint.DescribeChange(builtFrom, current);
+            string? change = SeforimDbContentFingerprint.DescribeChange(builtFrom, current);
+            if (change != null) return change;
+            // The stamp files match; the index's own last commit records which library it is of
+            // (another program sharing the folder may have committed another library since).
+            try
+            {
+                var record = FtsSeforimIndex.ReadCommittedRecord(_indexPath);
+                if (record?.Source != null && !string.Equals(record.Source, current, StringComparison.OrdinalIgnoreCase))
+                    return "the index's last commit is of another library: " + SeforimDbContentFingerprint.DescribeChange(record.Source, current);
+            }
+            catch (Exception) { /* being replaced or unreadable now: cannot tell, not stale; asked again later */ }
+            return null;
         }
 
+        /// <summary>Empties the whole index — the reset feature (<see cref="ResetIndexFolder"/>).</summary>
+        public void Wipe() => ResetIndexFolder();
+
         /// <summary>
-        /// Deletes the whole index — the reset feature. The caller must have stopped the build
-        /// and released every engine instance over this directory first; files that are still
-        /// open surface here as the exception they cause.
+        /// Empties the index for a rebuild - the reset feature and a stale index - without deleting
+        /// files another program may have open: under the folder's update lock, the stamps first
+        /// (from there on nothing trusts the index), then the engine's create
+        /// (<see cref="FtsSeforimIndex.ResetFolder"/>: a wipe when no handle has it open, else the
+        /// index replaced in place). The caller must have stopped this app's build and dropped its
+        /// engine (<see cref="SeforimDbFtsEngine.Invalidate"/>). Another program updating the
+        /// folder: <see cref="SeforimDbFtsIndexLockedException"/>, nothing changed (its stamps stay:
+        /// a build it is running keeps them).
         /// </summary>
-        public void Wipe()
+        /// <param name="onlyIfStale">A reset because the index went stale: once the lock is held, an
+        /// index that is by now a finished build of the current database (another copy of the app
+        /// sharing the folder rebuilt it meanwhile) is kept. Returns false then.</param>
+        /// <returns>True when the index was emptied.</returns>
+        public bool ResetIndexFolder(bool onlyIfStale = false)
         {
-            if (Directory.Exists(_indexPath))
-                Directory.Delete(_indexPath, recursive: true);
+            if (!Directory.Exists(_indexPath)) return true;
+            try
+            {
+                return FtsSeforimIndex.ResetFolder(_indexPath, SeforimDbFtsEngine.UpdateOwner, beforeEmptying: () =>
+                {
+                    if (onlyIfStale && IsFinishedBuildOfCurrentDb()) return false;
+                    DeleteStamps();
+                    return true;
+                });
+            }
+            catch (IndexWriteLockException ex)
+            {
+                throw new SeforimDbFtsIndexLockedException("The full-text index is being updated elsewhere: " + ex.Message, ex);
+            }
         }
+
+        /// <summary>The index's last commit is a finished build that records the current database
+        /// (and the completion stamp says so too).</summary>
+        private bool IsFinishedBuildOfCurrentDb()
+        {
+            try
+            {
+                string current = CurrentStamp();
+                return string.Equals(ReadStamp(Path.Combine(_indexPath, CompletedStampFileName)), current, StringComparison.OrdinalIgnoreCase)
+                       && FtsSeforimIndex.ReadCommittedRecord(_indexPath) is { IsBuild: true, Complete: true } record
+                       && string.Equals(record.Source, current, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception) { return false; }   // cannot tell: reset as asked
+        }
+
+        /// <summary>This class's stamp files (and the old resume watermark).</summary>
+        private void DeleteStamps()
+        {
+            foreach (string name in new[] { CompletedStampFileName, StartedStampFileName, ResumeWatermarkFileName })
+            {
+                string path = Path.Combine(_indexPath, name);
+                if (File.Exists(path)) File.Delete(path);
+            }
+        }
+
+        /// <summary>The stamp a build of the current database records (fts.src / fts.ver and every
+        /// commit's source). Throws <see cref="SeforimDbUnreadableException"/> when the database
+        /// cannot be read now.</summary>
+        public string CurrentStamp() => SeforimDbContentFingerprint.Compute(_seforimDbPath, StampPrefix);
 
         /// <summary>
         /// The book order the index in <paramref name="indexPath"/> is (being) built in, read back
@@ -463,6 +609,13 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
     {
         /// <summary>A completed, provenance-matching index exists — no build needed.</summary>
         public bool IsReady { get; set; }
+
+        /// <summary>The library stamp the emptied index's last commit recorded, when it was not the
+        /// current database's (an older build, or another program's); null otherwise.</summary>
+        public string? WipedSource { get; set; }
+
+        /// <summary>The current database's stamp, with <see cref="WipedSource"/>.</summary>
+        public string? CurrentStamp { get; set; }
 
         /// <summary>Stale or unverifiable index state was deleted; the next build starts clean.</summary>
         public bool WipedStaleState { get; set; }

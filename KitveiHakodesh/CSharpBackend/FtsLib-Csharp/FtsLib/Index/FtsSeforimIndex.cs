@@ -25,7 +25,7 @@ namespace FtsLib.Index
     /// resolved to blocks through the corpus's BlockScopeKeys, the keys FtsLib writes into
     /// its index, so it selects exactly the lines FtsLib's scope tokens select.
     /// </summary>
-    public sealed partial class FtsSeforimIndex
+    public sealed partial class FtsSeforimIndex : IDisposable
     {
         /// <summary>The file whose presence means a searchable index (the engine's meta file).</summary>
         public const string IndexFileName = "meta.json";
@@ -39,45 +39,122 @@ namespace FtsLib.Index
 
         readonly string _indexPath;
         readonly Func<IFtsCorpus> _openCorpus;
+        readonly bool _readOnly;
+        readonly string _updateOwner;
         readonly object _lock = new object();
         SeforimIndex _engine;
-        string _engineMeta;   // meta.json stamp the open engine was read at
+        string _engineMeta;   // meta.json stamp the open engine last saw
+        readonly System.Diagnostics.Stopwatch _sinceChangeCheck = new System.Diagnostics.Stopwatch();
         Dictionary<long, string[]> _blockKeys;   // scope keys per block, read once
 
-        public FtsSeforimIndex(string indexPath, Func<IFtsCorpus> openCorpus)
+        /// <summary>How often <see cref="Engine"/> asks the engine whether another handle or process
+        /// committed (the engine's ReloadIfChanged: a cheap compare of meta.json with the snapshot).
+        /// A meta.json write seen sooner reloads at once.</summary>
+        static readonly TimeSpan ChangeCheckEvery = TimeSpan.FromSeconds(2);
+
+        /// <param name="indexPath">The index directory.</param>
+        /// <param name="openCorpus">Opens the corpus the index is built from (one per operation).</param>
+        /// <param name="readOnly">The folder belongs to another program: opened read-only (the
+        /// engine's OpenReadOnly: no writer, no merge, no sidecar build, no lock file); building
+        /// and resetting throw.</param>
+        /// <param name="updateOwner">This program's name, shown to another program that finds the
+        /// folder's update lock held by this one (the engine's UpdateLock owner).</param>
+        public FtsSeforimIndex(string indexPath, Func<IFtsCorpus> openCorpus, bool readOnly = false, string updateOwner = "FtsLib")
         {
             _indexPath = indexPath ?? throw new ArgumentNullException(nameof(indexPath));
             _openCorpus = openCorpus ?? throw new ArgumentNullException(nameof(openCorpus));
+            _readOnly = readOnly;
+            _updateOwner = updateOwner ?? "";
         }
 
         bool IsBuilt => File.Exists(Path.Combine(_indexPath, IndexFileName));
 
-        /// <summary>The engine over the index, reopened when the index was rebuilt.</summary>
+        /// <summary>The host's provenance of the corpus (for Kitvei HaKodesh: the library's content
+        /// fingerprint, which names its version). Every commit of a build carries it in its payload,
+        /// so whoever opens the index - this program later, or another program sharing the folder -
+        /// can compare it with its own before trusting the index (<see cref="CommittedRecord"/>). A
+        /// resume continues only a build of the same source; null = not recorded, not compared.</summary>
+        public string SourceStamp { get; set; }
+
+        /// <summary>Raised after a reload that brought a commit made through another handle or another
+        /// process (never this handle's own commits), with that commit's record. Called outside every
+        /// lock. A commit that changes only the payload (a build's last, completing one) moves no
+        /// segment and raises nothing.</summary>
+        public event Action<CommitRecord> CommittedElsewhere;
+
+        /// <summary>The engine over the index, opened on first use. Before handing it out, follows
+        /// other handles' and processes' commits: at once when meta.json was written, else every
+        /// <see cref="ChangeCheckEvery"/> (the engine's ReloadIfChanged).</summary>
         SeforimIndex Engine()
         {
+            SeforimIndex engine;
+            bool elsewhere = false;
             lock (_lock)
             {
                 string meta = Path.Combine(_indexPath, IndexFileName);
                 string stamp = File.Exists(meta) ? File.GetLastWriteTimeUtc(meta).Ticks.ToString(CultureInfo.InvariantCulture) : "";
                 if (_engine == null)
                 {
-                    _engine = SeforimIndex.Open(_indexPath);
+                    _engine = _readOnly ? SeforimIndex.OpenReadOnly(_indexPath) : SeforimIndex.Open(_indexPath);
                     _engineMeta = stamp;
+                    _sinceChangeCheck.Restart();
                     _generation++;
                 }
-                else if (_engineMeta != stamp)
+                else if (_engineMeta != stamp || _sinceChangeCheck.Elapsed >= ChangeCheckEvery)
                 {
-                    _engine.Reload();
-                    _engineMeta = stamp;
-                    _generation++;
+                    _sinceChangeCheck.Restart();
+                    // This handle's own commits reloaded its reader already: a change here is
+                    // another handle's or process's.
+                    try
+                    {
+                        elsewhere = _engine.ReloadIfChanged();
+                        if (elsewhere) _blockKeys = null;   // another build: its block table, read again
+                        if (elsewhere || _engineMeta != stamp) _generation++;
+                        _engineMeta = stamp;
+                    }
+                    catch (SeforimEngineException e)
+                    {
+                        // The snapshot in hand still answers; the next search asks again.
+                        FtsLog.Write("FtsSeforimIndex", "checking for other programs' commits failed, keeping the current snapshot: " + e.Message);
+                    }
                 }
-                return _engine;
+                engine = _engine;
             }
+            if (elsewhere)
+            {
+                var handlers = CommittedElsewhere;
+                if (handlers != null) handlers(RecordOf(engine));
+            }
+            return engine;
         }
 
         void CloseEngine()
         {
             lock (_lock) { _engine?.Dispose(); _engine = null; _engineMeta = null; }
+        }
+
+        /// <summary>Closes the engine (its files and the engine's shared open lock). Call it once
+        /// nothing searches through this object any more; a later use opens it again.</summary>
+        public void Dispose() => CloseEngine();
+
+        /// <summary>The index's last commit as this handle sees it (<see cref="CommitRecord"/>); null
+        /// when there is no index.</summary>
+        public CommitRecord CommittedRecord() => IsBuilt ? RecordOf(Engine()) : null;
+
+        static CommitRecord RecordOf(SeforimIndex engine)
+        {
+            IndexInfo info = engine.GetInfo();
+            var state = BuildState.Parse(info.Payload);
+            return new CommitRecord(state != null, state?.Complete == true, state?.Source, info.NumLines);
+        }
+
+        /// <summary>Whether the index as this handle sees it holds any line (a commit or a build's
+        /// refresh): what "searchable" means. An index just emptied for a rebuild holds none.</summary>
+        public bool HasLines()
+        {
+            if (!IsBuilt) return false;
+            try { return Engine().GetInfo().NumLines > 0; }
+            catch (SeforimEngineException) { return false; }
         }
 
         // ── Block positions ──────────────────────────────────────────
@@ -104,10 +181,20 @@ namespace FtsLib.Index
             catch (FormatException) { return null; }
         }
 
-        /// <summary>Stores the block positions into an index built before the build wrote them.</summary>
+        /// <summary>Stores the block positions into an index built before the build wrote them.
+        /// Under the update lock, and only into a finished build (another program sharing the folder
+        /// may have emptied it, or be building it, meanwhile); skipped when the folder is busy: the
+        /// next engine works them out again.</summary>
         public void StoreBlockPositions(IReadOnlyList<(long BlockId, long Count)> blocks)
         {
-            if (IsBuilt) WriteBlockPositions(blocks);
+            if (!IsBuilt || _readOnly) return;
+            try
+            {
+                using (new UpdateHold(_indexPath, _updateOwner))
+                    if (!File.Exists(Path.Combine(_indexPath, BlockPositionsFileName))   // a newer build wrote its own
+                        && CommittedRecord() is { IsBuild: true, Complete: true }) WriteBlockPositions(blocks);
+            }
+            catch (IndexWriteLockException) { }
         }
 
         void WriteBlockPositions(IReadOnlyList<(long BlockId, long Count)> blocks)
@@ -681,28 +768,40 @@ namespace FtsLib.Index
             return corpus.CountDocuments();
         }
 
-        /// <summary>The build watermark the engine keeps with every commit.</summary>
+        /// <summary>The build watermark the engine keeps with every commit, and the corpus's source
+        /// (<see cref="SourceStamp"/>, base64 of its UTF-8, so spaces in it cannot split the fields).</summary>
         sealed class BuildState
         {
             public long LastLineId, LinesDone, TotalLines;
             public bool Complete;
+            public string Source;
 
-            public string Serialize() => string.Join(" ",
-                "ftslib-build", LastLineId.ToString(CultureInfo.InvariantCulture), LinesDone.ToString(CultureInfo.InvariantCulture),
-                TotalLines.ToString(CultureInfo.InvariantCulture), Complete ? "1" : "0");
+            public string Serialize()
+            {
+                string fields = string.Join(" ",
+                    "ftslib-build", LastLineId.ToString(CultureInfo.InvariantCulture), LinesDone.ToString(CultureInfo.InvariantCulture),
+                    TotalLines.ToString(CultureInfo.InvariantCulture), Complete ? "1" : "0");
+                return Source == null ? fields : fields + " " + Convert.ToBase64String(Encoding.UTF8.GetBytes(Source));
+            }
 
             public static BuildState Parse(string payload)
             {
                 if (string.IsNullOrEmpty(payload)) return null;
                 var p = payload.Split(' ');
-                if (p.Length != 5 || p[0] != "ftslib-build") return null;
-                return new BuildState
+                if ((p.Length != 5 && p.Length != 6) || p[0] != "ftslib-build") return null;
+                try
                 {
-                    LastLineId = long.Parse(p[1], CultureInfo.InvariantCulture),
-                    LinesDone = long.Parse(p[2], CultureInfo.InvariantCulture),
-                    TotalLines = long.Parse(p[3], CultureInfo.InvariantCulture),
-                    Complete = p[4] == "1",
-                };
+                    return new BuildState
+                    {
+                        LastLineId = long.Parse(p[1], CultureInfo.InvariantCulture),
+                        LinesDone = long.Parse(p[2], CultureInfo.InvariantCulture),
+                        TotalLines = long.Parse(p[3], CultureInfo.InvariantCulture),
+                        Complete = p[4] == "1",
+                        // an index built before the source was recorded has 5 fields
+                        Source = p.Length == 6 ? Encoding.UTF8.GetString(Convert.FromBase64String(p[5])) : null,
+                    };
+                }
+                catch (FormatException) { return null; }
             }
         }
 
@@ -714,20 +813,84 @@ namespace FtsLib.Index
         }
 
         /// <summary>Where an interrupted build stopped: last committed line, the corpus size it
-        /// recorded, and how many lines were done. All 0 when there is nothing to resume.</summary>
+        /// recorded, and how many lines were done. All 0 when there is nothing to resume (also when
+        /// it was a build of another source than <see cref="SourceStamp"/>).</summary>
         public void GetResumeState(out long lineId, out long totalLines, out long resumeOffset)
         {
             lineId = 0; totalLines = 0; resumeOffset = 0;
-            var state = ReadBuildState();
+            var state = ResumableState();
             if (state == null || state.Complete) return;
             lineId = state.LastLineId;
             totalLines = state.TotalLines;
             resumeOffset = state.LinesDone;
         }
 
+        /// <summary>The last commit's build state, or null when it belongs to another source than
+        /// <see cref="SourceStamp"/> (both recorded and different): nothing of it may be kept.</summary>
+        BuildState ResumableState()
+        {
+            var state = ReadBuildState();
+            if (state?.Source != null && SourceStamp != null && !string.Equals(state.Source, SourceStamp, StringComparison.Ordinal))
+                return null;
+            return state;
+        }
+
         public void DeleteBuildProgressFile() { }
 
-        public static bool IsBuildInProgress(string indexPath) => IndexWriteLock.IsHeld(indexPath);
+        /// <summary>Paths with a build or reset running in this process (the engine's update lock
+        /// is shared within a process: it cannot keep two of this process's builds apart).</summary>
+        static readonly HashSet<string> s_updating = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        static string KeyOf(string indexPath) => Path.GetFullPath(indexPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        /// <summary>Whether a build or update is running on <paramref name="indexPath"/>: in this
+        /// process, or in another one holding the engine's update lock for writing. Advisory (it can
+        /// change the moment after): use it to decide what to show, never whether to build.</summary>
+        public static bool IsBuildInProgress(string indexPath)
+        {
+            lock (s_updating) if (s_updating.Contains(KeyOf(indexPath))) return true;
+            if (!Directory.Exists(indexPath)) return false;
+            try { return UpdateLock.Owner(indexPath) is UpdateLockOwner owner && owner.Phase == "writing"; }
+            catch (SeforimEngineException) { return false; }
+        }
+
+        /// <summary>This process's exclusive hold on <paramref name="indexPath"/> for a build or
+        /// reset, plus the engine's update lock (one updater across processes: another program
+        /// sharing the folder, such as a second copy of the app, waits for it). Busy: throws
+        /// <see cref="IndexWriteLockException"/>, nothing changed.</summary>
+        sealed class UpdateHold : IDisposable
+        {
+            readonly string _key;
+            readonly UpdateLock _lock;
+
+            public UpdateHold(string indexPath, string owner)
+            {
+                _key = KeyOf(indexPath);
+                lock (s_updating)
+                    if (!s_updating.Add(_key)) throw new IndexWriteLockException(indexPath, "another build of this process");
+                try
+                {
+                    Directory.CreateDirectory(indexPath);
+                    _lock = UpdateLock.Take(indexPath, owner);
+                }
+                catch (SeforimEngineException e) when (e.IsBusy)
+                {
+                    lock (s_updating) s_updating.Remove(_key);
+                    throw new IndexWriteLockException(indexPath, e.Message, e);
+                }
+                catch
+                {
+                    lock (s_updating) s_updating.Remove(_key);
+                    throw;
+                }
+            }
+
+            public void Dispose()
+            {
+                _lock.Dispose();
+                lock (s_updating) s_updating.Remove(_key);
+            }
+        }
 
         sealed class CorpusChangedException : Exception
         {
@@ -735,57 +898,135 @@ namespace FtsLib.Index
         }
 
         /// <summary>
-        /// Builds (or resumes) the index under FtsLib's write lock, so IsBuildInProgress and
-        /// concurrent builders behave as with FtsLib. <paramref name="onProgress"/> counts lines
-        /// of THIS session; <paramref name="onFlush"/> fires after every committed batch and every
-        /// refresh (new lines searchable, not yet durable). The
-        /// final phase (merge into one segment, then the FM sidecar) reports through
-        /// <paramref name="onMergeProgress"/> as (0, 2), (1, 2), (2, 2), at normal priority.
-        /// <paramref name="resumeOffset"/> and <paramref name="forceMergeOnComplete"/> are accepted
-        /// for signature compatibility. True when the index is complete (also when it already was).
+        /// Builds (or resumes) the index under the engine's update lock, so another program sharing
+        /// the folder waits and <see cref="IsBuildInProgress"/> sees it. <paramref name="onProgress"/>
+        /// counts lines of THIS session; <paramref name="onFlush"/> fires after every committed batch
+        /// and every refresh (new lines searchable, not yet durable). The final phase (merge into one
+        /// segment, then the FM sidecar) reports through <paramref name="onMergeProgress"/> as (0, 2),
+        /// (1, 2), (2, 2), at normal priority. <paramref name="onFreshIndex"/> runs right after the
+        /// folder was emptied for a build from the start (the engine's create wipes the host's own
+        /// files in it: write them again there). <paramref name="onUpdateLockHeld"/> runs first, once
+        /// the update lock is held, before anything changes. <paramref name="onComplete"/> runs once the index is
+        /// complete, still under the update lock (so no other program can have emptied it in between):
+        /// the place for the host's own record that it is complete. <paramref name="resumeOffset"/> and
+        /// <paramref name="forceMergeOnComplete"/> are accepted for signature compatibility. True when
+        /// the index is complete (also when it already was). Another program updating the folder:
+        /// <see cref="IndexWriteLockException"/>, nothing changed.
         /// </summary>
         public bool BuildIndex(int limit = 0, Action<long> onProgress = null, Action onFlush = null,
                                long totalLines = 0, long resumeOffset = 0, bool forceMergeOnComplete = false,
                                CancellationToken ct = default, bool backgroundPriority = false,
-                               Action<int, int> onMergeProgress = null)
+                               Action<int, int> onMergeProgress = null, Action onFreshIndex = null, Action onComplete = null,
+                               Action onUpdateLockHeld = null)
         {
-            Directory.CreateDirectory(_indexPath);
-            using (new IndexWriteLock(_indexPath))
-            using (BackgroundPriorityScope.EnterIf(backgroundPriority))
+            if (_readOnly) throw new InvalidOperationException("the index is open read-only: " + _indexPath);
+            try
             {
-                DeleteFts5Files();
-                var state = ReadBuildState();
-                if (state != null && state.Complete) return true;   // let the caller stamp it
-                try
+                using (new UpdateHold(_indexPath, _updateOwner))
+                using (BackgroundPriorityScope.EnterIf(backgroundPriority))
                 {
-                    BuildLines(state, limit, onProgress, onFlush, ct);
-                }
-                catch (CorpusChangedException ex)
-                {
-                    // Resuming would index some lines twice and skip others. Start over.
-                    FtsLog.Write("FtsSeforimIndex", "rebuilding from scratch: " + ex.Message);
-                    BuildLines(null, limit, onProgress, onFlush, ct);
-                }
-                ct.ThrowIfCancellationRequested();
-                onMergeProgress?.Invoke(0, 2);
-                using (BackgroundPriorityScope.Suspend())
-                {
-                    using (var writer = Engine().OpenWriter()) writer.MergeAndClose();
+                    onUpdateLockHeld?.Invoke();
+                    DeleteFts5Files();
+                    var state = ResumableState();
+                    if (state != null && state.Complete)
+                    {
+                        onComplete?.Invoke();   // let the caller stamp it
+                        return true;
+                    }
+                    try
+                    {
+                        BuildLines(state, limit, onProgress, onFlush, onFreshIndex, ct);
+                    }
+                    catch (CorpusChangedException ex)
+                    {
+                        // Resuming would index some lines twice and skip others. Start over.
+                        FtsLog.Write("FtsSeforimIndex", "rebuilding from scratch: " + ex.Message);
+                        BuildLines(null, limit, onProgress, onFlush, onFreshIndex, ct);
+                    }
+                    ct.ThrowIfCancellationRequested();
+                    onMergeProgress?.Invoke(0, 2);
+                    using (BackgroundPriorityScope.Suspend())
+                    {
+                        using (var writer = Engine().OpenWriter()) writer.MergeAndClose();
+                        Engine().Reload();
+                        onMergeProgress?.Invoke(1, 2);
+                        Engine().BuildFmSidecar();
+                    }
+                    var done = ReadBuildState() ?? new BuildState();
+                    done.Complete = true;
+                    done.Source = SourceStamp;
+                    using (var writer = Engine().OpenWriter()) writer.Commit(done.Serialize());
                     Engine().Reload();
-                    onMergeProgress?.Invoke(1, 2);
-                    Engine().BuildFmSidecar();
+                    onMergeProgress?.Invoke(2, 2);
+                    onComplete?.Invoke();
                 }
-                var done = ReadBuildState() ?? new BuildState();
-                done.Complete = true;
-                using (var writer = Engine().OpenWriter()) writer.Commit(done.Serialize());
-                Engine().Reload();
-                onMergeProgress?.Invoke(2, 2);
+            }
+            catch (SeforimEngineException e) when (e.IsBusy)
+            {
+                // a create or writer refused while another program holds the folder (a replace it is running)
+                throw new IndexWriteLockException(_indexPath, e.Message, e);
             }
             return true;
         }
 
+        /// <summary>
+        /// Empties the index (a reset; the rebuild follows), through the engine's create: with no
+        /// other handle open the folder is wiped (the host's own files in it too; the engine's lock
+        /// files stay); while another handle or program has it open, the index is replaced in place
+        /// (every line deleted and committed; their snapshots stay until they reload) instead of
+        /// deleting files under them. <paramref name="beforeEmptying"/> runs once the update lock is
+        /// held, before anything changes: false leaves the index as it is (Reset returns false); the
+        /// place for the host's own files that say what the index is. Another program updating the
+        /// folder: <see cref="IndexWriteLockException"/>, nothing changed.
+        /// </summary>
+        public bool Reset(Func<bool> beforeEmptying = null)
+        {
+            if (_readOnly) throw new InvalidOperationException("the index is open read-only: " + _indexPath);
+            try
+            {
+                using (new UpdateHold(_indexPath, _updateOwner))
+                {
+                    if (beforeEmptying != null && !beforeEmptying()) return false;
+                    DeleteFts5Files();
+                    CreateFresh();
+                    return true;
+                }
+            }
+            catch (SeforimEngineException e) when (e.IsBusy)
+            {
+                throw new IndexWriteLockException(_indexPath, e.Message, e);
+            }
+        }
+
+        /// <summary><see cref="Reset"/> for a folder with no index object open in this program (before
+        /// one is constructed over it). Same exceptions.</summary>
+        public static bool ResetFolder(string indexPath, string updateOwner = "FtsLib", Func<bool> beforeEmptying = null)
+        {
+            var index = new FtsSeforimIndex(indexPath, () => throw new InvalidOperationException("a reset reads no corpus"), updateOwner: updateOwner);
+            try { return index.Reset(beforeEmptying); }
+            finally { index.CloseEngine(); }
+        }
+
+        /// <summary>The last commit of the index in <paramref name="indexPath"/>, read through a
+        /// read-only open (no lock file, nothing changed); null when there is no index. Being
+        /// replaced by another program right now: <see cref="IndexWriteLockException"/>. Unreadable
+        /// (damaged, not an index): <see cref="SeforimEngineException"/>.</summary>
+        public static CommitRecord ReadCommittedRecord(string indexPath)
+        {
+            if (!File.Exists(Path.Combine(indexPath, IndexFileName))) return null;
+            try
+            {
+                using (var engine = SeforimIndex.OpenReadOnly(indexPath)) return RecordOf(engine);
+            }
+            catch (SeforimEngineException e) when (e.IsBusy)
+            {
+                throw new IndexWriteLockException(indexPath, e.Message, e);
+            }
+        }
+
         /// <summary>The SQLite FTS5 index files of FtsLib's own engine, left in the folder by an
-        /// earlier version: deleted before the first build (FtsLib's DeleteIndexFiles list).</summary>
+        /// earlier version, and the write lock FtsLib took before the engine's update lock:
+        /// deleted before the first build (FtsLib's DeleteIndexFiles list).</summary>
         void DeleteFts5Files()
         {
             foreach (string name in new[] { "lines.fts5.db", "lines.fts5.db-wal", "lines.fts5.db-shm",
@@ -796,50 +1037,48 @@ namespace FtsLib.Index
             }
             string building = Path.Combine(_indexPath, "building");
             if (Directory.Exists(building)) Directory.Delete(building, recursive: true);
+            // the earlier write lock; an old copy of the app still holding it keeps it (not ours to take)
+            try { File.Delete(Path.Combine(_indexPath, "write.lock")); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
-        /// <summary>A new empty engine index in the folder. The engine's Create empties the folder
-        /// it is given, which would take the host's files with it (Core's stamps, FtsLib's held
-        /// write lock): the index is created in an empty subfolder and its files moved up.</summary>
-        void CreateEngineIndex()
+        /// <summary>A new empty index in the folder (under the update lock), kept open as this
+        /// handle's engine: the engine's create, then one commit. Wiped (no other handle open): the
+        /// empty commit makes it an index from the start. Replaced in place (open elsewhere, same
+        /// schema): that writer deletes every line and the commit publishes the empty index. FtsLib's
+        /// own files in the folder (block runs) go too; the build writes them again.</summary>
+        void CreateFresh()
         {
-            string fresh = Path.Combine(_indexPath, "creating.tmp");
-            if (Directory.Exists(fresh)) Directory.Delete(fresh, recursive: true);
-            Directory.CreateDirectory(fresh);
-            using (SeforimIndex.Create(fresh, new IndexOptions { Positions = false })) { }
-            if (Directory.GetDirectories(fresh).Length > 0)
-                throw new InvalidOperationException("the engine created a subfolder: moving its files up would lose it");
-            // meta.json last: the folder is an index or not one at every point of the move. The engine's lock files
-            // (.seforim-*, engine ABI 70: the open lock other handles hold, the update lock) stay where they are: replacing
-            // the folder's live open lock would hide its holders from the next wipe or create.
-            foreach (string f in Directory.GetFiles(fresh).Where(f => !IsEngineLockFile(Path.GetFileName(f)))
-                                                          .OrderBy(f => Path.GetFileName(f) == IndexFileName))
+            CloseEngine();
+            lock (_lock) _blockKeys = null;
+            var created = SeforimIndex.Create(_indexPath, new IndexOptions { Positions = false });
+            try
             {
-                string target = Path.Combine(_indexPath, Path.GetFileName(f));
-                if (File.Exists(target)) File.Delete(target);
-                File.Move(f, target);
+                using (var writer = created.OpenWriter()) writer.Commit(new BuildState { Source = SourceStamp }.Serialize());
+                foreach (string name in new[] { BlockPositionsFileName, BlockPositionsFileName + ".tmp", BlockKeysFileName, BlockKeysFileName + ".tmp" })
+                {
+                    string f = Path.Combine(_indexPath, name);
+                    try { if (File.Exists(f)) File.Delete(f); }
+                    catch (IOException e)
+                    {
+                        // another program reading it right now: the next try empties it
+                        throw new IndexWriteLockException(_indexPath, name + " is in use: " + e.Message, e);
+                    }
+                }
             }
-            Directory.Delete(fresh, recursive: true);
-        }
-
-        /// <summary>The engine's lock files of engine ABI 70 (its locks::is_lock_file): the open lock every handle holds and
-        /// the update lock. Never deleted or replaced by the host.</summary>
-        static bool IsEngineLockFile(string name) => name.StartsWith(".seforim-", StringComparison.Ordinal);
-
-        /// <summary>The engine's own files only (its meta files, tantivy's lock files, segment files named
-        /// by a 32-hex segment id, the block runs): the host's files in the folder (Core's stamps,
-        /// FtsLib's write lock) and the engine's .seforim-* locks stay.</summary>
-        void DeleteEngineFiles()
-        {
-            foreach (string f in Directory.GetFiles(_indexPath))
+            catch
             {
-                string name = Path.GetFileName(f);
-                string stem = name.IndexOf('.') is int dot && dot > 0 ? name.Substring(0, dot) : name;
-                bool segment = stem.Length == 32 && stem.All(Uri.IsHexDigit);
-                if (segment || name == IndexFileName || name == ".managed.json" || name == "engine_options.json" || name == "background_merge.json" || name == "chunk_keys.json" || name.StartsWith(".tantivy", StringComparison.Ordinal)
-                    || name == BlockPositionsFileName || name == BlockPositionsFileName + ".tmp"
-                    || name == BlockKeysFileName || name == BlockKeysFileName + ".tmp")
-                    File.Delete(f);
+                created.Dispose();
+                throw;
+            }
+            lock (_lock)
+            {
+                _engine = created;
+                string meta = Path.Combine(_indexPath, IndexFileName);
+                _engineMeta = File.Exists(meta) ? File.GetLastWriteTimeUtc(meta).Ticks.ToString(CultureInfo.InvariantCulture) : "";
+                _sinceChangeCheck.Restart();
+                _generation++;
             }
         }
 
@@ -854,18 +1093,17 @@ namespace FtsLib.Index
         const int FirstRefreshAt = 20_000;
         const int LinesPerRefresh = LinesPerCommit / 4;
 
-        void BuildLines(BuildState state, int limit, Action<long> onProgress, Action onFlush, CancellationToken ct)
+        void BuildLines(BuildState state, int limit, Action<long> onProgress, Action onFlush, Action onFreshIndex, CancellationToken ct)
         {
             bool resume = state != null && !state.Complete && state.LinesDone > 0;
             if (!resume)
             {
-                CloseEngine();
-                lock (_lock) _blockKeys = null;
-                DeleteEngineFiles();
-                CreateEngineIndex();
+                CreateFresh();
+                onFreshIndex?.Invoke();
                 using var c = _openCorpus();
                 state = new BuildState { TotalLines = c.CountDocuments() };
             }
+            state.Source = SourceStamp;
 
             using var corpus = _openCorpus();
             var ordered = corpus as IFtsOrderedCorpus
@@ -956,5 +1194,31 @@ namespace FtsLib.Index
             onFlush?.Invoke();
             onProgress?.Invoke(session);
         }
+    }
+
+    /// <summary>What an index's last commit recorded (<see cref="FtsSeforimIndex.CommittedRecord"/>).</summary>
+    public sealed class CommitRecord
+    {
+        public CommitRecord(bool isBuild, bool complete, string source, long lines)
+        {
+            IsBuild = isBuild;
+            Complete = complete;
+            Source = source;
+            Lines = lines;
+        }
+
+        /// <summary>The payload is a build's watermark (FtsLib's); false for an index committed by
+        /// something else, or created and never committed.</summary>
+        public bool IsBuild { get; }
+
+        /// <summary>The build finished (merged, sidecar built).</summary>
+        public bool Complete { get; }
+
+        /// <summary>The build's source (<see cref="FtsSeforimIndex.SourceStamp"/>); null when it
+        /// recorded none (a build before sources were recorded).</summary>
+        public string Source { get; }
+
+        /// <summary>Lines in the index as the reader sees it.</summary>
+        public long Lines { get; }
     }
 }

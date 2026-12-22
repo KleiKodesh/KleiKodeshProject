@@ -143,7 +143,7 @@ internal static class IndexBookOrderCheck
         return r.Results.Select(h => h.BookId).ToList();
     }
 
-    private static string CreateDb(string dir)
+    internal static string CreateDb(string dir)
     {
         string path = Path.Combine(dir, "order.db");
         using var c = new SqliteConnection("Data Source=" + path + ";Pooling=False");
