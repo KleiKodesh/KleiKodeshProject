@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using KitveiHakodesh.Core.SeforimDbFullTextSearch;
+using KitveiHakodesh.Core.SeforimLibraryDownload;
 using KitveiHakodesh.Core.SemanticSearch;
 
 /// <summary>
@@ -250,8 +251,16 @@ static class JourneyCheck
         var crashed = StartChild(db, 64L << 20);
         await crashed.WaitForExitAsync();
         Check(crashed.ExitCode == 99, "the app was killed in the middle of the download");
-        long left = Directory.Exists(ZayitDir) ? Directory.EnumerateFiles(ZayitDir, "*.part", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length) : 0;
-        Log($"left by the crash: {Mb(left)}");
+        // The part is preallocated (parallel slices), so its length says nothing: the resume record beside it names the
+        // slices written in full, which is what a restart may keep.
+        var records = Directory.Exists(ZayitDir)
+            ? Directory.EnumerateFiles(ZayitDir, "*.part.resume.json", SearchOption.AllDirectories).ToList() : [];
+        var record = records.Count == 1 ? SeforimLibraryDownloadResumeRecord.Load(records[0]) : null;
+        // as the downloader counts them: the last slice may be shorter
+        long left = record?.DoneChunks is { } doneChunks && record.ChunkBytes > 0
+            ? doneChunks.Sum(i => Math.Min(record.ChunkBytes, record.Size - i * record.ChunkBytes)) : 0;
+        Log($"left by the crash: {records.Count} resume record(s), {record?.DoneChunks?.Count ?? 0} slices of {Mb(record?.ChunkBytes ?? 0)} done = {Mb(left)}, etag {(record?.ETag == null ? "none" : "kept")}");
+        Check(left > 0, "the crash left a readable resume record with the slices done");
         lib.Dispose();
         lib = new SemanticSearchLibrary(http); // the app started again
         await lib.CheckForUpdatesAsync(default, db);
@@ -260,8 +269,8 @@ static class JourneyCheck
         lib.ProgressChanged += p => { if (firstReport < 0 && p.Phase == "downloading" && p.Done > 0) firstReport = p.Done; };
         end = await Install(lib, db, TimeSpan.FromMinutes(40));
         Log($"first progress after the restart: {Mb(firstReport)}");
-        // Killed at 64 MB, chunks of 8 MB: a fresh start would first report 8 MB.
-        Check(left > 0 && firstReport >= 32L << 20, "the download resumed where the crash left it");
+        // The first report after the restart counts the kept slices; a fresh start would first report 8 MB.
+        Check(left > 0 && firstReport >= left, "the download resumed where the crash left it");
         Check(end.Phase == "installed" && Tab(lib.Status(db), end).Contains(He("phase.installed")), "installed: the tab says installed");
         tab = Show(lib, db, "installed");
         st = lib.Status(db);
