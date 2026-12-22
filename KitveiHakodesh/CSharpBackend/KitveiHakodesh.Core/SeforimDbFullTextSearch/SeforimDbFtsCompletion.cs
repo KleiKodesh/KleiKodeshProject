@@ -99,12 +99,13 @@ public sealed partial class SeforimDbFtsIndexCoordinator
 
     /// <summary>
     /// The continuation of <see cref="FtsCompleteRequest.Text"/>, or no words: nothing yet, more
-    /// than one continuation, the phrase too common so far, or the index not built. A newer
+    /// than one continuation, the phrase too common so far, no library, or the index not built. A newer
     /// request from the same editor cancels this one (throws <see cref="OperationCanceledException"/>).
     /// </summary>
     public FtsCompleteResult Complete(FtsCompleteRequest request, SeforimDbQueries queries, SeforimDbCatalogIndex? catalog, CancellationToken ct)
     {
         var result = new FtsCompleteResult { Text = request.Text };
+        if (!HasDb) return result;   // no library, or its file gone: as Search, whatever the index holds
         CompletionRun run;
         CancellationTokenSource mine;
         lock (_completions)

@@ -34,6 +34,7 @@ internal static class IndexBookOrderCheck
             ExpectOrder(dir, db, "authorName", new[] { 3, 1, 2 });
             Stamp(dir, db);
             Coordinator(dir, db);
+            CompletionWithoutLibrary(dir);
         }
         finally
         {
@@ -123,6 +124,37 @@ internal static class IndexBookOrderCheck
         Check(restarted.SetBookOrder(SeforimDbFtsBookOrder.Catalog) == SeforimDbFtsBookOrder.Catalog && !File.Exists(index + ".order"), "coordinator: back to catalog removes the file");
         Check(WaitReady(restarted) && StreamedBooks(restarted).SequenceEqual(new long[] { 1, 1, 2, 2, 3, 3 }), "coordinator: streams in catalog order again");
         restarted.Shutdown();
+    }
+
+    /// <summary>Notebook autocomplete with no library: no words and no exception - none was ever found, and the
+    /// library's file gone while its index is ready.</summary>
+    private static void CompletionWithoutLibrary(string dir)
+    {
+        static void Log(FtsIndexLogLevel level, string message, Exception? ex) { }
+        void ExpectNone(SeforimDbFtsIndexCoordinator c, string? path, string what)
+        {
+            try
+            {
+                var queries = new global::KitveiHakodesh.Core.SeforimDb.SeforimDbQueries(path);
+                var answer = c.Complete(new FtsCompleteRequest { EditorId = "a", Text = "common" }, queries, null, CancellationToken.None);
+                Check(answer.Words.Count == 0 && answer.Text == "common", what);
+            }
+            catch (Exception ex) { Check(false, what + ": " + ex.Message); }
+        }
+
+        var none = new SeforimDbFtsIndexCoordinator(null, Path.Combine(dir, "no-library-index"), indexIsExternal: false, log: Log);
+        ExpectNone(none, null, "autocomplete: no library, nothing offered");
+        none.Shutdown();
+
+        string folder = Path.Combine(dir, "gone");
+        Directory.CreateDirectory(folder);
+        string db = CreateDb(folder);
+        var gone = new SeforimDbFtsIndexCoordinator(db, Path.Combine(folder, "index"), indexIsExternal: false, log: Log);
+        Check(WaitReady(gone), "autocomplete: index ready");
+        SqliteConnection.ClearAllPools();
+        File.Move(db, db + ".away");
+        ExpectNone(gone, db, "autocomplete: library file gone, nothing offered");
+        gone.Shutdown();
     }
 
     private static bool WaitReady(SeforimDbFtsIndexCoordinator c)
