@@ -11,6 +11,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { BREAK_NOTEBOOK, checkBreakKeys } from './break-checks.mjs'
 
 const BOOK_ID = 990001
 const TITLE = 'מחברת בדיקה'
@@ -3076,6 +3077,13 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     const paragraphs = saved.split('</w:p>')
     if (paragraphs.length !== 4 || !paragraphs[1].includes(section) || paragraphs[0].includes('sectPr') || paragraphs[2].includes('sectPr')) throw new Error(`the section break is not where it was: ${saved}`)
     return 'the item left the list in place; its section break stayed in page, undo, redo and docx'
+  })
+
+  await check('notebook: keys beside a page or column break inside a paragraph, and at a page\'s first line (both views)', async () => {
+    await openWrittenNotebook(BOOK_ID + 3, 'מחברת מעבר עמוד', BREAK_NOTEBOOK)
+    await waitFor('the notebook with breaks drawn', async () => (await pageParagraphs(page)).includes('abcdefgh'), 30_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
+    return checkBreakKeys(page, waitFor)
   })
 
   await check('notebook: no console errors', async () => {
