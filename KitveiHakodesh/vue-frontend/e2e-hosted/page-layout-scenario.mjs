@@ -263,8 +263,10 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     await waitFor('settled again', async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 120_000)
     return `settled hidden in ${took} ms`
   }, 300_000)
-  // the scroller extends its window for two frames after a background relayout's redraw, and rows it adds out of view then wait for
-  // their own task (PagedView.settleRows): a jump in those frames brings rows into view that must be drawn at once, never a blank frame
+  // a jump (scrollToBlock) while the pages are laid out again: the rows it brings into view hold their pages in the first frame painted
+  // after it, and it lands on its block. Twice, in the frames that once left rows empty: 'settling', the two after a relayout's redraw, in
+  // which rows the scroller adds out of view wait for their own task (PagedView.settleRows), and 'holding', from a relayout's new pages to
+  // their redraw, while no page may be drawn (PagedView.deferRowDrawing). The same jumps with no layout going on come first, to compare
   await check('page layout: a jump right after a margin change shows its pages at once', async () => {
     await page.evaluate(() => {
       const frame = () => new Promise((resolve) => requestAnimationFrame(() => { const channel = new MessageChannel(); channel.port1.onmessage = resolve; channel.port2.postMessage(0) }))
@@ -273,56 +275,51 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
         for (let at = row.parentElement; at; at = at.parentElement) if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at.getBoundingClientRect()
         throw new Error('no scroller around the pages')
       }
-      /**
-       * Each row in view that holds no page: what it waits for (PagedView.tellWaiting; a page still being read stands there as its
-       * own element) and how much of it shows. Rows without a page that only reach under the bars around the view are listed apart.
-       */
-      const blank = () => [...document.querySelectorAll('.paged-row')].filter((row) => !row.querySelector('.paged-page')).flatMap((row) => {
-        const box = row.getBoundingClientRect(), view = seenIn(row)
-        if (box.width === 0 || box.height === 0 || box.bottom <= 0 || box.top >= innerHeight) return []
-        const px = Math.round(Math.min(box.bottom, view.bottom) - Math.max(box.top, view.top))
-        return [{ px, why: row.dataset.pagedWaits ?? 'not known' }]
-      })
-      window.__rigCovered = []
+      const shownPx = (element) => { const box = element.getBoundingClientRect(), view = seenIn(element); return box.width === 0 ? 0 : Math.round(Math.min(box.bottom, view.bottom) - Math.max(box.top, view.top)) }
+      /** Each row in view that holds no page (one still being read stands there as its own element): how much of it shows and what it waits for (PagedView.tellWaiting). */
+      const blank = () => [...document.querySelectorAll('.paged-row')].filter((row) => !row.querySelector('.paged-page')).map((row) => ({ px: shownPx(row), why: row.dataset.pagedWaits ?? 'not known' })).filter(({ px }) => px > 0)
       window.__rigJump = async (i) => {
-        window.__fastDocViewTest.scrollToBlock(5000 + (i * 7919) % 40_000)
-        const blanks = []
+        const block = 5000 + (i * 7919) % 40_000, began = performance.now(), blanks = []
+        window.__fastDocViewTest.scrollToBlock(block)
         for (let k = 0; k < 6; k++) {                                                    // after each frame is painted
           await frame()
-          for (const { px, why } of blank()) (px > 0 ? blanks : window.__rigCovered).push(`frame ${k}: ${why}, ${px} px`)
+          for (const { px, why } of blank()) blanks.push(`frame ${k}, ${Math.round(performance.now() - began)} ms: ${why}, ${px} px`)
         }
+        const isShown = () => [...document.querySelectorAll(`.paged-page:not(.paged-page-loading) [data-block="${block}"]`)].some((one) => shownPx(one.closest('.paged-page')) > 0)
+        while (!isShown() && performance.now() - began < 3000) await frame()
+        if (!isShown()) blanks.push(`block ${block} not in view after ${Math.round(performance.now() - began)} ms`)
         return blanks
       }
     })
-    // the same jumps with no layout going on, to compare
     const quiet = await page.evaluate(async () => { const all = []; for (let i = 0; i < 12; i++) all.push(await window.__rigJump(i)); return all })
-    await openMenu('margins')
-    const outcome = await page.evaluate(async (label) => {
-      const item = [...document.querySelectorAll('.context-menu *')].filter((one) => one.children.length === 0 || one.matches('button, [role^="menuitem"]'))
-        .find((one) => label.some((l) => one.textContent.trim().startsWith(l)))
-      if (!item) return { failed: `no menu item ${label.join(' / ')}` }
-      window.__pagedSettling = false
-      window.__pagedSettlingDraws = 0
-      item.click()
-      const jumps = []
-      for (let i = 0; i < 12; i++) {
-        const began = performance.now()
-        while (!window.__pagedSettling && performance.now() - began < 5000) await new Promise((resolve) => setTimeout(resolve))
-        if (!window.__pagedSettling) break
-        jumps.push(await window.__rigJump(i))
-      }
-      return { jumps, covered: window.__rigCovered, drawnWhileSettling: window.__pagedSettlingDraws }
-    }, labels((l) => l.margins.normal.split(' (')[0]))
-    outcome.quiet = quiet
-    log(`JUMPS ${JSON.stringify(outcome)}`)
-    if (outcome.failed) throw new Error(outcome.failed)
-    // back as it was: the checks below read narrow margins
-    await openMenu('margins')
-    await page.locator('.context-menu *').filter({ hasText: new RegExp(`^\\s*(${labels((l) => l.margins.narrow.split(' (')[0]).join('|')})`) }).last().click()
-    await waitFor('settled after the jumps', async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 180_000)
-    if (outcome.jumps.length === 0 || outcome.drawnWhileSettling === 0) throw new Error(`no jump met the frames after a relayout: ${JSON.stringify(outcome)}`)
-    if (outcome.jumps.some((blanks) => blanks.length > 0)) throw new Error(`rows in view without a page after a jump: ${JSON.stringify(outcome)}`)
-    return JSON.stringify(outcome)
+    log(`JUMPS quiet ${JSON.stringify(quiet)}`)
+    const during = {}
+    for (const [state, name] of [['settling', 'normal'], ['holding', 'narrow']]) {
+      await openMenu('margins')
+      during[state] = await page.evaluate(async ({ state, label }) => {
+        const item = [...document.querySelectorAll('.context-menu *')].filter((one) => one.children.length === 0 || one.matches('button, [role^="menuitem"]'))
+          .find((one) => label.some((l) => one.textContent.trim().startsWith(l)))
+        if (!item) throw new Error(`no menu item ${label.join(' / ')}`)
+        window.__pagedDrawingState = ''
+        item.click()
+        const jumps = []
+        for (let i = 0; i < 24; i++) {
+          const began = performance.now()
+          while (window.__pagedDrawingState !== state && performance.now() - began < 3000) await new Promise((resolve) => setTimeout(resolve))
+          if (window.__pagedDrawingState !== state) break
+          jumps.push(await window.__rigJump(i))
+        }
+        return jumps
+      }, { state, label: labels((l) => l.margins[name].split(' (')[0]) })
+      log(`JUMPS ${state} ${JSON.stringify(during[state])}`)
+      await waitFor('settled after the jumps', async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 180_000)
+    }
+    for (const [state, jumps] of Object.entries({ quiet, ...during })) {
+      if (jumps.length < 6) throw new Error(`only ${jumps.length} jumps while ${state}`)
+      const failed = jumps.filter((blanks) => blanks.length > 0)
+      if (failed.length > 0) throw new Error(`${state}: ${failed.length} of ${jumps.length} jumps: ${JSON.stringify({ quiet, ...during })}`)
+    }
+    return `jumps: quiet ${quiet.length}, settling ${during.settling.length}, holding ${during.holding.length}`
   }, 300_000)
   await check('page layout: no row hidden in any frame of any step', async () => {
     if (hiddenLeft.length > 0) throw new Error(`rows hidden: ${hiddenLeft.join(', ')}`)
