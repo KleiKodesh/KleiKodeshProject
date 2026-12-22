@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph } from './notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -145,5 +145,60 @@ describe('alignDrawing: a drawing whose fields and links read otherwise in the f
     const [before, field, after] = [...root.firstChild!.childNodes]
     const counts = [[before!, 5], [field!.firstChild!, 0], [field!.firstChild!, 1], [after!, 0], [root.firstChild!, 1], [root.firstChild!, 2]] as const
     expect(counts.map(([node, offset]) => fieldPartsBefore(root, node, offset))).toEqual([0, 0, 1, 1, 0, 1])
+  })
+})
+
+describe('a page or column break (one character of the text, as the service counts it)', () => {
+  const draw = (html: string) => { const root = document.createElement('div'); root.innerHTML = html; document.body.append(root); return root }
+  for (const kind of ['page-break', 'column-break']) {
+    const mark = `<span class="${kind}" contenteditable="false"></span>`
+
+    it(`${kind}: text, offsets and places before, at and after it`, () => {
+      const root = draw(`<p><span>abcd${mark}efgh</span></p>`)
+      const [before, , after] = root.querySelector('p > span')!.childNodes
+      expect(domText(root)).toBe('abcd\nefgh')
+      expect([domOffset(root, before!, 4), domOffset(root, after!, 0), domOffset(root, after!, 2)]).toEqual([4, 5, 7])
+      expect(domPosition(root, 4)).toEqual({ node: before, offset: 4 })
+      expect(domPosition(root, 5)).toEqual({ node: after, offset: 0 })
+      expect(domPosition(root, 7)).toEqual({ node: after, offset: 2 })
+    })
+
+    it(`${kind}: counted without its lock too, and in a table cell`, () => {
+      expect(domText(draw(`<p>ab<span class="${kind}"></span>cd</p>`))).toBe('ab\ncd')
+      expect(domText(draw(`<table><tr><td><p>a${mark}b</p></td><td><p>c</p></td></tr></table>`))).toBe('a\nb\x07c')
+    })
+
+    it(`${kind}: beside the caret only with nothing between`, () => {
+      const root = draw(`<p><b>ab</b>${mark}<i>cd</i><img>${mark}</p>`)
+      const [ab, cd] = [root.querySelector('b')!.firstChild!, root.querySelector('i')!.firstChild!]
+      expect(breakBeside(root, ab, 2, true)).toBe(true)
+      expect(breakBeside(root, cd, 0, false)).toBe(true)
+      expect(breakBeside(root, root.firstChild!, 1, true)).toBe(true)
+      expect(breakBeside(root, ab, 1, true)).toBe(false)
+      expect(breakBeside(root, ab, 0, false)).toBe(false)
+      expect(breakBeside(root, cd, 2, true)).toBe(false)      // a picture between
+    })
+  }
+
+  it('the line a page draws for the mark after a break is not text', () => {
+    const root = draw('<p>ab<span class="page-break"></span><span class="paged-mark-line">\u200B</span></p>')
+    expect(domText(root)).toBe('ab\n')
+    expect(splitDrawnParagraph(root, 1)).toEqual(['<p>a</p>', '<p>b<span class="page-break"></span></p>'])
+  })
+
+  it('a break a page before had is one that breaks again in a new drawing', () => {
+    const root = draw('<p>ab<span class="page-break paged-break-done"></span>cd</p>')
+    expect(splitDrawnParagraph(root, 4)).toEqual(['<p>ab<span class="page-break"></span>c</p>', '<p>d</p>'])
+  })
+
+  it('a caret after a break that ends the paragraph has a line of its own, counted as nothing', () => {
+    const root = draw('<p>ab<span class="page-break" contenteditable="false"></span></p>')
+    placeCaret(root, 3)
+    placeCaret(root, 3)
+    const { focusNode, focusOffset } = getSelection()!
+    expect(domOffset(root, focusNode!, focusOffset)).toBe(3)
+    expect(root.querySelectorAll('.paged-mark-line').length).toBe(1)
+    expect(domText(root)).toBe('ab\n')
+    expect(breakBeside(root, focusNode!, focusOffset, false)).toBe(true)
   })
 })

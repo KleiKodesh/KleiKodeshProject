@@ -4,13 +4,14 @@
  * paragraph text (so a list label, a field result or other drawn-only text never shifts an offset).
  *
  * Parts drawn, not typed (contenteditable="false", fastDocViewEditableParts: list labels, fields, note marks, pictures)
- * are not the paragraph's text and are skipped - except a tab's span, which is the tab character itself.
+ * are not the paragraph's text and are skipped - except a tab's span, which is the tab character itself, and a page or
+ * column break, which is one '\n' as a <br> is (every w:br is one character of the service's text, DocxRunEditor.Segments).
  *
  * A table's text is its cell paragraphs' texts in the order they are drawn, with one character between two of them:
  * PARAGRAPH_MARK inside one cell, CELL_MARK from a cell to the next (the service's DocxTableText counts the same).
  */
 
-import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR } from '@/features/fast-doc-view/fastDocViewEditableParts'
+import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, PAGE_MARK_LINE_CLASS, removePageDrawing } from '@/features/fast-doc-view/fastDocViewEditableParts'
 
 /** Between two paragraphs of one table cell. */
 export const PARAGRAPH_MARK = '\r'
@@ -46,7 +47,8 @@ function cellParagraphs(node: Node): Element[] {
 }
 
 /**
- * A locked (drawn-only) element's share of the text ('' for most; a tab span is its tab), or null for any other node.
+ * A locked (drawn-only) element's share of the text ('' for most; a tab span is its tab, a page or column break its '\n'),
+ * or null for any other node.
  * A drawn-only part counts as locked by what it is, not only by its contenteditable="false": a copy drawn without the
  * lock (a Pages-view block drawn from the typed HTML, a paragraph half split by an Enter) must not count a note mark's
  * number as text - that shifted every offset after it, and the service refused the typing there.
@@ -55,7 +57,7 @@ function lockedText(node: Node): string | null {
   if (node.nodeType !== Node.ELEMENT_NODE) return null
   const element = node as Element
   if (element.getAttribute('contenteditable') !== 'false' && !element.matches(FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)) return null
-  return element.classList.contains('tab-space') ? '\t' : ''
+  return element.classList.contains('tab-space') ? '\t' : element.matches(FAST_DOC_VIEW_BREAK_SELECTOR) ? '\n' : ''
 }
 
 /** Elements the drawing adds that are not the paragraph's own text (list labels, note marks are text too, so they fail the check). */
@@ -188,7 +190,7 @@ function fit(pieces: DrawnPiece[], text: string, base: number): void {
   })
 }
 
-/** The block's text: every text node in order, a <br> as '\n'. */
+/** The block's text: every text node in order, a <br> or a page / column break as '\n'. */
 export function domText(root: Node): string {
   let text = ''
   walk(root, (node) => {
@@ -239,6 +241,15 @@ export function placeCaret(root: HTMLElement, offset: number): void {
     if (!text) {
       text = root.ownerDocument.createTextNode('')
       const lastChild = last.lastChild
+      // after a break that ends the paragraph there is no line for the caret, the browser would put it in the next
+      // paragraph: the line of the paragraph's mark, as the Pages view draws it (pagedFlow.ts markLine)
+      if (lastChild?.nodeType === Node.ELEMENT_NODE && (lastChild as Element).matches(FAST_DOC_VIEW_BREAK_SELECTOR)) {
+        const line = root.ownerDocument.createElement('span')
+        line.className = PAGE_MARK_LINE_CLASS
+        line.contentEditable = 'false'
+        line.textContent = '\u200B'
+        last.appendChild(line)
+      }
       if (lastChild?.nodeName === 'BR') last.insertBefore(text, lastChild)
       else last.appendChild(text)
     }
@@ -285,6 +296,13 @@ function drawnParagraph(block: Element): Element | null {
   return children.length === 1 && children[0]!.nodeType === Node.ELEMENT_NODE ? children[0] as Element : null
 }
 
+/** A block's drawing to make new HTML of: a copy without what one page added to it. */
+function drawnCopy(block: HTMLElement): HTMLElement {
+  const copy = block.cloneNode(true) as HTMLElement
+  removePageDrawing(copy)
+  return copy
+}
+
 /** On a list item the page's own Enter made, until it is drawn from the file with its label. */
 export const UNLABELLED_ITEM_ATTRIBUTE = 'data-unlabelled-item'
 
@@ -294,7 +312,7 @@ export const UNLABELLED_ITEM_ATTRIBUTE = 'data-unlabelled-item'
  * block is not drawn as one paragraph element. The shown block is not changed.
  */
 export function splitDrawnParagraph(block: HTMLElement, offset: number): [string, string] | null {
-  const copy = block.cloneNode(true) as HTMLElement
+  const copy = drawnCopy(block)
   const paragraph = drawnParagraph(copy)
   if (!paragraph) return null
   const range = copy.ownerDocument.createRange()
@@ -315,8 +333,8 @@ export function splitDrawnParagraph(block: HTMLElement, offset: number): [string
  * from `endOffset` (the first's formatting kept), or null (see splitDrawnParagraph).
  */
 export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last: HTMLElement, endOffset: number): string | null {
-  const into = drawnParagraph(first.cloneNode(true) as HTMLElement)
-  const from = drawnParagraph(last.cloneNode(true) as HTMLElement)
+  const into = drawnParagraph(drawnCopy(first))
+  const from = drawnParagraph(drawnCopy(last))
   if (!into || !from) return null
   const after = into.ownerDocument.createRange()
   const start = domPosition(into, startOffset)
@@ -336,8 +354,8 @@ export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last
 
 /** A join drawn by the page: the first block's paragraph with the second's content after its own, or null (see splitDrawnParagraph). */
 export function joinDrawnParagraphs(first: HTMLElement, second: HTMLElement): string | null {
-  const into = drawnParagraph(first.cloneNode(true) as HTMLElement)
-  const from = drawnParagraph(second.cloneNode(true) as HTMLElement)
+  const into = drawnParagraph(drawnCopy(first))
+  const from = drawnParagraph(drawnCopy(second))
   if (!into || !from) return null
   into.append(...from.childNodes)
   return into.outerHTML
@@ -421,6 +439,35 @@ function emptyDrawnPartBefore(root: Node, node: Node, offset: number): Element |
     else if (previous.lastChild) { previous = previous.lastChild; continue }
     at = previous
     previous = previous.previousSibling
+  }
+}
+
+/**
+ * Whether a page or column break is the next thing after (`forward`) or before the DOM position (node, offset) in `root`:
+ * no text and no other drawn part between. The browser has no caret stop of its own for it and no range that deletes it.
+ */
+export function breakBeside(root: Node, node: Node, offset: number, forward: boolean): boolean {
+  if (node.nodeType === Node.TEXT_NODE && (forward ? offset < (node as Text).data.length : offset > 0)) return false
+  let at = node
+  let next: Node | null = node.nodeType === Node.TEXT_NODE ? null : node.childNodes[forward ? offset : offset - 1] ?? null
+  for (;;) {
+    while (!next) {
+      if (at === root || cellOfParagraph(at)) return false      // the paragraph's edge
+      next = forward ? at.nextSibling : at.previousSibling
+      if (!next) at = at.parentNode!
+    }
+    if (lockedText(next) !== null) {
+      if ((next as Element).matches(FAST_DOC_VIEW_BREAK_SELECTOR)) return true
+      if (!(next as Element).classList.contains(PAGE_MARK_LINE_CLASS)) return false
+    } else if (next.nodeType === Node.TEXT_NODE) {
+      if ((next as Text).data.length > 0) return false
+    } else if (next.nodeName === 'BR') return false
+    else {
+      const child: Node | null = forward ? next.firstChild : next.lastChild
+      if (child) { next = child; continue }
+    }
+    at = next
+    next = null
   }
 }
 
