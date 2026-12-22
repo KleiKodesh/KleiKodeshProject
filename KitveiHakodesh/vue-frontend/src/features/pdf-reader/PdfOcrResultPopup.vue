@@ -86,7 +86,7 @@ function onKeydown(event: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="popup-overlay" @click="onOverlayClick" @keydown="onKeydown">
+  <div class="popup-overlay app-overlay-area" @click="onOverlayClick" @keydown="onKeydown">
     <div class="popup" dir="rtl">
       <div class="popup-header">
         <div class="header-left">
@@ -178,8 +178,6 @@ function onKeydown(event: KeyboardEvent) {
 <style scoped>
 /* The OCR window's look (PdfReaderOcrBar.vue): small title strip, compact body, flat small buttons. */
 .popup-overlay {
-  position: fixed;
-  inset: 0;
   background: rgba(0, 0, 0, 0.25);
   z-index: 9999;
   display: flex;

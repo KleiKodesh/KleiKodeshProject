@@ -53,7 +53,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
 
 <template>
   <Teleport :to="hostWindow.document.body">
-    <div class="dlg-backdrop" :style="{ zIndex }" @click.self="closeOnBackdrop && emit('close')">
+    <div class="dlg-backdrop app-overlay-area" :style="{ zIndex }" @click.self="closeOnBackdrop && emit('close')">
       <div class="dlg-card" :class="{ 'dlg-framed': isFramed }" :role="role" aria-modal="true" :aria-label="ariaLabel" :style="{ width, ...cardStyle }">
         <template v-if="isFramed">
           <slot name="title" />
@@ -69,8 +69,6 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
 <style>
 /* Unscoped: the dialogs' own content (teleported, slotted) uses these classes. */
 .dlg-backdrop {
-  position: fixed;
-  inset: 0;
   background: var(--backdrop-dialog);
   display: flex;
   align-items: center;

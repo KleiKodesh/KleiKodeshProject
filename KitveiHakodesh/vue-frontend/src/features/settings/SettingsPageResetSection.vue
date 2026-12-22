@@ -156,7 +156,7 @@ const hostWindow = useHostWindow()
     would otherwise clip the overlay and confine it to a fraction of the screen.
   -->
   <Teleport :to="hostWindow.document.body">
-    <div v-if="resetting" class="reset-overlay">
+    <div v-if="resetting" class="reset-overlay app-overlay-area">
       <LoadingAnimation :text="RESET_ALL_LABEL" />
     </div>
   </Teleport>
@@ -251,8 +251,6 @@ const hostWindow = useHostWindow()
 }
 
 .reset-overlay {
-  position: fixed;
-  inset: 0;
   /* Above every other overlay in the app (the highest is the toast banner at 10001):
      this one exists to be the last thing on screen before the reload. */
   z-index: 10002;
