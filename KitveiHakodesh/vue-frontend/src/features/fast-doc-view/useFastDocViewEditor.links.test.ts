@@ -175,3 +175,16 @@ it('a format over such a link tells that a part was left', async () => {
   expect(t.edits).toEqual([expect.objectContaining({ action: 'format', offset: 0, endOffset: LINKED_IN_FILE.indexOf('more') })])
   expect(showToast).toHaveBeenCalledTimes(1)
 })
+
+it('bold over part of an ordinary link, drawn as an <a> for each run, goes to those characters', async () => {
+  const text = 'before go to the place after'
+  for (const html of ['<p>before <a href="#x">go to the place</a> after</p>', '<p>before <a href="#x">go </a><span style="font-weight:bold"><a href="#x">to</a></span><a href="#x"> the place</a> after</p>']) {
+    const t = setUp([html], [text])
+    t.select(t.at(0, 'the', 0), t.at(0, 'the', 3))
+    t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+    await t.settled()
+    expect(t.edits).toEqual([expect.objectContaining({ action: 'format', block: 0, offset: 13, endBlock: 0, endOffset: 16, bold: true })])
+    expect(showToast).not.toHaveBeenCalled()
+    t.host.remove()
+  }
+})
