@@ -25,6 +25,9 @@ The Rust exe takes over all three:
 - **Payload.** A solid compressed archive (zstd or lzma) is appended to the exe or embedded as a resource,
   and streamed straight to the target folder. It is never fully unpacked to %TEMP% first.
 - **Prereqs.** Read the registry directly: .NET Framework 4.8 release key, VSTO runtime and WebView2 Evergreen.
+  Windows 10 or later only: on older Windows setup shows "requires Windows 10 or later" before it writes anything
+  and only removes what is installed. On Windows 7 setup.exe itself most likely does not start at all (the Rust
+  standard library targets Windows 10; not checked on Windows 7), so no message is shown there.
   A missing piece is installed silently, per user where the vendor allows it.
 - **Uninstall.** The exe copies itself into the install folder and writes
   `HKCU\...\Uninstall\KleiKodesh` with `UninstallString = "<self> --uninstall"`.

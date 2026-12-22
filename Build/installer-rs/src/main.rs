@@ -45,8 +45,13 @@ fn main() {
     };
     // Windows older than 10 with nothing of ours installed: say so and stop before anything is written (no
     // install folder, no setup.log). With products installed setup still opens, so they can be removed
-    // (install::apply refuses anything that would install).
+    // (install::apply refuses anything that would install). A silent uninstall then has nothing to do: exit 0.
+    // This message is for Windows 8.1 and similar; on Windows 7 setup.exe itself most likely does not start
+    // (the Rust standard library targets Windows 10; not checked on a Windows 7 machine).
     if !layout.sandboxed && !install::prereqs::windows10_or_later() && install::state::installed(&layout).is_empty() {
+        if flag("--silent") && flag("--uninstall") {
+            std::process::exit(0);
+        }
         if !flag("--silent") {
             use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, MB_RIGHT, MB_RTLREADING};
             let english = i18n::start_in_english(&args, None);
