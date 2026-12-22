@@ -296,14 +296,14 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $s = $d.Sections
     return o.stdout.trim()
   }, 240_000)
 
-  // a kept table taller than a page (every row's first paragraph w:keepNext) moves to the next page whole, with the title that keeps
-  // with it, and splits there. FastDocView's fixture (test-data/paged-tables, make-table-keep-fixtures.py) and Word's own pages of its
-  // texts (word-pages.txt, read from Word). Case One is LibreOffice's tdf91083_tableKeep2 layout (ww8export tesTdf91083_tableKeep2:
-  // text, a keeping paragraph, the table), case Two 22 lines of text, then the table
-  await check('page layout: a kept table taller than a page starts on the next page and splits there, on Word\'s pages', async () => {
+  // a kept table taller than a page (every row's first paragraph w:keepNext), after a title that keeps with it: in compatibility mode 15
+  // the title stands alone on the next page and the table starts the page after; without a mode (older Word) the title moves on with the
+  // table, which splits. FastDocView's fixtures (test-data/paged-tables, make-table-keep-fixtures.py) and Word's own pages of their texts
+  // (word-pages.txt, read from Word). Case One is LibreOffice's tdf91083_tableKeep2 layout (ww8export tesTdf91083_tableKeep2: text, a
+  // keeping paragraph, the table), case Two 22 lines of text, then the table
+  for (const [fixture, mode] of [['table-keep-no-mode-v2.docx', 'without a compatibility mode'], ['table-keep-v2.docx', 'in compatibility mode 15']]) await check(`page layout: a kept table taller than a page and its title on Word's pages, ${mode}`, async () => {
     const fixtures = path.join(frontendDir, '..', 'FastDocView', 'test-data', 'paged-tables')
-    const fixture = 'table-keep-no-mode-v1.docx'
-    const keepFile = path.join(root, 'page-layout-table-keep.docx')
+    const keepFile = path.join(root, `page-layout-${fixture}`)
     fs.copyFileSync(path.join(fixtures, fixture), keepFile)
     // case -> [text, page counted from the case's first text]
     const wanted = Object.fromEntries(fs.readFileSync(path.join(fixtures, 'word-pages.txt'), 'utf8').split(/\r?\n/).map((line) => line.split('\t'))
@@ -312,11 +312,12 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $s = $d.Sections
         return [kind === 'row' ? `${name} row ${n} line 0` : kind === 'text' ? `${name} text ${n}` : `${name} ${kind}`, Number(pageOffset)]
       })]))
     if (!wanted.One || !wanted.Two) throw new Error(`word-pages.txt has no cases One and Two of ${fixture}`)
+    const documentBefore = (await state())?.documentId
     await page.evaluate((f) => {
       const name = f.split(/[\\/]/).pop()
       window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: f })
     }, keepFile)
-    await waitFor('the table document', async () => (await state())?.isIndexComplete && (await state())?.blockCount < 100, 90_000)
+    await waitFor('the table document', async () => { const s = await state(); return s?.documentId && s.documentId !== documentBefore && s.isIndexComplete && s.blockCount < 100 }, 90_000)
     await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
     await page.locator('[data-fast-doc-view-text-root]:visible').first().waitFor({ timeout: 60_000 })
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
@@ -351,7 +352,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $s = $d.Sections
     const failures = [], summary = []
     for (const [name, texts] of Object.entries(wanted)) {
       const ours = texts.map(([text]) => [...(shownOn.get(text) ?? [])])
-      log(`TABLEKEEP case ${name}: ${texts.map(([text, offset], i) => `${text} page ${ours[i].join('+') || 'none'} (Word +${offset})`).join(', ')}`)
+      log(`TABLEKEEP ${fixture} case ${name}: ${texts.map(([text, offset], i) => `${text} page ${ours[i].join('+') || 'none'} (Word +${offset})`).join(', ')}`)
       const first = ours[0][0]
       texts.forEach(([text, offset], i) => {
         if (ours[i].length !== 1 || ours[i][0] - first !== offset) failures.push(`${text}: on page ${ours[i].join(' and ') || 'none'}, Word ${offset} after page ${first}`)
@@ -366,7 +367,7 @@ try { $d = $w.Documents.Open('${keepFile}', $false, $true, $false); $d.Repaginat
 foreach ($i in 1,2) { $t = $d.Tables($i); "WORDTABLE $i before $($t.Range.Previous(4,1).Information(3)) first $($t.Rows(1).Range.Information(3)) last $($t.Rows($t.Rows.Count).Range.Information(3))" }
 $d.Close($false) } finally { $w.Quit() }`
       const o = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 180_000 })
-      log(`TABLEKEEP word ${o.stdout.trim().replace(/\r?\n/g, ' | ')} ${o.stderr.trim()}`)
+      log(`TABLEKEEP ${fixture} word ${o.stdout.trim().replace(/\r?\n/g, ' | ')} ${o.stderr.trim()}`)
     } else log('NOT-CHECKED page-layout table-keep word: Word is not installed on this runner')
     if (failures.length > 0) throw new Error(failures.join('; '))
     return summary.join(', ')
