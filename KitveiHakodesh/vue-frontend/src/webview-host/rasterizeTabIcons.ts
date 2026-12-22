@@ -168,11 +168,13 @@ export async function rasterizeDocumentIcon(key: DocumentIconKey, devicePx: numb
   return svgToPng(svgText, devicePx)
 }
 
-export async function rasterizeTabIcons(): Promise<RasterizedIcon[]> {
+/** The document icons in <paramref name="keys"/> (all of them when none given), as strip PNGs. */
+export async function rasterizeTabIcons(keys?: ReadonlySet<string>): Promise<RasterizedIcon[]> {
   const devicePx = Math.max(16, Math.round(ICON_LOGICAL_PX * hostDrawnScale()))
   const out: RasterizedIcon[] = []
 
   for (const icon of allDocumentIcons()) {
+    if (keys && !keys.has(icon.key)) continue
     const rendered = renderIconSvg(icon.icon20, icon.color)
     if (!rendered) continue
     let svgText: string

@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useTabStore } from '@/stores/tabStore'
 import { onDetachedWindowOpened } from '@/composables/detachedWindow/hostWindow'
 import { notifyTabsChanged, notifyTabIcons, hasNativeChromeTabs } from './bridge'
-import { hostDrawnScale, rasterizeTabIcons, rasterizeWidgetTabIcons, widgetTabIconKey } from './rasterizeTabIcons'
+import { hostDrawnScale, rasterizeTabIcons, rasterizeWidgetTabIcons, widgetTabIconKey, type RasterizedIcon } from './rasterizeTabIcons'
 import { WIDGET_ITEMS, HIDDEN_WIDGET_ITEMS, findWidgetItem } from '@/features/widgets/widgetItems'
 import type { WidgetId } from '@/features/widgets/widgetWindowStore'
 import { addinTabIconKey, rasterizeAddinTabIcons, rasterizeSiteTabIcons, siteTabIconKey } from './rasterizeSiteTabIcons'
@@ -30,8 +30,8 @@ export function initTabMirror(): void {
 
   const tabStore = useTabStore()
   // ── Favicons ────────────────────────────────────────────────────────────────
-  // Rasterized once for the whole set and referenced by key, so tab snapshots stay
-  // small however often they fire. Re-sent when the device pixel ratio changes
+  // Rasterized once per key - only the icons open tabs show - and referenced by key, so tab
+  // snapshots stay small however often they fire. Re-sent when the device pixel ratio changes
   // (moving the window to a differently-scaled monitor), because the bitmaps are
   // rendered for the exact pixel size the strip draws them at — that is what keeps
   // them crisp instead of scaled-and-soft.
@@ -58,19 +58,47 @@ export function initTabMirror(): void {
       .filter((t) => t.route === '/html-view' && t.isOtzariaAddin && t.localFilePath)
       .map((t) => t.localFilePath!))].sort(),
   )
+  // The document and widget icon keys the open tabs show (sites and addins have their own keys, above).
+  const neededIconKeys = computed(() => new Set(tabStore.tabs.map((t) => widgetIconKeyFor(t) ?? iconKeyForEntry(t))))
+  // Icons drawn for the current scale, by key; cleared when the scale changes.
+  const drawn = new Map<string, RasterizedIcon>()
+  let siteIconsWork: Promise<{ key: string; png: string }[]> | null = null
+  let lastNeededKeys = ''
+  let sendSeq = 0
   function sendTabIcons() {
     const ratio = hostDrawnScale()
     const sites = openSites.value
     const siteKeys = sites.map(siteTabIconKey).join('|')
     const addinPaths = openAddinPaths.value
     const addinKey = addinPaths.join('|').toLowerCase()
-    if (ratio === lastRatio && siteKeys === lastSiteKeys && addinKey === lastAddinPaths) return
+    const needed = neededIconKeys.value
+    const neededKey = [...needed].sort().join('|')
+    if (ratio === lastRatio && siteKeys === lastSiteKeys && addinKey === lastAddinPaths && neededKey === lastNeededKeys) return
+    // Drawn for another screen scale: none of the stored bitmaps is right any more.
+    if (ratio !== lastRatio) { drawn.clear(); siteIconsWork = null }
+    const sitesChanged = siteIconsWork === null || siteKeys !== lastSiteKeys || addinKey !== lastAddinPaths
     lastRatio = ratio
     lastSiteKeys = siteKeys
     lastAddinPaths = addinKey
-    void Promise.all([rasterizeTabIcons(), rasterizeSiteTabIcons(sites), rasterizeAddinTabIcons(addinPaths), rasterizeWidgetTabIcons([...WIDGET_ITEMS, ...HIDDEN_WIDGET_ITEMS].filter((w) => !isDocumentIconKey(w.id)))]).then(([icons, siteIcons, addinIcons, widgetIcons]) => {
-      siteIconKeys.value = new Set([...siteIcons, ...addinIcons].map((icon) => icon.key))
-      const all = [...icons, ...siteIcons, ...addinIcons, ...widgetIcons]
+    lastNeededKeys = neededKey
+    const seq = ++sendSeq
+    // Only the icons of open tabs, each drawn once per scale (all ~40 at every start held the first screen back).
+    const missingDocuments = new Set([...needed].filter((k) => !drawn.has(k) && isDocumentIconKey(k)))
+    const missingWidgets = [...WIDGET_ITEMS, ...HIDDEN_WIDGET_ITEMS]
+      .filter((w) => !isDocumentIconKey(w.id) && needed.has(widgetTabIconKey(w.id)) && !drawn.has(widgetTabIconKey(w.id)))
+    if (sitesChanged) siteIconsWork = Promise.all([rasterizeSiteTabIcons(sites), rasterizeAddinTabIcons(addinPaths)]).then(([s, a]) => [...s, ...a]).catch((e) => { console.error('[tabMirror] site icons failed', e); return [] })
+    const siteWork = siteIconsWork!
+    void Promise.all([
+      missingDocuments.size ? rasterizeTabIcons(missingDocuments) : Promise.resolve([]),
+      missingWidgets.length ? rasterizeWidgetTabIcons(missingWidgets) : Promise.resolve([]),
+      siteWork,
+    ]).then(([icons, widgetIcons, siteIcons]) => {
+      if (ratio !== lastRatio) return   // a newer send for another scale took over
+      for (const icon of [...icons, ...widgetIcons]) drawn.set(icon.key, icon)
+      if (seq !== sendSeq) return   // a newer send will deliver the whole set
+      siteIconKeys.value = new Set(siteIcons.map((icon) => icon.key))
+      // The strip takes the whole set each time: every open tab's icon, not only the new ones.
+      const all = [...[...drawn.values()].filter((icon) => needed.has(icon.key)), ...siteIcons]
       if (all.length) notifyTabIcons(all)
     })
   }
@@ -78,6 +106,7 @@ export function initTabMirror(): void {
   void loadWebsites()
   watch(openSites, sendTabIcons)
   watch(openAddinPaths, sendTabIcons)
+  watch(neededIconKeys, sendTabIcons)
   // devicePixelRatio changes fire as a resize, not as their own event.
   window.addEventListener('resize', sendTabIcons)
   // The desktop app's own window is hidden and may get no resize: the windows it draws tell too. One opening
