@@ -265,6 +265,7 @@ let positionReady = false
 function onMove(source: WindowedScrollerMoveSource) {
   const shown = view.value
   if (!shown) return
+  shown.viewportScrolled()
   reportPage()
   if (!positionReady) return
   const top = shown.topBlock()
