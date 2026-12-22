@@ -6,13 +6,12 @@
  * so none of this may live in App.vue only (nobody would see it): App.vue draws it for a normal
  * window, AppWindowShell for each window the page opened.
  */
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
 import ClockWidget from '@/components/ClockWidget.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import ServiceUnavailableBanner from '@/components/ServiceUnavailableBanner.vue'
-import SetupWizard from '@/features/settings/SetupWizard.vue'
 import HomePageDateBar from '@/features/home/HomePageDateBar.vue'
 import { useAppWindowKey } from '@/composables/appWindow'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -20,6 +19,9 @@ import { useBookViewStore } from '@/stores/bookViewStore'
 import { useTabStore } from '@/stores/tabStore'
 import { ownLibraryOffer } from '@/webview-host/ownLibraryOffer'
 import { overlayWindowKey } from './overlayWindow'
+
+// First run only: its code loads when it shows, not with every start.
+const SetupWizard = defineAsyncComponent(() => import('@/features/settings/SetupWizard.vue'))
 
 const { t } = useI18n()
 const windowKey = useAppWindowKey()
