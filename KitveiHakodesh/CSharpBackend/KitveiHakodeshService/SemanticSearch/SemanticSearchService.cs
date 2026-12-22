@@ -46,7 +46,8 @@ public sealed class SemanticSearchService(HttpClient http, ILogger<SemanticSearc
                 try { SemanticSearchLibrary.ApplyPendingFor(db); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { logger.LogWarning("Staged semantic pack not put in place: {Message}", ex.Message); }
             }
-            if (db.Length > 0 && _library.Status(db).Pack.Fits)
+            // (a pack, or a keyed vector set: Status says Ready when one serves the library)
+            if (db.Length > 0 && _library.Status(db) is { } now && (now.Pack.Fits || now.Ready))
                 await Task.Run(() => _library.Warm(db), stoppingToken);
             while (!stoppingToken.IsCancellationRequested)
             {
@@ -118,12 +119,21 @@ public sealed class SemanticSearchService(HttpClient http, ILogger<SemanticSearc
             var ct = _folderCts.Token;
             string db = DbPath;
             _folderProgress = new SemanticPackProgress { Phase = "listing", Tag = "folder" };
-            _folderTask = Task.Run(() => SemanticFolderInstall.Install(db, mirrorDir, p =>
+            // The keyed set being written is not searched until the install ends; the next search then opens the new one.
+            _library.KeyedVectorsInstalling = true;
+            _folderTask = Task.Run(() =>
             {
-                _folderProgress = p;
-                if (p.Phase == "failed") logger.LogInformation("Semantic install from a folder failed: {Code} {Error}", p.ErrorCode, p.Error);
-                Notify();
-            }, ct));
+                try
+                {
+                    SemanticFolderInstall.Install(db, mirrorDir, p =>
+                    {
+                        _folderProgress = p;
+                        if (p.Phase == "failed") logger.LogInformation("Semantic install from a folder failed: {Code} {Error}", p.ErrorCode, p.Error);
+                        Notify();
+                    }, ct);
+                }
+                finally { _library.KeyedVectorsInstalling = false; }
+            });
         }
         return Progress;
     }

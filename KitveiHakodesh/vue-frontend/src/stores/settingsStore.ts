@@ -70,6 +70,7 @@ const KEYS = {
   // Full-text search
   SETTINGS_SEARCH_CONTEXT_MARGIN: 'search.contextMargin',
   SETTINGS_SEARCH_SEMANTIC: 'search.semantic',
+  SETTINGS_SEARCH_COMBINED: 'search.combined',
   SETTINGS_SEARCH_HEADERS_ONLY: 'search.headersOnly',
   SETTINGS_SEARCH_OPEN_IN_NEW_TAB: 'search.openInNewTab',
   SETTINGS_SEARCH_MAX_WORD_DISTANCE: 'search.maxWordDistance',
@@ -284,6 +285,8 @@ const DEFAULTS = {
   searchContextMarginWords: 30,
   // Search by meaning (Pardes's model and vectors) instead of by words.
   searchSemantic: false,
+  // With search by meaning: words and meaning together, one ranked list (combined search) instead of meaning alone.
+  searchCombined: false,
   // Search results show only their headers (each row can still be opened on its own).
   searchHeadersOnly: false,
   // Desktop app: a plain click on a search result opens a new tab (Ctrl/middle-click: the current tab); false flips the two.
@@ -463,6 +466,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const addressBarHintDone = ref(false)
   const searchContextMarginWords = ref(DEFAULTS.searchContextMarginWords)
   const searchSemantic = ref(DEFAULTS.searchSemantic)
+  const searchCombined = ref(DEFAULTS.searchCombined)
   const searchHeadersOnly = ref(DEFAULTS.searchHeadersOnly)
   const searchOpenInNewTab = ref(DEFAULTS.searchOpenInNewTab)
   const searchMaxWordDistance = ref(DEFAULTS.searchMaxWordDistance)
@@ -776,6 +780,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_ADDRESS_BAR_HINT_DONE, addressBarHintDone)
     loadSetting(KEYS.SETTINGS_SEARCH_CONTEXT_MARGIN, searchContextMarginWords)
     loadSetting(KEYS.SETTINGS_SEARCH_SEMANTIC, searchSemantic)
+    loadSetting(KEYS.SETTINGS_SEARCH_COMBINED, searchCombined)
     loadSetting(KEYS.SETTINGS_SEARCH_HEADERS_ONLY, searchHeadersOnly)
     loadSetting(KEYS.SETTINGS_SEARCH_OPEN_IN_NEW_TAB, searchOpenInNewTab)
     loadSetting(KEYS.SETTINGS_SEARCH_MAX_WORD_DISTANCE, searchMaxWordDistance)
@@ -902,6 +907,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(defaultAutoSyncCommentary, KEYS.SETTINGS_DEFAULT_AUTO_SYNC_COMMENTARY)
   persistSetting(searchContextMarginWords, KEYS.SETTINGS_SEARCH_CONTEXT_MARGIN)
   persistSetting(searchSemantic, KEYS.SETTINGS_SEARCH_SEMANTIC)
+  persistSetting(searchCombined, KEYS.SETTINGS_SEARCH_COMBINED)
   persistSetting(searchHeadersOnly, KEYS.SETTINGS_SEARCH_HEADERS_ONLY)
   persistSetting(searchOpenInNewTab, KEYS.SETTINGS_SEARCH_OPEN_IN_NEW_TAB)
   persistSetting(searchMaxWordDistance, KEYS.SETTINGS_SEARCH_MAX_WORD_DISTANCE)
@@ -1124,6 +1130,7 @@ export const useSettingsStore = defineStore('settings', () => {
     defaultAutoSyncCommentary.value = DEFAULTS.defaultAutoSyncCommentary
     searchContextMarginWords.value = DEFAULTS.searchContextMarginWords
     searchSemantic.value = DEFAULTS.searchSemantic
+    searchCombined.value = DEFAULTS.searchCombined
     searchHeadersOnly.value = DEFAULTS.searchHeadersOnly
     searchOpenInNewTab.value = DEFAULTS.searchOpenInNewTab
     searchMaxWordDistance.value = DEFAULTS.searchMaxWordDistance
@@ -1198,7 +1205,7 @@ export const useSettingsStore = defineStore('settings', () => {
     showClock,
     dateBarPinned,
     toolbarVisible, toolbarPosition, pdfToolbarPosition,
-    defaultAutoSyncCommentary, setupDone, termsAccepted, midotDisclaimerAccepted, addressBarHintDone, searchContextMarginWords, searchSemantic, searchHeadersOnly, searchOpenInNewTab,
+    defaultAutoSyncCommentary, setupDone, termsAccepted, midotDisclaimerAccepted, addressBarHintDone, searchContextMarginWords, searchSemantic, searchCombined, searchHeadersOnly, searchOpenInNewTab,
     searchMaxWordDistance, searchRequireOrdered, searchExpandKetiv, searchExpandInflections, searchExpandSynonyms, searchWildcardPrefix, searchWildcardSuffix, searchGrammarPrefix, searchGrammarSuffix, searchFuzzy,
     copyStripNikkud, copyStripTeamim, copyStripModernPunctuation, copyCleanFlags,
     fastDocViewIgnoreMargins,

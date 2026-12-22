@@ -2312,6 +2312,20 @@ public sealed class Dispatcher(
                 return true;
             }
 
+            // Combined search (words and meaning, one list): the full-text stream above and the search by meaning on the
+            // app's current semantic source, merged in Core SemanticSearch.CombinedSearch; frames as ftsSearchStream's.
+            case "combinedSearchStream":
+            {
+                IdleMemoryTrimmer.Touch();
+                var a = MsgPack.De<FtsSearchStreamArgs>(req.Args);
+                await global::KitveiHakodesh.Core.SemanticSearch.CombinedSearch.StreamAsync(a.Query ?? "", a.Selection, a.AtBookIds,
+                    semantic.Search,
+                    emit => fts.StreamSearch(a.Query ?? "", a.MaxWordDistance, a.RequireOrdered, a.ContextWords, emit, ct,
+                        selection: a.Selection, atBookIds: a.AtBookIds),
+                    chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct);
+                return true;
+            }
+
             // OCR text layer: one frame per page as it is read (any order); the stream ends when every page is done.
             case "pdfOcrTextLayerStream":
             {

@@ -19,12 +19,53 @@ on:
       - KitveiHakodesh/CSharpBackend/SemanticSearchCheck/**
       - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SemanticSearch/**
       - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Semantic/**
+      - KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/CombinedSearchCheck.cs
       - .github/workflows/semantic-search-check.yml
 
 permissions:
   contents: read
 
 jobs:
+  # Combined search (words and meaning, one list) and the app's pick of its semantic source, through the app's own code
+  # (KitveiHakodeshService.Tests --combined-search-live): the engine's test library (dev/semantic-test-library at the
+  # pinned engine commit: a keyed vector set, a mirror folder of what it published, mock embedding, on the native library
+  # built with the semantic-test feature), a seforim.db of its lines indexed by the app's coordinator, Otzaria's keyed
+  # set used in place and left unchanged, combined search over the full-text stream, an install from the folder followed.
+  combined:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    env:
+      ENGINE: KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: FAISS for the engine
+        run: |
+          prefix="$(cd "$ENGINE" && dev/faiss-prebuilt/fetch_prebuilt.sh)"
+          echo "OTZARIA_FAISS_DIR=$(cygpath -m "$prefix")" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.ENGINE }} -> target/sss-test
+      - name: The engine's test library and the semantic-test native library
+        working-directory: ${{ env.ENGINE }}
+        run: |
+          set -o pipefail
+          cargo build --release --locked -p seforim-engine --no-default-features --features semantic-test --target-dir target/sss-test 2>&1 | tail -3
+          cargo build --release --locked -p semantic-test-library --target-dir target/sss-test 2>&1 | tail -3
+          target/sss-test/release/semantic-test-library.exe "$RUNNER_TEMP/semantic-test-library" > "$RUNNER_TEMP/semantic-test-library.json"
+          test -s "$RUNNER_TEMP/semantic-test-library.json"
+          echo "SSS_NATIVE=$(pwd -W)/target/sss-test/release/seforim_search_native.dll" >> "$GITHUB_ENV"
+      - name: Build the app's tests
+        run: dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -c Debug -v q -nologo
+      - name: Combined search, live
+        run: |
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --combined-search-selftest
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --combined-search-live "$RUNNER_TEMP/semantic-test-library.json" "$SSS_NATIVE"
+
   # Otzaria vectors release lookup: the feed path (no API rate limit) must give the same release as the API.
   find:
     runs-on: windows-latest

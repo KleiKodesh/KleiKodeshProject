@@ -160,7 +160,7 @@ public static class SemanticFolderInstall
         return Inside(target, OtzariaSemanticPack.Root(dbPath));
     }
 
-    private static string? SafeFormat(string dir)
+    internal static string? SafeFormat(string dir)
     {
         try { return Directory.Exists(dir) ? SemanticEngine.VectorsFormat(dir) : null; }
         catch (SemanticSearchException) { return "unknown"; }

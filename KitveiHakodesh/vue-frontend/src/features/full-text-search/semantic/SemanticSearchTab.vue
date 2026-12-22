@@ -13,11 +13,13 @@ import {
   type SemanticSearchStatus, type SemanticPackProgress, type SemanticFolderPlan,
 } from '@/webview-host/semanticApi'
 import { listAdditionalLibraries } from '@/webview-host/seforimApi'
+import { useSettingsStore } from '@/stores/settingsStore'
 
 /** The pack was deleted: the page goes back to search by words. */
 const emit = defineEmits<{ removed: [] }>()
 const { t } = useI18n()
 const hostWindow = useHostWindow()
+const settings = useSettingsStore()
 
 const status = ref<SemanticSearchStatus | null>(null)
 const progress = ref<SemanticPackProgress | null>(null)
@@ -137,6 +139,10 @@ async function deleteSent() {
 
 <template>
   <div class="semantic-tab">
+    <div class="section combined">
+      <label class="row"><input v-model="settings.searchCombined" type="checkbox" /> {{ t('fullTextSearch.combined.mode') }}</label>
+      <div class="dim">{{ t('fullTextSearch.combined.modeHint') }}</div>
+    </div>
     <div v-if="checking && !busy" class="dim">{{ t('fullTextSearch.semantic.checking') }}</div>
     <template v-if="status">
       <div v-if="status.unsupported" class="warn">{{ t(`fullTextSearch.semantic.unsupported.${status.unsupported}`) }}</div>
@@ -205,4 +211,6 @@ async function deleteSent() {
 .download .progress { color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bar { width: 100%; max-width: 240px; height: 4px; background: var(--border-color); border-radius: 2px; overflow: hidden; }
 .fill { height: 100%; background: var(--accent-color); border-radius: 2px; }
+/* Combined search comes first: its line under it. */
+.section.combined { border-top: none; padding-top: 0; border-bottom: 1px solid var(--border-color); padding-bottom: 8px; }
 </style>

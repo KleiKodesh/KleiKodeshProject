@@ -42,6 +42,7 @@ public sealed class SemanticSearchLibrary : IDisposable
 
     private readonly HttpClient _http;
     private readonly OtzariaChunkKeys _chunkKeys = new();
+    private readonly SemanticEngineSource _engineSource = new();
     private volatile OtzariaSemanticPack.Release? _otzariaRelease; // one reference: read and replaced whole
     private readonly object _lock = new();
     private SemanticSearcher? _searcher;
@@ -170,6 +171,14 @@ public sealed class SemanticSearchLibrary : IDisposable
 
     public SemanticSearchStatus Status(string dbPath)
     {
+        var s = PackStatus(dbPath);
+        // A keyed vector set serves the library (ours, or Otzaria's in place): searches run on it, whatever the pack.
+        if (!s.Ready && _engineSource.Serves(dbPath)) { s.Ready = true; s.Unsupported = null; }
+        return s;
+    }
+
+    private SemanticSearchStatus PackStatus(string dbPath)
+    {
         // No library (none installed or chosen): nothing to search, nothing to offer.
         if (dbPath.Length == 0)
         {
@@ -228,24 +237,29 @@ public sealed class SemanticSearchLibrary : IDisposable
         _releases = await SemanticPackReleases.ListAsync(_http, ct).ConfigureAwait(false);
     }
 
+    /// <summary>A search by meaning on the library's semantic source, picked here each time
+    /// (<see cref="SemanticEngineSource"/>): a keyed vector set when one is there, else the pack.</summary>
     public SemanticSearchResult Search(string dbPath, SemanticSearchRequest request)
     {
+        if (!ResolveBooks(dbPath, request)) return new SemanticSearchResult { Ready = true };
+        if (_engineSource.Search(dbPath, request) is { } onKeyedSet) return onKeyedSet;
         SemanticSearcher searcher;
         try { searcher = Lease(dbPath); }
         catch (Exception e) when (e is InvalidOperationException or IOException or InvalidDataException)
         {
             return new SemanticSearchResult { Ready = false, Error = e.Message };
         }
-        try { return SearchWith(searcher, request); }
+        try { return searcher.Search(request); }
         finally { searcher.Release(); }
     }
 
-    private static SemanticSearchResult SearchWith(SemanticSearcher searcher, SemanticSearchRequest request)
+    /// <summary>The filter's books into <see cref="SemanticSearchRequest.BookIds"/> (null = all); false when it keeps none.</summary>
+    private static bool ResolveBooks(string dbPath, SemanticSearchRequest request)
     {
         request.BookIds = null;
         if (request.Selection is { Count: > 0 } || request.AtBookIds != null)
         {
-            var db = new KitveiHakodesh.Core.SeforimDb.SeforimDbQueries();
+            var db = new KitveiHakodesh.Core.SeforimDb.SeforimDbQueries(dbPath);
             var all = db.ReadAllBookIds();
             var kept = request.Selection is { Count: > 0 } rules ? db.FilterBooksBySelection(all, rules) : all;
             if (request.AtBookIds != null)
@@ -253,15 +267,16 @@ public sealed class SemanticSearchLibrary : IDisposable
                 var at = new HashSet<int>(request.AtBookIds);
                 kept = kept.Where(at.Contains).ToList();
             }
-            if (kept.Count == 0) return new SemanticSearchResult { Ready = true };
+            if (kept.Count == 0) return false;
             if (kept.Count < all.Count) request.BookIds = kept.Select(id => (long)id).ToArray();
         }
-        return searcher.Search(request);
+        return true;
     }
 
     /// <summary>Opens the library's pack and reads it into memory, so the first search is instant. Background.</summary>
     public void Warm(string dbPath)
     {
+        if (_engineSource.Serves(dbPath)) { _engineSource.Warm(dbPath); return; }
         SemanticSearcher searcher;
         try { searcher = Lease(dbPath); }
         catch (Exception e) when (e is InvalidOperationException or IOException or InvalidDataException) { return; }
@@ -533,6 +548,15 @@ public sealed class SemanticSearchLibrary : IDisposable
     {
         _installCts?.Cancel();
         CloseSearcher();
+        _engineSource.Dispose();
         _chunkKeys.Dispose();
+    }
+
+    /// <summary>An install from a folder writes our keyed vector set (<see cref="SemanticFolderInstall"/>): while it runs
+    /// the set is let go and not opened; the next search after it opens the new one.</summary>
+    public bool KeyedVectorsInstalling
+    {
+        get => _engineSource.OwnFolderInstalling;
+        set { _engineSource.OwnFolderInstalling = value; _engineSource.Close(); }
     }
 }
