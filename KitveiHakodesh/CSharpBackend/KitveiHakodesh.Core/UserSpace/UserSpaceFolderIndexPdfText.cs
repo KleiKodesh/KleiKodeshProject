@@ -2,7 +2,8 @@ using System.Collections.Concurrent;
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.LocalFiles;
 using KitveiHakodesh.Core.PdfText;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
+using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
 
 namespace KitveiHakodesh.Core.UserSpace;
 
@@ -202,11 +203,12 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         var lines = new List<UserDocumentLine>();
         if (pages is not null)
         {
+            var scopes = new DocumentSectionScopes();   // a new same-section scope at each page (and heading)
             for (int page = 0; page < pages.Length; page++)
             {
                 string? text = pages[page];
                 if (!string.IsNullOrWhiteSpace(text))
-                    lines.Add(new UserDocumentLine(text!, UserSpaceFolderIndexLocator.PdfPage(page + 1), sectionId: page + 1));
+                    lines.Add(new UserDocumentLine(text!, UserSpaceFolderIndexLocator.PdfPage(page + 1), scopes.Next(text, page + 1)));
             }
             int unreadable = pages.Count(p => p is null);
             if (unreadable > 0)
@@ -292,7 +294,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
             if (entry.IsRemoved) return;
             List<BatchItem> live = items.Where(item => IsStillWaiting(entry, item.Path)).ToList();
             if (live.Count == 0) return;
-            using (SeforimIndexWriter writer = entry.Engine.Index.OpenWriter(0, threads: 1, lowPriority: true))
+            using (UserSpaceWriter writer = entry.Engine.OpenWriter(0, threads: 1, lowPriority: true))
             {
                 foreach (BatchItem item in live)
                     writer.PutDocument(UserSpaceFolderIndexPaths.EngineForm(item.Path), item.Stamp, item.Lines, storeText: false);
@@ -332,9 +334,9 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
             {
                 if (entry.IsRemoved) return;
                 // normal priority: a low-priority merge starves on Windows (the engine's build notes); short and bounded
-                entry.Engine.Index.OpenWriter(0, threads: 1, lowPriority: false).MergeAndClose();
+                entry.Engine.OpenWriter(0, threads: 1, lowPriority: false).MergeAndClose();
                 UserSpaceFolderIndexPass.BuildFmSidecar(entry);
-                int documents = entry.Engine.Index.Documents().Count;
+                int documents = entry.Engine.Documents().Count;
                 lock (entry.State) entry.State.Documents = documents;
             }
             finally { entry.WriteGate.Release(); }

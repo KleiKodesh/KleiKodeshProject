@@ -36,6 +36,8 @@ internal static class SemanticPackCheck
             Otzaria(root);
             Console.WriteLine("== Otzaria catalog");
             Catalog(root);
+            Console.WriteLine("== Install from a folder (Otzaria mirror)");
+            FolderInstall(root);
         }
         finally { try { Directory.Delete(root, true); } catch (IOException) { } }
         Console.WriteLine(_failures == 0 ? "SEMANTIC-PACK: PASS" : $"SEMANTIC-PACK: FAIL ({_failures})");
@@ -49,9 +51,34 @@ internal static class SemanticPackCheck
         return Path.Combine(dir, "seforim.db");
     }
 
+    /// <summary>Writes Otzaria's library version stamp into the library file.</summary>
+    private static string OtzariaVersioned(string db)
+    {
+        using var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db};Pooling=False");
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO schema_meta VALUES('db_version', '12')";
+        cmd.ExecuteNonQuery();
+        return db;
+    }
+
     private static void Kinds(string root)
     {
-        Check(SemanticSearchLibrary.LibraryKind(Path.Combine(root, "otzaria", "books", "seforim.db")) == "otzaria", "otzaria path");
+        // Otzaria by its library (db_version), wherever the user keeps it; a folder that is only named otzaria is not Otzaria's.
+        string moved = OtzariaVersioned(Db(Path.Combine(root, "my library")));
+        Check(SemanticSearchLibrary.LibraryKind(moved) == "otzaria", "an Otzaria library in a folder of the user's = otzaria");
+        // A library in Zayit's / Pardes's own folder is theirs, also with a version stamp and no release stamp.
+        string zayitNoStamp = OtzariaVersioned(Db(Path.Combine(root, "io.github.kdroidfilter.seforimapp", "databases")));
+        Check(SemanticSearchLibrary.LibraryKind(zayitNoStamp) == "zayit" && !SemanticSearchLibrary.IsOtzariaLibrary(zayitNoStamp),
+            "Zayit's folder, version stamp, no release stamp = zayit, not Otzaria's");
+        string pardesNoStamp = OtzariaVersioned(Db(Path.Combine(root, "io.github.efrul.pardes")));
+        Check(SemanticSearchLibrary.LibraryKind(pardesNoStamp) == "pardes" && !SemanticSearchLibrary.IsOtzariaLibrary(pardesNoStamp),
+            "Pardes's folder, version stamp, no release stamp = pardes, not Otzaria's");
+        Check(SemanticSearchLibrary.LibraryKind("") == "other" && !SemanticSearchLibrary.IsOtzariaLibrary(""), "no library = other");
+        Check(SemanticSearchLibrary.LibraryKind(Db(Path.Combine(root, "otzaria", "zayit-copy"), "v3-20261012193827")) == "zayit",
+            "a Zayit library in a folder named otzaria = zayit");
+        Check(SemanticSearchLibrary.LibraryKind(Path.Combine(root, "otzaria", "books", "seforim.db")) == "otzaria",
+            "an otzaria folder, no release stamp = otzaria (an older Otzaria library)");
         Check(SemanticSearchLibrary.LibraryKind(Path.Combine(root, "io.github.efrul.pardes", "seforim.db")) == "pardes", "pardes path");
         Check(SemanticSearchLibrary.LibraryKind(Path.Combine(root, "io.github.kdroidfilter.seforimapp", "databases", "seforim.db")) == "zayit", "zayit path");
         Check(SemanticSearchLibrary.LibraryKind(Db(Path.Combine(root, "kind-release"), "v3-20261012193827")) == "zayit",
@@ -203,5 +230,51 @@ internal static class SemanticPackCheck
               && notice.ModelId == OtzariaSemanticModel.Meivin.FamilyId,
             "recommended model not runnable: app-update notice, Meivin still searches");
         Check(OtzariaSemanticModel.FromCatalog(known) == OtzariaSemanticModel.FromCatalog(known), "one model object per profile id");
+    }
+
+    /// <summary>Install from a mirror folder (SemanticFolderInstall): the guards before the engine (no mirror, not an
+    /// Otzaria library, a tandem target), then the engine's check-only and install on a stand-in mirror that lists
+    /// nothing: a clear error code, nothing written.</summary>
+    private static void FolderInstall(string root)
+    {
+        string db = OtzariaVersioned(Db(Path.Combine(root, "folder", "otzaria-lib", "books")));
+        string target = Path.Combine(root, "folder", "app", SemanticFolderInstall.FolderName);
+        string empty = Path.Combine(root, "folder", "not-a-mirror");
+        Directory.CreateDirectory(empty);
+        var p = SemanticFolderInstall.Check(db, empty, target);
+        Check(!p.Ok && p.ErrorCode == "noMirror", "a folder without otzaria-mirror-api.json -> noMirror (" + p.ErrorCode + ")");
+
+        string mirror = Path.Combine(root, "folder", "mirror");
+        Directory.CreateDirectory(mirror);
+        File.WriteAllText(Path.Combine(mirror, SemanticFolderInstall.MirrorIndexName),
+            """{"formatVersion":1,"repositories":{},"files":{}}""");
+        string pardes = Db(Path.Combine(root, "folder", "io.github.efrul.pardes"));
+        p = SemanticFolderInstall.Check(pardes, mirror, target);
+        Check(!p.Ok && p.ErrorCode == "notOtzariaLibrary", "a Pardes library -> notOtzariaLibrary (" + p.ErrorCode + ")");
+        p = SemanticFolderInstall.Check("", mirror, target);
+        Check(!p.Ok && p.ErrorCode == "noLibrary", "no library -> noLibrary (" + p.ErrorCode + ")");
+
+        // Never into Otzaria's own vectors folder, nor into the mirror itself.
+        p = SemanticFolderInstall.Check(db, mirror, OtzariaSemanticPack.VectorsDir(db));
+        Check(!p.Ok && p.ErrorCode == "tandem", "target = Otzaria's vectors folder -> tandem (" + p.ErrorCode + ")");
+        p = SemanticFolderInstall.Check(db, mirror, mirror);
+        Check(!p.Ok && p.ErrorCode == "tandem", "target = the mirror folder -> tandem (" + p.ErrorCode + ")");
+        Check(!Directory.Exists(OtzariaSemanticPack.VectorsDir(db)), "nothing written into Otzaria's folder");
+
+        // The engine on a mirror that lists nothing: a plan error (never the network), no exception, nothing written.
+        p = SemanticFolderInstall.Check(db, mirror, target);
+        Console.WriteLine($"    engine check: ok={p.Ok} code={p.ErrorCode} error={p.Error}");
+        Check(!p.Ok && p.ErrorCode != null, "an empty mirror -> the check fails with a code");
+        Check(!Directory.Exists(target), "check only: nothing written");
+        var phases = new List<SemanticPackProgress>();
+        SemanticFolderInstall.Install(db, mirror, phases.Add, CancellationToken.None, target);
+        var last = phases[^1];
+        Console.WriteLine($"    engine install: {string.Join(" > ", phases.Select(x => x.Phase).Distinct())} code={last.ErrorCode} error={last.Error}");
+        Check(last.Phase == "failed" && last.ErrorCode != null, "an empty mirror -> the install fails with a code");
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        phases.Clear();
+        SemanticFolderInstall.Install(db, mirror, phases.Add, stop.Token, target);
+        Check(phases[^1].Phase is "cancelled" or "failed", "a cancelled install ends (" + phases[^1].Phase + ")");
     }
 }

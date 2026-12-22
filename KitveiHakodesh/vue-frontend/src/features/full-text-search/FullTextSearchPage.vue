@@ -308,6 +308,8 @@ function onSearch(q: string) {
 function onSemanticChanged() {
   if (searchQuery.value.trim()) onSearch(searchQuery.value)
 }
+// Words and meaning together, or meaning alone (the meaning tab's choice): the shown search runs again the new way.
+watch(() => settings.searchCombined, () => { if (settings.searchSemantic) onSemanticChanged() })
 function onClearSearch() {
   paneNavigation.updateActiveTab({ searchQuery: undefined, title: t('fullTextSearch.tabTitle') })
   handleClearSearch()

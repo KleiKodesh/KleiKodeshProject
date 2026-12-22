@@ -389,15 +389,29 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     void finalizeSort().catch((err) => console.error('[useFullTextSearch] sort failed:', err))
   })
 
+  /** How often a semantic search waiting for its index asks again. */
+  const SEMANTIC_INDEX_RETRY_MS = 3000
+
   /**
    * Search by meaning (settings.searchSemantic): one call, the hits best first (Pardes's order), their
    * texts riding along. Not cached and never refined in place: a filter change runs it again.
    */
   async function runSemanticSearch(q: string, scope: SearchScope, acc: FullTextSearchResult[], isSuperseded: () => boolean) {
     try {
-      const r = await semanticSearch(q, scope.rules, scope.atBookIds)
+      let r = await semanticSearch(q, scope.rules, scope.atBookIds)
+      // Otzaria's chunk keys are built in the background the first time (and after a library update): the page says
+      // the index is not ready yet and asks again until it is, as the full-text search does when its index is ready.
+      while (!r.ready && r.error === 'indexBuilding' && !isSuperseded()) {
+        searchError.value = 'indexNotReady'
+        isSearching.value = false // the results area shows the message while it waits
+        await new Promise((resolve) => setTimeout(resolve, SEMANTIC_INDEX_RETRY_MS))
+        if (isSuperseded()) return
+        isSearching.value = true
+        r = await semanticSearch(q, scope.rules, scope.atBookIds)
+      }
       if (isSuperseded()) return
       if (!r.ready) { searchError.value = r.error === 'indexBuilding' ? 'indexNotReady' : 'semanticNotReady'; return }
+      searchError.value = null
       seedSnippetTexts(r.snippetTexts)
       for (const hit of r.results ?? []) acc.push(hit)
       resultsVersion.value++
@@ -465,20 +479,24 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     unreadableRowCount.value = 0
     executedQuery.value = q
 
-    if (settings.searchSemantic) {
+    // Words and meaning together (settings.searchCombined): the service's combinedSearchStream, read as the full-text
+    // stream (same frames; the meaning hits merged into its head in C#). Not cached, never refined in place: a filter
+    // or settings change runs it again, as search by meaning alone does.
+    const combined = settings.searchSemantic && settings.searchCombined
+    if (settings.searchSemantic && !combined) {
       await runSemanticSearch(q, scope, acc, isSuperseded)
       return
     }
 
     const cacheKey = _buildCacheKey(state)
-    if (pinOwner) await cache.pin(pinOwner, cacheKey).catch(() => {/* non-fatal */})
+    if (pinOwner && !combined) await cache.pin(pinOwner, cacheKey).catch(() => {/* non-fatal */})
     updateSnippetSearch()
     const contextWords = settings.searchContextMarginWords
     // Every run is cached, batch by batch. One run while the index is still building is
     // marked so: a later visit shows it, then runs it again once the index is ready.
     const indexingComplete = !isIndexing?.()
     let terms = searchTerms
-    const resumeAfter = resumeFrom ? acc[acc.length - 1]?.lineId ?? 0 : 0
+    const resumeAfter = resumeFrom && !combined ? acc[acc.length - 1]?.lineId ?? 0 : 0
     const resumed = resumeAfter > 0 && await cache.resume(cacheKey, terms).catch(logged('useFullTextSearch: cache.resume', false))
     if (isSuperseded()) return // superseded while the cache answered
     if (!resumed && acc.length) {
@@ -487,7 +505,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
       terms = searchTerms = []
       resultsVersion.value++
     }
-    if (!resumed) await cache.init(cacheKey, q, indexingComplete, terms).catch(() => {/* best-effort */})
+    if (!resumed && !combined) await cache.init(cacheKey, q, indexingComplete, terms).catch(() => {/* best-effort */})
     if (isSuperseded()) return // superseded while the cache answered
 
     const abort = new AbortController()
@@ -504,12 +522,12 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     // stops is cached then.
     const uncached: FullTextSearchResult[][] = []
     const cacheUncached = (all: boolean) => {
-      // A book's flags could not be read: the search is not kept (its entry goes in `finally`).
-      if (bookFlags.unknown()) { uncached.length = 0; return }
+      // A book's flags could not be read: the search is not kept (its entry goes in `finally`). A combined list is never kept.
+      if (combined || bookFlags.unknown()) { uncached.length = 0; return }
       while (uncached.length && (all || bookFlags.settled(uncached[0]!))) cache.appendBatch(cacheKey, uncached.shift()!)
     }
     try {
-      const stream = serviceStream<SearchStreamChunk>('ftsSearchStream', {
+      const stream = serviceStream<SearchStreamChunk>(combined ? 'combinedSearchStream' : 'ftsSearchStream', {
         query: state.query,
         maxWordDistance: state.maxWordDistance,
         requireOrdered: state.requireOrdered,
@@ -579,7 +597,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
           if (dirty) flush() // surface whatever streamed before the error
           if (!acc.length) searchError.value = 'searchFailed'
           // Keep what arrived: a later visit resumes after it.
-          cache.flush(cacheKey)
+          if (!combined) cache.flush(cacheKey)
           break
         }
         if (chunk.done) {
@@ -592,7 +610,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
           // Done here rather than in `finally` so it runs only on genuine completion,
           // not when the loop exits early via supersession/error.
           await finalizeSort()
-          if (!bookFlags.unknown()) await cache.markComplete(cacheKey).catch(() => {/* non-fatal */})
+          if (!combined && !bookFlags.unknown()) await cache.markComplete(cacheKey).catch(() => {/* non-fatal */})
           completed = true
           break
         }
@@ -611,9 +629,9 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
       books?.end()
       // Whatever arrived and is still buffered is written, so the next visit resumes after it.
       cacheUncached(true)
-      cache.flush(cacheKey)
+      if (!combined) cache.flush(cacheKey)
       // Some book's flags could not be read: a later visit searches again instead of sorting wrong.
-      if (bookFlags.unknown()) void cache.remove(cacheKey).catch(() => {/* best-effort */})
+      if (!combined && bookFlags.unknown()) void cache.remove(cacheKey).catch(() => {/* best-effort */})
       if (_streamAbort === abort) _streamAbort = null
       if (!isSuperseded()) {
         isSearching.value = false
@@ -623,7 +641,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
       }
     }
     // The filter or settings may have changed while it ran: bring the results up to them.
-    if (completed && !isSuperseded()) void refine()
+    if (completed && !combined && !isSuperseded()) void refine()
   }
 
   /** The settings a hit's snippet was located under (rows shown under others locate it again). */

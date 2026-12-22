@@ -1,4 +1,3 @@
-using SeforimSearch.Engine;
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -26,7 +25,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
     /// one connection for the corpus's life, streaming rows, instead of the per-method connection
     /// the request/response queries use. This file holds no SQL and no connection.
     /// </summary>
-    public sealed class SeforimDbFtsCorpus : IFtsCorpus, IFtsScopedCorpus, IFtsPlacedCorpus, ISeforimDbFtsSearchCorpus, IFtsSemanticRowsCorpus
+    public sealed class SeforimDbFtsCorpus : IFtsCorpus, IFtsScopedCorpus, IFtsPlacedCorpus, ISeforimDbFtsSearchCorpus
     {
         /// <summary>SQLite's default variable limit is 999; staying under it caps the IN-lists.
         /// How many ids a fetch is asked for at a time is the CALLER's decision (the searcher's
@@ -53,13 +52,15 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <param name="includeNotes">False leaves a <c>line_note</c> table unread: an extra library's
         /// lines are lifted into a band the notes id encoding cannot hold
         /// (<see cref="SeforimDbFtsCompositeCorpus"/>).</param>
-        public SeforimDbFtsCorpus(string databasePath, string? bookOrder = null, bool includeNotes = true)
+        /// <param name="scanTuning">False opens the connection without the index build's bigger page cache (a
+        /// long-lived reader of a few rows at a time).</param>
+        public SeforimDbFtsCorpus(string databasePath, string? bookOrder = null, bool includeNotes = true, bool scanTuning = true)
         {
             _databasePath = databasePath;
             _bookOrder = SeforimDbFtsBookOrder.Normalize(bookOrder);
             // Scan tuning on top of the standard corpus-read policy: an index build reads every
             // line of a multi-gigabyte file in one pass, which earns a bigger page cache.
-            _session = SeforimDbQueries.OpenScanSession(databasePath, scanTuning: true);
+            _session = SeforimDbQueries.OpenScanSession(databasePath, scanTuning);
             _codec = _session.Codec;
             _hasNotes = includeNotes && _session.Schema.HasLineNoteTable;
         }
@@ -115,41 +116,25 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             }
         }
 
-        /// <inheritdoc/>
-        public IList<VectorRow>? SemanticRowsOfBook(long blockId)
+        /// <summary>Rows <paramref name="firstRow"/> .. <paramref name="firstRow"/> + <paramref name="count"/> of one
+        /// book (<paramref name="count"/> -1: to its end) in <c>lineIndex, id</c> order with their notes, as
+        /// stored; only those rows are read (the C# semantic resolver's
+        /// chunk-key library). A notes book has none.</summary>
+        public List<KitveiHakodesh.Semantic.ChunkKeys.ChunkKeyRow> ChunkKeyRowsOfBook(long bookId, long firstRow, long count)
         {
-            if (SeforimDbNoteIds.TryDecodeBook(blockId, out _)) return null;
-            var rows = new List<VectorRow>();
-            var rowOf = new Dictionary<long, VectorRow>();
-            foreach (var (id, content) in _session.ReadSemanticBookLines(blockId))
-            {
-                var row = new VectorRow { LineId = id, Content = StoredBytes(content, id), Notes = new List<VectorRowNote>() };
-                rows.Add(row);
-                rowOf[id] = row;
-            }
+            var rows = new List<KitveiHakodesh.Semantic.ChunkKeys.ChunkKeyRow>();
+            if (SeforimDbNoteIds.TryDecodeBook(bookId, out _) || count == 0) return rows;
+            var lines = _session.ReadSemanticBookLinesWindow(bookId, firstRow, count);
+            var notesOf = new Dictionary<long, List<KitveiHakodesh.Semantic.ChunkKeys.ChunkKeyNote>>();
+            foreach (var (id, _) in lines) notesOf[id] = new();
             if (_session.Schema.HasLineNoteTable)
-                foreach (var n in _session.ReadSemanticBookNotes(blockId))
-                    if (rowOf.TryGetValue(n.LineId, out var row)) row.Notes.Add(StoredNote(n.LineIndex, n.CharPos, n.HasMarker, n.Body, n.LineId));
-            return rows;
-        }
-
-        /// <inheritdoc/>
-        public IList<VectorRow> SemanticRows(IReadOnlyList<long> lineIds)
-        {
-            var rowOf = new Dictionary<long, VectorRow>();
-            for (int i = 0; i < lineIds.Count; i += 500)
-            {
-                var chunk = new List<long>();
-                for (int k = i; k < Math.Min(lineIds.Count, i + 500); k++) chunk.Add(lineIds[k]);
-                foreach (var (id, content) in _session.ReadSemanticLines(chunk))
-                    rowOf[id] = new VectorRow { LineId = id, Content = StoredBytes(content, id), Notes = new List<VectorRowNote>() };
-                if (_session.Schema.HasLineNoteTable)
-                    foreach (var n in _session.ReadSemanticLineNotes(chunk))
-                        if (rowOf.TryGetValue(n.LineId, out var row)) row.Notes.Add(StoredNote(n.LineIndex, n.CharPos, n.HasMarker, n.Body, n.LineId));
-            }
-            var rows = new List<VectorRow>(lineIds.Count);
-            // a line the database no longer holds reads as empty (Otzaria's Missing row)
-            foreach (long id in lineIds) rows.Add(rowOf.TryGetValue(id, out var r) ? r : new VectorRow { LineId = id });
+                foreach (var n in _session.ReadSemanticBookNotesWindow(bookId, firstRow, count))
+                    if (notesOf.TryGetValue(n.LineId, out var notes))
+                    {
+                        notes.Add(new(n.LineIndex, n.CharPos, n.HasMarker, _codec.DecodeAsStored(n.Body, n.LineId) ?? ""));
+                    }
+            foreach (var (id, content) in lines)
+                rows.Add(new(id, StoredBytes(content, id), notesOf[id]));
             return rows;
         }
 
@@ -159,13 +144,6 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             return text == null ? Array.Empty<byte>() : System.Text.Encoding.UTF8.GetBytes(text);
         }
 
-        private VectorRowNote StoredNote(long lineIndex, long charPos, bool hasMarker, object? body, long lineId) => new()
-        {
-            LineIndex = lineIndex,
-            CharPos = charPos,
-            HasMarker = hasMarker,
-            Body = _codec.DecodeAsStored(body, lineId) ?? "",
-        };
 
         /// <summary>The guard, once per build: an id the notes encoding cannot hold fails the build
         /// here, naming it, instead of colliding silently.</summary>

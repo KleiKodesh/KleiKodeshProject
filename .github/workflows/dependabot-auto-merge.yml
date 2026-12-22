@@ -25,14 +25,19 @@ jobs:
         if: steps.meta.outputs.package-ecosystem == 'gitsubmodule'
         env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
         run: |
-          check() { local path=$1 repo=$2 asset=$3
+          # Every asset the build fetches from native-<pin>: the engine DLL, and the Visual C++ runtime DLLs with
+          # their sums (Core's FetchEngineVcRuntime).
+          check() { local path=$1 repo=$2; shift 2
             sha=$(git ls-tree HEAD "$path" | awk '{print $3}'); [ -n "$sha" ] || return 0
             for i in $(seq 1 90); do
-              if gh release view "native-$sha" -R "$repo" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx "$asset"; then echo "$repo native-$sha ready"; return 0; fi
+              names=$(gh release view "native-$sha" -R "$repo" --json assets --jq '.assets[].name' 2>/dev/null || true)
+              missing=""; for asset in "$@"; do grep -qx "$asset" <<<"$names" || missing="$missing $asset"; done
+              if [ -z "$missing" ]; then echo "$repo native-$sha ready"; return 0; fi
               sleep 60
             done
-            echo "::error::no $asset in $repo release native-$sha after 90 min"; return 1; }
-          check KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine KleiKodesh/SeforimLibrarySearchEngine seforim_search_native.dll
+            echo "::error::$repo release native-$sha still lacks$missing after 90 min"; return 1; }
+          check KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine Otzaria/SeforimSearchEngine \
+            seforim_search_native.dll vcruntime140.dll vcruntime140_1.dll msvcp140.dll vcomp140.dll vc-runtime.sha256
       - name: Merge submodule pin update
         if: steps.meta.outputs.package-ecosystem == 'gitsubmodule'
         run: gh pr merge --merge --delete-branch "$PR_URL"

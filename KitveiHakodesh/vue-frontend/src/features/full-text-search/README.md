@@ -24,6 +24,8 @@ Full-text search using Category and book filters, virtual-scrolled results, inde
 
 **useFullTextSearch.ts** — executes Bloom filter searches via the C# backend. Supports incremental caching: each batch is written to `searchCacheStore` as it arrives. On re-search or tab restore, cached partial results are shown immediately and the C# stream resumes from the last cached offset (`skipCount`). All search execution goes through here.
 
+**Search by meaning and combined search** — the options panel's extra tab (`semantic/SemanticSearchTab.vue`) turns on search by meaning (`settings.searchSemantic`); it also offers "words and meaning together" (`settings.searchCombined`). A combined search is the full-text stream with the search by meaning merged into its head, in C# (Core `SemanticSearch/CombinedSearch.cs`, op `combinedSearchStream`, frames as `ftsSearchStream`'s): `useFullTextSearch` reads it as it reads a full-text search, without the cache. The semantic source is the app's current one (Core `SemanticEngineSource`: a keyed vector set when there is one, else the pack).
+
 **useFullTextSearchIndexingStatus.ts** — polls the C# backend for indexing progress. Use this to drive the overlay and any other indexing-dependent UI.
 
 **useFullTextSearchFilters.ts** — owns all filter state: the catalog selection (`useCatalogFilter.ts`: rules, lazy tree, result books' category chains - no catalog in memory), the @ tokens, `isFilterOpen`. A result is shown when Core's selection verdict for its book (FilterBooksBySelection, asked once per new result book) keeps it and, with @ tokens, its book matches one. Modify filter behavior here, not in the components.

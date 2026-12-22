@@ -16,15 +16,16 @@ use windows::Win32::Foundation::{BOOL, COLORREF, HINSTANCE, HWND, LPARAM, LRESUL
 use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CAPTUREBLT, ClientToScreen, CreateCompatibleBitmap,
-    CreateCompatibleDC, CreateDIBSection, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC,
-    HBRUSH, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MonitorFromRect, MonitorFromWindow, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW,
-    RedrawWindow, ReleaseDC, SRCCOPY, ScreenToClient, SelectObject, SetLayout, DC_LAYOUT, UpdateWindow,
+    CreateCompatibleDC, CreateDIBSection, CreateSolidBrush, DC_LAYOUT, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+    EndPaint, GetDC, HBRUSH, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MonitorFromRect,
+    MonitorFromWindow, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, ReleaseDC, SRCCOPY, ScreenToClient,
+    SelectObject, SetLayout, UpdateWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_DOWN, VK_HOME, VK_LEFT,
-    VK_NEXT, VK_PRIOR, VK_RIGHT, VK_UP,
+    EnableWindow, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL,
+    VK_DOWN, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
@@ -1062,11 +1063,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
             WM_DESTROY => {
                 // Remember the window's size and place for the next start.
-                let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+                let mut wp =
+                    WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
                 if GetWindowPlacement(hwnd, &mut wp).is_ok() {
                     let r = wp.rcNormalPosition;
                     with_app(|app| {
-                        app.settings.window = Some((r.left, r.top, r.right, r.bottom, wp.showCmd == SW_SHOWMAXIMIZED.0 as u32));
+                        app.settings.window =
+                            Some((r.left, r.top, r.right, r.bottom, wp.showCmd == SW_SHOWMAXIMIZED.0 as u32));
                         app.save_settings();
                     });
                 }

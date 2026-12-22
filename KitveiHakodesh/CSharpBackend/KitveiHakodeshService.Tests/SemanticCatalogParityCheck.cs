@@ -5,15 +5,16 @@ using KitveiHakodesh.Core.SemanticSearch;
 namespace KitveiHakodeshService.Tests;
 
 /// <summary>
-/// Catalog parity (--semantic-catalog-parity [cases.json]): the engine's shared Otzaria catalog cases
-/// (SeforimLibrarySearchEngine/semantic/fixtures/catalog-parity/cases.json, checked there by the Dart reader's
-/// catalog_parity_test.dart) read by the app's <see cref="OtzariaSemanticCatalog.Parse"/>: the same profiles and files
-/// for a good catalog, a refusal for a broken one. Also: the case file's Otzaria catalog is the one the app bundles.
+/// Catalog parity (--semantic-catalog-parity [cases.json]): the shared Otzaria catalog cases (golden/semantic-catalog-
+/// parity-cases.json; the engine's semantic/fixtures/catalog-parity/cases.json until engine 3b4b27e removed its old semantic
+/// code, its expectations from the Dart reader's catalog_parity_test.dart, kept on the engine's branch old-semantic) read by
+/// the app's <see cref="OtzariaSemanticCatalog.Parse"/>: the same profiles and files for a good catalog, a refusal for a
+/// broken one. Also: the case file's Otzaria catalog is the one the app bundles.
 /// Returns the failure count.
 /// </summary>
 internal static class SemanticCatalogParityCheck
 {
-    public const string DefaultCases = "KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/semantic/fixtures/catalog-parity/cases.json";
+    public const string DefaultCases = "KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/golden/semantic-catalog-parity-cases.json";
 
     public static int Run(string path)
     {

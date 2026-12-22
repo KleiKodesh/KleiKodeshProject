@@ -104,7 +104,7 @@ internal static class IndexBookOrderCheck
               "catalog order keeps the plain stamp (no rebuild of existing indexes)");
     }
 
-    /// <summary>The coordinator: SetBookOrder saves the order beside the index, rebuilds in it,
+    /// <summary>The coordinator: SetBookOrder keeps the order in the index's stamp, rebuilds in it,
     /// reports it on the status, and a restarted coordinator keeps it.</summary>
     private static void Coordinator(string dir, string db)
     {
@@ -112,7 +112,8 @@ internal static class IndexBookOrderCheck
         static void Log(FtsIndexLogLevel level, string message, Exception? ex) { }
         var c = new SeforimDbFtsIndexCoordinator(db, index, indexIsExternal: false, log: Log);
         Check(WaitReady(c) && c.Status().BookOrder == SeforimDbFtsBookOrder.Catalog, "coordinator: first build in catalog order");
-        Check(c.SetBookOrder("bookName") == "bookName" && File.ReadAllText(index + ".order") == "bookName", "coordinator: order saved beside the index");
+        // the order is kept in the index's own stamp (no file beside it)
+        Check(c.SetBookOrder("bookName") == "bookName" && !File.Exists(index + ".order"), "coordinator: order set");
         Check(WaitReady(c) && c.Status().BookOrder == "bookName", "coordinator: rebuilt, status reports the order");
         Check(StreamedBooks(c).SequenceEqual(new long[] { 2, 2, 3, 3, 1, 1 }), "coordinator: search streams in the new order");
         c.Shutdown();
@@ -143,7 +144,7 @@ internal static class IndexBookOrderCheck
         return r.Results.Select(h => h.BookId).ToList();
     }
 
-    private static string CreateDb(string dir)
+    internal static string CreateDb(string dir)
     {
         string path = Path.Combine(dir, "order.db");
         using var c = new SqliteConnection("Data Source=" + path + ";Pooling=False");

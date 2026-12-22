@@ -1,6 +1,9 @@
 using KitveiHakodesh.Core.SeforimDbFullTextSearch;
 using MessagePack;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Semantic.Pardes;
+using KitveiHakodesh.Semantic.Query;
+using KitveiHakodesh.Semantic.ChunkKeys;
+using KitveiHakodesh.Semantic.Otzaria;
 
 namespace KitveiHakodesh.Core.SemanticSearch;
 
@@ -32,12 +35,12 @@ public sealed class SemanticSearchResult
     public List<float> Scores { get; set; } = new();
     public double EmbedMs { get; set; }
     public double SearchMs { get; set; }
-    /// <summary>Where the search spent its time (engine rounds, rows read, vectors), for the console.</summary>
+    /// <summary>What the search went through (vectors, records, unmapped), for the console.</summary>
     public string? Diagnostics { get; set; }
 }
 
 /// <summary>
-/// Semantic search over one library: Pardes's model embeds the query, the engine walks Pardes's Lucene
+/// Semantic search over one library: Pardes's model embeds the query, KitveiHakodesh.Semantic walks Pardes's Lucene
 /// vector index exactly as Lucene does (same hits as Pardes), the texts come from seforim.db.
 /// Opened once per (db, pack) and kept; thread-safe.
 /// </summary>
@@ -46,12 +49,22 @@ public sealed class SemanticSearcher : IDisposable
     private readonly VectorKnnIndex? _index;
     private readonly QueryModel _model;
     private readonly string _attribution;
-    private readonly OtzariaSearch? _otzaria;
     private readonly string _dbPath;
+    // Otzaria's library: its vector set (open for the searcher's life), the chunk keys that map its vectors to lines
+    // (own store beside the app, built in the background), and the set gone stale (another set put in place)
+    private readonly VectorSet? _otzariaSet;
+    private readonly OtzariaChunkKeys? _chunkKeys;
+    private readonly Func<bool>? _otzariaStale;
+    private readonly object _linesLock = new();
+    private readonly ManualResetEventSlim _closed = new();
+    private OtzariaLines? _otzariaLines;
 
-    /// <summary>Otzaria's search through the full-text index (its chunk keys map the vectors to lines):
-    /// the best k lines for the query vector within the books (null = all); null while the index is not ready.</summary>
-    public delegate IReadOnlyList<OtzariaSemanticHit>? OtzariaSearch(float[] vector, int k, ICollection<long>? books);
+    /// <summary>The line search over the set, once the library's chunk keys are there.</summary>
+    private sealed class OtzariaLines(ChunkKeyStore store, SeforimDbChunkKeyLibrary library, OtzariaLineSearcher searcher) : IDisposable
+    {
+        public OtzariaLineSearcher Searcher { get; } = searcher;
+        public void Dispose() { library.Dispose(); store.Dispose(); }
+    }
 
     public SemanticPackStatus Pack { get; }
 
@@ -90,26 +103,67 @@ public sealed class SemanticSearcher : IDisposable
         if (dispose) Dispose();
     }
 
-    private SemanticSearcher(SemanticPackStatus pack, string dbPath, QueryModel model, string attribution, VectorKnnIndex? index, OtzariaSearch? otzaria)
+    private SemanticSearcher(SemanticPackStatus pack, string dbPath, QueryModel model, string attribution, VectorKnnIndex? index,
+        VectorSet? otzariaSet = null, OtzariaChunkKeys? chunkKeys = null, Func<bool>? otzariaStale = null)
     {
         Pack = pack;
         _dbPath = dbPath;
         _model = model;
         _attribution = attribution;
         _index = index;
-        _otzaria = otzaria;
+        _otzariaSet = otzariaSet;
+        _chunkKeys = chunkKeys;
+        _otzariaStale = otzariaStale;
     }
 
     public string ModelAttribution => _attribution;
 
 
-    /// <summary>Opens Otzaria's model for an Otzaria library; the vectors are searched through <paramref name="search"/>.</summary>
-    public static SemanticSearcher OpenOtzaria(string dbPath, SemanticPackStatus pack, OtzariaSearch search)
+    /// <summary>Opens Otzaria's model and vector set for an Otzaria library; its vectors are resolved to lines through
+    /// <paramref name="chunkKeys"/> (not owned). <paramref name="stale"/>: true once the set on disk is no longer the
+    /// one opened (the search then answers "not ready" until a new searcher is opened).</summary>
+    public static SemanticSearcher OpenOtzaria(string dbPath, SemanticPackStatus pack, OtzariaChunkKeys chunkKeys, Func<bool> stale)
     {
         if (!pack.Installed || !pack.Fits)
             throw new InvalidOperationException(pack.Problem ?? "Otzaria's vectors for this library are not installed");
         var model = OtzariaSemanticModel.All.First(m => m.FamilyId == pack.ModelId);
-        return new SemanticSearcher(pack, dbPath, SemanticQueryModel.Open(pack.ModelDir, model.GraphFileName), OtzariaSemanticPack.Attribution, null, search);
+        VectorSet set;
+        try { set = VectorSet.Open(OtzariaSemanticPack.VectorsDir(dbPath)); }
+        catch (VectorSetException e) { throw new InvalidDataException(e.Message, e); }
+        try
+        {
+            return new SemanticSearcher(pack, dbPath, SemanticQueryModel.Open(pack.ModelDir, model.GraphFileName), OtzariaSemanticPack.Attribution,
+                null, set, chunkKeys, stale);
+        }
+        catch
+        {
+            set.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>The line search, once the library's chunk keys are built; else null and why (null: being built).</summary>
+    private OtzariaLines? Lines(out string? notReady)
+    {
+        notReady = null;
+        lock (_linesLock)
+        {
+            if (_otzariaLines != null) return _otzariaLines;
+            var (store, error) = _chunkKeys!.OpenOrStartBuild(_dbPath);
+            if (store == null) { notReady = error; return null; }
+            SeforimDbChunkKeyLibrary? library = null;
+            try
+            {
+                library = new SeforimDbChunkKeyLibrary(_dbPath);
+                return _otzariaLines = new OtzariaLines(store, library, new OtzariaLineSearcher(_otzariaSet!, store, library));
+            }
+            catch
+            {
+                library?.Dispose();
+                store.Dispose();
+                throw;
+            }
+        }
     }
 
     /// <summary>Opens the pack's index and model for <paramref name="dbPath"/>. Throws when the pack does not fit.</summary>
@@ -134,6 +188,10 @@ public sealed class SemanticSearcher : IDisposable
     public void Warm()
     {
         _index?.Prefetch();
+        // Otzaria: the library's chunk keys are built now (in the background) if they are not there yet
+        if (_otzariaSet != null && !_otzariaStale!())
+            try { Lines(out _); }
+            catch (Exception e) when (IsOtzariaFailure(e)) { } // the search reports it
         _model.Embed("warm");
     }
 
@@ -145,22 +203,29 @@ public sealed class SemanticSearcher : IDisposable
         var sw = System.Diagnostics.Stopwatch.StartNew();
         float[] vector;
         try { vector = _model.Embed(query); }
-        catch (SeforimEngineException e) when (e.Message.Contains("holds no text", StringComparison.Ordinal)) { return result; } // nothing is left of the query once cleaned (a lone maqaf)
+        catch (EmptyQueryException) { return result; } // nothing is left of the query once cleaned (a lone maqaf)
         result.EmbedMs = sw.Elapsed.TotalMilliseconds;
         sw.Restart();
         int k = request.Count > 0 ? request.Count : 150;
         var ids = new List<long>();
-        if (_otzaria != null)
+        if (_otzariaSet != null)
         {
-            var hits = _otzaria(vector, k, request.BookIds);
-            if (hits == null) return new SemanticSearchResult { Ready = false, Error = "indexBuilding" };
+            if (_otzariaStale!()) return new SemanticSearchResult { Ready = false, Error = IndexBuilding };
+            OtzariaLineResult lineResult;
+            try
+            {
+                var lines = Lines(out string? notReady);
+                if (lines == null) return new SemanticSearchResult { Ready = false, Error = notReady ?? IndexBuilding };
+                lineResult = lines.Searcher.Search(vector, new OtzariaLineSearch { K = k, Books = request.BookIds });
+            }
+            catch (Exception e) when (IsOtzariaFailure(e)) { return new SemanticSearchResult { Ready = false, Error = e.Message }; }
             result.SearchMs = sw.Elapsed.TotalMilliseconds;
-            result.Diagnostics = FtsLib.Index.FtsSeforimIndex.LastOtzariaSearchStats?.ToString();
-            foreach (var hit in hits)
+            result.Diagnostics = $"vectors {lineResult.Vectors}, records {lineResult.Records}, unmapped {lineResult.Unmapped}, scanned {lineResult.Scanned}, threads {lineResult.Threads}";
+            foreach (var hit in lineResult.Hits)
             {
                 ids.Add(hit.LineId);
                 result.Results.Add(new FtsHit { LineId = hit.LineId, BookId = hit.BookId, Score = (int)(hit.Score * 1_000_000) });
-                result.Scores.Add((float)hit.Score);
+                result.Scores.Add(hit.Score);
             }
             return WithTexts(result, ids);
         }
@@ -198,9 +263,24 @@ public sealed class SemanticSearcher : IDisposable
         return result;
     }
 
+    /// <summary>What the Otzaria path reports as "not ready" instead of failing the search: the library or its set gone
+    /// or unreadable, a recipe this build does not implement.</summary>
+    private static bool IsOtzariaFailure(Exception e) =>
+        e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or NotSupportedException
+            or VectorSetException or Microsoft.Data.Sqlite.SqliteException;
+
+    /// <summary>The error of a search that waits for its index (the page says the index is being built).</summary>
+    public const string IndexBuilding = "indexBuilding";
+
     public void Dispose()
     {
         _index?.Dispose();
         _model.Dispose();
+        lock (_linesLock) { _otzariaLines?.Dispose(); _otzariaLines = null; }
+        _otzariaSet?.Dispose();
+        _closed.Set();
     }
+
+    /// <summary>Waits until the searcher is disposed (after <see cref="Retire"/>: when its last search ends).</summary>
+    internal bool WaitClosed(TimeSpan timeout) => _closed.Wait(timeout);
 }

@@ -43,6 +43,26 @@ fn main() {
         Some(dir) => Layout::sandbox(&PathBuf::from(dir)),
         None => Layout::real(),
     };
+    // Windows older than 10: setup only uninstalls. With no install at all it says so and stops before anything
+    // is written (no install folder, no setup.log); a silent uninstall then has nothing to do (exit 0). With any
+    // install (products, saved state, uninstall entry or setup copy) it opens on the Manage screen so Uninstall
+    // works; install::apply refuses everything else. On Windows 7 setup.exe itself most likely does not start
+    // (the Rust standard library targets Windows 10; not checked on a Windows 7 machine).
+    let old_windows = install::prereqs::older_than_windows10(&layout);
+    if old_windows && !install::state::anything_installed(&layout) {
+        if flag("--silent") && flag("--uninstall") {
+            std::process::exit(0);
+        }
+        if !flag("--silent") {
+            use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, MB_RIGHT, MB_RTLREADING};
+            let english = i18n::start_in_english(&args, None);
+            let text = install::windows_too_old().text;
+            let message = windows::core::HSTRING::from(if english { text.en } else { text.he });
+            let style = if english { MB_OK | MB_ICONERROR } else { MB_OK | MB_ICONERROR | MB_RTLREADING | MB_RIGHT };
+            unsafe { MessageBoxW(None, &message, windows::core::w!("Klei Kodesh Setup"), style) };
+        }
+        std::process::exit(1);
+    }
     // The app starts setup from its updates folder, which then becomes setup's working
     // directory: a clean install could not delete that folder (os error 32). Work from
     // outside the install folder. Screenshot runs (--shot <relative folder>) keep theirs.
@@ -62,7 +82,8 @@ fn main() {
         std::process::exit(code);
     }
 
-    let result = ui::run(ui::Context { layout, payload, installed, start_in_manage: flag("--manage") || flag("--uninstall") }, english);
+    let result =
+        ui::run(ui::Context { layout, payload, installed, start_in_manage: flag("--manage") || flag("--uninstall"), uninstall_only: old_windows }, english);
     if let Err(e) = result {
         log::line(&format!("ui error: {e}"));
     }

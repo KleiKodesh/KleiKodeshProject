@@ -257,14 +257,34 @@ async function userSpaceChecks({ page, check, waitFor, consoleErrors, hostReleas
   // ── user-space FTS only (not the catalog) ──
   const panelText = () => textOf(page, '.folder-index-panel')
   async function openIndexPanel() {
-    await openRoute(page, '/user-space-search', 'user space search')
-    await waitFor('search page', () => page.evaluate(() => !!document.querySelector('.us-search-page')), 30_000)
-    const labels = [L.he.us.folderIndex.tabIndexes, L.en.us.folderIndex.tabIndexes]
-    const tab = page.locator('.tab-btn').filter({ hasText: new RegExp(labels.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')) })
-    if (!(await tab.count())) await domClick(page.locator([L.he.fts.bar.searchOptions, L.en.fts.bar.searchOptions].map((t) => `.us-search-page button[title="${t}"]`).join(', ')))
-    await waitFor('index tab', async () => (await tab.count()) > 0, 10_000)
-    await domClick(tab)
-    await waitFor('index panel', () => page.evaluate(() => !!document.querySelector('.folder-index-panel')), 15_000)
+    // the first time (no folder index yet) the panel asks where indexes are kept: answered as a user would, the
+    // first row (beside the app, the default); then the panel shows its folders and the add buttons. The question
+    // shows only once the indexes were read (data-loaded); a failed first read (the service still starting) is read
+    // again when the page opens, so the page is opened again.
+    let shown = false
+    for (let attempt = 1; !shown; attempt++) {
+      await openRoute(page, '/user-space-search', 'user space search')
+      await waitFor('search page', () => page.evaluate(() => !!document.querySelector('.us-search-page')), 30_000)
+      const labels = [L.he.us.folderIndex.tabIndexes, L.en.us.folderIndex.tabIndexes]
+      const tab = page.locator('.tab-btn').filter({ hasText: new RegExp(labels.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')) })
+      if (!(await tab.count())) await domClick(page.locator([L.he.fts.bar.searchOptions, L.en.fts.bar.searchOptions].map((t) => `.us-search-page button[title="${t}"]`).join(', ')))
+      await waitFor('index tab', async () => (await tab.count()) > 0, 10_000)
+      await domClick(tab)
+      await waitFor('index panel', () => page.evaluate(() => !!document.querySelector('.folder-index-panel')), 15_000)
+      try {
+        shown = await waitFor('index panel loaded', () => page.evaluate(() =>
+          !document.querySelector('.folder-index-panel[data-loaded]') ? false
+            : document.querySelector('.folder-index-panel .fi-location-choice') ? 'ask'
+              : document.querySelector('.folder-index-panel .fi-browse') ? 'panel' : false), 15_000)
+      } catch (e) {
+        if (attempt >= 3) throw new Error(`${e.message}; panel: ${await panelText()}`)
+      }
+    }
+    if (shown === 'ask') {
+      await domClick(page.locator('.folder-index-panel .fi-location-choice button.option').first())
+      await waitFor('location saved: the panel shows its folders', () => page.evaluate(() =>
+        !document.querySelector('.folder-index-panel .fi-location-choice') && !!document.querySelector('.folder-index-panel .fi-browse')), 15_000)
+    }
   }
 
   await check('FTS only: add the VHD folder in "index management" (catalog untouched)', async () => {

@@ -1,7 +1,8 @@
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.PdfText;
 using global::FastDocView;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
+using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
 
 namespace KitveiHakodesh.Core.UserSpace;
 
@@ -56,7 +57,7 @@ internal static class UserSpaceFolderIndexSearch
             if (request.OcrVariants) AddOcrVariants(terms);
             var options = new SearchOptions(terms)
             {
-                PathPrefixes = pathPrefixes,
+                Books = set.BooksUnder(pathPrefixes),
                 MaxWordDistance = request.MaxWordDistance,
                 RequireOrdered = request.RequireOrdered,
                 ContextWords = request.ContextWords ?? 8,
@@ -487,7 +488,7 @@ internal static class UserSpaceFolderIndexSearch
                 if (!_stamps.TryGetValue(owner.Directory, out stamps))
                 {
                     stamps = new Dictionary<string, string>(StringComparer.Ordinal);
-                    foreach (UserDocumentInfo document in owner.Engine.Index.Documents()) stamps[document.Path] = document.Stamp;
+                    foreach (UserDocumentInfo document in owner.Engine.Documents()) stamps[document.Path] = document.Stamp;
                     _stamps[owner.Directory] = stamps;
                 }
             }

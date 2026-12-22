@@ -1,7 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using KitveiHakodesh.Core.Common;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
+using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
 
 namespace KitveiHakodesh.Core.UserSpace;
 

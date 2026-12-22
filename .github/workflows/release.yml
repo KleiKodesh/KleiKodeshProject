@@ -196,10 +196,21 @@ jobs:
           $install = Join-Path $sandbox 'Install'
           $files = @(Get-ChildItem $install -Recurse -File -ErrorAction SilentlyContinue)
           Write-Host "installed files: $($files.Count)"
-          $required = 'KleiKodesh.vsto', 'KitveiHakodeshService/KitveiHakodeshService.exe', 'KitveiHakodeshService/seforim_search_native.dll', 'KitveiHakodeshService/pdfium.dll', 'KitveiHakodeshService/onnxruntime.dll', 'KitveiHakodesh/pdfjs-dist-res/build/pdf.worker.min.mjs', 'TypingTutor/index.html'   # the folder indexes: native search engine and PDF text (PDFium); semantic search's query model runtime
+          $required = 'KleiKodesh.vsto', 'KitveiHakodeshService/KitveiHakodeshService.exe', 'KitveiHakodeshService/seforim_search_native.dll', 'KitveiHakodeshService/pdfium.dll', 'KitveiHakodeshService/onnxruntime.dll', 'KitveiHakodeshService/vcruntime140.dll', 'KitveiHakodeshService/vcruntime140_1.dll', 'KitveiHakodeshService/msvcp140.dll', 'KitveiHakodeshService/vcomp140.dll', 'KitveiHakodesh/pdfjs-dist-res/build/pdf.worker.min.mjs', 'TypingTutor/index.html'   # the folder indexes: native search engine (+ the Visual C++ runtime it ships with) and PDF text (PDFium); semantic search's query model runtime
           $missing = $required | Where-Object { -not (Test-Path (Join-Path $install $_)) }
           Get-ChildItem (Join-Path $sandbox 'StartMenu') -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "start menu: $($_.Name)" }
           if ($p.ExitCode -ne 0 -or $missing) { throw "test install failed; missing: $($missing -join ', ')" }
+
+      # Installed and portable: every native file finds its imports in Windows or beside it, so the app needs
+      # no Visual C++ redistributable on the PC, Windows 10 or later (root CLAUDE.md, "Native DLLs ship beside the app").
+      - name: Native DLLs ship their runtime
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem Build/releases -Filter 'KitveiHakodeshPortable-*.zip' | Select-Object -First 1
+          $portable = Join-Path $env:RUNNER_TEMP 'portable-check'
+          Expand-Archive $zip.FullName $portable -Force
+          python -I -X utf8 .github/scripts/check_native_imports.py (Join-Path $env:RUNNER_TEMP 'setup-sandbox/Install') $portable
+          if ($LASTEXITCODE -ne 0) { throw 'a native file imports a DLL that is neither Windows nor shipped beside it' }
 
       - name: Release text
         shell: pwsh

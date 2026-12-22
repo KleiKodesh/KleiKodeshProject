@@ -16,6 +16,10 @@ jobs:
         with: { dotnet-version: '10.0.x' }
       - name: Build the service (Debug)
         run: dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService -c Debug -v q -nologo
+      # The engine DLL and every other native file in the service's output find their imports in Windows or
+      # beside them: the Visual C++ runtime ships app-local (root CLAUDE.md, "Native DLLs ship beside the app").
+      - name: Native DLLs ship their runtime (Debug output)
+        run: python -I -X utf8 .github/scripts/check_native_imports.py KitveiHakodesh/CSharpBackend/KitveiHakodeshService/bin/Debug
       # Quick selftests on synthetic files (seconds): user notes shared with Otzaria, library-switch merge, semantic catalog parity with the engine's Dart reader.
       - name: User notes selftests
         shell: bash
@@ -25,8 +29,19 @@ jobs:
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --shared-data-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --line-phrase-selftest KitveiHakodesh/vue-frontend/src/utils/searchPhrase.cases.json
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --semantic-pack-selftest
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --combined-search-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --semantic-catalog-parity
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fastdocview-replace-undo-selftest
+      # The full-text index on small synthetic libraries: book order, scopes, notes books, and the index folder shared
+      # with a second process (the engine's update lock, a reset in place, another library's commit, read-only).
+      - name: Full-text index selftests
+        if: ${{ !cancelled() }}   # independent of the step above: its failure must not hide these
+        shell: bash
+        run: |
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --index-order-selftest
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fts-scope-selftest
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --notesbook-selftest
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fts-shared-selftest
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - name: Type check the frontend

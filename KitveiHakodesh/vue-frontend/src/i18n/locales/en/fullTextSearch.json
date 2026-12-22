@@ -112,9 +112,8 @@
       "otzariaNeedsAppUpdate": "Otzaria now searches by meaning with a newer model. Update this app to use it."
     },
     "unsupported": {
-      "otzariaLibrary": "Semantic search needs a Zayit or Pardes library (Otzaria's vectors are not supported yet).",
-      "noLibraryRelease": "This library has no release stamp, so no vectors can be matched to it.",
-      "noFullTextIndex": "Otzaria's semantic search runs over the full-text index; build it first."
+      "otzariaLibrary": "The version of this Otzaria library cannot be read. If Otzaria is updating it now, try again in a moment; otherwise update the library in Otzaria.",
+      "noLibraryRelease": "This library has no release stamp, so no vectors can be matched to it."
     },
     "download": "Download ({size})",
     "update": "Update ({size})",
@@ -124,6 +123,25 @@
     "checking": "Checking for a download...",
     "removeConfirm": "Remove semantic search? This deletes its files ({size}). You can download it again later.",
     "removed": "Removed, {size} freed",
+    "folder": {
+      "button": "Install from a folder…",
+      "help": "No internet? Prepare a folder on another computer with Otzaria's mirror tool, bring it on a drive, and install the vectors from it here.",
+      "plan": "This folder has {n} release(s) for this library, {size} in all (model {model}).",
+      "upToDate": "The vectors from this folder are already installed.",
+      "install": "Install ({size})",
+      "error": {
+        "noMirror": "This folder is not an Otzaria mirror (no otzaria-mirror-api.json at its root). Prepare it with Otzaria's mirror tool.",
+        "noVectorsForVersion": "This folder has no vectors for this library's version. Prepare it again with Otzaria's mirror tool.",
+        "needsAppUpdate": "These vectors are in a newer format than this app reads. Update the app.",
+        "olderFormat": "These vectors are in Otzaria's earlier format (OXV), not the current keyed format. Prepare the folder again with a current Otzaria mirror tool.",
+        "noSpace": "Not enough free disk space for these vectors.",
+        "busy": "Another install of these vectors is running. Try again when it ends.",
+        "notOtzariaLibrary": "Installing vectors from a folder needs an Otzaria library.",
+        "noLibrary": "No library is installed.",
+        "tandem": "Not installed: the target is a folder another app (Otzaria, Pardes or Zayit) keeps its own files in.",
+        "failed": "The install failed: {error}"
+      }
+    },
     "phase": {
       "idle": "",
       "listing": "Checking…",
@@ -136,7 +154,8 @@
       "cancelled": "Cancelled",
       "uptodate": "Up to date",
       "removed": "Removed",
-      "none": "No pack for this library release"
+      "none": "No pack for this library release",
+      "busyElsewhere": "Waiting for the download running in another window of the app…"
     },
     "consent": "Send my grades to Pardes's feedback service",
     "send": "Send now ({n})",
@@ -150,5 +169,9 @@
     "consentAsk": "Help improve semantic search: send the grades you give results to Pardes's feedback service? (You can change this in the search options.)",
     "consentYes": "Yes, send",
     "consentNo": "No"
+  },
+  "combined": {
+    "mode": "Words and meaning together (one list)",
+    "modeHint": "The full-text results and the search by meaning in one list: lines found by both first. Uses whatever search by meaning this app has now."
   }
 }

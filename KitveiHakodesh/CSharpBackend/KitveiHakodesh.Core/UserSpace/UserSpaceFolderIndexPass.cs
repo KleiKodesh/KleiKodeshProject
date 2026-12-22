@@ -1,7 +1,8 @@
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.FastDocView;
 using KitveiHakodesh.Core.LocalFiles;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
+using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
 
 namespace KitveiHakodesh.Core.UserSpace;
 
@@ -45,7 +46,7 @@ internal static class UserSpaceFolderIndexPass
         // an indexed folder inside this one was removed: list the whole folder so its files move in (the caller holds the write gate)
         if (Interlocked.Exchange(ref entry.RelistRequested, 0) == 1) meta.Marker = null;
         var stamps = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (UserDocumentInfo document in entry.Engine.Index.Documents()) stamps[document.Path] = document.Stamp;
+        foreach (UserDocumentInfo document in entry.Engine.Documents()) stamps[document.Path] = document.Stamp;
 
         List<string> candidates;
         List<string> deleted;
@@ -88,10 +89,10 @@ internal static class UserSpaceFolderIndexPass
         bool wroteAnything = false;
         // counted as files go in and out, not listed: Documents() returns every document (per commit that grows quadratic)
         int documents = stamps.Count;
-        SeforimIndexWriter? writer = null;
+        UserSpaceWriter? writer = null;
         int sinceCommit = 0;
         DateTime lastCommit = DateTime.UtcNow;
-        SeforimIndexWriter Writer() => writer ??= entry.Engine.Index.OpenWriter(0, threads: Math.Clamp(Environment.ProcessorCount / 2, 1, 2), lowPriority: true);
+        UserSpaceWriter Writer() => writer ??= entry.Engine.OpenWriter(0, threads: Math.Clamp(Environment.ProcessorCount / 2, 1, 2), lowPriority: true);
         void CommitIfDue(bool force)
         {
             if (writer is null || sinceCommit == 0) return;
@@ -169,7 +170,7 @@ internal static class UserSpaceFolderIndexPass
             CommitIfDue(force: true);
             if (writer is not null)
             {
-                SeforimIndexWriter closing = writer;
+                UserSpaceWriter closing = writer;
                 writer = null;
                 closing.Dispose();
             }
@@ -205,7 +206,7 @@ internal static class UserSpaceFolderIndexPass
 
     /// <summary>Indexes one new or changed file; false when it is unchanged (or gone).</summary>
     private static bool IndexFile(UserSpaceFolderIndexEntry entry, string path, Dictionary<string, string> stamps, HashSet<string> waitingPdfs,
-        Func<SeforimIndexWriter> writer, CancellationToken token)
+        Func<UserSpaceWriter> writer, CancellationToken token)
     {
         var file = new FileInfo(path);
         if (!file.Exists) return false;

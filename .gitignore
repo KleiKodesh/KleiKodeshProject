@@ -6,6 +6,8 @@ Build/releases/
 # 7 MB of binary that must never land in history as a second blob.
 **/HebrewBooksCatalog.db
 *.exe
+# The Visual C++ runtime DLLs fetched with the search engine (KitveiHakodesh.Core.csproj, FetchEngineVcRuntime)
+KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/EngineVcRuntime/
 
 # Personal task list — not shared
 todo.txt

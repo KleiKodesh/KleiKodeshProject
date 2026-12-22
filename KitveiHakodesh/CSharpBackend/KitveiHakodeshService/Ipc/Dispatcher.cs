@@ -972,12 +972,27 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(semantic.Library.Progress));
                 case "semanticCancelInstall":
                     semantic.CancelInstall();
-                    return RpcResponse.Ok(MsgPack.Ser(semantic.Library.Progress));
+                    return RpcResponse.Ok(MsgPack.Ser(semantic.Progress));
                 case "semanticPickFolder":
                 {
                     string? folder = await global::KitveiHakodesh.Core.LocalFiles.NativeFolderPicker.PickAsync("Semantic search pack folder");
                     if (folder != null) global::KitveiHakodesh.Core.SemanticSearch.SemanticSearchLibrary.SetFolder(folder);
                     return RpcResponse.Ok(MsgPack.Ser(semantic.Status()));
+                }
+                case "semanticFolderCheck":
+                {
+                    // The folder picker, then the engine's check-only plan of the folder (the page shows it before installing).
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SemanticSearch.SemanticFolderArgs>(req.Args);
+                    string? folder = string.IsNullOrEmpty(a?.MirrorDir)
+                        ? await global::KitveiHakodesh.Core.LocalFiles.NativeFolderPicker.PickAsync("Semantic vectors folder (Otzaria mirror)")
+                        : a!.MirrorDir;
+                    if (folder == null) return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.SemanticSearch.SemanticFolderPlan()));
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => semantic.CheckFolder(folder, ct), ct)));
+                }
+                case "semanticFolderInstall":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SemanticSearch.SemanticFolderArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(semantic.StartFolderInstall(a?.MirrorDir ?? "")));
                 }
                 case "semanticRemove":
                 {
@@ -2294,6 +2309,20 @@ public sealed class Dispatcher(
                     chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct, a.ResumeAfterLineId,
                     selection: a.Selection, atBookIds: a.AtBookIds,
                     searchedScopes: a.SearchedScopes, skipPositions: a.SkipPositions);
+                return true;
+            }
+
+            // Combined search (words and meaning, one list): the full-text stream above and the search by meaning on the
+            // app's current semantic source, merged in Core SemanticSearch.CombinedSearch; frames as ftsSearchStream's.
+            case "combinedSearchStream":
+            {
+                IdleMemoryTrimmer.Touch();
+                var a = MsgPack.De<FtsSearchStreamArgs>(req.Args);
+                await global::KitveiHakodesh.Core.SemanticSearch.CombinedSearch.StreamAsync(a.Query ?? "", a.Selection, a.AtBookIds,
+                    semantic.Search,
+                    emit => fts.StreamSearch(a.Query ?? "", a.MaxWordDistance, a.RequireOrdered, a.ContextWords, emit, ct,
+                        selection: a.Selection, atBookIds: a.AtBookIds),
+                    chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct);
                 return true;
             }
 

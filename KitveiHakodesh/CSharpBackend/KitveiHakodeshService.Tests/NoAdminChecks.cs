@@ -164,6 +164,7 @@ internal static class NoAdminChecks
         }
 
         RunUserSpaceMovedInAndFailed(Path.GetFullPath(scratch));
+        RunUserSpaceOldLayoutCheck(Path.GetFullPath(scratch));
         RunFingerprintCheck(Path.GetFullPath(scratch));
         RunFormatUpgradeCheck(Path.GetFullPath(scratch));
 
@@ -294,11 +295,11 @@ internal static class NoAdminChecks
         File.SetCreationTimeUtc(first, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
         File.SetLastWriteTimeUtc(first, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
 
-        SeforimSearch.Engine.NativeAbi.UseMessagePack();
-        using var engine = SeforimSearch.Engine.UserSpaceIndex.Create(Path.Combine(indexDir, "engine"));
+        global::KitveiHakodesh.Search.NativeAbi.UseMessagePack();
+        using var engine = global::KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch.UserSpaceIndex.Create(Path.Combine(indexDir, "engine"));
         var meta = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexMeta { Folder = folder };
         var entry = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexEntry(folder, indexDir, engine, meta);
-        bool Holds(string name) => engine.Index.Documents().Any(doc => doc.Path.EndsWith(name, StringComparison.OrdinalIgnoreCase));
+        bool Holds(string name) => engine.Documents().Any(doc => doc.Path.EndsWith(name, StringComparison.OrdinalIgnoreCase));
         int Pass()
         {
             global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPass.Run(entry, Array.Empty<string>(), () => { }, _ => true, CancellationToken.None);
@@ -337,6 +338,36 @@ internal static class NoAdminChecks
         else Console.WriteLine("  note the broken docx indexed without failing: FailedFiles retry not exercised");
     }
 
+    /// <summary>A folder index written before the documents registry moved into the app's commit payload (engine 3ff5dd2:
+    /// lines, no registry in the payload) is rebuilt on open with no user action: the new index is empty and the meta's change
+    /// marker is cleared, so the next pass indexes every file again; a second open keeps it.</summary>
+    private static void RunUserSpaceOldLayoutCheck(string scratch)
+    {
+        string directory = Path.Combine(scratch, "userspace-old-layout");
+        if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        string engineDir = global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPaths.EngineDirectory(directory);
+        global::KitveiHakodesh.Search.NativeAbi.UseMessagePack();
+        using (var old = global::KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch.UserSpaceIndex.Create(engineDir))
+        using (var raw = old.Index.OpenWriter(32L << 20, 1))
+        {
+            long id = global::KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch.UserSpaceIndex.IdBase + 7;
+            raw.Add(new global::KitveiHakodesh.Search.LineDocument { LineId = id, Position = id, BookId = id - 7, Text = "alpha beta" });
+            raw.Commit();
+        }
+        var meta = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexMeta
+        {
+            Folder = Path.Combine(scratch, "userspace"),
+            Marker = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderChangeMarker { UtcMs = 1 },
+            LastPassUtcMs = 1,
+        };
+        using (var engine = global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexes.OpenOrRebuild(directory, meta))
+            Check(engine.Documents().Count == 0 && engine.Index.GetInfo().NumLines == 0 && meta.Marker is null && meta.LastPassUtcMs == 0,
+                "user space: an index of the older layout is rebuilt empty and its folder is listed again");
+        meta.Marker = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderChangeMarker { UtcMs = 2 };
+        using (var engine = global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexes.OpenOrRebuild(directory, meta))
+            Check(meta.Marker is not null, "user space: the rebuilt index opens plainly (no second rebuild)");
+    }
+
     /// <summary>DbFileFingerprint: FSCTL_READ_FILE_USN_DATA on a file handle (documented as needing no administrator rights).</summary>
     /// <summary>The shared file index written by an older format (8: no "parent" term) is started over once on open: the old
     /// documents, USN cursors and walk state go, the new stamp is written, search works, and a second open keeps it.</summary>
@@ -348,7 +379,7 @@ internal static class NoAdminChecks
         Directory.CreateDirectory(engineDir);
         // a format-8 index: the schema without the "parent" field, one document, stamped "local-files-format=8"
         string oldSchema = string.Join("\n", LocalFileIndex.EngineSchemaSpec.Split('\n').Where(l => !l.Contains("\"parent\"", StringComparison.Ordinal)));
-        using (var old = SeforimSearch.Engine.DocumentsIndex.Create(engineDir, oldSchema))
+        using (var old = global::KitveiHakodesh.Search.DocumentsIndex.Create(engineDir, oldSchema))
         using (var writer = old.OpenWriter(32L << 20, 1))
         {
             writer.Add(new[] { new[] { new KeyValuePair<string, object?>("path", @"c:\old\stalefmtfile.pdf"), new KeyValuePair<string, object?>("date", 1L) } });
@@ -362,7 +393,7 @@ internal static class NoAdminChecks
         {
             Check(index.Count() == 0, $"format 8 -> 9: the old documents are gone ({index.Count()})");
             Check(!File.Exists(cursor) && !File.Exists(walkState), "format 8 -> 9: the old USN cursor and walk state are gone (every drive is crawled afresh)");
-            using (var reopened = SeforimSearch.Engine.DocumentsIndex.Open(engineDir))
+            using (var reopened = global::KitveiHakodesh.Search.DocumentsIndex.Open(engineDir))
                 Check(reopened.Info().Payload == LocalFileIndex.EnginePayload, $"format 8 -> 9: stamped {reopened.Info().Payload}");
             index.AddOrUpdate(@"C:\new\freshfmtfile.pdf");
             Check(index.Search("freshfmtfile", null, 10, out int found).Count == 1 && found == 1, "format 8 -> 9: search works on the new index");

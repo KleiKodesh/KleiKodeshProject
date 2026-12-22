@@ -2,14 +2,15 @@ using KitveiHakodesh.Core.SeforimDbFullTextSearch;
 using KitveiHakodesh.Core.SemanticSearch;
 
 /// <summary>
-/// End to end on an Otzaria library (CI: semantic-search-check.yml, job otzaria): builds the full-text index,
-/// installs Otzaria's model and the vectors of the library's version the way the app does, then searches.
+/// End to end on an Otzaria library (CI: semantic-search-check.yml, job otzaria): installs Otzaria's model and the
+/// vectors of the library's version the way the app does, then searches. No full-text index: the search keys the
+/// library itself (its own chunk-key store, built on the first search).
 /// </summary>
 static class OtzariaCheck
 {
-    public static async Task<int> Run(OtzariaSemanticModel? model, string dbPath, string indexDir, string queriesFile, string? extraLibrary = null)
+    public static async Task<int> Run(OtzariaSemanticModel? model, string dbPath, string queriesFile, string? extraLibrary = null)
     {
-        // An extra library makes the index a merged one (the path users with added libraries take).
+        // An extra library configured (the path users with added libraries take): Otzaria's vectors cover the main one only.
         if (extraLibrary != null) Console.WriteLine($"extra library slot {KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibraries.Add(extraLibrary, "extra").Slot}");
         int failures = 0;
         void Fail(string what) { failures++; Console.WriteLine("FAIL " + what); }
@@ -17,23 +18,9 @@ static class OtzariaCheck
         Console.WriteLine($"library version {OtzariaSemanticPack.LibraryVersion(dbPath)}, otzaria library: {SemanticSearchLibrary.IsOtzariaLibrary(dbPath)}");
         if (!SemanticSearchLibrary.IsOtzariaLibrary(dbPath)) { Fail("not seen as an Otzaria library"); return 1; }
 
-        var fts = new SeforimDbFtsIndexCoordinator(dbPath, indexDir, false,
-            (level, msg, ex) => Console.WriteLine($"  [fts {level}] {msg} {ex?.Message}"));
-        fts.EnsureIndexing();
-        double lastPct = -10;
-        while (true)
-        {
-            var st = fts.Status();
-            if (st.IsReady && !st.IsIndexing) break;
-            if (st.Failed) { Fail("index build failed"); return 1; }
-            if (st.Percentage - lastPct >= 10) { lastPct = st.Percentage; Console.WriteLine($"  index {st.Percentage:F0}% ({sw.Elapsed.TotalMinutes:F1} min)"); }
-            await Task.Delay(2000);
-        }
-        Console.WriteLine($"index ready ({sw.Elapsed.TotalMinutes:F1} min)");
-
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh-check");
-        var lib = new SemanticSearchLibrary(http, () => fts);
+        var lib = new SemanticSearchLibrary(http);
         // null: the app's own choice and download (standalone: where the app keeps its files); a model: tandem, as Otzaria leaves it.
         bool appChoice = model == null;
         model ??= OtzariaSemanticModel.Preferred;
@@ -81,13 +68,22 @@ static class OtzariaCheck
         var times = new List<double>();
         foreach (string q in File.ReadAllLines(queriesFile).Take(20).SelectMany(q => new[] { q, q }))
         {
+            if (times.Count == 0)
+            {
+                // The first search starts the chunk-key build (the app's own store, in the background): wait for it as the page does.
+                var keys = System.Diagnostics.Stopwatch.StartNew();
+                while (lib.Search(dbPath, new SemanticSearchRequest { Query = q, Count = 150 }) is { Ready: false, Error: SemanticSearcher.IndexBuilding }
+                       && keys.Elapsed < TimeSpan.FromMinutes(30))
+                    await Task.Delay(2000);
+                Console.WriteLine($"chunk keys ready ({keys.Elapsed.TotalMinutes:F1} min)");
+            }
             var t = System.Diagnostics.Stopwatch.StartNew();
             var r = lib.Search(dbPath, new SemanticSearchRequest { Query = q, Count = 150 });
             t.Stop();
             if (!r.Ready) { Fail("search not ready: " + r.Error); break; }
             times.Add(t.Elapsed.TotalMilliseconds);
             if (r.Results.Count == 0) empty++;
-            Console.WriteLine($"  query {times.Count}: {r.Results.Count} hits, embed {r.EmbedMs:F0} ms, search {r.SearchMs:F0} ms, total {t.Elapsed.TotalMilliseconds:F0} ms; {FtsLib.Index.FtsSeforimIndex.LastOtzariaSearchStats}");
+            Console.WriteLine($"  query {times.Count}: {r.Results.Count} hits, embed {r.EmbedMs:F0} ms, search {r.SearchMs:F0} ms, total {t.Elapsed.TotalMilliseconds:F0} ms; {r.Diagnostics}");
         }
         if (empty > 0) Fail($"{empty} queries with no hits");
         // Every query is asked twice: a new one must be fast too, not only its repeat.
@@ -97,7 +93,6 @@ static class OtzariaCheck
             if (own.Count > 0) Console.WriteLine($"{name}: median {own[own.Count / 2]:F0} ms, slowest {own[^1]:F0} ms");
         }
         SelfCheck(lib, dbPath, Fail);
-        fts.Shutdown();
         Console.WriteLine(failures == 0 ? "ALL OK" : $"{failures} FAILED");
         return failures == 0 ? 0 : 1;
     }

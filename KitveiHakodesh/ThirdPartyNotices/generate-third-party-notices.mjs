@@ -287,7 +287,9 @@ function nugetPackages() {
 
 // ---- Cargo (the setup exe) ----------------------------------------------------------------
 
-function cargoPackages(manifestRel = 'Build/installer-rs/Cargo.toml', label = 'Setup program', onlyMember = null) {
+// skipUnder: crates whose source is under this folder (relative to the root) are not listed; their own notice is a
+// curated entry (the crates they use still are).
+function cargoPackages(manifestRel = 'Build/installer-rs/Cargo.toml', label = 'Setup program', onlyMember = null, skipUnder = null) {
   const manifest = path.join(root, manifestRel)
   if (!fs.existsSync(manifest)) return []
   let meta
@@ -315,6 +317,11 @@ function cargoPackages(manifestRel = 'Build/installer-rs/Cargo.toml', label = 'S
     if (meta.workspace_members.includes(id)) continue
     const p = byId.get(id)
     const dir = path.dirname(p.manifest_path)
+    if (skipUnder) {
+      // inside the folder: a relative path that does not climb out (another drive gives an absolute one: outside)
+      const rel = path.relative(path.join(root, skipUnder), dir)
+      if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) continue
+    }
     const name = `${p.name} ${p.version}`
     const files = licenseFilesIn(dir)
     if (p.license_file) files.push(path.join(dir, p.license_file))
@@ -360,8 +367,9 @@ sections.push({ title: 'npm packages (the app interface)', entries: npm })
 sections.push({ title: 'NuGet packages (the service, the app window and the Word add-in)', entries: nugetPackages() })
 const cargo = cargoPackages()
 if (cargo.length) sections.push({ title: 'Rust crates (the setup program)', entries: cargo })
-// The search engine of the user-space folder indexes (submodule; its native library is built from engine-ffi).
-const engineCargo = cargoPackages('KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/Cargo.toml', 'Folder search engine', 'engine-ffi')
+// The search engine of the user-space folder indexes (submodule; its native library is the crate seforim-engine).
+const engineCargo = cargoPackages('KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/Cargo.toml', 'Folder search engine', 'seforim-engine',
+  'KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/engine/SeforimSemanticSearch')
 if (engineCargo.length) sections.push({ title: 'Rust crates (the folder search engine, seforim_search_native.dll)', entries: engineCargo })
 
 const rule = '='.repeat(78)

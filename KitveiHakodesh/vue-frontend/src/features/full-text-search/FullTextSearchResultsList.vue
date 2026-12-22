@@ -69,15 +69,17 @@ const SEARCH_ERROR_MESSAGES: Record<SearchFailReason, string> = {
 }
 const settingsStore = useSettingsStore()
 
+/** Search by meaning alone grades its rows (a combined list is not graded: its lines are not all the model's). */
+const gradesShown = computed(() => settingsStore.searchSemantic && !settingsStore.searchCombined)
 // Semantic mode: the grades given for this query, shown on the rows' grade buttons.
 const semanticGradeOf = ref(new Map<number, number>())
-watch(() => [settingsStore.searchSemantic, props.searchQuery, props.resultsGeneration] as const, async ([semantic, q]) => {
+watch(() => [gradesShown.value, props.searchQuery, props.resultsGeneration] as const, async ([semantic, q]) => {
   semanticGradeOf.value = new Map()
   if (semantic && q) semanticGradeOf.value = await semanticGrades(q).catch(() => new Map<number, number>())
 }, { immediate: true })
 // Sending grades is off until the user agrees: asked once, on the first semantic results (user, 2026-12-08).
 const askConsent = ref(false)
-watch(() => settingsStore.searchSemantic && props.results.length > 0 && props.resultsVersion >= 0, async (show) => {
+watch(() => gradesShown.value && props.results.length > 0 && props.resultsVersion >= 0, async (show) => {
   if (!show || askConsent.value) return
   const s = await semanticStatus().catch(() => null)
   askConsent.value = !!s && !s.feedback.asked
@@ -472,7 +474,7 @@ defineExpose({
       <span v-else-if="hasSearched && !loadedCount" class="empty-msg ui-chrome">{{ $t('fullTextSearch.noResults') }}</span>
     </div>
     <template v-else>
-      <div v-if="askConsent && settingsStore.searchSemantic" class="semantic-consent ui-chrome">
+      <div v-if="askConsent && gradesShown" class="semantic-consent ui-chrome">
         <span>{{ $t('fullTextSearch.semantic.consentAsk') }}</span>
         <button @click="answerConsent(true)">{{ $t('fullTextSearch.semantic.consentYes') }}</button>
         <button @click="answerConsent(false)">{{ $t('fullTextSearch.semantic.consentNo') }}</button>
@@ -511,7 +513,7 @@ defineExpose({
           >
             <template #actions>
               <SemanticGradeButtons
-                v-if="settingsStore.searchSemantic"
+                v-if="gradesShown"
                 :query="searchQuery"
                 :line-id="shownResults[index]!.lineId"
                 :book-id="shownResults[index]!.bookId"

@@ -87,11 +87,6 @@ pub trait Reporter: Send {
     fn progress(&self, fraction: f32);
     /// Programs that must close. True = close them and continue; false = stop.
     fn confirm_close(&self, apps: &[RunningApp]) -> bool;
-    /// The Visual C++ runtime is missing, so searching in the books will not work. True = open
-    /// Microsoft's download, then ask again; false = go on. Silent mode has nobody to tell.
-    fn offer_vc_runtime(&self) -> bool {
-        false
-    }
     /// May the service steps show the admin (UAC) prompt? Silent mode says no: nobody may be
     /// there to answer it (first sign-in, a user without the admin password), and the prompt
     /// waits forever. Without the registration the app offers it once at first launch (one
@@ -144,6 +139,12 @@ pub fn run(layout: &Layout, payload: Option<&Payload>, request: &Request, report
 
 fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter: &dyn Reporter) -> Result<(), Failure> {
     let wanted = &request.products;
+    // Before anything changes on disk (a clean install removes the previous one first): Windows 10 or later only.
+    // On older Windows setup only uninstalls (Action::Uninstall never comes here); install, update, Modify and
+    // Repair all stop here.
+    if prereqs::older_than_windows10(layout) {
+        return Err(windows_too_old());
+    }
     // A cleanup an earlier uninstall left for the next sign-in must not touch this install.
     // Cancelled first: the clean step and the leftover sweep below schedule their own.
     crate::system::cleanup::cancel(layout);
@@ -196,6 +197,7 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
         settings.save(layout).map_err(|e| Failure::new(Text::new("שמירת אפשרויות התוסף נכשלה.", "Saving the add-in options failed."), e.to_string()))?;
     }
     if core_before && !core {
+        pdf_shell::move_aside(layout); // Explorer may hold the PDF DLL; gone at next sign-in then
         remove_core_files(layout);
     }
     reporter.progress(0.85);
@@ -207,10 +209,11 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
         if !service::ensure_registered(layout, repair) {
             crate::log::line("service registration declined or failed; the apps will start it themselves");
         }
-    } else if core && kitvei_before {
+    } else if kitvei_before && !kitvei {
+        // Also when the add-in goes too (no core files left): the service must not stay registered to deleted files.
         reporter.step(Text::new("מסיר את כתבי הקודש", "Removing Kitvei Hakodesh"));
         remove_service(layout, reporter);
-        if request.delete_kitvei_files {
+        if core && request.delete_kitvei_files {
             pdf_shell::move_aside(layout); // Explorer may hold the PDF DLL; gone at next sign-in then
             payload::delete_kitvei_files(&layout.install_dir);
         }
@@ -220,6 +223,11 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
     finish(layout, payload, wanted, request.options.english)?;
     reporter.progress(1.0);
     Ok(())
+}
+
+/// The message for Windows older than 10 (setup's window, and `main` before it writes anything).
+pub fn windows_too_old() -> Failure {
+    Failure::new(Text::new("התוכנה דורשת Windows 10 ומעלה.", "This software requires Windows 10 or later."), "windows older than 10")
 }
 
 /// Clean install, first half: everything the previous install left goes - registrations,
@@ -398,13 +406,6 @@ fn check_prerequisites(layout: &Layout, wanted: &HashSet<Product>, reporter: &dy
     }
     if wanted.contains(&Product::TypingTutor) && edge_app::edge_exe().is_none() {
         return Err(Failure::new(Text::new("ההקלדה העיוורת דורשת את Microsoft Edge.", "Touch Typing needs Microsoft Edge."), "edge missing"));
-    }
-    // Told, never stopped for: everything but the search works without it.
-    if wanted.contains(&Product::KitveiApp) && !prereqs::vc_runtime_installed() {
-        crate::log::line("Visual C++ runtime missing: searching in the books needs it");
-        while reporter.offer_vc_runtime() {
-            prereqs::open_page(prereqs::VC_RUNTIME_DOWNLOAD);
-        }
     }
     Ok(())
 }

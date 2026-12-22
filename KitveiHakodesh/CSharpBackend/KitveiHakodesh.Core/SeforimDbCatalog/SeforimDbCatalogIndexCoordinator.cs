@@ -423,9 +423,10 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             {
                 if (string.Equals(e.GetType().Name, "LockObtainFailedException", StringComparison.Ordinal))
                     return true;
-                // The engine's index writer lock is held by another writer.
-                if (e is SeforimSearch.Engine.SeforimEngineException
-                    && (e.Message.Contains("LockBusy", StringComparison.Ordinal) || e.Message.Contains("Lockfile", StringComparison.OrdinalIgnoreCase)))
+                // The engine's index writer lock is held by another writer, or (engine ABI 70) its update lock / open lock is
+                // held by another handle or process ("busy: ...").
+                if (e is KitveiHakodesh.Search.SeforimEngineException engineError
+                    && (engineError.IsBusy || e.Message.Contains("LockBusy", StringComparison.Ordinal) || e.Message.Contains("Lockfile", StringComparison.OrdinalIgnoreCase)))
                     return true;
                 // Windows refuses to delete an index file another process (or a mapping) holds.
                 if (e is UnauthorizedAccessException) return true;

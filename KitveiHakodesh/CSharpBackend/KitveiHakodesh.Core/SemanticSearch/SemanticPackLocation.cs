@@ -2,7 +2,7 @@ using System.Text.Json;
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.Settings;
 using MessagePack;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Semantic.Pardes;
 
 namespace KitveiHakodesh.Core.SemanticSearch;
 
@@ -199,7 +199,9 @@ public static class SemanticPackLocation
             s.Fits = dbRelease.Length > 0;
         }
         catch (Exception e) when (e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException
-                                      or InvalidOperationException or SeforimEngineException)
+                                      or InvalidOperationException
+                                      // a damaged or foreign index read by the C# Lucene reader (checked casts, bounds)
+                                      or OverflowException or ArgumentException or NotSupportedException or IndexOutOfRangeException)
         {
             s.Problem = e.Message;
         }

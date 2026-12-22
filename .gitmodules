@@ -15,7 +15,7 @@
 	url = https://github.com/KleiKodesh/pdf.js.git
 [submodule "KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine"]
 	path = KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
-	url = https://github.com/KleiKodesh/SeforimLibrarySearchEngine.git
+	url = https://github.com/Otzaria/SeforimSearchEngine.git
 [submodule "KleiKodeshVsto/MsWordPatch"]
 	path = KleiKodeshVsto/MsWordPatch
 	url = https://github.com/KleiKodesh/MsWordPatch.git

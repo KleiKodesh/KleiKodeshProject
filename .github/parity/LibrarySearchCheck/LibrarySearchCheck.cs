@@ -146,7 +146,7 @@ static class LibrarySearchCheck
             foreach (string q in new[] { "יוסף", "כי ביצחק", "ביצחק", "אברהם", "ויאמר", "יעקב" })
             {
                 var candidates = engine.SubstringCandidates(q, ranges);
-                var scan = SeforimDbLineTextScan.ScanRanges(queries, ranges, 0, q);
+                var scan = SeforimDbLineTextScan.ScanRanges(queries, ranges, 0, new SeforimDbLineTextScan.Matcher(SeforimDbLineTextScan.PhraseWords(q)), CancellationToken.None);
                 if (candidates == null) { Console.WriteLine($"INBOOK {q,-10} | candidates: not answered (direct read) | direct scan {scan.Count} lines"); continue; }
                 var have = new HashSet<int>(candidates.Select(x => x.LineIndex));
                 int missing = scan.Count(h => !have.Contains(h.LineIndex));

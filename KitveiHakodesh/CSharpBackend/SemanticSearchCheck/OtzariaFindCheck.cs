@@ -14,10 +14,16 @@ static class OtzariaFindCheck
         // The API leg is only the reference: logged in, so the shared runner address's anonymous limit cannot fail it.
         using var apiHttp = new HttpClient(new ApiToken(token));
         apiHttp.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh/1.0");
+        // One read of the feed (its ten newest releases), used by the lookup and by this check alike: a version the feed
+        // names must be found by the feed path; when Otzaria publishes many releases at once, a model's versions can
+        // all drop out of it (then only the API finds them, as the app's FindAsync does).
+        var feedTags = await OtzariaSemanticPack.FeedLibraryTagsAsync(feedHttp, default);
+        if (feedTags.Count == 0) { Console.WriteLine("FAIL the release feed names no library tag (feed format changed?)"); return 1; }
+        int inFeed = 0;
         foreach (int v in versions)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var feed = await OtzariaSemanticPack.FindFromFeedAsync(feedHttp, v, model, default);
+            var feed = await OtzariaSemanticPack.FindFromFeedAsync(feedHttp, feedTags, v, model, default);
             long feedMs = sw.ElapsedMilliseconds;
             sw.Restart();
             var api = await OtzariaSemanticPack.FindFromApiAsync(apiHttp, v, model, default);
@@ -26,7 +32,10 @@ static class OtzariaFindCheck
             Console.WriteLine($"v{v} api  ({apiMs} ms): {Describe(api)}");
             if (api == null) { failures++; Console.WriteLine($"FAIL v{v}: the API reference found nothing"); continue; }
             // The feed lists the ten newest releases only; an older one comes from the API.
-            if (feed == null) { Console.WriteLine($"v{v}: no longer in the feed, found by the API"); continue; }
+            bool listed = feedTags.ContainsKey(v);
+            if (listed) inFeed++;
+            if (feed == null && listed) { failures++; Console.WriteLine($"FAIL v{v}: the feed names {string.Join(", ", feedTags[v])}, the feed path found nothing"); continue; }
+            if (feed == null) { Console.WriteLine($"v{v}: not in the feed now, found by the API"); continue; }
             compared++;
             if (feed.Tag != api.Tag || feed.ManifestUrl != api.ManifestUrl || feed.Segment.Name != api.Segment.Name
                 || feed.Segment.Size != api.Segment.Size || feed.Segment.DownloadUrl != api.Segment.DownloadUrl
@@ -39,7 +48,8 @@ static class OtzariaFindCheck
             Console.WriteLine($"v{v} FindAsync ({sw.ElapsedMilliseconds} ms): {Describe(full)}");
             if (full?.Tag != feed.Tag) { failures++; Console.WriteLine($"FAIL v{v}: FindAsync did not take the feed answer"); }
         }
-        if (compared == 0) { failures++; Console.WriteLine($"FAIL {model.Name}: no version found by the feed path"); }
+        if (compared == 0 && inFeed == 0) Console.WriteLine($"{model.Name}: none of these versions is in the feed now (feed path not compared)");
+        if (compared == 0 && inFeed > 0) { failures++; Console.WriteLine($"FAIL {model.Name}: no version found by the feed path"); }
         // A version Otzaria never published: nothing, and no exception.
         var none = await OtzariaSemanticPack.FindFromFeedAsync(feedHttp, 99999, model, default);
         if (none != null) { failures++; Console.WriteLine("FAIL v99999: the feed path found a release"); }
@@ -67,6 +77,10 @@ static class OtzariaFindCheck
             if (p.Phase != last) Console.WriteLine($"  {p.Phase} ({sw.Elapsed.TotalMinutes:F1} min)");
             last = p.Phase;
         }
+        var feedTags = await OtzariaSemanticPack.FeedLibraryTagsAsync(http, default);
+        if (feedTags.Count == 0) { Console.WriteLine("FAIL the release feed names no library tag (feed format changed?)"); return 1; }
+        if (!feedTags.ContainsKey(version) && version < feedTags.Keys.Max())
+        { Console.WriteLine($"v{version} is not in the release feed now (Otzaria published newer releases): feed install not checked"); return 0; }
         var older = await OtzariaSemanticPack.FindAsync(apiHttp, from, [OtzariaSemanticModel.Meivin], default);
         if (older == null) { Console.WriteLine($"FAIL v{from}: no base found"); return 1; }
         Console.WriteLine($"base v{from}: {Describe(older)}");
@@ -74,7 +88,7 @@ static class OtzariaFindCheck
         if (OtzariaSemanticPack.InstalledVectors(db).Version != from || !OtzariaSemanticPack.IsOurs(db))
         { Console.WriteLine($"FAIL base v{from} not installed as ours"); return 1; }
 
-        var release = await OtzariaSemanticPack.FindFromFeedAsync(http, version, OtzariaSemanticModel.Meivin, default);
+        var release = await OtzariaSemanticPack.FindFromFeedAsync(http, feedTags, version, OtzariaSemanticModel.Meivin, default);
         if (release == null) { Console.WriteLine($"FAIL v{version}: the feed path found nothing"); return 1; }
         release = await OtzariaSemanticPack.WithDeltaChainAsync(http, db, release, default);
         Console.WriteLine($"v{version}: {Describe(release)}; chain {release.Chain.Length} step(s), {release.DownloadBytes >> 20} MB"
@@ -84,7 +98,7 @@ static class OtzariaFindCheck
         await OtzariaSemanticPack.InstallAsync(http, db, release, () => { }, Log, default);
         var (installed, model) = OtzariaSemanticPack.InstalledVectors(db);
         Console.WriteLine($"installed v{installed}, of model {model?.Name}, ours {OtzariaSemanticPack.IsOurs(db)}, dir info "
-            + SeforimSearch.Engine.SeforimIndex.VectorsDirInfo(OtzariaSemanticPack.VectorsDir(db)));
+            + DirInfo(OtzariaSemanticPack.VectorsDir(db)));
         bool ok = installed == version && model == OtzariaSemanticModel.Meivin && OtzariaSemanticPack.ModelInstalled(db, model)
             && OtzariaSemanticPack.IsOurs(db);
         // Otzaria installs a set of its own over ours: from then on it is Otzaria's.
@@ -129,5 +143,12 @@ static class OtzariaFindCheck
                 request.Headers.Authorization = new("Bearer", token);
             return base.SendAsync(request, ct);
         }
+    }
+
+    static string DirInfo(string dir)
+    {
+        var d = KitveiHakodesh.Semantic.Otzaria.VectorVerify.DirInfo(dir);
+        return $"present {d.Present}, model {d.ModelFamilyId}, library v{d.LibraryVersion} {d.LibraryReleaseTag}, generation {d.Generation}, "
+            + $"{d.Segments.Count} segments, live {d.SlotsLive}, dead {d.SlotsDead}, needs compaction {d.NeedsCompaction}";
     }
 }

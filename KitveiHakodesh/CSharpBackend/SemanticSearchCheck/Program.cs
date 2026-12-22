@@ -1,13 +1,30 @@
 using KitveiHakodesh.Core.SemanticSearch;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Semantic.Pardes;
 
 // Usage: SemanticSearchCheck <work folder> <testdata folder>
-//        SemanticSearchCheck otzaria <model | app> <seforim.db> <index folder> <queries.txt> [extra library db]
+//        SemanticSearchCheck otzaria <model | app> <seforim.db> <queries.txt> [extra library db]
 //        SemanticSearchCheck otzaria-embed <model folder> <ref.json> (Daas: token ids and vectors of Otzaria's own query_encoder.py)
-//        SemanticSearchCheck embed-dump <model folder> <graph or -> <queries.txt> <out.jsonl> (the app's query embedders, for the engine's Rust parity)
+//        SemanticSearchCheck embed-dump <model folder> <graph or -> <queries.txt> <out.jsonl> (the app's query embedders, to compare with another implementation)
 //        SemanticSearchCheck pardes-joint <folder with pardes-model and pardes.vec.lucene> <ref.json of joint_reference.py>
 //        SemanticSearchCheck pardes-beside <Pardes's databases folder> <seforim.db of another library> <queries.txt> (CI only: deletes lines of that db)
 //        SemanticSearchCheck otzaria-find <model> <version>... (GH_TOKEN for the API reference)
+//        SemanticSearchCheck chunkkey-fuzz <books> <seed> (the C# Otzaria chunker on generated books; 100000 1: its digest equals the Rust-checked one)
+//        SemanticSearchCheck chunkkey-library <seforim.db> <store file> (the C# chunk-key store built from a real library, read back, every book)
+//        SemanticSearchCheck journey <new-user | apps | otzaria> <he fullTextSearch.json> ... (CI only: writes the other apps' folders in %AppData%)
+if (args.Length > 0 && args[0] == "chunkkey-fuzz") return ChunkKeyCheck.Fuzz(int.Parse(args[1]), int.Parse(args[2]));
+if (args.Length > 0 && args[0] == "chunkkey-library") return ChunkKeyLibraryCheck.Run(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
+//        SemanticSearchCheck oxv-queries <model folder or -> <graph or -> <queries.txt> <dims> <out.f32> (query vectors for oxv-parity)
+//        SemanticSearchCheck oxv-parity <vector set folder> <queries.f32> <oxv-ref dump> (the C# Otzaria set reader and scan against the Rust one)
+if (args.Length > 0 && args[0] == "oxv-queries") return OxvParityCheck.Queries(args[1], args[2], args[3], int.Parse(args[4]), args[5]);
+if (args.Length > 0 && args[0] == "oxv-release") return OxvInstallParityCheck.Release(Path.GetFullPath(args[1]));
+if (args.Length > 0 && args[0] == "oxv-install-parity") return OxvInstallParityCheck.Run(args[1], Path.GetFullPath(args[2]), Path.GetFullPath(args[3]), args[4]);
+if (args.Length > 0 && args[0] == "oxv-lock-hold") return OxvInstallParityCheck.LockHold(Path.GetFullPath(args[1]), int.Parse(args[2]));
+if (args.Length > 0 && args[0] == "oxv-lock-try") return OxvInstallParityCheck.LockTry(Path.GetFullPath(args[1]));
+if (args.Length > 0 && args[0] == "oxv-rename-open") return OxvInstallParityCheck.RenameOpen(Path.GetFullPath(args[1]));
+if (args.Length > 0 && args[0] == "oxv-disk-full") return OxvInstallParityCheck.DiskFull(Path.GetFullPath(args[1]));
+if (args.Length > 0 && args[0] == "oxv-parity") return OxvParityCheck.Run(Path.GetFullPath(args[1]), args[2], args[3]);
+if (args.Length > 0 && args[0] == "journey") return await JourneyCheck.Run(args[1], args[2..]);
+if (args.Length > 0 && args[0] == "journey-child") return await JourneyCheck.Child(args[1], long.Parse(args[2]));
 if (args.Length > 0 && args[0] == "embed-dump") return EmbedDump(args[1], args[2], args[3], args[4]);
 if (args.Length > 0 && args[0] == "pardes-beside") return await PardesPackCheck.RunBeside(args[1], Path.GetFullPath(args[2]), args[3]);
 if (args.Length > 0 && args[0] == "pardes-joint") return PardesPackCheck.Run(Path.GetFullPath(args[1]), args[2]);
@@ -19,7 +36,7 @@ if (args.Length > 0 && args[0] == "otzaria-feed-install")
         Environment.GetEnvironmentVariable("GH_TOKEN"));
 if (args.Length > 0 && args[0] == "otzaria-catalog")
     return await OtzariaFindCheck.Catalog();
-if (args.Length > 0 && args[0] == "otzaria") return await OtzariaCheck.Run(args[1] == "app" ? null : OtzariaCheck.Model(args[1]), args[2], args[3], args[4], args.Length > 5 ? args[5] : null);
+if (args.Length > 0 && args[0] == "otzaria") return await OtzariaCheck.Run(args[1] == "app" ? null : OtzariaCheck.Model(args[1]), args[2], args[3], args.Length > 4 ? args[4] : null);
 string work = Path.GetFullPath(args[0]);
 string data = Path.GetFullPath(args[1]);
 const string Library = "v3-20261012193827";
@@ -114,8 +131,8 @@ else Fail("nakdan model not found beside the exe");
 Console.WriteLine(failures == 0 ? "ALL OK" : $"{failures} FAILED");
 return failures == 0 ? 0 : 1;
 
-// The app's query model (the engine's, through SemanticQueryModel), one JSON object per query line: token ids and vector. The engine's Rust
-// query model is compared with this (semantic/semantic-query parity, SeforimLibrarySearchEngine).
+// The app's query model (KitveiHakodesh.Semantic's, through SemanticQueryModel), one JSON object per query line: token ids and vector,
+// to compare with another implementation.
 static int EmbedDump(string modelDir, string graph, string queriesFile, string outFile)
 {
     var queries = File.ReadAllLines(queriesFile).Select(q => q.Trim()).Where(q => q.Length > 0).ToList();

@@ -1,5 +1,5 @@
 using KitveiHakodesh.Core.SemanticSearch;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Semantic.Pardes;
 
 /// <summary>
 /// A Pardes pack installed by Pardes itself, unzipped in a folder as a library of another release would have it:
@@ -84,7 +84,7 @@ internal static class PardesPackCheck
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(db)!, "release_info.txt"), "20270101000000"); // not the pack's release
         string before = Files();
         using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        using var library = new SemanticSearchLibrary(http, () => null);
+        using var library = new SemanticSearchLibrary(http);
         var status = library.Status(db);
         Console.WriteLine($"pack {status.Pack.Pack} from {status.Pack.Source}: {status.Pack.IndexDir}; problem: {status.Pack.Problem}");
         Check(status.Pack is { Fits: true, Source: "pardes", InstalledByApp: false } && !status.CanRemove, "Pardes's pack is found in Pardes's own folder");

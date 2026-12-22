@@ -4,7 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using KitveiHakodesh.Core.SeforimDb;
 using KitveiHakodesh.Core.SeforimLibraryDownload;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Semantic.Otzaria;
 
 namespace KitveiHakodesh.Core.SemanticSearch;
 
@@ -102,7 +102,7 @@ public static class OtzariaSemanticPack
     }
 
     /// <summary>
-    /// Whether a set's model identity is the one of <paramref name="modelJson"/>, as the engine's install compares them:
+    /// Whether a set's model identity is the one of <paramref name="modelJson"/>, as the set install compares them (KitveiHakodesh.Semantic VectorInstall):
     /// every field equal, the model's query packages all among the set's. The chunking identity alone does not tell:
     /// Otzaria's models share text recipes (round 2 and QA491 have the same one).
     /// </summary>
@@ -228,9 +228,10 @@ public static class OtzariaSemanticPack
     private const string DownloadBase = WebBase + "download/";
     private static readonly Regex LibraryTagRe = new(@"(?:^|-)(v(\d+)-\d{14})$", RegexOptions.CultureInvariant);
 
-    /// <summary>The library tags the release feed names (the recent releases): version -> tag, read off every tag that
-    /// ends in one (a library release and its vectors releases).</summary>
-    private static async Task<Dictionary<int, string>> FeedLibraryTagsAsync(HttpClient http, CancellationToken ct)
+    /// <summary>The library tags the release feed names (the recent releases): version -> its distinct tags, newest
+    /// publish first by the tag's timestamp (not by feed place), read off every tag that ends in one (a library release
+    /// and every model's vectors releases).</summary>
+    internal static async Task<Dictionary<int, List<string>>> FeedLibraryTagsAsync(HttpClient http, CancellationToken ct)
     {
         System.Xml.Linq.XDocument feed;
         using (var response = await http.GetAsync(ReleasesFeed, ct).ConfigureAwait(false))
@@ -240,7 +241,7 @@ public static class OtzariaSemanticPack
             feed = await System.Xml.Linq.XDocument.LoadAsync(s, System.Xml.Linq.LoadOptions.None, ct).ConfigureAwait(false);
         }
         System.Xml.Linq.XNamespace atom = "http://www.w3.org/2005/Atom";
-        var tags = new Dictionary<int, string>();
+        var tags = new Dictionary<int, List<string>>();
         foreach (var href in feed.Root?.Elements(atom + "entry").SelectMany(e => e.Elements(atom + "link"))
                      .Select(l => (string?)l.Attribute("href") ?? "") ?? [])
         {
@@ -248,8 +249,13 @@ public static class OtzariaSemanticPack
             if (at < 0) continue;
             var m = LibraryTagRe.Match(Uri.UnescapeDataString(href[(at + 14)..]));
             if (m.Success && int.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int v))
-                tags.TryAdd(v, m.Groups[1].Value);
+            {
+                if (!tags.TryGetValue(v, out var list)) tags[v] = list = new List<string>();
+                if (!list.Contains(m.Groups[1].Value)) list.Add(m.Groups[1].Value);
+            }
         }
+        // "v{n}-{yyyyMMddHHmmss}": ordinal order is publish order
+        foreach (var list in tags.Values) list.Sort((a, b) => string.CompareOrdinal(b, a));
         return tags;
     }
 
@@ -258,9 +264,21 @@ public static class OtzariaSemanticPack
     public static async Task<Release?> FindFromFeedAsync(HttpClient http, int libraryVersion, OtzariaSemanticModel model, CancellationToken ct)
     {
         var tags = await FeedLibraryTagsAsync(http, ct).ConfigureAwait(false);
-        if (!tags.TryGetValue(libraryVersion, out string? libraryTag)) return null;
-        return await ReadReleaseAsync(http, model.VectorsTagPrefix + libraryTag, libraryTag, libraryVersion, model, "base", model.IdentityDigest, ct)
-            .ConfigureAwait(false);
+        return await FindFromFeedAsync(http, tags, libraryVersion, model, ct).ConfigureAwait(false);
+    }
+
+    /// <summary><see cref="FindFromFeedAsync(HttpClient, int, OtzariaSemanticModel, CancellationToken)"/> on feed tags already read.</summary>
+    internal static async Task<Release?> FindFromFeedAsync(HttpClient http, Dictionary<int, List<string>> tags, int libraryVersion, OtzariaSemanticModel model, CancellationToken ct)
+    {
+        if (!tags.TryGetValue(libraryVersion, out var libraryTags)) return null;
+        // The newest publish of the version that holds this model's vectors (another model's vectors may name a newer one).
+        foreach (string libraryTag in libraryTags)
+        {
+            var found = await ReadReleaseAsync(http, model.VectorsTagPrefix + libraryTag, libraryTag, libraryVersion, model, "base", model.IdentityDigest, ct)
+                .ConfigureAwait(false);
+            if (found != null) return found;
+        }
+        return null;
     }
 
     /// <summary>The file names of a release, from its plain github.com file list; null when there is no such release.</summary>
@@ -322,7 +340,7 @@ public static class OtzariaSemanticPack
             || !Regex.IsMatch(segSha, "^[0-9a-f]{64}$", RegexOptions.CultureInvariant) || segSize <= 0)
             throw new InvalidDataException($"{manifestName} of {releaseTag} is not the manifest expected for library v{v}");
         string manifestSha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
-        // The manifest's segment sha256 / size are of the UNPACKED .oxv: the engine's install checks them after
+        // The manifest's segment sha256 / size are of the UNPACKED .oxv: the set install checks them after
         // unpacking (seforim-vectors install.rs install_locked). The packed .zst we download has no published
         // sha256 here, so none is passed; its size (progress, free space) comes from the file itself.
         string segName = manifestName[..^".manifest.json".Length] + ".oxv.zst";
@@ -368,7 +386,7 @@ public static class OtzariaSemanticPack
             return target;
         try
         {
-            Dictionary<int, string>? feedTags = null;
+            Dictionary<int, List<string>>? feedTags = null;
             var chain = new List<Release>();
             long bytes = 0, maxBytes = (long)(target.Segment.Size * MaxDeltaBaseRatio);
             string? tag = target.LibraryTag;
@@ -385,7 +403,7 @@ public static class OtzariaSemanticPack
                 if (to > installedVersion)
                 {
                     feedTags ??= await FeedLibraryTagsAsync(http, ct).ConfigureAwait(false);
-                    tag = feedTags.TryGetValue(to, out var t) ? t : await ApiLibraryTagAsync(http, to, ct).ConfigureAwait(false);
+                    tag = feedTags.TryGetValue(to, out var t) ? t[0] : await ApiLibraryTagAsync(http, to, ct).ConfigureAwait(false);
                 }
             }
             return target with { Chain = chain.ToArray() };
@@ -549,10 +567,10 @@ public static class OtzariaSemanticPack
             }
             else
             {
-                // Otzaria's sidecar compacts a set grown by deltas when its policy asks (the engine decides).
+                // Otzaria's sidecar compacts a set grown by deltas when its policy asks (its default policy decides).
                 p.Phase = "unpacking"; report(p);
                 closeVectors();
-                try { SeforimIndex.CompactVectors(VectorsDir(dbPath), null, ct); }
+                try { VectorCompact.Compact(VectorsDir(dbPath), new VectorCompactionPolicy(), null, ct); }
                 catch (Exception) when (!ct.IsCancellationRequested)
                 {
                     // Not compacted: the set searches the same and is compacted after the next update.
@@ -573,7 +591,7 @@ public static class OtzariaSemanticPack
     }
 
     /// <summary>Downloads one release (base or delta: every part resumable and checked, then joined) and installs it
-    /// with the engine, which checks the manifest, the blocks and the model identity and writes a new generation.</summary>
+    /// with KitveiHakodesh.Semantic's VectorInstall, which checks the manifest, the blocks and the model identity and writes a new generation.</summary>
     private static async Task InstallOneAsync(HttpClient http, string dbPath, Release release, Action closeVectors,
         Action<long> progress, Action<string> phase, CancellationToken ct)
     {
@@ -585,7 +603,7 @@ public static class OtzariaSemanticPack
             long free = SemanticPackInstaller.FreeBytes(downloadsDir);
             if (free > 0 && free < release.Segment.Size * 3)
                 throw new IOException($"Not enough free space: {free / 1048576:N0} MB, need about {release.Segment.Size * 3 / 1048576:N0} MB");
-            // Checked as bytes, exactly as published: a string decode could drop a BOM and change what the engine hashes.
+            // Checked as bytes, exactly as published: a string decode could drop a BOM and change what the install hashes.
             byte[] manifestBytes = await http.GetByteArrayAsync(release.ManifestUrl, ct).ConfigureAwait(false);
             if (release.ManifestSha256 != null)
             {
@@ -638,13 +656,13 @@ public static class OtzariaSemanticPack
             Directory.CreateDirectory(vectors);
             // Otzaria's sidecar install: a base starts a new generation, a delta applies to the current one.
             string before = SetStamp(dbPath);
-            try { SeforimIndex.InstallVectors(vectors, segment, manifestJson, release.ManifestSha256, release.Model.IdentityJson, ct); }
-            finally { if (SetStamp(dbPath) != before) MarkOurs(dbPath); } // a set the engine put in place is ours even when it then failed
+            try { VectorInstall.Install(vectors, segment, manifestJson, release.ManifestSha256, release.Model.IdentityJson, ct); }
+            finally { if (SetStamp(dbPath) != before) MarkOurs(dbPath); } // a set the install put in place is ours even when it then failed
             try { File.Delete(segment); } catch (IOException) { }
         }
         catch (Exception) when (downloaded && !ct.IsCancellationRequested)
         {
-            // A download that failed its checks (here or in the engine's install) is never kept: the next try starts clean.
+            // A download that failed its checks (here or in the set install) is never kept: the next try starts clean.
             try { if (Directory.Exists(downloadsDir)) Directory.Delete(downloadsDir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             throw;
         }

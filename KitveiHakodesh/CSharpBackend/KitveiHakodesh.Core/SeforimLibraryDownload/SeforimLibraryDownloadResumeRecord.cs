@@ -56,9 +56,16 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             }
         }
 
-        public void Save(string path) =>
-            File.WriteAllText(path, JsonSerializer.Serialize(this,
+        /// <summary>Written beside, then moved over the record: a crash in the middle of a save (the app killed, the
+        /// power cut) leaves the last whole record, never a torn one that <see cref="Load"/> reads as missing - which
+        /// would throw the whole part away.</summary>
+        public void Save(string path)
+        {
+            string next = path + ".new";
+            File.WriteAllText(next, JsonSerializer.Serialize(this,
                 SeforimLibraryDownloadResumeRecordJsonContext.Default.SeforimLibraryDownloadResumeRecord));
+            File.Move(next, path, overwrite: true);
+        }
     }
 
     [JsonSourceGenerationOptions(WriteIndented = true)]

@@ -25,6 +25,18 @@ Documents, `SpecialFolder` or fixed paths - resolve through
 `KitveiHakodesh.Core.Common.AppFileLocator`, and check where new storage lands (installed,
 portable, dev). Registry settings and file associations are outside this rule; ask first.
 
+# Native DLLs ship beside the app - no installed runtime (VITAL, user 2026-12-21)
+
+- Windows 10 or later only (user, 2026-12-22; the installer refuses older). The app never relies on an
+  installed Visual C++ redistributable. The search engine's
+  `seforim_search_native.dll` imports `vcruntime140`, `vcruntime140_1`, `msvcp140`, `vcomp140`; they ship
+  beside it (service folder, x64), fetched by Core's csproj (`FetchEngineVcRuntime`) from the engine's
+  `native-<pinned sha>` release, which copies them from the Visual Studio that built the DLL.
+- `onnxruntime.dll` (semantic search, nikud) ships beside it too: Core's `OnnxRuntime\`, our own x64 build
+  with the static MSVC runtime (`onnxruntime-native.yml`), so it needs no redistributable. The engine has no ONNX.
+- Any new native dependency: ship it beside the file that loads it and keep
+  `.github/scripts/check_native_imports.py` green (branch-check.yml, release.yml scan every output).
+
 # Submodules - pins move by Dependabot
 
 - Every repo holding submodules has `.github/dependabot.yml` (gitsubmodule, daily) and
@@ -66,6 +78,21 @@ reads from SQLite only the rows the window needs (indexes such as `parentId`), n
 list into memory to then serve windows from it - that is NOT lazy loading, do not call it that.
 Small metadata (counts, ids) may be fetched when needed, but nothing may rely on holding the whole
 data set. If a full read is truly unavoidable for one feature (e.g. a search), say so plainly up front.
+
+# Two sources of truth: VS Code and LibreOffice (VITAL CANON, user 2026-12-21)
+
+- Why: LibreOffice is a real, fully featured paged layout editor like Word; VS Code has the windowed
+  rendering and fast, efficient editing style we also use. Our editor is the hybrid of the two, and it
+  wins only by learning from both, never by reinventing their hard-won solutions.
+- Every editor, viewer, layout or docx change, and anything else where VS Code or LibreOffice has an
+  answer, is checked against the REAL source, read in full along the whole path, BEFORE design or
+  code: VS Code (github.com/microsoft/vscode) for editing, rendering and speed; LibreOffice
+  (github.com/LibreOffice/core, sw/...) for pages, layout, docx and Word semantics.
+  Never from memory or a guess; cite file:function in code comments and reports.
+- Every session follows this unreminded: each subagent brief states it, and each QA review treats a
+  citation not actually read in this session as a finding.
+- Speed and efficiency in all code: the editor as fast as VS Code / Monaco, measured side by side
+  with Monaco in the same GitHub Actions run, never assumed.
 
 # Do what was asked; claim only what was checked (VITAL, user 2026-12-11)
 

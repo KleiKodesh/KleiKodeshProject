@@ -82,11 +82,11 @@ pub const SCENES: [&str; 13] = [
     "whats-new",
     "progress",
     "progress-close",
-    "progress-runtime",
     "done",
     "done-failed",
     "manage",
     "manage-remove",
+    "manage-old-windows",
 ];
 
 /// The look of shot `i`: (scene, english, dark).

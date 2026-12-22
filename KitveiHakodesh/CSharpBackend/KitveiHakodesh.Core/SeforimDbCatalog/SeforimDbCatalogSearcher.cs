@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.SeforimDb;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
 
 namespace KitveiHakodesh.Core.SeforimDbCatalog;
 

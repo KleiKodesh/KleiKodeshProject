@@ -1,0 +1,18 @@
+# The Rust side of the oxv-parity legs (semantic-search-check.yml): the engine's own reader and scan
+# (seforim-vectors) dump what they read, for the C# port to match; and its install, compaction and
+# verification run the same steps as the C# port (install_parity.rs). Not shipped. The engine's master
+# no longer holds its semantic crates (kept on its branch old-semantic): the reference is taken from a
+# fixed engine commit (the app's pin when part 5 landed), not from the submodule, so it stays the same
+# whatever the pin.
+[package]
+name = "oxv-ref"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+seforim-vectors = { git = "https://github.com/KleiKodesh/SeforimLibrarySearchEngine", rev = "bf716837b1788d417292102ea65df057014272cc" }
+serde_json = "1"
+sha2 = "0.10"
+
+[workspace]

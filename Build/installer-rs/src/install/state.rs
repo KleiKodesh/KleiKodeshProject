@@ -37,6 +37,17 @@ pub fn installed(layout: &Layout) -> HashSet<Product> {
     }
 }
 
+/// Anything of an install is here: products (saved or detected), a saved state (even an empty product list),
+/// the Control Panel uninstall entry, or the installed setup copy - unless an uninstall left that copy for
+/// the next sign-in cleanup (then it is already uninstalled). Nothing = a fresh machine.
+pub fn anything_installed(layout: &Layout) -> bool {
+    let reg = Hkcu::new(layout);
+    !installed(layout).is_empty()
+        || reg.get_str(STATE_KEY, "Products").is_some()
+        || reg.get_str(UNINSTALL_KEY, "UninstallString").is_some()
+        || (layout.installed_setup_exe().exists() && !crate::system::cleanup::deletes_folder(layout, &layout.install_dir))
+}
+
 /// The version recorded by the last install, if any.
 pub fn installed_version(layout: &Layout) -> Option<String> {
     Hkcu::new(layout).get_str(STATE_KEY, "Version")

@@ -17,7 +17,7 @@ internal static class UserSpaceSearchCheck
     /// <summary>The engine index's last commit payload (the file index's format stamp).</summary>
     private static string? Stamp(string dir)
     {
-        using var raw = SeforimSearch.Engine.DocumentsIndex.Open(Path.Combine(dir, "engine"));
+        using var raw = global::KitveiHakodesh.Search.DocumentsIndex.Open(Path.Combine(dir, "engine"));
         return raw.Info().Payload;
     }
 
@@ -240,7 +240,7 @@ internal static class UserSpaceSearchCheck
             }
 
             // An index stamped with another format starts over (the stamp is the commit payload).
-            using (var raw = SeforimSearch.Engine.DocumentsIndex.Open(Path.Combine(dir, "engine")))
+            using (var raw = global::KitveiHakodesh.Search.DocumentsIndex.Open(Path.Combine(dir, "engine")))
             using (var w = raw.OpenWriter(32L << 20, 1))
                 w.Commit(LocalFileIndex.EnginePayloadPrefix + "1");
             File.WriteAllText(Path.Combine(dir, "usn_cursor_C.bin"), "x");
