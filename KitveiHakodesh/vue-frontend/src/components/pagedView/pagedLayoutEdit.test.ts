@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { PagedLayout, type PagedRun } from '../../../../FastDocView/paged-view/src/pagedLayout'
 import { PagedBlockCache } from '../../../../FastDocView/paged-view/src/pagedBlockCache'
+import { DEFAULT_SECTION } from '../../../../FastDocView/paged-view/src/pagedGeometry'
 import type { PagedDocumentSource } from '../../../../FastDocView/paged-view/src/pagedDocumentSource'
 import type { MeasuredPass, PagedMeasurer } from '../../../../FastDocView/paged-view/src/pagedMeasurer'
-import { keepsWithNext, type PageStart } from '../../../../FastDocView/paged-view/src/pagedFlow'
+import { compareStarts, keepsWithNext, SPLIT_OFFSET_BASE, type PageStart } from '../../../../FastDocView/paged-view/src/pagedFlow'
 
 /**
  * PagedLayout's edit planning over a stand-in measurer (the real one is Chromium's multi-column layout): a page holds
@@ -40,7 +41,7 @@ function setUp(paragraphs: Paragraph[], pagesPerPass?: number) {
   const measurer = {
     measured: new Array(6).fill(0) as number[],
     measuredColumns: new Array(6).fill(0) as number[],
-    measure(_geometry: unknown, _sections: unknown, start: PageStart, items: { index: number; html: string }[], isEnd: boolean): MeasuredPass {
+    measure(geometry: { bodyHeight: number } | undefined, _sections: unknown, start: PageStart, items: { index: number; html: string }[], isEnd: boolean): MeasuredPass {
       calls.push({ from: start.block, end: items.length > 0 ? items[items.length - 1]!.index + 1 : start.block })
       const starts: PageStart[] = [{ block: start.block, offset: 0, y0: 0 }]
       let used = 0
@@ -59,12 +60,12 @@ function setUp(paragraphs: Paragraph[], pagesPerPass?: number) {
         }
         used += lines
       }
-      return { starts, footnotes: new Map(), isComplete: isEnd, trailingBlanks: 0, milliseconds: 0, laidOutHeight: 0, laidOutColumnsHeight: 0 }
+      return { starts, footnotes: new Map(), isComplete: isEnd, trailingBlanks: 0, milliseconds: 0, laidOutHeight: 0, laidOutColumnsHeight: 0, bodyHeight: geometry?.bodyHeight ?? 0 }
     },
   } as unknown as PagedMeasurer
   const cache = new PagedBlockCache(source)
   const layout = new PagedLayout(source, cache, measurer, pagesPerPass)
-  return { doc, cache, layout, measuredBlocks, measurer, calls }
+  return { doc, cache, layout, measuredBlocks, measurer, calls, source }
 }
 
 async function layOutWhole(layout: PagedLayout) {
@@ -254,5 +255,81 @@ describe('PagedLayout: a changed paragraph is laid out again only until its page
     await layOutWhole(layout)
     expect(startsOf(layout)).toContain(1)
     expect(startsOf(layout)).toEqual(wholeStarts(paragraphs))
+  })
+})
+
+describe('PagedLayout: every page start is after the one before it', () => {
+  /** A measurer whose first `stuck` tries of block 2 start the next page where that page starts. */
+  function stuckAt(stuck: number, height: number) {
+    const { layout, measurer } = setUp(Array.from({ length: 6 }, () => ({ lines: 10 })))
+    const plain = measurer.measure.bind(measurer), tries: PageStart[] = []
+    let isFirst = true
+    Object.assign(measurer, {
+      measure(...args: Parameters<PagedMeasurer['measure']>) {
+        const start = args[2], pass = plain(...args)
+        if (start.block === 0 && isFirst) { isFirst = false; pass.starts[2] = { block: 2, offset: 5, y0: 0, repeatsHeader: true }; pass.starts.length = 3; pass.isComplete = false }
+        pass.starts[0] = start
+        if (start.block !== 2 || start.offset >= SPLIT_OFFSET_BASE) return pass
+        tries.push(start)
+        if (tries.length <= stuck) { pass.starts[1] = { ...start }; pass.starts.length = 2; pass.isComplete = false }
+        return pass
+      },
+      withoutHeader: ({ block, offset }: PageStart) => ({ block, offset, y0: 40 }),
+      blockHeight: () => height,
+    })
+    return { layout, tries }
+  }
+  const all = (layout: PagedLayout) => { const { pages } = (layout.regions[0] as { kind: 'run'; run: PagedRun }).run; return Array.from({ length: pages.length }, (_, i) => pages.startAt(i)) }
+
+  it('a page that makes no progress goes without its repeated header rows', async () => {
+    const { layout, tries } = stuckAt(1, 0)
+    await layOutWhole(layout)
+    expect(tries.length).toBe(2)
+    expect(all(layout).map(start => start.block)).toEqual([0, 1, 2, 3, 4, 5])
+    expect(all(layout)[2]).toEqual({ block: 2, offset: 5, y0: 40 })
+  })
+
+  it('then breaks wherever it is full', async () => {
+    const { layout, tries } = stuckAt(2, 0)
+    await layOutWhole(layout)
+    expect(tries.length).toBe(3)
+    expect(all(layout)[2]).toEqual({ block: 2, offset: 5, y0: 40, breaksAnywhere: true })
+    expect(all(layout).map(start => start.block)).toEqual([0, 1, 2, 3, 4, 5])
+  })
+
+  it('at last cuts the block at the page height, and the next page goes on from the cut', async () => {
+    const { layout } = stuckAt(1000, 100_000)
+    await layOutWhole(layout)
+    const starts = all(layout)
+    expect(starts[3]!.block).toBe(2)
+    expect(starts[3]!.offset).toBe(SPLIT_OFFSET_BASE + Math.round(starts[3]!.y0))
+    expect(starts[3]!.y0).toBeGreaterThan(40)
+    for (let i = 1; i < starts.length; i++) expect(compareStarts(starts[i]!, starts[i - 1]!)).toBeGreaterThan(0)
+    expect(starts.at(-1)!.block).toBe(5)
+  })
+})
+
+describe('PagedLayout.repaper: the new paper on the pages of the changed sections, whatever edits were announced since', () => {
+  const section = (firstBlockIndex: number, pageWidthTwips: number) => ({ ...DEFAULT_SECTION, firstBlockIndex, pageWidthTwips })
+  const widths = (layout: PagedLayout) => { const { pages } = (layout.regions[0] as { kind: 'run'; run: PagedRun }).run; return Array.from({ length: pages.length }, (_, i) => Math.round(pages.geometryAt(i).pageWidth)) }
+
+  it('uses the ranges and sections of the change, not the ones an edit after it renumbered', async () => {
+    const { layout, source } = setUp(Array.from({ length: 40 }, () => ({ lines: 10 })))
+    source.sections = [section(0, 12000), section(20, 12000)]
+    await layOutWhole(layout)
+    const changed = [section(0, 12000), section(20, 15000)]
+    // 10 blocks put in before the change's turn: the source is numbered by them already, the pages not yet
+    source.sections = [section(0, 12000), section(30, 15000)]
+    layout.repaper([{ first: 20, last: 39 }], changed)
+    expect(widths(layout)).toEqual(Array.from({ length: 40 }, (_, i) => i < 20 ? 800 : 1000))
+  })
+
+  it('counts the blocks of an edit before the change that is not laid out yet', async () => {
+    const { layout, source } = setUp(Array.from({ length: 40 }, () => ({ lines: 10 })))
+    source.sections = [section(0, 12000), section(20, 12000)]
+    await layOutWhole(layout)
+    // the edit put 5 blocks after block 2: the section's first block is 25 where the pages still say 20
+    layout.repaper([{ first: 25, last: 44 }], [section(0, 12000), section(25, 15000)], block => block > 2 ? block + 5 : block)
+    expect(widths(layout)).toEqual(Array.from({ length: 40 }, (_, i) => i < 20 ? 800 : 1000))
   })
 })

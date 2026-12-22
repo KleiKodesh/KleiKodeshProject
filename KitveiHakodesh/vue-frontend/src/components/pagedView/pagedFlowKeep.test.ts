@@ -28,7 +28,7 @@ describe('buildFlow: keep-with-next tables', () => {
   it('a repeated header row is asked up to mode 14 and always keeps from mode 15', () => {
     for (const mode of [undefined, 11, 12, 14]) {
       expect(tableKeeps(row(HEADER) + row(KEEP), mode)).toBe(false)
-      expect(rowsKept(row(HEADER) + row(KEEP), mode)).toEqual([false, false])
+      expect(rowsKept(row(HEADER) + row(KEEP), mode)).toEqual([false, true])
     }
     expect(tableKeeps(row(HEADER) + row(KEEP), 15)).toBe(true)
     expect(rowsKept(row(HEADER) + row() + row(), 15)).toEqual([true, false, false])
@@ -38,8 +38,8 @@ describe('buildFlow: keep-with-next tables', () => {
     expect(tableKeeps(row(KEEP, nested('')))).toBe(true)
     expect(tableKeeps(row('', nested(KEEP)))).toBe(false)
   })
-  it('rows that keep are marked, the last one never (its keep would pass up to the table)', () => {
-    expect(rowsKept(row(KEEP) + row() + row(KEEP) + row(KEEP))).toEqual([true, false, true, false])
+  it('rows that keep are marked, the last one too (it keeps with the text after the table: Word, LastKeeps of word-pages.txt)', () => {
+    expect(rowsKept(row(KEEP) + row() + row(KEEP) + row(KEEP))).toEqual([true, false, true, true])
     expect(tableKeeps(row() + row(KEEP))).toBe(false)
   })
 })
