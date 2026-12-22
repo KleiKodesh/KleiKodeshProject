@@ -28,7 +28,7 @@ function SetupLog([string]$name) {
 Run 'webview2-setup' "$app\MicrosoftEdgeWebview2Setup.exe" '/silent /install' 600
 Run 'vsto-runtime-setup' "$app\vstor_redist.exe" '/q /norestart' 400
 Run 'setup' "$app\KleiKodeshSetup.exe" '--silent --lang en' 400
-SetupLog 'with-dotnet'
+SetupLog 'run'
 Run 'setup-window' "$app\KleiKodeshSetup.exe" '--lang en' 25
 
 foreach ($key in 'HKLM:\SOFTWARE\Wow6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}') {

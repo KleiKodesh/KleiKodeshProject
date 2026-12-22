@@ -43,6 +43,20 @@ fn main() {
         Some(dir) => Layout::sandbox(&PathBuf::from(dir)),
         None => Layout::real(),
     };
+    // Windows older than 10 with nothing of ours installed: say so and stop before anything is written (no
+    // install folder, no setup.log). With products installed setup still opens, so they can be removed
+    // (install::apply refuses anything that would install).
+    if !layout.sandboxed && !install::prereqs::windows10_or_later() && install::state::installed(&layout).is_empty() {
+        if !flag("--silent") {
+            use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, MB_RIGHT, MB_RTLREADING};
+            let english = i18n::start_in_english(&args, None);
+            let text = install::windows_too_old().text;
+            let message = windows::core::HSTRING::from(if english { text.en } else { text.he });
+            let style = if english { MB_OK | MB_ICONERROR } else { MB_OK | MB_ICONERROR | MB_RTLREADING | MB_RIGHT };
+            unsafe { MessageBoxW(None, &message, windows::core::w!("Klei Kodesh Setup"), style) };
+        }
+        std::process::exit(1);
+    }
     // The app starts setup from its updates folder, which then becomes setup's working
     // directory: a clean install could not delete that folder (os error 32). Work from
     // outside the install folder. Screenshot runs (--shot <relative folder>) keep theirs.
