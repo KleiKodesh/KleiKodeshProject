@@ -813,6 +813,39 @@ namespace KitveiHakodesh.Core.SeforimDb
         public const string InsertBookTreeOrder = "INSERT INTO book_tree_order (bookId, treeOrder) VALUES ($id, $order)";
         public const string InsertBookTreeOrderState = "INSERT INTO book_tree_order_state (signature) VALUES ($signature)";
 
+        // ── Stored folded titles (companion.book_folded_title, built by SeforimDbBookFoldedTitleTable.cs) ──
+
+        public const string BookFoldedTitleTableName = "book_folded_title";
+        public const string BookFoldedTitleStateTableName = "book_folded_title_state";
+
+        /// <summary>Which library file (path, size, write time) the stored folded titles were built from.</summary>
+        public const string StoredBookFoldedTitleStamp =
+            "SELECT libraryPath, libraryLength, libraryTicks FROM companion.book_folded_title_state LIMIT 1";
+
+        /// <summary>Run on the companion file's OWN connection: rebuilds its folded-title tables.</summary>
+        public const string ReplaceBookFoldedTitleTables = @"
+            DROP TABLE IF EXISTS book_folded_title;
+            DROP TABLE IF EXISTS book_folded_title_state;
+            CREATE TABLE book_folded_title (foldedTitle TEXT NOT NULL, bookId INTEGER NOT NULL, PRIMARY KEY (foldedTitle, bookId)) WITHOUT ROWID;
+            CREATE TABLE book_folded_title_state (libraryPath TEXT NOT NULL, libraryLength INTEGER NOT NULL, libraryTicks INTEGER NOT NULL);";
+
+        public const string InsertBookFoldedTitle = "INSERT OR IGNORE INTO book_folded_title (foldedTitle, bookId) VALUES ($fold, $id)";
+        public const string InsertBookFoldedTitleState =
+            "INSERT INTO book_folded_title_state (libraryPath, libraryLength, libraryTicks) VALUES ($path, $length, $ticks)";
+
+        /// <summary>The books whose folded title is one of @k0..@k{count-1} (index lookup), with that
+        /// folded title, in book order.</summary>
+        public static string GetBooksByFoldedTitles(int count)
+        {
+            var sb = new System.Text.StringBuilder(@"
+            SELECT f.foldedTitle, b.id, b.title, b.categoryId
+            FROM companion.book_folded_title f JOIN book b ON b.id = f.bookId
+            WHERE f.foldedTitle IN (");
+            for (int i = 0; i < count; i++) sb.Append(i == 0 ? "@k" : ", @k").Append(i);
+            if (count == 0) sb.Append("NULL");
+            return sb.Append(") ORDER BY b.orderIndex").ToString();
+        }
+
         // ── Related-book pairs (companion.related_book_*, built by SeforimDbRelatedBookPairs.cs) ──
         // The book-level facts the related-books list reads from the 7M-row link table, stored once
         // per library version so the list never scans links.

@@ -10,8 +10,6 @@ namespace KitveiHakodeshLib
     {
         public string Id { get; set; }
         public string Title { get; set; }
-        /// <summary>Full breadcrumb ("title · toc path") for the tab-list dropdown; falls back to Title when empty.</summary>
-        public string ListTitle { get; set; }
         /// <summary>
         /// Which favicon this tab shows ("book", "pdf", …). Looked up in the icon set Vue
         /// sends separately via 'tabIcons'; empty or unknown means draw no icon.
@@ -64,10 +62,9 @@ namespace KitveiHakodeshLib
     /// <summary>Full snapshot of the Vue tab store, sent via the 'tabsChanged' bridge action.</summary>
     public class TabsStateChangedEventArgs : EventArgs
     {
-        public TabsStateChangedEventArgs(IReadOnlyList<MirroredTabInfo> tabs, string activeTabId, string windowKey = "")
+        public TabsStateChangedEventArgs(IReadOnlyList<MirroredTabInfo> tabs, string windowKey = "")
         {
             Tabs = tabs;
-            ActiveTabId = activeTabId;
             WindowKey = windowKey ?? "";
         }
 
@@ -78,18 +75,13 @@ namespace KitveiHakodeshLib
         public string WindowKey { get; }
 
         public IReadOnlyList<MirroredTabInfo> Tabs { get; }
-
-        /// <summary>The active tab's id.</summary>
-        public string ActiveTabId { get; }
     }
 
-    // Tab mirroring between the Vue tab store and a native chrome-tabs host.
+    // Tab mirroring between the Vue tab store and each window's hidden native tab list.
     //
-    // Vue is the source of truth: it pushes full snapshots via the 'tabsChanged'
-    // action whenever its tab list changes. Native tab-strip gestures are never
-    // applied locally — they are forwarded to Vue as push events (chromeTabActivated /
-    // chromeTabCloseRequested / chromeTabNewRequested); Vue applies them to its store
-    // and the resulting snapshot flows back through TabsStateChanged.
+    // Vue is the source of truth and draws the strip: it pushes full snapshots via the
+    // 'tabsChanged' action whenever its tab list changes. The native copy serves screen
+    // docking (the dragged tab's title and icon, the window's tab count).
     public partial class AppViewer
     {
         /// <summary>Raised on the UI thread whenever Vue reports a new tab snapshot.</summary>
@@ -116,15 +108,13 @@ namespace KitveiHakodeshLib
                     {
                         Id = tabId,
                         Title = t.TryGetProperty("title", out var ti) ? (ti.GetString() ?? "") : "",
-                        ListTitle = t.TryGetProperty("listTitle", out var lt) ? (lt.GetString() ?? "") : "",
                         IconKey = t.TryGetProperty("iconKey", out var ik) ? (ik.GetString() ?? "") : "",
                     });
                 }
             }
 
-            string activeTabId = root.TryGetProperty("activeTabId", out var a) ? a.GetString() : null;
             string windowKey = root.TryGetProperty("windowKey", out var w) && w.ValueKind == JsonValueKind.String ? w.GetString() : "";
-            var state = new TabsStateChangedEventArgs(tabs, activeTabId, windowKey);
+            var state = new TabsStateChangedEventArgs(tabs, windowKey);
             _lastTabsStates[state.WindowKey] = state;
             TabsStateChanged?.Invoke(this, state);
         }
@@ -202,14 +192,6 @@ namespace KitveiHakodeshLib
         public void OpenNewAppWindow()
             => _bridge?.PushEvent(new { @event = "openNewAppWindow" });
 
-        /// <summary>Forwards a native tab-strip selection to Vue.</summary>
-        public void NotifyChromeTabActivated(string tabId)
-            => _bridge?.PushEvent(new { @event = "chromeTabActivated", tabId });
-
-        /// <summary>Forwards a native tab-strip close gesture to Vue (Vue decides and closes).</summary>
-        public void NotifyChromeTabCloseRequested(string tabId)
-            => _bridge?.PushEvent(new { @event = "chromeTabCloseRequested", tabId });
-
         // ── Page-drawn strip: the window's caption-button corner ────────────────────
         //
         // The page draws the tab strip and must leave the caption buttons' corner free.
@@ -275,9 +257,5 @@ namespace KitveiHakodeshLib
             lock (_captionAreas) areas = new List<object>(_captionAreas.Values);
             _bridge.Reply(id, new { areas });
         }
-
-        /// <summary>Forwards the native "+" / Ctrl+T gesture to Vue, for the strip of app window <paramref name="windowKey"/> ("" = this viewer's own).</summary>
-        public void NotifyChromeNewTabRequested(string windowKey = "")
-            => _bridge?.PushEvent(new { @event = "chromeTabNewRequested", windowKey = windowKey ?? "" });
     }
 }

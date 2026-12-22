@@ -1549,8 +1549,10 @@ export const useTabStore = defineStore('tabs', () => {
    */
   function openTab(partial: Omit<Tab, 'id'>) {
     if (!hasNativeChromeTabs || isWindowFullscreen(partial.windowKey ?? focusedWindow.value)) {
-      updateActiveTab({ ...partial, navNonce: nextNavNonce() })
-      return activeTab.value
+      // In a split tab: the pane the reader is in, not always the first one.
+      const target = tabs.value.find((t) => t.id === keyTabOf(activeTabId.value)) ?? activeTab.value
+      applyTabPatch(target, { ...partial, navNonce: nextNavNonce() })
+      return target
     }
 
     const tab: Tab = { id: String(++nextId), ...partial }

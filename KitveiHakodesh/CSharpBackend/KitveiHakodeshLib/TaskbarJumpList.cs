@@ -1,7 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
+using KitveiHakodesh.Core.Common;
 using KitveiHakodeshLib.Bridge;
 
 namespace KitveiHakodeshLib
@@ -28,18 +32,129 @@ namespace KitveiHakodeshLib
             public string Id;
             public string Title;
             public string Description;
+            /// <summary>The item's tab strip icon key; its .ico in <see cref="IconFolder"/>, else the app icon.</summary>
+            public string IconKey;
         }
 
         private static readonly HashSet<string> RemovedArguments = new HashSet<string>(StringComparer.Ordinal);
         private static string _lastApplied;
         private static int removedCountWas;
+        private static string _lastCategory;
+        private static IReadOnlyList<Item> _lastItems;
+        private static string _iconFolder;
 
         /// <summary>UI thread (COM, STA). Replaces the app's group; an empty list removes it.</summary>
         public static void Set(string category, IReadOnlyList<Item> items)
         {
             if (!Enabled) return;
+            _lastCategory = category;
+            _lastItems = items;
             try { Apply(category, items); }
             catch (Exception ex) { HostErrorLog.Report("TaskbarJumpList.Set", ex); }
+        }
+
+        /// <summary>The icon keys of <paramref name="items"/> with no saved .ico yet: the page draws only those.</summary>
+        public static string[] MissingIcons(IReadOnlyList<Item> items)
+        {
+            if (!Enabled || items == null) return Array.Empty<string>();
+            var missing = new HashSet<string>(StringComparer.Ordinal);
+            try
+            {
+                foreach (Item item in items)
+                    if (!string.IsNullOrEmpty(item?.IconKey) && !File.Exists(IconPath(item.IconKey)))
+                        missing.Add(item.IconKey);
+            }
+            catch (Exception ex) { HostErrorLog.Report("TaskbarJumpList.MissingIcons", ex); }
+            return missing.ToArray();
+        }
+
+        /// <summary>
+        /// Saves each icon (one PNG per size) as an .ico, then shows the last list again with them.
+        /// UI thread. A failed save leaves that item on the app icon.
+        /// </summary>
+        public static void SaveIcons(IReadOnlyList<KeyValuePair<string, byte[][]>> icons)
+        {
+            if (!Enabled || icons == null || icons.Count == 0) return;
+            foreach (var icon in icons)
+            {
+                try
+                {
+                    string path = IconPath(icon.Key);
+                    string temp = path + ".tmp";
+                    File.WriteAllBytes(temp, IcoFromPngs(icon.Value));
+                    if (File.Exists(path)) File.Delete(path);
+                    File.Move(temp, path);
+                }
+                catch (Exception ex) { HostErrorLog.Report("TaskbarJumpList.SaveIcons " + icon.Key, ex); }
+            }
+            if (_lastItems != null) Set(_lastCategory, _lastItems);
+        }
+
+        /// <summary>
+        /// jump-list-icons\&lt;app version&gt; beside the app: a new version may draw its icons
+        /// differently, so its first use starts a fresh folder and removes the older ones.
+        /// </summary>
+        private static string IconFolder
+        {
+            get
+            {
+                if (_iconFolder != null) return _iconFolder;
+                string root = AppRootFolder.Subfolder(AppRootFolder.JumpListIcons);
+                string version = System.Windows.Forms.Application.ProductVersion;
+                foreach (char c in Path.GetInvalidFileNameChars()) version = version.Replace(c, '_');
+                string folder = Path.Combine(root, version);
+                Directory.CreateDirectory(folder);
+                foreach (string old in Directory.GetDirectories(root))
+                {
+                    if (string.Equals(old, folder, StringComparison.OrdinalIgnoreCase)) continue;
+                    try { Directory.Delete(old, true); }
+                    catch (Exception ex) { HostErrorLog.Report("TaskbarJumpList: removing old icons " + old, ex); }
+                }
+                return _iconFolder = folder;
+            }
+        }
+
+        /// <summary>The .ico of an icon key: a hash of the key, as site keys hold any character.</summary>
+        private static string IconPath(string iconKey)
+        {
+            using (var sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(iconKey));
+                var name = new StringBuilder(32);
+                for (int i = 0; i < 16; i++) name.Append(hash[i].ToString("x2"));
+                return Path.Combine(IconFolder, name + ".ico");
+            }
+        }
+
+        /// <summary>An .ico holding each PNG as is (Windows Vista+ reads PNG entries); sizes from each PNG's header.</summary>
+        private static byte[] IcoFromPngs(byte[][] pngs)
+        {
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms))
+            {
+                w.Write((ushort)0);
+                w.Write((ushort)1);
+                w.Write((ushort)pngs.Length);
+                int offset = 6 + 16 * pngs.Length;
+                foreach (byte[] png in pngs)
+                {
+                    if (png.Length < 24) throw new InvalidDataException("not a PNG");
+                    int width = (png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19];
+                    int height = (png[20] << 24) | (png[21] << 16) | (png[22] << 8) | png[23];
+                    w.Write((byte)(width >= 256 ? 0 : width));
+                    w.Write((byte)(height >= 256 ? 0 : height));
+                    w.Write((byte)0);   // no palette
+                    w.Write((byte)0);   // reserved
+                    w.Write((ushort)1); // planes
+                    w.Write((ushort)32); // bits per pixel
+                    w.Write(png.Length);
+                    w.Write(offset);
+                    offset += png.Length;
+                }
+                foreach (byte[] png in pngs) w.Write(png);
+                w.Flush();
+                return ms.ToArray();
+            }
         }
 
         private static void Apply(string category, IReadOnlyList<Item> items)
@@ -61,8 +176,19 @@ namespace KitveiHakodeshLib
                     if (string.IsNullOrEmpty(item?.Id) || string.IsNullOrWhiteSpace(item.Title)) continue;
                     string arguments = RecentLocationLink.For(item.Id);
                     if (RemovedArguments.Contains(arguments)) continue;
-                    links.AddObject(MakeLink(exe, arguments, item.Title.Trim(), item.Description));
-                    signature.Append('\n').Append(arguments).Append('\t').Append(item.Title).Append('\t').Append(item.Description);
+                    string icon = exe;
+                    if (!string.IsNullOrEmpty(item.IconKey))
+                    {
+                        // An unreadable icon folder (read-only app folder) leaves the app icon.
+                        try
+                        {
+                            string saved = IconPath(item.IconKey);
+                            if (File.Exists(saved)) icon = saved;
+                        }
+                        catch (Exception ex) { HostErrorLog.Report("TaskbarJumpList: icon folder", ex); }
+                    }
+                    links.AddObject(MakeLink(exe, arguments, item.Title.Trim(), item.Description, icon));
+                    signature.Append('\n').Append(arguments).Append('\t').Append(item.Title).Append('\t').Append(item.Description).Append('\t').Append(icon);
                     added++;
                 }
 
@@ -100,12 +226,12 @@ namespace KitveiHakodeshLib
             }
         }
 
-        private static IShellLinkW MakeLink(string exe, string arguments, string title, string description)
+        private static IShellLinkW MakeLink(string exe, string arguments, string title, string description, string icon)
         {
             var link = (IShellLinkW)new ShellLink();
             link.SetPath(exe);
             link.SetArguments(arguments);
-            link.SetIconLocation(exe, 0);
+            link.SetIconLocation(icon, 0);
             if (!string.IsNullOrEmpty(description))
                 link.SetDescription(description.Length > 259 ? description.Substring(0, 259) : description);
 

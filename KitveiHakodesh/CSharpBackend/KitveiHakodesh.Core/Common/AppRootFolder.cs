@@ -37,6 +37,8 @@ namespace KitveiHakodesh.Core.Common
         public const string WordExports = "word-exports";
         /// <summary>Log files.</summary>
         public const string Logs = "logs";
+        /// <summary>The taskbar jump list's item icons (.ico, one per tab icon kind or website).</summary>
+        public const string JumpListIcons = "jump-list-icons";
 
         private static string _path;
 

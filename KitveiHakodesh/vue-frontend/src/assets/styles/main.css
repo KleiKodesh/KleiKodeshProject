@@ -764,3 +764,14 @@ html.is-reorder-dragging * {
 .app-pill--check.partial { background: transparent; color: var(--text-primary); }
 .app-pill--check.active:hover,
 .app-pill--check.partial:hover { background: var(--hover-bg); }
+
+/* App rule (issue #455): a dimming overlay never covers the app's chrome (tab strip, title bar,
+   nav rail). AppShell publishes the area it may cover (layout/useAppOverlayArea.ts); use this
+   class instead of `position: fixed; inset: 0`. */
+.app-overlay-area {
+  position: fixed;
+  top: var(--app-overlay-top, 0px);
+  right: var(--app-overlay-right, 0px);
+  bottom: var(--app-overlay-bottom, 0px);
+  left: var(--app-overlay-left, 0px);
+}

@@ -97,6 +97,7 @@ namespace KitveiHakodeshLib
                         // Speed rig only (host test mode): an echo, to time this channel's round trip.
                         case "khPing" when HostTestMode.IsOn: _bridge.Reply(id, new { ok = true }); break;
                         case "pickLibraryArchive": HandlePickLibraryArchiveDialog(id); break;
+                        case "pickHbsearchExe": HandlePickHbsearchExeDialog(id); break;
                         case "resetSettings": HandleResetSettings(id); break;
                         // The page's "try again" after the service was unavailable: bring the
                         // service (or a console copy) up again. Never an admin prompt.
@@ -195,7 +196,8 @@ namespace KitveiHakodeshLib
                         case "tabDrag": HandleTabDrag(root, id); break;
                         case "stripLayout": HandleStripLayout(root, id); break;
                         // The home page history, for the taskbar jump list (desktop app only; a no-op elsewhere).
-                        case "taskbarJumpList": HandleTaskbarJumpList(root); break;
+                        case "taskbarJumpList": HandleTaskbarJumpList(root, id); break;
+                        case "taskbarJumpListIcons": HandleTaskbarJumpListIcons(root, id); break;
                         default: _bridge.Reply(id, new { error = "Unknown action: " + action }); break;
                     }
                 }
@@ -210,16 +212,49 @@ namespace KitveiHakodeshLib
             }
         }
 
-        // Fire-and-forget (no reply): { category, items: [{ id, title, description }] }, most used first.
-        private void HandleTaskbarJumpList(JsonElement root)
+        private static string JsonText(JsonElement e, string name) =>
+            e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+        // { category, items: [{ id, title, description, iconKey }] }, most used first.
+        // Replies { missingIcons: [iconKey] }: the keys with no saved .ico yet.
+        private void HandleTaskbarJumpList(JsonElement root, string id)
         {
-            string Text(JsonElement e, string name) =>
-                e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
             var items = new System.Collections.Generic.List<TaskbarJumpList.Item>();
             if (root.TryGetProperty("items", out var list) && list.ValueKind == JsonValueKind.Array)
                 foreach (var e in list.EnumerateArray())
-                    items.Add(new TaskbarJumpList.Item { Id = Text(e, "id"), Title = Text(e, "title"), Description = Text(e, "description") });
-            TaskbarJumpList.Set(Text(root, "category"), items);
+                    items.Add(new TaskbarJumpList.Item
+                    {
+                        Id = JsonText(e, "id"), Title = JsonText(e, "title"),
+                        Description = JsonText(e, "description"), IconKey = JsonText(e, "iconKey"),
+                    });
+            TaskbarJumpList.Set(JsonText(root, "category"), items);
+            _bridge.Reply(id, new { missingIcons = TaskbarJumpList.MissingIcons(items) });
+        }
+
+        // { icons: [{ key, pngs: [data URI per size] }] }: saved as .ico files, then the list is shown again with them.
+        private void HandleTaskbarJumpListIcons(JsonElement root, string id)
+        {
+            _bridge.Reply(id, new { });
+            var icons = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, byte[][]>>();
+            if (root.TryGetProperty("icons", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                foreach (var e in arr.EnumerateArray())
+                {
+                    string key = JsonText(e, "key");
+                    if (string.IsNullOrEmpty(key) || !e.TryGetProperty("pngs", out var pngs) || pngs.ValueKind != JsonValueKind.Array) continue;
+                    try
+                    {
+                        var bytes = new System.Collections.Generic.List<byte[]>();
+                        foreach (var p in pngs.EnumerateArray())
+                        {
+                            string data = p.GetString() ?? "";
+                            int comma = data.IndexOf(',');
+                            bytes.Add(Convert.FromBase64String(comma >= 0 ? data.Substring(comma + 1) : data));
+                        }
+                        if (bytes.Count > 0) icons.Add(new System.Collections.Generic.KeyValuePair<string, byte[][]>(key, bytes.ToArray()));
+                    }
+                    catch (FormatException ex) { HostErrorLog.Report("taskbarJumpListIcons: bad PNG for " + key, ex); }
+                }
+            TaskbarJumpList.SaveIcons(icons);
         }
 
         private void HandleGetWordSynonyms(JsonElement root, string id)
@@ -361,6 +396,29 @@ namespace KitveiHakodeshLib
                     {
                         dlg.Title  = HostText.PickLibraryArchiveTitle;
                         dlg.Filter = HostText.LibraryArchiveFiles + " (*.zst;*.part-*;*.manifest.json)|*.zst;*.part-*;*.manifest.json|" + HostText.AllFiles + " (*.*)|*.*";
+                        dlg.CheckFileExists = true;
+                        if (dlg.ShowDialog(this) != DialogResult.OK) { _bridge.Reply(id, new { cancelled = true }); return; }
+                        _bridge.Reply(id, new { path = dlg.FileName });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _bridge.Reply(id, new { error = ex.ToString() });
+                }
+            }));
+        }
+
+        /// <summary>The HebrewBooks search page's DT search: the user picks hbsearch.exe (only picks - the page saves it).</summary>
+        private void HandlePickHbsearchExeDialog(string id)
+        {
+            BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    using (var dlg = new OpenFileDialog())
+                    {
+                        dlg.Title  = HostText.PickHbsearchExeTitle;
+                        dlg.Filter = "hbsearch.exe|hbsearch.exe|" + HostText.Programs + " (*.exe)|*.exe|" + HostText.AllFiles + " (*.*)|*.*";
                         dlg.CheckFileExists = true;
                         if (dlg.ShowDialog(this) != DialogResult.OK) { _bridge.Reply(id, new { cancelled = true }); return; }
                         _bridge.Reply(id, new { path = dlg.FileName });

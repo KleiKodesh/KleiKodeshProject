@@ -472,7 +472,7 @@ namespace KitveiHakodeshLib.AppWindow
                 if (active)
                 {
                     // Fluent selection indicator: a small rounded accent pill on the inline-start edge
-                    Color accent = _ownerForm.AccentColor ?? _palette.TextActive;
+                    Color accent = _palette.TextActive;
                     int pillH = S(16);
                     int pillW = S(3);
                     int pillX = _rtl ? rect.Right - S(5) - pillW : rect.Left + S(5);

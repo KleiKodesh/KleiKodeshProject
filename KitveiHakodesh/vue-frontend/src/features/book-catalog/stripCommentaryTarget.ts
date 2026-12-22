@@ -1,10 +1,9 @@
-// Cards show the path under the title, so "<commentary> על <book>" repeats what the
-// path already says: keep only the commentary's name. "על התורה" is kept — it names
-// the work itself, not the book it sits under.
-const TARGET = /\s+על\s+(?!התורה(?:\s|$)).*$/
+// Cards show the path under the title, so the word "על" in "<commentary> על <book>" is
+// dropped; the book's name stays (issue #452: "רש"י על בראשית" -> "רש"י בראשית").
+// "על התורה" is kept whole — it names the work itself.
+const ON_WORD = /\s+על\s+(?!התורה(?:\s|$))/
 
-/** Title without its " על <book>" tail, unless the tail is "על התורה". */
+/** Title without the word "על" before the book it comments on, unless it is "על התורה". */
 export function stripCommentaryTarget(title: string): string {
-  const stripped = title.replace(TARGET, '')
-  return stripped || title
+  return title.replace(ON_WORD, ' ')
 }

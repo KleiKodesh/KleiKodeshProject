@@ -169,6 +169,8 @@
     "required": "Required",
     "restoreOriginal": "Restore original text",
     "selectedText": "Selected text",
+    "saveForLater": "Save to send later",
+    "savedForLater": "The report was saved and will be sent later",
     "sendNow": "Send now",
     "sending": "Sending…",
     "sent": "Report sent. Thank you!",

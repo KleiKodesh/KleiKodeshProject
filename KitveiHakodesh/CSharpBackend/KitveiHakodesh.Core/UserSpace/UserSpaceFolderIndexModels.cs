@@ -32,6 +32,8 @@ public sealed class UserSpaceFolderIndexState
     public long LastPassUtcMs { get; set; }
     /// <summary>False while the folder's drive (kept by identity) is not connected: its files are hidden, not deleted.</summary>
     public bool Connected { get; set; } = true;
+    /// <summary>The user paused this index (see <see cref="UserSpaceFolderIndexMeta.Paused"/>).</summary>
+    public bool Paused { get; set; }
     /// <summary>The drive's label, for a folder kept by drive identity ("" otherwise).</summary>
     public string VolumeLabel { get; set; } = "";
     /// <summary>Full error text of the last failure (open, pass); "" when none.</summary>

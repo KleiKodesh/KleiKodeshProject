@@ -137,7 +137,7 @@ useEventListener(hostWindow, 'blur', endFloat)
     <Teleport v-if="floatRect" :to="hostWindow.document.body">
       <!-- Light scrim over the whole app while dragging: the page still shows through
            so the new size can be judged, and stray clicks cannot reach it. -->
-      <div class="floating-slider-scrim" />
+      <div class="floating-slider-scrim app-overlay-area" />
       <div
         class="card-slider-control floating-slider"
         :style="{
@@ -230,8 +230,6 @@ useEventListener(hostWindow, 'blur', endFloat)
   visibility: hidden;
 }
 .floating-slider-scrim {
-  position: fixed;
-  inset: 0;
   z-index: 9999;
   background: rgba(0, 0, 0, 0.28);
   cursor: grabbing;

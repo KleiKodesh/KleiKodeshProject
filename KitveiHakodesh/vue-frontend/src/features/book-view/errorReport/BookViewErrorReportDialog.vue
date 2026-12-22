@@ -10,7 +10,7 @@ import {
   extractContextAround,
   ERROR_REPORT_LIMITS,
 } from './errorReportPayload'
-import { sendErrorReport } from './errorReportService'
+import { queueErrorReport, sendErrorReport } from './errorReportService'
 import { showErrorReportThanks } from './errorReportThanks'
 import { hasErrorReportEndpoint } from './errorReportEndpoint'
 import { UNKNOWN_LIBRARY_VERSION, type ErrorReportSource } from './errorReportSource'
@@ -175,6 +175,22 @@ async function onSendNow(): Promise<void> {
   }
 }
 
+async function onSaveForLater(): Promise<void> {
+  if (isSending.value || warnDescriptionRequired()) return
+  isSending.value = true
+  try {
+    // Same reason as onSendNow: a queued report is sent later unchanged, so it has to
+    // carry its provenance from the start.
+    await props.awaitSource()
+    queueErrorReport(buildPayload())
+    rememberSenderEmail()
+    showToast(t('bookView.report.savedForLater'))
+    emit('close')
+  } finally {
+    isSending.value = false
+  }
+}
+
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   // Enter sends — but NOT while the caret is in one of the multi-line boxes, where
   // Enter is how the user writes a new line. Ctrl+Enter sends from there instead.
@@ -276,6 +292,9 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
     <template #actions>
       <div class="dlg-actions">
         <button class="dlg-btn" type="button" @click="emit('close')">{{ $t('bookView.cancel') }}</button>
+        <button class="dlg-btn" type="button" :disabled="!hasSomethingToReport || isSending" @click="onSaveForLater">
+          {{ $t('bookView.report.saveForLater') }}
+        </button>
         <button class="dlg-btn primary" type="button" :disabled="!hasSomethingToReport || isSending" @click="onSendNow">
           {{ isSending ? $t('bookView.report.sending') : $t('bookView.report.send') }}
         </button>

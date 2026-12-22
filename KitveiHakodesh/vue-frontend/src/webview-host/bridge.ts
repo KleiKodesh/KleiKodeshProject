@@ -949,6 +949,8 @@ export type FolderIndexState = {
   fmSidecarProblem: string
   /** False while the folder's drive is not connected: its files are hidden, not deleted. */
   connected?: boolean
+  /** The user paused this index: no building until resumed. */
+  paused?: boolean
 }
 export type FolderIndexStatus = { indexes: FolderIndexState[] }
 
@@ -1021,6 +1023,11 @@ export async function folderIndexRemove(folder: string): Promise<{ removed: bool
   return serviceCall('userSpaceFolderIndexRemove', { folder })
 }
 
+/** Pauses or resumes a folder's index (kept across restarts); false when no index holds the folder. */
+export async function folderIndexSetPaused(folder: string, paused: boolean): Promise<boolean> {
+  return serviceCall('userSpaceFolderIndexSetPaused', { folder, paused })
+}
+
 /** The two places folder indexes are kept (Core UserSpaceFolderIndexLocations): the HebrewBooks folder's index, and every other. */
 export type FolderIndexLocationKind = 'userSpace' | 'hebrewBooks'
 
@@ -1062,6 +1069,50 @@ export function folderIndexStatusStream(signal?: AbortSignal): AsyncGenerator<Fo
 /** Searches the indexes holding `folders` as ONE search (global counts), hits in arrival order until a frame with done. Abort `signal` to cancel. */
 export function folderIndexSearchStream(options: FolderIndexSearchOptions, folders: string[], signal?: AbortSignal): AsyncGenerator<FolderIndexSearchFrame, void, void> {
   return serviceStream<FolderIndexSearchFrame>('userSpaceFolderIndexSearchStream', { options, folders }, signal)
+}
+
+/** The user's DT search (hbsearch.exe, Core HebrewBooksDtSearchHost): exe ("" = the installed service's) and library ("" = found by hbsearch). */
+export type HebrewBooksDtSearchConfig = { exePath: string; dataRoot: string }
+export type HebrewBooksDtSearchStatus = {
+  installedExePath: string
+  exePath: string
+  usesInstalledService: boolean
+  running: boolean
+  searchable: boolean
+  warmingUp: boolean
+  reason: string
+  dataRoot: string
+  error: string
+}
+
+/** The DT search's state; `start`: start hbsearch when nothing answers. Never rejects for hbsearch's own failures (they are in `error`). */
+export async function hebrewBooksDtSearchStatus(config: HebrewBooksDtSearchConfig, start: boolean): Promise<HebrewBooksDtSearchStatus> {
+  return serviceCall('hebrewBooksDtSearchStatus', { config, start })
+}
+
+/** Stops our own copy of hbsearch.exe (the installed service is never touched). */
+export async function hebrewBooksDtSearchStop(): Promise<void> {
+  await serviceCall('hebrewBooksDtSearchStop', {})
+}
+
+/** The HebrewBooks search through the DT search: frames shaped as `folderIndexSearchStream`'s (a PDF page hit per book). */
+export function hebrewBooksDtSearchStream(config: HebrewBooksDtSearchConfig, options: FolderIndexSearchOptions, signal?: AbortSignal): AsyncGenerator<FolderIndexSearchFrame, void, void> {
+  return serviceStream<FolderIndexSearchFrame>('hebrewBooksDtSearchStream', { config, options }, signal)
+}
+
+/** The user picks hbsearch.exe (only picks: the page saves it); null = cancelled. */
+export async function pickHbsearchExe(): Promise<string | null> {
+  try {
+    const picked = typeof window.__webviewAction === 'function'
+      ? await action<{ path?: string; cancelled?: boolean; error?: string }>('pickHbsearchExe')
+      : await serviceCall<{ path?: string; cancelled?: boolean }>('pickHbsearchExe', {})
+    if (picked && 'error' in picked && picked.error) console.error('[bridge] pickHbsearchExe failed in the host: ' + picked.error)
+    if (!picked || picked.cancelled || !picked.path) return null
+    return picked.path
+  } catch (err) {
+    console.error('[bridge] pickHbsearchExe failed:', err)
+    return null
+  }
 }
 
 /** Why a computer folder cannot be a UserSpace root yet ("" when it can). */
@@ -1436,8 +1487,6 @@ export function setPageZoom(zoom: number): void {
 export interface MirroredTab {
   id: string
   title: string
-  /** Full breadcrumb ("title · toc path") for the native tab-list dropdown; equals title when no path. */
-  listTitle: string
   /** Which favicon to draw — a key into the set sent by notifyTabIcons. */
   iconKey: string
 }
@@ -1447,12 +1496,11 @@ export interface TabsSnapshot {
   /** The app window these tabs belong to ('' = main, else an extra window this page draws). */
   windowKey?: string
   tabs: MirroredTab[]
-  activeTabId: string
 }
 
 /**
  * Push a full snapshot of the Vue tab store to the C# host so the native chrome
- * tab strip can mirror it (membership, titles, the active tab).
+ * tab strip can mirror it (membership, titles, icons).
  * Fire-and-forget.
  */
 export function notifyTabsChanged(snapshot: TabsSnapshot): void {
@@ -1502,6 +1550,31 @@ export async function getCaptionAreas(): Promise<CaptionArea[]> {
 export function notifyTabIcons(icons: { key: string; png: string }[]): void {
   if (typeof window.__webviewAction !== 'function') return
   action('tabIcons', { icons }).catch(logged('bridge: action'))
+}
+
+/** One item of the taskbar jump list (desktop app): a home page history entry. */
+export interface TaskbarJumpListItem {
+  id: string
+  title: string
+  description: string
+  /** Its tab strip icon key; the host shows the matching .ico from its icon folder. */
+  iconKey: string
+}
+
+/**
+ * Sends the taskbar jump list to the host. The reply names the icon keys the host has no
+ * saved .ico for yet - only those need drawing (sendTaskbarJumpListIcons).
+ */
+export async function sendTaskbarJumpList(category: string, items: TaskbarJumpListItem[]): Promise<string[]> {
+  if (typeof window.__webviewAction !== 'function') return []
+  const reply = (await action('taskbarJumpList', { category, items })) as { missingIcons?: string[] } | null
+  return reply?.missingIcons ?? []
+}
+
+/** Icons the host asked for: one PNG per size (16 and 32 px), saved there as one .ico each. */
+export function sendTaskbarJumpListIcons(icons: { key: string; pngs: string[] }[]): void {
+  if (typeof window.__webviewAction !== 'function' || !icons.length) return
+  action('taskbarJumpListIcons', { icons }).catch(logged('bridge: taskbarJumpListIcons'))
 }
 
 /** How fetching a HebrewBooks PDF ended - `url` when it can be shown, else the reason. */

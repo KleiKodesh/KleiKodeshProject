@@ -268,7 +268,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         bool connected = IsConnected(entry, volumes);
         if (!connected) entry.VolumeStop.Cancel();
         else RememberMount(entry, volumes);
-        lock (entry.State) { entry.State.Documents = engine.Documents().Count; entry.State.Connected = connected; }
+        if (meta.Paused) entry.PauseStop.Cancel();
+        lock (entry.State) { entry.State.Documents = engine.Documents().Count; entry.State.Connected = connected; entry.State.Paused = meta.Paused; }
         return entry;
     }
 
@@ -552,6 +553,12 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             NotifyStatus();
             return;
         }
+        if (entry.Meta.Paused)
+        {
+            lock (entry.State) entry.State.Phase = "ready";   // paused by the user: the resume queues the pass
+            NotifyStatus();
+            return;
+        }
         lock (entry.State)
         {
             entry.State.Phase = "building";
@@ -559,7 +566,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             entry.State.Error = "";
         }
         NotifyStatus();
-        using var token = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, _shutdown.Token, entry.VolumeStop.Token);
+        using var token = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, _shutdown.Token, entry.VolumeStop.Token, entry.PauseStop.Token);
         // "Safely remove" while the pass runs: stop THIS pass and let go of the drive (never the entry's connection token: a removal
         // that is vetoed or cancelled leaves the next pass free to run)
         CancellationTokenSource passStop = token;
@@ -598,6 +605,42 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         lock (entry.State) reindexed = entry.State.FilesIndexed > 0;
         if (reindexed) DropFileReads();
         NotifyStatus();
+    }
+
+    /// <summary>
+    /// Pauses or resumes the index of <paramref name="folder"/> (the user's choice, kept in its meta across restarts). Pausing
+    /// stops its running pass and PDF reading (what was committed stays, searchable); resuming queues a pass that goes on from there.
+    /// False when no index holds that folder.
+    /// </summary>
+    public async Task<bool> SetPausedAsync(string folder, bool paused)
+    {
+        await Opened().ConfigureAwait(false);
+        string real = Internal(UserSpaceFolderIndexPaths.RealCasing(folder), LocalVolumeWatcher.Volumes);
+        UserSpaceFolderIndexEntry? entry = Entries().FirstOrDefault(e => string.Equals(e.Folder, real, StringComparison.OrdinalIgnoreCase)
+                                                                   || string.Equals(e.Meta.LastMountPath.TrimEnd('\\'), folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
+        if (entry is null || entry.IsRemoved) return false;
+        if (paused)
+        {
+            lock (entry.State) { entry.Meta.Paused = true; entry.State.Paused = true; }
+            entry.PauseStop.Cancel();
+        }
+        // the meta is written under the write gate (the pass and the PDF commits write it there too); pausing waits for the pass to stop
+        try { await entry.WriteGate.WaitAsync(entry.Cancellation.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return false; }
+        try
+        {
+            if (!paused)
+            {
+                lock (entry.State) { entry.Meta.Paused = false; entry.State.Paused = false; }
+                // the old one is not disposed: a PDF read may still be linking its token right now
+                entry.PauseStop = new CancellationTokenSource();
+            }
+            entry.Meta.Write(entry.Directory);
+        }
+        finally { entry.WriteGate.Release(); }
+        if (!paused) QueuePass(entry);
+        NotifyStatus();
+        return true;
     }
 
     // ── search ─────────────────────────────────────────────────────────────

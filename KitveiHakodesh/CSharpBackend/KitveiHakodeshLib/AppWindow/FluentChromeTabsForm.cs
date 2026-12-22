@@ -74,15 +74,6 @@ namespace KitveiHakodeshLib.AppWindow
         /// <summary>Whether the window closes itself when its last tab is closed. Defaults to true.</summary>
         public bool ExitOnLastTabClose { get; set; } = true;
 
-        /// <summary>Raised before a tab closes (Ctrl+W); set Cancel to keep the tab.</summary>
-        public event EventHandler<FluentTabClosingEventArgs> TabClosing;
-
-        /// <summary>Raised when the selected tab changes.</summary>
-        public event EventHandler<FluentTabEventArgs> SelectedTabChanged;
-
-        /// <summary>Raised when the user asks for a new tab (Ctrl+T).</summary>
-        public event EventHandler<NewTabRequestedEventArgs> NewTabRequested;
-
         /// <summary>Adds a tab to the end and selects it.</summary>
         public FluentTab AddTab(string title)
         {
@@ -115,18 +106,10 @@ namespace KitveiHakodeshLib.AppWindow
             return tab;
         }
 
-        /// <summary>Closes <paramref name="tab" />, raising <see cref="TabClosing" /> first. Returns false if canceled.</summary>
+        /// <summary>Closes <paramref name="tab" />. Returns false when it is not on this window.</summary>
         public bool CloseTab(FluentTab tab)
         {
             if (tab == null || !_tabs.Contains(tab))
-            {
-                return false;
-            }
-
-            FluentTabClosingEventArgs closing = new FluentTabClosingEventArgs(tab);
-            TabClosing?.Invoke(this, closing);
-
-            if (closing.Cancel)
             {
                 return false;
             }
@@ -139,18 +122,6 @@ namespace KitveiHakodeshLib.AppWindow
             }
 
             return true;
-        }
-
-        /// <summary>Raises <see cref="NewTabRequested" /> and adds the tab unless a handler canceled it.</summary>
-        public void RequestNewTab()
-        {
-            NewTabRequestedEventArgs args = new NewTabRequestedEventArgs();
-            NewTabRequested?.Invoke(this, args);
-
-            if (!args.Cancel)
-            {
-                AddTab(args.Title);
-            }
         }
 
         private void DetachTabCore(FluentTab tab)
@@ -188,11 +159,6 @@ namespace KitveiHakodeshLib.AppWindow
             }
 
             _selectedIndex = index;
-
-            if (index >= 0 && index < _tabs.Count)
-            {
-                SelectedTabChanged?.Invoke(this, new FluentTabEventArgs(_tabs[index]));
-            }
         }
 
         #endregion
@@ -234,12 +200,6 @@ namespace KitveiHakodeshLib.AppWindow
         public string MoreWindowCommandsToolTip { get; set; } = "More";
         public string CloseAllWindowsMenuText { get; set; } = "Close all windows";
         public string MinimizeAllWindowsMenuText { get; set; } = "Minimize all";
-
-        /// <summary>
-        /// Optional accent color for the active row's indicator in the window menu.
-        /// Falls back to the palette text color when null.
-        /// </summary>
-        public Color? AccentColor { get; set; }
 
         private bool _compactCaption;
 
@@ -790,44 +750,6 @@ namespace KitveiHakodeshLib.AppWindow
             }
 
             base.Dispose(disposing);
-        }
-
-        #endregion
-
-        #region Keyboard
-
-        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
-        {
-            if (keyData == (Keys.Control | Keys.T))
-            {
-                RequestNewTab();
-                return true;
-            }
-
-            if (keyData == (Keys.Control | Keys.W) || keyData == (Keys.Control | Keys.F4))
-            {
-                if (SelectedTab != null)
-                {
-                    CloseTab(SelectedTab);
-                }
-
-                return true;
-            }
-
-            // Ctrl+Tab goes on to the page, whose own tab list takes it.
-            if ((keyData & (Keys.Control | Keys.Alt | Keys.Shift)) == Keys.Control)
-            {
-                Keys key = keyData & Keys.KeyCode;
-
-                if (key >= Keys.D1 && key <= Keys.D9)
-                {
-                    int number = key - Keys.D1;
-                    SelectedIndex = key == Keys.D9 ? _tabs.Count - 1 : Math.Min(number, _tabs.Count - 1);
-                    return true;
-                }
-            }
-
-            return base.ProcessCmdKey(ref msg, keyData);
         }
 
         #endregion

@@ -169,7 +169,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
 
     private void Process(UserSpaceFolderIndexEntry entry, string path)
     {
-        if (entry.IsRemoved || !IsStillWaiting(entry, path)) return;
+        if (entry.IsRemoved || entry.Meta.Paused || !IsStillWaiting(entry, path)) return;   // paused: it stays waiting for the resume
         // its drive is not connected: it stays waiting (the pass after the next connect queues it again)
         if (!UserSpaceFolderIndexes.IsReachable(entry)) return;
         // being removed right now ("Safely remove"): it stays waiting for the next pass
@@ -182,7 +182,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         }
         string stamp = UserSpaceFolderIndexPass.StampOf(file);
 
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, _shutdown.Token, entry.VolumeStop.Token);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, _shutdown.Token, entry.VolumeStop.Token, entry.PauseStop.Token);
         // "Safely remove" while the PDF is read: stop THIS read and let go of the drive (it stays waiting; a vetoed removal leaves
         // the next read free to run)
         using IDisposable? removalNotice = string.IsNullOrEmpty(entry.Meta.VolumeId) ? null

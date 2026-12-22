@@ -40,7 +40,7 @@ function close() {
 
 <template>
   <Teleport :to="hostWindow.document.body">
-    <div class="compress-backdrop" @click.self="close">
+    <div class="compress-backdrop app-overlay-area" @click.self="close">
       <div class="compress-dialog" role="dialog" :aria-label="t('pdfReader.compress.title')">
         <h3>{{ t('pdfReader.compress.title') }}</h3>
         <p class="hint">{{ t('pdfReader.compress.lossless') }}</p>
@@ -100,8 +100,6 @@ function close() {
 
 <style scoped>
 .compress-backdrop {
-  position: fixed;
-  inset: 0;
   z-index: 9000;
   display: flex;
   align-items: center;

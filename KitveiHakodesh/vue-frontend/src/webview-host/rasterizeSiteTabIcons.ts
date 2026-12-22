@@ -23,8 +23,7 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
 }
 
 /** One image drawn at the strip's pixel size as a PNG data URL; null when it fails to load or taints the canvas. */
-async function rasterizeIcon(src: string): Promise<string | null> {
-  const devicePx = Math.max(16, Math.round(ICON_LOGICAL_PX * hostDrawnScale()))
+async function rasterizeIcon(src: string, devicePx = Math.max(16, Math.round(ICON_LOGICAL_PX * hostDrawnScale()))): Promise<string | null> {
   const img = await loadImage(src)
   if (!img) return null
   try {
@@ -40,6 +39,20 @@ async function rasterizeIcon(src: string): Promise<string | null> {
     // A cross-origin image taints the canvas: that tab keeps its route icon.
     return null
   }
+}
+
+/** One website's own icon as PNGs at the given pixel sizes (the taskbar jump list's .ico files); null when it fails. */
+export async function rasterizeSiteIcon(site: Website, sizesPx: number[]): Promise<string[] | null> {
+  const icon = faviconUrl(site.url)
+  const src = /^https?:/i.test(icon) ? await cachedWebsiteIconSource(icon) : icon
+  if (!src) return null
+  const pngs: string[] = []
+  for (const px of sizesPx) {
+    const png = await rasterizeIcon(src, px)
+    if (!png) return null
+    pngs.push(png)
+  }
+  return pngs
 }
 
 export async function rasterizeSiteTabIcons(sites: Website[]): Promise<{ key: string; png: string }[]> {

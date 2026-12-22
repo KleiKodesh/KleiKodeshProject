@@ -25,6 +25,8 @@ public sealed class UserSpaceFolderIndexMeta
     /// <summary>Where the folder was last seen under a letter: shown (with the label) while its drive is not connected - never the
     /// letter-free alias.</summary>
     public string LastMountPath { get; set; } = "";
+    /// <summary>The user paused this index: no pass and no PDF reading run until it is resumed (kept across restarts).</summary>
+    public bool Paused { get; set; }
     /// <summary>Unix milliseconds of the last complete pass; 0 = none yet.</summary>
     public long LastPassUtcMs { get; set; }
     /// <summary>PDFs (Windows form) found new or changed whose page texts are not in the index yet: the queue of the background

@@ -34,6 +34,13 @@ The page draws every window: the main one, extra app windows, widget and comment
   (measured, probe 2026-12-14): a handler must leave a request it can't answer unanswered
   (no 404), so WebView2 passes it to the next one.
 
+# Overlays never cover the app's chrome (user, 2026-12-22, issue #455)
+
+A dimming overlay (dialog backdrop, popup scrim, busy screen) never covers the tab strip, title bar
+or nav rail: give it the global class `app-overlay-area` (main.css; area published by AppShell via
+`layout/useAppOverlayArea.ts`), never `position: fixed; inset: 0`. An overlay over one view uses
+`ModalBackdrop` with that view's element.
+
 # Dropdowns follow their button (user, 2026-12-13)
 
 A dropdown or popup opened by a button stays attached to that button: when the window resizes or

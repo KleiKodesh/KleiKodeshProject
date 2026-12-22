@@ -52,6 +52,8 @@ namespace KitveiHakodeshLib
         public static string DatabaseFiles => T("מסד נתונים", "Database");
         public static string PickLibraryArchiveTitle => T("בחר את קובץ מאגר הספרים שהורד", "Choose the downloaded book library file");
         public static string LibraryArchiveFiles => T("מאגר ספרים", "Book library");
+        public static string PickHbsearchExeTitle => T("בחר את hbsearch.exe (חיפוש DT של היברו-בוקס)", "Choose hbsearch.exe (the HebrewBooks DT search)");
+        public static string Programs => T("תוכניות", "Programs");
         public static string PickLocalBooksFolder => T("בחר תיקיית ספרים מקומית", "Choose a local books folder");
         public static string OpenFileTitle => T("פתח קובץ", "Open file");
         public static string Documents => T("מסמכים", "Documents");

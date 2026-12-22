@@ -1,6 +1,6 @@
 import { createApp, h, type Component } from 'vue'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { allDocumentIcons, type DocumentIconKey } from '@/utils/documentIcons'
+import { allDocumentIcons, documentIcon, type DocumentIconKey } from '@/utils/documentIcons'
 
 /**
  * Rasterizes the shared document icons (utils/documentIcons) to PNGs for the native
@@ -152,6 +152,20 @@ export async function rasterizeWidgetTabIcons(widgets: { id: string; icon: Compo
     if (png) out.push({ key: `widget:${widget.id}`, png })
   }
   return out
+}
+
+/** One document icon as a PNG data URI at a fixed pixel size (the taskbar jump list's .ico files). */
+export async function rasterizeDocumentIcon(key: DocumentIconKey, devicePx: number): Promise<string | null> {
+  const icon = documentIcon(key)
+  const rendered = icon && renderIconSvg(icon.icon20, icon.color)
+  if (!rendered) return null
+  let svgText: string
+  try {
+    svgText = serializeSvg(rendered.svg, devicePx)
+  } finally {
+    rendered.dispose()
+  }
+  return svgToPng(svgText, devicePx)
 }
 
 export async function rasterizeTabIcons(): Promise<RasterizedIcon[]> {

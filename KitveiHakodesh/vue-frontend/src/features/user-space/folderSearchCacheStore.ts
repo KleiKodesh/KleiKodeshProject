@@ -2,7 +2,7 @@ import { idbGet, idbSet, idbDelete, idbDeleteByPrefix, idbUpdate } from '@/utils
 import { withSharedLock } from '@/webview-host/sharedData'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import type { FolderSearchChunk } from './folderSearchResults'
-import type { FolderChangeMarker, FolderTextSearchScope } from '@/webview-host/bridge'
+import type { FolderChangeMarker, FolderTextSearchScope, HebrewBooksDtSearchConfig } from '@/webview-host/bridge'
 
 /**
  * The computer-folder search's results kept in IndexedDB (the library search's cache model, searchCacheStore), BY SEARCH: the same
@@ -34,6 +34,8 @@ export interface FolderSearchDescription {
   requireOrdered: boolean
   /** Common Hebrew OCR misreadings matched too (HebrewBooks search). */
   ocrVariants?: boolean
+  /** Searched through the user's DT search (hbsearch.exe), not our index: its own entry, never a focus source of ours. */
+  dt?: HebrewBooksDtSearchConfig
   /** The scope the results were searched in, and the scopes read in full (a widened filter searches only what is new). */
   folders: string[]
   skipped: string[]
@@ -65,8 +67,9 @@ export interface FolderSearchCacheMeta {
 }
 
 /** The identity of a search: the same query read the same way finds the same hits. */
-export function folderSearchKey(sent: string, maxWordDistance: number, requireOrdered: boolean, ocrVariants = false): string {
-  return `${maxWordDistance}|${requireOrdered ? 1 : 0}|${ocrVariants ? 'ocr|' : ''}${sent.trim()}`
+export function folderSearchKey(sent: string, maxWordDistance: number, requireOrdered: boolean, ocrVariants = false, dt?: HebrewBooksDtSearchConfig): string {
+  // a DT search's hits are its exe's and library's: another library is another search
+  return `${dt ? `dt|${dt.exePath}|${dt.dataRoot}|` : ''}${maxWordDistance}|${requireOrdered ? 1 : 0}|${ocrVariants ? 'ocr|' : ''}${sent.trim()}`
 }
 
 function hashOf(key: string): string {
@@ -138,7 +141,7 @@ function writeMeta(meta: FolderSearchCacheMeta): void {
 
 /** A NEW search for the tab: a stored search of the same key goes (its chunks too), the new entry starts empty. */
 export async function beginFolderSearchCache(tabId: string, search: FolderSearchDescription, marker: FolderChangeMarker | null): Promise<void> {
-  const key = folderSearchKey(search.sent, search.maxWordDistance, search.requireOrdered, search.ocrVariants)
+  const key = folderSearchKey(search.sent, search.maxWordDistance, search.requireOrdered, search.ocrVariants, search.dt)
   const old = await idbGet<FolderSearchCacheMeta>(metaKey(hashOf(key)))
   const meta: FolderSearchCacheMeta = { id: await nextId(), key, rev: 0, chunks: 0, complete: false, donePrefix: 0, donePrefixPath: '', filesFailed: false, focused: false, marker, superseded: { paths: [], from: [] }, search }
   active.set(tabId, meta)

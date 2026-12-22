@@ -11,6 +11,7 @@ import { SPLIT_PANE_BAR_SLOT_KEY } from './splitPaneBarSlot'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { pageZoomForWidth } from '@/composables/usePageWidthZoom'
 import { useAppShellPane } from '@/composables/useAppShellPane'
+import { useAppOverlayArea } from './useAppOverlayArea'
 import { useTabStore } from '@/stores/tabStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -29,6 +30,10 @@ const settingsStore = useSettingsStore()
 // A navigation page in the main area zooms out as the area narrows, the same rule as in the
 // side panel (usePageWidthZoom). Reading views (book, PDF...) keep their own zoom.
 const contentEl = ref<HTMLElement | null>(null)
+// Dimming overlays cover only the main row minus the rail, never the tab strip / title bar / rail.
+const mainEl = ref<HTMLElement | null>(null)
+const railEl = ref<InstanceType<typeof AppNavSidebar> | null>(null)
+useAppOverlayArea(mainEl, railEl, contentEl)
 const { width: contentWidth } = useHostElementSize(contentEl)
 // Split side by side, the first pane has only its share of the width (the second pane zooms its own page).
 const firstPaneWidth = computed(() =>
@@ -88,8 +93,8 @@ function onFirstPaneEnter() {
       />
       <div class="app-shell-bar" @pointerdown.capture="onFirstPaneEnter"><AppTitleBar /></div>
     </div>
-    <div class="app-shell-main">
-      <AppNavSidebar v-if="settingsStore.getNavSidebarVisible()" />
+    <div ref="mainEl" class="app-shell-main">
+      <AppNavSidebar v-if="settingsStore.getNavSidebarVisible()" ref="railEl" />
       <!-- The rail, expanded: a destination page beside the main area. Goes with the rail. -->
       <AppNavSidePanel v-if="sidePanelShown" />
       <main ref="contentEl" class="app-shell-content" :class="{ 'app-shell-content--inset': settingsStore.getNavSidebarVisible() }">
