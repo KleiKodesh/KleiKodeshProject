@@ -35,13 +35,13 @@ pub const TOOLS: [(&str, Text); 7] = [
     ("RegexFind", Text::new("חיפוש רגקס", "Regex search")),
 ];
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Site {
     pub name: String,
     pub visible: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct AddinSettings {
     /// Same order as `TOOLS`.
     pub tools_visible: Vec<bool>,

@@ -141,6 +141,8 @@ pub struct Context {
     pub payload: Option<Arc<Payload>>,
     pub installed: HashSet<Product>,
     pub start_in_manage: bool,
+    /// Windows older than 10: open on the Manage screen, whose Uninstall is the only action that works there.
+    pub uninstall_only: bool,
 }
 
 /// The window's state: what the Slint version kept in its `Installer` global, plus the mouse,
@@ -1229,7 +1231,7 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
         let fresh = ctx.installed.is_empty();
         // A fresh install offers every program ticked. An update and Modify tick what is installed:
         // a product the user left out (Kitvei Hakodesh, say) never comes back by itself.
-        let landing = fake.is_some() || !(!fresh && (ctx.start_in_manage || ctx.payload.is_none()));
+        let landing = !ctx.uninstall_only && (fake.is_some() || !(!fresh && (ctx.start_in_manage || ctx.payload.is_none())));
         let products: Vec<Row> = ALL
             .iter()
             .filter(|p| p.in_main_list())

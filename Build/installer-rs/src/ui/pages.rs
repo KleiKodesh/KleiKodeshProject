@@ -953,11 +953,13 @@ impl<'a> P<'a> {
             );
         }
         let body = Node::vbox(14.0, [24.0, 8.0, 24.0, 0.0], Align::Stretch, v).vstretch(1.0);
-        let can = app.can_change();
+        // Windows older than 10: only Remove works (install::apply refuses Change and Repair there).
+        let only_remove = app.ctx.uninstall_only;
+        let can = app.can_change() && !only_remove;
         let row = if self.en {
             vec![
                 self.button("Change", true, can, 80.0, Act::Change),
-                self.button("Repair", false, true, 80.0, Act::Repair),
+                self.button("Repair", false, !only_remove, 80.0, Act::Repair),
                 self.button("Remove", false, true, 80.0, Act::Remove),
                 Node::rect().hstretch(1.0),
                 self.button("Cancel", false, true, 80.0, Act::Quit),
@@ -967,7 +969,7 @@ impl<'a> P<'a> {
                 self.button("ביטול", false, true, 80.0, Act::Quit),
                 Node::rect().hstretch(1.0),
                 self.button("הסר", false, true, 80.0, Act::Remove),
-                self.button("תיקון", false, true, 80.0, Act::Repair),
+                self.button("תיקון", false, !only_remove, 80.0, Act::Repair),
                 self.button("שינוי", true, can, 80.0, Act::Change),
             ]
         };

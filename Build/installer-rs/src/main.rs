@@ -43,12 +43,13 @@ fn main() {
         Some(dir) => Layout::sandbox(&PathBuf::from(dir)),
         None => Layout::real(),
     };
-    // Windows older than 10 with nothing of ours installed: say so and stop before anything is written (no
-    // install folder, no setup.log). With products installed setup still opens, so they can be removed
-    // (install::apply refuses anything that would install). A silent uninstall then has nothing to do: exit 0.
-    // This message is for Windows 8.1 and similar; on Windows 7 setup.exe itself most likely does not start
+    // Windows older than 10: setup only uninstalls. With no install at all it says so and stops before anything
+    // is written (no install folder, no setup.log); a silent uninstall then has nothing to do (exit 0). With any
+    // install (products, saved state, uninstall entry or setup copy) it opens on the Manage screen so Uninstall
+    // works; install::apply refuses everything else. On Windows 7 setup.exe itself most likely does not start
     // (the Rust standard library targets Windows 10; not checked on a Windows 7 machine).
-    if !layout.sandboxed && !install::prereqs::windows10_or_later() && install::state::installed(&layout).is_empty() {
+    let old_windows = !layout.sandboxed && !install::prereqs::windows10_or_later();
+    if old_windows && !install::state::anything_installed(&layout) {
         if flag("--silent") && flag("--uninstall") {
             std::process::exit(0);
         }
@@ -81,7 +82,8 @@ fn main() {
         std::process::exit(code);
     }
 
-    let result = ui::run(ui::Context { layout, payload, installed, start_in_manage: flag("--manage") || flag("--uninstall") }, english);
+    let result =
+        ui::run(ui::Context { layout, payload, installed, start_in_manage: flag("--manage") || flag("--uninstall"), uninstall_only: old_windows }, english);
     if let Err(e) = result {
         log::line(&format!("ui error: {e}"));
     }

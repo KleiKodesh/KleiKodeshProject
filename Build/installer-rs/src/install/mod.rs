@@ -140,13 +140,9 @@ pub fn run(layout: &Layout, payload: Option<&Payload>, request: &Request, report
 fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter: &dyn Reporter) -> Result<(), Failure> {
     let wanted = &request.products;
     // Before anything changes on disk (a clean install removes the previous one first): Windows 10 or later only.
-    // Removing products still works on any Windows: a Modify that only removes goes its own way (no new files),
-    // and a full uninstall never comes here.
+    // On older Windows setup only uninstalls (Action::Uninstall never comes here); install, update, Modify and
+    // Repair all stop here.
     if !prereqs::windows10_or_later() {
-        let before = state::installed(layout);
-        if request.action == Action::Apply && !request.clean && wanted.is_subset(&before) && wanted.len() < before.len() {
-            return remove_only(layout, request, &before, reporter);
-        }
         return Err(windows_too_old());
     }
     // A cleanup an earlier uninstall left for the next sign-in must not touch this install.
@@ -232,77 +228,6 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
 /// The message for Windows older than 10 (setup's window, and `main` before it writes anything).
 pub fn windows_too_old() -> Failure {
     Failure::new(Text::new("התוכנה דורשת Windows 10 ומעלה.", "This software requires Windows 10 or later."), "windows older than 10")
-}
-
-/// Windows older than 10: a Modify that only removes products. The products kept stay exactly as installed
-/// (no files of this setup are written, the installed version is kept); the ones dropped are unregistered and,
-/// as in `apply`, the shared files go when neither the add-in nor the app is left. Nothing left = as `apply`:
-/// the install folder (setup copy, log) and the uninstall entry stay; data outside is never touched here.
-fn remove_only(layout: &Layout, request: &Request, before: &HashSet<Product>, reporter: &dyn Reporter) -> Result<(), Failure> {
-    let wanted = &request.products;
-    // Options or add-in settings changed in the same Modify cannot be applied without writing this setup's
-    // files: refuse the whole request rather than report success with those changes lost.
-    if options_changed(layout, request) {
-        return Err(Failure::new(
-            Text::new(
-                "ב-Windows ישן מ-10 אפשר רק להסיר רכיבים. החזר את האפשרויות למצבן הקודם ונסה שוב.",
-                "On Windows older than 10 setup can only remove components. Put the options back as they were and try again.",
-            ),
-            "windows older than 10: options changed together with a removal",
-        ));
-    }
-    crate::log::line("Windows older than 10: removing products only, nothing new is written");
-    let core = wanted.iter().any(|p| p.needs_core_files());
-    let core_before = before.iter().any(|p| p.needs_core_files());
-    let calendar_before = before.contains(&Product::CalendarApp);
-    if core_before {
-        let open: &[RunningApp] = if calendar_before { &ALL_APPS } else { &[RunningApp::Word, RunningApp::Kitvei] };
-        close_apps(layout, open, reporter)?;
-        service::stop(layout);
-    } else if calendar_before {
-        close_apps(layout, &[RunningApp::Calendar], reporter)?;
-    }
-    reporter.step(Text::new("מסיר רכיבים", "Removing components"));
-    for product in before.difference(wanted) {
-        match product {
-            Product::WordAddin => addin::unregister(layout),
-            Product::KitveiApp => {
-                kitvei::unregister(layout);
-                remove_service(layout, reporter);
-                if request.delete_kitvei_files {
-                    pdf_shell::move_aside(layout);
-                    payload::delete_kitvei_files(&layout.install_dir);
-                }
-            }
-            Product::TypingTutor => tutor::unregister(layout),
-            Product::CalendarApp => calendar::unregister(layout),
-        }
-    }
-    if core_before && !core {
-        pdf_shell::move_aside(layout); // Explorer may hold the PDF DLL; gone at next sign-in then
-        remove_core_files(layout);
-    }
-    let failed = |e: std::io::Error| Failure::new(Text::new("שמירת פרטי ההתקנה נכשלה.", "Saving the install details failed."), e.to_string());
-    let version = state::installed_version(layout).unwrap_or_else(|| VERSION.to_string());
-    state::save(layout, wanted, &version).map_err(failed)?;
-    state::write_uninstall_entry(layout, &version, folder_size_kb(&layout.install_dir), request.options.english).map_err(failed)?;
-    reporter.progress(1.0);
-    Ok(())
-}
-
-/// A kept product's options or the add-in's settings differ from what is installed now (what Modify shows
-/// at start: `Options::current`, `AddinSettings::load`).
-fn options_changed(layout: &Layout, request: &Request) -> bool {
-    let kept = &request.products;
-    let now = Options::current(layout, request.options.english);
-    let o = &request.options;
-    let shortcuts = [Product::KitveiApp, Product::TypingTutor, Product::CalendarApp].iter().any(|p| kept.contains(p));
-    let kitvei = kept.contains(&Product::KitveiApp);
-    let addin =
-        kept.contains(&Product::WordAddin) && request.addin_settings.as_ref().is_some_and(|edited| *edited != addin_settings::AddinSettings::load(layout));
-    (shortcuts && o.desktop_shortcut != now.desktop_shortcut)
-        || (kitvei && (o.open_with != now.open_with || o.pdf_preview != now.pdf_preview || o.seforim_db != now.seforim_db))
-        || addin
 }
 
 /// Clean install, first half: everything the previous install left goes - registrations,
