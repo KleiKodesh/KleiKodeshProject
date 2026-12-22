@@ -268,15 +268,29 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
   await check('page layout: a jump right after a margin change shows its pages at once', async () => {
     await page.evaluate(() => {
       const frame = () => new Promise((resolve) => requestAnimationFrame(() => { const channel = new MessageChannel(); channel.port1.onmessage = resolve; channel.port2.postMessage(0) }))
-      /** What each row in view that holds no page waits for (PagedView.tellWaiting; a page still being read stands there as its own element). */
-      const blank = () => [...document.querySelectorAll('.paged-row')].filter((row) => {
-        const box = row.getBoundingClientRect()
-        return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight && !row.querySelector('.paged-page')
-      }).map((row) => row.dataset.pagedWaits ?? 'not known')
+      /** The box the pages are seen in: the scroller's, not the window's (a row under the ribbon or the status bar is not in view). */
+      const seenIn = (row) => {
+        for (let at = row.parentElement; at; at = at.parentElement) if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at.getBoundingClientRect()
+        throw new Error('no scroller around the pages')
+      }
+      /**
+       * Each row in view that holds no page: what it waits for (PagedView.tellWaiting; a page still being read stands there as its
+       * own element) and how much of it shows. Rows without a page that only reach under the bars around the view are listed apart.
+       */
+      const blank = () => [...document.querySelectorAll('.paged-row')].filter((row) => !row.querySelector('.paged-page')).flatMap((row) => {
+        const box = row.getBoundingClientRect(), view = seenIn(row)
+        if (box.width === 0 || box.height === 0 || box.bottom <= 0 || box.top >= innerHeight) return []
+        const px = Math.round(Math.min(box.bottom, view.bottom) - Math.max(box.top, view.top))
+        return [{ px, why: row.dataset.pagedWaits ?? 'not known' }]
+      })
+      window.__rigCovered = []
       window.__rigJump = async (i) => {
         window.__fastDocViewTest.scrollToBlock(5000 + (i * 7919) % 40_000)
         const blanks = []
-        for (let k = 0; k < 6; k++) { await frame(); for (const why of blank()) blanks.push(`frame ${k}: ${why}`) }        // after each frame is painted
+        for (let k = 0; k < 6; k++) {                                                    // after each frame is painted
+          await frame()
+          for (const { px, why } of blank()) (px > 0 ? blanks : window.__rigCovered).push(`frame ${k}: ${why}, ${px} px`)
+        }
         return blanks
       }
     })
@@ -297,7 +311,7 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
         if (!window.__pagedSettling) break
         jumps.push(await window.__rigJump(i))
       }
-      return { jumps, drawnWhileSettling: window.__pagedSettlingDraws }
+      return { jumps, covered: window.__rigCovered, drawnWhileSettling: window.__pagedSettlingDraws }
     }, labels((l) => l.margins.normal.split(' (')[0]))
     outcome.quiet = quiet
     log(`JUMPS ${JSON.stringify(outcome)}`)
