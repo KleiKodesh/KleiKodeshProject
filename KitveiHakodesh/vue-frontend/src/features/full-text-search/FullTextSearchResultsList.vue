@@ -3,7 +3,7 @@ import { t } from '@/i18n'
 import { sourceBookOf } from './noteIds'
 import { bookCategoryPath } from '@/stores/bookSummaries'
 import { ref, shallowRef, computed, watch, onBeforeUnmount, onScopeDispose } from 'vue'
-import { IconSearchSparkle24Regular, IconEye24Regular } from '@iconify-prerendered/vue-fluent'
+import { IconSearchSparkle24Regular, IconEye24Regular, IconDismiss24Regular, IconArrowReset24Regular } from '@iconify-prerendered/vue-fluent'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import { censorDivineNames } from '@/utils/censorDivineNames'
@@ -12,7 +12,7 @@ import { wantsNewTab } from '@/composables/useOpenInNewTab'
 import { useFullTextSearchPreview } from './useFullTextSearchPreview'
 import { wantsPreviewToggle } from './resultsKeyboard'
 import FullTextSearchBookInfo from './FullTextSearchBookInfo.vue'
-import FullTextSearchPreviewDialog from './FullTextSearchPreviewDialog.vue'
+import FullTextSearchResultPreview from './FullTextSearchResultPreview.vue'
 import SearchResultRow from './SearchResultRow.vue'
 import SearchResultsScroller from './SearchResultsScroller.vue'
 import FullTextSearchSnippet, { shownSnippetHtml } from './FullTextSearchSnippet.vue'
@@ -224,12 +224,11 @@ function scheduleLookahead(start: number, end: number) {
 }
 onScopeDispose(() => { if (lookaheadTimer) clearTimeout(lookaheadTimer) })
 
-// "הצג עוד" — a result's windowed live preview, in a dialog (like a PDF hit's page).
+// "הצג עוד" — per-result windowed live preview (replaces the clamped snippet).
 const { previewOf, togglePreview, loadAbove, loadBelow, reseedPreview, clearPreviews } = useFullTextSearchPreview()
 watch(
   () => props.searchQuery,
   (query, previousQuery) => {
-    dialogResult.value = null
     clearPreviews()
     // The FIRST query this list sees is the tab's own search coming back (a reload, a
     // tab switch): its saved position is exactly what must be restored, not cancelled.
@@ -256,6 +255,14 @@ watch(
  * would drop the rest. Gives each result its reference. (The scroller checks the selection is inside it.)
  */
 function buildSelectedResultsCopyHtml(rowIndexRange: { firstRowIndex: number; lastRowIndex: number } | null): string | null {
+  // An open preview shows text its snippet does not contain: a model rebuild would substitute different
+  // content, so a selection crossing one is left to the native copy.
+  if (rowIndexRange) {
+    for (let rowIndex = rowIndexRange.firstRowIndex; rowIndex <= rowIndexRange.lastRowIndex; rowIndex++) {
+      const result = props.results[rowIndex]
+      if (result && previewOf(result)) return null
+    }
+  }
   return buildSelectedResultsHtml(
     props.results,
     rowIndexRange,
@@ -265,25 +272,15 @@ function buildSelectedResultsCopyHtml(rowIndexRange: { firstRowIndex: number; la
   )
 }
 
-/** The result whose preview shows in the dialog (the eye button, like a PDF hit's page); null = none. */
-const wrapEl = ref<HTMLElement | null>(null)
-const dialogResult = shallowRef<FullTextSearchResult | null>(null)
-function openPreviewDialog(result: FullTextSearchResult) {
-  closePreviewDialog()
-  dialogResult.value = result
-  void togglePreview(result)
+// Open previews' component instances, keyed by lineId — the header recenter button
+// lives outside the preview component, so it reaches the scroll through this map.
+const previewRefs = new Map<number, InstanceType<typeof FullTextSearchResultPreview>>()
+function setPreviewRef(lineId: number, el: unknown) {
+  if (el) previewRefs.set(lineId, el as InstanceType<typeof FullTextSearchResultPreview>)
+  else previewRefs.delete(lineId)
 }
-/** The dialog's title: opens its result by the rows' one path (a new tab on middle-click / Ctrl), then closes. */
-function openFromDialog(event: MouseEvent) {
-  const result = dialogResult.value
-  if (!result) return
-  closePreviewDialog()
-  emit('resultClick', result, wantsNewTab(event))
-}
-function closePreviewDialog() {
-  const open = dialogResult.value
-  dialogResult.value = null
-  if (open && previewOf(open)) void togglePreview(open)
+function recenterPreview(result: FullTextSearchResult) {
+  previewRefs.get(result.lineId)?.recenter()
 }
 
 /** The row's citation, from the hit's ids (fullTextSearchReferences). '' for the TOC path
@@ -328,8 +325,7 @@ function onNavigationKeydown(event: KeyboardEvent): boolean {
     const result = shownResults.value[activeIndex.value]
     if (!result) return false
     event.preventDefault()
-    if (dialogResult.value && previewOf(dialogResult.value)) closePreviewDialog()
-    else openPreviewDialog(result)
+    void togglePreview(result)
     return true
   }
   return shell.value?.onKeydown(event) ?? false
@@ -455,7 +451,7 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="wrapEl" dir="rtl" class="results-wrap">
+  <div dir="rtl" class="results-wrap">
     <div v-if="dbNotFound || indexBuildFailed || !hasSearched || (!loadedCount && !isSearching)" class="empty-state">
       <IconSearchSparkle24Regular class="empty-icon" />
       <MessageBanner v-if="dbNotFound" class="empty-error" :message="DB_NOT_FOUND_MESSAGE" :dismissible="false" />
@@ -522,34 +518,41 @@ defineExpose({
                 @graded="onSemanticGraded(shownResults[index]!.lineId, $event)"
               />
               <button
-                class="preview-toggle-btn"
-                :title="$t('fullTextSearch.list.showMore')"
-                @click.stop="openPreviewDialog(shownResults[index]!)"
+                v-if="previewOf(shownResults[index]!)"
+                class="preview-recenter-btn"
+                :title="$t('fullTextSearch.list.backToResultLine')"
+                @click.stop="recenterPreview(shownResults[index]!)"
               >
-                <IconEye24Regular />
+                <IconArrowReset24Regular />
+              </button>
+              <button
+                class="preview-toggle-btn"
+                :title="previewOf(shownResults[index]!) ? $t('fullTextSearch.list.closePreview') : $t('fullTextSearch.list.showMore')"
+                @click.stop="togglePreview(shownResults[index]!)"
+              >
+                <IconDismiss24Regular v-if="previewOf(shownResults[index]!)" />
+                <IconEye24Regular v-else />
               </button>
               <FullTextSearchBookInfo :book-id="sourceBookOf(shownResults[index]!.bookId)" />
             </template>
+            <FullTextSearchResultPreview
+              v-if="previewOf(shownResults[index]!)"
+              :ref="(el) => setPreviewRef(shownResults[index]!.lineId, el)"
+              :state="previewOf(shownResults[index]!)!"
+              :render-html="renderSnippet"
+              :load-above="() => loadAbove(shownResults[index]!)"
+              :load-below="() => loadBelow(shownResults[index]!)"
+              :reseed="() => reseedPreview(shownResults[index]!)"
+            />
             <!-- Never a placeholder: the scroller fetched this row's snippet before mounting it. -->
             <FullTextSearchSnippet
+              v-else
               :style="teamimFontStyle(snippetHtmlOf(shownResults[index]!) ?? '')"
               :html="renderSnippet(snippetHtmlOf(shownResults[index]!) ?? '')"
             />
           </SearchResultRow>
         </template>
       </SearchResultsScroller>
-      <FullTextSearchPreviewDialog
-        v-if="dialogResult && previewOf(dialogResult)"
-        :within="wrapEl"
-        :title="referenceOf(dialogResult)"
-        :state="previewOf(dialogResult)!"
-        :render-html="renderSnippet"
-        :load-above="() => loadAbove(dialogResult!)"
-        :load-below="() => loadBelow(dialogResult!)"
-        :reseed="() => reseedPreview(dialogResult!)"
-        @close="closePreviewDialog"
-        @open="openFromDialog"
-      />
     </template>
   </div>
 </template>
@@ -586,9 +589,11 @@ defineExpose({
 .empty-error {
   width: min(100% - 32px, 480px);
 }
-/* The header eye button (opens the preview dialog), pushed to the
-   inline-end (far left in RTL) of the header row. */
-.preview-toggle-btn {
+/* Header icon buttons (recenter + preview toggle), pushed together to the
+   inline-end (far left in RTL) of the header row. Only the toggle's icon
+   switches between its two states — no background change. */
+.preview-toggle-btn,
+.preview-recenter-btn {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -601,16 +606,27 @@ defineExpose({
   border-radius: 4px;
   opacity: 0.55;
   transition: color 120ms, opacity 120ms;
+}
+/* The auto margin sits on the first button of the group; the recenter button only
+   exists while the preview is open, so the toggle carries it when alone. */
+.preview-toggle-btn,
+.preview-recenter-btn {
   margin-inline-start: auto;
 }
-.preview-toggle-btn:hover {
+.preview-recenter-btn + .preview-toggle-btn {
+  margin-inline-start: 0;
+}
+.preview-toggle-btn:hover,
+.preview-recenter-btn:hover {
   color: var(--accent-color);
   opacity: 1;
 }
-.preview-toggle-btn:active {
+.preview-toggle-btn:active,
+.preview-recenter-btn:active {
   color: color-mix(in srgb, var(--accent-color) 75%, black);
 }
-.preview-toggle-btn svg {
+.preview-toggle-btn svg,
+.preview-recenter-btn svg {
   width: 1.1em;
   height: 1.1em;
   display: block;
