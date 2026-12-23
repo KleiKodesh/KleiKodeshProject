@@ -25,7 +25,7 @@ let stop: (() => void) | null = null
 afterEach(() => { stop?.(); stop = null; showToast.mockClear() })
 
 /** The editor over drawn paragraphs (`html`, as the service draws them) whose text in the file is `texts`. */
-function setUp(html: string[], texts: Texts, kind = 'paragraph') {
+function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragraph') {
   const host = document.createElement('div')
   host.contentEditable = 'true'
   host.tabIndex = 0
@@ -55,7 +55,7 @@ function setUp(html: string[], texts: Texts, kind = 'paragraph') {
     attachEditor: () => {},
   }
   const fastDocument = {
-    blockAt: (index: number) => index < html.length ? { kind, html: html[index] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length),
+    blockAt: (index: number) => index < html.length ? { kind: typeof kind === 'string' ? kind : kind[index], html: html[index] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length),
     drawLocally: vi.fn(), redrawFromFile: vi.fn(), refetchBlocks: vi.fn(), refetchRange: vi.fn(),
     onSpliced: (listener: typeof spliced) => { spliced = listener; return () => {} }, onWholeChange: (listener: typeof whole) => { whole = listener; return () => {} }, readBlocks: vi.fn(async () => []), origin: {}, summary: ref(null),
   }
@@ -121,6 +121,31 @@ describe('a selection whose first row is gone, begun after a link the file does 
     t.row(0).remove()
     await copied
     expect(t.session.selectionText).toHaveBeenCalledWith(0, LINKED_IN_FILE.indexOf('more') + 2, 2, 5, {})
+  })
+})
+
+describe('a format whose last table is left out', () => {
+  // the end is in a cell's link that the file does not count: the table cannot be formatted from the drawing, what is before it can
+  const TABLE = '<table><tbody><tr><td><p><a href="#x">Title <span data-field="PAGEREF" contenteditable="false">#</span></a></p></td></tr></tbody></table>'
+  const open = () => {
+    const t = setUp(['<p>one</p>', '<p></p>', TABLE], ['one', '', ''], ['paragraph', 'paragraph', 'table'])
+    t.select(t.at(0, 'one'), t.at(2, 'Title', 3))
+    return t
+  }
+
+  it('the empty paragraph before the table is taken whole', async () => {
+    const t = open()
+    t.editor.clearFormatting(t.editor.captureFormatTarget(), true)
+    await vi.waitFor(() => expect(t.edits).toHaveLength(1), 5000)
+    expect(t.edits[0]).toMatchObject({ action: 'format', block: 0, offset: 0, endBlock: 1, endOffset: 0, resetParagraphs: true, toDocumentEnd: true })
+  })
+
+  it('a selection that comes to that paragraph\'s start leaves it', async () => {
+    const t = open()
+    t.select(t.at(0, 'one'), [t.row(1).querySelector('p')!, 0])
+    t.editor.clearFormatting(t.editor.captureFormatTarget(), true)
+    await vi.waitFor(() => expect(t.edits).toHaveLength(1), 5000)
+    expect(t.edits[0]).toMatchObject({ endBlock: 1, endOffset: 0, toDocumentEnd: false })
   })
 })
 
