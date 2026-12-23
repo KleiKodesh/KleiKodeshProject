@@ -249,6 +249,7 @@ export type FastDocViewParagraphStyleId = 'Normal' | 'Heading1' | 'Heading2' | '
  * as the renderer reads w:jc), '' removes it. indentSteps: Increase (+1) / Decrease (-1) Indent (a list item changes level).
  * firstLine: negative = hanging. shading: RRGGBB, '' removes. borders: 'none' or sides with + / -, e.g. 'bottom+,top-' (left / right: the physical sides).
  * list: 'none', 'bullet:<char>', 'number:<ST_NumberFormat>:<lvlText>' ('continue:' before it joins any number list above), 'multilevel:decimal|outline|hebrew'.
+ * On a numbered item, alone in its edit: 'restart' (at 1), 'restart=N', 'previous' (Continue Previous List) - the items after it that belong to it go along.
  */
 export interface FastDocViewParagraphFormat {
   alignment?: 'left' | 'center' | 'right' | 'both' | ''
@@ -269,6 +270,9 @@ export interface FastDocViewParagraphFormat {
   /** This many characters at the first paragraph's start deleted in the same edit (a list marker typed as text). */
   deleteTextStart?: number
 }
+
+/** Whether a `list` numbers a list anew ('restart', 'restart=N', 'previous'). */
+export function isRenumbering(list: string): boolean { return list === 'previous' || /^restart(=|$)/.test(list) }
 
 /** A paragraph's resolved look (style + its own properties), twips; alignment logical as FastDocViewParagraphFormat's. */
 export interface FastDocViewParagraphLooks {

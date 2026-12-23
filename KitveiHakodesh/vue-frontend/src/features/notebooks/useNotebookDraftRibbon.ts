@@ -65,6 +65,7 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
     setDirection: (rtl) => press((ribbon) => ribbon.paragraph?.setDirection(rtl)),
     toggleBullets: () => press((ribbon) => ribbon.paragraph?.toggleBullets()),
     toggleNumbering: () => press((ribbon) => ribbon.paragraph?.toggleNumbering()),
+    numberingItems: () => [],
     applyBullet: (bullet) => press((ribbon) => ribbon.paragraph?.applyBullet(bullet)),
     applyNumbering: (choice) => press((ribbon) => ribbon.paragraph?.applyNumbering(choice)),
     applyMultilevel: (scheme) => press((ribbon) => ribbon.paragraph?.applyMultilevel(scheme)),

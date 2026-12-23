@@ -177,7 +177,8 @@ function openLists(event: MouseEvent) {
       onPick: (key) => paragraph.applyMultilevel(key),
     },
   ]
-  openMenu(event, [component(ListLibraryMenu, { libraries })])
+  const numbering = paragraph.numberingItems()
+  openMenu(event, [component(ListLibraryMenu, { libraries }), ...(numbering.length ? [{ type: 'separator' } as ContextMenuItem, ...numbering] : [])])
 }
 function openSpacing(event: MouseEvent) {
   if (!paragraph) return

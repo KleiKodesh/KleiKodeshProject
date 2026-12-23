@@ -37,6 +37,7 @@ import {
   fastDocViewEdit, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewNoteText, type FastDocViewSaveResult,
   type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES, NO_NOTE_TEXT,
+  isRenumbering,
 } from '@/webview-host/notebooksApi'
 
 export interface NotebookBlock {
@@ -622,9 +623,16 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // textModel._applyUndo / _applyRedo send the same content-change events as the edit) - every other page is kept
     const undoneInPlace = !whole && !drawn && (action.action === 'undo' || action.action === 'redo') && (action.steps ?? 1) <= 1
       && result.blockCount === before && result.changedBlocks && result.changedBlocks.length >= 2 ? result.changedBlocks : null
+    // a list numbered anew: its items stand far past the paragraph pressed on, or before it (Continue Previous List of a restarted one)
+    const renumbered = !whole && !drawn && action.action === 'paragraph' && action.list !== undefined && isRenumbering(action.list)
+      && result.changedBlocks && result.changedBlocks.length >= 2 ? result.changedBlocks : null
+    const [firstRenumbered, lastRenumbered] = renumbered ? [renumbered[0]!, renumbered[renumbered.length - 1]!] : [-1, -1]
     copy?.noteContentChanged(undoneInPlace
       ? { kind: 'blocks', first: undoneInPlace[0]!, oldLast: undoneInPlace[undoneInPlace.length - 1]!, newLast: undoneInPlace[undoneInPlace.length - 1]!,
           origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged, changedBlocks: undoneInPlace }
+      : renumbered
+      ? { kind: 'blocks', first: firstRenumbered, oldLast: lastRenumbered, newLast: lastRenumbered, origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
+          renumbersLists: true, changedBlocks: renumbered }
       : !whole && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
           renumbersLists: action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps),
@@ -650,6 +658,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       })
       await reloadBlocks(result.blockCount, ready)
     }
+    else if (renumbered) await redrawRange(firstRenumbered, lastRenumbered, lastRenumbered, views)
     else if (!drawn && 'block' in action) await redrawRange(action.block, last, last + result.blockCount - before, views)
     else if (action.action === 'text') await redrawRange(action.block, action.block, action.block, others, true)
     else await reloadBlocks(result.blockCount, caughtUp(others))      // an Enter or a join another view drew

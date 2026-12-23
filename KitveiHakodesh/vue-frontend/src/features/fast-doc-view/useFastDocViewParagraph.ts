@@ -15,6 +15,8 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { logged } from '@/utils/errorLog'
 import type { FastDocViewNoteKind, FastDocViewNoteKindProperties, FastDocViewParagraphFormat, FastDocViewParagraphLooks, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import { t } from '@/i18n'
+import type { ContextMenuItem } from '@/components/ContextMenu.vue'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 import { useFastDocViewSpaceMarks } from './useFastDocViewSpaceMarks'
 import './fastDocViewMarks.css'
@@ -146,6 +148,27 @@ export function useFastDocViewParagraph(options: {
     apply({ list: choice ? `number:${choice.format}:${choice.text}` : 'none' })
   }
   function applyMultilevel(scheme: string) { apply({ list: `multilevel:${scheme}` }) }
+
+  /** Restart at 1 / Continue Numbering, and Set Numbering Value (its dialog open: the selection it is for). */
+  const listValue = shallowRef<{ target: ReturnType<typeof editor.captureFormatTarget>; back: ReturnType<typeof editor.selectionOrCaret> } | null>(null)
+  function openListValue() { listValue.value = { target: editor.captureFormatTarget(), back: editor.selectionOrCaret() } }
+  function closeListValue(value?: number) {
+    const open = listValue.value
+    listValue.value = null
+    host.value?.focus({ preventScroll: true })
+    if (open?.back) editor.selectionTo(open.back)
+    if (open && value !== undefined) editor.applyParagraphFormat(open.target, { list: value === 1 ? 'restart' : `restart=${value}` })
+    void refresh()
+  }
+  /** On a numbered item (Word: its right-click menu, and Set Numbering Value at the end of the Numbering menu); none elsewhere. */
+  function numberingItems(): ContextMenuItem[] {
+    if (looks.value?.listKind !== 'number') return []
+    return [
+      { label: t('fastDocView.paragraphGroup.restartNumbering'), action: () => apply({ list: 'restart' }) },
+      { label: t('fastDocView.paragraphGroup.continueNumbering'), action: () => apply({ list: 'previous' }) },
+      { label: t('fastDocView.paragraphGroup.setNumberingValue'), action: openListValue },
+    ]
+  }
 
   function indent(steps: number) { apply({ indentSteps: steps }) }
 
@@ -281,6 +304,7 @@ export function useFastDocViewParagraph(options: {
   return {
     looks, showMarks, visualAlignment, align, setDirection, toggleBullets, toggleNumbering, applyBullet, applyNumbering, applyMultilevel,
     lastBullet, lastNumber, indent, sort, lineSpacing, toggleSpace, lastShading, shade, lastBorder, border, borderLit,
+    listValue, closeListValue, numberingItems,
     dialog, openDialog, applyDialog, closeDialog, withKeys, refresh,
   }
 }

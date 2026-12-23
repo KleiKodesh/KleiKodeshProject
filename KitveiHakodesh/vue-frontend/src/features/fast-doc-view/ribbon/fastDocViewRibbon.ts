@@ -69,7 +69,7 @@ export type RibbonFormatting = Pick<FastDocViewFormatting, 'runLooks' | 'capture
   | 'toggleStrike' | 'toggleVertAlign' | 'applyUnderlineStyle' | 'applyFontName' | 'growFont' | 'changeCase' | 'openFontDialog'>
 /** Home's paragraph controls: the paragraph's look and the actions (a notebook not made yet hands a stand-in: useNotebookDraftRibbon). */
 export type RibbonParagraph = Pick<FastDocViewParagraph, 'looks' | 'showMarks' | 'visualAlignment' | 'align' | 'setDirection' | 'toggleBullets'
-  | 'toggleNumbering' | 'applyBullet' | 'applyNumbering' | 'applyMultilevel' | 'lastBullet' | 'lastNumber' | 'indent' | 'sort' | 'lineSpacing'
+  | 'toggleNumbering' | 'numberingItems' | 'applyBullet' | 'applyNumbering' | 'applyMultilevel' | 'lastBullet' | 'lastNumber' | 'indent' | 'sort' | 'lineSpacing'
   | 'toggleSpace' | 'lastShading' | 'shade' | 'lastBorder' | 'border' | 'borderLit' | 'openDialog' | 'withKeys'>
 /** The clipboard actions the ribbon uses: the Format Painter. */
 export type RibbonClipboard = Pick<FastDocViewClipboard, 'painter' | 'togglePainter' | 'withKeys'>

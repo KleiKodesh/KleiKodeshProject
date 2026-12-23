@@ -45,6 +45,7 @@ import { revealFileInFolder } from '@/webview-host/bridge'
 import { wordIcon } from './ribbon/wordIcon'
 import type { ContextMenuItem } from '@/components/ContextMenu.vue'
 import FastDocViewTextDialog from './FastDocViewTextDialog.vue'
+import ListValueDialog from './ribbon/ListValueDialog.vue'
 import { useFastDocViewStyles } from './useFastDocViewStyles'
 import { useFastDocViewParagraph } from './useFastDocViewParagraph'
 import { UNDERLINE_STYLES } from './fastDocViewFontChoices'
@@ -431,7 +432,13 @@ const contextMenu = useFastDocViewContextMenu({
 })
 // editing mode: Hebrew spell checking of the mounted rows; a misspelled word's suggestions head the menu
 const spelling = editor ? useFastDocViewSpelling({ host: editingHost, blockElement: editingBlockElement, editor, onSpliced: fastDocument.onSpliced }) : null
-const contextMenuItems = computed(() => spelling && !noteEditing.value && spelling.menuItems.value.length > 0 ? [...spelling.menuItems.value, ...contextMenu.items] : contextMenu.items)
+// on a numbered list item its numbering commands close it (Word: Restart at 1, Continue Numbering, Set Numbering Value)
+const contextMenuItems = computed<ContextMenuItem[]>(() => {
+  const suggestions = spelling && !noteEditing.value ? spelling.menuItems.value : []
+  const numbering = noteEditing.value ? [] : paragraph?.numberingItems() ?? []
+  if (suggestions.length === 0 && numbering.length === 0) return contextMenu.items
+  return [...suggestions, ...contextMenu.items, ...(numbering.length ? [{ type: 'separator' } as ContextMenuItem, ...numbering] : [])]
+})
 async function onScrollerContextMenu(event: MouseEvent): Promise<void> {
   event.preventDefault()
   // a newer menu request took over while the suggestions came: that one shows
@@ -2198,6 +2205,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       <div class="fast-doc-view-main">
         <FastDocViewPasteOptions v-if="clipboard" :clipboard="clipboard" />
         <!-- the Font, Paragraph and Notes dialog (Ctrl+D, the ribbon's launcher): drawn here so it opens with the ribbon hidden too -->
+        <ListValueDialog v-if="paragraph?.listValue.value" @set="paragraph.closeListValue($event)" @close="paragraph.closeListValue()" />
         <FastDocViewTextDialog
           v-if="formatting && paragraph?.dialog.value" :tab="paragraph.dialog.value.tab" :looks="formatting.runLooks.value" :bold="formatting.looks.value.bold"
           :italic="formatting.looks.value.italic" :underline-styles="UNDERLINE_STYLES" :paragraph-looks="paragraph.dialog.value.looks" :note-properties="editing?.noteProperties"
