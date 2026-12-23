@@ -2849,9 +2849,10 @@ export function useFastDocViewEditor(options: {
    * A format's range as the file counts it. Its ends come from the drawing: a run format's are checked against the file, as a
    * replace's (a block that is no text is the service's to skip); a paragraph format's need only their cell paragraph. An end
    * in a table whose drawing differs (a link in a cell) leaves that table out of a range over several blocks. `isPartial`: part
-   * of the range is left as it is (such a table, a link at its end).
+   * of the range is left as it is (such a table, a link at its end). `isLastWhole`: the range went on past `end`'s paragraph, which
+   * is then taken whole, an empty one too.
    */
-  async function formatEnds(start: Place, end: Place, isRunFormat: boolean, isEndInFile: boolean): Promise<{ start: Place; end: Place; isPartial: boolean }> {
+  async function formatEnds(start: Place, end: Place, isRunFormat: boolean, isEndInFile: boolean): Promise<{ start: Place; end: Place; isPartial: boolean; isLastWhole?: boolean }> {
     const severalBlocks = start.block !== end.block
     const checked = async (place: Place): Promise<Place | null> => {
       const kind = kindAt(place.block)
@@ -2885,7 +2886,7 @@ export function useFastDocViewEditor(options: {
       to = { block: before, offset: isTextKind(kindAt(before)) ? (await session.paragraphText(before, true)).length : 0 }
     }
     if (from.block > to.block) throw new RefusedEdit()
-    return { start: from, end: to, isPartial: !first || !last || await leavesLink(0) }
+    return { start: from, end: to, isPartial: !first || !last || await leavesLink(0), isLastWhole: !last }
   }
 
   /**
@@ -2911,8 +2912,9 @@ export function useFastDocViewEditor(options: {
           const wanted = makeAction(range[0], range[1])
           if (!wanted) return null
           const ends = await formatEnds(range[0], range[1], wanted.action === 'format', target.selected?.end === 'documentEnd')
-          const action = makeAction(ends.start, ends.end)
-          if (!action) return null
+          const made = makeAction(ends.start, ends.end)
+          if (!made) return null
+          const action = ends.isLastWhole && 'toDocumentEnd' in made ? { ...made, toDocumentEnd: true } : made
           const drawnBefore = drawingsOf([range[0].block, range[1].block])
           try {
             const result = await editHere(action)
@@ -2943,7 +2945,7 @@ export function useFastDocViewEditor(options: {
     }
     applyFormatEdit(target, (start, end) => {
       if (samePlace(start, end)) return null
-      return { action: 'format', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...format }
+      return { action: 'format', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, toDocumentEnd: target!.selected?.end === 'documentEnd', ...format }
     })
   }
 
@@ -3020,23 +3022,23 @@ export function useFastDocViewEditor(options: {
     applyFormatEdit(target, (start, end) => {
       const collapsed = start.block === end.block && start.offset === end.offset
       if (collapsed && !resetParagraphs) return null
-      return { action: 'format', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, clearFormat: true, resetParagraphs }
+      return { action: 'format', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, toDocumentEnd: target!.selected?.end === 'documentEnd', clearFormat: true, resetParagraphs }
     })
   }
 
   /** A paragraph style on every paragraph the selection touches (the caret's paragraph alone too). */
   function applyParagraphStyle(target: CapturedSelection | null, styleId: FastDocViewParagraphStyleId | string | null): void {
-    applyFormatEdit(target, (start, end) => ({ action: 'style', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, styleId }))
+    applyFormatEdit(target, (start, end) => ({ action: 'style', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, toDocumentEnd: target!.selected?.end === 'documentEnd', styleId }))
   }
 
   /** Word's Create a Style: a new paragraph style with the look of the selection's first text, on every paragraph it touches. */
   function createParagraphStyle(target: CapturedSelection | null, styleName: string, pending: { format: FastDocViewRunFormat; clear: boolean } | null): void {
-    applyFormatEdit(target, (start, end) => ({ action: 'createStyle', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, styleName, ...pending?.format, ...(pending?.clear ? { clearFormat: true } : {}) }))
+    applyFormatEdit(target, (start, end) => ({ action: 'createStyle', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, toDocumentEnd: target!.selected?.end === 'documentEnd', styleName, ...pending?.format, ...(pending?.clear ? { clearFormat: true } : {}) }))
   }
 
   /** Word's Update to Match Selection: the style gets the look of the selection's first text, and goes on every paragraph it touches. */
   function updateParagraphStyle(target: CapturedSelection | null, styleId: string, pending: { format: FastDocViewRunFormat; clear: boolean } | null): void {
-    applyFormatEdit(target, (start, end) => ({ action: 'updateStyle', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, styleId, ...pending?.format, ...(pending?.clear ? { clearFormat: true } : {}) }))
+    applyFormatEdit(target, (start, end) => ({ action: 'updateStyle', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, toDocumentEnd: target!.selected?.end === 'documentEnd', styleId, ...pending?.format, ...(pending?.clear ? { clearFormat: true } : {}) }))
   }
 
   /**
@@ -3073,12 +3075,16 @@ export function useFastDocViewEditor(options: {
 
   /** Home > Paragraph: paragraph properties on the paragraphs the selection touches (a caret: its paragraph, as Word). */
   function applyParagraphFormat(target: CapturedSelection | null, format: FastDocViewParagraphFormat): void {
-    applyFormatEdit(target, (start, end) => ({ action: 'paragraph', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...format }))
+    applyFormatEdit(target, (start, end) => ({ action: 'paragraph', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, toDocumentEnd: target!.selected?.end === 'documentEnd', ...format }))
   }
 
   /** More > Sort: the selected paragraphs in order of their text. */
   function sortParagraphs(target: CapturedSelection | null, descending: boolean): void {
-    applyFormatEdit(target, (start, end) => end.block > start.block ? { action: 'sortParagraphs', block: start.block, endBlock: end.block, descending } : null)
+    applyFormatEdit(target, (start, end) => {
+      // a paragraph the selection only comes to the start of is not selected (Word; a triple click gives one)
+      const endBlock = end.offset === 0 && target!.selected?.end !== 'documentEnd' ? end.block - 1 : end.block
+      return endBlock > start.block ? { action: 'sortParagraphs', block: start.block, endBlock, descending } : null
+    })
   }
 
   session.attachEditor({ shapeOf, beforeRedraw: () => { void options.beforeFlush?.(); sendTyping(true) }, redrawn: () => {

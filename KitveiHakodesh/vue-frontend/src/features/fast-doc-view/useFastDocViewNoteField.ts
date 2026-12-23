@@ -485,22 +485,24 @@ export function useFastDocViewNoteField(options: {
     caretFormatVersion.value++
     if (hostWindow.document.activeElement !== field.value && mayTakeFocus()) focus([at, at])
   }
+  /** All of the note is selected (Ctrl+A): its last paragraph's mark too, an empty paragraph with it. */
+  const toNoteEnd = ([start, end]: NoteRange) => start.paragraph === 0 && start.offset === 0 && samePlace(end, endOfNote()[1]) ? { toDocumentEnd: true } : {}
   function applyRunFormat(range: NoteRange, format: FastDocViewRunFormat): void {
     inTurn(range, (at) => {
       if (samePlace(at[0], at[1])) setCaretFormat(at[0], format, false)
-      else edit([formatEdit(at, format)], at)
+      else edit([{ ...formatEdit(at, format), ...toNoteEnd(at) }], at)
     })
   }
   function clearFormatting(range: NoteRange, resetParagraphs: boolean): void {
     inTurn(range, (at) => {
       const isCaret = samePlace(at[0], at[1])
       if (isCaret) setCaretFormat(at[0], {}, true)
-      if (!isCaret || resetParagraphs) edit([formatEdit(at, {}, true, resetParagraphs)], at)
+      if (!isCaret || resetParagraphs) edit([{ ...formatEdit(at, {}, true, resetParagraphs), ...(isCaret ? {} : toNoteEnd(at)) }], at)
     })
   }
   function applyParagraphFormat(range: NoteRange, format: FastDocViewParagraphFormat): void {
     inTurn(range, (at) => {
-      edit([{ action: 'paragraph', block: at[0].paragraph, offset: at[0].offset, endBlock: at[1].paragraph, endOffset: at[1].offset, ...format }], at)
+      edit([{ action: 'paragraph', block: at[0].paragraph, offset: at[0].offset, endBlock: at[1].paragraph, endOffset: at[1].offset, ...toNoteEnd(at), ...format }], at)
     })
   }
   /** Resolves with where the pasted text starts and ends, null when it was refused. */
