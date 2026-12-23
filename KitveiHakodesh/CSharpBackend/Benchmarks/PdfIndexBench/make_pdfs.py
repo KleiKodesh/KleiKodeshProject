@@ -71,4 +71,7 @@ for f in range(files):
             line += 1
     pdf.output(os.path.join(out_dir, f"book{f:03}.pdf"))
     total_pages += pages
-print(f"{files} PDFs written, {total_pages} pages")
+# one file PDFium cannot read (the failure path: put without text, reported)
+with open(os.path.join(out_dir, "broken.pdf"), "wb") as broken:
+    broken.write(b"%PDF-1.4\n" + bytes(range(256)) * 64)
+print(f"{files} PDFs written, {total_pages} pages, and broken.pdf")

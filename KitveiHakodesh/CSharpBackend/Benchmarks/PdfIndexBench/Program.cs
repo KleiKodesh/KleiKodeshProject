@@ -46,7 +46,7 @@ internal static class Program
             Console.WriteLine($"FAIL {_label}: the pipeline's index differs from the stages' index");
             return 1;
         }
-        return 0;
+        return StopMidway(pdfDir, Path.Combine(work, "stop-" + _label)) ? 0 : 1;
     }
 
     private static void Result(string name, double value, string unit = "ms") => Console.WriteLine($"RESULT {_label} {name} {value:F0} {unit}");
@@ -66,7 +66,9 @@ internal static class Program
         foreach (string path in pdfs)
         {
             long t0 = Stopwatch.GetTimestamp();
-            string?[] texts = PdfiumTextExtractor.ExtractFile(path, ScanProbePages);
+            string?[] texts;
+            try { texts = PdfiumTextExtractor.ExtractFile(path, ScanProbePages); }
+            catch (InvalidDataException) { texts = Array.Empty<string?>(); }   // put without text, as the app does
             long t1 = Stopwatch.GetTimestamp();
             var lines = new List<UserDocumentLine>();
             var scopes = new DocumentSectionScopes();
@@ -127,7 +129,10 @@ internal static class Program
         foreach (string path in pdfs)
         {
             long t0 = Stopwatch.GetTimestamp();
-            using PdfiumOpenFiles.OwnedDocument owned = PdfiumOpenFiles.OpenOwned(path);
+            PdfiumOpenFiles.OwnedDocument owned;
+            try { owned = PdfiumOpenFiles.OpenOwned(path); }
+            catch (InvalidDataException) { continue; }
+            using PdfiumOpenFiles.OwnedDocument ownedScope = owned;
             int count;
             lock (PdfiumTextExtractor.Gate) count = PdfiumNative.GetPageCount(owned.Document);
             open += Stopwatch.GetTimestamp() - t0;
@@ -201,6 +206,32 @@ internal static class Program
         Result("pipeline.total", total);
         lock (entry.State) Console.WriteLine($"{_label}: pipeline {entry.State.Documents} documents, {entry.State.PdfsFailed} PDFs failed, FM problem '{entry.State.FmSidecarProblem}'");
         return IndexDigest("pipeline", pdfDir, engine);
+    }
+
+    /// <summary>A shutdown while PDFs are read: it returns promptly and leaves no helper process behind.</summary>
+    private static bool StopMidway(string pdfDir, string indexDir)
+    {
+        Fresh(indexDir);
+        using var engine = UserSpaceIndex.Create(Path.Combine(indexDir, "engine"));
+        var meta = new UserSpaceFolderIndexMeta { Folder = pdfDir };
+        var entry = new UserSpaceFolderIndexEntry(pdfDir, indexDir, engine, meta);
+        var pdfText = new UserSpaceFolderIndexPdfText(() => { });
+        using (UserSpaceFolderIndexPdfText.PassHold hold = pdfText.HoldForPass(entry))
+            hold.Wrote = UserSpaceFolderIndexPass.Run(entry, Array.Empty<string>(), () => { }, path => pdfText.Queue(entry, path), CancellationToken.None);
+        Thread.Sleep(1500);
+        var clock = Stopwatch.StartNew();
+        pdfText.Dispose();
+        double stop = clock.Elapsed.TotalMilliseconds;
+        Thread.Sleep(500);
+        string name = Process.GetCurrentProcess().ProcessName;
+        int others = Process.GetProcessesByName(name).Count(p => p.Id != Environment.ProcessId);
+        int waiting;
+        lock (entry.State) waiting = meta.PdfsWaitingForText.Count;
+        Result("stop.dispose", stop);
+        Console.WriteLine($"{_label}: stopped midway: {engine.Documents().Count} documents put, {waiting} PDFs still waiting, {others} helper processes left");
+        bool ok = others == 0 && stop < 10_000;
+        if (!ok) Console.WriteLine($"FAIL {_label}: the stop left helpers or took too long");
+        return ok;
     }
 
     private static string IndexDigest(string name, string pdfDir, UserSpaceIndex engine)
