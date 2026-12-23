@@ -515,7 +515,11 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
       let timed
       try { timed = await run(command, scope, ROUNDS, how) } catch (error) {
         failures.push(`${name}: ${error.message.split('\n')[0]}`)
-        if (error.told) log(`NOTSHOWN ${name}\n  want ${String(error.told.want).slice(0, 2500)}\n  seen ${String(error.told.seen).slice(0, 2500)}`)
+        if (error.told) {      // each row that differs, not the look's beginning
+          const want = String(error.told.want).split('\n'), seen = String(error.told.seen).split('\n')
+          const differ = Array.from({ length: Math.max(want.length, seen.length) }, (_, i) => i).filter((i) => want[i] !== seen[i])
+          log(`NOTSHOWN ${name}: ${differ.length} of ${want.length} rows differ (${seen.length} seen)${differ.slice(0, 6).map((i) => `\n  want ${want[i]?.slice(0, 400)}\n  seen ${seen[i]?.slice(0, 400)}`).join('')}`)
+        }
         await page.screenshot({ path: path.join(artifacts, `${part}-${name.replace(/\W+/g, '-')}.png`) }).catch(() => {})
         const seen = await page.evaluate(() => { window.__speedMeter.armed = null; return { focusedAtSelect: window.__speedMeter.focused, isOpen: !!window.__fastDocViewTest, tab: window.__khTest.tabStore.activeTab?.route } })
         log(`FAILED ${name}: ${JSON.stringify(seen)}`)
