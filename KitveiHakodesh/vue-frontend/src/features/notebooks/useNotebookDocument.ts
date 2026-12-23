@@ -632,7 +632,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
           origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged, changedBlocks: undoneInPlace }
       : renumbered
       ? { kind: 'blocks', first: firstRenumbered, oldLast: lastRenumbered, newLast: lastRenumbered, origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
-          renumbersLists: true, changedBlocks: renumbered }
+          renumbersLists: true } // the whole stretch, not only the blocks changed: an item between them can show another number
       : !whole && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
           renumbersLists: action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps),
