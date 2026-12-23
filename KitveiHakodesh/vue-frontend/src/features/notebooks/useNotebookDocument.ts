@@ -517,14 +517,22 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     }
   }
 
+  function editAtTurn(atTurn: () => FastDocViewEditAction | null): FastDocViewEditAction {
+    const action = atTurn()
+    if (!action) throw new Error('What the edit was for changed before its turn.')
+    return action
+  }
+
   /**
    * Applies one edit made in `view` (making the notebook first when this is its first), then draws what changed.
    * `drawn`: `view` has drawn it already (typing: the paragraph's new text; an Enter or a join: after `drawLocally`).
+   * `atTurn`: asked when the edit's turn comes, after every edit queued before it (another view's too), for the edit to make then - null: none, it
+   * throws; asked again when the file was opened again meanwhile.
    */
-  function edit(view: NotebookView, action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown): Promise<FastDocViewEditResult> {
+  function edit(view: NotebookView, action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null): Promise<FastDocViewEditResult> {
     if (drawn?.text !== undefined && action.action === 'text') paragraphTexts.set(action.block, drawn.text)
     // Counted now, not when the edit's turn comes: the view may draw later edits (an Enter, a join) before then.
-    const shape = view.shapeOf?.(action) ?? { before: countOf(view), last: lastBlockOf(view, action) }
+    let shape = view.shapeOf?.(action) ?? { before: countOf(view), last: lastBlockOf(view, action) }
     if (drawn) view.ahead++
     const queued = performance.now()
     return enqueue(async () => {
@@ -535,7 +543,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       if (gate) await gate
       try {
         if (drawn && view.failed) throw new NotebookTypingSkipped('An earlier typing edit failed.')
-        return await applyEdit(view, action, drawn, shape, madeBy)
+        if (atTurn) {
+          action = editAtTurn(atTurn)
+          shape = view.shapeOf?.(action) ?? { before: countOf(view), last: lastBlockOf(view, action) }
+        }
+        return await applyEdit(view, action, drawn, shape, madeBy, atTurn)
       } catch (error) {
         if (drawn) {
           view.failed = true
@@ -556,7 +568,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * it, so the file must reach that count). Edits the view drew later are not in the file yet: not counted here.
    */
   async function applyEdit(view: NotebookView, action: FastDocViewEditAction, drawnAs: NotebookDrawnEdit | undefined,
-                           shape: { before: number; last: number }, madeBy?: unknown): Promise<FastDocViewEditResult> {
+                           shape: { before: number; last: number }, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null): Promise<FastDocViewEditResult> {
     const drawn = !!drawnAs
     let { before, last } = shape
     // a view drawing no blocks counts the copy's blocks when the edit's turn comes (the edits queued before are in it)
@@ -590,9 +602,15 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // the copy gone (service restart) or Word saved the file: opened again / the user asked, then the edit is made on it
     editTrail('apply', () => ({ action, drawn: drawnAs?.text ?? null, cached: 'block' in action ? paragraphTexts.get(action.block) ?? null : null }))
     const sent = performance.now()
-    const { value: result, reopened } = await onOpenCopy((id) => fastDocViewEdit(id, action)).catch(async (error: unknown) => {
+    let isTried = false
+    const { value: result, reopened } = await onOpenCopy((id) => {
+      if (atTurn && isTried) action = editAtTurn(atTurn)
+      isTried = true
+      return fastDocViewEdit(id, action)
+    }).catch(async (error: unknown) => {
       if (EDIT_TRAIL_ON && 'block' in action) {
-        const fileText = await onOpenCopy((id) => fastDocViewParagraphText(id, action.block)).then((r) => r.value, () => null)
+        const { block } = action
+        const fileText = await onOpenCopy((id) => fastDocViewParagraphText(id, block)).then((r) => r.value, () => null)
         editTrail('refused', () => ({ action, fileText, message: String(error) }))
       }
       // the page's place and the file disagree: the service's typed error, with the block it was in (a range's own
@@ -961,7 +979,7 @@ export function useNotebookDocument() {
     hasUnsavedEdits: computed(() => shared.value?.hasUnsaved() ?? false),
     isLoading: computed(() => shared.value?.isLoading.value ?? false),
     load, close,
-    edit: (action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown) => current().edit(view, action, drawn, madeBy),
+    edit: (action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null) => current().edit(view, action, drawn, madeBy, atTurn),
     drawLocally: (first: number, removed: number, texts: [number, string][]) =>
       current().drawLocally(view, first, removed, texts),
     save: () => shared.value?.save() ?? Promise.resolve(),

@@ -2,10 +2,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const edit = vi.hoisted(() => vi.fn())
-vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit }))
+const saveEdits = vi.hoisted(() => vi.fn())
+vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: true }) }))
 vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
-  acquireSharedOpen: vi.fn(async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1 }, release: vi.fn(async () => {}), retire: vi.fn(), noteContentChanged: vi.fn() })),
+  acquireSharedOpen: vi.fn(async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), noteContentChanged: vi.fn() })),
 }))
 
 import { useNotebookDocument } from './useNotebookDocument'
@@ -48,5 +49,47 @@ describe('edits of another version, dropped when the file is opened', () => {
     await second.show('late.docx')
     expect(second.notices).toEqual(['droppedEdits'])
     await second.notebook.close()
+  })
+})
+
+describe('an edit asked for at its turn (a cut, whose clipboard is written first)', () => {
+  const plan = (block: number) => ({ action: 'replace' as const, block, offset: 1, endBlock: block + 1, endOffset: 2, lines: [''] })
+  const replaces = () => edit.mock.calls.filter(([, action]) => action.action === 'replace')
+  it('is asked after the edits queued before it, another view\'s too', async () => {
+    let block = 1
+    edit.mockImplementation(async (_id: string, action: { action: string }) => { if (action.action === 'split') block = 2; return STARTED })
+    const [first, second] = [view(), view()]
+    await first.show('turn.docx')
+    await second.show('turn.docx')
+    const other = second.notebook.edit({ action: 'split', block: 0, offset: 0 })
+    await Promise.all([other, first.notebook.edit(plan(1), undefined, undefined, () => plan(block))])
+    expect(replaces()).toEqual([['one', plan(2)]])
+    await expect(first.notebook.edit(plan(1), undefined, undefined, () => null)).rejects.toThrow()
+    expect(replaces().length).toBe(1)
+    await Promise.all([first.notebook.close(), second.notebook.close()])
+  })
+  it('goes to the copy a save before it opened (its new id)', async () => {
+    edit.mockImplementation(async (_id: string, action: { action: string }) => ({ ...STARTED, hasEdits: action.action === 'split' }))
+    saveEdits.mockImplementation(async () => ({ summary: { documentId: 'two', blockCount: 1 }, changedOutside: false }))
+    const one = view()
+    await one.show('saved.docx')
+    await one.notebook.edit({ action: 'split', block: 0, offset: 0 })
+    const saved = one.notebook.save()
+    await Promise.all([saved, one.notebook.edit(plan(1), undefined, undefined, () => plan(1))])
+    expect(saveEdits).toHaveBeenCalled()
+    expect(replaces()).toEqual([['two', plan(1)]])
+    await one.notebook.close()
+  })
+  it('is asked again when the file was opened again: not made on another text', async () => {
+    edit.mockImplementation(async (_id: string, action: { action: string }) => {
+      if (action.action === 'replace') throw new Error('FastDocViewSourceChanged')
+      return STARTED
+    })
+    const one = view()
+    await one.show('again.docx')
+    let asked = 0
+    await expect(one.notebook.edit(plan(1), undefined, undefined, () => asked++ ? null : plan(1))).rejects.toThrow()
+    expect([asked, replaces().length]).toEqual([2, 1])
+    await one.notebook.close()
   })
 })
