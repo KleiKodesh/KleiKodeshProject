@@ -1,5 +1,6 @@
 ﻿using KitveiHakodesh.Core.Common;
 using global::FastDocView;
+using global::FastDocView.Docx;
 using KitveiHakodesh.Core.LocalFiles.ToratEmet;
 
 namespace KitveiHakodesh.Core.FastDocView;
@@ -187,13 +188,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
 
     /// <summary>Headings known so far (all of them once the index is complete).</summary>
     public List<FastDocViewHeading> Headings(string documentId) =>
-        Use(documentId, document =>
-        {
-            var headings = new List<FastDocViewHeading>(document.Headings.Count);
-            foreach (WordDocumentHeading heading in document.Headings)
-                headings.Add(new FastDocViewHeading { BlockIndex = heading.BlockIndex, Level = heading.Level, Text = heading.Text });
-            return headings;
-        });
+        Use(documentId, document => HeadingsOf(document.Headings));
 
     /// <summary>Blocks searched per call at most - each call holds the document's lock, so a block fetch for
     /// the screen waits at most one step.</summary>
@@ -336,14 +331,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
 
     /// <summary>The page breaks the producer saved (.docx / .odt; empty for the others): index-time data.</summary>
     public List<FastDocViewPageAnchor> PageAnchors(string documentId) =>
-        Use(documentId, document =>
-        {
-            var anchors = new List<FastDocViewPageAnchor>();
-            if (document is IWordDocumentWithPageAnchors anchored)
-                foreach (WordDocumentPageAnchor anchor in anchored.PageAnchors)
-                    anchors.Add(new FastDocViewPageAnchor { BlockIndex = anchor.BlockIndex, IsAtBlockStart = anchor.IsAtBlockStart, PageIndex = anchor.PageIndex });
-            return anchors;
-        });
+        Use(documentId, document => PageAnchorsOf(document is IWordDocumentWithPageAnchors anchored ? anchored.PageAnchors : []));
 
     /// <summary>The saved page index of the Pages view for this file as it is now (same path, size and write time) and this
     /// paginator version; empty when there is none. Kept in the lines index's cache folder, beside the app.</summary>
@@ -403,23 +391,72 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
 
     /// <summary>One byte per known note (body order): 0 footnote, 1 endnote. Index-time data - the paged view places endnotes.</summary>
     public byte[] NoteKinds(string documentId) =>
-        Use(documentId, document =>
-        {
-            IReadOnlyList<WordDocumentNoteReference> references = document.NoteReferences;
-            var kinds = new byte[references.Count];
-            for (int i = 0; i < references.Count; i++) kinds[i] = references[i].Kind == WordDocumentNoteKind.Footnote ? (byte)0 : (byte)1;
-            return kinds;
-        });
+        Use(documentId, NoteKindsOf);
 
     /// <summary>Int32 little-endian per known block: the estimated text length (index-time data, no file access).</summary>
     public byte[] Weights(string documentId) =>
+        Use(documentId, WeightsOf);
+
+    /// <summary>
+    /// Every list the page holds of the whole document, read together under one version (a .docx: <see cref="DocxWindowedDocument.ListsVersion"/>;
+    /// any other format is not edited: 0). Edits, undo and redo then tell what of them changed, so this is asked at the open, when the index gets
+    /// complete, and when a page finds it holds another version. <see cref="FastDocViewLists.IsComplete"/> false: the index is still being built, what is
+    /// known so far.
+    /// </summary>
+    public FastDocViewLists Lists(string documentId) =>
         Use(documentId, document =>
         {
-            int[] lengths = document.EstimatedTextLengths();
-            var bytes = new byte[lengths.Length * 4];
-            Buffer.BlockCopy(lengths, 0, bytes, 0, bytes.Length);
-            return bytes;
+            var docx = document as DocxWindowedDocument;
+            IReadOnlyList<WordDocumentNoteReference> references = document.NoteReferences;
+            var noteBlocks = new int[references.Count];
+            for (int i = 0; i < noteBlocks.Length; i++) noteBlocks[i] = references[i].BlockIndex;
+            return new FastDocViewLists
+            {
+                Version = docx?.ListsVersion ?? 0, IsComplete = docx?.HasWholeLists ?? document.IsIndexComplete,
+                Lengths = WeightsOf(document), Headings = HeadingsOf(document.Headings), NoteBlocks = BytesOf(noteBlocks), NoteKinds = NoteKindsOf(document),
+                PageAnchors = PageAnchorsOf(document is IWordDocumentWithPageAnchors anchored ? anchored.PageAnchors : []),
+            };
         });
+
+    /// <summary>An edit's lists of the blocks it changed, as the reply has them.</summary>
+    private static FastDocViewBlockLists ListsOf(DocxBlockLists lists) => new()
+    {
+        First = lists.First, Lengths = lists.Lengths, Headings = HeadingsOf(lists.Headings), PageAnchors = PageAnchorsOf(lists.PageBreaks),
+        NoteBlocks = Array.ConvertAll(lists.Notes, note => note.BlockIndex), NoteKinds = Array.ConvertAll(lists.Notes, KindByteOf),
+    };
+
+    private static byte[] WeightsOf(IWordWindowedDocument document) => BytesOf(document.EstimatedTextLengths());
+
+    private static byte[] BytesOf(int[] numbers)
+    {
+        var bytes = new byte[numbers.Length * 4];
+        Buffer.BlockCopy(numbers, 0, bytes, 0, bytes.Length);
+        return bytes;
+    }
+
+    private static List<FastDocViewHeading> HeadingsOf(IReadOnlyList<WordDocumentHeading> of)
+    {
+        var headings = new List<FastDocViewHeading>(of.Count);
+        foreach (WordDocumentHeading heading in of) headings.Add(new FastDocViewHeading { BlockIndex = heading.BlockIndex, Level = heading.Level, Text = heading.Text });
+        return headings;
+    }
+
+    private static List<FastDocViewPageAnchor> PageAnchorsOf(IReadOnlyList<WordDocumentPageAnchor> of)
+    {
+        var anchors = new List<FastDocViewPageAnchor>(of.Count);
+        foreach (WordDocumentPageAnchor anchor in of) anchors.Add(new FastDocViewPageAnchor { BlockIndex = anchor.BlockIndex, IsAtBlockStart = anchor.IsAtBlockStart, PageIndex = anchor.PageIndex });
+        return anchors;
+    }
+
+    private static byte KindByteOf(WordDocumentNoteReference note) => note.Kind == WordDocumentNoteKind.Footnote ? (byte)0 : (byte)1;
+
+    private static byte[] NoteKindsOf(IWordWindowedDocument document)
+    {
+        IReadOnlyList<WordDocumentNoteReference> references = document.NoteReferences;
+        var kinds = new byte[references.Count];
+        for (int i = 0; i < kinds.Length; i++) kinds[i] = KindByteOf(references[i]);
+        return kinds;
+    }
 
     /// <summary>Builds up to <paramref name="blocks"/> more of the index, stopping once
     /// <see cref="ScanTimeBudget"/> is spent; renders nothing, returns only counts. The page calls

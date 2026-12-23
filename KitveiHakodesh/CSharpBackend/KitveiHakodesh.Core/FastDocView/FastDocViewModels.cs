@@ -357,6 +357,22 @@ public sealed class FastDocViewPageAnchor
     public int PageIndex { get; set; }
 }
 
+/// <summary>fastDocViewLists: every list the page holds of the whole document, of one <see cref="Version"/>.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewLists
+{
+    public int Version { get; set; }
+    /// <summary>False: the index is still being built; the lists hold what is known so far, and are read again when it is complete.</summary>
+    public bool IsComplete { get; set; }
+    /// <summary>Int32 little-endian per block: its text length (as fastDocViewWeights).</summary>
+    public byte[] Lengths { get; set; } = [];
+    public List<FastDocViewHeading> Headings { get; set; } = [];
+    /// <summary>Int32 little-endian per note reference, in body order: its block (as fastDocViewNoteBlocks), and one byte: its kind (as fastDocViewNoteKinds).</summary>
+    public byte[] NoteBlocks { get; set; } = [];
+    public byte[] NoteKinds { get; set; } = [];
+    public List<FastDocViewPageAnchor> PageAnchors { get; set; } = [];
+}
+
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewHeaderFooterArgs
 {
