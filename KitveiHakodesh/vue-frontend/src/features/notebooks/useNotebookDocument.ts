@@ -77,7 +77,7 @@ const isFileBusy = (error: unknown) => messageOf(error).includes(FAST_DOC_VIEW_F
 /** 'recovered': a file of the user's own opened with edits an earlier session did not save. */
 /** 'fileBusyNotSaved': a save the user asked for was refused, and none is tried again by itself (AutoSave off). */
 /** 'rescuedEdits': unsaved edits of an earlier session, saved as a separate file (its path told): this file was changed outside since. */
-export type NotebookNotice = 'droppedEdits' | 'rescuedEdits' | 'fileBusy' | 'fileBusyNotSaved' | 'recovered'
+export type NotebookNotice = 'droppedEdits' | 'rescuedEdits' | 'fileBusy' | 'fileBusyNotSaved' | 'recovered' | 'undoDropped'
 const JOURNAL_TO_DISK_AFTER_MS = 1000
 /** Typing that never pauses is forced to the disk all the same. */
 const JOURNAL_TO_DISK_AT_MOST_MS = 5000
@@ -737,6 +737,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // the copy's holders follow it to the new id (no reopen, no redraw)
     copy?.replace(saved.summary!)
     summary.value = saved.summary!
+    if (!saved.historyKept) firstView()?.notify('undoDropped')      // the old text undo needs could not be kept (a full disk)
     hasUnsavedEdits.value = false      // the saved file holds the same paragraphs: their texts stay known
   }
 
