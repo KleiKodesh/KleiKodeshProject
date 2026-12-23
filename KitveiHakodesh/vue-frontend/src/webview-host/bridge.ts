@@ -775,6 +775,8 @@ export type GlobalSearchRow = {
   tocPath: string
   level: number
   treeOrder: number
+  /** Catalog: the query is exactly this entry's address (issue #440). */
+  exact?: boolean
   hebrewBook?: import('@/features/hebrewbooks/hebrewBooksCatalog').HebrewBook | null
   file?: FileSystemSearchHit | null
 }
@@ -904,8 +906,8 @@ export async function folderTextSearchStart(
 }
 
 /** "The moment the files were read" (Core UserSpaceFolderChangeMarker): journal positions where the journal can be read, and the time.
- *  The journal numbers are decimal text (64-bit). */
-export type FolderChangeMarker = { cursors: { drive: string; journalId: string; nextUsn: string }[]; utcMs: number }
+ *  The journal numbers are decimal text (64-bit). textVersion: how the service read the files' text (missing in a marker stored before). */
+export type FolderChangeMarker = { cursors: { drive: string; journalId: string; nextUsn: string }[]; utcMs: number; textVersion?: number }
 /** What changed under the folders since a marker (Core UserSpaceFolderChanges), and the marker to scan from next. */
 export type FolderChanges = { changed: string[]; deleted: string[]; marker: FolderChangeMarker; usedJournal: boolean }
 

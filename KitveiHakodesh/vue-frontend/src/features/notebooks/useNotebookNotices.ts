@@ -26,6 +26,7 @@ export function useNotebookNotices(notebook: ReturnType<typeof useNotebookDocume
   )
   notebook.onNotice((notice, path) => {
     if (notice === 'droppedEdits') showToast(t('notebooks.droppedEdits'), { variant: 'error', duration: 8000 })
+    else if (notice === 'undoDropped') showToast(t('notebooks.undoDropped'), { variant: 'error', duration: 8000 })
     else if (notice === 'recovered') onRecovered()
     else if (notice === 'rescuedEdits') onRescued(path!)
     else if (notice === 'fileBusyNotSaved') showToast(t('fastDocView.saveFile.busy'), { variant: 'error', duration: 8000 })

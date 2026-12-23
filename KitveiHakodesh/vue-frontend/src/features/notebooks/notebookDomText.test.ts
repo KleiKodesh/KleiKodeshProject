@@ -21,6 +21,21 @@ describe('afterEmptyDrawnPart', () => {
   })
 })
 
+describe('placeCaret in a paragraph with no text but notes\' marks', () => {
+  it('stands before the marks, the second time too', () => {
+    const block = document.createElement('div')
+    block.innerHTML = '<p><span><sup class="note-reference" contenteditable="false">1</sup><sup class="note-reference" contenteditable="false">2</sup></span></p>'
+    document.body.append(block)
+    for (let time = 0; time < 2; time++) {
+      placeCaret(block, 0)
+      const marks = block.querySelectorAll('sup'), caret = getSelection()!.getRangeAt(0)
+      expect([...marks].map((mark) => caret.comparePoint(mark, 0))).toEqual([1, 1])
+      expect(domOffset(block, caret.startContainer, caret.startOffset)).toBe(0)
+    }
+    block.remove()
+  })
+})
+
 describe('positionBeforeEmptyDrawnPart', () => {
   it('puts a caret after a mark at a paragraph start before the mark run', () => {
     const block = root('<h1><span style="vertical-align:super"><sup class="note-reference">1</sup></span></h1>')

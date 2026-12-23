@@ -10,7 +10,6 @@ import {
   IconBookLetter20Filled,
   IconCalendarRtl20Filled,
   IconRuler20Filled,
-  IconApps20Filled,
   IconFolder20Filled,
   IconFolderSearch20Filled,
   IconFolderSearch24Filled,
@@ -26,7 +25,6 @@ import {
   IconBookLetter24Filled,
   IconCalendarRtl24Filled,
   IconRuler24Filled,
-  IconApps24Filled,
   IconFolder24Filled,
   IconDocumentSearch20Filled,
   IconDocumentSearch24Filled,
@@ -41,6 +39,7 @@ import IconWordDocument24 from '@/components/IconWordDocument24.vue'
 import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
 import IconHebrewBooksSearch from '@/components/IconHebrewBooksSearch.vue'
 import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
+import IconWorkspaces from '@/components/IconWorkspaces.vue'
 import IconNotebookRtl20 from '@/components/IconNotebookRtl20.vue'
 import IconNotebookRtl24 from '@/components/IconNotebookRtl24.vue'
 import { uiLanguage } from '@/i18n'
@@ -129,7 +128,8 @@ const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   dict:     { key: 'dict',     color: '#7b5ea7', icon20: IconBookLetter20Filled,    icon24: IconBookLetter24Filled },
   calendar: { key: 'calendar', color: '#2e7d32', icon20: IconCalendarRtl20Filled,   icon24: IconCalendarRtl24Filled },
   ruler:    { key: 'ruler',    color: '#8b6914', icon20: IconRuler20Filled,         icon24: IconRuler24Filled },
-  apps:     { key: 'apps',     color: '#6b7fc4', icon20: IconApps20Filled,          icon24: IconApps24Filled },
+  // Workspaces (title bar): stacked layers.
+  apps:     { key: 'apps',     color: '#6b7fc4', icon20: IconWorkspaces,            icon24: IconWorkspaces },
   folder:   { key: 'folder',   color: '#E3AC2A', icon20: IconFolder20Filled, icon24: IconFolder24Filled },
   userSpace: { key: 'userSpace', color: '#038387', icon20: IconFolderPerson20Filled, icon24: IconFolderPerson24Filled },
   userSpaceSearch: { key: 'userSpaceSearch', color: '#038387', icon20: IconDocumentSearch20Filled, icon24: IconDocumentSearch24Filled },

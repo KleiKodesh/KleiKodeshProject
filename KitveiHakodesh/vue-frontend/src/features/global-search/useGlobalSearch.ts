@@ -186,8 +186,8 @@ export function parseQueryPrefix(rawQuery: string): ParsedQuery {
 
 /** One row of the dropdown's search list, as the page keeps it (bare data; shown, then dropped). */
 export type SearchRow =
-  | { kind: 'book'; bookId: number }
-  | { kind: 'toc'; item: TocFsItem }
+  | { kind: 'book'; bookId: number; exact?: boolean }
+  | { kind: 'toc'; item: TocFsItem; exact?: boolean }
   | { kind: 'hebrewbooks'; book: HebrewBook }
   | { kind: 'file'; file: FileSearchResult }
 
@@ -243,7 +243,7 @@ function toFileResult(item: FileSystemSearchHit): FileSearchResult {
 /** A wire row as the page's row. Its book's details load when the row renders (stores/bookSummaries). */
 function toSearchRow(row: GlobalSearchRow): SearchRow | null {
   if (row.kind === GLOBAL_SEARCH_SEGMENT.catalog) {
-    if (row.level === 0) return { kind: 'book', bookId: row.bookId }
+    if (row.level === 0) return { kind: 'book', bookId: row.bookId, exact: row.exact }
     const tocPath = row.tocPath
     return {
       kind: 'toc',
@@ -257,6 +257,7 @@ function toSearchRow(row: GlobalSearchRow): SearchRow | null {
         tocTitle: tocPath.split(' / ').pop() ?? tocPath,
         tocPath,
       },
+      exact: row.exact,
     }
   }
   if (row.kind === GLOBAL_SEARCH_SEGMENT.hebrewBooks) return row.hebrewBook ? { kind: 'hebrewbooks', book: row.hebrewBook } : null

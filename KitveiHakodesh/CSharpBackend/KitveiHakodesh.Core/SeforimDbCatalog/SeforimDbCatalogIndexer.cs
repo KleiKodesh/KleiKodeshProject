@@ -224,7 +224,8 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
     // v33: authors' quoted acronyms also indexed bare (no glued he-prefix) in the author field.
     // v34: the index moves from Lucene to the search engine's documents API (same fields, plus
     //      docSeq; the DB hash is the final commit's payload, no ver file).
-    public const string IndexFormatVersion = "v37";
+    // v38: the "query names the book" word count also leaves out "al" (issue #440).
+    public const string IndexFormatVersion = "v38";
 
     /// <summary>Fingerprint of the seforim DB the index answers for — the shared
     /// <see cref="SeforimDbContentFingerprint"/>, prefixed with this index's format version so a
@@ -470,7 +471,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
             AddLibraryBooks(libraryScans, books, firstLines, catalogPathByBook, ancestorsByBook, mainWorkByBook);
             // ONE order over the merged catalog: an extra library's books sit among the main ones where the
             // merged tree puts them (the main books keep their relative order).
-            bookRank = new SeforimDbQueries(dbPath).GetMergedBookTreeOrder();
+            bookRank = SeforimDbQueries.ForIndexBuild(dbPath).GetMergedBookTreeOrder();
         }
 
         // A progress tick commits what was added so far, so searches see it during the build,
@@ -597,9 +598,9 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         Dictionary<int, int[]> ancestorsByBook,
         Dictionary<int, int> mainWorkByBook)
     {
-        var graph = new SeforimDbQueries(dbPath).MergedCategoryGraph();
+        var graph = SeforimDbQueries.ForIndexBuild(dbPath).MergedCategoryGraph();
         // The main-work tier of each library book: its own flags, else judged from the merged catalog path.
-        var tiers = new SeforimDbQueries(dbPath).GetLibraryBookTiers();
+        var tiers = SeforimDbQueries.ForIndexBuild(dbPath).GetLibraryBookTiers();
         foreach (var library in libraries)
         {
             using var session = SeforimDbQueries.OpenScanSession(library.Path, scanTuning: false);

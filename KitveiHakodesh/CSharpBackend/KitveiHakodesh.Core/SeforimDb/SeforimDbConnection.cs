@@ -45,6 +45,19 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// the library's LOCAL ids (the routing code lifts them into the global id space).</summary>
         internal static SeforimDbQueries ForAdditionalLibrary(string libraryPath) => new(libraryPath, true);
 
+        /// <summary>A reader for building the search indexes: it sees every added library, switched off ones too,
+        /// so an index built while a library is off still holds that library's books in the right order and folders
+        /// (the searches hide them at query time, SeforimDbLibraryBookFilter.cs; switching never rebuilds an index).</summary>
+        internal static SeforimDbQueries ForIndexBuild(string databasePath) => new(databasePath) { _includeDisabledLibraries = true };
+
+        private bool _includeDisabledLibraries;
+
+        /// <summary>The added libraries this reader works with: the switched-on ones, or all of them for an index build.</summary>
+        internal System.Collections.Generic.IReadOnlyList<KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary> LibrariesInUse() =>
+            _includeDisabledLibraries
+                ? KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibraries.GetAllIncludingDisabled()
+                : KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibraries.GetAll();
+
         /// <summary>The resolved path, or null when none was found. A non-null value is not a
         /// promise the file is still there — see <see cref="IsAvailable"/>.</summary>
         public string? DatabasePath => _databasePath;

@@ -43,4 +43,27 @@ describe('useFastDocViewNotes - provisional notes', () => {
     expect(notes.noteAt(2)?.provisional).toBeUndefined()
     scope.stop()
   })
+
+  it('keeps the notes listed while the copy a save opened is still being indexed', async () => {
+    const lists: string[] = []
+    const api = {
+      noteBlocks: async (id: string, from: number) => { lists.push(id); return Int32Array.from(id === 'saved' ? [0, 7, 9] : [0, 7]).slice(from) },
+      notes: async () => [],
+    } as unknown as FastDocViewApi
+    const summary = shallowRef<FastDocViewSummary | null>({ documentId: 'doc', footnoteCount: 2, endnoteCount: 0, isIndexComplete: true } as unknown as FastDocViewSummary)
+    const scope = effectScope()
+    const notes = scope.run(() => useFastDocViewNotes({ api, summary }))!
+    await settle()
+    expect(notes.noteCount.value).toBe(2)
+    lists.length = 0
+    summary.value = { ...summary.value!, documentId: 'saved', footnoteCount: 0, isIndexComplete: false }
+    await settle()
+    expect(notes.noteCount.value).toBe(2)
+    expect(lists).toEqual([])
+    summary.value = { ...summary.value!, footnoteCount: 3, isIndexComplete: true }
+    await settle()
+    expect(notes.noteCount.value).toBe(3)
+    expect(lists).toEqual(['saved'])
+    scope.stop()
+  })
 })

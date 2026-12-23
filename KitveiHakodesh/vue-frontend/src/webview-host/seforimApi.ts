@@ -753,6 +753,10 @@ export interface AdditionalLibrary {
   hasUpdateSource: boolean
   /** The user turned automatic updates on for this library. */
   autoUpdate: boolean
+  /** False when the user switched the library off: its books are hidden everywhere, nothing is deleted. */
+  enabled: boolean
+  /** Its books that the main library already has (same folder, same title) are hidden. */
+  hideDuplicates: boolean
 }
 
 /** The extra libraries, each with why it can't be read when it can't. */
@@ -819,6 +823,16 @@ export function additionalLibraryUpdateStatus(slot: number): Promise<AdditionalL
 /** Turns automatic updates on or off for one library (only possible when it has an update address). Returns the new list. */
 export async function setAdditionalLibraryAutoUpdate(slot: number, enabled: boolean): Promise<AdditionalLibrary[]> {
   return (await seforimOp<{ rows: AdditionalLibrary[] }>('setAdditionalLibraryAutoUpdate', { slot, enabled })).rows
+}
+
+/** Switches one library on or off. Returns the new list. */
+export async function setAdditionalLibraryEnabled(slot: number, value: boolean): Promise<AdditionalLibrary[]> {
+  return (await seforimOp<{ rows: AdditionalLibrary[] }>('setAdditionalLibraryEnabled', { slot, value })).rows
+}
+
+/** Hides (or shows again) the library's books that the main library already has. Returns the new list. */
+export async function setAdditionalLibraryHideDuplicates(slot: number, value: boolean): Promise<AdditionalLibrary[]> {
+  return (await seforimOp<{ rows: AdditionalLibrary[] }>('setAdditionalLibraryHideDuplicates', { slot, value })).rows
 }
 
 /** Renames the library's badge (the short tag shown after a book's title). Returns the new list. */

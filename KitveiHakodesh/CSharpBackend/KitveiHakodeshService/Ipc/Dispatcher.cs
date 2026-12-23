@@ -1757,6 +1757,20 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.SetAdditionalLibraryAutoUpdate(a.Slot, a.Enabled)));
                 }
 
+                // Switches one library on or off (off: its books are hidden everywhere; nothing is deleted).
+                case "setAdditionalLibraryEnabled":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibraryOptionArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.SetAdditionalLibraryEnabled(a.Slot, a.Value)));
+                }
+
+                // Hides one library's books that the main library already has (same folder, same title).
+                case "setAdditionalLibraryHideDuplicates":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibraryOptionArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.SetAdditionalLibraryHideDuplicates(a.Slot, a.Value)));
+                }
+
                 // Renames the badge of one library (the short tag shown in the tooltip after a book's title).
                 case "renameAdditionalLibrary":
                 {

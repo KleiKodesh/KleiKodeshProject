@@ -3,7 +3,7 @@ import { useTabText } from '@/composables/useTabText'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useBookCatalogCategoryNavigation } from '@/features/book-catalog/useBookCatalogCategoryNavigation'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { IconSearch20Regular } from '@iconify-prerendered/vue-fluent'
 import HomeSuggestionCard from './HomeSuggestionCard.vue'
@@ -18,6 +18,7 @@ import HomePageDateBar from './HomePageDateBar.vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUserSpaceStore } from '@/stores/userSpaceStore'
 import { useGlobalSearch } from '@/features/global-search/useGlobalSearch'
+import { summaryBook } from '@/stores/bookSummaries'
 import type { FileSearchResult } from '@/features/global-search/useGlobalSearch'
 import { fileFromAddress, isDiskPath, looksLikeFile, normalizePastedPath } from '@/layout/addressBarPath'
 import { useHomeSearchBar } from './useHomeSearchBar'
@@ -127,6 +128,39 @@ function onSearchInput() {
   searchBar.onInput()
 }
 
+// Ghost completion: the top catalog row's address, when the typed text is its start, shows the rest
+// in grey after the caret; Tab takes it. Only the row already shown - nothing is fetched for it.
+const searchCompletion = computed(() => {
+  const typed = homeSearchQuery.value
+  if (!typed.trim() || searchTotal.value === 0) return ''
+  const row = rowAt(0)
+  if (!row || (row.kind !== 'book' && row.kind !== 'toc')) return ''
+  const title = summaryBook(row.kind === 'book' ? row.bookId : row.item.book.id).title
+  if (!title) return ''
+  const address = row.kind === 'book' ? title : `${title} ${row.item.tocPath.split(' / ').join(' ')}`
+  return address.length > typed.length && address.startsWith(typed) ? address.slice(typed.length) : ''
+})
+/** The ghost lines up with the text only while the field does not scroll it. */
+const searchFieldScrolls = ref(false)
+function onSearchFieldKeydown(event: KeyboardEvent) {
+  const input = event.target as HTMLInputElement
+  if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && searchCompletion.value
+    && input.selectionStart === input.value.length && input.selectionEnd === input.value.length) {
+    event.preventDefault()
+    homeSearchQuery.value += searchCompletion.value
+    onSearchInput()
+    return
+  }
+  searchBar.onKeydown(event)
+}
+function measureSearchField() {
+  const input = searchBarInputRef.value
+  searchFieldScrolls.value = !!input && input.scrollWidth > input.clientWidth
+}
+// Again after every change of the text (typed or taken with Tab) and of the field's width.
+const { width: searchFieldWidth } = useHostElementSize(searchBarInputRef)
+watch([homeSearchQuery, searchFieldWidth], measureSearchField, { flush: 'post' })
+
 const navigation = useHomeSearchNavigation(() => searchBar.reset())
 
 searchBar.openWhenAsyncResultsArrive([searchTotal])
@@ -173,17 +207,20 @@ onMounted(() => searchBarInputRef.value?.focus())
           >
           <!-- The dropdown hangs off the pill itself and continues it (as the address bar's). -->
           <div ref="searchBarRef" class="home-search-bar" :class="{ 'is-merged': searchBar.isDropdownOpen.value }">
-            <input
-              ref="searchBarInputRef"
-              v-model="homeSearchQuery"
-              class="home-search-bar__field"
-              type="search"
-              :placeholder="searchBar.placeholder.value"
-              autocomplete="off"
-              @focus="searchBar.onFocus"
-              @input="onSearchInput"
-              @keydown="searchBar.onKeydown"
-            />
+            <span class="home-search-bar__field-wrap">
+              <input
+                ref="searchBarInputRef"
+                v-model="homeSearchQuery"
+                class="home-search-bar__field"
+                type="search"
+                :placeholder="searchBar.placeholder.value"
+                autocomplete="off"
+                @focus="searchBar.onFocus"
+                @input="onSearchInput"
+                @keydown="onSearchFieldKeydown"
+              />
+              <span v-if="searchCompletion && !searchFieldScrolls" class="home-search-bar__ghost" aria-hidden="true"><span class="home-search-bar__ghost-typed">{{ homeSearchQuery }}</span>{{ searchCompletion }}</span>
+            </span>
             <InputSpinner v-if="isLoading && homeSearchQuery.trim()" />
             <button
               class="bar-btn home-search-bar__search-button"
@@ -411,15 +448,47 @@ onMounted(() => searchBarInputRef.value?.focus())
   border-end-start-radius: 0;
 }
 
+.home-search-bar__field-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+}
+
 .home-search-bar__field {
   flex: 1;
   min-width: 0;
   height: 100%;
+  padding: 0 2px;
   background: none;
   border: none;
   outline: none;
+  font-family: inherit;
   font-size: 13px;
   color: var(--text-primary);
+}
+
+/* Same box and font as the field, under no pointer: the typed part is invisible, the rest grey. */
+.home-search-bar__ghost {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  /* The end stays clear of the field's clear (X) button. */
+  padding: 0 2px;
+  padding-inline-end: 22px;
+  overflow: hidden;
+  white-space: pre;
+  pointer-events: none;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--text-secondary);
+  opacity: 0.7;
+}
+
+.home-search-bar__ghost-typed {
+  visibility: hidden;
 }
 
 .home-search-bar__field::placeholder {

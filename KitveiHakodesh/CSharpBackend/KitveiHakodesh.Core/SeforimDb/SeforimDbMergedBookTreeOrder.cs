@@ -18,7 +18,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// when no extra library is configured. A library that does not open is left out.</summary>
         public Dictionary<int, int> GetMergedBookTreeOrder()
         {
-            var libraries = SeforimDbAdditionalLibraries.GetAll();
+            var libraries = LibrariesInUse();
             var main = ReadBookTreeOrderInputs();
             if (libraries.Count == 0) return SeforimDbBookTreeOrder.Compute(main.Categories, main.Books);
 
@@ -65,7 +65,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         public Dictionary<int, (int Tier, string Why)> GetLibraryBookTiers()
         {
             var tiers = new Dictionary<int, (int, string)>();
-            var libraries = SeforimDbAdditionalLibraries.GetAll();
+            var libraries = LibrariesInUse();
             if (libraries.Count == 0) return tiers;
             var graph = CategoryGraphFor(libraries);
             var main = ReadBookTreeOrderInputs();

@@ -136,6 +136,13 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
       }
       const [documentId, total, isComplete] = state
       if (documentId !== requestedFor) {
+        // the copy a save opened, its index not built to the end yet: the list stays as it is until then (a pane closed for that
+        // moment grew the text's viewport: what a find had just centred was no longer in the middle)
+        if (!isComplete && noteCount.value > 0) {
+          isListStale.value = true
+          requestedFor = documentId
+          return
+        }
         if (total > 0 && noteCount.value > 0) isListStale.value = true
         else {
           reset()

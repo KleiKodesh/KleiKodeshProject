@@ -26,7 +26,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         public static async Task<IReadOnlyList<string>> RunDueAsync(CancellationToken ct)
         {
             var messages = new List<string>();
-            foreach (var library in SeforimDbAdditionalLibraries.GetAll())
+            foreach (var library in SeforimDbAdditionalLibraries.GetAllIncludingDisabled())
             {
                 if (!SeforimDbAdditionalLibraries.GetAutoUpdate(library.Slot)) continue;
                 var now = DateTime.UtcNow;
@@ -54,7 +54,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                         continue;
                     }
                     // The user may have turned it off or removed the library while the manifest was being fetched.
-                    var still = SeforimDbAdditionalLibraries.GetAll().FirstOrDefault(l => l.Slot == library.Slot);
+                    var still = SeforimDbAdditionalLibraries.GetAllIncludingDisabled().FirstOrDefault(l => l.Slot == library.Slot);
                     if (still == null || !SeforimDbAdditionalLibraries.GetAutoUpdate(library.Slot)) continue;
                     SeforimDbAdditionalLibraries.SetAutoAttemptedVersion(library.Slot, check.LatestVersion);
                     messages.Add("installing version " + check.LatestVersion + " of '" + library.Label + "' (installed: " + check.InstalledVersion + ")");

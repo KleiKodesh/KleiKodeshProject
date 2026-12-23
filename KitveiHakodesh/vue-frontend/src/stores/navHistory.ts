@@ -58,6 +58,20 @@ export function pushLocation(tabId: string, location: NavLocation): void {
 }
 
 /**
+ * A duplicated tab gets its source's Back/Forward list, as a browser's "Duplicate" does. The
+ * copy's own current frame (pushed when it opened, with the live position) replaces the
+ * source's, so Back and Forward work from the same place.
+ */
+export function copyHistory(fromId: string, toId: string): void {
+  const from = get(fromId)
+  const own = get(toId)?.entries.at(-1)
+  if (!from || !own) return
+  const entries = [...from.entries.slice(0, from.cursor), own, ...from.entries.slice(from.cursor + 1)]
+  histories.value.set(toId, { entries, cursor: from.cursor })
+  bump()
+}
+
+/**
  * Updates the CURRENT frame in place — for position changes, which are not
  * navigations. Leaving a book at a different scroll position must not create a
  * frame the reader has to press Back through.

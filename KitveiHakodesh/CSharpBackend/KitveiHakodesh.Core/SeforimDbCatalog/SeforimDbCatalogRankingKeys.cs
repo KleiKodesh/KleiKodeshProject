@@ -69,6 +69,9 @@ internal struct RankKeys
     /// <summary>Width of the smallest run of path words holding every word counted in
     /// <see cref="WordsFound"/>; smaller is tighter.</summary>
     public int WordSpan;
+    /// <summary>Not a ranking key: the query is exactly this entry's address (title + leaf
+    /// covered, every typed word on the path). The page pre-selects such a top hit (issue #440).</summary>
+    public bool IsExact;
 }
 
 /// <summary>
@@ -83,6 +86,12 @@ internal static class SeforimDbCatalogRankingKeys
     /// the query names a book's whole title, so "Zohar" names "Sefer haZohar" and
     /// "Chasidim" names "Sefer Chasidim".</summary>
     internal const string GenericTitleWord = "\u05E1\u05E4\u05E8";
+    /// <summary>"Al" ("Meiri al Eruvin"): the joining word of a commentary's title, left out the
+    /// same way, so "Meiri Eruvin" names "Meiri al Eruvin" (issue #440).</summary>
+    internal const string JoiningTitleWord = "\u05E2\u05DC";
+    /// <summary>A title word the query need not type: <see cref="GenericTitleWord"/> or <see cref="JoiningTitleWord"/>.</summary>
+    internal static bool IsOptionalTitleWord(string word)
+        => string.Equals(word, GenericTitleWord, StringComparison.Ordinal) || string.Equals(word, JoiningTitleWord, StringComparison.Ordinal);
 
     /// <summary>The accuracy keys alone (a 1-word query): see <see cref="Compare"/>.</summary>
     internal static int CompareFieldAccuracy(in RankKeys a, in RankKeys b) => Compare(a, b, proximity: false);
