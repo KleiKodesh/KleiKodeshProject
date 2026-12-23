@@ -107,6 +107,16 @@ function linkOf(root: Node, node: Node): Element | null {
   return link && link !== root && root.contains(link) ? link : null
 }
 
+/**
+ * linkOf, for a link a page break cuts: the page draws it as two with the break between them (pagedFlow.ts liftBreak), but it is one,
+ * `open`, the break in it.
+ */
+function drawnLinkOf(root: Node, node: Node, open: Element | null): Element | null {
+  if (node.nodeType === Node.ELEMENT_NODE && (node as Element).hasAttribute('data-paged-in-link')) return open ?? node as Element
+  const link = linkOf(root, node)
+  return open && link?.hasAttribute('data-paged-link-goes-on') ? open : link
+}
+
 /** Text drawn as the file holds it, or (`part`) a field or a link, whose text in the file is another or none. */
 export interface DrawnPiece { text: string; part: 'field' | 'link' | null; start: number; fields: number; inFile: { start: number; end: number } | null }
 
@@ -162,7 +172,7 @@ export function readDrawing(root: Element): DrawnText {
     if (own === null) return false
     const isField = isFieldPart(node)
     if (own === '' && !isField) return false
-    const inLink = linkOf(root, node)
+    const inLink = drawnLinkOf(root, node, link)
     if (inLink !== link) {
       if (link && inLink) open(null)      // between two links
       link = inLink
