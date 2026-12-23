@@ -69,7 +69,7 @@ jobs:
 
       # Monaco first, on the same runner: the scenario after it sets each command beside Monaco's number
       - name: Monaco's small commands
-        if: inputs.only_command_speed && !inputs.command_speed_filter
+        if: inputs.only_command_speed
         timeout-minutes: 25
         working-directory: KitveiHakodesh/vue-frontend
         shell: pwsh
