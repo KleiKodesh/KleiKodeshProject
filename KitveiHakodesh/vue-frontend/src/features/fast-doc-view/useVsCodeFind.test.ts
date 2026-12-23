@@ -13,7 +13,7 @@ afterEach(() => { scope?.stop(); scope = null })
 /** A document of plain paragraphs (a text with \r or \x07: a table; null: no text), edited as the service edits it. */
 function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean } = {}) {
   const query = ref('')
-  const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, actions: [] as string[], isFailing: false, onSelectionRead: () => {} }
+  const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, actions: [] as string[], isFailing: false, onSelectionRead: () => {}, opens: 0, opensGiven: -1 }
   const listeners: ((first: number, oldLast: number, newLast: number) => void)[] = []
   const errors: unknown[] = []
   scope = effectScope()
@@ -41,7 +41,9 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
     select: async (to) => { doc.selection = to; doc.isFound = true },
     isSelectionFound: () => doc.isFound,
     settled: async () => {},
-    replace: async (action) => {
+    opens: () => doc.opens,
+    replace: async (action, opens) => {
+      doc.opensGiven = opens!
       doc.actions.push(action.action)
       if (action.action === 'replacePlain') {
         doc.edits++
@@ -78,6 +80,18 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
 }
 
 describe('useVsCodeFind', () => {
+  it('the file opened again since the matches were found, no block told: Replace All searches the text there is now', async () => {
+    const { find, doc, type, idle } = setup(['ab ab', 'x'])
+    await type('ab')
+    doc.blocks[0] = 'xxab'
+    doc.opens++
+    find.replaceText.value = 'c'
+    await find.replaceAll()
+    await idle()
+    expect(doc.blocks).toEqual(['xxc', 'x'])
+    expect(doc.opensGiven).toBe(1)
+  })
+
   it('the text changing while a search runs: the same match is selected, never the next one', async () => {
     const { find, doc, edit, idle, errors } = setup([...Array(2500).fill('ab'), 'x'], { step: 500 })
     find.typeQuery('ab')
