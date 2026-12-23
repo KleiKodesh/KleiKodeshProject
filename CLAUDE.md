@@ -110,6 +110,17 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
   the path left out, is a finding. What differs is fixed or named with its reason; what was
   not opened is listed as "not verified", and nothing is built on that
   part until it is. The user is told "verified" only for what passed this.
+- "Bug" is a claim too (user, 2026-12-23: a coordinator called it a bug that pasting a picture deletes the selected text;
+  LibreOffice does the same and puts the picture there). Before anyone, the coordinator included, calls editor behaviour a bug,
+  gives someone the fix or accepts one, they read the source that decides it: LibreOffice for what a command does to the
+  document and for layout, VS Code for editing, rendering and speed, real Word for what is saved. If that source does the
+  same, it is not a bug and stays, even if it looks wrong or deletes text.
+  Every task, report and QA review about editor behaviour has the line "LibreOffice (or VS Code / Word) does: <what>,
+  <file:function>" (for Word: the run that shows it). A worker who gets a task without it looks it up first, and asks the
+  coordinator only if the source does not settle it. Agreeing with Word alone does not prove a command or layout: LibreOffice
+  is read as well, and a difference is named.
+  Not covered: a crash, text lost through our own error, slowness, or a breach of our own written rules. Those are bugs as
+  they stand.
 - Every session follows this unreminded: each subagent brief states it, and each QA review treats a
   citation not actually read in this session as a finding.
 - Speed and efficiency in all code: the editor as fast as VS Code / Monaco, measured side by side

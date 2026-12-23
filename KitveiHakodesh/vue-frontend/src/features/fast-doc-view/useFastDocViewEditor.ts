@@ -2028,7 +2028,9 @@ export function useFastDocViewEditor(options: {
     if (!at) return
     let made = -1
     run(async () => {
-      if (kindAt(at.block) !== 'paragraph') throw new RefusedEdit()
+      // the Pages view may show a block the continuous view's cache no longer has: asked then, not refused
+      const kindHere = kindAt(at.block) ?? (await fastDocument.readBlocks(at.block, 1))[0]?.kind
+      if (kindHere !== 'paragraph') throw new RefusedEdit()
       await checkEditable(at.block)
       const result = await editHere({ action: 'insertNote', block: at.block, offset: at.offset, noteKind: kind })
       made = result.noteOrdinal ?? -1

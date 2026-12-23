@@ -436,12 +436,30 @@ public sealed class FastDocViewEditResult
     /// <summary>"replaceEach" / "replacePlain" that kept the block count, and one undo / redo of such an edit: the blocks really changed, [first, last] pairs (bounded);
     /// null: the edit's whole range. The Pages view lays out only these again.</summary>
     public int[]? ChangedBlocks { get; set; }
+    /// <summary>"undo" / "redo": the block ranges the steps changed, in the order they were made (empty: nothing to undo), told as an edit's own
+    /// is (VS Code textModel.ts _applyUndo -> _doApplyEdits); null on any other action.</summary>
+    public FastDocViewBlocksChange[]? BlocksChanged { get; set; }
     /// <summary>"paragraph" with indent steps: the range holds a list item (changed, or at its first / last level already).</summary>
     public bool HasListItem { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
     public int NoteVersion { get; set; }
     /// <summary>"insertNote": the new reference's place among the paragraph's note references (the note editor opens on it); else -1.</summary>
     public int NoteOrdinal { get; set; } = -1;
+}
+
+/// <summary>Blocks [First, OldLast] are [First, NewLast] now (<see cref="DocxBlocksChange"/>).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewBlocksChange
+{
+    public int First { get; set; }
+    public int OldLast { get; set; }
+    public int NewLast { get; set; }
+    /// <summary>The blocks from this one on show other numbers (a list, a note, a counted field); null: none.</summary>
+    public int? RenumbersFrom { get; set; }
+    /// <summary>Any block may look otherwise (a style, a section): the document is drawn again.</summary>
+    public bool IsWhole { get; set; }
+    /// <summary>The blocks really changed, [first, last] pairs; null: the whole range.</summary>
+    public int[]? ChangedBlocks { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -644,7 +662,7 @@ public sealed partial class FastDocViewOpenDocuments
             waited = total.Elapsed.TotalMilliseconds;
             DocxWindowedDocument docx = Editable(document);
             int caret = -1;
-            int[]? undoneBlocks = null;      // one undo / redo step of an edit in place: the blocks it changed (told by that step)
+            DocxUndoneChange? undone = null;      // an undo / redo: what its steps changed, together where they touch
             bool recovered = false, dropped = false;
             DocxEditOutcome outcome = default;
             // the timing log only: whether a one-step undo / redo takes back a Replace All, and the block count before it
@@ -841,12 +859,12 @@ public sealed partial class FastDocViewOpenDocuments
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext());
                     caret = args.Block;
                     break;
-                case "undo": caret = args.Steps <= 1 ? docx.Undo(out undoneBlocks) ?? -1 : StepThrough(args.Steps, docx.Undo); break;
-                case "redo": caret = args.Steps <= 1 ? docx.Redo(out undoneBlocks) ?? -1 : StepThrough(args.Steps, docx.Redo); break;
+                case "undo": caret = StepThrough(docx, args.Steps, docx.Undo, out undone); break;
+                case "redo": caret = StepThrough(docx, args.Steps, docx.Redo, out undone); break;
                 case "flush": flushed = docx; break;      // written to the disk below, outside the document's lock
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
             }
-            int[]? told = args.Action is "undo" or "redo" ? undoneBlocks : outcome.ChangedBlocks;
+            int[]? told = args.Action is "undo" or "redo" ? (args.Steps <= 1 && undone is { Blocks: [var only] } ? only.ChangedBlocks : null) : outcome.ChangedBlocks;
             // why the page lays out a whole range after a Replace All (or its undo / redo, journal-replayed steps alike): no block list told
             if (replaceStep && told is null && (args.Action is "undo" or "redo" ? caret >= 0 : outcome.Changed))
                 Console.Error.WriteLine($"[edit-timing] service {args.Action}: no changed blocks told ({(docx.BlockCount != countBefore ? $"paragraphs added or removed: {countBefore} -> {docx.BlockCount}" : args.Action is "undo" or "redo" ? $"the step holds no block list (it changed more than {DocxEditOutcome.MaxChangedBlockRanges} block ranges)" : $"more than {DocxEditOutcome.MaxChangedBlockRanges} changed block ranges")}): the page lays out the whole range");
@@ -855,8 +873,12 @@ public sealed partial class FastDocViewOpenDocuments
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
-                // one undo / redo step of an edit in place tells its blocks as the edit did (several steps: their whole range)
-                ChangedBlocks = told, HasListItem = outcome.HasListItem,
+                ChangedBlocks = told, BlocksChanged = args.Action is "undo" or "redo" ? (undone?.Blocks ?? []).Select(change => new FastDocViewBlocksChange
+                {
+                    First = change.First, OldLast = change.OldLast, NewLast = change.NewLast,
+                    RenumbersFrom = change.RenumbersFrom, IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
+                }).ToArray() : null,
+                HasListItem = outcome.HasListItem,
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
@@ -903,20 +925,39 @@ public sealed partial class FastDocViewOpenDocuments
         catch (Exception exception) when (exception is not OutOfMemoryException) { return ""; }
     }
 
-    /// <summary>Undoes or redoes <paramref name="steps"/> steps; the last one's block, -1 when there was none.</summary>
-    private static int StepThrough(int steps, Func<int?> step)
+    private delegate int? UndoStep(out DocxUndoneChange? change);
+
+    /// <summary>Undoes or redoes <paramref name="steps"/> steps, what they changed in <paramref name="undone"/> (null: nothing); the last one's block, -1 when there was none.</summary>
+    private static int StepThrough(DocxWindowedDocument docx, int steps, UndoStep step, out DocxUndoneChange? undone)
     {
-        int caret = step() ?? -1;
+        DocxUndoneChange? all = null;
+        int caret = Made() ?? -1;
         for (int done = 1; done < steps && caret >= 0; done++)
         {
             int? next;
-            // the steps before are made: the page is told of them (it draws the document again), the failure is logged
-            try { next = step(); }
-            catch (Exception exception) { HandledErrorLog.Report("Undoing several steps", exception); break; }
+            int countBefore = docx.BlockCount;
+            // the steps before are made: the page is told of them, the failure is logged. The step that failed may have changed the body
+            // before it did (the index after it could not be made), so the whole document is drawn again
+            try { next = Made(); }
+            catch (Exception exception)
+            {
+                HandledErrorLog.Report("Undoing several steps", exception);
+                var whole = new DocxUndoneChange([new DocxBlocksChange(0, Math.Max(0, countBefore - 1), Math.Max(0, docx.BlockCount - 1)) { IsWhole = true }], []);
+                all = all?.Then(whole) ?? whole;
+                break;
+            }
             if (next is null) break;
             caret = next.Value;
         }
+        undone = all;
         return caret;
+
+        int? Made()
+        {
+            int? block = step(out DocxUndoneChange? change);
+            if (change is not null) all = all?.Then(change) ?? change;
+            return block;
+        }
     }
 
     /// <summary>Steps the undo list shows at most, as Word's.</summary>
