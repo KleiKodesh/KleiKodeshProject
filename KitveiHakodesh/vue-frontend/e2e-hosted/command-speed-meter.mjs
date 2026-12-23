@@ -32,6 +32,7 @@ export function installMeter() {
   const meter = window.__speedMeter = { armed: null, signature: null, idle: () => true }
   const channel = new MessageChannel()
   const loafs = []
+  const asks = window.__blockAsks = []
   try { new PerformanceObserver((list) => loafs.push(...list.getEntries())).observe({ type: 'long-animation-frame', buffered: false }) } catch { /* not in this browser */ }
   // the service calls of the page: which one is under way while a command waits
   const calls = []
@@ -61,6 +62,8 @@ export function installMeter() {
   meter.arm = (type, want) => {
     performance.clearMeasures()
     loafs.length = 0
+    const pages = [...document.querySelectorAll('.paged-page')]
+    meter.before = { mounted: pages.length, blocks: pages.length ? [pages[0].dataset.block, pages.at(-1).dataset.block] : [], state: window.__fastDocViewTest?.pagesState?.() ?? null }
     meter.armed = { type, want, base: want === null ? null : meter.signature(), t0: 0, first: null, shown: null, frames: 0, longest: 0, last: null, meterCost: 0 }
   }
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -101,6 +104,7 @@ export function installMeter() {
     const near = calls.filter((c) => c.startTime < shownAt && c.responseEnd > run.t0 - 50)
       .map((c) => `${/op=(\w+)/.exec(c.name)?.[1] ?? c.name.replace(/^.*?\/rpc/, 'rpc')} ${Math.round(c.startTime - run.t0)}+${Math.round(c.responseEnd - c.startTime)} (${Math.round(c.requestStart - c.startTime)} before sent, ${Math.round(c.responseStart - c.requestStart)} wait)`)
     return {
+      told: { before: meter.before, mountedAfter: document.querySelectorAll('.paged-page').length, stateAfter: window.__fastDocViewTest?.pagesState?.() ?? null, shown: Math.round(run.shown), asks: asks.filter(([at]) => at > run.t0 - 1500).map(([at, first, count]) => `${Math.round(at - run.t0)}:${first}+${count}`) },
       calls: near, ms: run.shown, first: run.first, frames: run.frames, longest: run.longest, settled, meterCost: run.meterCost, stages,
       long: long && { at: long.startTime - run.t0, ms: long.duration, layout: long.styleAndLayoutStart ? long.startTime + long.duration - long.styleAndLayoutStart : 0,
         scripts: (long.scripts ?? []).slice(0, 4).map((s) => `${s.invoker}|${s.sourceFunctionName} ${Math.round(s.duration)}ms (layout ${Math.round(s.forcedStyleAndLayoutDuration)})`) },

@@ -538,6 +538,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
       const told = [], shown = []
       for (const action of ['do', 'undo', 'redo']) {
         if (!timed[action].length || (action === 'do' && results.some((r) => r.command === command.id && r.scope === scope && r.action === 'do'))) continue
+        for (const one of timed[action]) log(`TOLD ${name} ${action} ${JSON.stringify(one.told).slice(0, 6000)}`)
         const ours = summary(timed[action]), theirs = monaco.results[`${command.monaco}|${command.monacoScope ?? scope}|${command.monacoAction ?? action}`] ?? null
         const line = { view, place, command: command.id, scope, action, ours, monaco: theirs, monacoCommand: command.monaco, ratio: theirs && rounded(ours.ms / theirs.ms), long: longFrame(timed[action]), calls: callsOf(timed[action]) }
         results.push(line)

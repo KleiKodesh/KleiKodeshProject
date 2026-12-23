@@ -664,6 +664,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const numberedOld = unacknowledgedDraws > 0
     let fetched
     try {
+      (globalThis as { __blockAsks?: [number, number, number][] }).__blockAsks?.push([Math.round(performance.now()), start, count])
       fetched = await api.blocks(documentId, start, count)
     } catch (caught) {
       // asked under an id no longer shown (a save gave the copy a new one, a reopen, a close): its "source changed" is
