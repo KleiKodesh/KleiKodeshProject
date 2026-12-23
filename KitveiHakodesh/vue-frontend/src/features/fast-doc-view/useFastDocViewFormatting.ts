@@ -5,13 +5,14 @@
  * (the focus in the text, as in Word), so they win over the app's keys on the same combination while typing.
  */
 import { computed, nextTick, ref, shallowRef, watch, type Ref } from 'vue'
-import { useEventListener, useMutationObserver, useThrottleFn } from '@vueuse/core'
+import { useEventListener, useMutationObserver } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import type { FastDocViewCaseChange, FastDocViewHighlight, FastDocViewParagraphStyleId, FastDocViewRunFormat, FastDocViewUnderlineStyle } from '@/webview-host/notebooksApi'
 import type { FastDocViewHeading } from '@/webview-host/fastDocViewApi'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 import { grownFontSize } from './fastDocViewFontChoices'
+import { useWhenInputRests } from './useWhenInputRests'
 
 export type FastDocViewFormatEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
   'captureFormatTarget' | 'caretFormatHere' | 'caretFormatVersion' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
@@ -66,18 +67,32 @@ export function useFastDocViewFormatting(options: {
     const drawn = readRunLooks(selection!)
     // a caret format (a size or colour set with nothing selected): shown as the text typed next will look
     const pending = editor.caretFormatHere()?.format
-    runLooks.value = !pending ? drawn : {
-      ...drawn,
-      sizePt: pending.fontSizeHalfPoints ? pending.fontSizeHalfPoints / 2 : drawn.sizePt,
-      color: pending.color === undefined ? drawn.color : pending.color && pending.color !== 'auto' ? pending.color.toUpperCase() : null,
-      highlight: pending.highlight === undefined ? drawn.highlight
-        : pending.highlight === 'none' ? null : HIGHLIGHT_CSS[pending.highlight]?.slice(1).toUpperCase() ?? drawn.highlight,
-      // the Font group's: pressed / shown as pending, so a second press turns it off
-      fontName: pending.fontName === undefined ? drawn.fontName : pending.fontName || null,
-      strike: pending.strike ?? drawn.strike,
-      superscript: pending.vertAlign === undefined ? drawn.superscript : pending.vertAlign === 'superscript',
-      subscript: pending.vertAlign === undefined ? drawn.subscript : pending.vertAlign === 'subscript',
-    }
+    runLooks.value = pending ? withFormat(drawn, pending) : drawn
+  }
+  /** `look` with run format `format` on it. */
+  const withFormat = (look: RunLooks, format: FastDocViewRunFormat): RunLooks => ({
+    ...look,
+    sizePt: format.fontSizeHalfPoints ? format.fontSizeHalfPoints / 2 : look.sizePt,
+    color: format.color === undefined ? look.color : format.color && format.color !== 'auto' ? format.color.toUpperCase() : null,
+    highlight: format.highlight === undefined ? look.highlight
+      : format.highlight === 'none' ? null : HIGHLIGHT_CSS[format.highlight]?.slice(1).toUpperCase() ?? look.highlight,
+    // the Font group's: pressed / shown as pending, so a second press turns it off
+    fontName: format.fontName === undefined ? look.fontName : format.fontName || null,
+    strike: format.strike ?? look.strike,
+    superscript: format.vertAlign === undefined ? look.superscript : format.vertAlign === 'superscript',
+    subscript: format.vertAlign === undefined ? look.subscript : format.vertAlign === 'subscript',
+  })
+  /**
+   * A command just sent shows its state at once (LibreOffice: SfxBindings::SetState in SwTextShell::ExecCharAttr); what the
+   * edit really gave (a refused one: nothing) is read after.
+   */
+  function showSent(format: FastDocViewRunFormat) {
+    refreshLooks()
+    if (!options.barShown()) return
+    runLooks.value = withFormat(runLooks.value, format)
+    const { bold, italic, underline } = looks.value
+    looks.value = { bold: format.bold ?? bold, italic: format.italic ?? italic, underline: format.underline ?? (format.underlineStyle ? format.underlineStyle !== 'none' : underline) }
+    refreshLooksSoon()
   }
 
   /** Text nodes compared for a mixed size, at most (a long selection is not walked whole). */
@@ -140,9 +155,10 @@ export function useFastDocViewFormatting(options: {
     return { sizePt, color: cssToHex(style.color), highlight, fontName, strike, superscript, subscript }
   }
   const runLooks = shallowRef<RunLooks>({ sizePt: null, color: null, highlight: null, fontName: null, strike: false, superscript: false, subscript: false })
-  const refreshLooksSoon = useThrottleFn(() => refreshLooks(), 80, true)
+  // while keys or caret moves go on nothing is read (style reads of the run and its parents, up to 64 runs of a selection)
+  const refreshLooksSoon = useWhenInputRests(() => refreshLooks())
   useEventListener(hostWindow.document, 'selectionchange', refreshLooksSoon)
-  watch(options.contentVersion, () => nextTick(() => refreshLooks()))
+  watch(options.contentVersion, refreshLooksSoon)
   // the first rows drawn after the ribbon (the file just opened): its start's look, read once
   const { stop: stopFirstLook } = useMutationObserver(host, () => {
     if (runLooks.value.fontName === null) refreshLooksSoon()
@@ -175,12 +191,11 @@ export function useFastDocViewFormatting(options: {
 
   function toggle(field: 'bold' | 'italic' | 'underline') {
     const now = editor.selectionLooks()
-    editor.applyRunFormat(editor.captureFormatTarget(), { [field]: !now[field] })
-    refreshLooks()          // a caret format (nothing selected) shows pressed at once
+    format({ [field]: !now[field] })
   }
   function format(value: FastDocViewRunFormat) {
     editor.applyRunFormat(editor.captureFormatTarget(), value)
-    refreshLooks()
+    showSent(value)
   }
   function applyColor(color: string) {
     if (color !== 'auto') lastColor.value = color
@@ -212,7 +227,7 @@ export function useFastDocViewFormatting(options: {
   }
   function applyFontName(name: string, target = editor.captureFormatTarget()) {
     editor.applyRunFormat(target, { fontName: name })
-    refreshLooks()
+    showSent({ fontName: name })
   }
   /** Word's Grow / Shrink Font (Ctrl+Shift+> / <): each run a step on Word's size list; runs without their own size from the size shown. */
   function growFont(steps: number) {
@@ -262,8 +277,9 @@ export function useFastDocViewFormatting(options: {
 
   /** `target`: the selection taken before a field took the focus (the size box). */
   function applyFontSize(points: number, target = editor.captureFormatTarget()) {
-    editor.applyRunFormat(target, { fontSizeHalfPoints: Math.round(points * 2) })
-    refreshLooks()
+    const size = { fontSizeHalfPoints: Math.round(points * 2) }
+    editor.applyRunFormat(target, size)
+    showSent(size)
   }
   function applyStyle(style: FastDocViewParagraphStyleId) {
     const target = editor.captureFormatTarget()

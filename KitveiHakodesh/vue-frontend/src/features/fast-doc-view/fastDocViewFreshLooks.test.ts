@@ -38,6 +38,7 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
     const text = document.createTreeWalker(host.querySelector(`[data-block="${block}"]`)!, NodeFilter.SHOW_TEXT).nextNode()!
     getSelection()!.setBaseAndExtent(text, isSelected ? 0 : 1, text, isSelected ? 3 : 1)
   }
+  const asked = vi.fn()
   scope = effectScope()
   const page = scope.run(() => {
     const editor = useFastDocViewEditor({
@@ -46,7 +47,7 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
     })
     const formatting = useFastDocViewFormatting({ editor, host: ref(host), headings: ref([]), contentVersion: () => 0, barShown: () => true, openFontDialog: () => {} })
     const paragraph = useFastDocViewParagraph({
-      editor, host: ref(host), marksHost: ref(null), looksOf: async (block) => ({ ...DEFAULT_LOOKS, ...looks[block] }), contentVersion: () => 0,
+      editor, host: ref(host), marksHost: ref(null), looksOf: async (block) => { asked(block); return { ...DEFAULT_LOOKS, ...looks[block] } }, contentVersion: () => 0,
     })
     return { formatting, paragraph }
   })!
@@ -56,7 +57,7 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
     await vi.waitFor(() => expect(session.edit).toHaveBeenCalled())
     return (session.edit.mock.calls as unknown[][])[0]!.find((one) => !!one && typeof one === 'object' && 'action' in one)
   }
-  return { ...page, select, edit }
+  return { ...page, select, edit, asked }
 }
 
 describe('a command pressed at once after the caret moved to another paragraph', () => {
@@ -89,4 +90,30 @@ describe('a command pressed at once after the caret moved to another paragraph',
       press(page.formatting)
       expect(await page.edit()).toMatchObject({ action: 'format', block: 1, endBlock: 1, ...expected })
     })
+})
+
+describe('the ribbon\'s look while keys and caret moves go on', () => {
+  const HTML: [string, string] = ['<span style="font-size: 16px">אבג</span>', '<span style="font-size: 32px">דהו</span>']
+
+  it('the run\'s look is read once, when they rest', async () => {
+    const page = await opened(HTML, [{}, {}])
+    const read = vi.spyOn(window, 'getComputedStyle')
+    for (let move = 0; move < 12; move++) {
+      page.select(move % 2 ? 1 : 0)
+      await new Promise((resolve) => setTimeout(resolve, 40))
+    }
+    expect(read).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(page.formatting.runLooks.value.sizePt).toBe(24))
+    read.mockRestore()
+  })
+
+  it('a button pressed shows at once', async () => {
+    const page = await opened(HTML, [{}, {}], true)
+    page.formatting.toggle('bold')
+    expect(page.formatting.looks.value.bold).toBe(true)
+    page.formatting.toggleStrike()
+    expect(page.formatting.runLooks.value.strike).toBe(true)
+    page.formatting.applyFontSize(20)
+    expect(page.formatting.runLooks.value.sizePt).toBe(20)
+  })
 })
