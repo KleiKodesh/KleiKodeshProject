@@ -558,7 +558,7 @@ function saveNow(event: KeyboardEvent) {
       @extra="openRescued" @cancel="rescuedTold"
     />
     <!-- what the file says of editing it: it stays while the file is open -->
-    <MessageBanner v-if="session && notebook.protection.value" :message="$t(notebook.protection.value === 'trackedChanges' ? 'notebooks.trackedChangesOnly' : 'notebooks.protectedFile')" severity="warning" :dismissible="false" />
+    <MessageBanner v-if="session && notebook.protection.value" :message="$t(`notebooks.protection.${notebook.protection.value}`)" severity="warning" :dismissible="false" />
     <MessageBanner v-else-if="session && notebook.tracksChanges.value" :message="$t('notebooks.changesNotMarked')" severity="warning" :dismissible="false" />
     <!-- keyed by the file: FastDocViewPage reads its file once. A file its owner locked is shown for reading -->
     <FastDocViewPage v-if="session && notebook.protection.value" :key="`reading ${session.filePath}`" :reading-file="session.filePath" />

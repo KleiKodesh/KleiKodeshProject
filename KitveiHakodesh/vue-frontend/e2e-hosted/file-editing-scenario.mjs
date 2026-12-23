@@ -299,12 +299,12 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       must(readDocx(tracked, scratch).settingsXml.includes('<w:trackRevisions/>'), 'Track Changes is off in the saved file')
       await d.closeTab(trackedTab)
       await d.closed(trackedTab)
-      for (const [edit, pick] of [['trackedChanges', (l) => l.trackedChangesOnly], ['readOnly', (l) => l.protectedFile]]) {
+      for (const edit of ['trackedChanges', 'readOnly', 'comments', 'forms']) {
         const file = makeDocx(`${edit}.docx`, partsWithSettings(`<w:trackRevisions/><w:documentProtection w:edit="${edit}" w:enforcement="1"/>`))
         const tabId = await d.open(file)
         await d.drawn(false, `${edit} opened`)
         await d.pressEdit()
-        await bar(pick).waitFor({ timeout: 30_000 })
+        await bar((l) => l.protection[edit]).waitFor({ timeout: 30_000 })
         await d.drawn(false, `${edit}: edit pressed`)
         must((await d.unsaved()).length === 0, `${edit}: marked unsaved`)
         await d.closeTab(tabId)
