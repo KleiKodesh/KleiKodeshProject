@@ -8,7 +8,8 @@ import { useFastDocViewEditor } from './useFastDocViewEditor'
 
 const TEXTS = ['אב', '']
 /** Two paragraphs, the second empty, drawn as `html`; Backspace at the last copy's start with the range the browser gives it. */
-async function backspace(html: string, start: (host: HTMLElement) => [Node, number], blockElement: (host: HTMLElement) => HTMLElement) {
+async function backspace(html: string, start: (host: HTMLElement) => [Node, number], blockElement: (host: HTMLElement) => HTMLElement,
+                         caretIn?: (host: HTMLElement) => { caret: [Node, number]; end: [Node, number] }) {
   const host = document.createElement('div')
   host.contentEditable = 'true'
   host.innerHTML = html
@@ -33,9 +34,11 @@ async function backspace(html: string, start: (host: HTMLElement) => [Node, numb
   await Promise.resolve()
   const caret = blockElement(host).querySelector('p')!
   getSelection()!.collapse(caret, caret.childNodes.length)
+  const placed = caretIn?.(host)
+  if (placed) getSelection()!.collapse(...placed.caret)
   const [startContainer, startOffset] = start(host)
   const event = new InputEvent('beforeinput', { inputType: 'deleteContentBackward', bubbles: true, cancelable: true })
-  const range = { startContainer, startOffset, endContainer: caret, endOffset: getSelection()!.anchorOffset, collapsed: false }
+  const range = { startContainer, startOffset, endContainer: placed?.end[0] ?? caret, endOffset: placed?.end[1] ?? getSelection()!.anchorOffset, collapsed: false }
   Object.defineProperty(event, 'getTargetRanges', { value: () => [range] })
   host.dispatchEvent(event)
   await new Promise((resolve) => setTimeout(resolve, 100))
@@ -48,8 +51,21 @@ const block = (index: number, html: string) => `<div class="paged-block" data-bl
 const last = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>('[data-block="1"]')].at(-1)!
 
 describe('a delete whose range holds no text', () => {
-  // Chromium gives this range when the page before holds a clipped copy of the empty paragraph: notebook-live 51211907796 lost
-  // the key that way, four times in a row
+  // the range of notebook-live 51274325043 in the continuous and the Pages view: from the text node the editor's caret is in to
+  // the end of the empty run's span (51269776521, 51211907796 and 51218057863 lost the key, four times in a row)
+  it('Backspace in an empty paragraph, its range over the empty nodes of its run: joined with the paragraph before', async () => {
+    const run = (host: HTMLElement) => {
+      const span = last(host).querySelector('span')!
+      if (!span.firstChild) span.append(document.createTextNode(''), document.createTextNode(''))
+      return span
+    }
+    const result = await backspace(`<div>${block(0, 'אב')}${block(1, '<span></span>')}</div>`, (host) => [run(host).firstChild!, 0], last,
+      (host) => ({ caret: [run(host).firstChild!, 0], end: [run(host), 2] }))
+    expect(result.isPrevented).toBe(true)
+    expect(result.edits).toEqual([expect.objectContaining({ action: 'join', block: 0 })])
+  })
+
+  // Chromium gives this range when the page before holds a clipped copy of the empty paragraph
   it('Backspace in an empty paragraph, its range from the copy a page before holds: joined with the paragraph before', async () => {
     const result = await backspace(`<div>${block(0, 'אב')}${block(1, '')}</div><div>${block(1, '')}</div>`,
       (host) => [host.querySelector('[data-block="1"] p')!, 0], last)

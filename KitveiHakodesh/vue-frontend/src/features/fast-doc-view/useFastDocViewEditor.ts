@@ -1574,7 +1574,8 @@ export function useFastDocViewEditor(options: {
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
     if (type.startsWith('delete')) editTrail('delete key', () => {
       const range = event.getTargetRanges()[0], selection = hostWindow.getSelection()
-      return { type, ...(range ? rangeDrawnIn(range) : {}), caret: selection?.rangeCount ? rangeDrawnIn(selection.getRangeAt(0)).from : null, lastCaret, startPending, awaitingCaret, replay: replay.pending, pendingInputs }
+      const at = selection?.anchorNode, row = (at?.nodeType === Node.ELEMENT_NODE ? at as Element : at?.parentElement)?.closest(BLOCK_ROW)
+      return { type, drawn: row && !row.textContent ? [...row.innerHTML.matchAll(/<p[\s\S]*/g)].join('').slice(0, 400) : undefined, nodes: at?.parentNode && [...at.parentNode.childNodes].map((node) => node.nodeName), ...(range ? rangeDrawnIn(range) : {}), caret: selection?.rangeCount ? rangeDrawnIn(selection.getRangeAt(0)).from : null, lastCaret, startPending, awaitingCaret, replay: replay.pending, pendingInputs }
     })
     // a caret still landing (an Enter's new row mounting) or inputs still replayed: the key waits its turn
     if (!replay.typingNow && (startPending || awaitingCaret > 0 || replay.pending)) {
@@ -1626,8 +1627,9 @@ export function useFastDocViewEditor(options: {
     // a Backspace / Delete at a cell paragraph's edge (or beside a table): the model says what it joins, not the browser's range
     if (targetPlaces?.[0] && targetPlaces[1] && type.startsWith('delete') && hostWindow.getSelection()?.isCollapsed
         && goesOverTableEdge(targetPlaces[0], targetPlaces[1])) targetPlaces = null
-    // A range with no text in it that takes no drawn-only part either: from an empty paragraph's copy a page holds hidden past its
-    // end to the copy shown on the next page. The browser found nothing to delete, so the model says what is before the caret
+    // A range with no text in it that takes no drawn-only part either: in an empty paragraph the browser may give the empty nodes
+    // its caret is among (notebook-live 51274325043, both views: from the caret's text node to the end of the run's span), or
+    // the copy a page before holds hidden past its end. Nothing to delete there, so the model says what is before the caret
     // (VS Code cursorDeleteOperations.ts deleteLeft: at a line's start the line break before it), else the key was lost.
     if (target && !target.collapsed && targetPlaces?.[0] && targetPlaces[1] && samePlace(targetPlaces[0], targetPlaces[1]) && type.startsWith('delete')
         && hostWindow.getSelection()?.isCollapsed && !takesDrawnOnlyPart(target)) {
