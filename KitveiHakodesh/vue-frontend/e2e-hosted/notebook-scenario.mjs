@@ -2821,17 +2821,20 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     const shownText = () => page.evaluate((block) => document.querySelector(`.paged-block[data-block="${block}"]`)?.textContent ?? null, shownBlock)
     // The idle steps (pagedView.ts idleLayoutStep) lay out waiting blocks a few at a time, at any moment: counted apart, each by its
     // own range (its 'paged idle step first-last' measure), read when none is under way.
-    await page.evaluate(() => { window.__pagedViewTimings = true; for (const m of performance.getEntriesByType('measure')) if (m.name.startsWith('paged idle step')) performance.clearMeasures(m.name) })
+    // A step is a pass of its own only when a layout ran inside it ('paged pass'): one over blocks no page has yet lays out nothing.
+    await page.evaluate(() => { window.__pagedViewTimings = true; for (const m of performance.getEntriesByType('measure')) if (m.name.startsWith('paged ')) performance.clearMeasures(m.name) })
     const stepsAtStart = (await page.evaluate(() => window.__fastDocViewTest.pagesState())).idleSteps
     const layoutState = () => waitFor('no idle step under way', () => page.evaluate((start) => {
       const st = window.__fastDocViewTest.pagesState()
-      const steps = performance.getEntriesByType('measure').map((m) => /^paged idle step (\d+)-(\d+)$/.exec(m.name)).filter(Boolean)
+      const measures = performance.getEntriesByType('measure'), layouts = measures.filter((m) => /^paged pass .* pages /.test(m.name))
+      const steps = measures.map((m) => ({ m, range: /^paged idle step (\d+)-(\d+)$/.exec(m.name) })).filter((s) => s.range)
       if (!st || st.idleSteps - start !== steps.length) return false
-      return { ...st, idleBlocks: steps.reduce((sum, [, first, last]) => sum + (last - first + 1), 0),
+      return { ...st, idleBlocks: steps.reduce((sum, { range: [, first, last] }) => sum + (last - first + 1), 0),
+               idlePasses: steps.filter(({ m }) => layouts.some((l) => l.startTime >= m.startTime && l.startTime + l.duration <= m.startTime + m.duration)).length,
                mountedBlocks: new Set([...document.querySelectorAll('.paged-block[data-block]')].map((b) => b.dataset.block)).size }
     }, stepsAtStart), 30_000)
     /** What the edit itself laid out: the passes and blocks that were not idle steps'. */
-    const laidOut = (from, to) => ({ passes: to.editPasses - from.editPasses - (to.idleSteps - from.idleSteps), blocks: count - to.dirtyBlocks - (to.idleBlocks - from.idleBlocks) })
+    const laidOut = (from, to) => ({ passes: to.editPasses - from.editPasses - (to.idlePasses - from.idlePasses), blocks: count - to.dirtyBlocks - (to.idleBlocks - from.idleBlocks) })
     const tooWide = (from, to) => {
       const { passes, blocks } = laidOut(from, to)
       const most = Math.ceil(from.mountedBlocks * (from.mountedPages + 1) / from.mountedPages)      // the shown pages', and one page over
