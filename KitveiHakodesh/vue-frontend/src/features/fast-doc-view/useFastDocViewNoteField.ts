@@ -557,6 +557,8 @@ export function useFastDocViewNoteField(options: {
 
   return {
     draw: () => draw(options.content),
+    /** All that was typed is in the document, and no edit runs or waits (the live test's settle flag). */
+    isSettled: () => !isBusy && !isComposing && !hasUnsent && sentNow === 0 && waiting.length === 0,
     focus, sendNow, followOutside, undo, cut, selectAll, paste, applyRunFormat, clearFormatting, applyParagraphFormat, placeOf,
     /** The caret's paragraph text before and after it; null for a selection, an IME or an edit under way (an inline suggestion's read). */
     caretText: (): { before: string; after: string } | null => {
