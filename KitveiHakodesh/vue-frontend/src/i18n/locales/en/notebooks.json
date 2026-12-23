@@ -26,8 +26,12 @@
   "changedOutsideKeepMine": "This notebook was changed in another program (Word) while you had unsaved changes here.\n\nOK - keep your version (it replaces the file).\nCancel - take the file's version (your unsaved changes are dropped).",
   "undoDropped": "Saved, but changes made before this save can no longer be undone (the disk may be full).",
   "changesNotMarked": "This document tracks changes. Changes you make here are not marked yet.",
-  "trackedChangesOnly": "This document allows only tracked changes, which are not supported yet. It is open for reading only.",
-  "protectedFile": "This document is protected against editing. It is open for reading only.",
+  "protection": {
+    "trackedChanges": "This document allows only tracked changes, which are not supported yet. It is open for reading only.",
+    "readOnly": "This document's owner locked it against changes. It is open for reading only.",
+    "comments": "This document allows only comments, not changes to its text. It is open for reading only.",
+    "forms": "This document allows only filling in its form fields, which is not supported yet. It is open for reading only."
+  },
   "droppedEdits": "Unsaved changes from last time could not be restored: since then the file was changed in another program, or the app was updated.",
   "rescued": {
     "title": "Your unsaved changes were kept in a separate file",
