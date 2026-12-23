@@ -46,6 +46,14 @@ const CODED_LINK_PARTS = {
     + FILLER.map((line) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>${line}</w:t></w:r></w:p>`).join('')),
 }
 
+/** The same line in a file with these settings (w:trackRevisions, w:documentProtection). */
+const partsWithSettings = (settings) => ({
+  ...PARTS,
+  '[Content_Types].xml': PARTS['[Content_Types].xml'].replace('</Types>', '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>'),
+  'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relationships}/settings" Target="settings.xml"/></Relationships>`,
+  'word/settings.xml': `${head}<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${settings}</w:settings>`,
+})
+
 /** The scenario in parts, each on the page of one start of the app: the rig kills and starts it again between them. */
 export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir }) {
   const folder = path.join(root, 'own-files')
@@ -275,6 +283,34 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await d.fileMenu((l) => l.saveFile.save)
       await d.onDisk(file, 'שתיים', 'File > Save wrote the file')
       return savedText(file)
+    })
+
+    await d.checkAlone('own file: Track Changes on: a bar says the edits are not marked, and it stays; a file its owner locked is never edited, a bar says why', async () => {
+      const bar = (pick) => page.locator('.notebook-fast-doc-view:visible').getByText(textOf(pick, true, notebookLocales))
+      const tracked = makeDocx('מעקב.docx', partsWithSettings('<w:trackRevisions/>'))
+      const trackedTab = await d.open(tracked)
+      await d.drawn(false, 'the tracked file opened')
+      await d.startEditing()
+      await bar((l) => l.changesNotMarked).waitFor({ timeout: 15_000 })
+      await d.type('חדש')
+      await page.keyboard.press('Control+s')
+      await d.onDisk(tracked, 'חדש', 'the tracked file saved')
+      must(await bar((l) => l.changesNotMarked).isVisible(), 'the bar went with the edit')
+      must(readDocx(tracked, scratch).settingsXml.includes('<w:trackRevisions/>'), 'Track Changes is off in the saved file')
+      await d.closeTab(trackedTab)
+      await d.closed(trackedTab)
+      for (const [edit, pick] of [['trackedChanges', (l) => l.trackedChangesOnly], ['readOnly', (l) => l.protectedFile]]) {
+        const file = makeDocx(`${edit}.docx`, partsWithSettings(`<w:trackRevisions/><w:documentProtection w:edit="${edit}" w:enforcement="1"/>`))
+        const tabId = await d.open(file)
+        await d.drawn(false, `${edit} opened`)
+        await d.pressEdit()
+        await bar(pick).waitFor({ timeout: 30_000 })
+        await d.drawn(false, `${edit}: edit pressed`)
+        must((await d.unsaved()).length === 0, `${edit}: marked unsaved`)
+        await d.closeTab(tabId)
+        await d.closed(tabId)
+      }
+      return 'told, kept, not edited'
     })
 
     await check('own file: back to reading and another tab keep the unsaved edit and its undo, and never ask', async () => {

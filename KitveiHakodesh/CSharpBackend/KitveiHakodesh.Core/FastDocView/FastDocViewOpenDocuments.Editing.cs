@@ -429,6 +429,10 @@ public sealed class FastDocViewEditResult
     public bool DroppedEdits { get; set; }
     /// <summary>"start": unsaved edits of an earlier session whose file was changed outside since were saved as this separate file.</summary>
     public string? RescuedPath { get; set; }
+    /// <summary>The file asks for changes to be tracked (Word's Track Changes is on). Our edits are not marked yet: the page says so.</summary>
+    public bool TracksChanges { get; set; }
+    /// <summary>What the file's owner locked it to: "trackedChanges", "readOnly", "comments" or "forms"; null: nothing. The page shows such a file read only.</summary>
+    public string? Protection { get; set; }
     /// <summary>"format": runs left unformatted (inside links, content controls, ...: not formatted yet); the page tells the user.</summary>
     public int UnformattedRuns { get; set; }
     /// <summary>"format": tables in the range, left unformatted (not formatted yet); the page tells the user.</summary>
@@ -534,6 +538,16 @@ public sealed partial class FastDocViewOpenDocuments
     private static string NewStyleNameOf(FastDocViewEditArgs args) =>
         string.Equals(Notebooks.NotebookTemplate.StyleName(args.StyleName), args.StyleName, StringComparison.Ordinal) ? args.StyleName!
             : throw new DocxEditRefusedException($"\"{args.StyleName}\" names a style of the notebook.", DocxEditRefusal.StyleName);
+
+    /// <summary>The enforced w:documentProtection by w:edit's own names; null when none.</summary>
+    private static string? ProtectionOf(DocxWindowedDocument document) => document.EditProtection switch
+    {
+        global::FastDocView.DocxHtml.DocxEditProtection.TrackedChangesOnly => "trackedChanges",
+        global::FastDocView.DocxHtml.DocxEditProtection.ReadOnly => "readOnly",
+        global::FastDocView.DocxHtml.DocxEditProtection.CommentsOnly => "comments",
+        global::FastDocView.DocxHtml.DocxEditProtection.FormsOnly => "forms",
+        _ => null,
+    };
 
     /// <summary>A format or style edit; a refusal goes to the page as <see cref="FastDocViewEditRefusedException"/> (its reason readable).</summary>
     private static DocxEditOutcome Refusable(Func<DocxEditOutcome> edit)
@@ -663,6 +677,9 @@ public sealed partial class FastDocViewOpenDocuments
             bool replaceStep = LogsEditTimings && (args.Action is "replacePlain" or "replaceEach"
                 || args.Action is "undo" or "redo" && args.Steps <= 1 && (args.Action == "undo" ? docx.EditSteps(1).Undo : docx.EditSteps(1).Redo) is [{ Kind: DocxEditStepKind.Replace }]);
             int countBefore = replaceStep ? docx.BlockCount : -1;
+            // a file its owner locked is shown read only: an edit that comes all the same is never made
+            if (ProtectionOf(docx) is { } locked && args.Action is not ("start" or "revert" or "flush" or "undo" or "redo"))
+                throw new FastDocViewEditRefusedException(new DocxEditRefusedException($"The document is protected ({locked}): it is not edited."));
             switch (args.Action)
             {
                 case "start":
@@ -866,6 +883,7 @@ public sealed partial class FastDocViewOpenDocuments
             {
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
+                TracksChanges = docx.IsTrackingChanges, Protection = ProtectionOf(docx),
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
                 // one undo / redo step of an edit in place tells its blocks as the edit did (several steps: their whole range)
                 ChangedBlocks = told, HasListItem = outcome.HasListItem,

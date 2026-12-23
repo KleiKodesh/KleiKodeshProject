@@ -93,3 +93,19 @@ describe('an edit asked for at its turn (a cut, whose clipboard is written first
     await one.notebook.close()
   })
 })
+
+describe('what the file says of editing it', () => {
+  it('is told to every view, and read again when the file is opened again', async () => {
+    let started: object = { ...STARTED, tracksChanges: true, protection: 'trackedChanges' }
+    edit.mockImplementation(async (_id: string, action: { action: string }) => action.action === 'start' ? started : STARTED)
+    const [first, second] = [view(), view()]
+    expect([first.notebook.tracksChanges.value, first.notebook.protection.value]).toEqual([false, null])
+    await first.show('locked.docx')
+    await second.show('locked.docx')
+    for (const { notebook } of [first, second]) expect([notebook.tracksChanges.value, notebook.protection.value]).toEqual([true, 'trackedChanges'])
+    started = STARTED
+    await first.notebook.revertToFile()
+    expect([second.notebook.tracksChanges.value, second.notebook.protection.value]).toEqual([false, null])
+    await Promise.all([first.notebook.close(), second.notebook.close()])
+  })
+})

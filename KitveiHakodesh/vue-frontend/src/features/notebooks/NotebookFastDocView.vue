@@ -18,6 +18,7 @@ import { t } from '@/i18n'
 import FastDocViewPage from '@/features/fast-doc-view/FastDocViewPage.vue'
 import FastDocViewRibbon from '@/features/fast-doc-view/ribbon/FastDocViewRibbon.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import MessageBanner from '@/components/MessageBanner.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { rememberEditing } from '@/features/fast-doc-view/fastDocViewFileEditing'
 import { provideFileSaving } from '@/features/fast-doc-view/fastDocViewFileSaving'
@@ -556,8 +557,12 @@ function saveNow(event: KeyboardEvent) {
       :extra-label="$t('notebooks.rescued.open')" :cancel-label="$t('components.close')" no-confirm enter-action="cancel" take-focus
       @extra="openRescued" @cancel="rescuedTold"
     />
-    <!-- keyed by the file: FastDocViewPage reads its file once -->
-    <FastDocViewPage v-if="session" :key="session.filePath" :editing="session" />
+    <!-- what the file says of editing it: it stays while the file is open -->
+    <MessageBanner v-if="session && notebook.protection.value" :message="$t(notebook.protection.value === 'trackedChanges' ? 'notebooks.trackedChangesOnly' : 'notebooks.protectedFile')" severity="warning" :dismissible="false" />
+    <MessageBanner v-else-if="session && notebook.tracksChanges.value" :message="$t('notebooks.changesNotMarked')" severity="warning" :dismissible="false" />
+    <!-- keyed by the file: FastDocViewPage reads its file once. A file its owner locked is shown for reading -->
+    <FastDocViewPage v-if="session && notebook.protection.value" :key="`reading ${session.filePath}`" :reading-file="session.filePath" />
+    <FastDocViewPage v-else-if="session" :key="session.filePath" :editing="session" />
     <!-- the editor's ribbon over a notebook not made yet (same component and actions; a press makes the notebook) -->
     <FastDocViewRibbon
       v-if="!session && !notebook.isLoading.value && !props.location.filePath"
