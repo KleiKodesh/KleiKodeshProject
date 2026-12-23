@@ -621,6 +621,21 @@ async function bookSession(side) {
   }
 }
 
+/** In the page: every step of the lines' scroller until stop(): scrollTop writes and events, rows mounted and let go, content sizes. */
+const watchScroller = () => {
+  const viewport = document.querySelector('.lines-content .windowed-scroller-viewport'), content = viewport.querySelector('.windowed-scroller-content')
+  const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop'), began = performance.now(), steps = []
+  const rows = () => [...content.querySelectorAll('.windowed-scroller-row')].filter((row) => !row.closest('.pinned-out-of-window'))
+  const say = (what) => {
+    const at = rows(), top = viewport.getBoundingClientRect().top, first = at.find((row) => row.getBoundingClientRect().bottom > top + 2)
+    steps.push(`${Math.round(performance.now() - began)} ms ${what}: scrollTop ${scrollTop.get.call(viewport).toFixed(1)} of ${viewport.scrollHeight} - ${viewport.clientHeight}, rows ${at[0]?.dataset.index}-${at.at(-1)?.dataset.index}, top row ${first?.dataset.index} at ${first ? (first.getBoundingClientRect().top - top).toFixed(1) : '-'}, ${first?.offsetHeight} high`)
+  }
+  Object.defineProperty(viewport, 'scrollTop', { configurable: true, get() { return scrollTop.get.call(this) }, set(to) { say(`write ${to}, before`); scrollTop.set.call(this, to); say(`write ${to}, after`) } })
+  const onScroll = () => say('scroll event'), changes = new MutationObserver(() => say('rows changed')), sizes = new ResizeObserver(() => say('content resized'))
+  viewport.addEventListener('scroll', onScroll, true); changes.observe(content, { childList: true }); sizes.observe(content)
+  window.__rigScroller = { stop() { delete viewport.scrollTop; viewport.removeEventListener('scroll', onScroll, true); changes.disconnect(); sizes.disconnect(); return steps } }
+}
+
 /** The book's scroller as drawn: is the window filled from edge to edge with mounted lines, its position, the line at the top and where. */
 const bookWindow = (pg) => pg.evaluate(() => {
   const viewport = document.querySelector('.lines-content .windowed-scroller-viewport')
@@ -684,9 +699,12 @@ async function bookScrollSession(side) {
     // the reader's line keeps its place whether the scroller is told of a resize (the zoom) or not (every line's height)
     const keeps = async (change) => {
       const before = await bookWindow(pg)
+      await pg.evaluate(watchScroller)
       await change()
       await sleep(1000)
-      const now = await bookWindow(pg)
+      const now = await bookWindow(pg), steps = await pg.evaluate(() => window.__rigScroller.stop())
+      // every side's, also when it passes: a side that fails is read beside one that does not
+      for (const step of steps) log(`    STEP ${side.name} ${step}`)
       return now.isFilled && now.top === before.top && (Math.abs(now.topPx - before.topPx) <= 40) ? '' : `before ${show(before)}, now ${show(now)}`
     }
     const zoom = async (px) => { await pg.keyboard.down('Control'); for (let i = 0; i < 3; i++) { await pg.mouse.wheel(0, px); await sleep(120) } await pg.keyboard.up('Control') }
