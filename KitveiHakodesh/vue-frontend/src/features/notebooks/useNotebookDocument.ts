@@ -621,8 +621,16 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const whole = reopened || testWhole
     // one undo / redo of an edit in place (a Replace All): the blocks it changed back, told as the edit told them (VS Code
     // textModel._applyUndo / _applyRedo send the same content-change events as the edit) - every other page is kept
-    const undoneInPlace = !whole && !drawn && (action.action === 'undo' || action.action === 'redo') && (action.steps ?? 1) <= 1
+    const undone = !whole && !drawn && (action.action === 'undo' || action.action === 'redo') && (action.steps ?? 1) <= 1
       && result.blockCount === before && result.changedBlocks && result.changedBlocks.length >= 2 ? result.changedBlocks : null
+    // the space and the box a paragraph shows depend on the paragraphs beside it (the same style's spacing, one box around both),
+    // so an edit of paragraphs draws one more on each side; an undo that changed one stretch can be such an edit taken back
+    const lastBlock = result.blockCount - 1
+    const undoneInPlace = undone && undone.length === 2 ? [Math.max(0, undone[0]! - 1), Math.min(lastBlock, undone[1]! + 1)] : undone
+    const reachesNeighbours = !whole && !drawn && last >= 0 && result.blockCount === before && (action.action === 'paragraph' || action.action === 'style' || action.action === 'createStyle'
+      || action.action === 'sortParagraphs' || (action.action === 'format' && !!action.resetParagraphs))
+    const [firstDrawn, lastDrawn] = !('block' in action) ? [-1, last]
+      : reachesNeighbours ? [Math.max(0, action.block - 1), Math.min(lastBlock, last + 1)] : [action.block, last]
     // a list numbered anew: its items stand far past the paragraph pressed on, or before it (Continue Previous List of a restarted one)
     const renumbered = !whole && !drawn && action.action === 'paragraph' && action.list !== undefined && isRenumbering(action.list)
       && result.changedBlocks && result.changedBlocks.length >= 2 ? result.changedBlocks : null
@@ -634,7 +642,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       ? { kind: 'blocks', first: firstRenumbered, oldLast: lastRenumbered, newLast: lastRenumbered, origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
           renumbersLists: true } // the whole stretch, not only the blocks changed: an item between them can show another number
       : !whole && last >= 0 && 'block' in action
-      ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
+      ? { kind: 'blocks', first: firstDrawn, oldLast: lastDrawn, newLast: lastDrawn + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
           renumbersLists: action.action === 'style' || action.action === 'createStyle' || (action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps)), // a style can name a list, and the space after it depends on the style
           changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }
       : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
@@ -659,7 +667,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       await reloadBlocks(result.blockCount, ready)
     }
     else if (renumbered) await redrawRange(firstRenumbered, lastRenumbered, lastRenumbered, views)
-    else if (!drawn && 'block' in action) await redrawRange(action.block, last, last + result.blockCount - before, views)
+    else if (!drawn && 'block' in action) await redrawRange(firstDrawn, lastDrawn, lastDrawn + result.blockCount - before, views)
     else if (action.action === 'text') await redrawRange(action.block, action.block, action.block, others, true)
     else await reloadBlocks(result.blockCount, caughtUp(others))      // an Enter or a join another view drew
     editTiming(`views redrawn ${action.action}`, told)
