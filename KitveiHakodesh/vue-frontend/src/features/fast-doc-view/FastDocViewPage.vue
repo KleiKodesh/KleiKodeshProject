@@ -170,6 +170,7 @@ if (props.editing) {
     host: editingHost,
     blockElement: editingBlockElement,
     copyShowing: (index, offset) => pagesView.value ? pagedEditing?.copyShowing(index, offset) ?? null : undefined,
+    isShownAt: (node, offset) => !pagesView.value || (pagedEditing?.isShownAt(node, offset) ?? true),
     revealIndex: (index) => {
       if (pagesView.value) void pagedView.value?.jumpToBlock(index)
       else windowedScroller.value?.revealIndex(index)
