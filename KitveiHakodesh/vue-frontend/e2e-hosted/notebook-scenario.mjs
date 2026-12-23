@@ -368,6 +368,73 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     await waitFor(`${what}: the paste done`, async () => { const s = await fdv(); const c = await clipboardState(); return s.editorIdle === true && c.pasting === 0 }, 60_000)
     await settle()
   }
+  await check('notebook: a long document keeps its rows - a paste of 400 paragraphs, then an Enter in the middle, continuous and Pages view', async () => {
+    const started = await pageParagraphs(page), blocksBefore = (await fdv()).blockCount, told = []
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('End')
+    await settle()
+    const CONTINUOUS = '.windowed-scroller-row'
+    const rowsMounted = () => page.evaluate((s) => document.querySelectorAll(s).length, CONTINUOUS)
+    const before = await rowsMounted()
+    await dispatchPaste('', Array.from({ length: 400 }, (_, i) => `שורה ${i}`).join('\n'))
+    await pasteDone('400 lines')
+    const count = (await fdv()).blockCount
+    if (count < blocksBefore + 390) throw new Error(`blocks ${blocksBefore} -> ${count}`)
+    const pasted = await rowsMounted()
+    told.push(`paste of 400: ${before} -> ${pasted} rows mounted`)
+    if (pasted > 300) throw new Error(told.join('; '))
+    // the caret on a drawn paragraph near the middle of the screen, by a real click
+    const clickIn = async () => {
+      const at = await page.evaluate(() => {
+        const roots = [...document.querySelectorAll('[data-fast-doc-view-text-root]')]
+        const box = roots[0].closest('.windowed-scroller-viewport').getBoundingClientRect()
+        const inView = roots.map((e) => e.getBoundingClientRect()).filter((r) => r.height > 0 && r.top > box.top + 40 && r.bottom < box.bottom - 40)
+        const row = inView[Math.floor(inView.length / 2)]
+        return row ? { x: row.left + row.width / 2, y: row.top + row.height / 2 } : null
+      })
+      if (!at) throw new Error('no paragraph in view to click')
+      await page.mouse.click(at.x, at.y)
+      await page.keyboard.press('End')
+      await settle()
+    }
+    /** Enter, join, undo and redo: every row shown before stays the same element, one new row at most. */
+    const keepsRows = async (where, selector) => {
+      for (const [name, key] of [['Enter', 'Enter'], ['join', 'Backspace'], ['undo of the join', 'Control+z'], ['redo of the join', 'Control+y'], ['undo of the join again', 'Control+z'], ['undo of the Enter', 'Control+z']]) {
+        const blocks = (await fdv()).blockCount
+        const rows = await page.evaluate((s) => { const all = [...document.querySelectorAll(s)]; for (const row of document.querySelectorAll(s)) row.__nbKept = true; return all.length }, selector)
+        await page.keyboard.press(key)
+        await waitFor(`${where}: ${name} drawn`, async () => (await fdv()).blockCount !== blocks, 20_000)
+        await settle()
+        const now = await page.evaluate((s) => { const all = [...document.querySelectorAll(s)]; return { all: all.length, made: all.filter((row) => !row.__nbKept).length } }, selector)
+        told.push(`${where}, ${name}: ${rows} -> ${now.all} rows, ${now.made} made`)
+        if (now.all > rows + 1 || now.made > 1) throw new Error(told.join('; '))
+      }
+    }
+    try {
+      const middle = await page.evaluate(() => { const r = document.querySelector('.windowed-scroller-viewport:has([data-fast-doc-view-text-root])').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
+      await page.mouse.move(middle.x, middle.y)
+      for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, 500); await sleep(60) }
+      await settle()
+      await clickIn()
+      await keepsRows('continuous', CONTINUOUS)
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+      await waitFor('pages drawn', async () => page.evaluate(() => document.querySelector('.paged-block[data-block]') !== null && !document.querySelector('.paged-page-loading')), 60_000)
+      await sleep(1500)
+      await clickIn()
+      await keepsRows('Pages view', '.paged-row')
+    } finally {
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+      await settle()
+      // back to the text the next checks expect
+      for (let i = 0; i < 4 && (await fdv()).blockCount !== blocksBefore; i++) { await page.keyboard.press('Control+z'); await settle() }
+      await page.keyboard.press('Control+Home')
+      await settle()
+    }
+    const now = await pageParagraphs(page)
+    if (JSON.stringify(now) !== JSON.stringify(started)) throw new Error(`the text after them: ${JSON.stringify(now).slice(0, 300)} want ${JSON.stringify(started).slice(0, 300)}; ${told.join('; ')}`)
+    return told.join('; ')
+  })
+
   /** The first drawn occurrence of `word`: its box (window coordinates), or null. */
   const wordBox = (word, whole) => page.evaluate(([w, all]) => {
       for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {

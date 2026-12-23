@@ -194,7 +194,12 @@ const viewport: PagedViewport = {
   rowsChanged(change) {
     // rows taken out with what they hold (the caret): told in the live test's log, with the layout that did it
     if (change.removed > 0) editTrail('page rows replaced', () => ({ ...change, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
-    if (change.removed > 0 || change.inserted > 0) scroller.value?.replaceRows(change.at, change.removed, change.inserted)
+    if (change.removed > 0 || change.inserted > 0) {
+      scroller.value?.replaceRows(change.at, change.removed, change.inserted)
+      // the selection's rows go with their pages (found again from the selection once drawn)
+      const { at, removed, inserted } = change
+      if (pinnedRows.value.some((row) => row >= at)) pinnedRows.value = pinnedRows.value.flatMap((row) => row < at ? [row] : row < at + removed ? [] : [row + inserted - removed])
+    }
     readRows()
   },
   rowsReplaced(start) {
