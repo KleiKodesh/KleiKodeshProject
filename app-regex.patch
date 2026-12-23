@@ -1,0 +1,914 @@
+# branch wip/regex-replace base 6ae6b5fee50ebce0d90fe2cc6504d7c7b697324e
+diff --git a/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewChangedOutsideException.cs b/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewChangedOutsideException.cs
+index 913cf0b7b..3045ca975 100644
+--- a/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewChangedOutsideException.cs
++++ b/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewChangedOutsideException.cs
+@@ -13,7 +13,7 @@ public sealed class FastDocViewChangedOutsideException(string detail)
+ 
+ /// <summary>
+ /// A format or style edit was refused (nothing changed). The message is "<see cref="Marker"/>:&lt;reason&gt;: detail", the reason
+-/// one of <see cref="global::FastDocView.Docx.DocxEditRefusal"/> (Field, TrackedChange, Style, StyleName, ChangedOutside, NotRectangle, TooManyColumns, Other), so the page can say why.
++/// one of <see cref="global::FastDocView.Docx.DocxEditRefusal"/> (Field, TrackedChange, Style, StyleName, ChangedOutside, NotRectangle, TooManyColumns, FindTooSlow, Other), so the page can say why.
+ /// </summary>
+ public sealed class FastDocViewEditRefusedException(global::FastDocView.Docx.DocxEditRefusedException inner)
+     : Exception($"{Marker}:{inner.Reason}: {inner.Message}", inner), ITypedServiceError
+diff --git a/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewOpenDocuments.Editing.cs b/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewOpenDocuments.Editing.cs
+index 629861e02..bea5abe5e 100644
+--- a/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewOpenDocuments.Editing.cs
++++ b/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewOpenDocuments.Editing.cs
+@@ -123,9 +123,13 @@ public sealed class FastDocViewEditArgs
+     public int[]? Places { get; set; }
+     /// <summary>"replaceEach": the new text of each change, or one text for all of them; a '\n' in it starts a new paragraph, a U+2028 is a line break inside one.</summary>
+     public string[]? Replacements { get; set; }
+-    /// <summary>"replacePlain" (the editor's own Replace All of a plain text): <see cref="Query"/> from <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/> becomes <see cref="Text"/>; its letter case as typed, whole words only.</summary>
++    /// <summary>"replacePlain" (the editor's own Replace All of a plain text or an expression): <see cref="Query"/> from <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/> becomes <see cref="Text"/>; its letter case as typed, whole words only.</summary>
+     public bool MatchCase { get; set; }
+     public bool WholeWord { get; set; }
++    /// <summary>"replacePlain": <see cref="Query"/> is an expression, and <see cref="Text"/> may take its groups ($1) and change their case (\u \U \l \L), as in VS Code.</summary>
++    public bool IsRegex { get; set; }
++    /// <summary>"replacePlain": the new text takes the letter case of what it replaces (VS Code's "preserve case").</summary>
++    public bool PreserveCase { get; set; }
+     /// <summary>"noteText" / "note" / "deleteNote": which note reference of paragraph <see cref="Block"/> (body order, from 0).</summary>
+     public int Ordinal { get; set; }
+     /// <summary>"noteText" / "note": the note the editor was opened on (<see cref="FastDocViewNoteText.NoteId"/>); refused when the reference now points elsewhere. -1: not checked.</summary>
+@@ -366,7 +370,7 @@ public sealed class FastDocViewFindTexts
+     public bool ReachedEnd { get; set; }
+ }
+ 
+-/// <summary>fastDocViewFindPlain: one step of the page's own find for a plain text, searched here (FastDocView DocxPlainFind) from <see cref="FromOffset"/> of <see cref="FromBlock"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/>.</summary>
++/// <summary>fastDocViewFindPlain: one step of the page's own find for a plain text or an expression, searched here (FastDocView DocxTextFind) from <see cref="FromOffset"/> of <see cref="FromBlock"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/>.</summary>
+ [MessagePackObject(keyAsPropertyName: true)]
+ public sealed class FastDocViewFindPlainArgs
+ {
+@@ -374,6 +378,12 @@ public sealed class FastDocViewFindPlainArgs
+     public string Query { get; set; } = "";
+     public bool MatchCase { get; set; }
+     public bool WholeWord { get; set; }
++    public bool IsRegex { get; set; }
++    /// <summary>An expression sees the text before the first place on its line, and past the last (find next); else that part is all there is (find in a selection).</summary>
++    public bool SeesLines { get; set; }
++    /// <summary>What each match would become is told too (<see cref="FastDocViewPlainMatches.Texts"/>), when it depends on the match.</summary>
++    public string? ReplaceText { get; set; }
++    public bool PreserveCase { get; set; }
+     public int FromBlock { get; set; }
+     public int FromOffset { get; set; }
+     public int EndBlock { get; set; }
+@@ -387,6 +397,12 @@ public sealed class FastDocViewPlainMatches
+ {
+     public int[] Places { get; set; } = [];
+     public int NextBlock { get; set; }
++    /// <summary>Each match's length; null: all as long as the plain text.</summary>
++    public int[]? Lengths { get; set; }
++    /// <summary>What each match becomes; null: not asked, or one text for all.</summary>
++    public string[]? Texts { get; set; }
++    /// <summary>Nothing was searched: "FindNotRead" (the page searches this expression itself) or "FindTooSlow" (given up, the user is told).</summary>
++    public string? Refused { get; set; }
+ }
+ 
+ /// <summary>fastDocViewFindPlaces: the places of a find's matches in the paragraphs the page shows (<see cref="Blocks"/>, at most <see cref="FastDocViewOpenDocuments.MaxBlocksPerFindPlaces"/>).</summary>
+@@ -433,6 +449,8 @@ public sealed class FastDocViewEditResult
+     public int SkippedTables { get; set; }
+     /// <summary>"replaceMatches": how many matches were replaced (0: nothing changed, no undo step).</summary>
+     public int Replaced { get; set; }
++    /// <summary>"replacePlain": the range replaced holds no match any more, so the page does not search it again; false: it may.</summary>
++    public bool HasNoMatchLeft { get; set; }
+     /// <summary>"replaceEach" / "replacePlain" that kept the block count, and one undo / redo of such an edit: the blocks really changed, [first, last] pairs (bounded);
+     /// null: the edit's whole range. The Pages view lays out only these again.</summary>
+     public int[]? ChangedBlocks { get; set; }
+@@ -758,9 +776,8 @@ public sealed partial class FastDocViewOpenDocuments
+                 }
+                 case "replacePlain":
+                 {
+-                    string query = args.Query ?? "";
+-                    var plain = new DocxParagraphReplacePlain(args.Offset, args.EndBlock, args.EndOffset, new DocxPlainFind(query, args.MatchCase, args.WholeWord), query.Length, args.Text ?? "");
+-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, plain));
++                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplacePlain(args.Offset, args.EndBlock, args.EndOffset,
++                        TextFind(args.Query ?? "", args.IsRegex, args.MatchCase, args.WholeWord), new DocxReplaceText(args.Text ?? "", args.IsRegex, args.PreserveCase))));
+                     caret = outcome.Changed ? args.Block : -1;
+                     break;
+                 }
+@@ -854,7 +871,7 @@ public sealed partial class FastDocViewOpenDocuments
+             {
+                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
+                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
+-                UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
++                UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced, HasNoMatchLeft = outcome.HasNoMatchLeft,
+                 // one undo / redo step of an edit in place tells its blocks as the edit did (several steps: their whole range)
+                 ChangedBlocks = told, HasListItem = outcome.HasListItem,
+                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
+@@ -957,12 +974,23 @@ public sealed partial class FastDocViewOpenDocuments
+     /// <summary>How long one step of <see cref="FindPlain"/> searches: an edit made meanwhile waits for it.</summary>
+     private const int PlainStepMilliseconds = 50;
+ 
+-    /// <summary>One bounded step of the page's own find for a plain text: the places only, no text sent.</summary>
++    private static DocxTextFind TextFind(string query, bool isRegex, bool matchCase, bool wholeWord) =>
++        isRegex ? new DocxExpressionFind(query, matchCase, wholeWord) : new DocxPlainFind(query, matchCase, wholeWord);
++
++    /// <summary>One bounded step of the page's own find for a plain text or an expression: the places only (and the new texts asked for), no text sent.</summary>
+     public FastDocViewPlainMatches FindPlain(FastDocViewFindPlainArgs args) =>
+         Use(args.DocumentId, document =>
+         {
+-            DocxPlainMatches found = Editable(document).FindPlain(new DocxPlainFind(args.Query, args.MatchCase, args.WholeWord), args.FromBlock, args.FromOffset, args.EndBlock, args.EndOffset, args.Limit, PlainStepMilliseconds);
+-            return new FastDocViewPlainMatches { Places = found.Places, NextBlock = found.NextBlock };
++            try
++            {
++                DocxPlainMatches found = Editable(document).FindPlain(TextFind(args.Query, args.IsRegex, args.MatchCase, args.WholeWord), args.FromBlock, args.FromOffset, args.EndBlock, args.EndOffset, args.Limit,
++                    PlainStepMilliseconds, args.ReplaceText is null ? null : new DocxReplaceText(args.ReplaceText, args.IsRegex, args.PreserveCase), args.SeesLines);
++                return new FastDocViewPlainMatches { Places = found.Places, NextBlock = found.NextBlock, Lengths = found.Lengths, Texts = found.Texts };
++            }
++            catch (DocxEditRefusedException exception) when (exception.Reason is DocxEditRefusal.FindNotRead or DocxEditRefusal.FindTooSlow)
++            {
++                return new FastDocViewPlainMatches { NextBlock = -1, Refused = exception.Reason.ToString() };
++            }
+         });
+ 
+     /// <summary>Paragraphs one <see cref="FindPlaces"/> call takes at most: the rows a page shows.</summary>
+diff --git a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/FastDocViewPage.vue b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/FastDocViewPage.vue
+index f393b8396..980a0572b 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/FastDocViewPage.vue
++++ b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/FastDocViewPage.vue
+@@ -1024,7 +1024,9 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
+   onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast, _typedHere, refetchOnly) => { if (!refetchOnly) listener(first, oldLast, newLast) }),
+   onError: (what, error) => {
+     console.error(`[FastDocView] ${what} failed`, error)
+-    showToast(t('fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
++    const typed = typedServiceError(error)
++    const isTooSlow = typed?.code === FAST_DOC_VIEW_EDIT_REFUSED && typed.data.reason === 'FindTooSlow'
++    showToast(t(isTooSlow ? 'fastDocView.findReplace.tooSlow' : 'fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
+   },
+ }) : null
+ useEventListener(editingHost, 'focusin', () => vsCodeFind?.dropMove())
+diff --git a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/VsCodeFindBar.vue b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/VsCodeFindBar.vue
+index a3b3ae200..53854b40f 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/VsCodeFindBar.vue
++++ b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/VsCodeFindBar.vue
+@@ -170,7 +170,7 @@ defineExpose({
+       </button>
+       <div class="find-rows">
+         <div class="find-row">
+-          <div class="find-field" :class="{ 'has-error': !!find.error.value, 'nothing-found': isNothingFound() }">
++          <div class="find-field" :class="{ 'has-error': !!find.error.value || find.isTooSlow.value, 'nothing-found': isNothingFound() }">
+             <textarea
+               ref="findInput" class="find-input" data-ctrlf-enabled data-test="find-input" rows="1" spellcheck="false" autocomplete="off" :value="query"
+               :placeholder="$t('fastDocView.findReplace.find')" :aria-label="$t('fastDocView.findReplace.find')"
+@@ -189,6 +189,7 @@ defineExpose({
+               :title="titled('regex', 'doc.find.regex')" @click="find.toggle('isRegex', true)" @keydown="onRegexKeydown"
+             >.*</button>
+             <div v-if="find.error.value" class="find-error" role="alert" dir="ltr">{{ find.error.value }}</div>
++            <div v-else-if="find.isTooSlow.value" class="find-error" role="alert" data-test="find-too-slow">{{ $t('fastDocView.findReplace.tooSlow') }}</div>
+           </div>
+           <span class="find-count" :class="{ 'nothing-found': isNothingFound() }" role="status" data-test="find-count">{{ countText() }}</span>
+           <button class="find-button" :aria-disabled="!hasMatches || undefined" :tabindex="hasMatches ? 0 : -1" :title="titled('previous', 'doc.find.previous')" data-test="find-previous" @click="hasMatches && find.step('backward')"><IconArrowUp16Regular /></button>
+diff --git a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/fastDocViewEditing.ts b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/fastDocViewEditing.ts
+index 871b1969b..36ae8d250 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/fastDocViewEditing.ts
++++ b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/fastDocViewEditing.ts
+@@ -1,4 +1,4 @@
+-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
++import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
+ import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
+ import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
+ 
+@@ -51,8 +51,8 @@ export interface FastDocViewEditingSession {
+   find?(options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep>
+   /** Where the find's matches are in the paragraphs `blocks` (the shown ones), queued as `find`. */
+   findPlaces?(options: FastDocViewFindOptions, blocks: readonly number[]): Promise<FastDocViewFoundPlaces[]>
+-  /** One short step of the page's own find for a plain text, searched in the service (fastDocViewFindPlain). */
+-  findPlain?(find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number): Promise<FastDocViewPlainMatches>
++  /** One short step of the page's own find, searched in the service (fastDocViewFindPlain). */
++  findPlain?(find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore): Promise<FastDocViewPlainMatches>
+   /** Consecutive blocks' texts for the editor's own find (useVsCodeFind), queued as `find`. */
+   findTexts?(fromBlock: number, maxBlocks: number, containing?: string): Promise<FastDocViewFindTexts>
+   /** Resolves once every edit queued before is made and its change told to the page. */
+diff --git a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useVsCodeFind.test.ts b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useVsCodeFind.test.ts
+index e9a3216f1..ec499df14 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useVsCodeFind.test.ts
++++ b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useVsCodeFind.test.ts
+@@ -11,9 +11,9 @@ let scope: EffectScope | null = null
+ afterEach(() => { scope?.stop(); scope = null })
+ 
+ /** A document of plain paragraphs (a text with \r or \x07: a table; null: no text), edited as the service edits it. */
+-function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean } = {}) {
++function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean; tellsLeft?: boolean } = {}) {
+   const query = ref('')
+-  const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, actions: [] as string[], isFailing: false, onSelectionRead: () => {} }
++  const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, plainFinds: 0, actions: [] as string[], isFailing: false, onSelectionRead: () => {} }
+   const listeners: ((first: number, oldLast: number, newLast: number) => void)[] = []
+   const errors: unknown[] = []
+   scope = effectScope()
+@@ -29,6 +29,7 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
+       return { texts, marks: texts.map((_, i) => options.marks?.[from + i] ?? null), nextBlock: reachedEnd ? -1 : next, reachedEnd }
+     },
+     plainMatches: !options.plain ? undefined : async (asked, from, fromOffset, end, endOffset, limit) => {
++      doc.plainFinds++
+       const places: number[] = []
+       let block = from
+       for (; block <= end && block < from + (options.step ?? Infinity) && places.length / 2 < limit; block++) {
+@@ -52,7 +53,7 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
+           doc.blocks[block] = text.slice(0, from) + text.slice(from, to).split(action.query).join(action.text) + text.slice(to)
+         }
+         for (const listener of listeners) listener(action.block, action.endBlock, action.endBlock)
+-        return {} as never
++        return { hasNoMatchLeft: !!options.tellsLeft && !action.text.includes(action.query) } as never
+       }
+       const { block, endBlock, places, replacements } = action
+       doc.edits++
+@@ -416,6 +417,23 @@ describe('useVsCodeFind', () => {
+     expect(find.matchCount.value).toBe(0)
+   })
+ 
++  it('the edit tells that no match is left: the text is not searched again, unless what is asked changed meanwhile', async () => {
++    for (const [text, asksAnew, isRead] of [['long', false, false], ['ab-', false, true], ['long', true, true]] as const) {
++      const { find, doc, type, query, idle, errors } = setup(Array(15_000).fill('ab ab x'), { step: 4000, plain: true, tellsLeft: true })
++      await type('ab')
++      await new Promise((resolve) => setTimeout(resolve, 20))
++      find.replaceText.value = text
++      if (asksAnew) doc.onSelectionRead = () => { doc.onSelectionRead = () => {}; query.value = 'x' }
++      doc.plainFinds = 0
++      await find.replaceAll()
++      await idle()
++      await new Promise((resolve) => setTimeout(resolve, 20))
++      expect(errors).toEqual([])
++      expect(doc.plainFinds > 0).toBe(isRead)
++      expect(find.matchCount.value).toBe(asksAnew ? 15_000 : text === 'long' ? 0 : 19999)
++    }
++  })
++
+   it('all the matches listed are replaced as they are, the text not read again for them', async () => {
+     const { find, doc, type, idle } = setup(Array(3000).fill('ab'), { step: 500 })
+     await type('ab')
+diff --git a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useVsCodeFind.ts b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useVsCodeFind.ts
+index a2a83965d..f8c3d81c5 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useVsCodeFind.ts
++++ b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useVsCodeFind.ts
+@@ -3,7 +3,8 @@
+  * src/vs/editor/contrib/find/browser/findModel.ts over findDecorations.ts, with its state (findState.ts) and what its
+  * controller does (findController.ts). Matching and the replace text: vsCodeFind.ts; places and lines: vsCodeFindPlaces.ts.
+  *
+- * - The document stays windowed: the service hands over the paragraphs' texts in bounded steps, each matched and dropped. Only an
++ * - The document stays windowed: the service searches it in bounded steps; what only the page reads (a few kinds of expression) is matched on
++ *   the paragraphs' texts, handed over in steps too and dropped. Only an
+  *   expression that can match a line end needs the whole text at once (its matches may start and end anywhere): that text is held
+  *   while it is matched, then dropped.
+  * - The matches are kept as places, at most MATCHES_LIMIT (VS Code's own limit); past it next / previous are searched from the
+@@ -16,7 +17,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
+ import { useDebounceFn, useMutationObserver } from '@vueuse/core'
+ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+ import { domPosition, domText } from '@/features/notebooks/notebookDomText'
+-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainMatches } from '@/webview-host/notebooksApi'
++import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches } from '@/webview-host/notebooksApi'
+ import { SearchMatchIndex } from '@/utils/searchMatchIndex'
+ import type { ReaderSearchSnippet } from '@/components/sideBar/readerSideBarTypes'
+ import { BLOCK_ROW, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
+@@ -63,6 +64,8 @@ function remember(history: string[], text: string) {
+ type ReplaceAction = Extract<FastDocViewEditAction, { action: 'replaceEach' | 'replacePlain' }>
+ /** The find text or the document changed while something ran on it: what was begun is dropped. */
+ class Superseded extends Error {}
++/** The service gave the expression up (its limit): nothing is listed, and the bar says so. */
++class TooSlow extends Error {}
+ 
+ export function useVsCodeFind(options: {
+   /** The find box's text (shared with the app's own search, which reads it when a notebook was opened from a search result). */
+@@ -74,8 +77,8 @@ export function useVsCodeFind(options: {
+   host: Ref<HTMLElement | null>
+   /** The texts of up to `maxBlocks` blocks, after the edits queued before; with `containing` a block without it (case aside) may come as null. */
+   texts: (fromBlock: number, maxBlocks: number, containing?: string) => Promise<FastDocViewFindTexts>
+-  /** One short step of a plain text's matches, searched in the service (none: read here, as every other search). */
+-  plainMatches?: (find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number) => Promise<FastDocViewPlainMatches>
++  /** One short step of the matches, searched in the service (none: all is read here). */
++  plainMatches?: (find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore) => Promise<FastDocViewPlainMatches>
+   /** The editor's selection, shown active or not, `active`: the end its caret is at (none told: the end); null: none yet. */
+   selection: () => Promise<(FindRange & { active?: FindPlace }) | null>
+   /** The selection put on `range`, and with `reveal` brought into view. */
+@@ -108,6 +111,7 @@ export function useVsCodeFind(options: {
+ 
+   const optionsNow = () => ({ query: query.value, matchCase: matchCase.value, wholeWord: wholeWord.value, isRegex: isRegex.value })
+   const error = computed(() => regexError(optionsNow()))
++  const isTooSlow = ref(false)
+ 
+   // ── reading ──
+   let generation = 0
+@@ -134,7 +138,32 @@ export function useVsCodeFind(options: {
+   const searchRange = (): FindRange =>
+     scope.value ?? { start: { block: 0, offset: 0 }, end: { block: Math.max(0, options.blockCount() - 1), offset: Infinity } }
+ 
+-  const plainFind = (): FastDocViewPlainFind => ({ query: query.value, matchCase: matchCase.value, wholeWord: wholeWord.value })
++  const plainFind = (): FastDocViewPlainFind => ({ query: query.value, matchCase: matchCase.value, wholeWord: wholeWord.value, isRegex: isRegex.value })
++  /** The last expression the service answered it does not read: all of it is searched here then. */
++  let readHere = ''
++  const keyOf = (find: FastDocViewPlainFind) => `${find.matchCase} ${find.query}`
++  const isInService = (search: VsCodeSearch, find: FastDocViewPlainFind) => search.inService && !!options.plainMatches && !(find.isRegex && readHere === keyOf(find))
++
++  /** The matches the service finds in `range`, at most `limit` (with `more.replaceText` what each becomes too); null: it does not read this expression. */
++  async function serviceMatches(find: FastDocViewPlainFind, { start, end }: FindRange, limit: number, isCurrent: () => boolean, more?: FastDocViewPlainFindMore): Promise<{ matches: FindMatch[]; texts: string[] } | null> {
++    const matches: FindMatch[] = [], texts: string[] = []
++    for (let from: FindPlace = start; from.block >= 0 && from.block <= end.block && matches.length < limit;) {
++      const step = await options.plainMatches!(find, from.block, from.offset, end.block, Math.min(end.offset, SERVICE_END), Math.min(limit - matches.length, SERVICE_END), more)
++      if (!isCurrent()) throw new Superseded()
++      if (step.refused === 'FindTooSlow') throw new TooSlow()
++      if (step.refused) {
++        readHere = keyOf(find)
++        return null
++      }
++      for (let i = 0; i < step.places.length && matches.length < limit; i += 2) {
++        const block = step.places[i]!, offset = step.places[i + 1]!
++        matches.push({ start: { block, offset }, end: { block, offset: offset + (step.lengths?.[i / 2] ?? find.query.length) }, groups: null })
++        if (step.texts) texts.push(step.texts[i / 2]!)
++      }
++      from = { block: step.nextBlock, offset: 0 }
++    }
++    return { matches, texts }
++  }
+ 
+   /** Every match in the scope (or the document), in order, at most `limit`. */
+   async function allMatches(search: VsCodeSearch, withGroups: boolean, limit: number, isCurrent: () => boolean, range = searchRange(), find = plainFind()): Promise<FindMatch[]> {
+@@ -145,19 +174,9 @@ export function useVsCodeFind(options: {
+       await eachBlock(start.block, end.block, isCurrent, (block, content) => joined.add(content, to(block)))
+       return joined.matches(search, withGroups, limit)
+     }
++    const inService = !withGroups && isInService(search, find) ? await serviceMatches(find, range, limit, isCurrent) : null
++    if (inService) return inService.matches
+     const matches: FindMatch[] = []
+-    if (search.plain && options.plainMatches && !withGroups) {
+-      for (let from: FindPlace = start; from.block >= 0 && from.block <= end.block && matches.length < limit;) {
+-        const step = await options.plainMatches(find, from.block, from.offset, end.block, Math.min(end.offset, SERVICE_END), Math.min(limit - matches.length, SERVICE_END))
+-        if (!isCurrent()) throw new Superseded()
+-        for (let i = 0; i < step.places.length && matches.length < limit; i += 2) {
+-          const block = step.places[i]!, offset = step.places[i + 1]!
+-          matches.push({ start: { block, offset }, end: { block, offset: offset + find.query.length }, groups: null })
+-        }
+-        from = { block: step.nextBlock, offset: 0 }
+-      }
+-      return matches
+-    }
+     await eachBlock(start.block, end.block, isCurrent, (block, content) => {
+       for (const match of matchesInBlock(search, block, content, block === start.block ? start.offset : 0, to(block), withGroups, limit - matches.length)) matches.push(match)
+       return matches.length < limit
+@@ -179,7 +198,12 @@ export function useVsCodeFind(options: {
+       }
+       return (await nextFrom(from)) ?? (samePlace(from, start) ? null : nextFrom(start))
+     }
++    const find = plainFind()
+     const look = async (place: FindPlace, last: number): Promise<FindMatch | null> => {
++      if (isInService(search, find)) {
++        const inService = await serviceMatches(find, { start: place, end: { block: last, offset: to(last) } }, 1, isCurrent, { seesLines: true })
++        if (inService) return inService.matches[0] ?? null
++      }
+       const hit: { match: FindMatch | null } = { match: null }
+       await eachBlock(place.block, last, isCurrent, (block, content) => {
+         hit.match = nextInBlock(search, block, content, block === place.block ? place.offset : 0, to(block))
+@@ -202,8 +226,19 @@ export function useVsCodeFind(options: {
+       }
+       return (await lastUpTo(from)) ?? (samePlace(from, end) ? null : lastUpTo(end))
+     }
++    const find = plainFind()
+     const look = async (place: FindPlace, first: number): Promise<FindMatch | null> => {
+       for (let last = place.block; last >= first; last -= BLOCKS_PER_STEP) {
++        if (isInService(search, find)) {
++          const from = Math.max(first, last - BLOCKS_PER_STEP + 1)
++          const range = {
++            start: { block: from, offset: from === start.block ? start.offset : 0 },
++            end: { block: last, offset: last === place.block ? place.offset : last === end.block ? end.offset : Infinity },
++          }
++          const inService = await serviceMatches(find, range, Infinity, isCurrent)
++          if (inService?.matches.length) return inService.matches.at(-1)!
++          if (inService) continue
++        }
+         const hit: { match: FindMatch | null } = { match: null }
+         await eachBlock(Math.max(first, last - BLOCKS_PER_STEP + 1), last, isCurrent, (block, content) => {
+           const lowest = block === start.block ? start.offset : 0
+@@ -239,14 +274,19 @@ export function useVsCodeFind(options: {
+   /** The search now running, for what must not act on results being replaced. */
+   let running: Promise<void> = Promise.resolve()
+ 
+-  /** research: searched again, and with `moveCursor` the next match from the start position selected. */
+-  function research(moveCursor: boolean): Promise<void> {
++  /**
++   * research: searched again, and with `moveCursor` the next match from the start position selected. `isKnownEmpty`: the text is known to hold no
++   * match of what is asked now (Replace All looked while it replaced), so it is not read.
++   */
++  function research(moveCursor: boolean, isKnownEmpty = false): Promise<void> {
+     const mine = ++generation
+     isStale = false
++    isTooSlow.value = false
+     owesMove = moveCursor
+-    const work = run(mine).catch((caught: unknown) => {
++    const work = run(mine, isKnownEmpty).catch((caught: unknown) => {
+       if (!(caught instanceof Superseded)) {
+-        options.onError('search', caught)
++        if (!(caught instanceof TooSlow)) options.onError('search', caught)
++        else if (mine === generation) isTooSlow.value = true
+         if (mine === generation) publish([], '')      // what is listed is of another search
+         return
+       }
+@@ -257,7 +297,7 @@ export function useVsCodeFind(options: {
+     }).finally(() => { if (mine === generation) isSearching.value = false })
+     return (running = work)
+   }
+-  async function run(mine: number): Promise<void> {
++  async function run(mine: number, isKnownEmpty: boolean): Promise<void> {
+     const isSameText = textUnchanged()
+     const isCurrent = () => mine === generation && isSameText()
+     const search = options.isActive() ? parseSearch(optionsNow()) : null
+@@ -277,7 +317,7 @@ export function useVsCodeFind(options: {
+         if (mine === generation) owesMove = false
+       }
+     }
+-    const matches = await allMatches(search, false, MATCHES_LIMIT, isCurrent, searchRange(), find)
++    const matches = isKnownEmpty ? [] : await allMatches(search, false, MATCHES_LIMIT, isCurrent, searchRange(), find)
+     publish(matches, searched)
+     const selection = await options.selection()
+     if (!isCurrent()) throw new Superseded()
+@@ -356,6 +396,7 @@ export function useVsCodeFind(options: {
+     const attempt = async () => {
+       for (let tries = 1; ; tries++) {
+         try { return await work() } catch (caught) {
++          if (caught instanceof TooSlow) { isTooSlow.value = true; return }
+           if (!(caught instanceof Superseded)) throw caught
+           if (!options.isActive()) return
+           if (tries === COMMAND_TRIES) throw caught
+@@ -408,12 +449,14 @@ export function useVsCodeFind(options: {
+       replacements: isOneText ? [first.text] : changes.map((change) => change.text),
+     }, selectionAfter)
+   }
+-  async function applyAs(action: ReplaceAction, selectionAfter: FindRange | null | Promise<FindRange>): Promise<void> {
++  /** True: no match is left in the range replaced, and the text is still as the edit left it. */
++  async function applyAs(action: ReplaceAction, selectionAfter: FindRange | null | Promise<FindRange>): Promise<boolean> {
+     isApplying = true
+     try {
+       // the replace's own stages in the timing log: the edit, the edits queued behind it, the selection put back
+       let stage = performance.now()
+-      await options.replace(action)
++      const { hasNoMatchLeft } = await options.replace(action)
++      const isSameText = textUnchanged()
+       editTiming(`${action.action}: edit made and drawn`, stage)
+       stage = performance.now()
+       await options.settled()
+@@ -421,6 +464,7 @@ export function useVsCodeFind(options: {
+       stage = performance.now()
+       if (selectionAfter) await options.select(await selectionAfter, false)
+       editTiming(`${action.action}: selection put back`, stage)
++      return hasNoMatchLeft === true && isSameText()
+     } finally { isApplying = false }
+   }
+   const replacing = (what: string, work: () => Promise<void>) => command(what, async () => {
+@@ -428,6 +472,16 @@ export function useVsCodeFind(options: {
+     try { await work() } finally { isReplacing.value = false }
+   })
+ 
++  /** The groups of a match the service found (vsCodeFindWords.ts, DocxScriptExpression.cs: both sides find the same). */
++  async function groupsOf(search: VsCodeSearch, match: FindMatch): Promise<string[]> {
++    const isSameText = textUnchanged()
++    const step = await options.texts(match.start.block, 1)
++    if (!isSameText()) throw new Superseded()
++    const again = nextInBlock(search, match.start.block, { text: step.texts[0] ?? null, marks: step.marks[0] ?? null }, match.start.offset, Infinity)
++    if (!again || !sameRange(again, match)) throw new Error('The match is not found again in its paragraph.')
++    return again.groups!
++  }
++
+   /** replace: the match the selection sits on is replaced and the next one selected; else the next match is only selected. */
+   const replaceOne = () => replacing('replace', async () => {
+     await readScope()
+@@ -442,7 +496,10 @@ export function useVsCodeFind(options: {
+       await setCurrent(match)
+       return
+     }
+-    const change = { start: match.start, end: match.end, text: replacePattern().build(match.groups, preserveCase.value) }
++    const pattern = replacePattern()
++    // the service tells a match's place only
++    const groups = match.groups ?? (pattern.hasReplacementPatterns || preserveCase.value ? await groupsOf(search, match) : null)
++    const change = { start: match.start, end: match.end, text: pattern.build(groups, preserveCase.value) }
+     const isTable = isTableText(await textOf(match.start.block))
+     const end = placeAfterChanges(match.end, [change], () => isTable)
+     await apply([change], { start: end, end })
+@@ -453,10 +510,10 @@ export function useVsCodeFind(options: {
+   })
+ 
+   /**
+-   * _largeReplaceAll: more matches than are listed, found and replaced in one step where the text is. The blocks stay the same ones (no
++   * _largeReplaceAll: found and replaced in one step where the text is, when more match than are listed or each match has its own text. The blocks stay the same ones (no
+    * line end comes in), so the selection moves only by the matches in its own two.
+    */
+-  async function replaceAllPlain(search: VsCodeSearch, text: string, selection: FindRange | null, isCurrent: () => boolean, { start, end }: FindRange, first: FindPlace, find: FastDocViewPlainFind, list: typeof found.value): Promise<void> {
++  async function replaceAllPlain(search: VsCodeSearch, pattern: ReplacePattern, replacement: { text: string; preserveCase: boolean }, selection: FindRange | null, isCurrent: () => boolean, { start, end }: FindRange, first: FindPlace, find: FastDocViewPlainFind, list: typeof found.value): Promise<boolean> {
+     if (!isCurrent()) throw new Superseded()
+     // where the selection goes (VS Code's _largeReplaceAll keeps it by the matches in its own lines): from the listed matches when
+     // they hold all of its blocks' matches, as the list is the first MATCHES_LIMIT in order and is up to date (upToDate, isCurrent);
+@@ -468,21 +525,23 @@ export function useVsCodeFind(options: {
+     }
+     // the list as it was when Replace All began (found may be republished meanwhile); a multi-line match is placed by its start block
+     // only, so it never takes this route
+-    const listed = blocks.map((block) => (search.multiline ? null : list.inBlock(block)))
++    const needsGroups = pattern.hasReplacementPatterns || replacement.preserveCase
++    const text = (match: FindMatch) => pattern.build(match.groups, replacement.preserveCase)
++    const listed = blocks.map((block) => (search.multiline || needsGroups ? null : list.inBlock(block)))
+     const selectionAfter = !selection ? null : listed.every((matches) => matches !== null)
+-      ? placeAfter(listed.flatMap((matches) => matches!.map((match) => ({ start: match.start, end: match.end, text }))))
++      ? placeAfter(listed.flatMap((matches) => matches!.map((match) => ({ start: match.start, end: match.end, text: pattern.build(null) }))))
+       : Promise.all(blocks.map((block) => options.texts(block, 1))).then((read) => {
+         const changes: FindChange[] = []
+         blocks.forEach((block, index) => {
+           const content = { text: read[index]!.texts[0] ?? null, marks: read[index]!.marks[0] ?? null }
+-          for (const match of matchesInBlock(search, block, content, block === start.block ? start.offset : 0, block === end.block ? end.offset : Infinity, false, Infinity))
+-            changes.push({ start: match.start, end: match.end, text })
++          for (const match of matchesInBlock(search, block, content, block === start.block ? start.offset : 0, block === end.block ? end.offset : Infinity, needsGroups, Infinity))
++            changes.push({ start: match.start, end: match.end, text: text(match) })
+         })
+         return placeAfter(changes)
+       })
+     // a failed edit never awaits it: its failure is the edit's, not an unhandled one
+     if (selectionAfter instanceof Promise) selectionAfter.catch(() => undefined)
+-    await applyAs({ action: 'replacePlain', block: first.block, offset: first.offset, endBlock: end.block, endOffset: Math.min(end.offset, SERVICE_END), text, ...find },
++    return applyAs({ action: 'replacePlain', block: first.block, offset: first.offset, endBlock: end.block, endOffset: Math.min(end.offset, SERVICE_END), ...replacement, ...find },
+       selectionAfter)
+   }
+ 
+@@ -502,23 +561,27 @@ export function useVsCodeFind(options: {
+     const find = plainFind()
+     const listed = found.value
+     const isWholeList = !isLimited.value
+-    const fixedText = needsGroups ? null : pattern.build(null, false)
++    const replacement = { text: replaceText.value, preserveCase: keepsCase }
+     const selection = await options.selection()
+     if (!isSameText()) throw new Superseded()
+-    if (!isWholeList && search.plain && options.plainMatches && fixedText !== null && !/[\r\n]/.test(fixedText)) {
++    if ((!isWholeList || needsGroups) && isInService(search, find) && !pattern.hasLineEnd) {
+       editTiming('replace all before the edit', began)
+       const editing = performance.now()
+-      await replaceAllPlain(search, fixedText, selection, isSameText, range, listed.at(0)!.start, find, listed)
++      const isWholeText = !scope.value
++      const isNoneLeft = await replaceAllPlain(search, pattern, replacement, selection, isSameText, range, listed.at(0)!.start, find, listed)
+       editTiming('replace all edit', editing)
+       const counting = performance.now()
+-      await research(false)
++      // asked of the same text as what was replaced: the box, its toggles and the scope may have changed meanwhile
++      const now = plainFind(), isSameFind = now.query === find.query && now.matchCase === find.matchCase && now.wholeWord === find.wholeWord && now.isRegex === find.isRegex
++      await research(false, isNoneLeft && isSameFind && isWholeText && !scope.value && !!parseSearch(optionsNow())?.inService)
+       editTiming('replace all count again', counting)
+       return
+     }
+     // all of them are known, on this very text: not searched again
+-    const matches = !needsGroups && isWholeList ? listed.all() : await allMatches(search, needsGroups, Infinity, isSameText, range, find)
++    const inService = needsGroups && isInService(search, find) ? await serviceMatches(find, range, Infinity, isSameText, { replaceText: replacement.text, preserveCase: keepsCase }) : null
++    const matches = inService?.matches ?? (!needsGroups && isWholeList ? listed.all() : await allMatches(search, needsGroups, Infinity, isSameText, range, find))
+     if (matches.length === 0) return
+-    const changes = matches.map((match) => ({ start: match.start, end: match.end, text: pattern.build(match.groups, keepsCase) }))
++    const changes = matches.map((match, index) => ({ start: match.start, end: match.end, text: inService?.texts[index] ?? pattern.build(match.groups, keepsCase) }))
+     // a line end put in a table's cell makes no new block
+     const tables = new Set<number>()
+     if (selection)
+diff --git a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/vsCodeFind.ts b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/vsCodeFind.ts
+index 831517c32..b209c2f91 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/vsCodeFind.ts
++++ b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/vsCodeFind.ts
+@@ -6,9 +6,11 @@
+  * - src/vs/editor/contrib/find/browser/replacePattern.ts: parseReplaceString, ReplacePattern
+  * - src/vs/base/common/search.ts: buildReplaceStringWithCasePreserved
+  *
+- * It runs in the page, not in the service, because the expressions are JavaScript's: .NET's engine reads some of them otherwise.
++ * The service searches by the same rules (FastDocView DocxTextFind.cs) and is what a notebook's find asks; what is matched here is an expression
++ * with a line end in it, one .NET's engine cannot be made to read alike, and a single paragraph. Not VS Code's: what a word is (vsCodeFindWords.ts).
+  */
+ import { USUAL_WORD_SEPARATORS } from './fastDocViewWordOperations'
++import { withWordsWritten } from './vsCodeFindWords'
+ 
+ /** What the find box holds, with its toggles. */
+ export interface VsCodeFindOptions {
+@@ -27,20 +29,24 @@ export interface VsCodeSearch {
+   multiline: boolean
+   /** A text every match has in it, case aside (texts without it need not be read); null: none known. */
+   containing: string | null
+-  /** The service finds it alike (DocxPlainFind.cs Reads): the texts need not be read here. */
+-  plain: boolean
++  /** The service finds it alike (DocxTextFind.cs): the texts need not be read here. An expression it may still refuse. */
++  inService: boolean
++  /** The soft hyphens of a text count: the query names one. Else they are passed over (LibreOffice findtxt.cxx lcl_CleanStr). */
++  namesSoftHyphen: boolean
++  /** An empty paragraph is found by an expression that asks for one, not by \s* or a| (LibreOffice findtxt.cxx DoSearch). */
++  matchesEmptyParagraph: boolean
+ }
+ 
+ export const escapeRegExpCharacters = (value: string) => value.replace(/[\\{}*+?|^$.[\]()]/g, '\\$&')
+ 
+-/** strings.ts / textModelSearch.ts isMultilineRegexSource: a line feed, or \n, \r, \W in the expression. */
++/** strings.ts / textModelSearch.ts isMultilineRegexSource: a line feed, or \n, \r in the expression. Not \W as there: like \s and [^a], it stays in its line. */
+ export function isMultilineRegexSource(source: string): boolean {
+   for (let i = 0; i < source.length; i++) {
+     if (source[i] === '\n') return true
+     if (source[i] !== '\\') continue
+     i++
+     const next = source[i]
+-    if (next === 'n' || next === 'r' || next === 'W') return true
++    if (next === 'n' || next === 'r') return true
+   }
+   return false
+ }
+@@ -52,13 +58,16 @@ export function parseSearch(options: VsCodeFindOptions): VsCodeSearch | null {
+   const multiline = isRegex ? isMultilineRegexSource(query) : query.includes('\n')
+   let regex: RegExp
+   try {
+-    regex = new RegExp(isRegex ? query : escapeRegExpCharacters(query), `g${matchCase ? '' : 'i'}${multiline ? 'm' : ''}u`)
++    const flags = `g${matchCase ? '' : 'i'}${multiline ? 'm' : ''}u`
++    regex = new RegExp(isRegex ? query : escapeRegExpCharacters(query), flags)      // as typed: what it does not take is an error
++    if (isRegex) regex = new RegExp(withWordsWritten(query), flags)
+   } catch {
+     return null
+   }
+   const isCaseSettled = matchCase || query.toLowerCase() === query.toUpperCase()
+   const containing = isRegex || multiline ? null : isCaseSettled ? query : longestUnfolded(query)
+-  return { regex, wholeWord, multiline, simple: !isRegex && !multiline && isCaseSettled ? query : null, containing, plain: !isRegex && !multiline && isPlain(query, matchCase) }
++  return { regex, wholeWord, multiline, simple: !isRegex && !multiline && isCaseSettled ? query : null, containing, namesSoftHyphen: query.includes('\u00ad') || (isRegex && /\\(xAD|u00AD|u\{0*AD\})/i.test(query)),
++    matchesEmptyParagraph: ['^', '$', '^$', '$^'].includes(query), inService: !multiline && (isRegex ? !query.includes('\x07') : isPlain(query, matchCase)) }
+ }
+ 
+ /** Inside one line, no half of a surrogate pair, and with the case aside only letters of ASCII (the service knows their forms) or of one case. */
+@@ -178,6 +187,8 @@ export class ReplacePattern {
+   }
+   /** The text depends on the match's groups. */
+   get hasReplacementPatterns() { return this.staticValue === null }
++  /** It puts a line end in. */
++  get hasLineEnd() { return this.pieces.some((piece) => typeof piece === 'string' && /[\r\n]/.test(piece)) }
+ 
+   build(groups: string[] | null, preserveCase = false): string {
+     const fixed = this.staticValue
+diff --git a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/vsCodeFindPlaces.ts b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/vsCodeFindPlaces.ts
+index 1c9fde303..a439a1f4b 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/vsCodeFindPlaces.ts
++++ b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/vsCodeFindPlaces.ts
+@@ -45,20 +45,56 @@ export function spansMark(marks: readonly number[] | null, start: number, end: n
+   return false
+ }
+ 
++/** A block's text as it is searched: its line ends as \n and, unless the query names one, without its soft hyphens; and the places in it (DocxTextFind.Matches). */
++function searchedText(search: VsCodeSearch, content: FindBlock) {
++  const whole = linesText(content.text!)
++  if (search.namesSoftHyphen || !whole.includes('\u00ad')) {
++    const same = (place: number) => place
++    return { text: whole, raw: content.text!, marks: content.marks, cleanPlace: same, range: (start: number, length: number) => ({ start, end: start + length }) }
++  }
++  const places: number[] = []
++  let text = '', raw = ''
++  for (let i = 0; i < whole.length; i++) {
++    if (whole[i] === '\u00ad') continue
++    places.push(i)
++    text += whole[i]
++    raw += content.text![i]
++  }
++  const cleanPlace = (place: number) => {
++    let passed = 0
++    for (let at = whole.indexOf('\u00ad'); at >= 0 && at < place; at = whole.indexOf('\u00ad', at + 1)) passed++
++    return Math.min(place, whole.length) - passed
++  }
++  return {
++    text, raw, marks: content.marks?.map(cleanPlace) ?? null, cleanPlace,
++    range: (start: number, length: number) => {
++      const from = places[start] ?? whole.length
++      return { start: from, end: length === 0 ? from : places[start + length - 1]! + 1 }
++    },
++  }
++}
++/** The line [start, end) of a block's text is a whole paragraph (a cell's too) with nothing in it. */
++const isEmptyParagraph = (raw: string, start: number, end: number) =>
++  start === end && (start === 0 || /[\r\x07]/.test(raw[start - 1]!)) && (end === raw.length || /[\r\x07]/.test(raw[end]!))
++
+ /** The matches in one block between two offsets (both at line ends, or inside one line), line by line. */
+ export function matchesInBlock(search: VsCodeSearch, block: number, content: FindBlock, from: number, to: number, withGroups: boolean, limit: number): FindMatch[] {
+   const found: FindMatch[] = []
+   if (content.text === null) return found
+-  const text = linesText(content.text).slice(from, to)
++  const searched = searchedText(search, content)
++  const first = searched.cleanPlace(from)
++  const text = searched.text.slice(first, searched.cleanPlace(to))
+   for (let at = 0; at <= text.length && found.length < limit;) {
+     const next = text.indexOf('\n', at)
+     const end = next < 0 ? text.length : next
+-    for (const match of matchesIn(search, text.slice(at, end), withGroups)) {
+-      if (found.length >= limit) break
+-      const start = from + at + match.start
+-      if (!spansMark(content.marks, start, start + match.length))
+-        found.push({ start: { block, offset: start }, end: { block, offset: start + match.length }, groups: match.groups })
+-    }
++    if (search.matchesEmptyParagraph || !isEmptyParagraph(searched.raw, first + at, first + end))
++      for (const match of matchesIn(search, text.slice(at, end), withGroups)) {
++        if (found.length >= limit) break
++        const start = first + at + match.start
++        const range = searched.range(start, match.length)
++        if (!spansMark(searched.marks, start, start + match.length))
++          found.push({ start: { block, offset: range.start }, end: { block, offset: range.end }, groups: match.groups })
++      }
+     at = end + 1
+   }
+   return found
+@@ -70,21 +106,25 @@ export function matchesInBlock(search: VsCodeSearch, block: number, content: Fin
+  */
+ export function nextInBlock(search: VsCodeSearch, block: number, content: FindBlock, offset: number, to: number): FindMatch | null {
+   if (content.text === null) return null
+-  const text = linesText(content.text)
+-  const last = Math.min(to, text.length)
+-  let lineStart = lineBounds(text, offset).start
+-  let from = Math.max(0, offset - lineStart)
++  const searched = searchedText(search, content)
++  const { text } = searched
++  const place = searched.cleanPlace(offset)
++  const last = Math.min(searched.cleanPlace(to), text.length)
++  let lineStart = lineBounds(text, place).start
++  let from = Math.max(0, place - lineStart)
+   while (lineStart <= last) {
+     const next = text.indexOf('\n', lineStart)
+     const end = next < 0 ? text.length : next
+     const line = text.slice(lineStart, end)
+     const searcher = new Searcher(search)
+     searcher.reset(from)
+-    for (let match = searcher.next(line); match; match = searcher.next(line)) {
++    const isSearched = search.matchesEmptyParagraph || !isEmptyParagraph(searched.raw, lineStart, end)
++    for (let match = isSearched ? searcher.next(line) : null; match; match = searcher.next(line)) {
+       const start = lineStart + match.index
+       if (start + match[0].length > last) return null
+-      if (!spansMark(content.marks, start, start + match[0].length))
+-        return { start: { block, offset: start }, end: { block, offset: start + match[0].length }, groups: [...match] }
++      if (spansMark(searched.marks, start, start + match[0].length)) continue
++      const range = searched.range(start, match[0].length)
++      return { start: { block, offset: range.start }, end: { block, offset: range.end }, groups: [...match] }
+     }
+     lineStart = end + 1
+     from = 0
+diff --git a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/vsCodeFindWords.ts b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/vsCodeFindWords.ts
+new file mode 100644
+index 000000000..3b50b6592
+--- /dev/null
++++ b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/vsCodeFindWords.ts
+@@ -0,0 +1,59 @@
++/**
++ * What a word is to a notebook's find: \w \W \b \B of an expression, rewritten for JavaScript, whose own know the letters a-z only, so that
++ * no Hebrew letter is part of a word there. The service reads them by the very same rule (FastDocView DocxScriptExpression.cs, where its
++ * sources are named: LibreOffice's search, ICU's word boundaries): an abbreviation such as ayin-quote-alef is one word, a vowel point belongs
++ * to its letter. Checked on one table on both sides (vsCodeFindWords.test.ts). Letters beyond the first plane are no part of a word, as in .NET.
++ */
++const LETTER = String.raw`\p{L}\p{Nl}\u00B8\u02C2-\u02C5\u02D2-\u02D7\u02DE\u02DF\u02E5-\u02EB\u02ED\u02EF-\u02FF\u055A-\u055C\u055E\u058A\u05F3\u24B6-\u24E9\uA708-\uA716\uA720\uA721\uA789\uA78A\uAB5B`
++const HEBREW = String.raw`\u05D0-\u05EA\u05EF-\u05F2\uFB1D\uFB1F-\uFB28\uFB2A-\uFB36\uFB38-\uFB3C\uFB3E\uFB40\uFB41\uFB43\uFB44\uFB46-\uFB4F`
++const MID_BOTH = String.raw`.'\u2018\u2019\u2024\uFE52\uFF07\uFF0E`
++const FIRST_PLANE = String.raw`(?![\u{10000}-\u{10FFFF}])`
++const oneOf = (characters: string) => `(?:${FIRST_PLANE}[${characters}])`
++
++/** \w: a letter, a vowel point, a digit, a connector. */
++const WORD_CHARACTERS = String.raw`\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Pc}`
++const WORD = oneOf(WORD_CHARACTERS)
++const NOT_WORD = String.raw`(?:[^${WORD_CHARACTERS}]|[\u{10000}-\u{10FFFF}])`
++
++const IN_WORD = oneOf(String.raw`${LETTER}\p{Nd}\p{Pc}\u202F`)
++const MARK = oneOf(String.raw`\p{M}\p{Cf}`)
++const MID_LETTER = String.raw`[${MID_BOTH}\u00B7\u0387\u055F\u05F4\u2027\uFE13]`
++const MID_NUMBER = String.raw`[${MID_BOTH},;\u037E\u0589\u060C\u060D\u066C\u07F8\u2044\uFE10\uFE14\uFE50\uFE54\uFF0C\uFF1B]`
++const SPACE = String.raw`[ \u1680\u2000-\u2006\u2008-\u200A\u205F\u3000]`
++const L = oneOf(LETTER)
++const H = `[${HEBREW}]`
++const N = oneOf(String.raw`\p{Nd}`)
++const M = `${MARK}*`
++/** No word ends here (DocxScriptExpression.Inside). */
++const INSIDE = `(?<=${IN_WORD}${M})(?:${IN_WORD}|(?<=${L}${M})${MID_LETTER}${M}${L}|(?<=${H}${M})(?:'|"${M}${H})|(?<=${N}${M})${MID_NUMBER}${M}${N})`
++  + `|(?<=${L}${M}${MID_LETTER}${M})${L}|(?<=${H}${M}"${M})${H}|(?<=${N}${M}${MID_NUMBER}${M})${N}`
++  + String.raw`|(?<=[^\n-\r\u0085\u2028\u2029])${MARK}|(?<=${SPACE})${SPACE}`
++
++/** `source` (an expression JavaScript has parsed) with its word escapes written out. */
++export function withWordsWritten(source: string): string {
++  if (!/\\[wWbB]/.test(source)) return source
++  let made = ''
++  for (let i = 0; i < source.length; i++) {
++    const char = source[i]!
++    if (char === '\\') {
++      const next = source[++i]!
++      made += next === 'w' ? WORD : next === 'W' ? NOT_WORD : next === 'b' ? `(?!${INSIDE})` : next === 'B' ? `(?=${INSIDE})` : char + next
++    } else if (char === '[') {
++      const isNegated = source[i + 1] === '^'
++      if (isNegated) i++
++      let others = ''
++      const words = new Set<string>()
++      for (i++; source[i] !== ']'; i++) {
++        if (source[i] !== '\\') { others += source[i]; continue }
++        const next = source[++i]!
++        if (next === 'w') words.add(WORD)
++        else if (next === 'W') words.add(NOT_WORD)
++        else others += '\\' + next
++      }
++      if (words.size === 0) { made += `[${isNegated ? '^' : ''}${others}]`; continue }
++      const members = [...words, ...(others ? [`[${others.startsWith('^') ? '\\' : ''}${others}]`] : [])].join('|')
++      made += isNegated ? `(?:(?!${members})[^])` : `(?:${members})`
++    } else made += char
++  }
++  return made
++}
+diff --git a/KitveiHakodesh/vue-frontend/src/features/notebooks/useNotebookDocument.ts b/KitveiHakodesh/vue-frontend/src/features/notebooks/useNotebookDocument.ts
+index e56eefe93..132b6b72a 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/notebooks/useNotebookDocument.ts
++++ b/KitveiHakodesh/vue-frontend/src/features/notebooks/useNotebookDocument.ts
+@@ -35,7 +35,7 @@ import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummar
+ import {
+   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
+   fastDocViewEdit, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
+-  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewNoteText, type FastDocViewSaveResult,
++  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewPlainFindMore, type FastDocViewNoteText, type FastDocViewSaveResult,
+   type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES, NO_NOTE_TEXT,
+ } from '@/webview-host/notebooksApi'
+ 
+@@ -866,8 +866,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
+       : { texts: [], marks: [], nextBlock: -1, reachedEnd: true })
+   }
+ 
+-  /** A step of the page's own find for a plain text, searched in the service (in the same queue as `find`). */
+-  function findPlain(find: FastDocViewPlainFind, ...range: [fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number]) {
++  /** A step of the page's own find, searched in the service (in the same queue as `find`). */
++  function findPlain(find: FastDocViewPlainFind, ...range: [fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore]) {
+     return enqueue(async () => summary.value ? (await onOpenCopy((id) => fastDocViewFindPlain(id, find, ...range))).value : { places: [], nextBlock: -1 })
+   }
+ 
+@@ -997,7 +997,7 @@ export function useNotebookDocument() {
+     find: (options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number) =>
+       shared.value?.find(options, fromBlock, maxBlocks) ?? Promise.resolve({ hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true }),
+     findPlaces: (options: FastDocViewFindOptions, blocks: readonly number[]) => shared.value?.findPlaces(options, blocks) ?? Promise.resolve([]),
+-    findPlain: (find: FastDocViewPlainFind, ...range: [fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number]) => shared.value?.findPlain(find, ...range) ?? Promise.resolve({ places: [], nextBlock: -1 }),
++    findPlain: (find: FastDocViewPlainFind, ...range: [fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore]) => shared.value?.findPlain(find, ...range) ?? Promise.resolve({ places: [], nextBlock: -1 }),
+     findTexts: (fromBlock: number, maxBlocks: number, containing?: string) => shared.value?.findTexts(fromBlock, maxBlocks, containing) ?? Promise.resolve({ texts: [], marks: [], nextBlock: -1, reachedEnd: true }),
+     /** A view drawing no blocks (FastDocViewPage's editor): how it counts its edits' shapes, and its redraw from the file. */
+     attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; beforeRedraw: () => void; redrawn: () => void; flush: () => Promise<void> }) => {
+diff --git a/KitveiHakodesh/vue-frontend/src/i18n/locales/en/fastDocView.json b/KitveiHakodesh/vue-frontend/src/i18n/locales/en/fastDocView.json
+index efc12db18..48ba726b6 100644
+--- a/KitveiHakodesh/vue-frontend/src/i18n/locales/en/fastDocView.json
++++ b/KitveiHakodesh/vue-frontend/src/i18n/locales/en/fastDocView.json
+@@ -144,6 +144,7 @@
+     "replaceAll": "Replace all",
+     "replaceAllTitle": "Replace all (Ctrl+Enter)",
+     "replacedAll": "Replaced {count}",
++    "tooSlow": "The expression takes too long to search. Nothing was changed.",
+     "notTogether": "The words are not next to each other: not replaced",
+     "failed": "Replace failed"
+   },
+diff --git a/KitveiHakodesh/vue-frontend/src/i18n/locales/he/fastDocView.json b/KitveiHakodesh/vue-frontend/src/i18n/locales/he/fastDocView.json
+index bff447bba..8fb62771c 100644
+--- a/KitveiHakodesh/vue-frontend/src/i18n/locales/he/fastDocView.json
++++ b/KitveiHakodesh/vue-frontend/src/i18n/locales/he/fastDocView.json
+@@ -144,6 +144,7 @@
+     "replaceAll": "החלף הכול",
+     "replaceAllTitle": "החלף הכול (Ctrl+Enter)",
+     "replacedAll": "הוחלפו {count}",
++    "tooSlow": "חיפוש הביטוי נמשך זמן רב מדי. דבר לא השתנה.",
+     "notTogether": "המילים אינן סמוכות זו לזו, ולכן לא הוחלפו",
+     "failed": "ההחלפה נכשלה"
+   },
+diff --git a/KitveiHakodesh/vue-frontend/src/webview-host/notebooksApi.ts b/KitveiHakodesh/vue-frontend/src/webview-host/notebooksApi.ts
+index 0850d9101..0502ef8ef 100644
+--- a/KitveiHakodesh/vue-frontend/src/webview-host/notebooksApi.ts
++++ b/KitveiHakodesh/vue-frontend/src/webview-host/notebooksApi.ts
+@@ -31,6 +31,8 @@ export interface FastDocViewEditResult {
+   skippedTables: number
+   /** 'replaceMatches': how many matches were replaced (0: nothing changed, no undo step) */
+   replaced?: number
++  /** 'replacePlain': the range replaced holds no match any more (not searched again); false: it may */
++  hasNoMatchLeft?: boolean
+   /** 'replaceEach' / 'replacePlain' that kept the block count: the blocks really changed, [first, last] pairs (bounded); null: the whole range */
+   changedBlocks?: number[] | null
+   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
+@@ -110,10 +112,10 @@ export type FastDocViewEditAction =
+    */
+   | { action: 'replaceEach'; block: number; endBlock: number; places: number[]; replacements: string[] }
+   /**
+-   * the editor's own Replace All of a plain text (`query` as fastDocViewFindPlain reads it), found and replaced in one step: every match from
+-   * `offset` of paragraph `block` to `endOffset` of `endBlock` becomes `text` (no line end in it); one undo step
++   * the editor's own Replace All (`query` as fastDocViewFindPlain reads it), found and replaced in one step: every match from `offset` of paragraph
++   * `block` to `endOffset` of `endBlock` becomes `text` (no line end in it; with `isRegex` its $1, \u and the like are read, as in VS Code); one undo step
+    */
+-  | ({ action: 'replacePlain'; block: number; offset: number; endBlock: number; endOffset: number; text: string } & FastDocViewPlainFind)
++  | ({ action: 'replacePlain'; block: number; offset: number; endBlock: number; endOffset: number; text: string; preserveCase: boolean } & FastDocViewPlainFind)
+   /** a footnote (Ctrl+Alt+F) or an endnote (Ctrl+Alt+D) at `offset` of paragraph `block`: its reference and a new empty note, one undo step */
+   | { action: 'insertNote'; block: number; offset: number; noteKind?: FastDocViewNoteKind }
+   /** Word's "Footnote and Endnote" dialog, whole document: every section's notes of `noteKind` get these properties, one undo step */
+@@ -402,15 +404,23 @@ export async function fastDocViewFindTexts(documentId: string, fromBlock: number
+   return (await serviceCall<FastDocViewFindTexts>('fastDocViewFindTexts', { documentId, fromBlock, maxBlocks, containing })) ?? { texts: [], marks: [], nextBlock: -1, reachedEnd: true }
+ }
+ 
+-/** A plain text to find, inside one line; with the case aside only ASCII letters and texts of one case (vsCodeFind.ts `plain`). */
+-export interface FastDocViewPlainFind { query: string; matchCase: boolean; wholeWord: boolean }
++/** A text or an expression to find, inside one line; a text with the case aside: only ASCII letters and texts of one case (vsCodeFind.ts `inService`). */
++export interface FastDocViewPlainFind { query: string; matchCase: boolean; wholeWord: boolean; isRegex: boolean }
++/**
++ * `seesLines`: an expression sees what stands before the first place on its line, and past the last; else that part of the text is all there is.
++ * `replaceText` (with `preserveCase`): what each match becomes is told too, when it depends on the match.
++ */
++export interface FastDocViewPlainFindMore { seesLines?: boolean; replaceText?: string; preserveCase?: boolean }
+ 
+-/** The matches of one step: block and start for each, ascending; `nextBlock` -1: the end reached. */
+-export interface FastDocViewPlainMatches { places: number[]; nextBlock: number }
++/**
++ * The matches of one step: block and start for each, ascending; `nextBlock` -1: the end reached. `lengths` null: all as long as the text.
++ * `refused`: nothing was searched, for the service does not read this expression (the page does), or it takes too long.
++ */
++export interface FastDocViewPlainMatches { places: number[]; nextBlock: number; lengths?: number[] | null; texts?: string[] | null; refused?: 'FindNotRead' | 'FindTooSlow' | null }
+ 
+-/** One short step of the page's own find for a plain text, from `fromOffset` of `fromBlock` to `endOffset` of `endBlock`, at most `limit` matches (the last block's all). */
+-export async function fastDocViewFindPlain(documentId: string, find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number): Promise<FastDocViewPlainMatches> {
+-  return (await serviceCall<FastDocViewPlainMatches>('fastDocViewFindPlain', { documentId, ...find, fromBlock, fromOffset, endBlock, endOffset, limit })) ?? { places: [], nextBlock: -1 }
++/** One short step of the page's own find, from `fromOffset` of `fromBlock` to `endOffset` of `endBlock`, at most `limit` matches (the last block's all). */
++export async function fastDocViewFindPlain(documentId: string, find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore): Promise<FastDocViewPlainMatches> {
++  return (await serviceCall<FastDocViewPlainMatches>('fastDocViewFindPlain', { documentId, ...find, ...more, fromBlock, fromOffset, endBlock, endOffset, limit })) ?? { places: [], nextBlock: -1 }
+ }
+ 
+ /** Where a find's matches are in the paragraphs `blocks` (the shown rows, 500 at most): the matches fastDocViewFind counts. */

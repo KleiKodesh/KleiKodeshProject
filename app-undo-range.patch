@@ -1,0 +1,646 @@
+# branch undo-next base 0fb1aef3e45375bfe0ddf493ddb2f7ccb7c28b43
+diff --git a/.github/workflows/notebook-live.yml b/.github/workflows/notebook-live.yml
+index 838f801d1..0f04cff37 100644
+--- a/.github/workflows/notebook-live.yml
++++ b/.github/workflows/notebook-live.yml
+@@ -28,6 +28,10 @@ on:
+         description: 'With only_command_speed: only the commands this regular expression matches (to look at one command)'
+         type: string
+         default: ''
++      only_view_switch:
++        description: 'Only: a long document switched from the Pages view to the continuous view while its pages are laid out, no blank rows'
++        type: boolean
++        default: false
+       repeat_check:
+         description: 'Diagnostics: the notebook checks whose name matches this regular expression run eight times (a failure that comes and goes)'
+         type: string
+@@ -100,7 +104,7 @@ jobs:
+           COMMAND_SPEED_ONLY: ${{ inputs.command_speed_filter }}
+         shell: pwsh
+         run: |
+-          node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_command_speed && format('--command-speed {0} --monaco {1}/monaco-command-speed.json --profile unused', inputs.only_command_speed, runner.temp) || inputs.only_replace_speed && format('--replace-speed ../FastDocView/samples/dor-hamelaktim-shabbat.docx --profile {0}/replace.cpuprofile', runner.temp) || inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
++          node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_command_speed && format('--command-speed {0} --monaco {1}/monaco-command-speed.json --profile unused', inputs.only_command_speed, runner.temp) || inputs.only_replace_speed && format('--replace-speed ../FastDocView/samples/dor-hamelaktim-shabbat.docx --profile {0}/replace.cpuprofile', runner.temp) || inputs.only_view_switch && '--view-switch' || inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
+           exit $LASTEXITCODE
+ 
+       # Monaco on the same runner, same text, same Replace All, undo, redo: its numbers beside ours
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 887a157cf..0cf96149c 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -79,6 +79,17 @@ list into memory to then serve windows from it - that is NOT lazy loading, do no
+ Small metadata (counts, ids) may be fetched when needed, but nothing may rely on holding the whole
+ data set. If a full read is truly unavoidable for one feature (e.g. a search), say so plainly up front.
+ 
++# Data as MS Word, everything else as LibreOffice (VITAL CANON, user 2026-12-23)
++
++- The goal: the user edits a document in MS Word and in our app, back and forth, and feels no real difference.
++- That is a rule about DATA: what Word wrote in the .docx is kept, and what we write is what Word writes and
++  expects, saved in the .docx itself (track changes included). Checked in real Word in CI, both ways.
++- Everything else (what a formatting or document command does, layout, lists, tables, views) goes by
++  LibreOffice's actual code, read, never remembered (below).
++- VS Code / Monaco stays the model for instant windowed rendering, editing and speed (below).
++- Not a difference to fix: commands the user left off the ribbon on purpose because they are elsewhere
++  (search and replace, copy and paste, side bar and tab strip buttons).
++
+ # Two sources of truth: VS Code and LibreOffice (VITAL CANON, user 2026-12-21)
+ 
+ - Why: LibreOffice is a real, fully featured paged layout editor like Word; VS Code has the windowed
+@@ -87,7 +98,8 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
+ - Every editor, viewer, layout or docx change, and anything else where VS Code or LibreOffice has an
+   answer, is checked against the REAL source, read in full along the whole path, BEFORE design or
+   code: VS Code (github.com/microsoft/vscode) for editing, rendering and speed; LibreOffice
+-  (github.com/LibreOffice/core, sw/...) for pages, layout, docx and Word semantics.
++  (github.com/LibreOffice/core, sw/...) for pages, layout, docx handling and
++  what commands do; what is saved in the file follows Word (above).
+   Never from memory or a guess; cite file:function in code comments and reports.
+ - Every session follows this unreminded: each subagent brief states it, and each QA review treats a
+   citation not actually read in this session as a finding.
+diff --git a/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewOpenDocuments.Editing.cs b/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewOpenDocuments.Editing.cs
+index 657c48967..6ea9234f1 100644
+--- a/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewOpenDocuments.Editing.cs
++++ b/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewOpenDocuments.Editing.cs
+@@ -45,6 +45,10 @@ public sealed class FastDocViewEditArgs
+     public string? Text { get; set; }
+     /// <summary>"text": the typing goes on (same kind of edit as the last, same paragraph): one undo step takes both back.</summary>
+     public bool ContinuesUndoStep { get; set; }
++    /// <summary>The page has not drawn this edit itself: the blocks it changed come drawn with the reply (<see cref="FastDocViewEditResult.DrawnBlocks"/>).</summary>
++    public bool ReturnsBlocks { get; set; }
++    /// <summary>With <see cref="ReturnsBlocks"/>, on an edit that has a block: the last block it changes, as numbered before it ("undo" / "redo" tell their own).</summary>
++    public int LastBlock { get; set; } = -1;
+     /// <summary>"undo" / "redo": how many steps at once (a step picked in the undo list); 0: one.</summary>
+     public int Steps { get; set; }
+     /// <summary>"replace": where the range ends.</summary>
+@@ -439,6 +443,14 @@ public sealed class FastDocViewEditResult
+     /// <summary>"undo" / "redo": the block ranges the steps changed, in the order they were made (empty: nothing to undo), told as an edit's own
+     /// is (VS Code textModel.ts _applyUndo -> _doApplyEdits); null on any other action.</summary>
+     public FastDocViewBlocksChange[]? BlocksChanged { get; set; }
++    /// <summary>
++    /// With <see cref="FastDocViewEditArgs.ReturnsBlocks"/>: the changed blocks as they are drawn now, so the page shows them without asking
++    /// again (VS Code draws an undo in the frame of its key: the model is in the page). Null: more than <see cref="FastDocViewOpenDocuments.MaxBlocksInEditReply"/>,
++    /// or in several places - the page asks for those it shows.
++    /// </summary>
++    public List<FastDocViewBlock>? DrawnBlocks { get; set; }
++    /// <summary>With <see cref="DrawnBlocks"/>, on "undo" / "redo": the text of <see cref="CaretBlock"/> as edits count its places (null: not a text the editor types in).</summary>
++    public string? CaretText { get; set; }
+     /// <summary>"paragraph" with indent steps: the range holds a list item (changed, or at its first / last level already).</summary>
+     public bool HasListItem { get; set; }
+     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
+@@ -652,6 +664,39 @@ public sealed partial class FastDocViewOpenDocuments
+     /// <summary>The live test's timing log (notebook-live.yml sets it): each edit's stages in the service, on the service's stderr.</summary>
+     private static readonly bool LogsEditTimings = Environment.GetEnvironmentVariable("KH_EDIT_TIMINGS") == "1";
+ 
++    /// <summary>The most changed blocks an edit's reply carries: about a screen of short paragraphs. The rest the page asks for as it shows them.</summary>
++    public const int MaxBlocksInEditReply = 32;
++
++    /// <summary>The blocks the edit just made changed, drawn, and an undo's / redo's caret text. The edit is made already: a failure to draw is not
++    /// the edit's - the page asks for the blocks as before, and is told then.</summary>
++    private static (List<FastDocViewBlock>? Blocks, string? CaretText) DrawnAfter(DocxWindowedDocument document, FastDocViewEditArgs args, List<DocxBlocksChange> undone, int countBefore, int caret)
++    {
++        bool isHistory = args.Action is "undo" or "redo";
++        int first, last;
++        if (isHistory)
++        {
++            if (undone is not [{ IsWhole: false } one]) return default;
++            (first, last) = (one.First, one.NewLast);
++        }
++        else (first, last) = (args.Block, args.LastBlock < 0 ? -1 : args.LastBlock + document.BlockCount - countBefore);
++        if (first < 0 || last < first || last >= document.BlockCount || last - first >= MaxBlocksInEditReply) return default;
++        try
++        {
++            string? text = null;
++            if (isHistory && caret >= first && caret <= last)
++            {
++                try { text = document.ParagraphText(caret); }
++                catch (DocxEditRefusedException) { }        // a table the editor does not model: the page asks, and is told why
++            }
++            return (BlocksOf(document, first, last - first + 1), text);
++        }
++        catch (Exception exception)
++        {
++            Console.Error.WriteLine($"[fast-doc-view] drawing the blocks of an edit ({args.Action}, blocks {first}-{last}) failed; the page asks for them: {exception}");
++            return default;
++        }
++    }
++
+     private FastDocViewEditResult ApplyEditActionCore(FastDocViewEditArgs args)
+     {
+         var total = System.Diagnostics.Stopwatch.StartNew();
+@@ -668,7 +713,7 @@ public sealed partial class FastDocViewOpenDocuments
+             // the timing log only: whether a one-step undo / redo takes back a Replace All, and the block count before it
+             bool replaceStep = LogsEditTimings && (args.Action is "replacePlain" or "replaceEach"
+                 || args.Action is "undo" or "redo" && args.Steps <= 1 && (args.Action == "undo" ? docx.EditSteps(1).Undo : docx.EditSteps(1).Redo) is [{ Kind: DocxEditStepKind.Replace }]);
+-            int countBefore = replaceStep ? docx.BlockCount : -1;
++            int countBefore = replaceStep || args.ReturnsBlocks ? docx.BlockCount : -1;
+             switch (args.Action)
+             {
+                 case "start":
+@@ -868,8 +913,10 @@ public sealed partial class FastDocViewOpenDocuments
+             // why the page lays out a whole range after a Replace All (or its undo / redo, journal-replayed steps alike): no block list told
+             if (replaceStep && told is null && (args.Action is "undo" or "redo" ? caret >= 0 : outcome.Changed))
+                 Console.Error.WriteLine($"[edit-timing] service {args.Action}: no changed blocks told ({(docx.BlockCount != countBefore ? $"paragraphs added or removed: {countBefore} -> {docx.BlockCount}" : args.Action is "undo" or "redo" ? $"the step holds no block list (it changed more than {DocxEditOutcome.MaxChangedBlockRanges} block ranges)" : $"more than {DocxEditOutcome.MaxChangedBlockRanges} changed block ranges")}): the page lays out the whole range");
++            (List<FastDocViewBlock>? drawnBlocks, string? caretText) = args.ReturnsBlocks ? DrawnAfter(docx, args, undone, countBefore, caret) : default;
+             return new FastDocViewEditResult
+             {
++                DrawnBlocks = drawnBlocks, CaretText = caretText,
+                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
+                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
+                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
+diff --git a/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewOpenDocuments.cs b/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewOpenDocuments.cs
+index 02425109a..45633d557 100644
+--- a/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewOpenDocuments.cs
++++ b/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewOpenDocuments.cs
+@@ -138,22 +138,24 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
+     }
+ 
+     public List<FastDocViewBlock> Blocks(string documentId, int first, int count) =>
+-        Use(documentId, document =>
++        Use(documentId, document => BlocksOf(document, first, count));
++
++    private static List<FastDocViewBlock> BlocksOf(IWordWindowedDocument document, int first, int count)
++    {
++        int start = Math.Max(0, first);
++        int clampedCount = Math.Clamp(count, 0, MaxBlocksPerRequest);
++        var blocks = new List<FastDocViewBlock>(clampedCount);
++        foreach (WordDocumentBlockHtml block in document.RenderBlocksForDisplay(start, clampedCount, withNoteBodies: false))
+         {
+-            int start = Math.Max(0, first);
+-            int clampedCount = Math.Clamp(count, 0, MaxBlocksPerRequest);
+-            var blocks = new List<FastDocViewBlock>(clampedCount);
+-            foreach (WordDocumentBlockHtml block in document.RenderBlocksForDisplay(start, clampedCount, withNoteBodies: false))
+-            {
+-                // The notes' KEYS only (kind, number, label): the page reads note HTML through its notes cache (Notes), shared
+-                // by the notes pane, the reference tooltip and the Pages view - never sent twice.
+-                var notes = new List<FastDocViewNote>(block.Notes.Count);
+-                foreach (WordDocumentNoteHtml note in block.Notes)
+-                    notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Provisional = note.IsProvisional });
+-                blocks.Add(new FastDocViewBlock { Index = block.BlockIndex, Kind = BlockKindName(block.Kind), Html = block.Html, Notes = notes, Provisional = block.IsProvisional });
+-            }
+-            return blocks;
+-        });
++            // The notes' KEYS only (kind, number, label): the page reads note HTML through its notes cache (Notes), shared
++            // by the notes pane, the reference tooltip and the Pages view - never sent twice.
++            var notes = new List<FastDocViewNote>(block.Notes.Count);
++            foreach (WordDocumentNoteHtml note in block.Notes)
++                notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Provisional = note.IsProvisional });
++            blocks.Add(new FastDocViewBlock { Index = block.BlockIndex, Kind = BlockKindName(block.Kind), Html = block.Html, Notes = notes, Provisional = block.IsProvisional });
++        }
++        return blocks;
++    }
+ 
+     /// <summary>Notes [first, first + count) of the document's note references (body order) - the notes pane's own
+     /// windows over every note, each note read on its own (never the notes part); clamped to the notes known so far.</summary>
+diff --git a/KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/FastDocViewNotebookStartCheck.cs b/KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/FastDocViewNotebookStartCheck.cs
+index b37116d11..9cb41976f 100644
+--- a/KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/FastDocViewNotebookStartCheck.cs
++++ b/KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/FastDocViewNotebookStartCheck.cs
+@@ -172,6 +172,28 @@ public static class FastDocViewNotebookStartCheck
+         FastDocViewEditResult enters = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo", Steps = 2 });
+         Expect(enters.BlockCount == 301 && enters.BlocksChanged is [{ First: 200, OldLast: 201, NewLast: 200 }, { First: 20, OldLast: 21, NewLast: 20 }],
+                $"two Enters undone at once: two ranges ({string.Join(" ", enters.BlocksChanged?.Select(one => $"{one.First}-{one.OldLast}>{one.NewLast}") ?? [])})");
++        // the changed blocks drawn with the reply: the same as asked for after it
++        FastDocViewEditResult Drawn(string action, int block = 0, int offset = 0, int endBlock = 0, int endOffset = 0, int last = -1, int steps = 0) =>
++            documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = action, Block = block, Offset = offset, EndBlock = endBlock, EndOffset = endOffset,
++                                                     Bold = action == "format" ? true : null, Steps = steps, ReturnsBlocks = true, LastBlock = last });
++        void SameAsAsked(FastDocViewEditResult result, int first, int count, string what)
++        {
++            List<FastDocViewBlock> asked = documents.Blocks(opened.DocumentId, first, count);
++            Expect(result.DrawnBlocks is { } drawn && drawn.Select(one => (one.Index, one.Kind, one.Html)).SequenceEqual(asked.Select(one => (one.Index, one.Kind, one.Html))),
++                   $"{what}: blocks {first}-{first + count - 1} come with the reply ({result.DrawnBlocks?.Count ?? -1})");
++        }
++        SameAsAsked(Drawn("format", 5, 0, 6, 3, last: 6), 5, 2, "bold over two paragraphs");
++        FastDocViewEditResult boldUndone = Drawn("undo");
++        SameAsAsked(boldUndone, 5, 2, "its undo");
++        Expect(boldUndone.CaretText == TextOf(boldUndone.CaretBlock), $"with the caret's paragraph ({boldUndone.CaretText})");
++        SameAsAsked(Drawn("split", 20, 2, last: 20), 20, 2, "Enter: the two paragraphs");
++        SameAsAsked(Drawn("undo"), 20, 1, "its undo: the one");
++        FastDocViewEditResult wide = Drawn("format", 30, 0, 90, 2, last: 90);
++        Expect(wide.DrawnBlocks is null && wide.CaretBlock == 30, "bold over 61 paragraphs: made, no blocks in the reply");
++        Expect(Drawn("undo").DrawnBlocks is null, "nor in its undo's");
++        foreach (int block in new[] { 20, 200 }) documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "split", Block = block, Offset = 2 });
++        Expect(Drawn("undo", steps: 2).DrawnBlocks is null, "two places undone at once: none in the reply");
++        Expect(documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "redo" }).DrawnBlocks is null, "not asked for: not sent");
+         Console.WriteLine(failures == 0 ? "Replace All undo / redo selftest: all ok" : $"Replace All undo / redo selftest: {failures} FAILED");
+         return failures == 0 ? 0 : 1;
+     }
+diff --git a/KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md b/KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md
+index bd8002f10..855830749 100644
+--- a/KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md
++++ b/KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md
+@@ -15,8 +15,8 @@ VS Code-grade performance.
+    and says plainly which bodies were only skimmed.
+ 3. The ONLY two allowed differences from VS Code:
+    a) our docx block/paragraph index instead of VS Code's line index (block counts instead of line-feed counts);
+-   b) a rich-text editor like MS Word (docx formatting, footnotes, pages), not a code editor. For Word
+-      semantics follow Word; where Word's rule is unknown, read LibreOffice's source (sw/...) and cite it.
++   b) a rich-text editor like MS Word (docx formatting, footnotes, pages), not a code editor. What is
++      in the file follows Word; everything else follows LibreOffice's source (sw/...), read and cited (dogma 11).
+ 4. Windowed / lazy ALL THE WAY DOWN: UI, service AND storage read. Never load the whole document into memory or
+    into the page to serve windows from it. If a full read is truly unavoidable, say so up front.
+ 5. Edits are LOCAL: change, re-index and redraw only where the edit happened. Never rescan/redraw/re-read the
+@@ -28,7 +28,7 @@ VS Code-grade performance.
+ 8. No hacks (user, 2026-12-17): good, solid code. Where the result is not up to par, research more. When VS Code's source has no
+    solution, look for it in LibreOffice's source the same way (file and function read, not remembered).
+ 9. CANON (user, 2026-12-20): ALWAYS check the source code - VS Code's, and LibreOffice's whenever relevant (pages, layout,
+-   Word semantics where Word's rule is unknown, anything VS Code has no answer for) - BEFORE any design or code change, never after it and never
++   what formatting and document commands do, anything VS Code has no answer for) - BEFORE any design or code change, never after it and never
+    from memory. Read the real files in full (not skimmed) along the whole path the change touches, and write the
+    side-by-side table (their function next to ours, each difference with its reason) into the NOTES.md of the area
+    changed. A change, a subagent brief or a report without that reading is not done. On the path the change touches
+@@ -36,12 +36,17 @@ VS Code-grade performance.
+ 10. CANON (user, 2026-12-20), part of difference 3b: docx fidelity with MS Word, BOTH ways, for every FastDocView / notebook (booknotes) editing
+    feature. (a) What we write shows the same in MS Word: only standard OOXML (ECMA-376, Word's behaviour per [MS-OI29500]),
+    schema element order kept, every part / attribute / child we did not edit copied unchanged (inside an edited part, elements we did not edit kept as written); Word opens it without
+-   repair. (b) What Word writes we read and show as Word does, and keep on save everything Word wrote, including the parts we do not show or support. Each feature: a CI check against the
++   repair. (b) What Word writes we read in full, show by LibreOffice's rules (dogma 11), and keep on save everything Word wrote, including the parts we do not show or support. Each feature: a CI check against the
+    ECMA-376 schema, a read-back of the saved values (LibreOffice headless), harness tests on docx files saved by Word, and
+    the "Word opens without repair" check in real MS Word. Word runs in GitHub Actions (windows runner, installed by the
+    Office Deployment Tool, not activated: no license is needed to drive it by COM; see docx-package-save.yml), so every
+    feature IS checked in Word; "not checked in Word" only for a step that truly could not run. A LibreOffice read-back is not proof of Word fidelity; where they differ, Word wins (3b).
+    Applies to existing features too: auditing them is a queued task (handoff, task 9).
++11. CANON (user, 2026-12-23): DATA AS MS WORD, EVERYTHING ELSE AS LIBREOFFICE. The user edits the same document in Word and
++    in our app, back and forth, and feels no real difference. That is a rule about data: what Word wrote is kept, what we
++    write is what Word writes and expects, in the .docx itself (track changes included; dogma 10 is how it is checked).
++    Everything else (what a formatting or document command does, layout, lists, tables, views) goes by LibreOffice's actual code, read and
++    cited. VS Code / Monaco stays the model for instant windowed rendering, editing and speed (dogma 1, 4-6).
+ 
+ ## Standing rules
+ 
+@@ -143,7 +148,7 @@ our windowed on-disk index.
+    blockNoteReferences; find 879 ms / Replace All 1.78 s (was 0.5-0.8 s / 1.1 s) - measure and fix.
+ 3. Select-all bold under 150 ms on 50k paragraphs, the VS Code way.
+ 4. Word-ribbon roadmap: every MS Word ribbon button, tab by tab, Home first. Everyday authoring first; page
+-   setup is everyday (now); print, word count, links, TOC, comments, track changes much later.
++   setup is everyday (now); print, word count, links, TOC, comments much later; track changes now (user, 2026-12-23).
+    - Home: Clipboard (cut/copy/paste, paste options keep/merge/text only, rich paste from Word and the web
+      converted to docx - the browser never pastes by itself, format painter); Font (font, size, grow/shrink,
+      change case, clear formatting, B/I/U + underline styles, strikethrough, sub/superscript, highlight, font
+diff --git a/KitveiHakodesh/vue-frontend/e2e-hosted/run-hosted-rig.mjs b/KitveiHakodesh/vue-frontend/e2e-hosted/run-hosted-rig.mjs
+index aee5110e4..06aa697e3 100644
+--- a/KitveiHakodesh/vue-frontend/e2e-hosted/run-hosted-rig.mjs
++++ b/KitveiHakodesh/vue-frontend/e2e-hosted/run-hosted-rig.mjs
+@@ -33,6 +33,7 @@ import { runNotebookChecks } from './notebook-scenario.mjs'
+ import { fileEditingScenario } from './file-editing-scenario.mjs'
+ import { runReplaceSpeed } from './replace-speed-scenario.mjs'
+ import { runCommandSpeed } from './command-speed-scenario.mjs'
++import { runViewSwitch } from './view-switch-scenario.mjs'
+ import { runUserSpaceChecks, runServiceBannerChecks, cleanupSetupStub } from './userspace-scenario.mjs'
+ import { runSemanticChecks } from './semantic-scenario.mjs'
+ import { runPdfGlyphDesktopChecks } from './pdf-glyph/pdf-glyph-desktop.mjs'
+@@ -78,11 +79,13 @@ const pdfGlyphDir = pdfGlyphOpt && path.resolve(pdfGlyphOpt)
+ // --replace-speed <file.docx> [--find <text> --replace <text>] [--profile <file.cpuprofile>]: Replace All, undo, redo timed (replace-speed-scenario.mjs)
+ const replaceSpeed = option('--replace-speed', null)
+ if (flag('--replace-speed') && !replaceSpeed) throw new Error('--replace-speed needs a .docx')
++// --view-switch: Pages to continuous while the pages are laid out, no blank rows (view-switch-scenario.mjs)
++const viewSwitch = flag('--view-switch')
+ // --semantic [--query <text>]: search by meaning as a new user meets it (semantic-scenario.mjs; the workflow lays out the library)
+ const semantic = flag('--semantic')
+ // --command-speed <flow|pages>-<start|middle|end> --monaco <results.json>: every small command timed beside Monaco's (command-speed-scenario.mjs)
+ const commandSpeed = option('--command-speed', null)
+-const noFileLaunch = !!commandSpeed || semantic || !!replaceSpeed || notebook || fileEditing || userspace || !!pdfGlyphDir
++const noFileLaunch = !!commandSpeed || semantic || viewSwitch || !!replaceSpeed || notebook || fileEditing || userspace || !!pdfGlyphDir
+ // --require-all: a check that could not run here (NOT-CHECKED) fails the run (CI: every check must run)
+ const requireAll = flag('--require-all')
+ const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
+@@ -462,6 +465,7 @@ async function main() {
+   const ownFiles = fileEditing ? fileEditingScenario({ check, waitFor, root, frontendDir, dataDir: serviceBuildDir }) : null
+   await attachAndRun(port, async (page, consoleErrors) => {
+     if (replaceSpeed) await runReplaceSpeed({ page, check, waitFor, root, log, doc: path.resolve(replaceSpeed), find: option('--find', 'שבת'), replace: option('--replace', 'קקק'), profileTo: option('--profile', null) })
++    else if (viewSwitch) await runViewSwitch({ page, check, waitFor, root, log })
+     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
+     else if (commandSpeed) await runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part: commandSpeed, monacoResults: path.resolve(option('--monaco', 'monaco-command-speed.json')) })
+     else if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log })
+@@ -564,7 +568,7 @@ async function attachAndRun(port, run) {
+     page.on('console', (m) => { if (m.type() === 'error') { const at = m.location(); consoleErrors.push(m.text() + (at?.url ? `  @ ${at.url}:${at.lineNumber}` : '')) } })
+     page.on('pageerror', (e) => consoleErrors.push(e.stack || String(e)))
+     // the notebook run prints the whole page console into the log
+-    if (replaceSpeed || commandSpeed || semantic || notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
++    if (replaceSpeed || viewSwitch || commandSpeed || semantic || notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
+     await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
+     // a fresh profile shows the first-run wizard over everything: seed the two settings it checks
+     // (settingsStore app.setupDone / app.termsAccepted under the persistence prefix) and reload once
+diff --git a/KitveiHakodesh/vue-frontend/e2e-hosted/view-switch-scenario.mjs b/KitveiHakodesh/vue-frontend/e2e-hosted/view-switch-scenario.mjs
+new file mode 100644
+index 000000000..5be7cab31
+--- /dev/null
++++ b/KitveiHakodesh/vue-frontend/e2e-hosted/view-switch-scenario.mjs
+@@ -0,0 +1,95 @@
++/**
++ * `--view-switch` scenario of the hosted rig: a long document READ (not edited) in the real desktop host, switched
++ * from the Pages view to the continuous view while the pages are still laid out, at many places and moments. Every mounted
++ * row must show its paragraph: rows whose blocks were thrown out of the cache before they were mounted stayed blank for good.
++ */
++import fs from 'node:fs'
++import path from 'node:path'
++import { writeDocxParts } from './notebook-scenario.mjs'
++
++const PARAGRAPHS = 50_000
++/** Short paragraphs, so a page and every read of the layout hold many of them. */
++function writeDocument(file, scratch) {
++  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
++  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
++  const body = Array.from({ length: PARAGRAPHS }, (_, i) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>שורה ${i} של טקסט רגיל לבדיקה</w:t></w:r></w:p>`).join('')
++  writeDocxParts(file, {
++    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
++    '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`,
++    'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
++  }, scratch)
++}
++
++/** Ms from the jump in the Pages view, or from the return to the tab, to the switch: the pages' reads are then at different points. */
++const DELAYS = [0, 30, 60, 100, 200, 400, 800, 1500]
++const PLACES = [0.1, 0.35, 0.5, 0.8]
++
++export async function runViewSwitch({ page, check, waitFor, root, log }) {
++  const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
++  const file = path.join(root, 'view-switch.docx')
++  const scratch = path.join(root, 'view-switch-scratch')
++  fs.mkdirSync(scratch, { recursive: true })
++  writeDocument(file, scratch)
++  await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
++  /** The continuous view's mounted rows, and those of them without their paragraph. */
++  const rows = () => page.evaluate(() => {
++    const all = [...document.querySelectorAll('.fast-doc-view-scroller .windowed-scroller-row')].filter((row) => !row.closest('.pinned-out-of-window'))
++    const blank = all.map((row, i) => (row.childElementCount === 0 ? i : -1)).filter((i) => i >= 0)
++    const { start } = window.__fastDocViewTest.state().renderedRange
++    return { mounted: all.length, blank: blank.map((i) => start + i) }
++  })
++
++  await check('view switch: a long document open in the Pages view', async () => {
++    await page.evaluate((p) => {
++      const name = p.split(/[\\/]/).pop()
++      window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p })
++    }, file)
++    await waitFor('the text', async () => ((await state())?.blockCount ?? 0) > 0, 90_000)
++    await waitFor('the index', async () => (await state()).isIndexComplete, 120_000)
++    await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
++    await waitFor('pages', () => page.evaluate(() => !!document.querySelector('.paged-page')), 60_000)
++    return `${(await state()).blockCount} blocks`
++  }, 300_000)
++
++  await check('view switch: Pages to continuous while the pages are laid out leaves no blank rows', async () => {
++    const { blockCount } = await state()
++    const faults = []
++    let rounds = 0, mounted = 0
++    for (const how of ['jump', 'return']) for (const place of PLACES) for (const delay of DELAYS) {
++      await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
++      await waitFor('pages', () => page.evaluate(() => !!document.querySelector('.paged-page')), 60_000)
++      // the jump is not awaited: a reader switches whenever they like
++      const block = Math.floor(blockCount * place) + rounds * 37
++      await page.evaluate((b) => { void window.__fastDocViewTest.scrollToBlock(b) }, block)
++      if (how === 'return') {
++        // another tab and back: the page comes up anew at the saved place, and lays the document out again
++        await page.waitForTimeout(1_500)
++        await page.evaluate(() => window.__khTest.tabStore.openTab({ route: '/user-space', title: 'x' }))
++        await waitFor('the document left', () => page.evaluate(() => !document.querySelector('.paged-page')), 30_000)
++        await page.evaluate((p) => { const { tabStore } = window.__khTest; tabStore.activeTabId = tabStore.tabs.find((one) => one.localFilePath === p).id }, file)
++        await waitFor('the document shown again', async () => (await state())?.isIndexComplete, 60_000)
++      }
++      await page.waitForTimeout(delay)
++      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
++      await waitFor('rows', async () => (await rows()).mounted > 0, 30_000)
++      // blank for a moment is loading; blank after two seconds, with nothing asked any more, is for good
++      const isWhole = () => rows().then((r) => r.mounted > 0 && r.blank.length === 0)
++      await waitFor('no blank rows', isWhole, 2_000).catch(() => {})
++      await page.waitForTimeout(300)
++      const seen = await rows()
++      rounds++
++      mounted += seen.mounted
++      if (seen.blank.length) {
++        const { renderedRange, firstVisible, cachedBlocks } = await state()
++        faults.push(`block ${block}, ${how}, after ${delay} ms: ${seen.blank.length} of ${seen.mounted} rows blank (${seen.blank[0]}..${seen.blank.at(-1)})`)
++        log(`BLANK ${faults.at(-1)} ${JSON.stringify({ renderedRange, firstVisible, cachedBlocks })}`)
++        if (faults.length === 1 && process.env.NOTEBOOK_ARTIFACTS) {
++          fs.mkdirSync(process.env.NOTEBOOK_ARTIFACTS, { recursive: true })
++          await page.screenshot({ path: path.join(process.env.NOTEBOOK_ARTIFACTS, 'view-switch-blank.png') })
++        }
++      }
++    }
++    if (faults.length) throw new Error(`${faults.length} of ${rounds} switches left blank rows; the first: ${faults[0]}`)
++    return `${rounds} switches, ${mounted} rows read, none blank`
++  }, 900_000)
++}
+diff --git a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/fastDocViewSharedOpens.ts b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/fastDocViewSharedOpens.ts
+index 056d5d27b..cc0c27298 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/fastDocViewSharedOpens.ts
++++ b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/fastDocViewSharedOpens.ts
+@@ -1,4 +1,4 @@
+-import type { FastDocViewApi, FastDocViewScanState, FastDocViewSection, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
++import type { FastDocViewApi, FastDocViewBlock, FastDocViewScanState, FastDocViewSection, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
+ import { fastDocViewFileKey } from './fastDocViewFileKey'
+ import { logged } from '@/utils/errorLog'
+ 
+@@ -46,7 +46,8 @@ export type FastDocViewContentChange =
+   /** `renumbersLists`: list items changed (a level, a list): the blocks after may show other numbers, though none moved */
+   /** `renumbersFrom`: the same, from this block on (an undo tells where) */
+   /** `changedBlocks`: an edit in place (the count kept) - the blocks it really changed, [first, last] pairs ascending (bounded). */
+-  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number; changedBlocks?: readonly number[] }
++  /** `drawnBlocks`: every block of [first, newLast] as the file has it now (it came with the edit's reply): shown without a fetch. */
++  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number; changedBlocks?: readonly number[]; drawnBlocks?: readonly FastDocViewBlock[] }
+   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
+   | { kind: 'all'; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; drawnShift?: number }
+ 
+diff --git a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewDocument.test.ts b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewDocument.test.ts
+index 4a44ec40c..e90b2d0d6 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewDocument.test.ts
++++ b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewDocument.test.ts
+@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
+ import { effectScope, shallowRef } from 'vue'
+ import { useFastDocViewDocument, FAST_DOC_VIEW_SCAN_RETRY_DELAYS_MS } from './useFastDocViewDocument'
+ import { useFastDocViewNotes } from './useFastDocViewNotes'
++import { acquireSharedOpen } from './fastDocViewSharedOpens'
+ import { FastDocViewBlockCache } from './fastDocViewBlockCache'
+ import {
+   FAST_DOC_VIEW_SOURCE_CHANGED,
+@@ -97,6 +98,29 @@ describe('FastDocViewBlockCache', () => {
+ })
+ 
+ describe('useFastDocViewDocument', () => {
++  it('the blocks that come with an edit are shown without a fetch, except the one the editor holds', async () => {
++    const { api, calls } = fakeApi(100)
++    const scope = effectScope()
++    const document = scope.run(() => useFastDocViewDocument({ api, isBlockHeld: (index) => index === 12 }))!
++    await document.open('C:/drawn.docx')
++    await document.ensureRange(0, 40)
++    await flush()
++    const other = await acquireSharedOpen(api, 'C:/drawn.docx', 'other')      // the notebook's hold: it tells the edits
++    const asked = () => calls.filter((call) => call.op === 'blocks').length
++    const drawn = (index: number) => ({ ...block(index), html: `<p>new ${index}</p>` })
++    const before = asked()
++    other.noteContentChanged({ kind: 'blocks', first: 10, oldLast: 12, newLast: 12, drawnBlocks: [drawn(10), drawn(11), drawn(12)] })
++    expect([10, 11, 12].map((index) => document.isBlockFresh(index))).toEqual([true, true, false])
++    expect(document.blockAt(10)?.html).toBe('<p>new 10</p>')
++    expect((await document.readBlocks(10, 2)).map((one) => one.html)).toEqual(['<p>new 10</p>', '<p>new 11</p>'])
++    expect(asked()).toBe(before)
++    // blocks that are not the range's are never stored
++    other.noteContentChanged({ kind: 'blocks', first: 20, oldLast: 21, newLast: 21, drawnBlocks: [drawn(20)] })
++    expect(document.isBlockFresh(20)).toBe(false)
++    await other.release()
++    scope.stop()
++  })
++
+   it('cancels a running open in the service when another file opens or the page goes away', async () => {
+     const { api } = fakeApi(100)
+     const opens: { path: string; openId: string; resolve: () => void }[] = []
+diff --git a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewDocument.ts b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewDocument.ts
+index 2bc44ed8b..a5a02c019 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewDocument.ts
++++ b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewDocument.ts
+@@ -372,6 +372,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
+       // a changed count has every later block drawn again anyway
+       const renumbersFrom = change.newLast !== change.oldLast ? undefined : change.renumbersFrom ?? (change.renumbersLists ? change.newLast + 1 : undefined)
+       if (change.newLast !== change.oldLast || renumbersFrom !== undefined) markStaleFrom(renumbersFrom ?? change.newLast + 1)
++      storeDrawn(change)
+       blockCount.value = held.summary.blockCount + localDelta
+       for (const listener of [...spliceListeners]) listener(change.first, change.oldLast, change.newLast, change.madeBy === origin)
+       refetchVersion.value++
+@@ -384,6 +385,17 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
+     loadOutlineSoon().catch((error) => console.error('[FastDocView] loading the outline after an edit failed', error))
+   }
+ 
++  /**
++   * The blocks that came with an edit's reply, as a fetch would store them (fetchRequest): not while an Enter or a join drawn here
++   * is not in the file yet (numbered otherwise), nor over a block the editor holds. Those stay stale, fetched when asked.
++   */
++  function storeDrawn(change: Extract<FastDocViewContentChange, { kind: 'blocks' }>) {
++    const drawn = change.drawnBlocks
++    if (!drawn || unacknowledgedDraws > 0 || drawn.length !== change.newLast - change.first + 1 || drawn.some((block, i) => block.index !== change.first + i)) return
++    const held = options.isBlockHeld
++    cache.store(held ? drawn.filter((block) => !(held(block.index) && cache.has(block.index))) : drawn, [change.first, change.newLast + 1], retainedRanges())
++  }
++
+   /** Editing mode: every block shown is fetched from the file again (a drawn edit failed); the rows keep their drawing meanwhile. */
+   function redrawFromFile() {
+     if (!summary.value) return
+diff --git a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewEditor.ts b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewEditor.ts
+index b4a1e8725..ec88abaf1 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewEditor.ts
++++ b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewEditor.ts
+@@ -259,7 +259,7 @@ export function useFastDocViewEditor(options: {
+     const before = count()
+     switch (action.action) {
+       // a note: its paragraph's page alone (the endnotes after the text are drawn again by notesChanged)
+-      case 'text': case 'split': case 'insertTable': case 'splitCell': case 'note': return { before, last: action.block }
++      case 'text': case 'split': case 'insertTable': case 'splitCell': case 'note': case 'insertNote': case 'deleteNote': return { before, last: action.block }
+       // a table deleted (its last rows or columns too): the block after takes its place
+       case 'table': return { before, last: action.command.startsWith('delete') ? Math.min(action.block + 1, before - 1) : action.block }
+       case 'replace': case 'format': case 'style': case 'createStyle': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': case 'replaceEach': case 'replacePlain': return { before, last: action.endBlock }
+diff --git a/KitveiHakodesh/vue-frontend/src/features/notebooks/useNotebookDocument.ts b/KitveiHakodesh/vue-frontend/src/features/notebooks/useNotebookDocument.ts
+index 93b622904..0e63f4b7f 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/notebooks/useNotebookDocument.ts
++++ b/KitveiHakodesh/vue-frontend/src/features/notebooks/useNotebookDocument.ts
+@@ -587,7 +587,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
+     // the copy gone (service restart) or Word saved the file: opened again / the user asked, then the edit is made on it
+     editTrail('apply', () => ({ action, drawn: drawnAs?.text ?? null, cached: 'block' in action ? paragraphTexts.get(action.block) ?? null : null }))
+     const sent = performance.now()
+-    const { value: result, reopened } = await onOpenCopy((id) => fastDocViewEdit(id, action)).catch(async (error: unknown) => {
++    const { value: result, reopened } = await onOpenCopy((id) => fastDocViewEdit(id, action, drawn ? undefined : { lastBlock: last })).catch(async (error: unknown) => {
+       if (EDIT_TRAIL_ON && 'block' in action) {
+         const fileText = await onOpenCopy((id) => fastDocViewParagraphText(id, action.block)).then((r) => r.value, () => null)
+         editTrail('refused', () => ({ action, fileText, message: String(error) }))
+@@ -625,12 +625,14 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
+       && !result.blocksChanged.some((one) => one.isWhole)
+       && result.blocksChanged.reduce((count, one) => count + one.newLast - one.oldLast, before) === result.blockCount ? result.blocksChanged : null
+     undone?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', first: one.first, oldLast: one.oldLast, newLast: one.newLast,
+-      madeBy, notesChanged: step === 0 && notesChanged, renumbersFrom: one.renumbersFrom ?? undefined, changedBlocks: one.changedBlocks ?? undefined }))
++      madeBy, notesChanged: step === 0 && notesChanged, renumbersFrom: one.renumbersFrom ?? undefined, changedBlocks: one.changedBlocks ?? undefined,
++      drawnBlocks: undone.length === 1 ? result.drawnBlocks ?? undefined : undefined }))
+     if (!undone) copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
+       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
+           // a list item's place, a note more or less: the numbers in the blocks after follow
+           renumbersLists: (action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps)) || action.action === 'insertNote' || action.action === 'deleteNote',
+-          changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }
++          changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined,
++          drawnBlocks: drawn ? undefined : result.drawnBlocks ?? undefined }
+       : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
+     const others = [...views].filter((one) => one !== view)
+     const unexpected = !whole && last >= 0 && drawn && result.blockCount !== before
+@@ -641,7 +643,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
+     // a drawn edit the file counts otherwise than the view drew it: a bug (the live test fails on this error)
+     if (unexpected) console.error('[notebooks] a drawn edit was counted otherwise by the file: the views are drawn whole again',
+       { action, before, result: result.blockCount, copy: copy?.summary.blockCount ?? null, ahead: view.ahead })
+-    if (undone) for (const one of undone) await redrawRange(one.first, one.oldLast, one.newLast, views)
++    if (undone) {
++      for (const one of undone) await redrawRange(one.first, one.oldLast, one.newLast, views)
++      // the caret goes there next: not asked for again (a view that typed on meanwhile knows its own text)
++      if (typeof result.caretText === 'string' && !paragraphTexts.has(result.caretBlock) && ![...views].some((one) => one.ahead > 0)) paragraphTexts.set(result.caretBlock, result.caretText)
++    }
+     else if (reloadsAll || unexpected) {
+       // A view with drawn edits still queued after this one is drawn whole only once the file has them all (the finally
+       // in edit()): drawing it now from the file would drop rows and typing it drew and has not sent yet.
+diff --git a/KitveiHakodesh/vue-frontend/src/features/notebooks/useNotebookDocument.undo.test.ts b/KitveiHakodesh/vue-frontend/src/features/notebooks/useNotebookDocument.undo.test.ts
+index 2509e28f2..f79eaa734 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/notebooks/useNotebookDocument.undo.test.ts
++++ b/KitveiHakodesh/vue-frontend/src/features/notebooks/useNotebookDocument.undo.test.ts
+@@ -37,6 +37,14 @@ describe('an undo tells the views the blocks it changed', () => {
+       { first: 70, oldLast: 71, newLast: 70, isWhole: false }, { first: 5, oldLast: 5, newLast: 6, renumbersFrom: 7, isWhole: false }] })
+     expect(told.map((one) => [one.kind, one.first, one.oldLast, one.newLast, one.renumbersFrom])).toEqual([['blocks', 70, 71, 70, undefined], ['blocks', 5, 5, 6, 7]])
+   })
++  it('the drawn blocks that came with the reply go along, with one range only', async () => {
++    const drawnBlocks = [{ index: 40, kind: 'paragraph', html: '<p>ab</p>', notes: [] }]
++    const one = await toldOnUndo({ blockCount: 99, blocksChanged: [{ first: 40, oldLast: 41, newLast: 40, isWhole: false }], drawnBlocks })
++    expect(edit).toHaveBeenLastCalledWith('one', { action: 'undo' }, { lastBlock: -1 })
++    expect(one[0].drawnBlocks).toEqual(drawnBlocks)
++    const two = await toldOnUndo({ blocksChanged: [{ first: 70, oldLast: 71, newLast: 70, isWhole: false }, { first: 40, oldLast: 40, newLast: 41, isWhole: false }], drawnBlocks })
++    expect(two.map((change) => change.drawnBlocks)).toEqual([undefined, undefined])
++  })
+   it('a style, or counts that do not add up: the whole document', async () => {
+     expect((await toldOnUndo({ blocksChanged: [{ first: 0, oldLast: 99, newLast: 99, isWhole: true }] })).map((one) => one.kind)).toEqual(['all'])
+     expect((await toldOnUndo({ blockCount: 98, blocksChanged: [{ first: 40, oldLast: 41, newLast: 40, isWhole: false }] })).map((one) => one.kind)).toEqual(['all'])
+diff --git a/KitveiHakodesh/vue-frontend/src/webview-host/notebooksApi.ts b/KitveiHakodesh/vue-frontend/src/webview-host/notebooksApi.ts
+index 2aadeee4e..ed1d5830d 100644
+--- a/KitveiHakodesh/vue-frontend/src/webview-host/notebooksApi.ts
++++ b/KitveiHakodesh/vue-frontend/src/webview-host/notebooksApi.ts
+@@ -3,7 +3,7 @@
+  * FastDocViewOpenDocuments.Editing + NotebookFiles; one Dispatcher case per op).
+  */
+ import { serviceCall } from './serviceClient'
+-import type { FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
++import type { FastDocViewBlock, FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
+ 
+ export interface NotebookFile {
+   path: string
+@@ -35,6 +35,10 @@ export interface FastDocViewEditResult {
+   changedBlocks?: number[] | null
+   /** 'undo' / 'redo': the block ranges the steps changed, in the order they were made (empty: nothing to undo) */
+   blocksChanged?: FastDocViewBlocksChange[] | null
++  /** Asked with `returnsBlocks`: the blocks the edit changed, as drawn now; null: too many, or in several places (asked for as shown) */
++  drawnBlocks?: FastDocViewBlock[] | null
++  /** With `drawnBlocks`, 'undo' / 'redo': the text of `caretBlock`, as edits count its places */
++  caretText?: string | null
+   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
+   hasListItem?: boolean
+   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
+@@ -390,8 +394,9 @@ export async function moveNotebooks(from: string, to: string): Promise<{ moved:
+   return (await serviceCall<{ moved: number; skipped: number }>('notebooksMoveTo', { from, to }))!
+ }
+ 
+-export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction): Promise<FastDocViewEditResult> {
+-  return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit }))!
++/** `undrawn`: the page has not drawn the edit; the blocks changed (`lastBlock`: the last one, as numbered before) come with the reply. */
++export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction, undrawn?: { lastBlock: number }): Promise<FastDocViewEditResult> {
++  return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit, ...(undrawn && { returnsBlocks: true, lastBlock: undrawn.lastBlock }) }))!
+ }
+ 
+ /**
+diff --git a/docs/NOTEBOOK-CLOUD-HANDOFF.md b/docs/NOTEBOOK-CLOUD-HANDOFF.md
+index 82121786f..cbaaf2268 100644
+--- a/docs/NOTEBOOK-CLOUD-HANDOFF.md
++++ b/docs/NOTEBOOK-CLOUD-HANDOFF.md
+@@ -8,7 +8,7 @@ Read KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md first; its DOGMA and rules sta
+ own, from this and earlier conversations; the cloud cannot read the local memory):
+ - Match VS Code in everything; read its ACTUAL source (github.com/microsoft/vscode main), never from memory, never a
+   glance: "like VS Code" = the whole call path from key press to paint, each VS Code function next to ours, every
+-  difference named with its reason (user, 2026-12-17). Where VS Code has no answer (pages, layout, Word semantics),
++  difference named with its reason (user, 2026-12-17). Where VS Code has no answer (pages, layout, what commands do; saved data follows Word),
+   read LibreOffice's real source the same way (github.com/LibreOffice/core, sw/...), cited file:function.
+ - No hacks: good, solid code; when a result is not up to par, research more (user, 2026-12-17).
+ - CANON (user, 2026-12-20): ALWAYS check the source code first - VS Code's, and LibreOffice's whenever relevant - read in
+@@ -118,7 +118,7 @@ Earlier, done: one-step plain Replace All in the service, Pages view relayout of
+ 2. Finish task 2 (state above): fix the two failed runs, merge. Then, on master, the rest of Word's Layout and Insert tab features: inventory first, then
+    margins, orientation, paper size, columns, breaks (page, column, section), line numbers, hyphenation; page
+    break, blank page, headers and footers edited on the page (different first page / odd-even), page numbers,
+-   date and time. Each: Word's semantics ([MS-OI29500]) and LibreOffice's source for layout and editing
++   date and time. Each: saved as Word saves it ([MS-OI29500]), LibreOffice's source for layout and editing
+    (sw/source/core/layout/*, sw/source/core/text/*, sw/source/writerfilter/dmapper/*), cited; one undo step,
+    local, written to the real docx; instant on 50,000 paragraphs (the edit, the relayout of only the pages it
+    changes - visible first, the rest when idle as SwLayAction::InternalAction / IsShortCut / SwLayIdle - and the

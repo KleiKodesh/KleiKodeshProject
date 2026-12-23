@@ -1,0 +1,204 @@
+# branch home-app-work base 7b76c617462e23955034197b053c75fa3ab24195
+diff --git a/KitveiHakodesh/vue-frontend/e2e-hosted/replace-speed-scenario.mjs b/KitveiHakodesh/vue-frontend/e2e-hosted/replace-speed-scenario.mjs
+index 37fb2654b..8ce2b9873 100644
+--- a/KitveiHakodesh/vue-frontend/e2e-hosted/replace-speed-scenario.mjs
++++ b/KitveiHakodesh/vue-frontend/e2e-hosted/replace-speed-scenario.mjs
+@@ -136,7 +136,7 @@ export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, fi
+ }
+ 
+ /** The profile's heaviest functions (self and with what they call), as PROFILE lines in the log. */
+-function logProfile(name, profile, top = 30) {
++export function logProfile(name, profile, top = 30) {
+   const byId = new Map(profile.nodes.map((node) => [node.id, node]))
+   const parent = new Map()
+   for (const node of profile.nodes) for (const child of node.children ?? []) parent.set(child, node.id)
+diff --git a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewParagraph.test.ts b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewParagraph.test.ts
+new file mode 100644
+index 000000000..8331c1ba7
+--- /dev/null
++++ b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewParagraph.test.ts
+@@ -0,0 +1,67 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { effectScope, ref, type EffectScope } from 'vue'
++import { DEFAULT_LOOKS, useFastDocViewParagraph, type FastDocViewParagraphEditor } from './useFastDocViewParagraph'
++
++vi.mock('@/composables/detachedWindow/hostWindow', () => ({ useHostWindow: () => ({}) }))
++vi.mock('@/shortcuts/shortcutsStore', () => ({ useShortcutsStore: () => ({ which: () => null, textFor: () => '' }) }))
++vi.mock('./useFastDocViewSpaceMarks', () => ({ useFastDocViewSpaceMarks: () => {} }))
++
++let scope: EffectScope | null = null
++beforeEach(() => { vi.useFakeTimers() })
++afterEach(() => { scope?.stop(); scope = null; vi.useRealTimers() })
++
++/** Two paragraphs, the caret in one of them; reads and edits are answered in the order they were asked, as the service does. */
++function setup() {
++  const borders = [new Set(['bottom']), new Set<string>()]
++  const caret = ref(0), version = ref(0)
++  let queue = Promise.resolve()
++  const queued = <T>(act: () => T) => { const done = queue.then(act); queue = done.then(() => {}); return done }
++  const editor = {
++    captureFormatTarget: () => ({ places: [{ block: caret.value, offset: 0 }] }),
++    placeToLookAt: async (at: { block: number; offset: number }) => at,
++    caretBlock: caret,
++    applyParagraphFormat: (target: { places: { block: number }[] }, format: { borders?: string }) => void queued(() => {
++      for (const side of format.borders?.split(',') ?? []) {
++        const of = borders[target.places[0]!.block]!
++        if (side.endsWith('+')) of.add(side.slice(0, -1)); else of.delete(side.slice(0, -1))
++      }
++      version.value++
++    }),
++  } as unknown as FastDocViewParagraphEditor
++  scope = effectScope()
++  const paragraph = scope.run(() => useFastDocViewParagraph({
++    editor, host: ref(null), marksHost: ref(null), contentVersion: () => version.value,
++    looksOf: (block) => queued(() => ({ ...DEFAULT_LOOKS, borders: [...borders[block]!] as typeof DEFAULT_LOOKS.borders })),
++  }))!
++  return { paragraph, borders, caret, settle: () => vi.advanceTimersByTimeAsync(500) }
++}
++
++describe('paragraph commands that turn off what is there', () => {
++  it('decide by the paragraph the caret is in now, not by the look still shown', async () => {
++    const { paragraph, borders, caret, settle } = setup()
++    await settle()
++    expect(paragraph.borderLit('bottom')).toBe(true)
++    caret.value = 1
++    void paragraph.refresh()          // the caret moved (selectionchange): its look is read a moment later
++    paragraph.border('bottom')
++    await settle()
++    expect([...borders[1]!]).toEqual(['bottom'])
++    expect([...borders[0]!]).toEqual(['bottom'])
++  })
++
++  it('pressed twice at once: put on and taken off again', async () => {
++    const { paragraph, borders, caret, settle } = setup()
++    await settle()
++    caret.value = 1
++    void paragraph.refresh()
++    paragraph.border('bottom')
++    paragraph.border('bottom')
++    await settle()
++    expect([...borders[1]!]).toEqual([])
++    paragraph.border('bottom')
++    paragraph.border('bottom')
++    paragraph.border('bottom')
++    await settle()
++    expect([...borders[1]!]).toEqual(['bottom'])
++  })
++})
+diff --git a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewParagraph.ts b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewParagraph.ts
+index c66a72492..44c16668a 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewParagraph.ts
++++ b/KitveiHakodesh/vue-frontend/src/features/fast-doc-view/useFastDocViewParagraph.ts
+@@ -83,20 +83,41 @@ export function useFastDocViewParagraph(options: {
+   useFastDocViewSpaceMarks(options.marksHost, showMarks)
+ 
+   let asked = 0
+-  const refresh = useDebounceFn(async () => {
++  /** `looks` is of a place the selection left, or from before an edit: a new one is not read yet. */
++  let isLookOld = false
++  async function readLook(target = editor.captureFormatTarget()) {
+     if (!options.looksOf) return
+-    const at = editor.captureFormatTarget()?.places?.[0]
++    const at = target?.places?.[0]
+     const block = at?.block ?? editor.caretBlock.value ?? 0 // not pressed in the text yet: its start
+     const ask = ++asked
+     try {
+       const read = await options.looksOf(block, at ? (await editor.placeToLookAt(at)).offset : 0)
+-      if (ask === asked) looks.value = read
++      if (ask === asked) { looks.value = read; isLookOld = false }
+     } catch (error) {
+       // a failed read: no look shown (a block that is no paragraph reads as null)
+-      if (ask === asked) looks.value = null
++      if (ask === asked) { looks.value = null; isLookOld = false }
+       logged('fast doc view: paragraph look')(error)
+     }
+-  }, 60)
++  }
++  const readLookSoon = useDebounceFn(() => readLook(), 60)
++  function refresh() { isLookOld = true; return readLookSoon() }
++  /**
++   * A command that turns something the paragraph has off, and on when it lacks it: decided by the look it has now, read first when the shown one
++   * is old (a key or a press right after the caret moved took the paragraph before's: its border was "removed" from one that had none).
++   */
++  function toggle(formatFor: () => FastDocViewParagraphFormat) {
++    if (!isLookOld && !togglesWaiting) return apply(formatFor())
++    const target = editor.captureFormatTarget()
++    togglesWaiting++
++    // one after the other: the second of two quick presses reads what the first one made
++    toggles = toggles.then(async () => {
++      try {
++        await readLook(target)
++        apply(formatFor(), target)
++      } finally { togglesWaiting-- }
++    }).catch(logged('fast doc view: paragraph command'))
++  }
++  let toggles = Promise.resolve(), togglesWaiting = 0
+   useEventListener(() => hostWindow.document, 'selectionchange', () => {
+     const anchor = hostWindow.getSelection()?.anchorNode
+     if (anchor && host.value?.contains(anchor)) void refresh()
+@@ -105,8 +126,8 @@ export function useFastDocViewParagraph(options: {
+ 
+   const rightToLeft = () => looks.value?.rightToLeft ?? true
+ 
+-  function apply(format: FastDocViewParagraphFormat) {
+-    editor.applyParagraphFormat(editor.captureFormatTarget(), format)
++  function apply(format: FastDocViewParagraphFormat, target = editor.captureFormatTarget()) {
++    editor.applyParagraphFormat(target, format)
+     void refresh()
+   }
+ 
+@@ -123,8 +144,7 @@ export function useFastDocViewParagraph(options: {
+     if (visual === 'center') return apply({ alignment: 'center' })
+     if (visual === 'justify') return apply({ alignment: 'both' })
+     // left / right visual: the start side is left in a left-to-right paragraph, right in a right-to-left one
+-    const start = (visual === 'left') !== rightToLeft()
+-    apply({ alignment: start ? 'left' : 'right' })
++    toggle(() => ({ alignment: (visual === 'left') !== rightToLeft() ? 'left' : 'right' }))
+   }
+ 
+   function setDirection(rtl: boolean) { apply({ rightToLeft: rtl }) }
+@@ -134,10 +154,10 @@ export function useFastDocViewParagraph(options: {
+   const lastBullet = ref<string>(BULLET_LIBRARY[0])
+   const lastNumber = ref<{ format: string; text: string }>({ format: NUMBER_LIBRARY[0].format, text: NUMBER_LIBRARY[0].text })
+   function toggleBullets() {
+-    apply({ list: looks.value?.listKind === 'bullet' ? 'none' : `bullet:${lastBullet.value}` })
++    toggle(() => ({ list: looks.value?.listKind === 'bullet' ? 'none' : `bullet:${lastBullet.value}` }))
+   }
+   function toggleNumbering() {
+-    apply({ list: looks.value?.listKind === 'number' ? 'none' : `continue:number:${lastNumber.value.format}:${lastNumber.value.text}` })
++    toggle(() => ({ list: looks.value?.listKind === 'number' ? 'none' : `continue:number:${lastNumber.value.format}:${lastNumber.value.text}` }))
+   }
+   function applyBullet(bullet: string | null) {
+     if (bullet) lastBullet.value = bullet
+@@ -184,8 +204,7 @@ export function useFastDocViewParagraph(options: {
+   /** Add / Remove Space Before / After Paragraph: 12 pt added, or the space taken away (before: Word's
+    *  OpenOrCloseUp, measured; after: no source found for Word's amount). */
+   function toggleSpace(side: 'before' | 'after') {
+-    const has = side === 'before' ? (looks.value?.spaceBefore ?? 0) > 0 : (looks.value?.spaceAfter ?? 0) > 0
+-    apply(side === 'before' ? { spaceBefore: has ? 0 : 240 } : { spaceAfter: has ? 0 : 240 })
++    toggle(() => side === 'before' ? { spaceBefore: (looks.value?.spaceBefore ?? 0) > 0 ? 0 : 240 } : { spaceAfter: (looks.value?.spaceAfter ?? 0) > 0 ? 0 : 240 })
+   }
+ 
+   const lastShading = ref('FFFF00')
+@@ -198,17 +217,17 @@ export function useFastDocViewParagraph(options: {
+   const lastBorder = ref<BorderChoice>('bottom')
+   function border(choice: BorderChoice) {
+     lastBorder.value = choice
+-    const has = new Set(looks.value?.borders ?? [])
++    const has = (side: string) => looks.value?.borders?.some((one) => one === side) ?? false
+     const sides = (names: string[], on: boolean) => names.map((name) => `${name}${on ? '+' : '-'}`).join(',')
+     switch (choice) {
+       case 'none': return apply({ borders: 'none' })
+       case 'all': return apply({ borders: sides(['top', 'bottom', 'left', 'right', 'between'], true) })
+       case 'outside': {
+         const outside = ['top', 'bottom', 'left', 'right']
+-        return apply({ borders: sides(outside, !outside.every((side) => has.has(side))) })
++        return toggle(() => ({ borders: sides(outside, !outside.every(has)) }))
+       }
+-      case 'inside': return apply({ borders: sides(['between'], !has.has('between')) })
+-      default: return apply({ borders: sides([choice], !has.has(choice)) })
++      case 'inside': return toggle(() => ({ borders: sides(['between'], !has('between')) }))
++      default: return toggle(() => ({ borders: sides([choice], !has(choice)) }))
+     }
+   }
+   function borderLit(choice: BorderChoice): boolean {

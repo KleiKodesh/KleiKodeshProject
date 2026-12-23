@@ -1,0 +1,71 @@
+# branch wip/track-marks base aaa71315bbd53ea64642639c4d6c6094a5636d56
+diff --git a/KitveiHakodesh/vue-frontend/e2e-hosted/file-editing-scenario.mjs b/KitveiHakodesh/vue-frontend/e2e-hosted/file-editing-scenario.mjs
+index fc260bdb4..871484165 100644
+--- a/KitveiHakodesh/vue-frontend/e2e-hosted/file-editing-scenario.mjs
++++ b/KitveiHakodesh/vue-frontend/e2e-hosted/file-editing-scenario.mjs
+@@ -299,12 +299,12 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
+       must(readDocx(tracked, scratch).settingsXml.includes('<w:trackRevisions/>'), 'Track Changes is off in the saved file')
+       await d.closeTab(trackedTab)
+       await d.closed(trackedTab)
+-      for (const [edit, pick] of [['trackedChanges', (l) => l.trackedChangesOnly], ['readOnly', (l) => l.protectedFile]]) {
++      for (const edit of ['trackedChanges', 'readOnly', 'comments', 'forms']) {
+         const file = makeDocx(`${edit}.docx`, partsWithSettings(`<w:trackRevisions/><w:documentProtection w:edit="${edit}" w:enforcement="1"/>`))
+         const tabId = await d.open(file)
+         await d.drawn(false, `${edit} opened`)
+         await d.pressEdit()
+-        await bar(pick).waitFor({ timeout: 30_000 })
++        await bar((l) => l.protection[edit]).waitFor({ timeout: 30_000 })
+         await d.drawn(false, `${edit}: edit pressed`)
+         must((await d.unsaved()).length === 0, `${edit}: marked unsaved`)
+         await d.closeTab(tabId)
+diff --git a/KitveiHakodesh/vue-frontend/src/features/notebooks/NotebookFastDocView.vue b/KitveiHakodesh/vue-frontend/src/features/notebooks/NotebookFastDocView.vue
+index 885cd3a5a..e09b2a7a3 100644
+--- a/KitveiHakodesh/vue-frontend/src/features/notebooks/NotebookFastDocView.vue
++++ b/KitveiHakodesh/vue-frontend/src/features/notebooks/NotebookFastDocView.vue
+@@ -558,7 +558,7 @@ function saveNow(event: KeyboardEvent) {
+       @extra="openRescued" @cancel="rescuedTold"
+     />
+     <!-- what the file says of editing it: it stays while the file is open -->
+-    <MessageBanner v-if="session && notebook.protection.value" :message="$t(notebook.protection.value === 'trackedChanges' ? 'notebooks.trackedChangesOnly' : 'notebooks.protectedFile')" severity="warning" :dismissible="false" />
++    <MessageBanner v-if="session && notebook.protection.value" :message="$t(`notebooks.protection.${notebook.protection.value}`)" severity="warning" :dismissible="false" />
+     <MessageBanner v-else-if="session && notebook.tracksChanges.value" :message="$t('notebooks.changesNotMarked')" severity="warning" :dismissible="false" />
+     <!-- keyed by the file: FastDocViewPage reads its file once. A file its owner locked is shown for reading -->
+     <FastDocViewPage v-if="session && notebook.protection.value" :key="`reading ${session.filePath}`" :reading-file="session.filePath" />
+diff --git a/KitveiHakodesh/vue-frontend/src/i18n/locales/en/notebooks.json b/KitveiHakodesh/vue-frontend/src/i18n/locales/en/notebooks.json
+index fe314674b..7fca169b3 100644
+--- a/KitveiHakodesh/vue-frontend/src/i18n/locales/en/notebooks.json
++++ b/KitveiHakodesh/vue-frontend/src/i18n/locales/en/notebooks.json
+@@ -26,8 +26,12 @@
+   "changedOutsideKeepMine": "This notebook was changed in another program (Word) while you had unsaved changes here.\n\nOK - keep your version (it replaces the file).\nCancel - take the file's version (your unsaved changes are dropped).",
+   "undoDropped": "Saved, but changes made before this save can no longer be undone (the disk may be full).",
+   "changesNotMarked": "This document tracks changes. Changes you make here are not marked yet.",
+-  "trackedChangesOnly": "This document allows only tracked changes, which are not supported yet. It is open for reading only.",
+-  "protectedFile": "This document is protected against editing. It is open for reading only.",
++  "protection": {
++    "trackedChanges": "This document allows only tracked changes, which are not supported yet. It is open for reading only.",
++    "readOnly": "This document's owner locked it against changes. It is open for reading only.",
++    "comments": "This document allows only comments, not changes to its text. It is open for reading only.",
++    "forms": "This document allows only filling in its form fields, which is not supported yet. It is open for reading only."
++  },
+   "droppedEdits": "Unsaved changes from last time could not be restored: since then the file was changed in another program, or the app was updated.",
+   "rescued": {
+     "title": "Your unsaved changes were kept in a separate file",
+diff --git a/KitveiHakodesh/vue-frontend/src/i18n/locales/he/notebooks.json b/KitveiHakodesh/vue-frontend/src/i18n/locales/he/notebooks.json
+index 1d44b4f2c..04d34b489 100644
+--- a/KitveiHakodesh/vue-frontend/src/i18n/locales/he/notebooks.json
++++ b/KitveiHakodesh/vue-frontend/src/i18n/locales/he/notebooks.json
+@@ -26,8 +26,12 @@
+   "changedOutsideKeepMine": "המחברת שונתה בתוכנה אחרת (וורד) בזמן שהיו כאן שינויים שלא נשמרו.\n\nאישור - לשמור את הגרסה שלך (היא תחליף את הקובץ).\nביטול - לקחת את הגרסה שבקובץ (השינויים שלא נשמרו יימחקו).",
+   "undoDropped": "השינויים נשמרו, אבל אי אפשר עוד לבטל את מה ששונה לפני השמירה (ייתכן שאין די מקום בדיסק).",
+   "changesNotMarked": "במסמך זה מופעל מעקב אחר שינויים. השינויים שתערכו כאן עדיין אינם מסומנים.",
+-  "trackedChangesOnly": "במסמך זה מותר לערוך רק עם מעקב אחר שינויים, ואפשרות זו עדיין אינה נתמכת. המסמך פתוח לקריאה בלבד.",
+-  "protectedFile": "מסמך זה מוגן מפני עריכה. הוא פתוח לקריאה בלבד.",
++  "protection": {
++    "trackedChanges": "במסמך זה מותר לערוך רק עם מעקב אחר שינויים, ואפשרות זו עדיין אינה נתמכת. המסמך פתוח לקריאה בלבד.",
++    "readOnly": "בעל המסמך נעל אותו מפני שינויים. המסמך פתוח לקריאה בלבד.",
++    "comments": "במסמך זה מותר להוסיף הערות בלבד, ולא לשנות את הטקסט. המסמך פתוח לקריאה בלבד.",
++    "forms": "במסמך זה מותר רק למלא את שדות הטופס, ואפשרות זו עדיין אינה נתמכת. המסמך פתוח לקריאה בלבד."
++  },
+   "droppedEdits": "לא ניתן לשחזר את השינויים שלא נשמרו מהפעם הקודמת: ייתכן שהקובץ השתנה בינתיים בתוכנה אחרת, או שהותקן עדכון של כתבי הקודש.",
+   "rescued": {
+     "title": "השינויים שלא נשמרו נמצאים בקובץ נפרד",
