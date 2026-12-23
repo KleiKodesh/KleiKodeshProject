@@ -491,35 +491,78 @@ namespace KitveiHakodesh.Core.LocalFiles
             progress?.Invoke(
                 $"Applying {upserted.Count} addition(s) and {deleted.Count} deletion(s) for {driveLetter}:…");
 
-            foreach (var rec in deleted)
-            {
-                if (rec.IsDirectory && LocalFileIndexMftCrawler.IsSkippedDirectoryName(rec.Name))
-                    continue;   // nothing under a skipped folder is indexed
-                if (rec.IsDirectory)
-                    RemoveByPathPrefix(char.ToLower(driveLetter) + ":", rec.Name);
-                else
-                    RemoveByName(char.ToLower(driveLetter) + ":", rec.Name);
-            }
-
-            if (upserted.Count > 0)
-            {
-                var frnSet = new HashSet<ulong>();
-                foreach (var rec in upserted) { frnSet.Add(rec.Frn); frnSet.Add(rec.ParentFrn); }
-
-                var snapshot = LocalFileIndexMftCrawler.SnapshotEntries(driveLetter, frnSet, ct);
-                string root  = char.ToUpper(driveLetter) + ":";
-
-                foreach (var rec in upserted)
-                {
-                    if (rec.IsDirectory) continue;
-                    string fullPath = LocalFileIndexMftCrawler.ResolvePath(
-                        rec.Frn, rec.Name, rec.ParentFrn, snapshot, root);
-                    if (fullPath != null)
-                        _writer.UpdateDocument(fullPath.ToLowerInvariant(), DocumentParts.Of(fullPath, null));
-                }
-            }
+            ApplyRecords(driveLetter, deleted, upserted, ct);
 
             return true;
+        }
+
+        /// <summary>
+        /// Applies one journal delta (the caller commits). Every change is resolved to a full path: the
+        /// parent folder's path today plus the record's name. A removal takes only that path (a folder:
+        /// with everything under it), never every entry of the same name on the drive. A renamed or
+        /// moved folder is listed again, since its files raise no journal records of their own.
+        /// </summary>
+        private void ApplyRecords(
+            char driveLetter, List<LocalFileIndexUsnJournal.ChangeRecord> deleted,
+            List<LocalFileIndexUsnJournal.ChangeRecord> upserted, CancellationToken ct)
+        {
+            var frnSet = new HashSet<ulong>();
+            foreach (var rec in deleted) frnSet.Add(rec.ParentFrn);
+            foreach (var rec in upserted) { frnSet.Add(rec.Frn); frnSet.Add(rec.ParentFrn); }
+            if (frnSet.Count == 0) return;
+
+            var snapshot = LocalFileIndexMftCrawler.SnapshotEntries(driveLetter, frnSet, ct);
+            string root = char.ToUpper(driveLetter) + ":";
+            string Resolve(LocalFileIndexUsnJournal.ChangeRecord rec) =>
+                LocalFileIndexMftCrawler.ResolvePath(rec.Frn, rec.Name, rec.ParentFrn, snapshot, root);
+
+            foreach (var rec in deleted)
+            {
+                // Unresolved: the parent is gone too, and its own record removes the whole subtree.
+                string path = Resolve(rec);
+                if (path == null) continue;
+                string lower = path.ToLowerInvariant();
+                _writer.DeletePath(lower);
+                if (rec.IsDirectory) _writer.DeleteWildcard(EscapeWildcard(lower + "\\") + "*");
+            }
+
+            // After the removals. What is no longer on disk (created, then renamed or deleted within
+            // the same delta) is not added.
+            foreach (var rec in upserted)
+            {
+                ct.ThrowIfCancellationRequested();
+                string path = Resolve(rec);
+                if (path == null) continue;
+                if (!rec.IsDirectory)
+                {
+                    if (File.Exists(path))
+                        _writer.UpdateDocument(path.ToLowerInvariant(), DocumentParts.Of(path, null));
+                }
+                else if (rec.Reason == LocalFileIndexUsnJournal.ChangeReason.RenamedNewName
+                         && System.IO.Directory.Exists(path)
+                         && !LocalFileIndexMftCrawler.IsInSkippedDirectory(path + "\\_"))
+                {
+                    foreach (var file in LocalFileIndexDirectoryCrawler.EnumeratePathsUnder(path, ct: ct))
+                        _writer.UpdateDocument(file.ToLowerInvariant(), DocumentParts.Of(file, null));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Makes the next <see cref="Build"/> crawl every drive again instead of catching up from the
+        /// journal: what the reader's index reset asks for. Call while the index is closed.
+        /// </summary>
+        public static void RequestFullCrawl(string indexPath)
+        {
+            if (!System.IO.Directory.Exists(indexPath)) return;
+            foreach (var cursor in System.IO.Directory.GetFiles(indexPath, "usn_cursor_*.bin"))
+            {
+                // The walk state also records that this letter is in the index (DropLettersNotCrawled).
+                SaveWalkState(indexPath, System.IO.Path.GetFileNameWithoutExtension(cursor)[^1], new DriveWalkState());
+                File.Delete(cursor);
+            }
+            foreach (var walkState in System.IO.Directory.GetFiles(indexPath, "walk_state_*.txt"))
+                SaveWalkState(indexPath, System.IO.Path.GetFileNameWithoutExtension(walkState)[^1], new DriveWalkState());
         }
 
         // ── Write ─────────────────────────────────────────────────────────────────
@@ -619,34 +662,6 @@ namespace KitveiHakodesh.Core.LocalFiles
             _writer.Commit();
             _view.RefreshBlocking();
         }
-
-        /// <summary>
-        /// Removes all indexed paths on <paramref name="drive"/> whose filename
-        /// matches <paramref name="name"/> (case-insensitive).
-        /// Used when a file is deleted and we only know its name, not its full path.
-        /// </summary>
-        internal void RemoveByName(string drive, string name)
-            => _writer.DeleteWildcard(RemoveByNamePattern(drive, name));
-
-        /// <summary>The path wildcard of <see cref="RemoveByName"/>: *\name on the drive.
-        /// Backslash is the wildcard ESCAPE character, so every literal separator has to be
-        /// doubled (see the note in Search).</summary>
-        internal static string RemoveByNamePattern(string drive, string name)
-            => drive.ToLowerInvariant() + "*\\\\" + EscapeWildcard(name.ToLowerInvariant());
-
-        /// <summary>
-        /// Removes all indexed paths on <paramref name="drive"/> under a directory
-        /// called <paramref name="dirName"/>. Used when a directory is deleted.
-        /// </summary>
-        internal void RemoveByPathPrefix(string drive, string dirName)
-            => _writer.DeleteWildcard(RemoveByPathPrefixPattern(drive, dirName));
-
-        /// <summary>The path wildcard of <see cref="RemoveByPathPrefix"/>: anything containing
-        /// \dirName\ on the drive. The separators must be doubled — a single trailing "\*" would
-        /// escape the asterisk into a literal '*' and the delete would silently match nothing,
-        /// leaving every file under a deleted directory in the index forever.</summary>
-        internal static string RemoveByPathPrefixPattern(string drive, string dirName)
-            => drive.ToLowerInvariant() + "*\\\\" + EscapeWildcard(dirName.ToLowerInvariant()) + "\\\\*";
 
         /// <summary>
         /// Escapes a literal string for use inside a path wildcard
@@ -1440,32 +1455,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                 }
             }
 
-            foreach (var rec in deleted)
-            {
-                if (rec.IsDirectory && LocalFileIndexMftCrawler.IsSkippedDirectoryName(rec.Name))
-                    continue;   // nothing under a skipped folder is indexed
-                if (rec.IsDirectory)
-                    RemoveByPathPrefix(char.ToLower(driveLetter) + ":", rec.Name);
-                else
-                    RemoveByName(char.ToLower(driveLetter) + ":", rec.Name);
-            }
-
-            if (upserted.Count > 0)
-            {
-                var frnSet = new HashSet<ulong>();
-                foreach (var rec in upserted) { frnSet.Add(rec.Frn); frnSet.Add(rec.ParentFrn); }
-
-                var snapshot = LocalFileIndexMftCrawler.SnapshotEntries(driveLetter, frnSet);
-                string root  = char.ToUpper(driveLetter) + ":";
-                foreach (var rec in upserted)
-                {
-                    if (rec.IsDirectory) continue;
-                    string fullPath = LocalFileIndexMftCrawler.ResolvePath(
-                        rec.Frn, rec.Name, rec.ParentFrn, snapshot, root);
-                    if (fullPath != null)
-                        _writer.UpdateDocument(fullPath.ToLowerInvariant(), DocumentParts.Of(fullPath, null));
-                }
-            }
+            ApplyRecords(driveLetter, deleted, upserted, CancellationToken.None);
 
             _writer.Commit();
             _view.RefreshBlocking();

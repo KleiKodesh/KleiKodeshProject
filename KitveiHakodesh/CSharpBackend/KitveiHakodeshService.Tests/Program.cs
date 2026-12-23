@@ -96,6 +96,7 @@ for (int i = 0; i < args.Length; i++)
         case "--volume-identity": return KitveiHakodeshService.Tests.ServiceVolumeProbe.Identity(args[Array.IndexOf(args, "--letter") + 1][0]);
         case "--volumes-service-probe": { string A(string n) => args[Array.IndexOf(args, n) + 1]; return KitveiHakodeshService.Tests.ServiceVolumeProbe.Probe(A("--out"), A("--id"), long.Parse(A("--serial")), Array.IndexOf(args, "--label") >= 0 ? A("--label") : "", A("--rel"), Array.IndexOf(args, "--seconds") >= 0 ? int.Parse(A("--seconds")) : 300); }
         case "--removable-drives-selftest": return KitveiHakodeshService.Tests.RemovableDriveChecks.Run(args[Array.IndexOf(args, "--root") + 1]) == 0 ? 0 : 1;
+        case "--file-index-journal-selftest": return KitveiHakodeshService.Tests.FileIndexJournalCheck.Run();
         case "--resumable-walk-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunResumableWalk(args[Array.IndexOf(args, "--root") + 1]) == 0 ? 0 : 1;
         case "--crawler-background-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunCrawler(args[Array.IndexOf(args, "--drive") + 1][0]) == 0 ? 0 : 1;
         case "--installed-copy-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunInstalledCopy(bool.Parse(args[Array.IndexOf(args, "--expect-installed") + 1])) == 0 ? 0 : 1;

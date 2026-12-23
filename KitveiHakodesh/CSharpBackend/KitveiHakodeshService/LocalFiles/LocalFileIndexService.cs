@@ -42,7 +42,7 @@ public sealed class LocalFileIndexService : IDisposable
     public Task<LocateDocumentsResult> LocateAsync(string query, int offset, int max, string? sort, CancellationToken ct) =>
         _coordinator.LocateAsync(query, offset, max, sort, ct);
 
-    public Task ReindexAsync(CancellationToken ct) => _coordinator.ReindexAsync(ct);
+    public Task ReindexAsync(CancellationToken ct) => _coordinator.ReindexAsync(ct, "index reset", fullCrawl: true);
 
     public void Warmup() => _coordinator.Warmup();
 

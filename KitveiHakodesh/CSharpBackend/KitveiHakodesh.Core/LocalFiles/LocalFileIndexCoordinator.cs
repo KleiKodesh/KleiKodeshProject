@@ -723,7 +723,8 @@ public sealed class LocalFileIndexCoordinator : IDisposable
     /// runs in the background; searches meanwhile wait only for the new index to open.
     /// </summary>
     /// <param name="reason">Why, for the log and the status (<see cref="LastBuildReason"/>).</param>
-    public async Task ReindexAsync(CancellationToken ct, string reason = "reindex requested")
+    /// <param name="fullCrawl">Crawl every drive again rather than catch up from the journal (the reader's reset).</param>
+    public async Task ReindexAsync(CancellationToken ct, string reason = "reindex requested", bool fullCrawl = false)
     {
         // Dispose the current index so the writer lock is released, then rebuild.
         await _buildGate.WaitAsync(ct);
@@ -748,6 +749,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
             LocalFileIndex? old;
             lock (_useLock) { old = _index; _index = null; _generation++; }
             old?.Dispose();
+            if (fullCrawl) LocalFileIndex.RequestFullCrawl(IndexPath);
             _buildTask = null;
             // Stale the moment the index it described is gone. The rebuild republishes as
             // it crawls; until then the status carries no detail, only "building".
