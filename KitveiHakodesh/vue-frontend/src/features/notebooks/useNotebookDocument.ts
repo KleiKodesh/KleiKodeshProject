@@ -635,7 +635,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
           renumbersLists: true } // the whole stretch, not only the blocks changed: an item between them can show another number
       : !whole && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
-          renumbersLists: action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps),
+          renumbersLists: action.action === 'style' || action.action === 'createStyle' || (action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps)), // a style can name a list, and the space after it depends on the style
           changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }
       : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
     const others = [...views].filter((one) => one !== view)

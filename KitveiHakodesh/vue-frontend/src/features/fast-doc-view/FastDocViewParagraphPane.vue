@@ -38,6 +38,8 @@ const initial = {
   after: pt(props.looks.spaceAfter),
   lineChoice: lineChoiceOf(props.looks),
   lineAt: lineAtOf(props.looks),
+  outlineLevel: props.looks.outlineLevel,
+  sameStyle: props.looks.switches.includes('contextualSpacing'),
 }
 const form = reactive({ ...initial })
 
@@ -66,6 +68,8 @@ const changes = computed<FastDocViewParagraphFormat | null>(() => {
   const format: FastDocViewParagraphFormat = {}
   if (form.alignment !== initial.alignment) format.alignment = form.alignment
   if (form.rightToLeft !== initial.rightToLeft) format.rightToLeft = form.rightToLeft
+  if (form.outlineLevel !== initial.outlineLevel) format.outlineLevel = form.outlineLevel
+  if (form.sameStyle !== initial.sameStyle) format.switches = `contextualSpacing${form.sameStyle ? '+' : '-'}`
   if (form.start !== initial.start) format.indentStart = Math.round(form.start * TWIPS_PER_CM)
   if (form.end !== initial.end) format.indentEnd = Math.round(form.end * TWIPS_PER_CM)
   if (form.special !== initial.special || form.by !== initial.by) {
@@ -102,6 +106,14 @@ defineExpose({ changes })
         <span class="row-label">{{ t('fastDocView.paragraphGroup.dialog.alignment') }}</span>
         <select v-model="visualAlignment" data-test="paragraph-dialog-alignment">
           <option v-for="a in ALIGNMENTS" :key="a" :value="a">{{ t(`fastDocView.paragraphGroup.align.${a}`) }}</option>
+        </select>
+      </label>
+      <label class="row">
+        <span class="row-label">{{ t('fastDocView.paragraphGroup.dialog.outlineLevel') }}</span>
+        <!-- a heading style's level is the style's own (Word) -->
+        <select v-model.number="form.outlineLevel" :disabled="looks.isHeadingStyle" data-test="paragraph-dialog-outline">
+          <option :value="9">{{ t('fastDocView.paragraphGroup.dialog.bodyText') }}</option>
+          <option v-for="level in 9" :key="level" :value="level - 1">{{ t('fastDocView.paragraphGroup.dialog.level', { level }) }}</option>
         </select>
       </label>
       <div class="row">
@@ -151,6 +163,7 @@ defineExpose({ changes })
         <span class="row-label">{{ t('fastDocView.paragraphGroup.dialog.at') }}</span>
         <input v-model.number="form.lineAt" :class="{ invalid: invalid.lineAt }" type="number" step="0.25" min="0" :disabled="!atEnabled" data-test="paragraph-dialog-at" /><span class="unit">{{ atUnit }}</span>
       </label>
+      <label class="radio"><input v-model="form.sameStyle" type="checkbox" data-test="paragraph-dialog-same-style" />{{ t('fastDocView.paragraphGroup.dialog.sameStyle') }}</label>
     </fieldset>
   </div>
 </template>

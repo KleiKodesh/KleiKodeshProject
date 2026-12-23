@@ -436,7 +436,22 @@
       "outline": "1) / a) / i)",
       "hebrew": "א. / 1. / i."
     },
+    "breaks": {
+      "title": "מעברי שורה ועמוד",
+      "pagination": "עימוד",
+      "exceptions": "חריגי עיצוב",
+      "widowControl": "מנע שורות יתומות",
+      "keepNext": "שמור עם הבאה",
+      "keepLines": "שמור שורות יחד",
+      "pageBreakBefore": "מעבר עמוד לפני",
+      "suppressLineNumbers": "ללא מספרי שורות",
+      "suppressAutoHyphens": "ללא מיקוף"
+    },
     "dialog": {
+      "outlineLevel": "רמת חלוקה לרמות:",
+      "bodyText": "גוף טקסט",
+      "level": "רמה {level}",
+      "sameStyle": "אל תוסיף רווח בין פסקאות מאותו סגנון",
       "general": "כללי",
       "alignment": "יישור:",
       "direction": "כיוון:",

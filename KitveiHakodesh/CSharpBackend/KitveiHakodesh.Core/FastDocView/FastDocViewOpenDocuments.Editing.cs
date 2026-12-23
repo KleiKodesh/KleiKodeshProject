@@ -110,6 +110,8 @@ public sealed class FastDocViewEditArgs
     public string? Shading { get; set; }
     public string? Borders { get; set; }
     public string? List { get; set; }
+    public string? Switches { get; set; }
+    public int? OutlineLevel { get; set; }
     /// <summary>"paragraph": this many characters at the first paragraph's start deleted in the same edit (a list marker typed as text, "1. ").</summary>
     public int DeleteTextStart { get; set; }
     public bool Descending { get; set; }
@@ -267,6 +269,10 @@ public sealed class FastDocViewParagraphLooks
     public int ListLevel { get; set; }
     /// <summary>The paragraph's style id (w:pStyle; the default paragraph style when it has none): Home > Styles' lit entry.</summary>
     public string? StyleId { get; set; }
+    /// <summary>The Line and Page Breaks switches that are on (<see cref="DocxParagraphFormat.SwitchNames"/>), the outline level (9 = body text), and whether the style is a heading's own.</summary>
+    public string[] Switches { get; set; } = [];
+    public int OutlineLevel { get; set; } = 9;
+    public bool IsHeadingStyle { get; set; }
 }
 
 /// <summary>fastDocViewEditHistory: the undo and redo steps, for the ribbon's Undo and Redo drop-downs.</summary>
@@ -628,7 +634,7 @@ public sealed partial class FastDocViewOpenDocuments
         Alignment = args.Alignment, RightToLeft = args.RightToLeft, IndentStart = args.IndentStart, IndentEnd = args.IndentEnd,
         FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, ListItemsOnly = args.ListItemsOnly, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
         Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
-        DeleteTextStart = args.DeleteTextStart,
+        Switches = args.Switches, OutlineLevel = args.OutlineLevel, DeleteTextStart = args.DeleteTextStart,
     }, args.Offset, args.EndOffset);
 
     /// <summary>The live test's timing log (notebook-live.yml sets it): each edit's stages in the service, on the service's stderr.</summary>
@@ -1036,6 +1042,7 @@ public sealed partial class FastDocViewOpenDocuments
                 FirstLine = looks.FirstLine, SpaceBefore = looks.SpaceBefore, SpaceAfter = looks.SpaceAfter, Line = looks.Line, LineRule = looks.LineRule,
                 Shading = looks.Shading, Borders = looks.Borders, ListKind = looks.ListKind, ListFormat = looks.ListFormat, ListText = looks.ListText,
                 ListLevel = looks.ListLevel, StyleId = looks.StyleId,
+                Switches = looks.Switches, OutlineLevel = looks.OutlineLevel, IsHeadingStyle = looks.IsHeadingStyle,
             };
         });
 

@@ -436,7 +436,22 @@
       "outline": "1) / a) / i)",
       "hebrew": "Hebrew / 1. / i."
     },
+    "breaks": {
+      "title": "Line and Page Breaks",
+      "pagination": "Pagination",
+      "exceptions": "Formatting exceptions",
+      "widowControl": "Widow/orphan control",
+      "keepNext": "Keep with next",
+      "keepLines": "Keep lines together",
+      "pageBreakBefore": "Page break before",
+      "suppressLineNumbers": "Suppress line numbers",
+      "suppressAutoHyphens": "Don't hyphenate"
+    },
     "dialog": {
+      "outlineLevel": "Outline level:",
+      "bodyText": "Body text",
+      "level": "Level {level}",
+      "sameStyle": "Don't add space between paragraphs of the same style",
       "general": "General",
       "alignment": "Alignment:",
       "direction": "Direction:",

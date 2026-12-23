@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * Word's Font, Paragraph, and Footnote and Endnote dialogs in one, a tab each (Ctrl+D and the ribbon's launcher open Font, Line
+ * Word's Font, Paragraph (two tabs), and Footnote and Endnote dialogs in one, a tab each (Ctrl+D and the ribbon's launcher open Font, Line
  * Spacing Options opens Paragraph). OK applies what was changed on every tab: font and paragraph to the selection it was opened
  * on, the notes' to the whole document; a value that is not valid keeps it open, on its tab. The panes share one grid cell, so
  * the dialog keeps its size when the tab changes. Drawn in the window it is opened in (DialogShell).
@@ -13,6 +13,7 @@ import type { RunLooks } from './useFastDocViewFormatting'
 import type { TextDialogChanges, TextDialogTab } from './useFastDocViewParagraph'
 import FastDocViewFontPane from './FastDocViewFontPane.vue'
 import FastDocViewParagraphPane from './FastDocViewParagraphPane.vue'
+import FastDocViewBreaksPane from './FastDocViewBreaksPane.vue'
 import FastDocViewNoteOptionsPane from './FastDocViewNoteOptionsPane.vue'
 
 const props = defineProps<{
@@ -32,18 +33,19 @@ const { t } = useI18n()
 const noteSettings = shallowRef<FastDocViewNoteProperties | null>(null)
 props.noteProperties?.().then((read) => { noteSettings.value = read })
   .catch((error) => console.error('[FastDocView] reading the note properties for their dialog failed', error))
-const TAB_LABELS = { font: 'fastDocView.font.title', paragraph: 'fastDocView.paragraphGroup.title', notes: 'fastDocView.footnotesGroup.title' } as const
-const tabs = computed<TextDialogTab[]>(() => noteSettings.value ? ['font', 'paragraph', 'notes'] : ['font', 'paragraph'])
+const TAB_LABELS = { font: 'fastDocView.font.title', paragraph: 'fastDocView.paragraphGroup.title', breaks: 'fastDocView.paragraphGroup.breaks.title', notes: 'fastDocView.footnotesGroup.title' } as const
+const tabs = computed<TextDialogTab[]>(() => noteSettings.value ? ['font', 'paragraph', 'breaks', 'notes'] : ['font', 'paragraph', 'breaks'])
 const shown = ref<TextDialogTab>(props.tab)
 const font = ref<InstanceType<typeof FastDocViewFontPane> | null>(null)
 const paragraph = ref<InstanceType<typeof FastDocViewParagraphPane> | null>(null)
+const breaks = ref<InstanceType<typeof FastDocViewBreaksPane> | null>(null)
 const notes = ref<InstanceType<typeof FastDocViewNoteOptionsPane> | null>(null)
 const card = ref<HTMLElement | null>(null)
 /** The look read again after the dialog opened replaces the known one, unless something was changed already. */
 const shownLooks = shallowRef(props.paragraphLooks)
 watch(() => props.paragraphLooks, (looks) => {
   const changes = paragraph.value?.changes
-  if (changes && !Object.keys(changes).length) shownLooks.value = looks
+  if (changes && !Object.keys(changes).length && !breaks.value?.switches.length) shownLooks.value = looks
 })
 const invalidTab = computed<TextDialogTab | null>(() => font.value?.changes === null ? 'font' : paragraph.value?.changes === null ? 'paragraph' : notes.value?.changes === null ? 'notes' : null)
 async function ok() {
@@ -54,7 +56,10 @@ async function ok() {
     card.value?.querySelector<HTMLInputElement>('.pane:not(.away) input.invalid')?.focus()
     return
   }
-  emit('apply', { run: font.value?.changes ?? {}, paragraph: paragraph.value?.changes ?? {}, notes: notes.value?.changes ?? [] })
+  const format = { ...paragraph.value?.changes }
+  const switches = [format.switches, ...(breaks.value?.switches ?? [])].filter(Boolean).join(',')
+  if (switches) format.switches = switches
+  emit('apply', { run: font.value?.changes ?? {}, paragraph: format, notes: notes.value?.changes ?? [] })
 }
 </script>
 
@@ -74,6 +79,9 @@ async function ok() {
         </div>
         <div class="pane" role="tabpanel" :class="{ away: shown !== 'paragraph' }">
           <FastDocViewParagraphPane :key="JSON.stringify(shownLooks)" ref="paragraph" :looks="shownLooks" />
+        </div>
+        <div class="pane" role="tabpanel" :class="{ away: shown !== 'breaks' }">
+          <FastDocViewBreaksPane :key="JSON.stringify(shownLooks)" ref="breaks" :looks="shownLooks" />
         </div>
         <div v-if="noteSettings" class="pane" role="tabpanel" :class="{ away: shown !== 'notes' }">
           <FastDocViewNoteOptionsPane ref="notes" :properties="noteSettings" />

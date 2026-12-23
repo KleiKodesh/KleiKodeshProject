@@ -250,7 +250,9 @@ export type FastDocViewParagraphStyleId = 'Normal' | 'Heading1' | 'Heading2' | '
  * firstLine: negative = hanging. shading: RRGGBB, '' removes. borders: 'none' or sides with + / -, e.g. 'bottom+,top-' (left / right: the physical sides).
  * list: 'none', 'bullet:<char>', 'number:<ST_NumberFormat>:<lvlText>' ('continue:' before it joins any number list above), 'multilevel:decimal|outline|hebrew'.
  * On a numbered item, alone in its edit: 'restart' (at 1), 'restart=N', 'previous' (Continue Previous List) - the items after it that belong to it go along.
+ * switches: Word's Line and Page Breaks and same-style spacing, each with + / -, e.g. 'keepNext+,widowControl-'. outlineLevel: 0-8, 9 = body text.
  */
+export type FastDocViewParagraphSwitch = 'keepNext' | 'keepLines' | 'pageBreakBefore' | 'widowControl' | 'suppressLineNumbers' | 'suppressAutoHyphens' | 'contextualSpacing'
 export interface FastDocViewParagraphFormat {
   alignment?: 'left' | 'center' | 'right' | 'both' | ''
   rightToLeft?: boolean
@@ -267,6 +269,8 @@ export interface FastDocViewParagraphFormat {
   shading?: string
   borders?: string
   list?: string
+  switches?: string
+  outlineLevel?: number
   /** This many characters at the first paragraph's start deleted in the same edit (a list marker typed as text). */
   deleteTextStart?: number
 }
@@ -293,6 +297,11 @@ export interface FastDocViewParagraphLooks {
   listLevel: number
   /** the paragraph's style id (its w:pStyle; the default paragraph style when it has none) */
   styleId?: string | null
+  /** the switches that are on */
+  switches: FastDocViewParagraphSwitch[]
+  /** 0-8, 9 = body text; a heading style's own is not changed on the paragraph */
+  outlineLevel: number
+  isHeadingStyle: boolean
 }
 
 /** In a table: its cell paragraph at `offset`. null: the block has no paragraph to edit (a note drawn after the text). */

@@ -883,6 +883,10 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
         await page.locator('[data-test="text-dialog-tab-paragraph"]').click()
         await page.locator('[data-test="paragraph-dialog"]').waitFor({ timeout: 5_000 })
         await page.locator('[data-test="paragraph-dialog-after"]').fill('12')
+        await page.locator('[data-test="paragraph-dialog-same-style"]').check()
+        await page.locator('[data-test="text-dialog-tab-breaks"]').click()
+        await page.locator('[data-test="breaks-keepNext"]').check()
+        await page.locator('[data-test="breaks-widowControl"]').uncheck()
         await page.locator('[data-test="text-dialog-ok"]').click()
         await page.locator('[data-test="paragraph-dialog"]').waitFor({ state: 'detached', timeout: 5_000 })
       })
@@ -898,6 +902,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       const want = [
         ['Hebrew list', numId && listFormat(d.numberingXml, numId) === 'hebrew1'], ['jc', /<w:jc w:val="center"\/>/.test(para)],
         ['bidi', /<w:bidi\/>/.test(para)], ['shading', /<w:shd [^>]*w:fill="FFFF00"/.test(para)], ['bottom border', /<w:pBdr><w:bottom /.test(para)],
+        ['keep with next', /<w:keepNext\/>/.test(para)], ['widow control off', /<w:widowControl w:val="0"\/>/.test(para)], ['same-style spacing', /<w:contextualSpacing\/>/.test(para)],
         ['line 1.5', /w:line="360" w:lineRule="auto"/.test(para)], ['space after', /w:after="240"/.test(para)],
       ].filter(([, ok]) => !ok).map(([n]) => n)
       if (want.length) throw new Error(`the paragraph lacks ${want.join(', ')}: ${para.slice(0, 600)}`)
