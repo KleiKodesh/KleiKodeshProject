@@ -925,7 +925,7 @@ public sealed partial class FastDocViewOpenDocuments
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
                 // one undo / redo step of an edit in place tells its blocks as the edit did (several steps: their whole range)
-                ChangedBlocks = args.Action is "undo" or "redo" ? undoneBlocks : outcome.ChangedBlocks, HasListItem = outcome.HasListItem,
+                ChangedBlocks = told, HasListItem = outcome.HasListItem,
                 PageSetupChanged = args.Action is "pageSetup" or "columns"
                     || (args.Action is "undo" or "redo" && (args.Steps > 1 || docx.LastUndoRedoKind is DocxEditStepKind.PageSetup or DocxEditStepKind.Columns)),
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
