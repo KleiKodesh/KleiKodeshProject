@@ -13,7 +13,7 @@ Range.prototype.getClientRects = () => [] as unknown as DOMRectList
 let stop = () => {}
 afterEach(() => stop())
 
-/** An editor over drawn blocks (jsdom has no dir mapping: directions by style); `kinds` other than paragraphs by block. */
+/** An editor over drawn blocks (jsdom has no dir mapping: directions by style); `kinds` other than paragraphs by block ('': not read yet). */
 function setUp(blocks: string[], { paged = false, kinds = {} as Record<number, string>, rootDirection = 'ltr' } = {}) {
   const host = document.createElement('div')
   host.contentEditable = 'true'
@@ -29,12 +29,12 @@ function setUp(blocks: string[], { paged = false, kinds = {} as Record<number, s
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
   }
   const fastDocument = {
-    blockAt: (block: number) => ({ kind: kinds[block] ?? 'paragraph' }), isBlockFresh: () => true, blockCount: ref(blocks.length),
+    blockAt: (block: number) => block in kinds && !kinds[block] ? undefined : { kind: kinds[block] ?? 'paragraph' }, isBlockFresh: () => true, blockCount: ref(blocks.length),
     drawLocally: vi.fn(), redrawFromFile: vi.fn(), refetchBlocks: vi.fn(), refetchRange: vi.fn(),
     onSpliced: () => () => {}, onWholeChange: () => () => {}, readBlocks: vi.fn(), origin: {}, summary: ref(null),
   }
   const scope = effectScope()
-  scope.run(() => useFastDocViewEditor({ session: session as never, fastDocument: fastDocument as never, host: ref(host), blockElement: paged ? (block: number) => roots[block] ?? null : undefined, revealIndex: () => {}, scrollToIndex: () => {} }))
+  scope.run(() => useFastDocViewEditor({ session: session as never, fastDocument: fastDocument as never, host: ref(host), blockElement: paged ? (block: number) => roots[block] ?? null : undefined, copyShowing: paged ? (block: number) => roots[block] ?? null : undefined, revealIndex: () => {}, scrollToIndex: () => {} }))
   stop = () => { scope.stop(); host.remove() }
   const text = (data: string) => {
     const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT)
@@ -47,7 +47,7 @@ function setUp(blocks: string[], { paged = false, kinds = {} as Record<number, s
     return [block, domOffset(roots[block]!, focusNode!, focusOffset)]
   }
   /** True when the editor made the move itself (else the browser's own). */
-  const press = (key: string, shiftKey = false) => !host.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, shiftKey, bubbles: true, cancelable: true }))
+  const press = (key: string, shiftKey = false, ctrlKey = false) => !host.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, shiftKey, ctrlKey, bubbles: true, cancelable: true }))
   const input = (inputType: string, target: [Node, number, Node, number]) => {
     const event = new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true })
     const [startContainer, startOffset, endContainer, endOffset] = target
@@ -102,6 +102,51 @@ describe("Left / Right from a paragraph's edge", () => {
     const pages = setUp(['<p>ab</p>', '<p>cd</p>'], { paged: true })
     getSelection()!.collapse(pages.text('cd'), 1)
     expect(pages.press('ArrowLeft')).toBe(false)
+  })
+})
+
+describe("over a page's edge in the Pages view", () => {
+  it('Ctrl+Shift+Left selects the word before, in the paragraph before', () => {
+    const t = setUp(['<p>ab gh</p>', '<p>cd</p>', '<p>ef</p>'], { paged: true })
+    getSelection()!.collapse(t.text('cd'), 0)
+    expect(t.press('ArrowLeft', true, true)).toBe(true)
+    expect(t.at()).toEqual([0, 3])
+    expect([getSelection()!.anchorNode, getSelection()!.anchorOffset]).toEqual([t.text('cd'), 0])
+  })
+  it('Ctrl+Right, also with Shift, over a break alone in its paragraph: its one place, then on', () => {
+    for (const extend of [false, true]) {
+      const t = setUp(['<p>ab</p>', `<p>${BREAK}</p>`, '<p>ef</p>'], { paged: true })
+      t.roots[1]!.classList.add('paged-break-only')
+      getSelection()!.collapse(t.text('ab'), 2)
+      expect(t.press('ArrowRight', extend, true)).toBe(true)
+      expect(t.at()).toEqual([1, 0])
+      expect(t.press('ArrowRight', extend, true)).toBe(true)
+      expect(t.at()[0]).toBe(2)
+      stop()
+    }
+  })
+  for (const known of [true, false])
+    it(`Left from a table's first cell, the kind of the block before ${known ? 'known' : 'not known yet'}: the end of the paragraph before`, () => {
+      const t = setUp(['<p>ab</p>', '<table><tr><td><p>cd</p></td></tr></table>', '<p>ef</p>'], { paged: true, kinds: known ? { 1: 'table' } : { 0: '', 1: 'table' } })
+      getSelection()!.collapse(t.text('cd'), 0)
+      expect(t.press('ArrowLeft')).toBe(true)
+      expect(t.at()).toEqual([0, 2])
+      expect(t.press('ArrowRight')).toBe(true)
+      expect(t.at()).toEqual([1, 0])
+    })
+  it("a selection grown at its end brings that end into view, not its start", () => {
+    const t = setUp(['<p>ab</p>', '<p>cd</p>', '<p>ef</p>'], { paged: true })
+    // block 0 is 900 px above the window, the others in it
+    const drawn = vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(function (this: Range) {
+      return [new DOMRect(0, t.roots[0]!.contains(this.startContainer) ? -900 : 100, 1, 18)] as unknown as DOMRectList
+    })
+    t.host.getBoundingClientRect = () => new DOMRect(0, 0, 500, 600)
+    t.host.scrollTop = 950
+    getSelection()!.setBaseAndExtent(t.text('ab'), 0, t.text('cd'), 2)
+    expect(t.press('ArrowRight', true)).toBe(true)
+    expect(t.at()).toEqual([2, 0])
+    expect(t.host.scrollTop).toBe(950)
+    drawn.mockRestore()
   })
 })
 
