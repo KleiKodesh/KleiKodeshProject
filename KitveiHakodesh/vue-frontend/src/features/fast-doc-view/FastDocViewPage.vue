@@ -93,7 +93,7 @@ import { logged } from '@/utils/errorLog'
 import ReadAloudPanel from '@/components/readAloud/ReadAloudPanel.vue'
 import { useReadAloud } from '@/composables/readAloud/useReadAloud'
 import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighlight'
-import type { FastDocViewEditingSession } from './fastDocViewEditing'
+import { FastDocViewTextChanged, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { BLOCK_ROW, blockNoteReferences, rowBlock } from './fastDocViewEditableParts'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import { editorInlineCompletionTarget, noteInlineCompletionTarget, useFastDocViewInlineCompletion } from './useFastDocViewInlineCompletion'
@@ -170,6 +170,7 @@ if (props.editing) {
     host: editingHost,
     blockElement: editingBlockElement,
     copyShowing: (index, offset) => pagesView.value ? pagedEditing?.copyShowing(index, offset) ?? null : undefined,
+    isShownAt: (node, offset) => !pagesView.value || (pagedEditing?.isShownAt(node, offset) ?? true),
     revealIndex: (index) => {
       if (pagesView.value) void pagedView.value?.jumpToBlock(index)
       else windowedScroller.value?.revealIndex(index)
@@ -1003,6 +1004,7 @@ findReplace = editor ? useFastDocViewFindReplace({
   language: (text) => (openedSearch.value && text.trim() === openedSearch.value.query ? openedSearch.value : null),
   blockRow: (block) => editingHostElementOf(block),
   land: (match) => landInEditor(match),
+  opens: () => props.editing?.opens?.() ?? 0,
 }) : null
 /** Editing mode's find and replace, VS Code's (Ctrl+F, Ctrl+H). */
 const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
@@ -1017,14 +1019,15 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   selection: () => editor!.findSelection(),
   select: selectFound,
   isSelectionFound: () => editor!.isSelectionFound(),
-  replace: (action) => editor!.replaceMatches(action),
+  replace: (action, opens) => editor!.replaceMatches(action, opens),
+  opens: () => props.editing?.opens?.() ?? 0,
   isTextFocused: () => !!editingHost.value?.contains(hostWindow.document.activeElement),
   settled: () => { editor!.sendPendingTyping(); return props.editing!.settled() },
   // blocks only read again: the text is the same
   onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast, _typedHere, refetchOnly) => { if (!refetchOnly) listener(first, oldLast, newLast) }),
   onError: (what, error) => {
     console.error(`[FastDocView] ${what} failed`, error)
-    showToast(t('fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
+    showToast(t(error instanceof FastDocViewTextChanged ? 'notebooks.textChanged' : 'fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
   },
 }) : null
 useEventListener(editingHost, 'focusin', () => vsCodeFind?.dropMove())

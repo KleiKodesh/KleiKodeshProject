@@ -1,0 +1,53 @@
+# FastDocView editing: notes
+
+## A page or column break inside a paragraph (`w:br w:type="page" / "column"`)
+
+One character (`\n`) of the paragraph's text, as the service counts it. The page draws it as an empty block that the
+browser gives no caret stop of its own and no delete range, so the keys beside it are the model's.
+
+| Step | VS Code | LibreOffice | Ours | Difference |
+|---|---|---|---|---|
+| In the text | a line end, one step of the position | `DomainMapper::lcl_text`: 0x0c / 0x0e are deferred and become the paragraph's break-before property (a page break in a note is ignored); a line break stays a character, 0x0A as `SwWrtShell::InsertLineBreak` inserts it, deferred only in a section's last paragraph | `lockedText`: one `\n` | Word keeps the break as a character inside the paragraph, and the file must keep it |
+| Left / Right | `cursorMoveOperations.ts` `leftPosition` / `rightPosition`: one character of the model | `pam.cxx` `GoInContent`, `SwCursorSkipMode::Chars` | `breakStepHere`: one character, forward by the direction of the caret's own paragraph (a cell's in a table) | other characters: the browser's own step |
+| Backspace / Delete | `cursorDeleteOperations.ts` `deleteLeft` / `deleteRight`: the range from the model's position | `delete.cxx` `SwWrtShell::DelLeft`: `Left(1, Chars)`, then `Delete` | `breakAtCaret`: the browser's empty range is dropped, the model deletes one character | none |
+| Caret after a break that ends the paragraph | the next line | the next paragraph, on the new page | `placeCaret` draws the mark's line, as the Pages view does (`pagedFlow.ts` `markLine`) | the line is drawn only, never text |
+
+The Pages view adds two things around a break (the mark's line, `paged-break-done`). They belong to one page's copy:
+`removePageDrawing` takes them out before the copy is laid out again, split, cut or joined.
+
+A page draws the blocks after its end too, hidden (`pagedFlow.ts`). From a page's first line the browser's caret and delete
+range go into those hidden copies (the end of a later paragraph), with or without a break, so there the model decides:
+the moves below do it, and
+`onBeforeInput` drops a delete range that starts after its end. The browser's own move is kept where the next
+line or character is shown on the same page.
+
+## The caret over a page's edge (Pages view)
+
+No end of the selection may be in a hidden copy. One place enforces it: `showCaret` (`useFastDocViewPagedEditing.ts`), on
+every `selectionchange` and when a drag's button is up, puts each end that no page shows at the same text place in the copy
+that shows it. That alone is not enough: the browser's own Up / Down / word move from a page's edge goes to the wrong text,
+hidden, and the same text shown is still wrong. So the moves go by the model or the drawn lines (`fastDocViewCaretLines.ts`):
+
+| Step | VS Code | LibreOffice | Ours | Difference |
+|---|---|---|---|---|
+| Left / Right at an edge | `cursorMoveOperations.ts` `leftPosition` / `rightPosition`: the line before / after | `pam.cxx` `GoInContent` | `edgeStepHere`, also from and into a table, and with a kind not read yet | a break alone in its paragraph is one place, not two |
+| Ctrl+Left / Right, also with Shift | `wordOperations.ts` `MoveWordCommand._moveTo`: Shift moves the position alone | `wrtsh4.cxx` `PrvWrd_`: from a paragraph's start to the end of the one before | `wordMoveHere(direction, extend)`: as VS Code, to the last word of the paragraph before | LibreOffice's end-of-paragraph stop |
+| Up / Down | `cursorMoveOperations.ts` `vertical`, by view lines, keeping the column; without Shift from the selection's start / end | `swcrsr.cxx` `SwCursor::UpDown`: `UnitUp` / `UnitDown` by the x from the frame's left | `lineMoveHere`: a line another page shows, else the browser's | the column is kept in pixels, from each page's edge |
+| Page Up / Down | `coreCommands.ts` `CursorMoveBasedCommand`: `pageSize` view lines | `viewport.cxx` `SwView::PageDownCursor`, by `GetPageScrollDownOffset`: the visible height; `move.cxx` `SwWrtShell::PushCursor`: the text at the caret's point moved by it | `pageMoveHere`: 0.9 of the visible height, the text at that point as far as the page shows text, line by line over a page's edge | the gaps between pages count as height |
+| What is brought into view | `cursor.ts` `revealAll`: the active position, never the selection's start | `crsrsh.cxx` `MakeSelVisible`: `m_aCharRect`, the cursor's | `revealCaretLine`: the focus end | none |
+
+At a wrapped line's end one text place has two boxes, the line's end (`caretBox`, the range's first) and the next line's
+start (`drawnCaretBox`), which may be on the next page. End, Up / Down, Page Up / Down and a click keep the caret on the line
+they mean. End is made here too (`coreCommands.ts` `EndCommand`: move, then reveal): the browser scrolled to the other box. A
+line's last spaces hang past the text area's edge, still on the line (`isShown`).
+
+On the document's last (first) line Down (Up), Page Down (Up), also with Shift, go to its end (start), the place across kept
+unless the caret was there already (`cursorMoveOperations.ts` `vertical`, `allowMoveOnEdgeLine`). The browser forgets that place
+once a script moves the caret, so `lineMoveHere` keeps it over the browser's moves too (`browserLineGoal`).
+
+A break alone in its paragraph has no line of its own on its page, so `addBreakLine` draws the paragraph mark's line there. It
+takes no room (`.paged-break-line`): the pages were laid out without it, and what it pushed down was on no page.
+
+Headers and footers (requirement for the Insert tab's header work): a page break put in, removed or undone shifts the pages
+after it, and each takes its header anew from its own number: odd / even, first page, page number, also when it is laid out only
+later. Different odd and even is a command (`w:evenAndOddHeaders`), together with `w:titlePg`, number starts and sections.

@@ -4,13 +4,14 @@
  * paragraph text (so a list label, a field result or other drawn-only text never shifts an offset).
  *
  * Parts drawn, not typed (contenteditable="false", fastDocViewEditableParts: list labels, fields, note marks, pictures)
- * are not the paragraph's text and are skipped - except a tab's span, which is the tab character itself.
+ * are not the paragraph's text and are skipped - except a tab's span, which is the tab character itself, and a page or
+ * column break, which is one '\n' as a <br> is (every w:br is one character of the service's text, DocxRunEditor.Segments).
  *
  * A table's text is its cell paragraphs' texts in the order they are drawn, with one character between two of them:
  * PARAGRAPH_MARK inside one cell, CELL_MARK from a cell to the next (the service's DocxTableText counts the same).
  */
 
-import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR } from '@/features/fast-doc-view/fastDocViewEditableParts'
+import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, PAGE_MARK_LINE_CLASS, removePageDrawing } from '@/features/fast-doc-view/fastDocViewEditableParts'
 
 /** Between two paragraphs of one table cell. */
 export const PARAGRAPH_MARK = '\r'
@@ -46,7 +47,8 @@ function cellParagraphs(node: Node): Element[] {
 }
 
 /**
- * A locked (drawn-only) element's share of the text ('' for most; a tab span is its tab), or null for any other node.
+ * A locked (drawn-only) element's share of the text ('' for most; a tab span is its tab, a page or column break its '\n'),
+ * or null for any other node.
  * A drawn-only part counts as locked by what it is, not only by its contenteditable="false": a copy drawn without the
  * lock (a Pages-view block drawn from the typed HTML, a paragraph half split by an Enter) must not count a note mark's
  * number as text - that shifted every offset after it, and the service refused the typing there.
@@ -55,7 +57,7 @@ function lockedText(node: Node): string | null {
   if (node.nodeType !== Node.ELEMENT_NODE) return null
   const element = node as Element
   if (element.getAttribute('contenteditable') !== 'false' && !element.matches(FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)) return null
-  return element.classList.contains('tab-space') ? '\t' : ''
+  return element.classList.contains('tab-space') ? '\t' : element.matches(FAST_DOC_VIEW_BREAK_SELECTOR) ? '\n' : ''
 }
 
 /** Elements the drawing adds that are not the paragraph's own text (list labels, note marks are text too, so they fail the check). */
@@ -65,7 +67,7 @@ function isOwnTextNode(node: Node): boolean {
 
 /**
  * The cell paragraph `offset` of a table's text `from` is in, found in `to` - the same table's text read another way (the
- * drawing counts a link's text, the file's text does not): where it starts and ends in `to`, the place as far into it as it
+ * drawing leaves a field's text out, the file's text counts it): where it starts and ends in `to`, the place as far into it as it
  * goes, and whether the paragraph reads the same in both. Null when the two do not have the same cells and paragraphs.
  */
 export function cellParagraphIn(from: string, to: string, offset: number): { start: number; end: number; offset: number; isSame: boolean; length: number } | null {
@@ -103,18 +105,45 @@ function linkOf(root: Node, node: Node): Element | null {
 }
 
 /** Text drawn as the file holds it, or (`part`) a field or a link, whose text in the file is another or none. */
-interface DrawnPiece { text: string; part: 'field' | 'link' | null; start: number; fields: number; inFile: { start: number; end: number } | null }
+export interface DrawnPiece { text: string; part: 'field' | 'link' | null; start: number; fields: number; inFile: { start: number; end: number } | null }
 
 /**
- * A drawing lined up with the file's `text` of the same paragraph or table, where fields and links read otherwise: the
- * plain text between them is found in the file's, in order, and only where it fits in one way.
+ * A drawing lined up with the file's `text` of the same paragraph or table, where fields and some links read otherwise: the
+ * plain text between them is found in the file's, in order, and only where it fits in one way. A link's text is the
+ * paragraph's (the service's DocxLinks) and is lined up as plain text; only where that does not fit (a reference drawn as a
+ * link, a link holding text the file does not count) is a link a part of its own.
  */
-export function alignDrawing(root: Element, text: string): {
+export const alignDrawing = (root: Element, text: string): DrawingInFile => alignDrawn(readDrawing(root), text)
+
+export interface DrawingInFile {
   /** The drawn place in `text`; `fields`: fieldPartsBefore. Null: inside a link, or not known for certain. */
   placeAt(offset: number, fields?: number): number | null
-  /** A link whose text the file's does not count is drawn in from..to. */
+  /** A link whose text the file's does not count is drawn in from..to (with the fields in it: one piece). */
   hasLinkIn(from: number, to: number): boolean
-} {
+  /**
+   * The drawn end of a copy: `offset` in `text`, and whether it is past a link or a field there whose text the file's does not count (it
+   * has no length in the file: the offset alone does not tell its two sides). Inside one the end goes out of it: it
+   * is taken whole. Null: not known for certain.
+   */
+  copyEnd(offset: number, fields: number | undefined, isEnd: boolean): { offset: number; isPastNested: boolean } | null
+}
+
+/** A paragraph's or table's drawing as its pieces, one list for each (cell) paragraph: what is left of it when its row is taken out of the page. */
+export type DrawnText = DrawnPiece[][]
+/** The text of the drawing (domText of the element it was read from), a table's marks as one kind. */
+const paragraphTextOf = (pieces: DrawnPiece[]) => pieces.map((piece) => piece.text).join('')
+/** Whether the drawing reads as the file's `text`, no field or link in it aside. */
+export const readsAs = (drawn: DrawnText, text: string) => text.length === drawn.reduce((length, pieces) => length + paragraphTextOf(pieces).length, drawn.length - 1)
+  && text.split(/[\r\x07]/).every((paragraph, index) => !!drawn[index] && paragraphTextOf(drawn[index]) === paragraph)
+
+/** The drawing's text as domText reads it, a table's marks taken from the file's `text` (null: not as many paragraphs). */
+export function drawnTextBeside(drawn: DrawnText, text: string): string | null {
+  const marks = text.replace(/[^\r\x07]/g, '')
+  if (marks.length !== drawn.length - 1) return null
+  return drawn.map((pieces, index) => paragraphTextOf(pieces) + (marks[index] ?? '')).join('')
+}
+
+export function readDrawing(root: Element): DrawnText {
   const paragraphs: DrawnPiece[][] = []
   let length = 0, fields = 0, link: Element | null = null
   const open = (part: DrawnPiece['part']) => {
@@ -141,31 +170,71 @@ export function alignDrawing(root: Element, text: string): {
     return false
   }, undefined, () => { endParagraph(); length++; startParagraph(); return false })
   endParagraph()
+  return paragraphs
+}
 
+/** alignDrawing over a drawing read before. */
+export function alignDrawn(drawn: DrawnText, text: string): DrawingInFile {
+  const paragraphs = drawn.map((pieces) => pieces.map((piece) => ({ ...piece })))
+  const fields = paragraphs.at(-1)!.at(-1)!.fields
   const inFile = text.split(/[\r\x07]/)
   if (inFile.length === paragraphs.length) {
     let start = 0
-    paragraphs.forEach((pieces, index) => { fit(pieces, inFile[index]!, start); start += inFile[index]!.length + 1 })
+    paragraphs.forEach((pieces, index) => {
+      const withLinks = linksAsText(pieces)
+      if (pieces.some((one) => one.part === 'link') && fit(withLinks, inFile[index]!, start)) paragraphs[index] = withLinks
+      else fit(pieces, inFile[index]!, start)
+      start += inFile[index]!.length + 1
+    })
   }
   const pieces = paragraphs.flat()
+  // a link with the fields in it, or a field (w:fldSimple), none of whose text the file's counts: from its first piece to the plain text after it
+  const left: { isLink: boolean; start: number; end: number; fieldsBefore: number; fieldsAfter: number; inFile: number }[] = []
+  for (let i = 0; i < pieces.length; i++) {
+    if (!pieces[i]!.part) continue
+    let next = i
+    while (pieces[next]!.part) next++
+    const parts = pieces.slice(i, next), first = parts[0]!, after = pieces[next]!
+    if (first.inFile && first.inFile.start === first.inFile.end)
+      left.push({ isLink: parts.some((one) => one.part === 'link'), start: first.start, end: after.start, fieldsBefore: first.fields, fieldsAfter: after.fields, inFile: first.inFile.start })
+    i = next
+  }
   return {
     placeAt(offset, before) {
       const piece = pieces.find((one) => !one.part && offset >= one.start && offset <= one.start + one.text.length && (before === undefined || one.fields === Math.min(before, fields)))
       return piece?.inFile ? piece.inFile.start + offset - piece.start : null
     },
-    hasLinkIn: (from, to) => pieces.some((one) => one.part === 'link' && one.text !== '' && one.start >= from && one.start + one.text.length <= to
-      && !!one.inFile && one.inFile.start === one.inFile.end),
+    hasLinkIn: (from, to) => from < to && left.some((one) => one.isLink && one.start >= from && one.end <= to),
+    copyEnd(offset, before, isEnd) {
+      // (a link that is a field alone, a page number, has no length in the drawing either: its fields tell the sides)
+      const isAfter = (one: typeof left[number]) => offset > one.start || (offset === one.start && one.start === one.end && before !== undefined && before >= one.fieldsAfter)
+      const inside = left.find((one) => offset > one.start && offset < one.end)
+      if (inside) return { offset: inside.inFile, isPastNested: isEnd }
+      const at = this.placeAt(offset, before)
+      return at === null ? null : { offset: at, isPastNested: left.some((one) => one.inFile === at && isAfter(one)) }
+    },
   }
 }
 
-/** Where each of a paragraph's pieces is in its `text` of the file (at `base`): plain ones where they fit in one way, a part between them. */
-function fit(pieces: DrawnPiece[], text: string, base: number): void {
+/** The pieces with the links' text joined to the plain text around it: plain text and fields in turn. */
+function linksAsText(pieces: DrawnPiece[]): DrawnPiece[] {
+  const joined: DrawnPiece[] = []
+  for (const piece of pieces) {
+    const last = joined.at(-1)
+    if (last && last.part !== 'field' && piece.part !== 'field') last.text += piece.text
+    else joined.push({ ...piece, part: piece.part === 'field' ? 'field' : null })
+  }
+  return joined
+}
+
+/** Where each of a paragraph's pieces is in its `text` of the file (at `base`): plain ones where they fit in one way, a part between them. False: they do not fit. */
+function fit(pieces: DrawnPiece[], text: string, base: number): boolean {
   const plain = pieces.filter((piece) => !piece.part)
   const first: number[] = [], last: number[] = []
   let at = 0
   for (let i = 0; i < plain.length; i++) {
     const found = i === 0 ? (text.startsWith(plain[0]!.text) ? 0 : -1) : text.indexOf(plain[i]!.text, at)
-    if (found < 0) return
+    if (found < 0) return false
     first.push(found)
     at = found + plain[i]!.text.length
   }
@@ -173,22 +242,28 @@ function fit(pieces: DrawnPiece[], text: string, base: number): void {
   for (let i = plain.length - 1; i >= 0; i--) {
     const from = end - plain[i]!.text.length
     const found = from < 0 ? -1 : i === plain.length - 1 ? (text.endsWith(plain[i]!.text) ? from : -1) : text.lastIndexOf(plain[i]!.text, from)
-    if (found < 0) return
+    if (found < 0) return false
     last[i] = end = found
   }
   // the first is at the start and the last at the end; they may not overlap
-  if (last[0] !== 0 && plain.length === 1) return
+  if (last[0] !== 0 && plain.length === 1) return false
   first[plain.length - 1] = last[plain.length - 1]!
   last[0] = 0
-  if (plain.length > 1 && plain[0]!.text.length > last[1]!) return
+  if (plain.length > 1 && plain[0]!.text.length > last[1]!) return false
   plain.forEach((piece, i) => { if (first[i] === last[i]) piece.inFile = { start: base + first[i]!, end: base + first[i]! + piece.text.length } })
-  pieces.forEach((piece, i) => {
-    const before = pieces[i - 1]?.inFile, after = pieces[i + 1]?.inFile
-    if (piece.part && before && after) piece.inFile = { start: before.end, end: after.start }
-  })
+  // the parts between two plain pieces (a link with the fields in it: several) are there together
+  for (let i = 0; i < pieces.length; i++) {
+    if (!pieces[i]!.part) continue
+    let next = i
+    while (pieces[next]!.part) next++
+    const before = pieces[i - 1]!.inFile, after = pieces[next]!.inFile
+    if (before && after) for (; i < next; i++) pieces[i]!.inFile = { start: before.end, end: after.start }
+    i = next
+  }
+  return true
 }
 
-/** The block's text: every text node in order, a <br> as '\n'. */
+/** The block's text: every text node in order, a <br> or a page / column break as '\n'. */
 export function domText(root: Node): string {
   let text = ''
   walk(root, (node) => {
@@ -239,6 +314,15 @@ export function placeCaret(root: HTMLElement, offset: number): void {
     if (!text) {
       text = root.ownerDocument.createTextNode('')
       const lastChild = last.lastChild
+      // after a break that ends the paragraph there is no line for the caret, the browser would put it in the next
+      // paragraph: the line of the paragraph's mark, as the Pages view draws it (pagedFlow.ts markLine)
+      if (lastChild?.nodeType === Node.ELEMENT_NODE && (lastChild as Element).matches(FAST_DOC_VIEW_BREAK_SELECTOR)) {
+        const line = root.ownerDocument.createElement('span')
+        line.className = PAGE_MARK_LINE_CLASS
+        line.contentEditable = 'false'
+        line.textContent = '\u200B'
+        last.appendChild(line)
+      }
       if (lastChild?.nodeName === 'BR') last.insertBefore(text, lastChild)
       else last.appendChild(text)
     }
@@ -285,6 +369,13 @@ function drawnParagraph(block: Element): Element | null {
   return children.length === 1 && children[0]!.nodeType === Node.ELEMENT_NODE ? children[0] as Element : null
 }
 
+/** A block's drawing to make new HTML of: a copy without what one page added to it. */
+function drawnCopy(block: HTMLElement): HTMLElement {
+  const copy = block.cloneNode(true) as HTMLElement
+  removePageDrawing(copy)
+  return copy
+}
+
 /** On a list item the page's own Enter made, until it is drawn from the file with its label. */
 export const UNLABELLED_ITEM_ATTRIBUTE = 'data-unlabelled-item'
 
@@ -294,7 +385,7 @@ export const UNLABELLED_ITEM_ATTRIBUTE = 'data-unlabelled-item'
  * block is not drawn as one paragraph element. The shown block is not changed.
  */
 export function splitDrawnParagraph(block: HTMLElement, offset: number): [string, string] | null {
-  const copy = block.cloneNode(true) as HTMLElement
+  const copy = drawnCopy(block)
   const paragraph = drawnParagraph(copy)
   if (!paragraph) return null
   const range = copy.ownerDocument.createRange()
@@ -315,8 +406,8 @@ export function splitDrawnParagraph(block: HTMLElement, offset: number): [string
  * from `endOffset` (the first's formatting kept), or null (see splitDrawnParagraph).
  */
 export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last: HTMLElement, endOffset: number): string | null {
-  const into = drawnParagraph(first.cloneNode(true) as HTMLElement)
-  const from = drawnParagraph(last.cloneNode(true) as HTMLElement)
+  const into = drawnParagraph(drawnCopy(first))
+  const from = drawnParagraph(drawnCopy(last))
   if (!into || !from) return null
   const after = into.ownerDocument.createRange()
   const start = domPosition(into, startOffset)
@@ -336,8 +427,8 @@ export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last
 
 /** A join drawn by the page: the first block's paragraph with the second's content after its own, or null (see splitDrawnParagraph). */
 export function joinDrawnParagraphs(first: HTMLElement, second: HTMLElement): string | null {
-  const into = drawnParagraph(first.cloneNode(true) as HTMLElement)
-  const from = drawnParagraph(second.cloneNode(true) as HTMLElement)
+  const into = drawnParagraph(drawnCopy(first))
+  const from = drawnParagraph(drawnCopy(second))
   if (!into || !from) return null
   into.append(...from.childNodes)
   return into.outerHTML
@@ -398,6 +489,61 @@ export function afterEmptyDrawnPart(root: Node, node: Node, offset: number): boo
   return emptyDrawnPartBefore(root, node, offset) !== null
 }
 
+/**
+ * True when text typed over [from, to) of `root`'s text (from === to: at the caret (node, offset)) meets the edge of a link. The
+ * model types outside a link before its first character and after its last (the service's DocxLinks.OutsideAt, as LibreOffice),
+ * where the browser types into the link's element: the key is the model's to type there, not the page's.
+ */
+export function meetsLinkEdge(root: Element, node: Node, offset: number, from: number, to: number): boolean {
+  if (root.getElementsByTagName('a').length === 0) return false
+  if (from === to) {
+    // a caret (every key typed): its own link's text alone, or the text just before it
+    const own = linkOf(root, node)
+    if (!own) return linkEndsBefore(root, node, offset)
+    const at = domOffset(own, node, offset)
+    return at === 0 || at === domText(own).length
+  }
+  // a selection: the links' places in one walk
+  let length = 0, link: Element | null = null, start = 0, meets = false
+  const close = () => { if (link && from <= length && to >= start && !(from > start && to < length)) meets = true }
+  walk(root, (one) => {
+    const own = isOwnTextNode(one) ? (one as Text).data : one.nodeName === 'BR' ? '\n' : lockedText(one)
+    if (!own) return false
+    const inLink = linkOf(root, one)
+    if (inLink !== link) { close(); link = inLink; start = length }
+    length += own.length
+    return meets
+  }, undefined, () => { close(); link = null; length += 1; return meets })
+  close()
+  return meets
+}
+
+/** The last text before (node, offset), in its own cell paragraph, is a link's. */
+function linkEndsBefore(root: Element, node: Node, offset: number): boolean {
+  if (node.nodeType === Node.TEXT_NODE && offset > 0) return false
+  const isText = node.nodeType === Node.TEXT_NODE
+  let before = isText ? node.previousSibling : offset > 0 ? node.childNodes[offset - 1] ?? null : null
+  let parent = isText ? node.parentNode : node      // whose child `before` is
+  for (;;) {
+    while (!before) {
+      if (!parent || parent === root || cellOfParagraph(parent)) return false
+      before = parent.previousSibling
+      parent = parent.parentNode
+    }
+    if (cellOfParagraph(before)) return false
+    if (domText(before) !== '') break
+    before = before.previousSibling
+  }
+  // its last text (what is drawn whole, a tab, counts as one)
+  let last: Node = before
+  while (lockedText(last) === null && last.firstChild) {
+    let child: Node = last.lastChild!
+    while (domText(child) === '' && child.previousSibling) child = child.previousSibling
+    last = child
+  }
+  return linkOf(root, last) !== null
+}
+
 /** The drawn-only part with no text right before (node, offset) - no text between - or null. */
 function emptyDrawnPartBefore(root: Node, node: Node, offset: number): Element | null {
   if (node.nodeType === Node.TEXT_NODE && offset > 0) return null
@@ -421,6 +567,35 @@ function emptyDrawnPartBefore(root: Node, node: Node, offset: number): Element |
     else if (previous.lastChild) { previous = previous.lastChild; continue }
     at = previous
     previous = previous.previousSibling
+  }
+}
+
+/**
+ * Whether a page or column break is the next thing after (`forward`) or before the DOM position (node, offset) in `root`:
+ * no text and no other drawn part between. The browser has no caret stop of its own for it and no range that deletes it.
+ */
+export function breakBeside(root: Node, node: Node, offset: number, forward: boolean): boolean {
+  if (node.nodeType === Node.TEXT_NODE && (forward ? offset < (node as Text).data.length : offset > 0)) return false
+  let at = node
+  let next: Node | null = node.nodeType === Node.TEXT_NODE ? null : node.childNodes[forward ? offset : offset - 1] ?? null
+  for (;;) {
+    while (!next) {
+      if (at === root || cellOfParagraph(at)) return false      // the paragraph's edge
+      next = forward ? at.nextSibling : at.previousSibling
+      if (!next) at = at.parentNode!
+    }
+    if (lockedText(next) !== null) {
+      if ((next as Element).matches(FAST_DOC_VIEW_BREAK_SELECTOR)) return true
+      if (!(next as Element).classList.contains(PAGE_MARK_LINE_CLASS)) return false
+    } else if (next.nodeType === Node.TEXT_NODE) {
+      if ((next as Text).data.length > 0) return false
+    } else if (next.nodeName === 'BR') return false
+    else {
+      const child: Node | null = forward ? next.firstChild : next.lastChild
+      if (child) { next = child; continue }
+    }
+    at = next
+    next = null
   }
 }
 
