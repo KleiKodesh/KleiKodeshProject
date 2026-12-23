@@ -83,6 +83,8 @@ public sealed class FastDocViewEditArgs
     public bool ClearFormat { get; set; }
     /// <summary>"format": Word's "Clear All Formatting" - every paragraph the range touches reset to Normal too (<see cref="DocxParagraphFormatRange.ResetParagraphs"/>).</summary>
     public bool ResetParagraphs { get; set; }
+    /// <summary>"format" and the edits of whole paragraphs ("style", "createStyle", "updateStyle", "paragraph"): the selection goes on to the document's end (Ctrl+A, Ctrl+Shift+End), its last paragraph mark included (<see cref="DocxParagraphFormatRange.ToDocumentEnd"/>).</summary>
+    public bool ToDocumentEnd { get; set; }
     /// <summary>"style": "Normal" or "Heading1".."Heading6" (the notebook's styles, found in the document by their Word names, added when missing), or a document style's Word name (Home > Styles' gallery); null = Normal.</summary>
     public string? StyleId { get; set; }
     /// <summary>
@@ -627,7 +629,10 @@ public sealed partial class FastDocViewOpenDocuments
             UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
             ChangeCase = args.ChangeCase, GrowSteps = args.GrowSteps, GrowBaseHalfPoints = args.GrowBaseHalfPoints,
         },
-        args.ResetParagraphs);
+        args.ResetParagraphs, args.ToDocumentEnd);
+
+    /// <summary>The end of an edit of whole paragraphs: int.MaxValue takes the last one whole, though the selection only comes to its start (an empty last line and Ctrl+A).</summary>
+    private static int WholeEndOf(FastDocViewEditArgs args) => args.ToDocumentEnd ? int.MaxValue : args.EndOffset;
 
     /// <summary>The "paragraph" edit of <paramref name="args"/> (the body's blocks, or a note's paragraphs).</summary>
     private static DocxParagraphSetFormat ParagraphEditOf(FastDocViewEditArgs args) => new(args.EndBlock, new DocxParagraphFormat
@@ -636,7 +641,7 @@ public sealed partial class FastDocViewOpenDocuments
         FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, ListItemsOnly = args.ListItemsOnly, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
         Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
         DeleteTextStart = args.DeleteTextStart,
-    }, args.Offset, args.EndOffset);
+    }, args.Offset, WholeEndOf(args));
 
     /// <summary>The live test's timing log (notebook-live.yml sets it): each edit's stages in the service, on the service's stderr.</summary>
     private static readonly bool LogsEditTimings = Environment.GetEnvironmentVariable("KH_EDIT_TIMINGS") == "1";
@@ -713,16 +718,16 @@ public sealed partial class FastDocViewOpenDocuments
                     // template had the heading styles gets them with the edit (the save writes them)
                     string? styleName = Notebooks.NotebookTemplate.StyleName(args.StyleId);
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName,
-                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), args.Offset, args.EndOffset)));
+                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), args.Offset, WholeEndOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "createStyle":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphCreateStyle(args.EndBlock, NewStyleNameOf(args), args.Offset, args.EndOffset,
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphCreateStyle(args.EndBlock, NewStyleNameOf(args), args.Offset, WholeEndOf(args),
                         PendingLookOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "updateStyle":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphUpdateStyle(args.EndBlock, Notebooks.NotebookTemplate.StyleName(args.StyleId)!, args.Offset, args.EndOffset,
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphUpdateStyle(args.EndBlock, Notebooks.NotebookTemplate.StyleName(args.StyleId)!, args.Offset, WholeEndOf(args),
                         Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), PendingLookOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
