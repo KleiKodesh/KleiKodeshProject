@@ -1495,8 +1495,8 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return 'at the end'
   })
 
-  // The caret at a note's mark inside text, with real keys. After the mark Backspace takes the note (Word, word-note-mark-probe.ps1; LibreOffice
-  // SwWrtShell::DelLeft: the character left of the caret, which the note is); before it Delete does, and Backspace takes the letter before.
+  // The caret at a note's mark inside text, with real keys. After the mark Backspace takes the note (LibreOffice
+  // SwWrtShell::DelLeft: the character left of the caret, which the note is; Word, word-note-mark-probe.ps1: selected first, taken at the second press); before it Delete does, and Backspace takes the letter before.
   await check('notebook: Backspace and Delete at a note mark inside text', async () => {
     const line = 'סימן באמצע'
     await caretToEnd()
@@ -1514,16 +1514,34 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     const is = (count, what) => waitFor(what, async () => await marks() === count, 10_000)
       .catch(async (e) => { throw new Error(`${e.message}: ${await marks()} marks, page ${JSON.stringify((await pageParagraphs(page)).slice(-3))}`) })
     await is(1, 'the note in the middle of the text')
+    const walked = []
     /** The caret with real keys: from the line's end to behind the mark, or from its start to before it. */
     const goTo = async (side) => {
       await page.keyboard.press(side === 'behind' ? 'End' : 'Home')
-      for (let i = 0; i < (side === 'behind' ? 'אמצע' : 'סימן ב').length; i++) await page.keyboard.press(side === 'behind' ? 'ArrowRight' : 'ArrowLeft')
+      const steps = []
+      for (let i = 0; i < 12; i++) {
+        await sleep(60)
+        const caret = await page.evaluate(() => {
+          const s = getSelection(), root = (s.anchorNode?.nodeType === 1 ? s.anchorNode : s.anchorNode?.parentElement)?.closest('[data-fast-doc-view-text-root]')
+          if (!root) return { offset: -1, isAfterMark: false }
+          const range = document.createRange()
+          range.setStart(root, 0)
+          range.setEnd(s.anchorNode, s.anchorOffset)
+          const before = range.cloneContents(), marks = [...before.querySelectorAll('.note-reference')].filter((mark) => mark.textContent)
+          for (const mark of marks) mark.remove()
+          return { offset: before.textContent.replace(/\u200b/g, '').length, isAfterMark: marks.length > 0 }
+        })
+        steps.push(`${caret.offset}${caret.isAfterMark ? '+' : ''}`)
+        if (caret.offset === 'סימן ב'.length && !caret.isAfterMark) break
+        await page.keyboard.press(side === 'behind' ? 'ArrowRight' : 'ArrowLeft')
+      }
+      walked.push(`${side} ${steps.join(' ')}`)
       await settle()
     }
     for (const [side, key] of [['behind', 'Backspace'], ['before', 'Delete']]) {
       await goTo(side)
       await page.keyboard.press(key)
-      await is(0, `${key} ${side} the mark takes the note alone`)
+      await is(0, `${key} ${side} the mark takes the note alone (${walked.at(-1)})`)
       await page.keyboard.press('Control+z')
       await is(1, `${key} ${side} the mark undone`)
       await settle()
@@ -1535,7 +1553,8 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     const d = await saveAndRead((x) => x.paragraphs.includes('סימן אמצע') && x.footnotesXml.includes('הערה באמצע'), 'the letter before the mark deleted, the note kept')
     await page.keyboard.press('Control+z')
     await is(1, 'the letter back')
-    return `${d.paragraphs.length} paragraphs`
+    await settle()
+    return `${d.paragraphs.length} paragraphs; ${walked.join('; ')}`
   })
 
   await check('notebook: endnote (Ctrl+Alt+D) and Hebrew footnote numbers (the Notes tab of the dialog), page and docx', async () => {

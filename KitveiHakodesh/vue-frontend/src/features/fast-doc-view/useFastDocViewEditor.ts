@@ -1190,6 +1190,21 @@ export function useFastDocViewEditor(options: {
   // A caret right after a note's reference mark stands before it (VS Code injected text, cursor stops Left): where the
   // model types. Tried once per place: a browser that puts it back is left alone (typeInPage then types via the model).
   let markStopTried: Node | null = null
+  /**
+   * The note's mark the user's caret came to from behind, and where the caret stands for it: a Backspace there takes the note
+   * (LibreOffice delete.cxx SwWrtShell::DelLeft: the character left of the caret, which the mark is; Word selects it first and
+   * takes it at the second press). Until the caret stands elsewhere or an edit is made.
+   */
+  let behindMark: { mark: HTMLElement; node: Node; offset: number } | null = null
+  /** The caret was put where it is by the user (an arrow, a click), not by an edit's redraw. */
+  let isUsersCaret = false
+  function markBehindCaret(): { block: number; ordinal: number } | null {
+    const selection = hostWindow.getSelection()
+    if (!behindMark || !selection?.isCollapsed || selection.anchorNode !== behindMark.node || selection.anchorOffset !== behindMark.offset) return null
+    const row = behindMark.mark.isConnected ? behindMark.mark.closest<HTMLElement>(BLOCK_ROW) : null
+    const ordinal = row ? blockNoteReferences(row).indexOf(behindMark.mark) : -1
+    return row && ordinal >= 0 ? { block: rowBlock(row), ordinal } : null
+  }
   function caretBeforeMark(): boolean {
     const selection = hostWindow.getSelection()
     const anchor = selection?.anchorNode
@@ -1197,8 +1212,20 @@ export function useFastDocViewEditor(options: {
     if (EDIT_TRAIL_ON && (hostWindow as unknown as { __fdvNoMarkStop?: boolean }).__fdvNoMarkStop) return false
     const root = (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)?.closest(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
     const moved = root && positionBeforeEmptyDrawnPart(root, anchor, selection.anchorOffset)
-    if (!moved || markStopTried === anchor) { if (!moved) markStopTried = null; return false }
+    if (!moved || markStopTried === anchor) {
+      if (!moved) markStopTried = null
+      if (!markBehindCaret()) behindMark = null
+      return false
+    }
     markStopTried = anchor
+    if (markBehindCaret()) Object.assign(behindMark!, moved)      // two marks in a row: the caret goes before both, the last is behind it
+    else {
+      const over = hostWindow.document.createRange()
+      over.setStart(moved.node, moved.offset)
+      over.setEnd(anchor, selection.anchorOffset)
+      const mark = isUsersCaret ? blockNoteReferences(root.closest(BLOCK_ROW) ?? root).find((one) => over.intersectsNode(one)) : undefined
+      behindMark = mark ? { mark, ...moved } : null
+    }
     selection.collapse(moved.node, moved.offset)
     return true
   }
@@ -1465,6 +1492,8 @@ export function useFastDocViewEditor(options: {
    * `keepsTyping`: the work is typing that may continue the model's typing step (modelTypedTo); any other work ends it.
    */
   function run(work: () => Promise<Place | null>, keepsTyping = false): void {
+    isUsersCaret = false
+    behindMark = null
     sendTyping()
     lastTyping = null
     pendingInputs++
@@ -1607,6 +1636,19 @@ export function useFastDocViewEditor(options: {
       else console.warn('[FastDocView] formatting is not supported here yet', type)
       return
     }
+    if (type === 'deleteContentBackward' && pendingInputs === 0 && !virtual) {
+      const reference = markBehindCaret(), at = reference && !lostTypingCaret() ? selectionPlaces()?.[0] : null
+      if (reference && at) {
+        event.preventDefault()
+        run(async () => {
+          await editHere({ action: 'deleteNote', block: reference.block, ordinal: reference.ordinal })
+          return at
+        })
+        return
+      }
+    }
+    isUsersCaret = false
+    behindMark = null
     // a list item's own keys: never the browser's target range (the label alone, or the paragraph before)
     // (a real caret - a note's mark selected at the item's start has no length - in a drawing that shows the page's typing)
     if (pendingInputs === 0 && !virtual && hostWindow.getSelection()?.isCollapsed && !lostTypingCaret()) {
@@ -2024,8 +2066,10 @@ export function useFastDocViewEditor(options: {
    */
   function insertNote(inserted: (block: number, ordinal: number) => void, kind: FastDocViewNoteKind = 'footnote'): void {
     const places = virtual ? null : selectionPlaces()
-    const at = places?.[1] ?? caretPlace.value ?? lastCaret
-    if (!at) return
+    const drawnAt = places?.[1] ?? caretPlace.value ?? lastCaret
+    if (!drawnAt) return
+    // an arrow past the text's end, and this key before that move's selectionchange ran: in the final section mark still
+    const at = caretOutOfBodyMarkup(drawnAt) ?? drawnAt
     let made = -1
     run(async () => {
       if (kindAt(at.block) !== 'paragraph') throw new RefusedEdit()
@@ -2441,6 +2485,7 @@ export function useFastDocViewEditor(options: {
       if (line === 'waiting') { virtual = null; return }      // the model's caret is set where it lands
       if (!line)
         for (let i = 0; i < move.times; i++) selection?.modify(move.alter, move.direction, move.granularity)
+      isUsersCaret = true
       caretOutOfLabel()
       let places = selectionPlaces()
       if (!places) { userMovedCaret(); virtual = null; return }
@@ -2466,6 +2511,12 @@ export function useFastDocViewEditor(options: {
 
   function onKeyDown(event: KeyboardEvent) {
     if (event.key === 'Enter' && !event.shiftKey) caretOffItemsBreak()
+    if (NAVIGATION_KEYS.has(event.key)) isUsersCaret = true
+    // the same for the final section mark: a key right after the arrow that went into it was refused there
+    else if (pendingInputs === 0 && !virtual && !composing.value && hostWindow.getSelection()?.isCollapsed) {
+      const caret = selectionPlaces()
+      if (caret) caretOutOfBodyMarkup(caret[0])
+    }
     caretOutOfLabel(!NAVIGATION_KEYS.has(event.key))      // (a key may come before the last move's selectionchange ran)
     // the keys that move the caret or the selection, or edit without a beforeinput (typing counts in onBeforeInput): Ctrl+S,
     // Ctrl+C, Escape or a modifier alone leave a selection waiting to be put back after a format
@@ -2589,7 +2640,7 @@ export function useFastDocViewEditor(options: {
   useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; if (event.button === 0) { virtual = null; isParagraphClicked = event.detail >= 3 } })
   useEventListener(listenOn, 'keydown', (event: KeyboardEvent) => { if (NAVIGATION_KEYS.has(event.key) || event.key === 'Tab') isParagraphClicked = false }, { capture: true })
   // VS Code sets the cursor from the mouse explicitly: a click or touch puts the caret where it lands, queued keys follow it
-  useEventListener(host, 'pointerdown', () => { selectionActs++; userMovedCaret() })
+  useEventListener(host, 'pointerdown', () => { selectionActs++; userMovedCaret(); isUsersCaret = true; behindMark = null })
   useEventListener(host, 'beforeinput', onBeforeInput as (event: Event) => void)
   useEventListener(host, 'input', onInput)
   useEventListener(host, 'compositionstart', onCompositionStart)
