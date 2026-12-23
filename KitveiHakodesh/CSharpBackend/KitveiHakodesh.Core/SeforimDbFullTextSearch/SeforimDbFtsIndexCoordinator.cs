@@ -362,12 +362,12 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         lock (_lock)
         {
             if (_isIndexing || !_sessions.IsEmpty || _activeOneShotSearches > 0) return false;
-            if (_otzaria != null) { if (_otzaria.IsWorking) return false; _otzaria.ReleaseIdle(); return true; }
+            if (_otzaria?.IsWorking == true) return false;
             bool released = _engine?.IsOpen == true;
             _engine?.Invalidate();
             // Another program's commits are noticed only by an open engine (each reload): while it
             // is released one could land unseen, so the next search checks the index once (Prepare).
-            if (released && _isReady && !_external && !_buildFailed)
+            if (released && _isReady && !_external && _otzaria == null && !_buildFailed)
             {
                 _buildPending = true;
                 _buildStarted = false;
@@ -389,7 +389,9 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             if (_engine == null)
             {
                 // An index handed to the host (FTS_INDEX_PATH) is not ours: opened read-only.
-                var engine = new SeforimDbFtsEngine(_indexPath, _dbPath!, _bookOrder, _libraries, readOnly: _external);
+                // Otzaria's index: its folder, searched read-only through the same code (built by Otzaria's feed).
+                var engine = new SeforimDbFtsEngine(_otzaria?.Folder ?? _indexPath, _dbPath!, _bookOrder, _libraries, readOnly: _external,
+                                                    otzariaFormat: _otzaria != null);
                 engine.CommittedElsewhere += record => OnCommittedElsewhere(engine, record);
                 _engine = engine;
             }
@@ -409,7 +411,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// </summary>
     private void OnCommittedElsewhere(SeforimDbFtsEngine engine, FtsLib.Index.CommitRecord record)
     {
-        if (_external || _shuttingDown) return;
+        if (_external || _otzaria != null || _shuttingDown) return;   // Otzaria's index: its own step follows its commits
         _ = Task.Run(() =>
         {
             try
@@ -1168,9 +1170,8 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     {
         EnsureIndexing();
         if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query)) query = RewriteRelated(query);
-        if (_otzaria != null) return OtzariaSearch(query, cap, maxWordDistance, requireOrdered, contextWords);
         var result = new FtsSearchResult();
-        if (!HasDb || !_isReady)
+        if (!HasDb || !Ready)
         {
             result.Ready = false;      // still building (or no DB) — frontend shows the indexing overlay
             return result;
@@ -1228,9 +1229,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     {
         EnsureIndexing();
         var result = new FtsLinesSearchResult();
-        // Otzaria's index: the caller reads the lines itself (the substring candidates need this app's index)
-        if (_otzaria != null) return result;
-        if (!HasDb || !_isReady || string.IsNullOrWhiteSpace(query)) return result;
+        if (!HasDb || !Ready || string.IsNullOrWhiteSpace(query)) return result;
         lock (_lock) _activeOneShotSearches++;
         try
         {
@@ -1268,7 +1267,6 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         if (!HasDb || (lineIds.Count == 0 && shortLineIds.Count == 0)) return new List<FtsSnippetText>();
         try
         {
-            if (_otzaria != null) return OtzariaSnippetTexts(lineIds, shortLineIds);
             using var corpus = GetEngine().OpenCorpus();
             return corpus.FetchSnippetTexts(lineIds, shortLineIds);
         }
@@ -1304,14 +1302,13 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                                            int maxWordDistance, bool requireOrdered, int contextWords,
                                            IReadOnlyList<long>? positions = null)
     {
-        if (_otzaria != null) return OtzariaEvaluateLines(query, lineIds, maxWordDistance, requireOrdered, contextWords, positions);
-        if (!HasDb || !_isReady || lineIds.Count == 0 || string.IsNullOrWhiteSpace(query)) return new FtsEvaluateResult();
+        if (!HasDb || !Ready || lineIds.Count == 0 || string.IsNullOrWhiteSpace(query)) return new FtsEvaluateResult();
         if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query)) query = RewriteRelated(query);
         lock (_lock) _activeOneShotSearches++;   // a reset waits for it before closing the engine
         try
         {
             var terms = new FtsTermTable();
-            var hits = Searcher.EvaluateLines(GetEngine(), query, lineIds, maxWordDistance, requireOrdered, contextWords, terms);
+            var hits = Searcher.EvaluateLines(GetEngine(), query, lineIds, maxWordDistance, requireOrdered, contextWords, terms, positions: positions);
             return new FtsEvaluateResult { Hits = hits, Terms = terms.TakeNewTerms() };
         }
         catch (Exception ex)
@@ -1380,7 +1377,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             try { await emit(new FtsStreamChunk { Stage = "rewrite" }); } catch { /* client gone */ }
             query = RewriteRelated(query);
         }
-        if (!HasDb || !(_otzaria?.IsReady ?? _isReady)) { await emit(new FtsStreamChunk { Ready = false, Done = true }); return; }
+        if (!HasDb || !Ready) { await emit(new FtsStreamChunk { Ready = false, Done = true }); return; }
         if (string.IsNullOrWhiteSpace(query)) { await emit(new FtsStreamChunk { Done = true }); return; }
 
         var session = new SearchSession();
@@ -1414,8 +1411,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             {
                 long afterPosition = 0;
                 bool restarted = false;
-                if (resumeAfterLineId > 0 && _otzaria != null) restarted = true;   // Otzaria's index: from the start
-                else if (resumeAfterLineId > 0)
+                if (resumeAfterLineId > 0)
                 {
                     long? position = GetEngine().PositionOfLine(resumeAfterLineId);
                     if (position is long found) afterPosition = found;
@@ -1531,9 +1527,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         List<Task>? seedReferences = null;
         try
         {
-            var source = _otzaria != null
-                ? OtzariaBatches(query, maxWordDistance, requireOrdered, contextWords, terms, ct, timedStage, scope, skipPositions)
-                : Searcher.SearchInBatches(
+            var source = Searcher.SearchInBatches(
                          GetEngine(), query, maxWordDistance, requireOrdered, contextWords, terms, ct, timedStage, afterPosition, unreadable,
                          matchMode, HiddenBookIds(), scope, skipPositions);
             foreach (var batch in source)
