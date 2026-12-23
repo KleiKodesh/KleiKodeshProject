@@ -488,3 +488,30 @@ it('bold over part of an ordinary link, drawn as an <a> for each run, goes to th
     t.host.remove()
   }
 })
+
+describe('a selection that ends at the start of a paragraph', () => {
+  const open = (clicks: number) => {
+    const t = setUp(['<p>one</p>', '<p>two</p>', '<p>three</p>'], ['one', 'two', 'three'])
+    t.host.dispatchEvent(new MouseEvent('mousedown', { button: 0, detail: clicks, bubbles: true }))
+    t.select(t.at(0, 'one'), t.at(1, 'two'))
+    return t
+  }
+
+  it('a triple click\'s is the clicked paragraph alone', async () => {
+    const t = open(3)
+    t.editor.applyParagraphFormat(t.editor.captureFormatTarget(), { alignment: 'center' })
+    await vi.waitFor(() => expect(t.edits).toHaveLength(1), 5000)
+    expect(t.edits[0]).toMatchObject({ block: 0, offset: 0, endBlock: 0, endOffset: 3 })
+  })
+
+  it('any other takes that paragraph: a sort too', async () => {
+    const t = open(1)
+    t.editor.applyParagraphFormat(t.editor.captureFormatTarget(), { alignment: 'center' })
+    await vi.waitFor(() => expect(t.edits).toHaveLength(1), 5000)
+    expect(t.edits[0]).toMatchObject({ block: 0, endBlock: 1, endOffset: 0 })
+    t.select(t.at(0, 'one'), t.at(1, 'two'))
+    t.editor.sortParagraphs(t.editor.captureFormatTarget(), false)
+    await vi.waitFor(() => expect(t.edits).toHaveLength(2), 5000)
+    expect(t.edits[1]).toMatchObject({ action: 'sortParagraphs', block: 0, endBlock: 1 })
+  })
+})

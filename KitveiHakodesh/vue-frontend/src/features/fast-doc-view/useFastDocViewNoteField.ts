@@ -60,6 +60,8 @@ export function useFastDocViewNoteField(options: {
   /** Paragraphs not typed into: null in the service's texts, or their drawing is not their text. */
   const lockedText = new Map<Element, string>()
   let selection: NoteRange = endOfNote()
+  /** The selection was made by a triple click, not changed by a key since. */
+  let isParagraphClicked = false
   let hasUnsent = false
   let sendTimer = 0
   /** An edit the service makes is under way: keys and commands wait. */
@@ -454,7 +456,9 @@ export function useFastDocViewNoteField(options: {
     selection = now
     if (caretFormat && (!samePlace(now[0], caretFormat.at) || !samePlace(now[1], caretFormat.at))) caretFormat = null
   })
+  useEventListener(field, 'mousedown', (event: MouseEvent) => { if (event.button === 0) isParagraphClicked = event.detail >= 3 })
   useEventListener(field, 'keydown', (event: KeyboardEvent) => {
+    isParagraphClicked = false
     if (event.isComposing || event.altKey) return
     const isControl = event.ctrlKey || event.metaKey
     // by the key's place: a Hebrew layout types other letters on these keys
@@ -493,6 +497,13 @@ export function useFastDocViewNoteField(options: {
   function selectionNow(): NoteRange {
     if (!isBusy && !isComposing) selection = readSelection() ?? selection
     return selection
+  }
+
+  /** What a command acts on: a triple click's paragraph to its own end, where the browser ends at the next one's start (the body's commandRange). */
+  function commandSelection(): NoteRange {
+    const [start, end] = selectionNow()
+    if (!isParagraphClicked || end.offset > 0 || end.paragraph <= start.paragraph) return selection
+    return [start, { paragraph: end.paragraph - 1, offset: texts[end.paragraph - 1]!.length }]
   }
 
   const caretFormatAt = (at: NotePlace) => caretFormat && samePlace(caretFormat.at, at) ? caretFormat : null
@@ -577,7 +588,7 @@ export function useFastDocViewNoteField(options: {
       const start = { paragraph: caret.paragraph, offset: caret.offset + skip }
       replace([start, { paragraph: start.paragraph, offset: start.offset + replaced }], [text])
     }),
-    selection: selectionNow,
+    selection: commandSelection,
     caretFormatVersion,
     caretFormat: () => { const [start, end] = selectionNow(); return samePlace(start, end) ? caretFormatAt(start) : null },
     firstText: () => firstTextInSelectionOf(hostWindow, field.value),

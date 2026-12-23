@@ -163,3 +163,13 @@ describe('formatting a whole note', () => {
       }
     })
 })
+
+it('a triple click in a note is the clicked paragraph alone for a command, any other selection takes the paragraph it comes to', () => {
+  for (const [clicks, end] of [[3, { paragraph: 0, offset: 3 }], [1, { paragraph: 1, offset: 0 }]] as const) {
+    const t = open(['one', 'one'], ['two', 'two'])
+    t.element.dispatchEvent(new MouseEvent('mousedown', { button: 0, detail: clicks, bubbles: true }))
+    t.select(0, 0, 1, 0)
+    expect(t.model.selection()).toEqual([{ paragraph: 0, offset: 0 }, end])
+    scope?.stop()
+  }
+})

@@ -641,10 +641,8 @@ export function useFastDocViewEditor(options: {
    */
   async function changeListLevels(target: CapturedSelection, range: [Place, Place], steps: number, acts: number): Promise<boolean> {
     const [start, end] = range
-    // a selection that ends before the last paragraph's first character takes nothing of it (its end mark is not selected),
-    // but one to the document's end takes its last paragraph, empty too
-    let last = end.block
-    if (last > start.block && ((end.offset === 0 && target.selected?.end !== 'documentEnd') || kindAt(last) === 'other')) last = Math.max(start.block, previousParagraph(last))
+    let last = end.block      // a paragraph the selection only comes to as well (docnum.cxx SwDoc::NumUpDown goes to the end's node)
+    if (last > start.block && kindAt(last) === 'other') last = Math.max(start.block, previousParagraph(last))
     // a table alone has no item to move (the service refuses it)
     if (last === start.block && (kindAt(last) ?? 'paragraph') !== 'paragraph') return false
     const before = drawingsOf([start.block, end.block])
@@ -1317,20 +1315,21 @@ export function useFastDocViewEditor(options: {
   /** The selection was made by a triple click (a paragraph; dragged on: several), not changed by a key since. */
   let isParagraphClicked = false
   /**
-   * What the table commands and the formats act on, when an end is in a table. A triple click's selection may end at the start of the paragraph after (the next cell's,
-   * seen as a selection of two cells): the end goes back to the end of the paragraph before. VS Code's line commands leave
-   * out a last line the selection only touches at its start too (shiftCommand.ts getEditOperations: endColumn === 1).
-   * Only after such a click: Shift+Down into an empty cell ends at its start and means that cell.
+   * What the commands act on. The browser's triple click ends at the start of the paragraph after (the next cell's, seen as a selection of two cells); LibreOffice's
+   * ends at the paragraph's own end (sw/source/uibase/wrtsh/select.cxx SwWrtShell::SelPara: SttSelect, then MovePara to its end), so the end goes back there.
+   * Only after such a click: any other selection that comes to a paragraph's start takes that paragraph with every command on paragraphs, as in
+   * LibreOffice (docfmt.cxx SwDoc::SetTextFormatColl, docnum.cxx SwDoc::NumUpDown, docsort.cxx SwDoc::SortText: to the end's node).
    */
-  function tableRange(places: [Place, Place]): [Place, Place] {
+  function commandRange(places: [Place, Place]): [Place, Place] {
     const [start, end] = places
-    if (!isParagraphClicked || samePlace(start, end) || (kindAt(start.block) !== 'table' && kindAt(end.block) !== 'table')) return places
+    if (!isParagraphClicked || samePlace(start, end)) return places
     const element = end.offset > 0 ? blockElement(end.block) : null
     if (element && crossesCellParagraph(domText(element).charAt(end.offset - 1))) return [start, { ...end, offset: end.offset - 1 }]
     const previous = end.offset === 0 ? previousParagraph(end.block) : -1
     const before = previous >= start.block ? blockElement(previous) : null
     return before ? [start, { block: previous, offset: domText(before).length, fields: Infinity }] : places
   }
+  const commandRangeOf = (places: [Place, Place] | null) => places && commandRange(places)
   function selectionIsOverCells(places: [Place, Place], range: [Place, Place]): boolean {
     const selection = hostWindow.getSelection()
     if (!selection || selection.rangeCount === 0 || samePlace(...range)) return false
@@ -1430,7 +1429,7 @@ export function useFastDocViewEditor(options: {
     if (caretPlace.value) lastCaret = caretPlace.value
     // (the selection gone to a field of the ribbon leaves it as it was)
     if (places) {
-      const range = tableRange(places)
+      const range = commandRange(places)
       isInTable.value = range[0].block === range[1].block && kindAt(range[0].block) === 'table'
       isOverCells.value = isInTable.value && selectionIsOverCells(places, range)
     }
@@ -2257,7 +2256,7 @@ export function useFastDocViewEditor(options: {
     const isBehind = !target.selected && (pendingInputs > 0 || awaitingCaret > 0 || replay.pending)
     // (captureFormatTarget took the model's caret, an offset in the file's text, when it knew one)
     const capturedModel = isBehind && modelCaretFor(moves) !== null && samePlace(target.places![0], target.places![1])
-    const captured = target.places && tableRange(target.places)
+    const captured = target.places && commandRange(target.places)
     inTurn(() => run(async () => {
       try {
         let places = captured ?? await rangeOf(target.selected)
@@ -2273,7 +2272,7 @@ export function useFastDocViewEditor(options: {
           const isLonger = !!typedTo && !!drawn && domText(drawn) !== await session.paragraphText(typedTo.block) && isDrawnAsFetched(typedTo.block, domText(drawn))
           const shown = isUntouched ? selectionPlaces() : null
           if (typedTo && !isLonger) { places = [typedTo, typedTo]; fromModel = true }
-          else if (shown) { places = tableRange(shown); fromModel = false }
+          else if (shown) { places = commandRange(shown); fromModel = false }
         }
         return await edit(places[0], places[1], fromModel)
       } catch (error) {
@@ -2991,7 +2990,7 @@ export function useFastDocViewEditor(options: {
         run(async () => {
           const selected = tabs && !tabs.isOver ? tabs.target.selected : null
           const model = selected || tabs?.range ? null : modelCaretFor(queuedMoves)
-          const places = model ? [model, model] as const : tabs?.range ?? await rangeOf(selected)
+          const places = model ? [model, model] as const : tabs?.range ?? (selected ? await rangeOf(selected) : commandRangeOf(await rangeOf(null)))
           if (!places) return null
           const reachesItems = places[0].block !== places[1].block || (places[0].offset === 0 && places[1].offset > 0 && kindAt(places[0].block) !== 'table')
           if (tabs && !tabs.isOver && reachesItems) {
@@ -3408,7 +3407,7 @@ export function useFastDocViewEditor(options: {
     if (active && !host.value?.contains(active) && !givesFocusBack(active)) return
     host.value?.focus({ preventScroll: true })
     selectTarget(target, range)
-    // a triple click's end already taken back (tableRange): not once more by the next command
+    // a triple click's end already taken back (commandRange): not once more by the next command
     if (range !== target.places) isParagraphClicked = false
   }
 
@@ -3556,7 +3555,7 @@ export function useFastDocViewEditor(options: {
     }
     focusBackSoon(target)
     const acts = userActs
-    const places = target.places && tableRange(target.places)
+    const places = target.places && commandRange(target.places)
     const opens = target.opens ?? opensNow()
     inTurn(() => {
       // a virtual selection stays one while the edit runs: a key typed meanwhile replaces all of it, not its drawn rows
@@ -3739,9 +3738,8 @@ export function useFastDocViewEditor(options: {
   /** More > Sort: the selected paragraphs in order of their text. */
   function sortParagraphs(target: CapturedSelection | null, descending: boolean): void {
     applyFormatEdit(target, (start, end) => {
-      // a paragraph the selection only comes to the start of is not selected (Word; a triple click gives one)
-      const endBlock = end.offset === 0 && target!.selected?.end !== 'documentEnd' ? end.block - 1 : end.block
-      return endBlock > start.block ? { action: 'sortParagraphs', block: start.block, endBlock, descending } : null
+      // to the paragraph the selection ends in, one it only comes to as well (LibreOffice docsort.cxx SwDoc::SortText)
+      return end.block > start.block ? { action: 'sortParagraphs', block: start.block, endBlock: end.block, descending } : null
     })
   }
 
