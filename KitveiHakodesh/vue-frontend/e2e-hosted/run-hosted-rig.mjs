@@ -91,7 +91,7 @@ const apiBigPdf = option('--big-pdf', null)
 // the long path: a runner's temp folder is named in the short form (RUNNER~1), which the service refuses for a file to open
 const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'kh-hosted-rig-')))
 const serviceBuildDir = aot
-  ? path.join(root, 'aot-service')
+  ? path.join(process.env.KH_RIG_BUILD ?? root, 'aot-service')
   : path.resolve(option('--service-dir', path.join(backendDir, 'KitveiHakodeshService', 'bin', 'Release', 'net10.0-windows')))
 const hostDir = path.join(root, 'host')
 const log = (msg) => console.log(`[rig ${new Date().toISOString().slice(11, 19)}] ${msg}`)
@@ -421,15 +421,19 @@ async function runChecks(page, consoleErrors) {
 
 // ── main ────────────────────────────────────────────────────────────────────
 async function main() {
-  if (aot) publishAotService()
+  // (throwaway: one build for several runs)
+  const kept = process.env.KH_RIG_BUILD, isKept = !!kept && fs.existsSync(path.join(kept, 'done'))
+  if (aot && !isKept) publishAotService()
   for (const f of [...(replaceSpeed ? [path.resolve(replaceSpeed)] : []), ...(noFileLaunch ? [] : api ? [apiPdf] : [textDoc, pictureDoc]), path.join(serviceBuildDir, 'KitveiHakodeshService.exe')])
     if (!fs.existsSync(f)) throw new Error(`missing ${f}`)
   log(`rig folder ${root}`)
   // --host-dir <folder>: reuse a host build this rig made (the "host" folder of a --keep run)
   const reuseHost = option('--host-dir')
-  if (reuseHost) fs.cpSync(reuseHost, hostDir, { recursive: true })
+  if (isKept) fs.cpSync(path.join(kept, 'host'), hostDir, { recursive: true })
+  else if (reuseHost) fs.cpSync(reuseHost, hostDir, { recursive: true })
   else buildHost()
-  buildFrontend()
+  if (!isKept) buildFrontend()
+  if (kept && !isKept) { fs.cpSync(hostDir, path.join(kept, 'host'), { recursive: true }); fs.writeFileSync(path.join(kept, 'done'), '') }
   const hostExe = fs.readdirSync(hostDir).filter((n) => n.endsWith('.exe') && !n.includes('vshost')).map((n) => path.join(hostDir, n))[0]
   if (!hostExe) throw new Error('host exe not found')
 

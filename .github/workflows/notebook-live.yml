@@ -32,79 +32,68 @@ on:
 jobs:
   notebook:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 110
+    # throwaway: Replace All, undo, redo of two builds in turn on one machine, and Monaco before and after them
     steps:
       - uses: actions/checkout@v4
-        with: { submodules: recursive }
+        with: { submodules: recursive, path: rig }
+      - uses: actions/checkout@v4
+        with: { submodules: recursive, path: layout, ref: 308be32652e79dd8f8376d8f4244555dd5a2f57c }
+      - uses: actions/checkout@v4
+        with: { submodules: recursive, path: pages, ref: 644c0763f98d35e30d766067de0b0859067b2b79 }
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 10.0.x }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: microsoft/setup-msbuild@v3
-
-      # The service's AOT publish requires the HebrewBooks mirror settings (RequireHebrewBooksMirrorConfig).
-      - name: hb-mirror.json
+      - name: Both trees made ready
         shell: pwsh
         env:
           HB_MIRROR_JSON: ${{ secrets.HB_MIRROR_JSON }}
-        run: ./Build/seal-hb-mirror.ps1
-
-      # The desktop app is a packages.config project: its packages need nuget restore (as Build/build.ps1).
-      - name: NuGet restore
-        shell: pwsh
         run: |
-          foreach ($config in git ls-files '*packages.config') {
-            nuget restore $config -PackagesDirectory (Join-Path (Split-Path $config) '..\packages') -NonInteractive
-            if ($LASTEXITCODE) { throw "nuget restore $config failed" }
+          foreach ($tree in 'layout', 'pages') {
+            Push-Location $tree
+            Copy-Item ../rig/KitveiHakodesh/vue-frontend/e2e-hosted/run-hosted-rig.mjs KitveiHakodesh/vue-frontend/e2e-hosted/ -Force
+            ./Build/seal-hb-mirror.ps1
+            foreach ($config in git ls-files '*packages.config') {
+              nuget restore $config -PackagesDirectory (Join-Path (Split-Path $config) '..\packages') -NonInteractive
+              if ($LASTEXITCODE) { throw "nuget restore $config failed" }
+            }
+            Push-Location KitveiHakodesh/vue-frontend
+            npm ci --no-audit --no-fund
+            npx vite build
+            if ($LASTEXITCODE) { throw 'vite build failed' }
+            Pop-Location; Pop-Location
           }
-
-      - name: npm ci
-        working-directory: KitveiHakodesh/vue-frontend
-        run: npm ci --no-audit --no-fund
-
-      # The host build copies vue-frontend/dist (SyncVue); the rig then rebuilds it with its test hooks.
-      - name: Frontend build
-        working-directory: KitveiHakodesh/vue-frontend
-        run: npx vite build
-
-      - name: Run the notebook scenario
-        # a healthy run takes 5-7 min; a hang (runs 49294997937 etc. sat 58 min) now fails fast and still uploads the log
-        timeout-minutes: ${{ inputs.repeat_check && 40 || 20 }}
-        working-directory: KitveiHakodesh/vue-frontend
-        env:
-          NOTEBOOK_ARTIFACTS: ${{ github.workspace }}\notebook-artifacts
-          NB_NO_MARK_STOP: ${{ inputs.no_mark_stop && '1' || '' }}
-          NB_REPEAT: ${{ inputs.repeat_check }}
-          VITE_KH_EDIT_TRAIL: '1'
-          KH_EDIT_TIMINGS: '1'
+      - name: Monaco made ready
         shell: pwsh
+        working-directory: layout/KitveiHakodesh/vue-frontend
         run: |
-          node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_replace_speed && format('--replace-speed ../FastDocView/samples/dor-hamelaktim-shabbat.docx --profile {0}/replace.cpuprofile', runner.temp) || inputs.only_page_layout && '--page-layout' || inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
-          exit $LASTEXITCODE
-
-      # Monaco on the same runner, same text, same Replace All, undo, redo: its numbers beside ours
-      - name: Monaco's Replace All, undo, redo
-        if: always() && inputs.only_replace_speed
-        timeout-minutes: 10
-        working-directory: KitveiHakodesh/vue-frontend
-        shell: pwsh
-        run: |
-          $monaco = Join-Path $env:RUNNER_TEMP 'monaco'
-          npm install --prefix $monaco monaco-editor --no-audit --no-fund --no-save | Out-Null
+          npm install --prefix (Join-Path $env:RUNNER_TEMP 'monaco') monaco-editor --no-audit --no-fund --no-save | Out-Null
           npx playwright install chromium | Out-Null
-          node e2e-hosted/monaco-replace-speed.mjs ../FastDocView/samples/dor-hamelaktim-shabbat.docx (Join-Path $monaco 'node_modules/monaco-editor') 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\notebook-artifacts-log.txt" -Append
-          exit $LASTEXITCODE
-
-      - name: RESULT lines
-        if: always()
+      - name: In turn
         shell: pwsh
         run: |
-          $log = "${{ github.workspace }}\notebook-artifacts-log.txt"
-          if (Test-Path $log) { Select-String -Path $log -Pattern '^(\[rig [^\]]*\] |MONACO )?(RESULT|PASS|FAIL|NOT-CHECKED) ' | ForEach-Object { $_.Line } }
-
+          function Monaco($when) {
+            Push-Location layout/KitveiHakodesh/vue-frontend
+            node e2e-hosted/monaco-replace-speed.mjs ../FastDocView/samples/dor-hamelaktim-shabbat.docx (Join-Path $env:RUNNER_TEMP 'monaco/node_modules/monaco-editor') 2>&1 | Select-String 'RESULT' | ForEach-Object { "AB monaco-$when $($_.Line)" }
+            Pop-Location
+          }
+          # round 0 builds, its numbers are not used
+          Monaco 'before'
+          foreach ($round in 0..6) {
+            foreach ($tree in $(if ($round % 2) { 'layout', 'pages' } else { 'pages', 'layout' })) {
+              $env:KH_RIG_BUILD = Join-Path $env:RUNNER_TEMP "build-$tree"
+              New-Item -ItemType Directory -Force $env:KH_RIG_BUILD | Out-Null
+              Push-Location $tree/KitveiHakodesh/vue-frontend
+              node e2e-hosted/run-hosted-rig.mjs --aot --replace-speed ../FastDocView/samples/dor-hamelaktim-shabbat.docx 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/$tree-$round.txt" | Select-String 'RESULT|FAIL|rror' | ForEach-Object { "AB $tree $round $($_.Line)" }
+              Pop-Location
+            }
+          }
+          Monaco 'after'
+          exit 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: notebook-live
-          path: notebook-artifacts
-          if-no-files-found: ignore
+          name: replace-in-turn
+          path: ${{ runner.temp }}/*-?.txt
