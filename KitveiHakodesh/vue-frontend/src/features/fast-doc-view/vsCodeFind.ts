@@ -6,9 +6,11 @@
  * - src/vs/editor/contrib/find/browser/replacePattern.ts: parseReplaceString, ReplacePattern
  * - src/vs/base/common/search.ts: buildReplaceStringWithCasePreserved
  *
- * It runs in the page, not in the service, because the expressions are JavaScript's: .NET's engine reads some of them otherwise.
+ * The service searches by the same rules (FastDocView DocxTextFind.cs) and is what a notebook's find asks; what is matched here is an expression
+ * with a line end in it, one .NET's engine cannot be made to read alike, and a single paragraph. Not VS Code's: what a word is (vsCodeFindWords.ts).
  */
 import { USUAL_WORD_SEPARATORS } from './fastDocViewWordOperations'
+import { withWordsWritten } from './vsCodeFindWords'
 
 /** What the find box holds, with its toggles. */
 export interface VsCodeFindOptions {
@@ -27,20 +29,24 @@ export interface VsCodeSearch {
   multiline: boolean
   /** A text every match has in it, case aside (texts without it need not be read); null: none known. */
   containing: string | null
-  /** The service finds it alike (DocxPlainFind.cs Reads): the texts need not be read here. */
-  plain: boolean
+  /** The service finds it alike (DocxTextFind.cs): the texts need not be read here. An expression it may still refuse. */
+  inService: boolean
+  /** The soft hyphens of a text count: the query names one. Else they are passed over (LibreOffice findtxt.cxx lcl_CleanStr). */
+  namesSoftHyphen: boolean
+  /** An empty paragraph is found by an expression that asks for one, not by \s* or a| (LibreOffice findtxt.cxx DoSearch). */
+  matchesEmptyParagraph: boolean
 }
 
 export const escapeRegExpCharacters = (value: string) => value.replace(/[\\{}*+?|^$.[\]()]/g, '\\$&')
 
-/** strings.ts / textModelSearch.ts isMultilineRegexSource: a line feed, or \n, \r, \W in the expression. */
+/** strings.ts / textModelSearch.ts isMultilineRegexSource: a line feed, or \n, \r in the expression. Not \W as there: like \s and [^a], it stays in its line. */
 export function isMultilineRegexSource(source: string): boolean {
   for (let i = 0; i < source.length; i++) {
     if (source[i] === '\n') return true
     if (source[i] !== '\\') continue
     i++
     const next = source[i]
-    if (next === 'n' || next === 'r' || next === 'W') return true
+    if (next === 'n' || next === 'r') return true
   }
   return false
 }
@@ -52,13 +58,16 @@ export function parseSearch(options: VsCodeFindOptions): VsCodeSearch | null {
   const multiline = isRegex ? isMultilineRegexSource(query) : query.includes('\n')
   let regex: RegExp
   try {
-    regex = new RegExp(isRegex ? query : escapeRegExpCharacters(query), `g${matchCase ? '' : 'i'}${multiline ? 'm' : ''}u`)
+    const flags = `g${matchCase ? '' : 'i'}${multiline ? 'm' : ''}u`
+    regex = new RegExp(isRegex ? query : escapeRegExpCharacters(query), flags)      // as typed: what it does not take is an error
+    if (isRegex) regex = new RegExp(withWordsWritten(query), flags)
   } catch {
     return null
   }
   const isCaseSettled = matchCase || query.toLowerCase() === query.toUpperCase()
   const containing = isRegex || multiline ? null : isCaseSettled ? query : longestUnfolded(query)
-  return { regex, wholeWord, multiline, simple: !isRegex && !multiline && isCaseSettled ? query : null, containing, plain: !isRegex && !multiline && isPlain(query, matchCase) }
+  return { regex, wholeWord, multiline, simple: !isRegex && !multiline && isCaseSettled ? query : null, containing, namesSoftHyphen: query.includes('\u00ad') || (isRegex && /\\(xAD|u00AD|u\{0*AD\})/i.test(query)),
+    matchesEmptyParagraph: ['^', '$', '^$', '$^'].includes(query), inService: !multiline && (isRegex ? !query.includes('\x07') : isPlain(query, matchCase)) }
 }
 
 /** Inside one line, no half of a surrogate pair, and with the case aside only letters of ASCII (the service knows their forms) or of one case. */
@@ -178,6 +187,8 @@ export class ReplacePattern {
   }
   /** The text depends on the match's groups. */
   get hasReplacementPatterns() { return this.staticValue === null }
+  /** It puts a line end in. */
+  get hasLineEnd() { return this.pieces.some((piece) => typeof piece === 'string' && /[\r\n]/.test(piece)) }
 
   build(groups: string[] | null, preserveCase = false): string {
     const fixed = this.staticValue

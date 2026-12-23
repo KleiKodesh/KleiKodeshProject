@@ -170,7 +170,7 @@ defineExpose({
       </button>
       <div class="find-rows">
         <div class="find-row">
-          <div class="find-field" :class="{ 'has-error': !!find.error.value, 'nothing-found': isNothingFound() }">
+          <div class="find-field" :class="{ 'has-error': !!find.error.value || find.isTooSlow.value, 'nothing-found': isNothingFound() }">
             <textarea
               ref="findInput" class="find-input" data-ctrlf-enabled data-test="find-input" rows="1" spellcheck="false" autocomplete="off" :value="query"
               :placeholder="$t('fastDocView.findReplace.find')" :aria-label="$t('fastDocView.findReplace.find')"
@@ -189,6 +189,7 @@ defineExpose({
               :title="titled('regex', 'doc.find.regex')" @click="find.toggle('isRegex', true)" @keydown="onRegexKeydown"
             >.*</button>
             <div v-if="find.error.value" class="find-error" role="alert" dir="ltr">{{ find.error.value }}</div>
+            <div v-else-if="find.isTooSlow.value" class="find-error" role="alert" data-test="find-too-slow">{{ $t('fastDocView.findReplace.tooSlow') }}</div>
           </div>
           <span class="find-count" :class="{ 'nothing-found': isNothingFound() }" role="status" data-test="find-count">{{ countText() }}</span>
           <button class="find-button" :aria-disabled="!hasMatches || undefined" :tabindex="hasMatches ? 0 : -1" :title="titled('previous', 'doc.find.previous')" data-test="find-previous" @click="hasMatches && find.step('backward')"><IconArrowUp16Regular /></button>

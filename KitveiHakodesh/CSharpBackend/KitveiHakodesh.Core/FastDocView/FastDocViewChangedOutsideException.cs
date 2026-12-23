@@ -13,7 +13,7 @@ public sealed class FastDocViewChangedOutsideException(string detail)
 
 /// <summary>
 /// A format or style edit was refused (nothing changed). The message is "<see cref="Marker"/>:&lt;reason&gt;: detail", the reason
-/// one of <see cref="global::FastDocView.Docx.DocxEditRefusal"/> (Field, TrackedChange, Style, StyleName, ChangedOutside, NotRectangle, TooManyColumns, Other), so the page can say why.
+/// one of <see cref="global::FastDocView.Docx.DocxEditRefusal"/> (Field, TrackedChange, Style, StyleName, ChangedOutside, NotRectangle, TooManyColumns, FindTooSlow, Other), so the page can say why.
 /// </summary>
 public sealed class FastDocViewEditRefusedException(global::FastDocView.Docx.DocxEditRefusedException inner)
     : Exception($"{Marker}:{inner.Reason}: {inner.Message}", inner), ITypedServiceError

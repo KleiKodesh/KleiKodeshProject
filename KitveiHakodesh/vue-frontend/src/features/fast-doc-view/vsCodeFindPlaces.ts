@@ -45,20 +45,56 @@ export function spansMark(marks: readonly number[] | null, start: number, end: n
   return false
 }
 
+/** A block's text as it is searched: its line ends as \n and, unless the query names one, without its soft hyphens; and the places in it (DocxTextFind.Matches). */
+function searchedText(search: VsCodeSearch, content: FindBlock) {
+  const whole = linesText(content.text!)
+  if (search.namesSoftHyphen || !whole.includes('\u00ad')) {
+    const same = (place: number) => place
+    return { text: whole, raw: content.text!, marks: content.marks, cleanPlace: same, range: (start: number, length: number) => ({ start, end: start + length }) }
+  }
+  const places: number[] = []
+  let text = '', raw = ''
+  for (let i = 0; i < whole.length; i++) {
+    if (whole[i] === '\u00ad') continue
+    places.push(i)
+    text += whole[i]
+    raw += content.text![i]
+  }
+  const cleanPlace = (place: number) => {
+    let passed = 0
+    for (let at = whole.indexOf('\u00ad'); at >= 0 && at < place; at = whole.indexOf('\u00ad', at + 1)) passed++
+    return Math.min(place, whole.length) - passed
+  }
+  return {
+    text, raw, marks: content.marks?.map(cleanPlace) ?? null, cleanPlace,
+    range: (start: number, length: number) => {
+      const from = places[start] ?? whole.length
+      return { start: from, end: length === 0 ? from : places[start + length - 1]! + 1 }
+    },
+  }
+}
+/** The line [start, end) of a block's text is a whole paragraph (a cell's too) with nothing in it. */
+const isEmptyParagraph = (raw: string, start: number, end: number) =>
+  start === end && (start === 0 || /[\r\x07]/.test(raw[start - 1]!)) && (end === raw.length || /[\r\x07]/.test(raw[end]!))
+
 /** The matches in one block between two offsets (both at line ends, or inside one line), line by line. */
 export function matchesInBlock(search: VsCodeSearch, block: number, content: FindBlock, from: number, to: number, withGroups: boolean, limit: number): FindMatch[] {
   const found: FindMatch[] = []
   if (content.text === null) return found
-  const text = linesText(content.text).slice(from, to)
+  const searched = searchedText(search, content)
+  const first = searched.cleanPlace(from)
+  const text = searched.text.slice(first, searched.cleanPlace(to))
   for (let at = 0; at <= text.length && found.length < limit;) {
     const next = text.indexOf('\n', at)
     const end = next < 0 ? text.length : next
-    for (const match of matchesIn(search, text.slice(at, end), withGroups)) {
-      if (found.length >= limit) break
-      const start = from + at + match.start
-      if (!spansMark(content.marks, start, start + match.length))
-        found.push({ start: { block, offset: start }, end: { block, offset: start + match.length }, groups: match.groups })
-    }
+    if (search.matchesEmptyParagraph || !isEmptyParagraph(searched.raw, first + at, first + end))
+      for (const match of matchesIn(search, text.slice(at, end), withGroups)) {
+        if (found.length >= limit) break
+        const start = first + at + match.start
+        const range = searched.range(start, match.length)
+        if (!spansMark(searched.marks, start, start + match.length))
+          found.push({ start: { block, offset: range.start }, end: { block, offset: range.end }, groups: match.groups })
+      }
     at = end + 1
   }
   return found
@@ -70,21 +106,25 @@ export function matchesInBlock(search: VsCodeSearch, block: number, content: Fin
  */
 export function nextInBlock(search: VsCodeSearch, block: number, content: FindBlock, offset: number, to: number): FindMatch | null {
   if (content.text === null) return null
-  const text = linesText(content.text)
-  const last = Math.min(to, text.length)
-  let lineStart = lineBounds(text, offset).start
-  let from = Math.max(0, offset - lineStart)
+  const searched = searchedText(search, content)
+  const { text } = searched
+  const place = searched.cleanPlace(offset)
+  const last = Math.min(searched.cleanPlace(to), text.length)
+  let lineStart = lineBounds(text, place).start
+  let from = Math.max(0, place - lineStart)
   while (lineStart <= last) {
     const next = text.indexOf('\n', lineStart)
     const end = next < 0 ? text.length : next
     const line = text.slice(lineStart, end)
     const searcher = new Searcher(search)
     searcher.reset(from)
-    for (let match = searcher.next(line); match; match = searcher.next(line)) {
+    const isSearched = search.matchesEmptyParagraph || !isEmptyParagraph(searched.raw, lineStart, end)
+    for (let match = isSearched ? searcher.next(line) : null; match; match = searcher.next(line)) {
       const start = lineStart + match.index
       if (start + match[0].length > last) return null
-      if (!spansMark(content.marks, start, start + match[0].length))
-        return { start: { block, offset: start }, end: { block, offset: start + match[0].length }, groups: [...match] }
+      if (spansMark(searched.marks, start, start + match[0].length)) continue
+      const range = searched.range(start, match[0].length)
+      return { start: { block, offset: range.start }, end: { block, offset: range.end }, groups: [...match] }
     }
     lineStart = end + 1
     from = 0

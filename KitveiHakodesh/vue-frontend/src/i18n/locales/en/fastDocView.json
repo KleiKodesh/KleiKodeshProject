@@ -144,6 +144,7 @@
     "replaceAll": "Replace all",
     "replaceAllTitle": "Replace all (Ctrl+Enter)",
     "replacedAll": "Replaced {count}",
+    "tooSlow": "The expression takes too long to search. Nothing was changed.",
     "notTogether": "The words are not next to each other: not replaced",
     "failed": "Replace failed"
   },

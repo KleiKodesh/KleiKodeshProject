@@ -1024,7 +1024,9 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast, _typedHere, refetchOnly) => { if (!refetchOnly) listener(first, oldLast, newLast) }),
   onError: (what, error) => {
     console.error(`[FastDocView] ${what} failed`, error)
-    showToast(t('fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
+    const typed = typedServiceError(error)
+    const isTooSlow = typed?.code === FAST_DOC_VIEW_EDIT_REFUSED && typed.data.reason === 'FindTooSlow'
+    showToast(t(isTooSlow ? 'fastDocView.findReplace.tooSlow' : 'fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
   },
 }) : null
 useEventListener(editingHost, 'focusin', () => vsCodeFind?.dropMove())
