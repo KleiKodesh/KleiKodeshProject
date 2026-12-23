@@ -456,6 +456,11 @@ export async function fastDocViewSaveEdits(documentId: string, overwrite = false
 export interface FastDocViewSelectionSides { startsPastNested?: boolean; endsPastNested?: boolean; cutOffset?: number; cutEndOffset?: number }
 /** In a "replace": `offset`, the document's start with all that stands there; `endOffset`, its end (the service's DocxParagraphReplaceRange.DocumentEdge). */
 export const FAST_DOC_VIEW_DOCUMENT_EDGE = -1
+/**
+ * In a "text", "replace", "insertNote" or "insertTable", an `offset` / `endOffset` with its side: after the first `nested` of the links and fields at `offset`
+ * that have no length in the paragraph's text (the service's DocxNestedPlace.Of, the same number).
+ */
+export const fastDocViewSidedOffset = (offset: number, nested: number) => -2 - offset * 64 - Math.min(nested, 63)
 
 /** The range [block offset, endBlock endOffset) as clipboard HTML (Word-like paragraphs, headings, lists, run formatting inline). */
 export async function fastDocViewSelectionHtml(documentId: string, block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string> {
