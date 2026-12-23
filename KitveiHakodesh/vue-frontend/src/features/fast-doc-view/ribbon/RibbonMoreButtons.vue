@@ -37,10 +37,13 @@ const BORDERS: BorderChoice[] = ['bottom', 'top', 'left', 'right', 'none', 'all'
 const borderIcon = (choice: BorderChoice) => `border${choice[0]!.toUpperCase()}${choice.slice(1)}` as WordIconName
 function openBorders(event: MouseEvent) {
   if (!paragraph) return
-  openMenu(event, BORDERS.map((choice): ContextMenuItem => ({
-    type: 'checkbox', label: t(`fastDocView.paragraphGroup.borders.${choice}`), checked: paragraph.borderLit(choice), icon: wordIcon(borderIcon(choice)),
-    onChange: () => paragraph.border(choice),
-  })))
+  openMenu(event, [
+    ...BORDERS.map((choice): ContextMenuItem => ({
+      type: 'checkbox', label: t(`fastDocView.paragraphGroup.borders.${choice}`), checked: paragraph.borderLit(choice), icon: wordIcon(borderIcon(choice)),
+      onChange: () => paragraph.border(choice),
+    })),
+    { label: t('fastDocView.paragraphGroup.borderLines.more'), action: () => void paragraph.openDialog('borders') },
+  ])
 }
 </script>
 

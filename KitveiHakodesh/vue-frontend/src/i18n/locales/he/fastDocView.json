@@ -436,6 +436,55 @@
       "outline": "1) / a) / i)",
       "hebrew": "א. / 1. / i."
     },
+    "tabs": {
+      "title": "טאבים",
+      "stops": "עצירות טאב",
+      "position": "מיקום:",
+      "leader": "תו מוביל:",
+      "set": "הגדר",
+      "clear": "נקה",
+      "clearAll": "נקה הכל",
+      "default": "עצירות טאב רגילות: כל {distance} ס\"מ",
+      "alignments": {
+        "left": "שמאל",
+        "center": "מרכז",
+        "right": "ימין",
+        "decimal": "עשרוני",
+        "bar": "קו אנכי"
+      },
+      "leaders": {
+        "none": "ללא",
+        "dot": "נקודות",
+        "hyphen": "מקפים",
+        "underscore": "קו",
+        "heavy": "קו עבה",
+        "middleDot": "נקודות באמצע השורה"
+      }
+    },
+    "borderLines": {
+      "title": "גבולות",
+      "more": "אפשרויות גבולות...",
+      "line": "קו",
+      "style": "סגנון:",
+      "width": "עובי:",
+      "color": "צבע:",
+      "sides": "צדדים",
+      "distance": "מרחק מהטקסט",
+      "styles": {
+        "single": "רציף",
+        "dotted": "מנוקד",
+        "dashSmallGap": "מקווקו צפוף",
+        "dashed": "מקווקו",
+        "double": "כפול",
+        "other": "כמו במסמך"
+      },
+      "from": {
+        "top": "למעלה:",
+        "bottom": "למטה:",
+        "left": "משמאל:",
+        "right": "מימין:"
+      }
+    },
     "breaks": {
       "title": "מעברי שורה ועמוד",
       "pagination": "עימוד",

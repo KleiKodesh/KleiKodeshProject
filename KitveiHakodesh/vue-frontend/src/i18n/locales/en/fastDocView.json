@@ -436,6 +436,55 @@
       "outline": "1) / a) / i)",
       "hebrew": "Hebrew / 1. / i."
     },
+    "tabs": {
+      "title": "Tabs",
+      "stops": "Tab stops",
+      "position": "Position:",
+      "leader": "Leader:",
+      "set": "Set",
+      "clear": "Clear",
+      "clearAll": "Clear All",
+      "default": "Default tab stops: every {distance} cm",
+      "alignments": {
+        "left": "Left",
+        "center": "Center",
+        "right": "Right",
+        "decimal": "Decimal",
+        "bar": "Bar"
+      },
+      "leaders": {
+        "none": "None",
+        "dot": "Dots",
+        "hyphen": "Dashes",
+        "underscore": "Line",
+        "heavy": "Heavy line",
+        "middleDot": "Middle dots"
+      }
+    },
+    "borderLines": {
+      "title": "Borders",
+      "more": "Border Options...",
+      "line": "Line",
+      "style": "Style:",
+      "width": "Width:",
+      "color": "Color:",
+      "sides": "Sides",
+      "distance": "Distance from text",
+      "styles": {
+        "single": "Solid",
+        "dotted": "Dotted",
+        "dashSmallGap": "Short dashes",
+        "dashed": "Dashes",
+        "double": "Double",
+        "other": "As in the document"
+      },
+      "from": {
+        "top": "Top:",
+        "bottom": "Bottom:",
+        "left": "Left:",
+        "right": "Right:"
+      }
+    },
     "breaks": {
       "title": "Line and Page Breaks",
       "pagination": "Pagination",

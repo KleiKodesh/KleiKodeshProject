@@ -270,6 +270,8 @@ export interface FastDocViewParagraphFormat {
   borders?: string
   list?: string
   switches?: string
+  /** every tab stop the paragraph is to have, 'twips:alignment:leader' comma-separated ('' none) */
+  tabs?: string
   outlineLevel?: number
   /** This many characters at the first paragraph's start deleted in the same edit (a list marker typed as text). */
   deleteTextStart?: number
@@ -302,6 +304,11 @@ export interface FastDocViewParagraphLooks {
   /** 0-8, 9 = body text; a heading style's own is not changed on the paragraph */
   outlineLevel: number
   isHeadingStyle: boolean
+  /** the tab stops in effect, 'twips:alignment:leader', by position */
+  tabStops: string[]
+  defaultTabStop: number
+  /** the sides with a line, 'side:style:eighths of a point:points from the text:RRGGBB or auto' */
+  borderLines: string[]
 }
 
 /** In a table: its cell paragraph at `offset`. null: the block has no paragraph to edit (a note drawn after the text). */

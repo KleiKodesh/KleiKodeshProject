@@ -57,7 +57,7 @@ export const MULTILEVEL_LIBRARY = [
 export const LINE_SPACINGS = [1, 1.15, 1.5, 2, 2.5, 3] as const
 
 /** The tabs of the merged dialog (FastDocViewTextDialog), and what its OK applies: only what was changed. */
-export type TextDialogTab = 'font' | 'paragraph' | 'breaks' | 'notes'
+export type TextDialogTab = 'font' | 'paragraph' | 'breaks' | 'tabs' | 'borders' | 'notes'
 export interface FastDocViewNoteChange { kind: FastDocViewNoteKind; value: FastDocViewNoteKindProperties }
 export interface TextDialogChanges { run: FastDocViewRunFormat; paragraph: FastDocViewParagraphFormat; notes: FastDocViewNoteChange[] }
 
@@ -314,6 +314,7 @@ export const DEFAULT_LOOKS: FastDocViewParagraphLooks = {
   alignment: 'left', rightToLeft: true, indentStart: 0, indentEnd: 0, firstLine: 0, spaceBefore: 0, spaceAfter: 0, line: 240,
   lineRule: 'auto', shading: null, borders: [], listKind: null, listFormat: null, listText: null, listLevel: 0,
   switches: ['widowControl'], outlineLevel: 9, isHeadingStyle: false,
+  tabStops: [], defaultTabStop: 720, borderLines: [],
 }
 
 export type FastDocViewParagraph = ReturnType<typeof useFastDocViewParagraph>
