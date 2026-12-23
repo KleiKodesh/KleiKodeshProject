@@ -52,6 +52,9 @@ export const SNIPPET_FLAG_LEADING_ELLIPSIS = 1
 export const SNIPPET_FLAG_TRAILING_ELLIPSIS = 2
 /** The window holds fewer words than the requested context: shown with its neighbour lines as plain context. */
 export const SNIPPET_FLAG_SHORT = 4
+/** The hit has no descriptor yet (Otzaria's shared index: the engine decided the hit from the index
+ *  positions; its window is located when its row is shown, ftsEvaluateLines with its index position). */
+export const SNIPPET_FLAG_PENDING = 8
 /** Ints per entry of `snippetMarks`: start, length, termId. */
 export const SNIPPET_MARK_STRIDE = 3
 

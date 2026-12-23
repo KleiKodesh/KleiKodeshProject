@@ -94,8 +94,9 @@ public sealed class FullTextSearchService
         _coordinator.StreamSearch(query, maxWordDistance, requireOrdered, contextWords, emit, clientCt, resumeAfterLineId,
             selection: selection, atBookIds: atBookIds, searchedScopes: searchedScopes, skipPositions: skipPositions);
 
-    public FtsEvaluateResult EvaluateLines(string query, IReadOnlyList<long> lineIds, int maxWordDistance, bool requireOrdered, int contextWords) =>
-        _coordinator.EvaluateLines(query, lineIds, maxWordDistance, requireOrdered, contextWords);
+    public FtsEvaluateResult EvaluateLines(string query, IReadOnlyList<long> lineIds, int maxWordDistance, bool requireOrdered, int contextWords,
+                                           IReadOnlyList<long>? positions = null) =>
+        _coordinator.EvaluateLines(query, lineIds, maxWordDistance, requireOrdered, contextWords, positions);
 
     public Task StreamIndexingProgress(Func<FtsIndexStatus, Task> emit, CancellationToken ct) =>
         _coordinator.StreamIndexingProgress(emit, ct);

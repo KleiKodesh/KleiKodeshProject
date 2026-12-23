@@ -914,6 +914,8 @@ export async function isScopeWithin(
 /** Held results' lines rebuilt under other settings, no search (see FtsEvaluateResult). */
 export async function ftsEvaluateLines(args: {
   query: string, lineIds: number[], maxWordDistance: number, requireOrdered: boolean, contextWords: number,
+  /** Each line's hit index position (in lineIds' order): on Otzaria's shared index it finds the hit's window. */
+  positions?: number[],
 }): Promise<{ hits: import('@/features/full-text-search/fullTextSearchTypes').FullTextSearchResult[], terms: string[] }> {
   return serviceCall('ftsEvaluateLines', args)
 }
