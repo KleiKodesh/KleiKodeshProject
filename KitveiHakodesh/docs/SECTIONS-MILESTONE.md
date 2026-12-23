@@ -1,8 +1,7 @@
 # Sections milestone - research and plan (2026-12-20; phase 0 written 2026-12-23)
 
-State: the user approved this plan on condition that it is verified with LibreOffice's actual code. Section 3 is written by its
-author from the source; NOT VERIFIED until someone else has opened the cited functions and compared (root CLAUDE.md). No product
-code before that.
+State: the user approved this plan on condition that it is verified with LibreOffice's actual code. Section 3.1 to 3.4: checked against the
+source by someone other than the author (3.10). Word's cells: waiting for the probe. No product code before both.
 
 Scope (user, 2026-12-20): section breaks done right - insert / delete of every break kind, per-section page setup, headers and
 footers, numbering, and on top of them columns per section and columns for a selection. Everything must look in the Pages view as
@@ -125,7 +124,7 @@ app model = CSharpBackend/KitveiHakodesh.Core/FastDocView/FastDocViewModels.cs:2
 
 Paths are under sw/source of LibreOffice 519be9d0; `DCOM` = core/doc/DocumentContentOperationsManager.cxx. Which one decides:
 - **[cmd]** what a command does, and layout: LibreOffice's code decides. Word's column is only there to name the difference.
-- **[data]** what the file means and how it is written: Word decides (PROBE = waits for run 51422065303, case names in brackets).
+- **[data]** what the file means and how it is written: Word decides (PROBE = waits for run 51422849320, case names in brackets).
   LibreOffice's import code is cited there only as information; it guesses about the file, so it settles nothing.
 
 The two models. LibreOffice keeps a page break's setup on the FIRST paragraph AFTER it (RES_PAGEDESC, a page style); a continuous
@@ -141,7 +140,7 @@ w:sectPr, which stands at that section's end".
 | A selection | cmd | deleted first, unless in a table (wrtsh1.cxx:1015 `InsertPageBreak`) | PROBE [insert-over-selection] | as LibreOffice, same undo step |
 | At the caret | cmd | the paragraph is split (`SplitNode`, DCOM:3469); at its start an empty paragraph stays before | PROBE [insert-start, insert-inside, insert-end] | as LibreOffice; the part before the caret holds the new w:sectPr |
 | List number of the part before | cmd | taken off when that part is empty (core/docnode/ndtbl.cxx:4545 `ClearLineNumAttrs`) | PROBE [insert-list-start] | as LibreOffice |
-| In a table | cmd | nothing is split; the page style goes on the OUTERMOST table, so the break comes before the whole table (DCOM:1426 `lcl_InsAttr`, the FindTableNode loops) | PROBE [insert-in-table] | as LibreOffice: a paragraph with the w:sectPr before the outermost table |
+| In a table | cmd | nothing is split; the page style goes on the OUTERMOST table, so the break comes before the whole table (DCOM:1426 `lcl_InsAttr`, the FindTableNode loops) | PROBE [insert-in-table] | as LibreOffice, no extra line: the paragraph already before the outermost table takes the w:sectPr; a new empty one only at the document's start, after another table, or when the paragraph before already ends a section |
 | Setup after the break | cmd | the page style picked in the dialog; none picked: only a page break | the current setup on both sides (section 1) | DIFFERS: no list of page styles in a .docx, so the setup stays the same on both sides |
 | Page numbers | cmd | go on, unless a number is given (`SwFormatPageDesc::SetNumOffset`) | PROBE [insert-with-headers] | go on: w:pgNumType w:start stays with the section before only |
 | Which w:sectPr is where | data | - | section 1; PROBE [insert-middle-section] | the new w:sectPr (before the break) is a copy of the current one, w:type included; the current one, now after the break, gets the new kind's w:type |
@@ -171,10 +170,19 @@ Two ways to delete, kept apart:
   - `bJoinPrev` (docedt.cxx:329 `sw_GetJoinFlags`: the selection starts at a paragraph's start and does not end at the last
     paragraph's end): the last paragraph stays, its RES_BREAK / RES_PAGEDESC are reset and the first one's put on it.
   - Either way the result has the setup of the paragraph where the selection STARTS. Ours: the same join, as our editor has it.
-- **Next to a table**, keys: Backspace in the paragraph after a table does nothing (`DelLeft`: the caret would enter the table). Delete at
-  the end of the paragraph before a table does nothing, but an EMPTY paragraph there goes (`DelRight` -> `DelFullPara`, DCOM:2211) and
-  its page style moves to the table, so the break stays. Ours: the same; the w:sectPr then moves to the paragraph before. If there
-  is none (a table or the document's start stands before), the empty paragraph stays: a .docx section cannot end in a table.
+- **What Backspace does first** at a paragraph's start (uibase/docvw/edtwin.cxx, KEY_BACKSPACE, 2048 on): it takes off the indent
+  (`TryRemoveIndent`), or the list level or number; only a later press joins, and so deletes the break. Ours: the editor's own Backspace
+  order stays in front of the break rule; what it lacks of LibreOffice's goes to its owner, not into this work.
+- **Next to a table**, keys: Backspace in the paragraph after a table, or in the first cell of a table that starts a section, does nothing
+  (`DelLeft`: the caret would enter or leave the table). Delete at
+  the end of the paragraph before a table does nothing, but an EMPTY paragraph there goes (`DelRight` -> `DelFullPara`, DCOM:2211), and a
+  page style it holds is put on the table, over the table's own. So:
+  - its section has other paragraphs before it: it holds no page style, the table keeps its own, the break stays. Ours: the w:sectPr
+    moves to the paragraph before; if a table stands there, the empty paragraph stays (a .docx section cannot end in a table).
+  - it is its section's only paragraph: its page style replaces the table's, so the break between them goes and its setup wins. Ours: 3.3.
+- **Tables put in or deleted whole** at a section's start: the break stays (core/docnode/ndtbl.cxx: inserting moves it from the paragraph to
+  the table, 466 on; `DelTable` moves it to the paragraph after, 2146 on). In ours nothing has to move. DIFFERS: when another table follows
+  the deleted one, `DelTable` moves nothing and the break is lost; ours keeps it (nothing asked for its deletion).
 
 **What is written.** Sections S0 | S1 | ... | Sn | rest. The deletion starts in S0 and takes the breaks up to Sn's start (n = 1 for one break).
 1. S0's w:sectPr takes the place of Sn's, with S0's w:type (that is how S0 starts). S0..Sn-1's own places go with their paragraphs.
@@ -182,11 +190,15 @@ Two ways to delete, kept apart:
    replaced. A body without one gets it, as the page setup command does now (`SetPageSetupLocked`).
 2. Sections right after Sn that lay on Sn's pages go along. Which those are: the headers design's rule 5b (type continuous, the same orientation
    as the one before, no header / footer reference of its own). In each, the page's own elements (w:pgSz, w:pgMar, w:pgBorders, w:paperSrc)
-   that are equal to old Sn's take S0's; its columns, numbering and anything set differently stay.
+   that are equal to old Sn's take S0's; its columns, numbering and anything set differently stay. Its own w:titlePg stays too: in
+   LibreOffice the first page belongs to the page style, so to S0; in the file it is that section's own data, as in the headers design.
 3. For each of the six header / footer kinds: the first later section that did not go along and shows that kind, and has no reference
    of its own, is compared: the part it showed before the command against the part it would show now. Different: it gets a reference
    of its own to the part it showed before (the same r:id, no copy). Those after it inherit from it. As it compares what was shown with
    what would be shown, it does not matter through how many deleted sections the part had come down.
+   "Shown" is judged by the state BEFORE the command (headers design, 5c): first only where that section's w:titlePg is on, even only with
+   the document's "different odd and even" on; with either off, what those pages showed is the section's default. The command changes
+   neither flag of a section that did not go along; the document's odd / even flag never changes. S0's w:titlePg comes with its w:sectPr.
    This is ONE function shared with the headers work (their 5b), agreed with them before either side builds it.
 4. The later sections' own w:type stays.
 
@@ -219,6 +231,9 @@ selections over a break are refused with the same text. To be agreed with the tr
 Ours: this section = its w:sectPr and those of the sections on its pages (3.3, 2). This point forward = 3.1, then this section.
 Whole document = every w:sectPr. One undo step each. DIFFERS from Word, should the probe show that its "point forward" also changes later
 sections: LibreOffice's new page style ends at the next page style.
+LibreOffice's model for "this page only" and for a selection: Insert Landscape Page (uibase/shells/textsh1.cxx:957
+`FN_INSERT_LANDSCAPE_PAGE`): a break after the selection with the old style, then one before it with the landscape style, one undo step.
+Ours for "Selected text" the same way; the landscape command itself is not planned here.
 
 ### 3.7 Columns for a selection
 
@@ -228,12 +243,14 @@ selection cuts them; refused where it overlaps other sections partly (ndsect.cxx
 paragraphs again (core/undo/unsect.cxx:129).
 Ours: a continuous break before and after the selection, split and refused as LibreOffice; no break where the selection starts or ends
 at a section's edge. [data] Word's elements: PROBE [apply-columns-3, apply-columns-part-of-paragraph, apply-columns-with-headers].
-Balancing of columns before a page break or a continuous one is data that Word decides: phase 6 probes it.
+How columns are filled is layout: LibreOffice decides (core/layout/sectfrm.cxx, `GetBalancedColumns`; not read, before phase 6). Only what switches
+balancing off is data (w:noColumnBalance, the section's type).
 
 ### 3.8 Paste of text holding a break
 
 [cmd] LibreOffice (DCOM:5207 `CopyImplImpl`, its end): page styles inside the copied range come along on their paragraphs; the break that the
-destination's first paragraph had goes back on the first pasted one.
+destination's first paragraph had goes back on the first pasted one. A copy from the document's first page drops the first copied
+paragraph's page style and break when the source has none visible there (about DCOM:5617).
 Ours: the w:sectPr inside the pasted range comes along, and its text keeps its setup. Within one document, step 3 of 3.3 runs for the sections after.
 From another document the references are left out (their r:id means nothing here). [data] PROBE [paste-*].
 
@@ -247,8 +264,10 @@ where the section ends in a table; none inside a table (Word: PROBE [insert-in-t
 Read, settles nothing (LibreOffice's import and export): writerfilter/dmapper/PropertyMap.cxx 440-2185, DomainMapper.cxx 4845-4900 (a
 paragraph holding only a w:sectPr is dropped, with exceptions, so in LibreOffice a key there joins with the paragraph before it; ours
 joins with the empty one first), the section writers of filter/ww8.
+Checked by the source checker (a8f9091259507c138, 2026-12-23): 3.1 to 3.4 hold, with its points 1 to 4 written in above. Word's cells and our
+engine were not part of that. Its soffice run of the deletes is still queued.
 Undo of a delete puts both paragraphs' attributes back, page style included (core/undo/undel.cxx `SwUndoDelete::UndoImpl`).
-Not read: table splits with a page style (ndtbl.cxx), the layout of even / odd blank pages (core/layout), block and multiple selections.
+Not read: how columns are balanced, table splits with a page style (ndtbl.cxx), the layout of even / odd blank pages (core/layout), block and multiple selections.
 [MS-OI29500]: host not reachable.
 
 ## 4. Plan - ordered phases
