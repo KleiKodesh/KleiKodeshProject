@@ -823,7 +823,7 @@ export function useVsCodeFind(options: {
   }
 
   return {
-    matchCase, wholeWord, isRegex, preserveCase, replaceText, isReplaceVisible, isReplacing, isSearching, error,
+    matchCase, wholeWord, isRegex, preserveCase, replaceText, isReplaceVisible, isReplacing, isSearching, error, isTooSlow,
     matchCount, isLimited, position, currentMatch, scope, resultsQuery, matches, snippetOf, snippetVersion,
     findHistory, replaceHistory, typeQuery, toggle, takeScope, step, goTo, replaceOne, replaceAll, seed, stepToSelectionText, takeStartPosition, dropMove, close,
   }

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref, type EffectScope } from 'vue'
 import { useVsCodeFind, wordAt } from './useVsCodeFind'
-import { isTableText, linesText, placeAfterChanges, type FindPlace, type FindRange } from './vsCodeFindPlaces'
+import { parseSearch, ReplacePattern } from './vsCodeFind'
+import { isTableText, linesText, matchesInBlock, nextInBlock, placeAfterChanges, type FindPlace, type FindRange } from './vsCodeFindPlaces'
 
 vi.mock('@/composables/detachedWindow/hostWindow', () => ({ useHostWindow: () => ({}) }))
 
@@ -11,7 +12,7 @@ let scope: EffectScope | null = null
 afterEach(() => { scope?.stop(); scope = null })
 
 /** A document of plain paragraphs (a text with \r or \x07: a table; null: no text), edited as the service edits it. */
-function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean; tellsLeft?: boolean } = {}) {
+function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean; tellsLeft?: boolean; refuses?: 'FindNotRead' | 'FindTooSlow' } = {}) {
   const query = ref('')
   const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, plainFinds: 0, actions: [] as string[], isFailing: false, onSelectionRead: () => {} }
   const listeners: ((first: number, oldLast: number, newLast: number) => void)[] = []
@@ -28,15 +29,25 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
       if (containing !== undefined) texts.forEach((text, i) => { if (!text?.toLowerCase().includes(containing.toLowerCase())) texts[i] = null })
       return { texts, marks: texts.map((_, i) => options.marks?.[from + i] ?? null), nextBlock: reachedEnd ? -1 : next, reachedEnd }
     },
-    plainMatches: !options.plain ? undefined : async (asked, from, fromOffset, end, endOffset, limit) => {
+    // the service's answers, made with the page's own matcher (the two are held against each other elsewhere)
+    plainMatches: !options.plain ? undefined : async (asked, from, fromOffset, end, endOffset, limit, more) => {
       doc.plainFinds++
-      const places: number[] = []
+      if (asked.isRegex && options.refuses) return { places: [], nextBlock: -1, refused: options.refuses }
+      const search = parseSearch(asked)!
+      const pattern = more?.replaceText === undefined ? null : asked.isRegex ? ReplacePattern.parse(more.replaceText) : ReplacePattern.fromStaticValue(more.replaceText)
+      const places: number[] = [], lengths: number[] = [], texts: string[] = []
       let block = from
       for (; block <= end && block < from + (options.step ?? Infinity) && places.length / 2 < limit; block++) {
-        const text = doc.blocks[block]!.slice(0, block === end ? endOffset : undefined)
-        for (let start = text.indexOf(asked.query, block === from ? fromOffset : 0); start >= 0; start = text.indexOf(asked.query, start + asked.query.length)) places.push(block, start)
+        const content = { text: doc.blocks[block] ?? null, marks: options.marks?.[block] ?? null }
+        const first = block === from ? fromOffset : 0, last = block === end ? endOffset : Infinity
+        const next = more?.seesLines ? nextInBlock(search, block, content, first, last) : null
+        for (const match of more?.seesLines ? (next ? [next] : []) : matchesInBlock(search, block, content, first, last, true, Infinity)) {
+          places.push(block, match.start.offset)
+          lengths.push(match.end.offset - match.start.offset)
+          if (pattern) texts.push(pattern.build(match.groups, more?.preserveCase))
+        }
       }
-      return { places, nextBlock: block <= end ? block : -1 }
+      return { places, lengths, texts: pattern ? texts : null, nextBlock: block <= end ? block : -1 }
     },
     selection: async () => { doc.onSelectionRead(); await Promise.resolve(); return doc.selection },
     select: async (to) => { doc.selection = to; doc.isFound = true },
@@ -47,10 +58,11 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
       if (action.action === 'replacePlain') {
         doc.edits++
         for (let block = action.block; block <= action.endBlock; block++) {
-          const text = doc.blocks[block]!
-          const from = block === action.block ? action.offset : 0
-          const to = block === action.endBlock ? action.endOffset : text.length
-          doc.blocks[block] = text.slice(0, from) + text.slice(from, to).split(action.query).join(action.text) + text.slice(to)
+          let text = doc.blocks[block]!
+          const pattern = action.isRegex ? ReplacePattern.parse(action.text) : ReplacePattern.fromStaticValue(action.text)
+          const matches = matchesInBlock(parseSearch(action)!, block, { text, marks: options.marks?.[block] ?? null }, block === action.block ? action.offset : 0, block === action.endBlock ? action.endOffset : Infinity, true, Infinity)
+          for (const match of matches.reverse()) text = text.slice(0, match.start.offset) + pattern.build(match.groups, action.preserveCase) + text.slice(match.end.offset)
+          doc.blocks[block] = text
         }
         for (const listener of listeners) listener(action.block, action.endBlock, action.endBlock)
         return { hasNoMatchLeft: !!options.tellsLeft && !action.text.includes(action.query) } as never
@@ -431,6 +443,77 @@ describe('useVsCodeFind', () => {
       expect(errors).toEqual([])
       expect(doc.plainFinds > 0).toBe(isRead)
       expect(find.matchCount.value).toBe(asksAnew ? 15_000 : text === 'long' ? 0 : 19999)
+    }
+  })
+
+  it('an expression, its groups and the case kept: found and replaced where the text is, in one step, however few', async () => {
+    for (const [isRegex, keepsCase, query, by, expected] of [
+      [true, false, '(\\w)(\\w+)', '\\U$1-$2', 'A-b C-d'], [false, true, 'ab', 'xyz', 'xyz Cd'], [true, true, 'c.', 'xyz', 'Ab Xyz'],
+    ] as const) {
+      const { find, doc, type, idle, errors } = setup(['Ab Cd', 'none'].map((text) => (keepsCase && !isRegex ? text.replace('Ab', 'ab') : text)), { plain: true })
+      find.isRegex.value = isRegex
+      find.preserveCase.value = keepsCase
+      await type(query)
+      doc.selection = range(1, 0, 0)
+      doc.isFound = false
+      find.replaceText.value = by
+      await find.replaceAll()
+      await idle()
+      expect(errors).toEqual([])
+      expect(doc.actions).toEqual(['replacePlain'])
+      expect(doc.blocks[0]).toBe(expected)
+    }
+  })
+
+  it('one match replaced by its groups; next and previous asked of the service', async () => {
+    const { find, doc, type, idle, errors } = setup(['ab ab', 'ab'], { plain: true })
+    find.isRegex.value = true
+    await type('(a)(b)')
+    find.replaceText.value = '$2$1'
+    await find.replaceOne()
+    await idle()
+    expect(errors).toEqual([])
+    expect(doc.blocks).toEqual(['ba ab', 'ab'])
+    expect(doc.selection).toEqual(range(0, 3, 5))
+  })
+
+  it('an expression the service does not read is searched here, all of it; one it gives up is told and changes nothing', async () => {
+    const here = setup(['ab ab', 'ab'], { plain: true, refuses: 'FindNotRead' })
+    here.find.isRegex.value = true
+    await here.type('(a)(b)')
+    here.find.replaceText.value = '$2$1'
+    await here.find.replaceAll()
+    await here.idle()
+    expect([here.errors, here.doc.actions, here.doc.blocks, here.find.isTooSlow.value]).toEqual([[], ['replaceEach'], ['ba ba', 'ba'], false])
+    scope?.stop()
+    const slow = setup(['ab ab', 'ab'], { plain: true, refuses: 'FindTooSlow' })
+    slow.find.isRegex.value = true
+    await slow.type('(a)(b)')
+    expect([slow.find.isTooSlow.value, slow.find.matchCount.value]).toEqual([true, 0])
+    await slow.find.replaceAll()
+    await slow.idle()
+    expect([slow.errors, slow.doc.actions, slow.doc.blocks]).toEqual([[], [], ['ab ab', 'ab']])
+    slow.find.isRegex.value = false
+    await slow.type('ab')
+    expect([slow.find.isTooSlow.value, slow.find.matchCount.value]).toEqual([false, 3])
+  })
+
+  it('a soft hyphen is passed over and goes with its match, an empty paragraph found by ^, $ and ^$ only', async () => {
+    for (const plain of [true, false]) {
+      const { find, doc, type, idle } = setup(['xa\u00adb', ''], { plain })
+      await type('ab')
+      expect(find.matchCount.value).toBe(1)
+      expect(doc.selection).toEqual(range(0, 1, 4))
+      find.isRegex.value = true
+      await type('q*')
+      expect(find.matchCount.value).toBe(4)
+      await type('^$')
+      expect(find.matchCount.value).toBe(1)
+      await type('ab')
+      find.replaceText.value = 'c'
+      await find.replaceAll()
+      await idle()
+      expect(doc.blocks).toEqual(['xc', ''])
     }
   })
 

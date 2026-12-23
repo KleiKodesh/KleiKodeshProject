@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { fastDocViewEdit, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
+import { FAST_DOC_VIEW_EDIT_REFUSED, fastDocViewEdit, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { typedServiceError } from '@/webview-host/serviceClient'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
