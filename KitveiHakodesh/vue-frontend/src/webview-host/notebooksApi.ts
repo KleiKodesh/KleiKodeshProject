@@ -248,8 +248,10 @@ export type FastDocViewParagraphStyleId = 'Normal' | 'Heading1' | 'Heading2' | '
  * Paragraph properties (w:pPr), twips. alignment: ST_Jc 'left' | 'center' | 'right' | 'both', logical (left = the paragraph's start,
  * as the renderer reads w:jc), '' removes it. indentSteps: Increase (+1) / Decrease (-1) Indent (a list item changes level).
  * firstLine: negative = hanging. shading: RRGGBB, '' removes. borders: 'none' or sides with + / -, e.g. 'bottom+,top-' (left / right: the physical sides).
- * list: 'none', 'bullet:<char>', 'number:<ST_NumberFormat>:<lvlText>' ('continue:' before it joins any number list above), 'multilevel:decimal|outline|hebrew'.
- * On a numbered item, alone in its edit: 'restart' (at 1), 'restart=N', 'previous' (Continue Previous List) - the items after it that belong to it go along.
+ * list: 'none', 'bullet:<char>', 'number:<ST_NumberFormat>:<lvlText>' ('continue:' before either: the Bullets / Numbering button, which goes on
+ * with the list just above and takes the paragraphs' own indents away), 'multilevel:decimal|outline|hebrew'.
+ * Alone in its edit: 'restart' (at its level's own start), 'restart=N' - the caret's numbered item, those after it go along; 'previous' - the selected paragraphs
+ * alone join the list of the nearest item above.
  * switches: Word's Line and Page Breaks and same-style spacing, each with + / -, e.g. 'keepNext+,widowControl-'. outlineLevel: 0-8, 9 = body text.
  */
 export type FastDocViewParagraphSwitch = 'keepNext' | 'keepLines' | 'pageBreakBefore' | 'widowControl' | 'suppressLineNumbers' | 'suppressAutoHyphens' | 'contextualSpacing'
@@ -262,6 +264,8 @@ export interface FastDocViewParagraphFormat {
   indentSteps?: number
   /** `indentSteps` for the range's list items alone (Tab / Shift+Tab over a selection): plain paragraphs and tables stay. */
   listItemsOnly?: boolean
+  /** The caret is at the selection's start (made backwards): `list` and `indentSteps` go by its paragraph (LibreOffice's cursor point). */
+  caretAtStart?: boolean
   spaceBefore?: number
   spaceAfter?: number
   line?: number
@@ -304,6 +308,8 @@ export interface FastDocViewParagraphLooks {
   /** 0-8, 9 = body text; a heading style's own is not changed on the paragraph */
   outlineLevel: number
   isHeadingStyle: boolean
+  /** Tab at the item's start types a tab: its level and the next look alike */
+  tabTypesTab?: boolean
   /** the tab stops in effect, 'twips:alignment:leader', by position */
   tabStops: string[]
   defaultTabStop: number

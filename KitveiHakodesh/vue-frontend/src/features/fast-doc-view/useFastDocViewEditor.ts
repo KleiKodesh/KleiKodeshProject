@@ -52,7 +52,7 @@ type VirtualSelection = {
   fate?: { isReplaced: boolean }
 }
 /** A selection taken at a key press (a cut queued behind a landing caret): moved with the blocks until it runs. */
-type CapturedSelection = { selected: VirtualSelection | null; places: [Place, Place] | null }
+type CapturedSelection = { selected: VirtualSelection | null; places: [Place, Place] | null; caretAtStart?: boolean }
 
 class RefusedEdit extends Error {}
 
@@ -2535,7 +2535,9 @@ export function useFastDocViewEditor(options: {
           }
           if (places[0].block === places[1].block && kindAt(places[0].block) === 'table') return stepCell(places, back, !!model)
           // at a list item's start: the item's level (LibreOffice edtwin.cxx KEY_TAB -> NumDown / NumUp), not a tab
-          if (samePlace(places[0], places[1]) && places[0].offset === 0 && await isListItem(places[0].block)) {
+          // (a tab where the next level looks the same: number.cxx NumDownChangesIndent)
+          if (samePlace(places[0], places[1]) && places[0].offset === 0 && await isListItem(places[0].block)
+              && (back || !(await session.paragraphLooks?.(places[0].block))?.tabTypesTab)) {
             await editHere({ action: 'paragraph', block: places[0].block, offset: 0, endBlock: places[0].block, endOffset: 0, indentSteps: back ? -1 : 1 })
             return places[0]
           }
@@ -2705,13 +2707,16 @@ export function useFastDocViewEditor(options: {
 
   /** What the formatting bar acts on, taken before its control takes the focus: the selection, else the caret. */
   function captureFormatTarget(): CapturedSelection | null {
-    if (virtual) return { selected: virtual, places: null }
+    // (Ctrl+Shift+Home is the one virtual selection whose caret is at its start)
+    if (virtual) return { selected: virtual, places: null, caretAtStart: virtual.start === 'documentStart' && virtual.end !== 'documentEnd' }
     let places = selectionPlaces() ?? (lastCaret ? [lastCaret, lastCaret] as [Place, Place] : null)
     // a caret while keys still wait in the model (Ctrl+B right after typing): the caret is where they end (the model's
     // caret, VS Code), not where the drawing has it now
     const queuedCaret = pendingInputs > 0 || awaitingCaret > 0 || replay.pending ? modelCaretFor(caretMoves) : null
     if (queuedCaret && places && samePlace(places[0], places[1])) places = [queuedCaret, queuedCaret]
-    return places ? { selected: null, places } : null
+    if (!places) return null
+    const selection = hostWindow.getSelection(), range = selection?.rangeCount ? selection.getRangeAt(0) : null
+    return { selected: null, places, caretAtStart: !!range && !range.collapsed && selection!.focusNode === range.startContainer && selection!.focusOffset === range.startOffset }
   }
 
   /**
@@ -3110,7 +3115,8 @@ export function useFastDocViewEditor(options: {
 
   /** Home > Paragraph: paragraph properties on the paragraphs the selection touches (a caret: its paragraph, as Word). */
   function applyParagraphFormat(target: CapturedSelection | null, format: FastDocViewParagraphFormat): void {
-    applyFormatEdit(target, (start, end) => ({ action: 'paragraph', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...format }))
+    const caret = target?.caretAtStart && (format.list || format.indentSteps) ? { caretAtStart: true } : {}
+    applyFormatEdit(target, (start, end) => ({ action: 'paragraph', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...format, ...caret }))
   }
 
   /** More > Sort: the selected paragraphs in order of their text. */

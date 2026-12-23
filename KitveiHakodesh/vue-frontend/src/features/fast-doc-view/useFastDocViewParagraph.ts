@@ -149,12 +149,12 @@ export function useFastDocViewParagraph(options: {
 
   function setDirection(rtl: boolean) { apply({ rightToLeft: rtl }) }
 
-  /** Bullets / Numbering pressed: a list item of that kind loses it (Word's toggle), any other paragraph gets the last list used
-   *  (Numbering joins the number list of the paragraph above, as Word's button). */
+  /** Bullets / Numbering pressed: a list item of that kind loses it, any other paragraph gets the last list used, or goes on with the
+   *  one of that kind just above (LibreOffice wrtsh1.cxx NumOrBulletOn). */
   const lastBullet = ref<string>(BULLET_LIBRARY[0])
   const lastNumber = ref<{ format: string; text: string }>({ format: NUMBER_LIBRARY[0].format, text: NUMBER_LIBRARY[0].text })
   function toggleBullets() {
-    toggle(() => ({ list: looks.value?.listKind === 'bullet' ? 'none' : `bullet:${lastBullet.value}` }))
+    toggle(() => ({ list: looks.value?.listKind === 'bullet' ? 'none' : `continue:bullet:${lastBullet.value}` }))
   }
   function toggleNumbering() {
     toggle(() => ({ list: looks.value?.listKind === 'number' ? 'none' : `continue:number:${lastNumber.value.format}:${lastNumber.value.text}` }))
@@ -169,7 +169,7 @@ export function useFastDocViewParagraph(options: {
   }
   function applyMultilevel(scheme: string) { apply({ list: `multilevel:${scheme}` }) }
 
-  /** Restart at 1 / Continue Numbering, and Set Numbering Value (its dialog open: the selection it is for). */
+  /** Restart Numbering (at the level's own start) / Continue Numbering, and Set Numbering Value (its dialog open: the selection it is for). */
   const listValue = shallowRef<{ target: ReturnType<typeof editor.captureFormatTarget>; back: ReturnType<typeof editor.selectionOrCaret> } | null>(null)
   function openListValue() { listValue.value = { target: editor.captureFormatTarget(), back: editor.selectionOrCaret() } }
   function closeListValue(value?: number) {
@@ -177,7 +177,7 @@ export function useFastDocViewParagraph(options: {
     listValue.value = null
     host.value?.focus({ preventScroll: true })
     if (open?.back) editor.selectionTo(open.back)
-    if (open && value !== undefined) editor.applyParagraphFormat(open.target, { list: value === 1 ? 'restart' : `restart=${value}` })
+    if (open && value !== undefined) editor.applyParagraphFormat(open.target, { list: `restart=${value}` })
     void refresh()
   }
   /** On a numbered item (Word: its right-click menu, and Set Numbering Value at the end of the Numbering menu); none elsewhere. */

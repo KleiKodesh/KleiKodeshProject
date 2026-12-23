@@ -432,7 +432,7 @@ const contextMenu = useFastDocViewContextMenu({
 })
 // editing mode: Hebrew spell checking of the mounted rows; a misspelled word's suggestions head the menu
 const spelling = editor ? useFastDocViewSpelling({ host: editingHost, blockElement: editingBlockElement, editor, onSpliced: fastDocument.onSpliced }) : null
-// on a numbered list item its numbering commands close it (Word: Restart at 1, Continue Numbering, Set Numbering Value)
+// on a numbered list item its numbering commands close it (Restart Numbering, Continue Numbering, Set Numbering Value)
 const contextMenuItems = computed<ContextMenuItem[]>(() => {
   const suggestions = spelling && !noteEditing.value ? spelling.menuItems.value : []
   const numbering = noteEditing.value ? [] : paragraph?.numberingItems() ?? []

@@ -848,7 +848,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       await caretToEnd()
       await page.keyboard.press('ArrowUp')
       await sleep(400)
-      await step('restart at 1', async () => { await ribbon('list-menu').click(); await menuItem(/Restart at 1|התחל מחדש/).click() })
+      await step('restart numbering', async () => { await ribbon('list-menu').click(); await menuItem(/Restart Numbering|התחל את המספור/).click() })
       await labelsAre('א א ב', 'restarted at 1')
       const rightClick = () => page.locator('[data-fast-doc-view-text-root] :is(p,h1,h2,h3)').filter({ hasText: 'פסקהבבב' }).first().click({ button: 'right' })
       await step('set numbering value 5', async () => {
@@ -859,11 +859,11 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       })
       await labelsAre('א ה ו', 'counted from 5')
       await step('continue numbering', async () => { await rightClick(); await menuItem(/Continue Numbering|המשך מספור/).click() })
-      await labelsAre('א ב ג', 'the list above continued')
+      await labelsAre('א ב ה', 'the list above continued on that item alone (LibreOffice)')
       await page.keyboard.press('Control+z'); await idle()
       await labelsAre('א ה ו', 'one undo: from 5 again')
       await page.keyboard.press('Control+y'); await idle()
-      await labelsAre('א ב ג', 'its redo')
+      await labelsAre('א ב ה', 'its redo')
       // keys with a caret: Ctrl+E centers its paragraph only, Ctrl+M indents it, Ctrl+Left Shift makes it left-to-right
       await caretToEnd()
       await step('Ctrl+E', () => page.keyboard.press('Control+KeyE'))

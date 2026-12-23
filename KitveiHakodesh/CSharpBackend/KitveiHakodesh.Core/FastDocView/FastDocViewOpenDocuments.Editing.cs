@@ -103,6 +103,8 @@ public sealed class FastDocViewEditArgs
     public int IndentSteps { get; set; }
     /// <summary>"paragraph": <see cref="IndentSteps"/> for the range's list items alone (Tab / Shift+Tab over a selection).</summary>
     public bool ListItemsOnly { get; set; }
+    /// <summary>The caret is at the selection's start (made backwards): the list and indent commands go by its paragraph.</summary>
+    public bool CaretAtStart { get; set; }
     public int? SpaceBefore { get; set; }
     public int? SpaceAfter { get; set; }
     public int? Line { get; set; }
@@ -274,6 +276,8 @@ public sealed class FastDocViewParagraphLooks
     public string[] Switches { get; set; } = [];
     public int OutlineLevel { get; set; } = 9;
     public bool IsHeadingStyle { get; set; }
+    /// <summary>Tab at the item's start types a tab (its level and the next look alike).</summary>
+    public bool TabTypesTab { get; set; }
     /// <summary>The tab stops in effect ("position:alignment:leader"), the default tab distance, and the sides with a line ("side:style:size:space:color").</summary>
     public string[] TabStops { get; set; } = [];
     public int DefaultTabStop { get; set; } = 720;
@@ -637,7 +641,7 @@ public sealed partial class FastDocViewOpenDocuments
     private static DocxParagraphSetFormat ParagraphEditOf(FastDocViewEditArgs args) => new(args.EndBlock, new DocxParagraphFormat
     {
         Alignment = args.Alignment, RightToLeft = args.RightToLeft, IndentStart = args.IndentStart, IndentEnd = args.IndentEnd,
-        FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, ListItemsOnly = args.ListItemsOnly, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
+        FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, ListItemsOnly = args.ListItemsOnly, CaretAtStart = args.CaretAtStart, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
         Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
         Switches = args.Switches, OutlineLevel = args.OutlineLevel, Tabs = args.Tabs, DeleteTextStart = args.DeleteTextStart,
     }, args.Offset, args.EndOffset);
@@ -1047,7 +1051,7 @@ public sealed partial class FastDocViewOpenDocuments
                 FirstLine = looks.FirstLine, SpaceBefore = looks.SpaceBefore, SpaceAfter = looks.SpaceAfter, Line = looks.Line, LineRule = looks.LineRule,
                 Shading = looks.Shading, Borders = looks.Borders, ListKind = looks.ListKind, ListFormat = looks.ListFormat, ListText = looks.ListText,
                 ListLevel = looks.ListLevel, StyleId = looks.StyleId,
-                Switches = looks.Switches, OutlineLevel = looks.OutlineLevel, IsHeadingStyle = looks.IsHeadingStyle,
+                Switches = looks.Switches, OutlineLevel = looks.OutlineLevel, IsHeadingStyle = looks.IsHeadingStyle, TabTypesTab = looks.TabTypesTab,
                 TabStops = looks.TabStops, DefaultTabStop = looks.DefaultTabStop, BorderLines = looks.BorderLines,
             };
         });
