@@ -899,30 +899,32 @@ function saveTocState(state: FastDocViewTocState | undefined) {
 watch(tocVisible, (visible, wasVisible) => { if (wasVisible && !visible) snapshotTocState() }, { flush: 'sync' })
 onBeforeUnmount(snapshotTocState)
 const tocToggleButton = ref<HTMLElement | null>(null)
-const outline = computed(() => buildFastDocViewOutline(fastDocument.headings.value))
+const outline = computed<FastDocViewOutlineNode[]>((previous) => buildFastDocViewOutline(fastDocument.headings.value, previous))
 /** The block at the top of the view, read on every scroll - the TOC's current heading. */
 const firstVisibleIndex = ref(0)
 /** The last heading at or above the reader's position (headings are in block order). */
-const activeOutlineNodeId = computed(() => {
+const activeOutlineIndex = computed(() => {
   const nodes = outline.value
   let low = 0
   let high = nodes.length - 1
-  let found: number | undefined
+  let found = -1
   while (low <= high) {
     const middle = (low + high) >> 1
-    if (nodes[middle]!.blockIndex <= firstVisibleIndex.value) { found = nodes[middle]!.id; low = middle + 1 } else high = middle - 1
+    if (nodes[middle]!.blockIndex <= firstVisibleIndex.value) { found = middle; low = middle + 1 } else high = middle - 1
   }
   return found
 })
+const activeOutlineNodeId = computed(() => outline.value[activeOutlineIndex.value]?.id)
 /** The commentary panels' view of the reader's place: the heading at the top and its parents, root first. */
 function headingPlace(): readonly string[] | null {
   const nodes = outline.value
   const path: string[] = []
-  // a node's id is its position plus one; a parent always comes before its child
-  for (let id = activeOutlineNodeId.value; id != null; id = nodes[id - 1]?.parentId ?? undefined) {
-    const node = nodes[id - 1]
-    if (!node) break
-    path.unshift(node.text)
+  // a parent always comes before its child
+  let wanted: number | null = activeOutlineNodeId.value ?? null
+  for (let at = activeOutlineIndex.value; at >= 0 && wanted !== null; at--) {
+    if (nodes[at]!.id !== wanted) continue
+    path.unshift(nodes[at]!.text)
+    wanted = nodes[at]!.parentId
   }
   return path.length ? path : null
 }
