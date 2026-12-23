@@ -239,6 +239,13 @@ const scrollerPins = computed(() => {
   return caret == null || pinnedRowIndexes.value.includes(caret) ? pinnedRowIndexes.value : [...pinnedRowIndexes.value, caret]
 })
 
+// An Enter, a join, a paste, an undo: the rows after it keep their elements and only their index moves, as VS Code's lines do
+// (viewLayer.ts RenderedLinesCollection.onLinesInserted / onLinesDeleted); the edited paragraphs that are left are drawn in their own rows.
+onScopeDispose(fastDocument.onSpliced((first, oldLast, newLast) => {
+  const kept = Math.min(oldLast, newLast) - first + 1
+  if (oldLast !== newLast) windowedScroller.value?.replaceRows(first + kept, oldLast - first + 1 - kept, newLast - first + 1 - kept)
+}))
+
 // ── Position and zoom (per tab, in TabState) ─────────────────────────────────
 const initialIndex = ref<number | undefined>(undefined)
 /** The Pages view's zoom follows the window ('auto' by default, as the PDF viewer); null = the reader's own zoom (a typed / stepped / wheel zoom). */

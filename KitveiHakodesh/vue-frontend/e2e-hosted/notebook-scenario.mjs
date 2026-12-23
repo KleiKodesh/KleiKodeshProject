@@ -318,6 +318,42 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     return 'undo and redo give back the exact paragraph lists'
   })
 
+  await check('notebook: an Enter, a join, their undo and redo draw no row after them again', async () => {
+    const started = await pageParagraphs(page)
+    if (started.length < 5) throw new Error(`too few paragraphs: ${started.length}`)
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('End')
+    await settle()
+    // every row's text element marked, and what is drawn into it from now on
+    await page.evaluate(() => {
+      const roots = () => [...document.querySelectorAll('[data-fast-doc-view-text-root]')]
+      window.__nbRows = {
+        mark() {
+          this.drawn = new Set()
+          this.observer?.disconnect()
+          this.observer = new MutationObserver((records) => { for (const { target } of records) { const root = (target.closest ? target : target.parentElement)?.closest('[data-fast-doc-view-text-root]'); if (root) this.drawn.add(root) } })
+          for (const root of roots()) { root.__nbMarked = true; this.observer.observe(root, { childList: true, subtree: true, characterData: true }) }
+        },
+        // by place: the rows made anew, and the rows drawn again
+        told() { return { made: roots().flatMap((root, i) => root.__nbMarked ? [] : [i]), drawn: roots().flatMap((root, i) => this.drawn.has(root) ? [i] : []) } },
+      }
+    })
+    const told = []
+    for (const [name, key, count] of [['Enter', 'Enter', 1], ['join', 'Backspace', 0], ['undo of the join', 'Control+z', 1], ['redo of the join', 'Control+y', 0], ['undo of the join again', 'Control+z', 1], ['undo of the Enter', 'Control+z', 0]]) {
+      await page.evaluate(() => window.__nbRows.mark())
+      await page.keyboard.press(key)
+      await waitFor(`${name} drawn`, async () => (await pageParagraphs(page)).length === started.length + count, 10_000)
+      await settle()
+      const rows = await page.evaluate(() => window.__nbRows.told())
+      told.push(`${name}: made ${JSON.stringify(rows.made)}, drawn again ${JSON.stringify(rows.drawn)}`)
+      if (rows.made.length > 1 || [...rows.made, ...rows.drawn].some((at) => at > 1)) throw new Error(told.join('; '))
+    }
+    await page.evaluate(() => { window.__nbRows.observer.disconnect(); delete window.__nbRows })
+    const now = await pageParagraphs(page)
+    if (JSON.stringify(now) !== JSON.stringify(started)) throw new Error(`the text after them: ${JSON.stringify(now)} want ${JSON.stringify(started)}`)
+    return `of ${started.length} rows, ${told.join('; ')}`
+  })
+
   // ── Home > Clipboard (useFastDocViewClipboard) ──
   /** A paste event with this clipboard (text/html + text/plain) on the editing host, as Ctrl+V gives it. */
   const dispatchPaste = (html, text) => page.evaluate(([h, t]) => {
