@@ -17,5 +17,25 @@ The Pages view adds two things around a break (the mark's line, `paged-break-don
 
 A page draws the blocks after its end too, hidden (`pagedFlow.ts`). From a page's first line the browser's caret and delete
 range go into those hidden copies (the end of a later paragraph), with or without a break, so there the model decides:
-`edgeStepHere` for Left / Right (`cursorMoveOperations.ts`: at a line's start the end of the line before), and
-`onBeforeInput` drops a delete range that starts after its end. The browser's own move is kept inside a paragraph.
+the moves below do it, and
+`onBeforeInput` drops a delete range that starts after its end. The browser's own move is kept where the next
+line or character is shown on the same page.
+
+## The caret over a page's edge (Pages view)
+
+No end of the selection may be in a hidden copy. One place enforces it: `showCaret` (`useFastDocViewPagedEditing.ts`), on
+every `selectionchange` and when a drag's button is up, puts each end that no page shows at the same text place in the copy
+that shows it. That alone is not enough: the browser's own Up / Down / word move from a page's edge goes to the wrong text,
+hidden, and the same text shown is still wrong. So the moves go by the model or the drawn lines (`fastDocViewCaretLines.ts`):
+
+| Step | VS Code | LibreOffice | Ours | Difference |
+|---|---|---|---|---|
+| Left / Right at an edge | `cursorMoveOperations.ts` `leftPosition` / `rightPosition`: the line before / after | `pam.cxx` `GoInContent` | `edgeStepHere`, also from and into a table, and with a kind not read yet | a break alone in its paragraph is one place, not two |
+| Ctrl+Left / Right, also with Shift | `wordOperations.ts` `MoveWordCommand._moveTo`: Shift moves the position alone | `wrtsh4.cxx` `PrvWrd_`: from a paragraph's start to the end of the one before | `wordMoveHere(direction, extend)`: as VS Code, to the last word of the paragraph before | LibreOffice's end-of-paragraph stop |
+| Up / Down | `cursorMoveOperations.ts` `vertical`, by view lines, keeping the column; without Shift from the selection's start / end | `swcrsr.cxx` `SwCursor::UpDown`: `UnitUp` / `UnitDown` by the x from the frame's left | `lineMoveHere`: a line another page shows, else the browser's | the column is kept in pixels, from each page's edge |
+| Page Up / Down | `coreCommands.ts` `CursorMoveBasedCommand`: `pageSize` view lines | `viewport.cxx` `SwView::PageDownCursor`, by `GetPageScrollDownOffset`: the visible height; `move.cxx` `SwWrtShell::PushCursor`: the text at the caret's point moved by it | `pageMoveHere`: 0.9 of the visible height, the text at that point as far as the page shows text, line by line over a page's edge | the gaps between pages count as height |
+| What is brought into view | `cursor.ts` `revealAll`: the active position, never the selection's start | `crsrsh.cxx` `MakeSelVisible`: `m_aCharRect`, the cursor's | `revealCaretLine`: the focus end | none |
+
+At a wrapped line's end one text place has two boxes; the browser paints the caret at the next line's start
+(`drawnCaretBox`), which may be on the next page. End, Up / Down, Page Up / Down and a click keep it on the line they mean.
+A break alone in its paragraph has no line of its own on its page, so `addBreakLine` draws the paragraph mark's line there.

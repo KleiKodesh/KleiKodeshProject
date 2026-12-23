@@ -14,12 +14,22 @@ export const BREAK_NOTEBOOK = {
     paragraph(run('first')), paragraph(run('abcd') + breakRun('page') + run('efgh')),
     paragraph(run('אבגד', true) + breakRun('column') + run('הוזח', true), true),
     paragraph(breakRun('page')), paragraph(run('last')), ...Array.from({ length: 90 }, (_, i) => paragraph(run(`line ${i}`))),
+    paragraph(run('tail') + breakRun('page')), paragraph(run('after')),
   ].join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
 }
 
-/** Drives the keys; returns what was checked. The notebook is shown, its text as written, and is left so. */
+/** Drives the keys; returns what was checked. The notebook is shown, its text as written; its text and view are left so. */
 export async function checkBreakKeys(page, waitFor) {
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const isPages = () => page.evaluate(() => [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].some((root) => root.offsetParent))
+  const setView = async (pages) => {
+    await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), pages)
+    await waitFor(pages ? 'the Pages view' : 'the continuous view', async () => await isPages() === pages, 30_000)
+  }
+  const wasPages = await isPages()
+  try { return await breakKeys(page, waitFor, setView) } finally { await setView(wasPages) }
+}
+
+async function breakKeys(page, waitFor, setView) {
   const idle = () => waitFor('the editor idle', () => page.evaluate(() => window.__fastDocViewTest.state().editorIdle === true), 15_000)
   /** Every drawn copy of a block, a break as '|' (the document's own rows: another tab's are hidden). */
   const copies = (block) => page.evaluate((index) => [...document.querySelectorAll('[data-fast-doc-view-text-root]')]
@@ -36,11 +46,41 @@ export async function checkBreakKeys(page, waitFor) {
       .catch((error) => { throw new Error(`${error.message}: block ${block} is ${JSON.stringify(got)}, want ${JSON.stringify(want)}`) })
     await idle()
   }
-  /** A click on the text node `text` in the copy a page shows, then Home / End: the caret at its line's start or end. */
-  const caretIn = async (text, offset) => {
-    const place = () => page.evaluate((wanted) => {
+  /** The caret, or the selection's moving end: its block, its place in the block's text and whether it is seen (on its page, in the window). */
+  const caret = () => page.evaluate(() => {
+    const selection = getSelection(), node = selection.focusNode, element = node?.nodeType === 1 ? node : node?.parentElement
+    const root = element?.closest('[data-fast-doc-view-text-root]'), row = element?.closest('[data-index], .paged-block[data-block]')
+    if (!root || !row) return null
+    const before = document.createRange()
+    before.setStart(root, 0); before.setEnd(node, selection.focusOffset)
+    const text = document.createElement('div')
+    text.append(before.cloneContents())
+    for (const mark of text.querySelectorAll('.page-break, .column-break')) mark.replaceWith('|')
+    for (const drawn of text.querySelectorAll('[contenteditable="false"]')) drawn.remove()
+    // its line: a character beside it, or the line drawn for a paragraph's mark
+    const range = document.createRange()
+    const markLine = node.nodeType === 1 ? [node.childNodes[selection.focusOffset - 1], node.childNodes[selection.focusOffset]].find((one) => one?.classList?.contains('paged-mark-line'))
+      : node.data === '' && node.previousSibling?.classList?.contains('paged-mark-line') ? node.previousSibling : null
+    if (markLine) range.selectNode(markLine)
+    else if (node.nodeType === 1 && node.childNodes[selection.focusOffset - 1]?.data) { const text = node.childNodes[selection.focusOffset - 1]; range.setStart(text, text.data.length - 1); range.setEnd(text, text.data.length) }
+    else if (node.nodeType === 3 && node.data) { const from = Math.min(selection.focusOffset, node.data.length - 1); range.setStart(node, from); range.setEnd(node, from + 1) }
+    else range.selectNodeContents(root)
+    const box = range.getBoundingClientRect(), body = root.closest('.paged-page-body')?.getBoundingClientRect(), view = root.closest('[contenteditable="true"]').getBoundingClientRect()
+    const isOn = (area) => box.left >= area.left - 2 && box.right <= area.right + 2 && box.top >= area.top - 2 && box.bottom <= area.bottom + 2
+    return { block: Number(row.dataset.index ?? row.dataset.block), offset: text.textContent.replace(/\u200b/g, '').length, isSeen: (!body || isOn(body)) && box.bottom > view.top && box.top < view.bottom }
+  })
+  /** The caret lands at `offset` of `block`, seen. */
+  const caretAt = async (what, block, offset) => {
+    let got = null
+    await waitFor(what, async () => { got = await caret(); return got?.block === block && got.offset === offset && got.isSeen }, 10_000)
+      .catch((error) => { throw new Error(`${error.message}: the caret is ${JSON.stringify(got)}, want ${block}:${offset} seen`) })
+  }
+  /** A click on the text `text` of `block` in the copy a page shows, then Home / End: the caret at its line's start or end. */
+  const caretIn = async (text, block, offset, isEnd) => {
+    const place = () => page.evaluate(([wanted, index]) => {
       for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
-        if (!root.closest('[data-index], .paged-block[data-block]')?.offsetParent) continue
+        const row = root.closest('[data-index], .paged-block[data-block]')
+        if (!row?.offsetParent || Number(row.dataset.index ?? row.dataset.block) !== index) continue
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
           if (node.data !== wanted) continue
@@ -49,43 +89,57 @@ export async function checkBreakKeys(page, waitFor) {
           if (body && (box.left < body.left - 2 || box.left >= body.right || box.top < body.top - 2 || box.bottom > body.bottom + 2)) continue
           // by the text's own line: a page draws a paragraph whole, its other lines hidden beside the page
           const host = root.closest('[contenteditable="true"]'), view = host.getBoundingClientRect()
-          host.scrollTop += box.top - view.top - view.height / 2
+          if (box.top < view.top + 40 || box.bottom > view.bottom - 40) host.scrollTop += box.top - view.top - view.height / 2
           const shown = range.getBoundingClientRect()
           return { x: shown.left + shown.width / 2, y: shown.top + shown.height / 2 }
         }
       }
       return null
-    }, text)
-    await place()
-    await sleep(300)      // scrolled there, the pages around drawn
-    const placed = await place()
-    if (!placed) throw new Error(`no page shows ${JSON.stringify(text)}`)
+    }, [text, block])
+    // scrolled there and still: the same place twice, the pages around drawn
+    let placed = null
+    await page.evaluate((index) => window.__fastDocViewTest.scrollToBlock(index), block)
+    await waitFor(`a page that shows ${JSON.stringify(text)}`, async () => {
+      const before = placed
+      placed = await place()
+      return !!before && !!placed && Math.abs(before.x - placed.x) < 1 && Math.abs(before.y - placed.y) < 1
+    }, 15_000)
     await page.mouse.click(placed.x, placed.y)
-    await page.keyboard.press(offset === 0 ? 'Home' : 'End')
-    await sleep(100)
+    await waitFor(`a click on ${JSON.stringify(text)}`, async () => { const at = await caret(); return at?.block === block && at.offset >= offset - text.length && at.offset <= offset + text.length }, 10_000)
+    await page.keyboard.press(isEnd ? 'End' : 'Home')
+    await caretAt(`${isEnd ? 'End' : 'Home'} in ${JSON.stringify(text)}`, block, offset)
   }
-  const press = async (...keys) => { for (const key of keys) { await page.keyboard.press(key); await sleep(40) } }
+  const press = async (...keys) => { for (const key of keys) await page.keyboard.press(key) }
   const undone = async (block, want) => { await press('Control+z'); await reads('undone', block, want) }
 
   for (const pages of [false, true]) {
     const view = pages ? 'Pages view' : 'continuous view'
-    await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), pages)
-    await waitFor(view, () => page.evaluate((on) => !!document.querySelector('.paged-block[data-block][data-fast-doc-view-text-root]') === on, pages), 30_000)
+    await setView(pages)
     await reads(view, 1, 'abcd|efgh'); await reads(view, 2, 'אבגד|הוזח')
     for (const [block, before, after, forward, back] of [[1, 'abcd', 'efgh', 'ArrowRight', 'ArrowLeft'], [2, 'אבגד', 'הוזח', 'ArrowLeft', 'ArrowRight']]) {
-      await caretIn(before, 4); await press(forward, 'X')
-      await reads(`${view}: ${forward} over the break, a key`, block, `${before}|X${after}`)
+      await caretIn(before, block, 4, true); await press(forward); await caretAt(`${view}: ${forward} over the break`, block, 5)
+      await press('X'); await reads(`${view}: a key after the break`, block, `${before}|X${after}`)
+      await press('Backspace'); await reads(`${view}: Backspace`, block, `${before}|${after}`); await caretAt('Backspace', block, 5)
+      await press(back); await caretAt(`${view}: ${back} back over the break`, block, 4)
+      await press('X'); await reads(`${view}: a key before the break`, block, `${before}X|${after}`)
       await press('Backspace'); await reads(`${view}: Backspace`, block, `${before}|${after}`)
-      await press(back, 'X'); await reads(`${view}: ${back} back over it, a key`, block, `${before}X|${after}`)
-      await press('Backspace'); await reads(`${view}: Backspace`, block, `${before}|${after}`)
-      await caretIn(after, 0); await press('Backspace'); await reads(`${view}: Backspace over the break`, block, before + after)
+      await caretIn(after, block, 5, false); await press('Backspace'); await reads(`${view}: Backspace over the break`, block, before + after)
       await undone(block, `${before}|${after}`)
-      await caretIn(before, 4); await press('Delete'); await reads(`${view}: Delete over the break`, block, before + after)
+      await caretIn(before, block, 4, true); await press('Delete'); await reads(`${view}: Delete over the break`, block, before + after)
       await undone(block, `${before}|${after}`)
     }
-    await caretIn('last', 0); await press('Backspace')
+    await caretIn('last', 4, 0, false); await press('Backspace')
     await reads(`${view}: Backspace after a break alone in its paragraph`, 3, '|last')
     await press('Control+z'); await reads('undone', 4, 'last'); await reads('undone', 3, '|')
+  }
+  // a break that ends its paragraph: the paragraph's mark has a line of its own, on the next page; a break alone in its
+  // paragraph has the caret too
+  await caretIn('last', 4, 0, false); await press('ArrowLeft'); await caretAt('Left to a break alone in its paragraph', 3, 0)
+  await press('ArrowRight'); await caretAt('Right from it', 4, 0)
+  const after = 5 + 90 + 1
+  await caretIn('after', after, 0, false)
+  for (const [key, block, offset] of [['ArrowLeft', after - 1, 5], ['ArrowLeft', after - 1, 4], ['ArrowRight', after - 1, 5], ['ArrowRight', after, 0], ['ArrowUp', after - 1, 5], ['ArrowUp', after - 1, 0], ['ArrowDown', after - 1, 5], ['ArrowDown', after, 0]]) {
+    await press(key); await caretAt(`${key} beside a break that ends its paragraph`, block, offset)
   }
   // the first paragraph of a page the text ran over to: the page before holds it too, hidden
   const top = await page.evaluate(() => {
@@ -97,15 +151,32 @@ export async function checkBreakKeys(page, waitFor) {
     return null
   })
   if (!top) throw new Error('no page starts with a line of the text')
-  const previous = `line ${Number(top.text.slice(5)) - 1}`
-  await caretIn(top.text, 0); await press('ArrowLeft', 'X')
-  await reads('Pages view: Left from a page\'s first line, a key', top.block - 1, `${previous}X`)
-  await press('Backspace'); await reads('Backspace', top.block - 1, previous)
-  await caretIn(top.text, 0); await press('Shift+ArrowLeft', 'Delete')
-  await reads('Pages view: Shift+Left from a page\'s first line, Delete', top.block - 1, previous + top.text)
+  const previous = `line ${Number(top.text.slice(5)) - 1}`, end = previous.length, before = top.block - 1
+  const atTop = () => caretIn(top.text, top.block, 0, false)
+  for (const [key, block, offset] of [['ArrowLeft', before, end], ['ArrowRight', top.block, 0], ['ArrowUp', before, 0], ['ArrowDown', top.block, 0], ['Control+ArrowLeft', before, 5], ['Shift+ArrowRight', before, 6], ['PageUp', null, 0]]) {
+    if (key === 'ArrowLeft' || key === 'Control+ArrowLeft') await atTop()
+    await press(key)
+    if (block !== null) await caretAt(`Pages view: ${key} at a page's edge`, block, offset)
+    else await waitFor('Page Up over a page\'s edge', async () => { const at = await caret(); return at.isSeen && at.block < before - 5 }, 10_000)
+  }
+  await atTop(); await press('ArrowLeft', 'X')
+  await reads('Pages view: Left from a page\'s first line, a key', before, `${previous}X`)
+  await press('Backspace'); await reads('Backspace', before, previous)
+  // the text a key selects is the text beside, and Delete takes that alone
+  for (const [key, offset, left] of [['Shift+ArrowLeft', end, previous + top.text], ['Control+Shift+ArrowLeft', 5, `line ${top.text}`], ['Shift+ArrowUp', 0, top.text]]) {
+    await atTop(); await press(key); await caretAt(`Pages view: ${key} from a page's first line`, before, offset)
+    await press('Delete'); await reads(`Pages view: ${key} from a page's first line, Delete`, before, left)
+    await undone(top.block, top.text); await reads('undone', before, previous)
+  }
+  await atTop(); await press('Backspace')
+  await reads('Pages view: Backspace at a page\'s first line', before, previous + top.text)
   await undone(top.block, top.text)
-  await caretIn(top.text, 0); await press('Backspace')
-  await reads('Pages view: Backspace at a page\'s first line', top.block - 1, previous + top.text)
-  await undone(top.block, top.text)
-  return 'arrows, keys, Backspace, Delete and undo beside a break in both directions and views; a page\'s first line'
+  // a selection grown at its end shows that end, not its start
+  await caretIn('line 0', 5, 0, false)
+  await page.keyboard.down('Shift')
+  try { for (let i = 0; i < 80; i++) await page.keyboard.press('ArrowDown') } finally { await page.keyboard.up('Shift') }
+  await press('Shift+End'); await caretAt('Shift+Down to line 80', 85, 7)
+  await press('Shift+ArrowRight'); await caretAt('Shift+Right at a paragraph\'s end, far from the selection\'s start', 86, 0)
+  await press('ArrowLeft')
+  return 'arrows, keys, Backspace, Delete and undo beside a break in both directions and views; moves and selections over a page\'s edge, the caret always seen'
 }
