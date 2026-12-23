@@ -18,6 +18,6 @@
     "reset": "איפוס",
     "addLibrary": "הוסף מאגר ספרים (קובץ db)"
   },
-  "bookCount": "{n} ספרים",
+  "bookCount": "ספר אחד | {n} ספרים",
   "noItems": "אין פריטים"
 }
