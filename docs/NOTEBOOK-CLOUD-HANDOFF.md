@@ -8,7 +8,7 @@ Read KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md first; its DOGMA and rules sta
 own, from this and earlier conversations; the cloud cannot read the local memory):
 - Match VS Code in everything; read its ACTUAL source (github.com/microsoft/vscode main), never from memory, never a
   glance: "like VS Code" = the whole call path from key press to paint, each VS Code function next to ours, every
-  difference named with its reason (user, 2026-12-17). Where VS Code has no answer (pages, layout, Word semantics),
+  difference named with its reason (user, 2026-12-17). Where VS Code has no answer (pages, layout, what commands do; saved data follows Word),
   read LibreOffice's real source the same way (github.com/LibreOffice/core, sw/...), cited file:function.
 - No hacks: good, solid code; when a result is not up to par, research more (user, 2026-12-17).
 - CANON (user, 2026-12-20): ALWAYS check the source code first - VS Code's, and LibreOffice's whenever relevant - read in
@@ -118,7 +118,7 @@ Earlier, done: one-step plain Replace All in the service, Pages view relayout of
 2. Finish task 2 (state above): fix the two failed runs, merge. Then, on master, the rest of Word's Layout and Insert tab features: inventory first, then
    margins, orientation, paper size, columns, breaks (page, column, section), line numbers, hyphenation; page
    break, blank page, headers and footers edited on the page (different first page / odd-even), page numbers,
-   date and time. Each: Word's semantics ([MS-OI29500]) and LibreOffice's source for layout and editing
+   date and time. Each: saved as Word saves it ([MS-OI29500]), LibreOffice's source for layout and editing
    (sw/source/core/layout/*, sw/source/core/text/*, sw/source/writerfilter/dmapper/*), cited; one undo step,
    local, written to the real docx; instant on 50,000 paragraphs (the edit, the relayout of only the pages it
    changes - visible first, the rest when idle as SwLayAction::InternalAction / IsShortCut / SwLayIdle - and the
