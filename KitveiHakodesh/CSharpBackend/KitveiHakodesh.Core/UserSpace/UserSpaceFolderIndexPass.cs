@@ -1,6 +1,7 @@
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.FastDocView;
 using KitveiHakodesh.Core.LocalFiles;
+using global::FastDocView;
 using KitveiHakodesh.Search;
 using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
 
@@ -26,9 +27,12 @@ internal static class UserSpaceFolderIndexPass
 
     internal static bool IsPdf(string path) => string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Size and write time: what tells a changed file (the engine keeps it per document).</summary>
+    /// <summary>Size and write time: what tells a changed file (the engine keeps it per document). With FastDocView's text version of the
+    /// file's type once that is not 0 (<see cref="WordDocumentIndexing.TextVersionOf"/>): the hits are kept by block number, and a file read
+    /// with other blocks now is indexed again. The other types' stamps stay as they were, so nothing else of the folder is.</summary>
     internal static string StampOf(FileInfo file) => file.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":"
-        + file.LastWriteTimeUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        + file.LastWriteTimeUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        + (WordDocumentIndexing.TextVersionOf(file.Name) is > 0 and var version ? ":" + version.ToString(System.Globalization.CultureInfo.InvariantCulture) : "");
 
     /// <param name="skippedFolders">Indexed folders inside this one: their files are in their own index.</param>
     /// <param name="report">Called after each file and on each phase change.</param>

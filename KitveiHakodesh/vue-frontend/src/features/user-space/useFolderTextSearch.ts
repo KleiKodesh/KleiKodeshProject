@@ -460,6 +460,7 @@ export function useFolderTextSearch(tabId: string) {
       scan.changed.forEach((p) => changed.add(p))
       scan.deleted.forEach((p) => deleted.add(p))
       next.utcMs = Math.min(next.utcMs, scan.marker.utcMs)
+      next.textVersion = scan.marker.textVersion
       for (const cursor of scan.marker.cursors) {
         const held = next.cursors.find((c) => c.drive === cursor.drive)
         if (!held) next.cursors.push(cursor)
