@@ -3,7 +3,7 @@
  * FastDocViewOpenDocuments.Editing + NotebookFiles; one Dispatcher case per op).
  */
 import { serviceCall } from './serviceClient'
-import type { FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
+import type { FastDocViewBlock, FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
 
 export interface NotebookFile {
   path: string
@@ -35,6 +35,10 @@ export interface FastDocViewEditResult {
   changedBlocks?: number[] | null
   /** 'undo' / 'redo': the block ranges the steps changed, in the order they were made (empty: nothing to undo) */
   blocksChanged?: FastDocViewBlocksChange[] | null
+  /** Asked with `returnsBlocks`: the blocks the edit changed, as drawn now; null: too many, or in several places (asked for as shown) */
+  drawnBlocks?: FastDocViewBlock[] | null
+  /** With `drawnBlocks`, 'undo' / 'redo': the text of `caretBlock`, as edits count its places */
+  caretText?: string | null
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
   hasListItem?: boolean
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
@@ -390,8 +394,9 @@ export async function moveNotebooks(from: string, to: string): Promise<{ moved: 
   return (await serviceCall<{ moved: number; skipped: number }>('notebooksMoveTo', { from, to }))!
 }
 
-export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction): Promise<FastDocViewEditResult> {
-  return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit }))!
+/** `undrawn`: the page has not drawn the edit; the blocks changed (`lastBlock`: the last one, as numbered before) come with the reply. */
+export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction, undrawn?: { lastBlock: number }): Promise<FastDocViewEditResult> {
+  return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit, ...(undrawn && { returnsBlocks: true, lastBlock: undrawn.lastBlock }) }))!
 }
 
 /**

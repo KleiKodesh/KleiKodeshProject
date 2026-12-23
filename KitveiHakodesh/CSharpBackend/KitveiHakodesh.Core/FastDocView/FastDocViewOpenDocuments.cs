@@ -138,22 +138,24 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     }
 
     public List<FastDocViewBlock> Blocks(string documentId, int first, int count) =>
-        Use(documentId, document =>
+        Use(documentId, document => BlocksOf(document, first, count));
+
+    private static List<FastDocViewBlock> BlocksOf(IWordWindowedDocument document, int first, int count)
+    {
+        int start = Math.Max(0, first);
+        int clampedCount = Math.Clamp(count, 0, MaxBlocksPerRequest);
+        var blocks = new List<FastDocViewBlock>(clampedCount);
+        foreach (WordDocumentBlockHtml block in document.RenderBlocksForDisplay(start, clampedCount, withNoteBodies: false))
         {
-            int start = Math.Max(0, first);
-            int clampedCount = Math.Clamp(count, 0, MaxBlocksPerRequest);
-            var blocks = new List<FastDocViewBlock>(clampedCount);
-            foreach (WordDocumentBlockHtml block in document.RenderBlocksForDisplay(start, clampedCount, withNoteBodies: false))
-            {
-                // The notes' KEYS only (kind, number, label): the page reads note HTML through its notes cache (Notes), shared
-                // by the notes pane, the reference tooltip and the Pages view - never sent twice.
-                var notes = new List<FastDocViewNote>(block.Notes.Count);
-                foreach (WordDocumentNoteHtml note in block.Notes)
-                    notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Provisional = note.IsProvisional });
-                blocks.Add(new FastDocViewBlock { Index = block.BlockIndex, Kind = BlockKindName(block.Kind), Html = block.Html, Notes = notes, Provisional = block.IsProvisional });
-            }
-            return blocks;
-        });
+            // The notes' KEYS only (kind, number, label): the page reads note HTML through its notes cache (Notes), shared
+            // by the notes pane, the reference tooltip and the Pages view - never sent twice.
+            var notes = new List<FastDocViewNote>(block.Notes.Count);
+            foreach (WordDocumentNoteHtml note in block.Notes)
+                notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Provisional = note.IsProvisional });
+            blocks.Add(new FastDocViewBlock { Index = block.BlockIndex, Kind = BlockKindName(block.Kind), Html = block.Html, Notes = notes, Provisional = block.IsProvisional });
+        }
+        return blocks;
+    }
 
     /// <summary>Notes [first, first + count) of the document's note references (body order) - the notes pane's own
     /// windows over every note, each note read on its own (never the notes part); clamped to the notes known so far.</summary>

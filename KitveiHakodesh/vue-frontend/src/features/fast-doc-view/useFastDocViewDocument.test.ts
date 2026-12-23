@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { effectScope, shallowRef } from 'vue'
 import { useFastDocViewDocument, FAST_DOC_VIEW_SCAN_RETRY_DELAYS_MS } from './useFastDocViewDocument'
 import { useFastDocViewNotes } from './useFastDocViewNotes'
+import { acquireSharedOpen } from './fastDocViewSharedOpens'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import {
   FAST_DOC_VIEW_SOURCE_CHANGED,
@@ -97,6 +98,29 @@ describe('FastDocViewBlockCache', () => {
 })
 
 describe('useFastDocViewDocument', () => {
+  it('the blocks that come with an edit are shown without a fetch, except the one the editor holds', async () => {
+    const { api, calls } = fakeApi(100)
+    const scope = effectScope()
+    const document = scope.run(() => useFastDocViewDocument({ api, isBlockHeld: (index) => index === 12 }))!
+    await document.open('C:/drawn.docx')
+    await document.ensureRange(0, 40)
+    await flush()
+    const other = await acquireSharedOpen(api, 'C:/drawn.docx', 'other')      // the notebook's hold: it tells the edits
+    const asked = () => calls.filter((call) => call.op === 'blocks').length
+    const drawn = (index: number) => ({ ...block(index), html: `<p>new ${index}</p>` })
+    const before = asked()
+    other.noteContentChanged({ kind: 'blocks', first: 10, oldLast: 12, newLast: 12, drawnBlocks: [drawn(10), drawn(11), drawn(12)] })
+    expect([10, 11, 12].map((index) => document.isBlockFresh(index))).toEqual([true, true, false])
+    expect(document.blockAt(10)?.html).toBe('<p>new 10</p>')
+    expect((await document.readBlocks(10, 2)).map((one) => one.html)).toEqual(['<p>new 10</p>', '<p>new 11</p>'])
+    expect(asked()).toBe(before)
+    // blocks that are not the range's are never stored
+    other.noteContentChanged({ kind: 'blocks', first: 20, oldLast: 21, newLast: 21, drawnBlocks: [drawn(20)] })
+    expect(document.isBlockFresh(20)).toBe(false)
+    await other.release()
+    scope.stop()
+  })
+
   it('cancels a running open in the service when another file opens or the page goes away', async () => {
     const { api } = fakeApi(100)
     const opens: { path: string; openId: string; resolve: () => void }[] = []

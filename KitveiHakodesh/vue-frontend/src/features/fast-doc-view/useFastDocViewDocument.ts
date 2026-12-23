@@ -372,6 +372,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       // a changed count has every later block drawn again anyway
       const renumbersFrom = change.newLast !== change.oldLast ? undefined : change.renumbersFrom ?? (change.renumbersLists ? change.newLast + 1 : undefined)
       if (change.newLast !== change.oldLast || renumbersFrom !== undefined) markStaleFrom(renumbersFrom ?? change.newLast + 1)
+      storeDrawn(change)
       blockCount.value = held.summary.blockCount + localDelta
       for (const listener of [...spliceListeners]) listener(change.first, change.oldLast, change.newLast, change.madeBy === origin)
       refetchVersion.value++
@@ -382,6 +383,17 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (summary.value.blockCount !== blockCount.value)
       summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
     loadOutlineSoon().catch((error) => console.error('[FastDocView] loading the outline after an edit failed', error))
+  }
+
+  /**
+   * The blocks that came with an edit's reply, as a fetch would store them (fetchRequest): not while an Enter or a join drawn here
+   * is not in the file yet (numbered otherwise), nor over a block the editor holds. Those stay stale, fetched when asked.
+   */
+  function storeDrawn(change: Extract<FastDocViewContentChange, { kind: 'blocks' }>) {
+    const drawn = change.drawnBlocks
+    if (!drawn || unacknowledgedDraws > 0 || drawn.length !== change.newLast - change.first + 1 || drawn.some((block, i) => block.index !== change.first + i)) return
+    const held = options.isBlockHeld
+    cache.store(held ? drawn.filter((block) => !(held(block.index) && cache.has(block.index))) : drawn, [change.first, change.newLast + 1], retainedRanges())
   }
 
   /** Editing mode: every block shown is fetched from the file again (a drawn edit failed); the rows keep their drawing meanwhile. */

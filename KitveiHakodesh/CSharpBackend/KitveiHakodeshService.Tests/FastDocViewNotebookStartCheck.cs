@@ -172,6 +172,28 @@ public static class FastDocViewNotebookStartCheck
         FastDocViewEditResult enters = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo", Steps = 2 });
         Expect(enters.BlockCount == 301 && enters.BlocksChanged is [{ First: 200, OldLast: 201, NewLast: 200 }, { First: 20, OldLast: 21, NewLast: 20 }],
                $"two Enters undone at once: two ranges ({string.Join(" ", enters.BlocksChanged?.Select(one => $"{one.First}-{one.OldLast}>{one.NewLast}") ?? [])})");
+        // the changed blocks drawn with the reply: the same as asked for after it
+        FastDocViewEditResult Drawn(string action, int block = 0, int offset = 0, int endBlock = 0, int endOffset = 0, int last = -1, int steps = 0) =>
+            documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = action, Block = block, Offset = offset, EndBlock = endBlock, EndOffset = endOffset,
+                                                     Bold = action == "format" ? true : null, Steps = steps, ReturnsBlocks = true, LastBlock = last });
+        void SameAsAsked(FastDocViewEditResult result, int first, int count, string what)
+        {
+            List<FastDocViewBlock> asked = documents.Blocks(opened.DocumentId, first, count);
+            Expect(result.DrawnBlocks is { } drawn && drawn.Select(one => (one.Index, one.Kind, one.Html)).SequenceEqual(asked.Select(one => (one.Index, one.Kind, one.Html))),
+                   $"{what}: blocks {first}-{first + count - 1} come with the reply ({result.DrawnBlocks?.Count ?? -1})");
+        }
+        SameAsAsked(Drawn("format", 5, 0, 6, 3, last: 6), 5, 2, "bold over two paragraphs");
+        FastDocViewEditResult boldUndone = Drawn("undo");
+        SameAsAsked(boldUndone, 5, 2, "its undo");
+        Expect(boldUndone.CaretText == TextOf(boldUndone.CaretBlock), $"with the caret's paragraph ({boldUndone.CaretText})");
+        SameAsAsked(Drawn("split", 20, 2, last: 20), 20, 2, "Enter: the two paragraphs");
+        SameAsAsked(Drawn("undo"), 20, 1, "its undo: the one");
+        FastDocViewEditResult wide = Drawn("format", 30, 0, 90, 2, last: 90);
+        Expect(wide.DrawnBlocks is null && wide.CaretBlock == 30, "bold over 61 paragraphs: made, no blocks in the reply");
+        Expect(Drawn("undo").DrawnBlocks is null, "nor in its undo's");
+        foreach (int block in new[] { 20, 200 }) documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "split", Block = block, Offset = 2 });
+        Expect(Drawn("undo", steps: 2).DrawnBlocks is null, "two places undone at once: none in the reply");
+        Expect(documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "redo" }).DrawnBlocks is null, "not asked for: not sent");
         Console.WriteLine(failures == 0 ? "Replace All undo / redo selftest: all ok" : $"Replace All undo / redo selftest: {failures} FAILED");
         return failures == 0 ? 0 : 1;
     }

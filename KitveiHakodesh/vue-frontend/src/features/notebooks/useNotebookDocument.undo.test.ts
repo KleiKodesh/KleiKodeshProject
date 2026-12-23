@@ -37,6 +37,14 @@ describe('an undo tells the views the blocks it changed', () => {
       { first: 70, oldLast: 71, newLast: 70, isWhole: false }, { first: 5, oldLast: 5, newLast: 6, renumbersFrom: 7, isWhole: false }] })
     expect(told.map((one) => [one.kind, one.first, one.oldLast, one.newLast, one.renumbersFrom])).toEqual([['blocks', 70, 71, 70, undefined], ['blocks', 5, 5, 6, 7]])
   })
+  it('the drawn blocks that came with the reply go along, with one range only', async () => {
+    const drawnBlocks = [{ index: 40, kind: 'paragraph', html: '<p>ab</p>', notes: [] }]
+    const one = await toldOnUndo({ blockCount: 99, blocksChanged: [{ first: 40, oldLast: 41, newLast: 40, isWhole: false }], drawnBlocks })
+    expect(edit).toHaveBeenLastCalledWith('one', { action: 'undo' }, { lastBlock: -1 })
+    expect(one[0].drawnBlocks).toEqual(drawnBlocks)
+    const two = await toldOnUndo({ blocksChanged: [{ first: 70, oldLast: 71, newLast: 70, isWhole: false }, { first: 40, oldLast: 40, newLast: 41, isWhole: false }], drawnBlocks })
+    expect(two.map((change) => change.drawnBlocks)).toEqual([undefined, undefined])
+  })
   it('a style, or counts that do not add up: the whole document', async () => {
     expect((await toldOnUndo({ blocksChanged: [{ first: 0, oldLast: 99, newLast: 99, isWhole: true }] })).map((one) => one.kind)).toEqual(['all'])
     expect((await toldOnUndo({ blockCount: 98, blocksChanged: [{ first: 40, oldLast: 41, newLast: 40, isWhole: false }] })).map((one) => one.kind)).toEqual(['all'])
