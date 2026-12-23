@@ -2784,10 +2784,10 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await sleep(500)
     const measure = (delta) => page.evaluate(async (d) => {
       const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
-      // how far the text moved on the screen, by the lowest line in view (it stays drawn over 400 px): scrollTop itself also goes back by the
-      // height of the rows the window lets go above (vue-windowed-scroller, fill), and the text does not move with that
-      const bottom = host.getBoundingClientRect().bottom
-      const line = [...host.querySelectorAll('[data-index]')].filter((row) => row.getBoundingClientRect().bottom <= bottom).at(-1)
+      // how far the text moved on the screen, by the line at the viewport's middle (elementFromPoint: a line drawn there, never a pinned
+      // row outside the window): scrollTop itself also goes back by the height of the rows the window lets go above
+      const box = host.getBoundingClientRect()
+      const line = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2 + (d > 0 ? 200 : -200)).closest('[data-index]')
       const top0 = line.getBoundingClientRect().top, scrollTop0 = host.scrollTop
       const moved = () => line.isConnected ? top0 - line.getBoundingClientRect().top : NaN
       const told = window.__fastDocViewTest.revealScrollBy(d)
