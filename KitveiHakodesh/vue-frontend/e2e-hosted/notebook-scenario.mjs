@@ -2635,6 +2635,35 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return out.join('; ')
   }, 660_000)   // up to 2 x (120 s paste + 120 s undo + 60 s settle)
 
+  await check('notebook: a 10 MB paste on 50k paragraphs, saved, is undone, redone and undone again past the saves', async () => {
+    if (!big) throw new Error('no 50k document')
+    const n = 40_000
+    const before = (await fdv()).blockCount
+    await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(25_000))
+    await sleep(500)
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+    await settle()
+    await dispatchPaste('<html><body>' + Array.from({ length: n }, (_, i) => `<p class=MsoNormal>שורה ${i} עם <b>מילים מודגשות</b> ועוד <i><span style='color:#C00000'>טקסט נטוי צבעוני לבדיקת הדבקה גדולה</span></i></p>`).join('') + '</body></html>', 'x')
+    await waitFor('the paragraphs in', async () => (await fdv()).blockCount >= before + n - 1, 120_000)
+    await pasteDone('10MB')
+    const pasted = (await fdv()).blockCount
+    const press = async (key, count, what) => {
+      const t0 = Date.now()
+      await page.keyboard.press(key)
+      await waitFor(what, async () => (await fdv()).blockCount === count, 60_000)
+      await waitFor(`${what}: done`, async () => (await fdv()).editorIdle === true, 60_000)
+      return `${what} ${Date.now() - t0} ms`
+    }
+    // the save is seen in the file, never left to the autosave's timing: a big document's undo steps read the file it replaces
+    await saveAndRead((d) => d.paragraphs.length >= before + n - 1, 'the paste saved')
+    const times = [await press('Control+z', before, 'undone past the save')]
+    await saveAndRead((d) => d.paragraphs.length < before + n - 1, 'the undo saved')
+    times.push(await press('Control+y', pasted, 'redone past the next save'))
+    await saveAndRead((d) => d.paragraphs.length >= before + n - 1, 'the redo saved')
+    times.push(await press('Control+z', before, 'undone past three saves'))
+    return times.join('; ')
+  }, 660_000)
+
   await check('notebook: a table on 50k paragraphs (insert, type, rows and columns, delete: edits local, undone)', async () => {
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {
