@@ -245,7 +245,11 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
         return { scrollTop: viewport?.scrollTop, scrollHeight: viewport?.scrollHeight, blocks: window.__speedMeter.rows().map((row) => row.index),
           pages: [...document.querySelectorAll('.paged-page')].filter(inView).map((one) => one.textContent.length), text: document.elementFromPoint(box ? box.left + box.width / 2 : 0, box ? box.top + box.height / 2 : 0)?.className }
       })
-      log(`NOT DRAWN block ${block}: ${JSON.stringify(seen)}; pages ${JSON.stringify(await pages())}`)
+      // what the jump itself answers: true = landed, false = its rows were refused, nothing = no scroller, 'pending' = still waiting
+      const answer = await page.evaluate((b) => Promise.race([Promise.resolve(window.__fastDocViewTest.scrollToBlock(b)).then((landed) => landed ?? 'nothing', String),
+        new Promise((resolve) => setTimeout(() => resolve('pending'), 3000))]), block)
+      const { search, ...told } = await state()
+      log(`NOT DRAWN block ${block}: the jump answered ${answer}; ${JSON.stringify(seen)}; state ${JSON.stringify(told).slice(0, 1500)}; pages ${JSON.stringify(await pages())}`)
       await page.screenshot({ path: path.join(artifacts, `not-drawn-${block}-${Date.now()}.png`) }).catch(() => {})
       throw new Error(`block ${block} not drawn after 5 jumps`)
     }
@@ -522,7 +526,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
         }
         await page.screenshot({ path: path.join(artifacts, `${part}-${name.replace(/\W+/g, '-')}.png`) }).catch(() => {})
         const seen = await page.evaluate(() => { window.__speedMeter.armed = null; return { focusedAtSelect: window.__speedMeter.focused, isOpen: !!window.__fastDocViewTest, tab: window.__khTest.tabStore.activeTab?.route } })
-        log(`FAILED ${name}: ${JSON.stringify(seen)}`)
+        log(`FAILED ${name}: ${error.message.split('\n')[0]}; ${JSON.stringify(seen)}`)
         if (!seen.isOpen) {      // the key went to the app and opened another tab: back to the document, for the commands after
           await page.evaluate((file) => { const { tabStore } = window.__khTest; const tab = tabStore.tabs.find((one) => one.localFilePath === file); tabStore.activeTabId = tab.id }, file)
           await waitFor('the document shown again', async () => (await state())?.isIndexComplete, 60_000)

@@ -946,6 +946,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     redrawFromFile,
     /** Own drawn edits whose change came back as the whole content (the live test). */
     ownEditsCameBackWhole: () => ownEditsCameBackWhole,
+    /** Enters / joins drawn here whose change has not come back: fetches are refused meanwhile (the live test reads it). */
+    unacknowledgedDraws: () => unacknowledgedDraws,
     refetchBlocks,
     refetchRange,
     /** Editing mode: told when another holder's edit changed the notes (the note list is read again). Returns the unsubscribe. */
