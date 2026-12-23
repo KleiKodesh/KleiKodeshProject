@@ -205,9 +205,9 @@ export function useFastDocViewFormatting(options: {
     editor.applyRunFormat(target, { fontName: name })
     refreshLooks()
   }
-  /** Word's Grow / Shrink Font (Ctrl+Shift+> / <): each run a step on Word's size list; runs without their own size from the size shown. */
+  /** Grow / Shrink Font (Ctrl+Shift+> / <): each run 2 pt from its own size, as LibreOffice; runs without one from the size shown. */
   function growFont(steps: number) {
-    // a caret: the size the text typed next gets (Word's step from the size shown, a pending one included)
+    // a caret: the size the text typed next gets (the step from the size shown, a pending one included)
     if (hostWindow.getSelection()?.isCollapsed) { applyFontSize(grownFontSize(runLooks.value.sizePt ?? 11, steps)); return }
     format({ growSteps: steps, growBaseHalfPoints: Math.round((runLooks.value.sizePt ?? 11) * 2) })
   }
