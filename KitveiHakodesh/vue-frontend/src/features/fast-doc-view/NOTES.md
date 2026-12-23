@@ -47,3 +47,7 @@ once a script moves the caret, so `lineMoveHere` keeps it over the browser's mov
 
 A break alone in its paragraph has no line of its own on its page, so `addBreakLine` draws the paragraph mark's line there. It
 takes no room (`.paged-break-line`): the pages were laid out without it, and what it pushed down was on no page.
+
+Headers and footers (requirement for the Insert tab's header work): a page break put in, removed or undone shifts the pages
+after it, and each takes its header anew from its own number: odd / even, first page, page number, also when it is laid out only
+later. Different odd and even is a command (`w:evenAndOddHeaders`), together with `w:titlePg`, number starts and sections.
