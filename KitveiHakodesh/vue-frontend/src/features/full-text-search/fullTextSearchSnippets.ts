@@ -153,9 +153,9 @@ async function relocate(hits: readonly FullTextSearchResult[]): Promise<void> {
   snippetsVersion.value++
 }
 
-async function relocateFor(owner: SnippetSearch, hits: readonly FullTextSearchResult[]): Promise<void> {
-  for (let i = 0; i < hits.length; i += FETCH_BATCH) {
-    const batch = hits.slice(i, i + FETCH_BATCH)
+async function relocateFor(owner: SnippetSearch, hits: readonly FullTextSearchResult[], batchSize = FETCH_BATCH): Promise<void> {
+  for (let i = 0; i < hits.length; i += batchSize) {
+    const batch = hits.slice(i, i + batchSize)
     const now = { query: owner.query, d: owner.maxWordDistance, ordered: owner.requireOrdered, ctx: owner.contextWords }
     const { hits: located, terms } = await ftsEvaluateLines({
       query: now.query, lineIds: batch.map((h) => h.lineId), positions: batch.map((h) => h.indexPosition ?? 0),
@@ -186,6 +186,29 @@ async function relocateFor(owner: SnippetSearch, hits: readonly FullTextSearchRe
       snippetHtml.delete(hit)
     }
   }
+}
+
+/** Ids per request when every pending hit of a result set is located (the relevance sort). */
+const PENDING_BATCH = 2000
+
+/**
+ * Locates every hit still flagged SNIPPET_FLAG_PENDING (an index with positions sends each hit's window only
+ * when its row is shown): the relevance sort reads each hit's word distance and marks, so it must not depend on
+ * which rows were shown yet. Hits already located are left as they are.
+ */
+export async function locatePendingHits(hits: readonly FullTextSearchResult[]): Promise<void> {
+  const bySearch = new Map<SnippetSearch, FullTextSearchResult[]>()
+  for (const hit of hits) {
+    if (((hit.snippetFlags ?? 0) & SNIPPET_FLAG_PENDING) === 0) continue
+    const owner = owners.get(hit)
+    if (!owner) continue
+    const list = bySearch.get(owner)
+    if (list) list.push(hit)
+    else bySearch.set(owner, [hit])
+  }
+  if (bySearch.size === 0) return
+  for (const [owner, ownHits] of bySearch) await relocateFor(owner, ownHits, PENDING_BATCH)
+  snippetsVersion.value++
 }
 
 /** Rows already on screen when the settings changed: located again, then shown. */
