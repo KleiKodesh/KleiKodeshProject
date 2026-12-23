@@ -51,16 +51,17 @@ const block = (index: number, html: string) => `<div class="paged-block" data-bl
 const last = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>('[data-block="1"]')].at(-1)!
 
 describe('a delete whose range holds no text', () => {
-  // the range of notebook-live 51274325043 in the continuous and the Pages view: from the text node the editor's caret is in to
-  // the end of the empty run's span (51269776521, 51211907796 and 51218057863 lost the key, four times in a row)
-  it('Backspace in an empty paragraph, its range over the empty nodes of its run: joined with the paragraph before', async () => {
+  // the range of notebook-live 51279194515: the paragraph holds a note's mark alone (a table was put in at the end of a paragraph
+  // that ends with a note) and the caret's text node is after it, from there to the end of the span (51269776521 in the
+  // continuous view, 51211907796 and 51218057863 in the Pages view lost the key, four times in a row)
+  it('Backspace in a paragraph with a note\'s mark alone, the caret drawn after it: joined with the paragraph before', async () => {
     const run = (host: HTMLElement) => {
       const span = last(host).querySelector('span')!
-      if (!span.firstChild) span.append(document.createTextNode(''), document.createTextNode(''))
+      if (span.childNodes.length === 1) span.append(document.createTextNode(''))
       return span
     }
-    const result = await backspace(`<div>${block(0, 'אב')}${block(1, '<span></span>')}</div>`, (host) => [run(host).firstChild!, 0], last,
-      (host) => ({ caret: [run(host).firstChild!, 0], end: [run(host), 2] }))
+    const result = await backspace(`<div>${block(0, 'אב')}${block(1, '<span><sup class="note-reference" contenteditable="false">1</sup></span>')}</div>`, (host) => [run(host).lastChild!, 0], last,
+      (host) => ({ caret: [run(host).lastChild!, 0], end: [run(host), 2] }))
     expect(result.isPrevented).toBe(true)
     expect(result.edits).toEqual([expect.objectContaining({ action: 'join', block: 0 })])
   })
