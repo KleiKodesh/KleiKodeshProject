@@ -11,6 +11,9 @@ export interface NotebookFile {
 }
 
 /** The document after an edit: lay it out again from `blockCount`; the caret goes in `caretBlock` (-1: nothing changed). */
+/** w:documentProtection's w:edit, when it is enforced. */
+export type FastDocViewProtection = 'trackedChanges' | 'readOnly' | 'comments' | 'forms'
+
 export interface FastDocViewEditResult {
   blockCount: number
   caretBlock: number
@@ -25,6 +28,10 @@ export interface FastDocViewEditResult {
   droppedEdits: boolean
   /** `start`: unsaved edits of an earlier session were saved as this separate file (the file was changed outside since). */
   rescuedPath?: string | null
+  /** The file asks for changes to be tracked (Word's Track Changes): edits made here are not marked yet. */
+  tracksChanges?: boolean
+  /** What the file's owner locked it to; null: nothing. Such a file is shown read only. */
+  protection?: FastDocViewProtection | null
   /** 'format': runs left unformatted (inside links, content controls, ...: not formatted yet); tell the user when > 0 */
   unformattedRuns: number
   /** 'format': tables in the range, left unformatted (not formatted yet); tell the user when > 0 */

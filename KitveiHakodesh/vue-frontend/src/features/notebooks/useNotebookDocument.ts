@@ -35,7 +35,7 @@ import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummar
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
   fastDocViewEdit, type FastDocViewSelectionSides, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
-  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewNoteText, type FastDocViewSaveResult,
+  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewNoteText, type FastDocViewProtection, type FastDocViewSaveResult,
   type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES, NO_NOTE_TEXT,
 } from '@/webview-host/notebooksApi'
 
@@ -156,6 +156,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   let copy: SharedOpenHandle | null = null
   const hasUnsavedEdits = ref(false)
   const isLoading = ref(false)
+  /** What the open file says of editing it, read again at every open (Word may have changed it): Track Changes is on; what its owner locked it to. */
+  const tracksChanges = ref(false)
+  const protection = ref<FastDocViewProtection | null>(null)
   const views = new Set<NotebookView>()
   let path: string | null = null
   /** Whether the file was looked for (open, or found missing: an empty page until the first edit). */
@@ -359,6 +362,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    */
   let opens = 0
 
+  function readRestrictions(started: FastDocViewEditResult): void {
+    tracksChanges.value = started.tracksChanges ?? false
+    protection.value = started.protection ?? null
+  }
+
   async function openFile(filePath: string): Promise<{ recovered: boolean }> {
     const isAgain = !!copy
     try { return await openCopyOf(filePath) } finally { if (isAgain) opens++ }
@@ -373,6 +381,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     void previous?.release().catch((error) => console.error('[notebooks] closing the stale copy failed', error))
     summary.value = opened.summary
     const started = await fastDocViewEdit(opened.documentId, { action: 'start' })
+    readRestrictions(started)
     if (started.droppedEdits) droppedEditsPaths.add(filePath)
     if (started.rescuedPath) rescuedPaths.set(filePath, started.rescuedPath)
     tellRescued(firstView())
@@ -412,7 +421,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       const saved = await fastDocViewSaveEdits(id, true)
       if (saved.summary) {
         adoptSaved(saved)
-        await fastDocViewEdit(summary.value!.documentId, { action: 'start' })
+        readRestrictions(await fastDocViewEdit(summary.value!.documentId, { action: 'start' }))
         await reloadBlocks(await blockCount())
         return
       }
@@ -917,7 +926,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   }
 
   return {
-    summary, hasUnsavedEdits, isLoading,
+    summary, hasUnsavedEdits, isLoading, tracksChanges, protection,
     isUserFile: !!location.filePath, savesByItself, hasUnsaved, noteTyped, keepRecovered,
     /** The user was told where the rescued edits are. */
     rescuedTold: () => { if (path) rescuedPaths.delete(path) },
@@ -998,6 +1007,8 @@ export function useNotebookDocument() {
     summary: computed(() => shared.value?.summary.value ?? null),
     hasUnsavedEdits: computed(() => shared.value?.hasUnsaved() ?? false),
     isLoading: computed(() => shared.value?.isLoading.value ?? false),
+    tracksChanges: computed(() => shared.value?.tracksChanges.value ?? false),
+    protection: computed(() => shared.value?.protection.value ?? null),
     load, close,
     edit: (action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null) => current().edit(view, action, drawn, madeBy, atTurn),
     drawLocally: (first: number, removed: number, texts: [number, string][]) =>

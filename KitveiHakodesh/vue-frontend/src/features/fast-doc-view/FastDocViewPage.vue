@@ -103,6 +103,8 @@ import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
 const props = defineProps<{
   /** Editing mode (a notebook): the session's file, its blocks drawn editable (fastDocViewEditing). Absent: a reader tab. */
   editing?: FastDocViewEditingSession
+  /** Read only: this file, not the tab's own (a notebook its owner locked). */
+  readingFile?: string
 }>()
 /** The one switch for editable drawing: the blocks' HTML (drawn-only parts locked) and their text roots follow it together. */
 const isEditable = !!props.editing
@@ -117,7 +119,7 @@ const settingsStore = useSettingsStore()
 const tabId = paneNavigation.activeTabId
 // Read once: AppPageView keys this page by tab and file, so another file remounts it.
 // (editing mode: the session's file - its owner keys this page by it)
-const filePath = props.editing?.filePath ?? paneNavigation.activeTab.localFilePath ?? null
+const filePath = props.editing?.filePath ?? props.readingFile ?? paneNavigation.activeTab.localFilePath ?? null
 
 const windowedScroller = ref<InstanceType<typeof WindowedScroller> | null>(null)
 const scrollerElement = ref<HTMLElement | null>(null)
