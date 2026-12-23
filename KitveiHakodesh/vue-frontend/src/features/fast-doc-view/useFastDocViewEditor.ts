@@ -60,9 +60,11 @@ type VirtualSelection = {
   opens?: number
 }
 /** A selection taken at a key press (a cut queued behind a landing caret): moved with the blocks until it runs. */
-type CapturedSelection = { selected: VirtualSelection | null; places: [Place, Place] | null }
-/** A selection being cut, from the key press until its delete is made; `isChanged`: its text was changed meanwhile; `acts`, `presses`, `opens`: userActs, windowPresses and session.opens at the key. */
-type CapturedCut = CapturedSelection & { isChanged?: true; acts?: number; presses?: number; opens?: number }
+type CapturedSelection = { selected: VirtualSelection | null; places: [Place, Place] | null
+  /** session.opens when it was chosen; none: the whole document. */
+  opens?: number }
+/** A selection being cut, from the key press until its delete is made; `isChanged`: its text was changed meanwhile; `acts`, `presses`: userActs and windowPresses at the key. */
+type CapturedCut = CapturedSelection & { isChanged?: true; acts?: number; presses?: number }
 
 class RefusedEdit extends Error {}
 
@@ -85,6 +87,9 @@ export interface FastDocViewReplayedInput {
   action?: () => void
   /** A cut queued with its range taken at the key press (run at close too, as one copy + replace). */
   cut?: CapturedCut
+  /** The refusals told when the key was pressed; `isRepeat`: a held key's. */
+  refusals?: number
+  isRepeat?: boolean
 }
 
 /** The refusal reasons the page names (DocxEditRefusal); any other is 'Other'. ChangedOutside: a big file changed on disk during edits. */
@@ -197,10 +202,60 @@ export function useFastDocViewEditor(options: {
   // ---- What an edit is for, chosen in the file as it was opened then ----
 
   const opensNow = () => session.opens?.() ?? 0
-  /** session.opens for an edit over what is selected: when a virtual selection was made; everything is everything now. */
-  const opensOf = (selected: VirtualSelection | null) => !selected || (typeof selected.start === 'string' && typeof selected.end === 'string') ? opensNow() : selected.opens ?? opensNow()
+  /**
+   * The rows shown when the whole drawing was last marked to be read again, and session.opens each was drawn at (the count goes up only after it): until
+   * its block is read, such a row is the drawing of the file as it was before.
+   */
+  let shownBefore = new Map<number, { drawn: unknown; opens: number }>()
+  function noteShownRows(): void {
+    const rows = [...host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []].map(rowBlock)
+    shownBefore = new Map(rows.map((block) => [block, { drawn: fastDocument.blockAt(block), opens: opensOfRow(block) }]))
+  }
+  /** session.opens of the file that block `block` is drawn from. */
+  function opensOfRow(block: number): number {
+    const before = shownBefore.get(block)
+    return before?.drawn !== undefined && !fastDocument.isBlockFresh(block) && fastDocument.blockAt(block) === before.drawn ? before.opens : opensNow()
+  }
+  const opensOfPlaces = (places: readonly Edge[]) => Math.min(opensNow(), ...places.map((place) => typeof place === 'string' ? opensNow() : opensOfRow(place.block)))
+  const isWholeDocument = (selected: VirtualSelection) => typeof selected.start === 'string' && typeof selected.end === 'string'
+  /** session.opens for an edit over what is selected (null: the text's own selection): when a virtual selection was made; everything is everything now. */
+  function opensOf(selected: VirtualSelection | null): number {
+    if (selected) return isWholeDocument(selected) ? opensNow() : selected.opens ?? opensNow()
+    const selection = hostWindow.getSelection()
+    const rows = [selection?.anchorNode, selection?.focusNode].map((node) => node && host.value?.contains(node) ? elementOfNode(node)?.closest<HTMLElement>(BLOCK_ROW) : null)
+    return Math.min(opensNow(), ...rows.map((row) => row ? opensOfRow(rowBlock(row)) : opensNow()))
+  }
+  /** Places in the file as it is open now. */
+  const isOfThisFile = (target: CapturedSelection) => target.opens === undefined || target.opens === opensNow()
   /** session.opens when the queued work running now was asked for (null: none runs). */
   let workOpens: number | null = null
+
+  // ---- After an edit refused so: the keys waiting then, and a held key's repeats, were for the text as it was ----
+
+  /** How many such refusals were told. */
+  let refusals = 0
+  /** One was told, and no key or button was pressed anew since. */
+  let isHeldOff = false
+  /** The key pressed last is a held one's repeat. */
+  let isKeyRepeat = false
+  let keysLost = 0
+  function noteRefused(): void { refusals++; isHeldOff = true }
+  const tellKeysLost = useDebounceFn(() => { if (keysLost) tellKeysDropped(keysLost); keysLost = 0 }, 100)
+  /** A key pressed before the refusal is not carried out; told, but for a held key's repeats. */
+  function noteKeyLost(isRepeat: boolean): void {
+    if (isRepeat) return
+    keysLost++
+    void tellKeysLost()
+  }
+  /** A key's work, not done when an edit asked for before it was refused meanwhile. */
+  function unlessRefused(work: () => Promise<Place | null>): () => Promise<Place | null> {
+    const asked = refusals, isRepeat = isKeyRepeat
+    return async () => {
+      if (asked === refusals) return work()
+      noteKeyLost(isRepeat)
+      return null
+    }
+  }
   /** The edit takes or changes text that is there: never text of another opening of the file. (Text typed at a caret goes in all the same.) */
   const isForText = (action: FastDocViewEditAction) => 'block' in action && action.action !== 'split' && action.action !== 'insertTable' && action.action !== 'insertNote' && !(action.action === 'text' && action.length === 0)
 
@@ -219,12 +274,12 @@ export function useFastDocViewEditor(options: {
   }
 
   /** Selects from `start` to `end`; the DOM shows the mounted part (`draw` selects it). */
-  function selectVirtual(start: Edge, end: Edge, draw: (selection: Selection, root: HTMLElement) => void): void {
+  function selectVirtual(start: Edge, end: Edge, draw: (selection: Selection, root: HTMLElement) => void, opens = opensOfPlaces([start, end])): void {
     sendTyping()
     modelCaret = null      // a selection made now (by the user or put back by code) is where the next key goes
     const root = host.value
     const selection = hostWindow.getSelection()
-    virtual = { start, end, shown: null, fate: { isReplaced: false }, opens: opensNow() }
+    virtual = { start, end, shown: null, fate: { isReplaced: false }, opens }
     if (!root || !selection) return
     draw(selection, root)
     if (selection.rangeCount === 0) return
@@ -767,6 +822,7 @@ export function useFastDocViewEditor(options: {
   function drawnEditFailed(error: unknown): void {
     if (error instanceof FastDocViewEditSkipped) return
     const isChanged = error instanceof FastDocViewTextChanged
+    if (isChanged) noteRefused()
     console.error('[FastDocView] an edit could not be saved', error)
     typing = null
     typedRootDirty()
@@ -911,7 +967,7 @@ export function useFastDocViewEditor(options: {
     if (typing && (typing.block !== block || !continues)) sendTyping()
     if (!typing) {
       const known = drawnTextKnown(block) ?? sentText
-      typing = { block, sentText: known, text: known, kind, continuesUndoStep: continues, opens: opensNow() }
+      typing = { block, sentText: known, text: known, kind, continuesUndoStep: continues, opens: opensOf(null) }
       canUndo.value = true
       canRedo.value = false
     }
@@ -943,6 +999,11 @@ export function useFastDocViewEditor(options: {
   /** Types one replayed input at the caret (it goes through beforeinput again; a paste as lines). */
   function typeReplayed(input: FastDocViewReplayedInput): void {
     editTrail('replayed', () => ({ type: input.type, data: input.data, action: !!input.action, caretMoves, modelCaretMoves, modelCaret, active: hostWindow.document.activeElement === host.value }))
+    if (input.refusals !== undefined && input.refusals !== refusals) {
+      if (input.cut) cuts.delete(input.cut)
+      noteKeyLost(!!input.isRepeat)
+      return
+    }
     if (input.action) { input.action(); return }
     if (input.type === 'historyUndo' || input.type === 'historyRedo') { undoOrRedo(input.type === 'historyRedo'); return }
     if (input.type.startsWith('format')) {
@@ -1118,7 +1179,7 @@ export function useFastDocViewEditor(options: {
   }
 
   function structureInPage(type: string, start: Place | null, end: Place | null): boolean {
-    if (pendingInputs > 0 || composing.value || virtual || !start || !end) return false
+    if (pendingInputs > 0 || composing.value || virtual || !start || !end || opensOf(null) !== opensNow()) return false
     if (start.block !== end.block || start.offset !== end.offset) return deleteRangeInPage(type, start, end)
     if (type !== 'insertParagraph' && type !== 'deleteContentBackward' && type !== 'deleteContentForward') return false
     sendTyping()
@@ -1557,7 +1618,7 @@ export function useFastDocViewEditor(options: {
    * `keepsTyping`: the work is typing that may continue the model's typing step (modelTypedTo); any other work ends it.
    * `opens`: session.opens when what it acts on was chosen (editHere).
    */
-  function run(work: () => Promise<Place | null>, keepsTyping = false, opens = opensNow()): void {
+  function run(work: () => Promise<Place | null>, keepsTyping = false, opens = opensOf(null)): void {
     sendTyping()
     lastTyping = null
     pendingInputs++
@@ -1622,7 +1683,10 @@ export function useFastDocViewEditor(options: {
         return
       }
       if (error instanceof RefusedEdit) showToast(t('notebooks.cannotEditHere'))
-      else if (error instanceof FastDocViewTextChanged) showToast(t('notebooks.textChanged'), { variant: 'error', duration: 6000 })
+      else if (error instanceof FastDocViewTextChanged) {
+        noteRefused()
+        showToast(t('notebooks.textChanged'), { variant: 'error', duration: 6000 })
+      }
       else {
         console.error('[FastDocView] edit failed', error)
         showToast(messageOf(error), { variant: 'error', duration: 6000 })
@@ -1671,7 +1735,7 @@ export function useFastDocViewEditor(options: {
     if (!replay.typingNow && (startPending || awaitingCaret > 0 || replay.pending)) {
       event.preventDefault()
       editTrail('key queued', () => ({ type, text, startPending, awaitingCaret, replay: replay.pending, pendingInputs }))
-      replay.push({ type, data: text })
+      replay.push({ type, data: text, refusals, isRepeat: isKeyRepeat })
       return
     }
     // the selection is not in the text (its row was windowed away): the caret's row is brought back, the key typed there
@@ -1683,7 +1747,7 @@ export function useFastDocViewEditor(options: {
         return { type, lastCaret, anchor: element ? `${element.tagName}.${element.className}` : null, connected: anchor?.isConnected ?? null, inHost: !!anchor && !!host.value?.contains(anchor), rowDrawn: !!lastCaret && !!blockElement(lastCaret.block), copies: lastCaret ? host.value?.querySelectorAll(`.paged-block[data-block="${lastCaret.block}"]`).length : null }
       })
       caretSoon(lastCaret)
-      replay.push({ type, data: text })
+      replay.push({ type, data: text, refusals, isRepeat: isKeyRepeat })
       return
     }
     if (type === 'historyUndo' || type === 'historyRedo') {
@@ -1704,7 +1768,7 @@ export function useFastDocViewEditor(options: {
       if (places && samePlace(places[0], places[1]) && isListItemKey(type, places[0])) {
         event.preventDefault()
         const at = places[0]
-        run(() => type === 'insertParagraph' ? enterAt(at) : deleteBackward(at))
+        run(unlessRefused(() => type === 'insertParagraph' ? enterAt(at) : deleteBackward(at)))
         return
       }
     }
@@ -2039,7 +2103,7 @@ export function useFastDocViewEditor(options: {
         showToast(refusal, { variant: 'error', duration: 6000 })
         return null
       }
-    }))
+    }, false, target.opens ?? opensNow()))
     host.value?.focus({ preventScroll: true })
   }
 
@@ -2277,7 +2341,7 @@ export function useFastDocViewEditor(options: {
     const selected = virtual
     const places = selected ? null : selectionPlaces()
     if (!selected && (!places || (places[0].block === places[1].block && places[0].offset === places[1].offset))) return null
-    return { selected, places: places ? [places[0], places[1]] : null }
+    return { selected, places: places ? [places[0], places[1]] : null, opens: selected && isWholeDocument(selected) ? undefined : opensOf(selected) }
   }
 
   /** Copies a captured selection from the service. Its work is queued on the edits at once (synchronously): keys queued after it run after it. */
@@ -2330,12 +2394,13 @@ export function useFastDocViewEditor(options: {
     const make = () => { cutCaptured(cut).catch((error) => console.error('[FastDocView] a queued cut failed', error)) }
     if (!startPending && awaitingCaret === 0 && !replay.pending) return make()
     noteCut(cut)
-    replay.push({ type: 'action', data: null, cut, action: make })
+    replay.push({ type: 'action', data: null, cut, action: make, refusals })
   }
 
   /** The work of a key over a virtual selection: refused, it is selected again. */
-  function keptSelected(selected: VirtualSelection | null, work: () => Promise<Place | null>): () => Promise<Place | null> {
+  function keptSelected(selected: VirtualSelection | null, keyWork: () => Promise<Place | null>): () => Promise<Place | null> {
     const acts = userActs, presses = windowPresses
+    const work = unlessRefused(keyWork)
     return !selected ? work : async () => {
       try { return await work() } catch (error) {
         selectAgain(selected, acts, presses)
@@ -2652,6 +2717,13 @@ export function useFastDocViewEditor(options: {
   }
 
   function onKeyDown(event: KeyboardEvent) {
+    isKeyRepeat = event.repeat
+    if (!event.repeat) isHeldOff = false
+    else if (isHeldOff) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
     if (event.key === 'Enter' && !event.shiftKey) caretOffItemsBreak()
     caretOutOfLabel(!NAVIGATION_KEYS.has(event.key))      // (a key may come before the last move's selectionchange ran)
     // the keys that move the caret or the selection, or edit without a beforeinput (typing counts in onBeforeInput): Ctrl+S,
@@ -2727,7 +2799,7 @@ export function useFastDocViewEditor(options: {
             return places[0]
           }
           return replace(places[0], places[1], '\t')
-        })
+        }, false, tabs && !tabs.isOver ? tabs.target.opens ?? opensNow() : opensOf(null))
       })
     } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !control && !event.altKey && !composing.value
                && lineMoveHere(event.key === 'ArrowDown', event.shiftKey)) {
@@ -2846,7 +2918,7 @@ export function useFastDocViewEditor(options: {
   const listenOn = () => host.value?.parentElement ?? null
   useEventListener(listenOn, 'keydown', onKeyDown, { capture: true })
   // a left click selects anew; a right click (the context menu) keeps the selection
-  useEventListener(hostWindow.document, 'mousedown', () => { windowPresses++ }, { capture: true })
+  useEventListener(hostWindow.document, 'mousedown', () => { windowPresses++; isHeldOff = isKeyRepeat = false }, { capture: true })
   useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; if (event.button === 0) { virtual = null; isParagraphClicked = event.detail >= 3 } })
   useEventListener(listenOn, 'keydown', (event: KeyboardEvent) => { if (NAVIGATION_KEYS.has(event.key) || event.key === 'Tab') isParagraphClicked = false }, { capture: true })
   // VS Code sets the cursor from the mouse explicitly: a click or touch puts the caret where it lands, queued keys follow it
@@ -2881,7 +2953,11 @@ export function useFastDocViewEditor(options: {
     const waiting = replay.takeAll()
     if (waiting.length === 0) return Promise.resolve()
     // after the edit running now has reached the session (the keys were typed after it), from where it left the caret
-    return editsDone.then(() => typeClosingKeys(waiting, closingCaret(), 0))
+    return editsDone.then(() => {
+      const isLost = (input: FastDocViewReplayedInput) => input.refusals !== undefined && input.refusals !== refusals
+      for (const input of waiting) if (input.cut && isLost(input)) cuts.delete(input.cut)
+      return typeClosingKeys(waiting.filter((input) => !isLost(input)), closingCaret(), waiting.filter((input) => isLost(input) && !input.isRepeat).length)
+    })
   }
 
   /** Where the keys left at close go: the caret's last place in the file's text. Null: its paragraph shows a field the drawing counts otherwise, where typing is refused (checkEditable). */
@@ -2989,13 +3065,13 @@ export function useFastDocViewEditor(options: {
 
   /** What the formatting bar acts on, taken before its control takes the focus: the selection, else the caret. */
   function captureFormatTarget(keepsDrawing = true): CapturedSelection | null {
-    if (virtual) return { selected: virtual, places: null }
+    if (virtual) return { selected: virtual, places: null, opens: isWholeDocument(virtual) ? undefined : opensOf(virtual) }
     let places = selectionPlaces(keepsDrawing) ?? (lastCaret ? [lastCaret, lastCaret] as [Place, Place] : null)
     // a caret while keys still wait in the model (Ctrl+B right after typing): the caret is where they end (the model's
     // caret, VS Code), not where the drawing has it now
     const queuedCaret = pendingInputs > 0 || awaitingCaret > 0 || replay.pending ? modelCaretFor(caretMoves) : null
     if (queuedCaret && places && samePlace(places[0], places[1])) places = [queuedCaret, queuedCaret]
-    return places ? { selected: null, places } : null
+    return places ? { selected: null, places, opens: opensOfPlaces(places) } : null
   }
 
   /**
@@ -3058,6 +3134,7 @@ export function useFastDocViewEditor(options: {
    * A virtual selection (select all) is drawn again from its ends.
    */
   async function restoreSelection(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number): Promise<void> {
+    if (!target.selected && !isOfThisFile(target)) return      // other text is there now
     // Keys are not held while the redraw is awaited (a format that changes nothing would hold them for nothing): a key
     // or a click since the format was asked for (`actsBefore`: userActs then) is the user's own move, and the selection is
     // then left as they made it - never put back over a key typed while the edit ran.
@@ -3102,7 +3179,7 @@ export function useFastDocViewEditor(options: {
       selectVirtual(start, end, (selection, root) => {
         placeCaret(blockElement(anchor.block)!, anchor.offset)
         selection.extend(root, toEnd ? root.childNodes.length : 0)
-      })
+      }, target.selected.opens)      // chosen when it was: put back over a file opened again, an edit over it is refused still
       return
     }
     if (range && !selectPlaces(range[0], range[1]))
@@ -3121,7 +3198,7 @@ export function useFastDocViewEditor(options: {
     const ends: Edge[] = target.places ?? (target.selected ? [target.selected.start, target.selected.end] : [])
     if (ends.length === 0 || !ends.every((edge) => typeof edge === 'string' || blockElement(edge.block))) return
     root.focus({ preventScroll: true })
-    selectTarget(target, target.places)
+    if (target.selected || isOfThisFile(target)) selectTarget(target, target.places)
   }
   /** focusBackToText now (a ribbon field), and once the page is drawn again (a dialog that closes with this action). */
   function focusBackSoon(target: CapturedSelection): void {
@@ -3145,14 +3222,14 @@ export function useFastDocViewEditor(options: {
         if (typeof start !== 'string' && typeof end !== 'string' && blockElement(start.block) && blockElement(end.block)) { selectPlaces(start, end); return }
         placeCaret(blockElement(drawnEnd.block)!, drawnEnd.offset)
         selection.extend(root, drawnEnd === start ? root.childNodes.length : 0)
-      })
+      }, target.selected.opens)
       return
     }
     const places = target.places
     if (!places) return
     const [start, end] = places
     await placeCaretWhenDrawn(end)
-    if (samePlace(start, end) || selectPlaces(start, end)) return
+    if (samePlace(start, end) || !isOfThisFile(target) || selectPlaces(start, end)) return
     // the start's row is not drawn (scrolled away): the whole range, its drawn part shown from the end back
     selectVirtual(start, end, (selection, root) => {
       const endElement = blockElement(end.block)
@@ -3225,6 +3302,7 @@ export function useFastDocViewEditor(options: {
     focusBackSoon(target)
     const acts = userActs
     const places = target.places && tableRange(target.places)
+    const opens = target.opens ?? opensNow()
     inTurn(() => {
       // a virtual selection stays one while the edit runs: a key typed meanwhile replaces all of it, not its drawn rows
       run(async () => {
@@ -3255,7 +3333,7 @@ export function useFastDocViewEditor(options: {
           // here (a flush never waits for frames)
           if (range) reselect(target, range, before, acts)
         }
-      })
+      }, false, opens)
     })
   }
 
@@ -3371,6 +3449,7 @@ export function useFastDocViewEditor(options: {
   function changeOwnStyle(target: CapturedSelection | null, styleId: string, styleName: string | null): void {
     if (target) focusBackSoon(target)
     const acts = userActs
+    const opens = target?.opens ?? opensNow()
     inTurn(() => {
       run(async () => {
         let range: [Place, Place] | null = target?.places ?? null
@@ -3392,7 +3471,7 @@ export function useFastDocViewEditor(options: {
         } finally {
           if (target && range) reselect(target, range, before, acts)
         }
-      })
+      }, false, opens)
     })
   }
 
@@ -3411,6 +3490,7 @@ export function useFastDocViewEditor(options: {
     // (never dropped: its key would then be typed on the stale drawing)
     sentInFlight.allUnknown()
     typedRootDirty()
+    noteShownRows()
     fastDocument.redrawFromFile()
   }, flush })
 
@@ -3612,9 +3692,9 @@ export function useFastDocViewEditor(options: {
     caretTo: (place: Place) => caretSoon(place),
     /** The selection (select all and Ctrl+Shift+Home / End included; else the caret) to put back later with selectionTo. */
     selectionOrCaret: (): CapturedSelection | null => {
-      if (virtual) return { selected: { start: virtual.start, end: virtual.end, shown: null }, places: null }
+      if (virtual) return { selected: { start: virtual.start, end: virtual.end, shown: null, opens: virtual.opens }, places: null, opens: isWholeDocument(virtual) ? undefined : opensOf(virtual) }
       const places = selectionPlaces() ?? (caretPlace.value ?? lastCaret ? [caretPlace.value ?? lastCaret!, caretPlace.value ?? lastCaret!] as [Place, Place] : null)
-      return places ? { selected: null, places } : null
+      return places ? { selected: null, places, opens: opensOfPlaces(places) } : null
     },
     /** A selection from selectionOrCaret put back whole, its rows drawn or not (a collapsed one as the caret). */
     selectionTo: (target: CapturedSelection) => {
@@ -3670,18 +3750,19 @@ export function useFastDocViewEditor(options: {
      * edit path, after the typing waiting to be sent - one undo step, saved as any edit.
      */
     replaceText: (block: number, offset: number, length: number, text: string) =>
-      run(() => replace({ block, offset }, { block, offset: offset + length }, text)),
+      run(() => replace({ block, offset }, { block, offset: offset + length }, text), false, opensOfRow(block)),
     /**
      * Find / replace (useFastDocViewFindReplace): one replace edit the service makes over its own matches, after the
      * typing sent before it and the edits running (one undo step); resolves with the edit's result. The caret is not
      * moved. Not queued behind keys waiting for their caret (those may be dropped, and this must always settle).
+     * `opens`: session.opens when the matches were found; the file opened again since: FastDocViewTextChanged.
      */
-    replaceMatches: (action: Extract<FastDocViewEditAction, { action: 'replaceMatches' | 'replaceEach' | 'replacePlain' }>): Promise<FastDocViewEditResult> =>
+    replaceMatches: (action: Extract<FastDocViewEditAction, { action: 'replaceMatches' | 'replaceEach' | 'replacePlain' }>, opens = opensNow()): Promise<FastDocViewEditResult> =>
       new Promise((resolve, reject) => {
         run(async () => {
-          try { resolve(await editHere(action)) } catch (error) { reject(error instanceof FastDocViewTextChanged ? new Error(t('notebooks.textChanged')) : error) }
+          try { resolve(await editHere(action)) } catch (error) { reject(error) }
           return null
-        })
+        }, false, opens)
       }),
   }
 }

@@ -353,12 +353,18 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (rescued) view?.notify('rescuedEdits', rescued)
   }
 
-  /** Counts the file's opens after its first: what a view chose before one is not known to be the same text after it. */
+  /**
+   * Counts the file's opens after its first: what a view chose before one is not known to be the same text after it. Counted once the views were told to
+   * draw the new file (or the open failed): all that is chosen until then is chosen in the drawing of the old one.
+   */
   let opens = 0
 
   async function openFile(filePath: string): Promise<{ recovered: boolean }> {
+    const isAgain = !!copy
+    try { return await openCopyOf(filePath) } finally { if (isAgain) opens++ }
+  }
+  async function openCopyOf(filePath: string): Promise<{ recovered: boolean }> {
     const previous = copy
-    if (previous) opens++
     // a stale copy (changed on disk, service restarted): the open below must not attach to it
     previous?.retire()
     // The file's one copy, shared with every FastDocView of it (they follow its saves and content changes, fastDocViewSharedOpens).

@@ -23,6 +23,7 @@ import { useDebounceFn, useMutationObserver } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
+import { FastDocViewTextChanged } from './fastDocViewEditing'
 import { domPosition, domText } from '@/features/notebooks/notebookDomText'
 import { fastDocViewFind, fastDocViewFindPlaces, type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewFoundPlaces } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchLanguage, FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
@@ -38,7 +39,9 @@ export function useFastDocViewFindReplace(options: {
   documentId: () => string | null | undefined
   /** The editing host (the continuous view's scroller, or the Pages view's). */
   host: Ref<HTMLElement | null>
-  editor: { sendPendingTyping: () => void; replaceMatches: (action: Extract<FastDocViewEditAction, { action: 'replaceMatches' }>) => Promise<FastDocViewEditResult> }
+  editor: { sendPendingTyping: () => void; replaceMatches: (action: Extract<FastDocViewEditAction, { action: 'replaceMatches' }>, opens?: number) => Promise<FastDocViewEditResult> }
+  /** The editing session's opens: how often the file was opened again. */
+  opens?: () => number
   /** The text search is on screen (the bar on the text, or the side bar's search tab): highlights only then. */
   shown: () => boolean
   /** Told whenever blocks change; returns the unsubscribe (useFastDocViewDocument's onBlocksChanged). */
@@ -170,7 +173,18 @@ export function useFastDocViewFindReplace(options: {
 
   function reportFailure(what: string, error: unknown) {
     console.error(`[FastDocView] ${what} failed`, error)
-    showToast(t('fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
+    showToast(t(error instanceof FastDocViewTextChanged ? 'notebooks.textChanged' : 'fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
+  }
+
+  /** session.opens of the file the listed matches were found in. */
+  let foundOpens = options.opens?.()
+  /** The matches as the text is now: searched again when it changed, or the file was opened again. */
+  async function upToDate(): Promise<void> {
+    if (foundOpens !== options.opens?.()) { isStale = true; shownMatch = null }
+    if (!isStale) return
+    isStale = false
+    foundOpens = options.opens?.()
+    await search.refresh()
   }
 
   /**
@@ -211,7 +225,7 @@ export function useFastDocViewFindReplace(options: {
    */
   async function replaceOne(): Promise<void> {
     if (isReplacing.value || !search.resultsQuery.value.trim()) return
-    if (isStale) { isStale = false; await search.refresh() }
+    await upToDate()
     const match = search.currentMatchAsBlock()
     if (!match) return
     if (!shownMatch || shownMatch.block !== match.block || shownMatch.occurrence !== match.occurrence) {
@@ -226,7 +240,7 @@ export function useFastDocViewFindReplace(options: {
       const before = countIn(match.block)
       const own: [number, number] = [match.block, match.block]
       ownChanges.push(own)
-      const result = await options.editor.replaceMatches(replaceAction(match.block, match.block, match.occurrence))
+      const result = await options.editor.replaceMatches(replaceAction(match.block, match.block, match.occurrence), foundOpens)
         .catch((error: unknown) => { forget(own); throw error })
       if (!result.replaced) forget(own)       // nothing changed: no block change will come
       await search.recount([match.block])
@@ -255,14 +269,14 @@ export function useFastDocViewFindReplace(options: {
     if (isReplacing.value || !search.resultsQuery.value.trim()) return
     isReplacing.value = true
     try {
-      if (isStale) { isStale = false; await search.refresh() }
+      await upToDate()
       await searchDone()
       const rows = search.matches.value.rows
       if (rows.length === 0) return
       // rows ascend: the range from the first hit paragraph to the last
       const own: [number, number] = [rows[0]!, rows[rows.length - 1]!]
       ownChanges.push(own)
-      const result = await options.editor.replaceMatches(replaceAction(own[0], own[1], -1))
+      const result = await options.editor.replaceMatches(replaceAction(own[0], own[1], -1), foundOpens)
         .catch((error: unknown) => { forget(own); throw error })
       if (!result.replaced) forget(own)
       showToast(result.replaced ? t('fastDocView.findReplace.replacedAll', { count: result.replaced }) : t('fastDocView.findReplace.notTogether'))
