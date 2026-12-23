@@ -331,6 +331,8 @@ export function placeCaret(root: HTMLElement, offset: number): void {
     }
     range.setStart(text, text.data.length)
   }
+  // a note's mark has no length in the text: the caret stands before it, never after (positionBeforeEmptyDrawnPart)
+  for (let before; (before = positionBeforeEmptyDrawnPart(root, range.startContainer, range.startOffset));) range.setStart(before.node, before.offset)
   range.collapse(true)
   selection.removeAllRanges()
   selection.addRange(range)

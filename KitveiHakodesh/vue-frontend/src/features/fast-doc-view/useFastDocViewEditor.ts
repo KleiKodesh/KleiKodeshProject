@@ -1754,6 +1754,11 @@ export function useFastDocViewEditor(options: {
     if (event.isComposing || event.inputType === 'insertCompositionText') return
     const type = event.inputType
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
+    if (type.startsWith('delete')) editTrail('delete key', () => {
+      const range = event.getTargetRanges()[0], selection = hostWindow.getSelection()
+      const at = selection?.anchorNode
+      return { type, nodes: at?.parentNode && [...at.parentNode.childNodes].map((node) => node.nodeName), ...(range ? rangeDrawnIn(range) : {}), caret: selection?.rangeCount ? rangeDrawnIn(selection.getRangeAt(0)).from : null, lastCaret, startPending, awaitingCaret, replay: replay.pending, pendingInputs }
+    })
     // a caret still landing (an Enter's new row mounting) or inputs still replayed: the key waits its turn
     if (!replay.typingNow && (startPending || awaitingCaret > 0 || replay.pending)) {
       event.preventDefault()
@@ -1814,10 +1819,20 @@ export function useFastDocViewEditor(options: {
     const isOverBreak = (type === 'deleteContentBackward' || type === 'deleteContentForward') && !!target
       && !!hostWindow.getSelection()?.isCollapsed && isBreakAtCaret(type === 'deleteContentForward')
     if (isOverBreak) targetPlaces = null
+    // A range with no text in it that takes no drawn-only part either: the caret after a note's mark that is alone in its
+    // paragraph (notebook-live 51279194515: from the caret's text node to the end of the run's span, both views), or from the
+    // copy a page before holds hidden past its end. Nothing to delete there, so the model says what is before the caret
+    // (VS Code cursorDeleteOperations.ts deleteLeft: at a line's start the line break before it), else the key was lost.
+    if (target && !target.collapsed && targetPlaces?.[0] && targetPlaces[1] && samePlace(targetPlaces[0], targetPlaces[1]) && type.startsWith('delete')
+        && hostWindow.getSelection()?.isCollapsed && !takesDrawnOnlyPart(target)) {
+      editTrail('a delete range without text', () => ({ type, at: targetPlaces?.[0], ...rangeDrawnIn(target) }))
+      targetPlaces = null
+    }
     // a target over drawn-only parts alone (a picture, a list label): nothing of the text to delete - never the char before
     if (target && !target.collapsed && targetPlaces?.[0] && targetPlaces[1] && targetPlaces[0].block === targetPlaces[1].block
         && targetPlaces[0].offset === targetPlaces[1].offset && type.startsWith('delete')) {
       event.preventDefault()
+      editTrail('a delete over drawn-only parts', () => ({ type, at: targetPlaces?.[0], ...rangeDrawnIn(target) }))
       // a note's reference mark: deleted with its note (Word), one service edit; the notes after it are numbered again
       const reference = noteReferenceIn(target)
       if (reference) {
@@ -2295,6 +2310,28 @@ export function useFastDocViewEditor(options: {
   /** A command on the table the selection is in (not in one: nothing). */
   function applyTableCommand(command: FastDocViewTableCommand | { rows: number; columns: number }): void {
     runTableEdit(async (start, end, fromModel) => start.block === end.block && kindAt(start.block) === 'table' ? editTable(start, end, command, fromModel) : null)
+  }
+
+  /** The trail's account of a range's ends: the node, the copy of the block (its place among all drawn) and its page. */
+  function rangeDrawnIn(target: AbstractRange) {
+    const end = (node: Node, offset: number) => {
+      const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
+      const row = element?.closest<HTMLElement>(BLOCK_ROW) ?? null
+      const page = element?.closest<HTMLElement>('.paged-page')
+      return `${node.nodeName}.${element?.className ?? ''}:${offset} block ${row ? rowBlock(row) : null} copy ${row ? [...host.value?.querySelectorAll(BLOCK_ROW) ?? []].indexOf(row) : null} page ${page?.dataset.pageKey ?? null}${page?.dataset.retiring ? ' retiring' : ''}`
+    }
+    return { from: end(target.startContainer, target.startOffset), to: end(target.endContainer, target.endOffset) }
+  }
+
+  /** Whether a delete's range takes a part drawn, not typed, of the one copy of a block it is in. */
+  function takesDrawnOnlyPart(target: StaticRange): boolean {
+    const rowOf = (node: Node) => (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest<HTMLElement>(BLOCK_ROW) ?? null
+    const row = rowOf(target.startContainer)
+    if (!row || rowOf(target.endContainer) !== row) return false
+    const range = hostWindow.document.createRange()
+    range.setStart(target.startContainer, target.startOffset)
+    range.setEnd(target.endContainer, target.endOffset)
+    return [...row.querySelectorAll(`[contenteditable="false"], ${FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR}`)].some((part) => range.intersectsNode(part))
   }
 
   /**

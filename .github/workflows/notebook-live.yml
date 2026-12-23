@@ -20,6 +20,10 @@ on:
         description: 'Only timings: Replace All, undo and redo on the 123,000-paragraph sample, key press to changed text'
         type: boolean
         default: false
+      repeat_check:
+        description: 'Diagnostics: the notebook checks whose name matches this regular expression run eight times (a failure that comes and goes)'
+        type: string
+        default: ''
 
 jobs:
   notebook:
@@ -61,11 +65,12 @@ jobs:
 
       - name: Run the notebook scenario
         # a healthy run takes 5-7 min; a hang (runs 49294997937 etc. sat 58 min) now fails fast and still uploads the log
-        timeout-minutes: 20
+        timeout-minutes: ${{ inputs.repeat_check && 40 || 20 }}
         working-directory: KitveiHakodesh/vue-frontend
         env:
           NOTEBOOK_ARTIFACTS: ${{ github.workspace }}\notebook-artifacts
           NB_NO_MARK_STOP: ${{ inputs.no_mark_stop && '1' || '' }}
+          NB_REPEAT: ${{ inputs.repeat_check }}
           VITE_KH_EDIT_TRAIL: '1'
           KH_EDIT_TIMINGS: '1'
         shell: pwsh

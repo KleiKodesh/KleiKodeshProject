@@ -125,7 +125,13 @@ const toggleOn = (rPr, name) => new RegExp(`<w:${name}(?:\\s+w:val="(?:1|true|on
 export async function runNotebookChecks({ page, check: runCheck, waitFor, root, consoleErrors, log }) {
   // NB_ONLY=<regular expression>: while working on one check, only those it matches (a notebook is always opened first)
   const only = process.env.NB_ONLY ? new RegExp(`^notebook: a new notebook|no console errors|${process.env.NB_ONLY}`) : null
-  const check = (name, run) => only && !only.test(name) ? Promise.resolve() : runCheck(name, run)
+  // NB_REPEAT=<regular expression>: the checks it matches run eight times, where the whole scenario meets them (a failure that comes and goes)
+  const repeated = process.env.NB_REPEAT ? new RegExp(process.env.NB_REPEAT) : null
+  const check = async (name, run) => {
+    if (only && !only.test(name)) return
+    await runCheck(name, run)
+    if (repeated?.test(name)) for (let time = 2; time <= 8; time++) await runCheck(`${name} (time ${time})`, run)
+  }
   /** A ribbon tab clicked. The banner of a machine with no library (as the runner) hangs over the tabs: closed first, as a user would. */
   async function closeBanner() {
     const banner = page.locator('.service-banner')
@@ -2636,6 +2642,37 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return out.join('; ')
   }, 660_000)   // up to 2 x (120 s paste + 120 s undo + 60 s settle)
 
+  await check('notebook: a 10 MB paste on 50k paragraphs, saved, is undone, redone and undone again past the saves', async () => {
+    if (!big) throw new Error('no 50k document')
+    const n = 40_000
+    const before = (await fdv()).blockCount
+    const inFile = (await saveAndRead((d) => d.paragraphs.length >= 50_000, 'before the paste')).paragraphs.length
+    await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(25_000))
+    await sleep(500)
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+    await settle()
+    await dispatchPaste('<html><body>' + Array.from({ length: n }, (_, i) => `<p class=MsoNormal>שורה ${i} עם <b>מילים מודגשות</b> ועוד <i><span style='color:#C00000'>טקסט נטוי צבעוני לבדיקת הדבקה גדולה</span></i></p>`).join('') + '</body></html>', 'x')
+    await waitFor('the paragraphs in', async () => (await fdv()).blockCount >= before + n - 1, 120_000)
+    await pasteDone('10MB')
+    const pasted = (await fdv()).blockCount
+    const press = async (key, count, what) => {
+      const t0 = Date.now()
+      await page.keyboard.press(key)
+      await waitFor(what, async () => (await fdv()).blockCount === count, 60_000)
+      await waitFor(`${what}: done`, async () => (await fdv()).editorIdle === true, 60_000)
+      return `${what} ${Date.now() - t0} ms`
+    }
+    // the save is seen in the file, never left to the autosave's timing: a big document's undo steps read the file it replaces
+    // (the file's own paragraphs are counted: a table is one block and several of them)
+    await saveAndRead((d) => d.paragraphs.length >= inFile + n - 1, 'the paste saved')
+    const times = [await press('Control+z', before, 'undone past the save')]
+    await saveAndRead((d) => d.paragraphs.length === inFile, 'the undo saved')
+    times.push(await press('Control+y', pasted, 'redone past the next save'))
+    await saveAndRead((d) => d.paragraphs.length >= inFile + n - 1, 'the redo saved')
+    times.push(await press('Control+z', before, 'undone past three saves'))
+    return times.join('; ')
+  }, 660_000)
+
   await check('notebook: a table on 50k paragraphs (insert, type, rows and columns, delete: edits local, undone)', async () => {
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
     try {
@@ -2770,6 +2807,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     if (!big) throw new Error('no 50k document')
     const count = (await fdv()).blockCount
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+    try {
     await waitFor('pages shown', async () => {
       const st = await page.evaluate(() => window.__fastDocViewTest.pagesState())
       return st && st.mountedPages > 0 && (await pageParagraphs(page)).length > 0
@@ -2788,7 +2826,28 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     const changed = await page.evaluate((block) => window.__fastDocViewTest.serviceEdit({ action: 'text', block, offset: 0, length: 0, text: 'קקק ' }), shownBlock)
     if (changed.error) throw new Error(`the service edit failed: ${changed.error}`)
     const shownText = () => page.evaluate((block) => document.querySelector(`.paged-block[data-block="${block}"]`)?.textContent ?? null, shownBlock)
-    const before = await page.evaluate(() => window.__fastDocViewTest.pagesState())
+    // The idle steps (pagedView.ts idleLayoutStep) lay out waiting blocks a few at a time, at any moment: counted apart, each by its
+    // own range (its 'paged idle step first-last' measure), read when none is under way.
+    // A step is a pass of its own only when a layout ran inside it ('paged pass'): one over blocks no page has yet lays out nothing.
+    await page.evaluate(() => { window.__pagedViewTimings = true; for (const m of performance.getEntriesByType('measure')) if (m.name.startsWith('paged ')) performance.clearMeasures(m.name) })
+    const stepsAtStart = (await page.evaluate(() => window.__fastDocViewTest.pagesState())).idleSteps
+    const layoutState = () => waitFor('no idle step under way', () => page.evaluate((start) => {
+      const st = window.__fastDocViewTest.pagesState()
+      const measures = performance.getEntriesByType('measure'), layouts = measures.filter((m) => /^paged pass .* pages /.test(m.name))
+      const steps = measures.map((m) => ({ m, range: /^paged idle step (\d+)-(\d+)$/.exec(m.name) })).filter((s) => s.range)
+      if (!st || st.idleSteps - start !== steps.length) return false
+      return { ...st, idleBlocks: steps.reduce((sum, { range: [, first, last] }) => sum + (last - first + 1), 0),
+               idlePasses: steps.filter(({ m }) => layouts.some((l) => l.startTime >= m.startTime && l.startTime + l.duration <= m.startTime + m.duration)).length,
+               mountedBlocks: new Set([...document.querySelectorAll('.paged-block[data-block]')].map((b) => b.dataset.block)).size }
+    }, stepsAtStart), 30_000)
+    /** What the edit itself laid out: the passes and blocks that were not idle steps'. */
+    const laidOut = (from, to) => ({ passes: to.editPasses - from.editPasses - (to.idlePasses - from.idlePasses), blocks: count - to.dirtyBlocks - (to.idleBlocks - from.idleBlocks) })
+    const tooWide = (from, to) => {
+      const { passes, blocks } = laidOut(from, to)
+      const most = Math.ceil(from.mountedBlocks * (from.mountedPages + 1) / from.mountedPages)      // the shown pages', and one page over
+      return passes > 1 || blocks > most ? `the refetch laid out ${blocks} blocks in ${passes} passes, idle steps apart; the ${from.mountedPages} shown pages hold ${from.mountedBlocks} blocks` : null
+    }
+    const before = await layoutState()
     // timed inside the page: the call, then until the shown pages are filled again and two frames painted
     const ms = await page.evaluate(async (last) => {
       const t0 = performance.now()
@@ -2806,7 +2865,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     if (!shownAfter.includes(shownBlock)) throw new Error(`block ${shownBlock} not shown after the refetch (shown ${shownAfter.slice(0, 3)}..${shownAfter.slice(-3)}): the view moved`)
     await waitFor('the shown page shows the file\'s new text', async () => (await shownText())?.startsWith('קקק '), 15_000)
       .catch(async (e) => { throw new Error(`${e.message}: block ${shownBlock} shows ${JSON.stringify(await shownText())}; shown blocks ${JSON.stringify((await visibleBlocks()).slice(0, 20))}; pages ${JSON.stringify(await page.evaluate(() => { const st = window.__fastDocViewTest.pagesState(); return st && { mounted: st.mountedPages, dirty: st.dirtyBlocks, err: st.lastError, visible: st.visiblePages } }))}`) })
-    const after = await page.evaluate(() => window.__fastDocViewTest.pagesState())
+    const after = await layoutState()
     if (after?.lastError) throw new Error(`pages: ${after.lastError}`)
     result('pages.refetch50k.ms', ms)
     const watch = (await fdv()).editorRedrawWatchCost
@@ -2818,14 +2877,18 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     result('pages.refetch50k.dirtyBlocks', after.dirtyBlocks)
     result('pages.refetch50k.editPasses', after.editPasses - before.editPasses)
     if (!(after.dirtyBlocks > count / 2)) throw new Error(`most blocks should wait until shown: dirty ${after.dirtyBlocks} of ${count}`)
-    // one pass: the shown pages' dirty blocks are batched into one blocksChanged (FastDocView a29b4d7a)
-    if (after.editPasses - before.editPasses > 1) throw new Error(`edit layout passes ${before.editPasses} -> ${after.editPasses} for ${before.mountedPages} shown pages`)
+    // one pass over the shown pages' blocks, no more: those blocks are batched into one blocksChanged (FastDocView a29b4d7a)
+    const wide = tooWide(before, after)
+    if (wide) throw new Error(wide)
+    const { passes: editPasses, blocks: editBlocks } = laidOut(before, after)
     // far away: those pages are laid out when shown, so fewer blocks wait
     await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(40_000))
     const later = await waitFor('the dirty blocks shrink once far pages are shown', async () => {
       const st = await page.evaluate(() => window.__fastDocViewTest.pagesState())
       return st && st.dirtyBlocks < after.dirtyBlocks ? st : false
     }, 30_000)
+    // the check above can fail: with the pages of the jump laid out too (other pages than the refetch's), it does
+    await waitFor('the check tells pages laid out beyond the shown ones', async () => tooWide(before, await layoutState()), 30_000)
     // a whole redraw from the file (reloadAll), the count unchanged: windowed too
     const reloadMs = await page.evaluate(async () => {
       const t0 = performance.now()
@@ -2839,8 +2902,11 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     const reloaded = await page.evaluate(() => window.__fastDocViewTest.pagesState())
     result('pages.reloadAll50k.ms', reloadMs)
     if (!(reloaded.dirtyBlocks > count / 2)) throw new Error(`a whole redraw laid out every page: dirty ${reloaded.dirtyBlocks} of ${count}`)
-    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
-    return `refetch ${ms} ms (${after.editPasses - before.editPasses} edit passes, ${before.mountedPages} shown pages); ${after.dirtyBlocks} -> ${later.dirtyBlocks} dirty after a jump; reloadAll ${reloadMs} ms`
+    return `refetch ${ms} ms (${editBlocks} blocks in ${editPasses} passes, ${after.idleSteps - before.idleSteps} idle steps apart, ${before.mountedPages} shown pages of ${before.mountedBlocks} blocks; with the jump's pages too the check fails, as it should); ${after.dirtyBlocks} -> ${later.dirtyBlocks} dirty after a jump; reloadAll ${reloadMs} ms`
+    } finally {
+      // a failure here must not leave the checks after it in the Pages view
+      await page.evaluate(() => { delete window.__pagedViewTimings; return window.__fastDocViewTest.setPagesView(false) })
+    }
   })
 
   await check('notebook: the 50k paste undone', async () => {
