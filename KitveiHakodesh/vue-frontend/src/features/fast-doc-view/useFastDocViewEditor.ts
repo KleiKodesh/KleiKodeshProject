@@ -2927,9 +2927,10 @@ export function useFastDocViewEditor(options: {
 
   /**
    * One format / style edit over `target`, in its turn after the keys still waiting (as typing); the focus and the
-   * selection go back where they were (refused or not).
+   * selection go back where they were (refused or not). `decide`: awaited in that turn, before the action is made.
    */
-  function applyFormatEdit(target: CapturedSelection | null, makeAction: (start: Place, end: Place) => FastDocViewEditAction | null): void {
+  function applyFormatEdit(target: CapturedSelection | null, makeAction: (start: Place, end: Place) => FastDocViewEditAction | null,
+                           decide?: (start: Place) => Promise<void>): void {
     if (!target) {
       showToast(t('fastDocView.formatBar.noSelection'))
       return
@@ -2945,6 +2946,7 @@ export function useFastDocViewEditor(options: {
         try {
           if (target.selected) range = await rangeOf(target.selected)
           if (!range) return null
+          await decide?.(range[0])
           const wanted = makeAction(range[0], range[1])
           if (!wanted) return null
           const ends = await formatEnds(range[0], range[1], wanted.action === 'format', target.selected?.end === 'documentEnd')
@@ -3109,8 +3111,11 @@ export function useFastDocViewEditor(options: {
   }
 
   /** Home > Paragraph: paragraph properties on the paragraphs the selection touches (a caret: its paragraph, as Word). */
-  function applyParagraphFormat(target: CapturedSelection | null, format: FastDocViewParagraphFormat): void {
-    applyFormatEdit(target, (start, end) => ({ action: 'paragraph', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...format }))
+  function applyParagraphFormat(target: CapturedSelection | null, format: FastDocViewParagraphFormat | ((start: Place) => Promise<FastDocViewParagraphFormat>)): void {
+    let decided = typeof format === 'function' ? null : format
+    applyFormatEdit(target,
+      (start, end) => decided && { action: 'paragraph', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...decided },
+      typeof format === 'function' ? async (start) => { decided = await format(start) } : undefined)
   }
 
   /** More > Sort: the selected paragraphs in order of their text. */

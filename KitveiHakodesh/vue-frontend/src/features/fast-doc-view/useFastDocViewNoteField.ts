@@ -272,14 +272,17 @@ export function useFastDocViewNoteField(options: {
     }
   }
 
-  /** Edits made by the service, the selection then `after`. False: not made, a paragraph it touches is not typed into. */
-  function edit(edits: FastDocViewNoteEdit[], after: NoteRange): boolean {
+  /**
+   * Edits made by the service, the selection then `after`. False: not made, a paragraph it touches is not typed into.
+   * `decide`: awaited in the edits' turn, gives them as they are sent.
+   */
+  function edit(edits: FastDocViewNoteEdit[], after: NoteRange, decide?: () => Promise<FastDocViewNoteEdit[]>): boolean {
     sendTyping()
     for (const { block, endBlock } of edits.slice(0, 1))
       for (let index = block; index <= endBlock && index < texts.length; index++)
         if (isLocked(index)) { showToast(t('notebooks.cannotEditHere')); return false }
     const before = selection
-    void drawAgain(async () => await options.send(edits) ? after : before)
+    void drawAgain(async () => await options.send(decide ? await decide() : edits) ? after : before)
     return true
   }
 
@@ -498,9 +501,11 @@ export function useFastDocViewNoteField(options: {
       if (!isCaret || resetParagraphs) edit([formatEdit(at, {}, true, resetParagraphs)], at)
     })
   }
-  function applyParagraphFormat(range: NoteRange, format: FastDocViewParagraphFormat): void {
+  function applyParagraphFormat(range: NoteRange, format: FastDocViewParagraphFormat | ((start: NotePlace) => Promise<FastDocViewParagraphFormat>)): void {
     inTurn(range, (at) => {
-      edit([{ action: 'paragraph', block: at[0].paragraph, offset: at[0].offset, endBlock: at[1].paragraph, endOffset: at[1].offset, ...format }], at)
+      const over = { action: 'paragraph', block: at[0].paragraph, offset: at[0].offset, endBlock: at[1].paragraph, endOffset: at[1].offset } as const
+      if (typeof format === 'function') edit([over], at, async () => [{ ...over, ...await format(at[0]) }])
+      else edit([{ ...over, ...format }], at)
     })
   }
   /** Resolves with where the pasted text starts and ends, null when it was refused. */

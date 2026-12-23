@@ -101,10 +101,19 @@ export function useFastDocViewParagraph(options: {
   })
   watch(options.contentVersion, () => void refresh())
 
-  const rightToLeft = () => looks.value?.rightToLeft ?? true
-
   function apply(format: FastDocViewParagraphFormat) {
     editor.applyParagraphFormat(editor.captureFormatTarget(), format)
+    void refresh()
+  }
+
+  /**
+   * As `apply`, for a format that depends on how the paragraph is now: read when the edit's turn comes, never from the look
+   * shown, which comes a moment after the caret. LibreOffice the same: txtnum.cxx SwTextShell::ExecEnterNum asks
+   * SelectionHasBullet / SelectionHasNumber in the command itself, not the button's state.
+   */
+  function applyFrom(decide: (look: FastDocViewParagraphLooks | null) => FastDocViewParagraphFormat) {
+    editor.applyParagraphFormat(editor.captureFormatTarget(), async (start) =>
+      decide(options.looksOf ? await options.looksOf(start.block, (await editor.placeToLookAt(start)).offset) : null))
     void refresh()
   }
 
@@ -121,8 +130,7 @@ export function useFastDocViewParagraph(options: {
     if (visual === 'center') return apply({ alignment: 'center' })
     if (visual === 'justify') return apply({ alignment: 'both' })
     // left / right visual: the start side is left in a left-to-right paragraph, right in a right-to-left one
-    const start = (visual === 'left') !== rightToLeft()
-    apply({ alignment: start ? 'left' : 'right' })
+    applyFrom((look) => ({ alignment: (visual === 'left') !== (look?.rightToLeft ?? true) ? 'left' : 'right' }))
   }
 
   function setDirection(rtl: boolean) { apply({ rightToLeft: rtl }) }
@@ -132,10 +140,12 @@ export function useFastDocViewParagraph(options: {
   const lastBullet = ref<string>(BULLET_LIBRARY[0])
   const lastNumber = ref<{ format: string; text: string }>({ format: NUMBER_LIBRARY[0].format, text: NUMBER_LIBRARY[0].text })
   function toggleBullets() {
-    apply({ list: looks.value?.listKind === 'bullet' ? 'none' : `bullet:${lastBullet.value}` })
+    const list = `bullet:${lastBullet.value}`
+    applyFrom((look) => ({ list: look?.listKind === 'bullet' ? 'none' : list }))
   }
   function toggleNumbering() {
-    apply({ list: looks.value?.listKind === 'number' ? 'none' : `continue:number:${lastNumber.value.format}:${lastNumber.value.text}` })
+    const list = `continue:number:${lastNumber.value.format}:${lastNumber.value.text}`
+    applyFrom((look) => ({ list: look?.listKind === 'number' ? 'none' : list }))
   }
   function applyBullet(bullet: string | null) {
     if (bullet) lastBullet.value = bullet
@@ -157,8 +167,7 @@ export function useFastDocViewParagraph(options: {
   /** Add / Remove Space Before / After Paragraph: 12 pt added, or the space taken away (before: Word's
    *  OpenOrCloseUp, measured; after: no source found for Word's amount). */
   function toggleSpace(side: 'before' | 'after') {
-    const has = side === 'before' ? (looks.value?.spaceBefore ?? 0) > 0 : (looks.value?.spaceAfter ?? 0) > 0
-    apply(side === 'before' ? { spaceBefore: has ? 0 : 240 } : { spaceAfter: has ? 0 : 240 })
+    applyFrom((look) => side === 'before' ? { spaceBefore: (look?.spaceBefore ?? 0) > 0 ? 0 : 240 } : { spaceAfter: (look?.spaceAfter ?? 0) > 0 ? 0 : 240 })
   }
 
   const lastShading = ref('FFFF00')
@@ -171,17 +180,16 @@ export function useFastDocViewParagraph(options: {
   const lastBorder = ref<BorderChoice>('bottom')
   function border(choice: BorderChoice) {
     lastBorder.value = choice
-    const has = new Set(looks.value?.borders ?? [])
     const sides = (names: string[], on: boolean) => names.map((name) => `${name}${on ? '+' : '-'}`).join(',')
     switch (choice) {
       case 'none': return apply({ borders: 'none' })
       case 'all': return apply({ borders: sides(['top', 'bottom', 'left', 'right', 'between'], true) })
       case 'outside': {
         const outside = ['top', 'bottom', 'left', 'right']
-        return apply({ borders: sides(outside, !outside.every((side) => has.has(side))) })
+        return applyFrom((look) => ({ borders: sides(outside, !outside.every((side) => look?.borders.includes(side))) }))
       }
-      case 'inside': return apply({ borders: sides(['between'], !has.has('between')) })
-      default: return apply({ borders: sides([choice], !has.has(choice)) })
+      case 'inside': return applyFrom((look) => ({ borders: sides(['between'], !look?.borders.includes('between')) }))
+      default: return applyFrom((look) => ({ borders: sides([choice], !look?.borders.includes(choice)) }))
     }
   }
   function borderLit(choice: BorderChoice): boolean {

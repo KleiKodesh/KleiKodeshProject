@@ -190,13 +190,22 @@ export function useFastDocViewFormatting(options: {
     if (highlight !== 'none') lastHighlight.value = highlight
     format({ highlight })
   }
-  /** Strikethrough on / off from what the selection shows. */
+  /**
+   * The run's look at the selection as it is this moment, for a command that acts by it: the look shown comes later than the
+   * caret, and not at all while the ribbon is hidden. LibreOffice: txtattr.cxx SwTextShell::ExecCharAttr and ExecCharAttrArgs
+   * (grow / shrink) read GetCurAttr in the command itself.
+   */
+  function runLooksNow(): RunLooks {
+    refreshLooks(true)
+    return runLooks.value
+  }
+  /** Strikethrough on / off from what the selection is now. */
   function toggleStrike() {
-    format({ strike: !runLooks.value.strike })
+    format({ strike: !runLooksNow().strike })
   }
   /** Word's Ctrl+Shift+= / Ctrl+=: superscript / subscript, again back to the baseline. */
   function toggleVertAlign(kind: 'superscript' | 'subscript') {
-    format({ vertAlign: runLooks.value[kind] ? 'baseline' : kind })
+    format({ vertAlign: runLooksNow()[kind] ? 'baseline' : kind })
   }
   function applyUnderlineStyle(style: FastDocViewUnderlineStyle) {
     format({ underlineStyle: style })
@@ -207,9 +216,10 @@ export function useFastDocViewFormatting(options: {
   }
   /** Word's Grow / Shrink Font (Ctrl+Shift+> / <): each run a step on Word's size list; runs without their own size from the size shown. */
   function growFont(steps: number) {
-    // a caret: the size the text typed next gets (Word's step from the size shown, a pending one included)
-    if (hostWindow.getSelection()?.isCollapsed) { applyFontSize(grownFontSize(runLooks.value.sizePt ?? 11, steps)); return }
-    format({ growSteps: steps, growBaseHalfPoints: Math.round((runLooks.value.sizePt ?? 11) * 2) })
+    const size = runLooksNow().sizePt ?? 11
+    // a caret: the size the text typed next gets (Word's step from the size now, a pending one included)
+    if (hostWindow.getSelection()?.isCollapsed) { applyFontSize(grownFontSize(size, steps)); return }
+    format({ growSteps: steps, growBaseHalfPoints: Math.round(size * 2) })
   }
   /** Word's Change Case (the Aa menu, Shift+F3); at a caret, the word around it. */
   function changeCase(mode: FastDocViewCaseChange) {
@@ -306,7 +316,7 @@ export function useFastDocViewFormatting(options: {
   }
 
   return {
-    runLooks, captureTarget: () => editor.captureFormatTarget(), looks, paragraphStyle, lastColor, lastHighlight, toggle, applyColor, applyHighlight,
+    runLooks, runLooksNow, captureTarget: () => editor.captureFormatTarget(), looks, paragraphStyle, lastColor, lastHighlight, toggle, applyColor, applyHighlight,
     applyFontSize, applyStyle, clearFormatting, withKeys, toggleStrike, toggleVertAlign, applyUnderlineStyle, applyFontName, growFont, changeCase,
     cycleCase, openFontDialog,
   }

@@ -204,10 +204,10 @@ export function useFastDocViewClipboard(options: {
   /** The brush is on: 'once' (one click on the button) or 'sticky' (a double click), null when off. */
   const painter = ref<'once' | 'sticky' | null>(null)
 
-  /** The formatting at the selection, as the formatting bar shows it (B / I / U, colour, highlight, size, paragraph style). */
+  /** The formatting at the selection now (B / I / U, colour, highlight, size, paragraph style). */
   function readFormat(): FastDocViewCopiedFormat {
     const looks = editor.selectionLooks()
-    const runLooks = formatting.runLooks.value
+    const runLooks = formatting.runLooksNow()
     const run: FastDocViewRunFormat = { bold: looks.bold, italic: looks.italic, underline: looks.underline }
     // black text is the automatic colour (the page draws auto text black)
     run.color = runLooks.color && runLooks.color !== '000000' ? runLooks.color : 'auto'
