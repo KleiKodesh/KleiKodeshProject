@@ -16,7 +16,7 @@ import { useEventListener, useThrottleFn } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { domOffset, domPosition, domText, placeCaret } from '@/features/notebooks/notebookDomText'
 import { caretBox, drawnCaretBox, paragraphOf } from './fastDocViewCaretLines'
-import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS, lockDrawnPartsIfEditable, removePageDrawing } from './fastDocViewEditableParts'
+import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_LAST_MARK_LINE, PAGE_MARK_LINE_CLASS, lockDrawnPartsIfEditable, removePageDrawing } from './fastDocViewEditableParts'
 
 const PAGE_BLOCK = '.paged-block[data-block]'
 const LINE_KEYS = new Set(['End', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'])
@@ -45,7 +45,10 @@ export function useFastDocViewPagedEditing(options: {
     if (!rect || !body) return false
     if (rect.width === 0 && rect.height === 0 && rect.x === 0 && rect.y === 0) return true    // nothing to measure: left alone
     const box = body.getBoundingClientRect()
-    return rect.left >= box.left - 1 && rect.right <= box.right + 1 && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1
+    // a caret after a line's last spaces: they hang past the text area's edge (a justified line's always), still on the line;
+    // what the page hides is a page's width away (pagedView.ts: the body's column gap)
+    const hang = rect.width === 0 ? Math.min(box.width, 4 * rect.height) : 1
+    return rect.left >= box.left - hang && rect.right <= box.right + hang && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1
   }
   const rectOf = (range: Range) => range.getClientRects()[0] ?? range.getBoundingClientRect()
 
@@ -79,7 +82,7 @@ export function useFastDocViewPagedEditing(options: {
     const box = at && drawnCaretBox(at.node, at.offset)
     if (box) return box
     const paragraph = at ? paragraphOf(at.node) : [...copy.querySelectorAll<HTMLElement>('p, h1, h2, h3, h4, h5, h6')].at(-1)
-    return [...paragraph?.querySelector(`.${PAGE_MARK_LINE_CLASS}`)?.getClientRects() ?? paragraph?.getClientRects() ?? []].at(-1) ?? null
+    return [...paragraph?.querySelector(PAGE_LAST_MARK_LINE)?.getClientRects() ?? paragraph?.getClientRects() ?? []].at(-1) ?? null
   }
 
   /** The copy of block `index` whose page shows the text at `offset` (each page holds a whole copy, the parts of other pages hidden), or null. */
@@ -189,7 +192,8 @@ export function useFastDocViewPagedEditing(options: {
 
   /**
    * A paragraph holding only a break has no line on its page, and the browser draws no caret there: the line of its mark is
-   * drawn before the break. Nothing on the page comes after it, so the pages stay as they were laid out.
+   * drawn before the break. The pages were laid out without it (pagedFlow.ts), so it takes no room: in the flow it pushed what
+   * follows down where something does (columns, then a section on the same page), and the page's last line was on no page.
    */
   function addBreakLine(block: HTMLElement): void {
     const mark = block.querySelector(FAST_DOC_VIEW_BREAK_SELECTOR)
@@ -198,6 +202,7 @@ export function useFastDocViewPagedEditing(options: {
     line.className = PAGE_MARK_LINE_CLASS
     line.textContent = '\u200B'
     mark.before(line)
+    block.classList.add('paged-break-line')      // (FastDocViewPagedView.vue: the line's height, taken back)
   }
 
   /** A page drawn: its blocks are text roots, the rest locked; the caret put back if its page was the one drawn again. */

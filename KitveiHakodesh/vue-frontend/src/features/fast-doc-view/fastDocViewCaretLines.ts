@@ -3,7 +3,7 @@
  * whole and the blocks after its end too, hidden beside it (pagedFlow.ts), and the browser's caret goes into those: a move
  * over a page's edge is made from the drawn lines here, as VS Code moves by view lines (cursorMoveOperations.ts vertical).
  */
-import { FAST_DOC_VIEW_BREAK_SELECTOR, PAGE_MARK_LINE_CLASS } from './fastDocViewEditableParts'
+import { FAST_DOC_VIEW_BREAK_SELECTOR, PAGE_LAST_MARK_LINE, PAGE_MARK_LINE_CLASS } from './fastDocViewEditableParts'
 import { nextCharLength, prevCharLength } from './fastDocViewGraphemes'
 
 const PARAGRAPHS = 'p, h1, h2, h3, h4, h5, h6'
@@ -11,11 +11,14 @@ const elementOf = (node: Node) => node.nodeType === Node.ELEMENT_NODE ? node as 
 const isRtl = (element: Element) => element.ownerDocument.defaultView!.getComputedStyle(element).direction === 'rtl'
 export const paragraphOf = (node: Node) => elementOf(node)?.closest<HTMLElement>(PARAGRAPHS) ?? null
 
-/** The box of a caret position: its own, or an empty paragraph's start edge (right to left: its right one). */
+/**
+ * The box of a caret position: its own, or an empty paragraph's start edge (right to left: its right one). Where a line wraps
+ * one position has two boxes, the line's end first and then the next line's start: this is the first (drawnCaretBox: the second).
+ */
 export function caretBox(node: Node, offset: number): DOMRect | null {
   const range = node.ownerDocument!.createRange()
   range.setStart(node, offset)
-  const own = [...range.getClientRects()].at(-1)
+  const own = range.getClientRects()[0]
   if (own) return own.width || own.height ? own : null
   const paragraph = elementOf(node)?.closest(PARAGRAPHS)
   // beside a break: the line a page draws for the paragraph's mark
@@ -44,7 +47,7 @@ function* textsFrom(paragraph: Element, node: Node, forward: boolean): Generator
 
 /** The place after the break that ends `paragraph`, on the line drawn for its mark (no text node is there), or null. */
 export function markLinePlace(paragraph: Element): [Node, number] | null {
-  const line = paragraph.querySelector(`.${PAGE_MARK_LINE_CLASS}`)
+  const line = paragraph.querySelector(PAGE_LAST_MARK_LINE)
   if (!line?.previousElementSibling?.matches(FAST_DOC_VIEW_BREAK_SELECTOR)) return null
   return [line.parentNode!, [...line.parentNode!.childNodes].indexOf(line) + 1]
 }

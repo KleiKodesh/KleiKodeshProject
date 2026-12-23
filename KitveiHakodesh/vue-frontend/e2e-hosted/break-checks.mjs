@@ -7,6 +7,12 @@ const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 const run = (text, rtl) => `<w:r>${rtl ? '<w:rPr><w:rtl/></w:rPr>' : ''}<w:t>${text}</w:t></w:r>`
 const breakRun = (type) => `<w:r><w:br w:type="${type}"/></w:r>`
 const paragraph = (content, rtl = false) => `<w:p>${rtl ? '<w:pPr><w:bidi/></w:pPr>' : ''}${content}</w:p>`
+/** The section of what comes before: its columns, going on on the same page. */
+const sectionEnd = (columns, type = '') => `<w:p><w:pPr><w:sectPr>${type && `<w:type w:val="${type}"/>`}<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/><w:cols w:num="${columns}" w:space="400"/></w:sectPr></w:pPr></w:p>`
+/** A paragraph that goes on over the pages' edges, its lines justified. */
+const LONG = 'the quick brown fox jumps over the lazy dog and goes on. '.repeat(120)
+/** After the block 'after': the long paragraph, two balanced columns with a column break alone between, then lines over pages. */
+const LONG_BLOCK = 97, ENDS = 70
 export const BREAK_NOTEBOOK = {
   '[Content_Types].xml': `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
   '_rels/.rels': `${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
@@ -15,7 +21,10 @@ export const BREAK_NOTEBOOK = {
     paragraph(run('אבגד', true) + breakRun('column') + run('הוזח', true), true),
     paragraph(breakRun('page')), paragraph(run('last')), ...Array.from({ length: 90 }, (_, i) => paragraph(run(`line ${i}`))),
     paragraph(run('tail') + breakRun('page')), paragraph(run('after')),
-  ].join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    `<w:p><w:pPr><w:jc w:val="both"/></w:pPr>${run(LONG)}</w:p>`, sectionEnd(1),
+    paragraph(run('left 1')), paragraph(run('left 2')), paragraph(breakRun('column')), paragraph(run('right')), sectionEnd(2, 'continuous'),
+    ...Array.from({ length: ENDS }, (_, i) => paragraph(run(`end ${i}`))),
+  ].join('')}<w:sectPr><w:type w:val="continuous"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
 }
 
 /** Drives the keys; returns what was checked. The notebook is shown, its text as written; its text and view are left so. */
@@ -171,6 +180,65 @@ async function breakKeys(page, waitFor, setView) {
   await atTop(); await press('Backspace')
   await reads('Pages view: Backspace at a page\'s first line', before, previous + top.text)
   await undone(top.block, top.text)
+  // End on a page's last line, its paragraph going on: the caret stays on that line (one place is this line's end and the
+  // next page's first), drawn there; so does a click past the line's end
+  /** The long paragraph's last line on a page that does not end it: a point on it and one past its end, the paragraph's text before them. */
+  const cutLine = () => page.evaluate((index) => {
+    for (const block of document.querySelectorAll(`.paged-page .paged-block[data-block="${index}"]`)) {
+      const body = block.closest('.paged-page-body'), area = body.getBoundingClientRect(), text = document.createTreeWalker(block, NodeFilter.SHOW_TEXT).nextNode()
+      if (!block.offsetParent || !text) continue
+      const range = document.createRange(); range.selectNodeContents(text)
+      const lines = [...range.getClientRects()].filter((box) => box.width > 0 && box.left >= area.left - 2 && box.left < area.right && box.top >= area.top - 2 && box.bottom <= area.bottom + 2)
+      const last = lines.at(-1)
+      if (!last || last.bottom < area.bottom - 60) continue
+      const host = block.closest('[contenteditable="true"]'), view = host.getBoundingClientRect()
+      host.scrollTop += last.top - view.top - view.height / 2
+      const shift = body.getBoundingClientRect().top - area.top
+      return { x: last.left + 60, end: Math.min(last.right, area.right) - 1, y: last.top + last.height / 2 + shift }
+    }
+    return null
+  }, LONG_BLOCK)
+  /** The selection's moving end: its place, and whether the browser's own box of a line's end there is on the page. */
+  const lineEnd = () => page.evaluate(() => {
+    const selection = getSelection(), range = document.createRange()
+    range.setStart(selection.focusNode, selection.focusOffset)
+    const box = range.getClientRects()[0], body = selection.focusNode?.parentElement?.closest('.paged-page-body')?.getBoundingClientRect()
+    return { offset: selection.focusOffset, right: box && body ? body.right - box.left : null, y: box ? (box.top + box.bottom) / 2 : null, isOn: !!box && !!body && box.top >= body.top - 2 && box.bottom <= body.bottom + 2 && box.left < body.right + 30 }
+  })
+  await page.evaluate((index) => window.__fastDocViewTest.scrollToBlock(index), LONG_BLOCK)
+  await waitFor('the long paragraph cut by a page', async () => await cutLine() !== null, 30_000)
+  for (const how of ['End', 'Shift+End', 'click']) {
+    let line = null
+    await waitFor('the page still', async () => { const before = line; line = await cutLine(); return !!before && !!line && Math.abs(before.y - line.y) < 1 }, 15_000)
+    if (how === 'click') await page.mouse.click(line.end + 20, line.y)
+    else { await page.mouse.click(line.x, line.y); await press(how) }
+    let got = null
+    await waitFor(`Pages view: ${how} at the end of a page's last line`, async () => { got = await lineEnd(); return got.isOn && got.right < 40 && Math.abs(got.y - line.y) < 12 }, 5000)
+      .catch((error) => { throw new Error(`${error.message}: the line ${JSON.stringify(line)}, the caret ${JSON.stringify(got)}`) })
+    await press('ArrowLeft')
+  }
+  // the document's last line down and its first line up: to that line's end and start (VS Code cursorMoveOperations.ts vertical)
+  const lastBlock = LONG_BLOCK + 7 + ENDS - 1, lastText = `end ${ENDS - 1}`
+  for (const key of ['ArrowDown', 'Shift+ArrowDown', 'PageDown', 'Shift+PageDown']) {
+    await caretIn(lastText, lastBlock, 0, false); await press(key); await caretAt(`Pages view: ${key} on the document's last line`, lastBlock, lastText.length)
+  }
+  for (const key of ['ArrowUp', 'Shift+ArrowUp', 'PageUp', 'Shift+PageUp']) {
+    await caretIn('first', 0, 5, true); await press(key); await caretAt(`Pages view: ${key} on the document's first line`, 0, 0)
+  }
+  // a column break alone in its paragraph, in balanced columns with a section after them on the same page: every line after it
+  // is on a page (the line drawn for the caret there takes no room)
+  const seen = new Set()
+  await page.evaluate((index) => window.__fastDocViewTest.scrollToBlock(index), LONG_BLOCK + 2)
+  await waitFor('every line after the columns on a page', async () => {
+    for (const text of await page.evaluate(() => [...document.querySelectorAll('.paged-page .paged-block')].filter((block) => {
+      const area = block.closest('.paged-page-body')?.getBoundingClientRect(), box = block.getClientRects()[0]
+      return block.offsetParent && box && area && box.left >= area.left - 2 && box.left < area.right && box.top >= area.top - 2 && box.bottom <= area.bottom + 2
+    }).map((block) => block.textContent))) seen.add(text)
+    await page.evaluate(() => { const host = document.querySelector('.paged-page').closest('[contenteditable="true"]'); host.scrollTop += host.clientHeight / 2 })
+    return seen.has(lastText)
+  }, 30_000)
+  const lost = Array.from({ length: ENDS }, (_, i) => `end ${i}`).filter((text) => !seen.has(text))
+  if (lost.length > 0) throw new Error(`on no page after the columns: ${lost.join(', ')}`)
   // a selection grown at its end shows that end, not its start
   await caretIn('line 0', 5, 0, false)
   await page.keyboard.down('Shift')
@@ -178,5 +246,5 @@ async function breakKeys(page, waitFor, setView) {
   await press('Shift+End'); await caretAt('Shift+Down to line 80', 85, 7)
   await press('Shift+ArrowRight'); await caretAt('Shift+Right at a paragraph\'s end, far from the selection\'s start', 86, 0)
   await press('ArrowLeft')
-  return 'arrows, keys, Backspace, Delete and undo beside a break in both directions and views; moves and selections over a page\'s edge, the caret always seen'
+  return 'arrows, keys, Backspace, Delete and undo beside a break in both directions and views; moves and selections over a page\'s edge, a line\'s end there, the document\'s first and last line, the caret always seen'
 }

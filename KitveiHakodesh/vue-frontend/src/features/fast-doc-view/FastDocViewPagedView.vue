@@ -395,6 +395,11 @@ defineExpose({
   --fdv-table-border: initial;
   --fdv-frame-border: initial;
 }
+/* the line drawn for the caret in a paragraph holding only a break (useFastDocViewPagedEditing.ts addBreakLine): one pixel high
+   and taken back, for the pages were laid out without it; its character stands as in a line of its own */
+.fast-doc-view-pages :deep(.paged-break-line :is(p, h1, h2, h3, h4, h5, h6)) { line-height: 1px !important; }
+.fast-doc-view-pages :deep(.paged-break-line :is(p, h1, h2, h3, h4, h5, h6)::before) { content: ''; display: block; margin-bottom: -1px; }
+.fast-doc-view-pages :deep(.paged-break-line .paged-mark-line) { position: relative; top: .6em; line-height: 1px; }
 /* a reference in the text is clickable (its footnote at the page's foot is flashed); the note it landed on is marked */
 .fast-doc-view-pages :deep(.note-reference) { cursor: pointer; color: var(--accent-color); }
 .fast-doc-view-pages :deep(.note-reference--current) {

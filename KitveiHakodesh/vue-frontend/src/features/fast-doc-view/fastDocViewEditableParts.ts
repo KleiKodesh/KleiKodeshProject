@@ -16,6 +16,8 @@ export const FAST_DOC_VIEW_BREAK_SELECTOR = '.page-break, .column-break'
 
 /** The empty line a page draws for a paragraph mark that stands after a break (pagedFlow.ts markLine): the page's, never text. */
 export const PAGE_MARK_LINE_CLASS = 'paged-mark-line'
+/** The line of a paragraph's own mark: not the ones a page draws before a break without text (pagedFlow.ts markBreaksWithoutText). */
+export const PAGE_LAST_MARK_LINE = `.${PAGE_MARK_LINE_CLASS}:not(.paged-mark-before)`
 /** On a break before the page's start in its block: it broke the page before, and breaks nothing on this one (pagedFlow.ts markBreaksDone). */
 const PAGE_BREAK_DONE_CLASS = 'paged-break-done'
 

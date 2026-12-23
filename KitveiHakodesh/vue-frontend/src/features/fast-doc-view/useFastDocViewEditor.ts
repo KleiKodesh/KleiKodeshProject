@@ -2049,11 +2049,14 @@ export function useFastDocViewEditor(options: {
 
   /** The place across that Up / Down keeps over short lines and cells (VS Code cursor.ts leftoverVisibleColumns), while the caret stays where they left it. */
   let lineGoal: { x: number; node: Node | null; offset: number } | null = null
+  /** The same while the browser moves the caret by lines itself (where it lands is not known before): of the move just before this one only. */
+  let browserLineGoal: { x: number; moves: number } | null = null
   /**
    * Up / Down where the browser goes wrong: in a table's cell and into a table from the paragraph beside it
    * (fastDocViewTableLines.ts), and from a page's first or last line, whose next line another page shows. False: the
    * browser's own move does it. 'waiting': see landWhenDrawn. Without Shift a selection is left from its start (Up) or its
-   * end (Down), as VS Code cursorMoveOperations.ts moveUp / moveDown.
+   * end (Down), as VS Code cursorMoveOperations.ts moveUp / moveDown. On the document's last (first) line to that line's end
+   * (start), the place across kept unless the caret was there already (cursorMoveOperations.ts vertical, allowMoveOnEdgeLine).
    */
   function lineMoveHere(down: boolean, extend: boolean): 'moved' | 'waiting' | false {
     const selection = hostWindow.getSelection()
@@ -2073,10 +2076,27 @@ export function useFastDocViewEditor(options: {
     if (!isTable && !isPaged && kindAt(beside) !== 'table') return false
     const box = shownCaretBox(node, offset)
     if (!box) return false
+    const isGoalHere = lineGoal && lineGoal.node === node && lineGoal.offset === offset
+    const x = isGoalHere ? lineGoal!.x : browserLineGoal?.moves === caretMoves ? browserLineGoal.x : box.left
+    browserLineGoal = null
+    // the browser's own move, the place across kept: the browser knows only the one it began with itself
+    const browserMove = (): 'moved' | false => {
+      if (!isPaged || isTable) return false
+      if (Math.abs(x - box.left) < 1) { browserLineGoal = { x, moves: caretMoves + 1 }; return false }
+      selection.modify(extend ? 'extend' : 'move', down ? 'forward' : 'backward', 'line')
+      const landed = caretRoot()
+      if (landed && options.isShownAt?.(selection.focusNode!, selection.focusOffset) !== false) {
+        const nearest = nearestOnLine(selection.focusNode!, selection.focusOffset, x)
+        if (extend) selection.extend(nearest.node, nearest.offset)
+        else selection.collapse(nearest.node, nearest.offset)
+      }
+      lineGoal = { x, node: selection.focusNode, offset: selection.focusOffset }
+      revealCaretLine()
+      return 'moved'
+    }
     // (most lines of a long paragraph: no need to look at them)
     const page = isPaged && !isTable ? root.closest('.paged-page-body')?.getBoundingClientRect() : null
-    if (page && hasLineBeside(node, box, page, down)) return false
-    const x = lineGoal && lineGoal.node === node && lineGoal.offset === offset ? lineGoal.x : box.left
+    if (page && hasLineBeside(node, box, page, down)) return browserMove()
     // pages side by side: the place across is taken from each page's own edge
     const edgeOf = (element: Element) => (element.closest('.paged-page-body') ?? host.value!).getBoundingClientRect().left
     const across = x - edgeOf(root)
@@ -2086,17 +2106,24 @@ export function useFastDocViewEditor(options: {
     if (step.to === 'paragraph') target = { start: step.start }
     else if (step.to === 'native') {
       const line = isPaged ? positionOffLine(node, offset, box, down) : null
-      if (!line || (options.isShownAt?.(line.node, line.offset) ?? true)) return false
+      if (!line || (options.isShownAt?.(line.node, line.offset) ?? true)) return browserMove()
       target = { on: domOffset(root, line.node, line.offset) }
     } else if (!isTable && kindDrawn(beside) === 'paragraph') {
       // the text beside on this page: the browser's move
       const here = root.parentElement?.closest('.paged-page-body')?.querySelector<HTMLElement>(`.paged-block[data-block="${beside}"]`)
       if (!isPaged) return false
-      // (the line of a paragraph's mark after a break holds no text: the browser goes over it)
-      if (here && !here.querySelector(`.${PAGE_MARK_LINE_CLASS}`)
-          && options.copyShowing?.(beside, down ? 0 : domText(here).length) === here) return false
+      // (the line of a paragraph's mark after a break, or of a picture alone, holds no text: the browser goes over it)
+      if (here && domText(here).length > 0 && !here.querySelector(`.${PAGE_MARK_LINE_CLASS}`)
+          && options.copyShowing?.(beside, down ? 0 : domText(here).length) === here) return browserMove()
     }
-    if (!target && (beside < 0 || beside >= count())) return 'moved'      // nothing there: the caret stays
+    if (!target && (beside < 0 || beside >= count())) {
+      if (isTable) return 'moved'      // nothing there: the caret stays in its cell
+      const edge = down ? domText(root).length : 0, wasThere = at.offset === edge
+      placeCaretFrom(root, edge, extend)
+      lineGoal = wasThere ? null : { x, node: selection.focusNode, offset: selection.focusOffset }
+      revealCaretLine()
+      return 'moved'
+    }
     const land = (): Place | null => {
       let drawn: HTMLElement | null, put: number
       const kind = target ? null : kindDrawn(beside)
@@ -2181,7 +2208,10 @@ export function useFastDocViewEditor(options: {
         if (page !== last) { last = page; left = goShown(left); if (left <= 0) break }
         const at = caretTop()
         if (at !== null && from !== null && Math.abs(root.scrollTop + at - from) >= root.clientHeight * 0.9) break
+        const { focusNode, focusOffset } = hostWindow.getSelection()!
         const moved = lineMoveHere(down, extend)
+        // the document's first or last line, at its edge: no line is left
+        if (moved === 'moved' && hostWindow.getSelection()!.focusNode === focusNode && hostWindow.getSelection()!.focusOffset === focusOffset) break
         if (moved === false) hostWindow.getSelection()?.modify(extend ? 'extend' : 'move', down ? 'forward' : 'backward', 'line')
         else if (moved === 'waiting') {
           awaitingCaret++
@@ -2976,6 +3006,13 @@ export function useFastDocViewEditor(options: {
                && pageMoveHere(event.key === 'PageDown', event.shiftKey, caretMoveOf(event)!.times)) {
       event.preventDefault()
       event.stopPropagation()
+    } else if (event.key === 'End' && !control && !event.altKey && !composing.value && !virtual && caretRoot()?.matches('.paged-block')) {
+      // the line's end, then that place brought into view (VS Code coreCommands.ts EndCommand: moveToEndOfLine, revealAll): on
+      // a page's last line the browser scrolled to the place's other box, the next line's start, which this page hides
+      event.preventDefault()
+      event.stopPropagation()
+      hostWindow.getSelection()!.modify(event.shiftKey ? 'extend' : 'move', 'forward', 'lineboundary')
+      revealCaretLine()
     } else if (event.key === 'Home' || event.key === 'End' || (control && (event.code === 'ArrowLeft' || event.code === 'ArrowRight'))) {
       // the caret's line start / end and word moves, not the scroller's or the page's jumps
       event.stopPropagation()

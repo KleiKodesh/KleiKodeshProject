@@ -36,6 +36,14 @@ hidden, and the same text shown is still wrong. So the moves go by the model or 
 | Page Up / Down | `coreCommands.ts` `CursorMoveBasedCommand`: `pageSize` view lines | `viewport.cxx` `SwView::PageDownCursor`, by `GetPageScrollDownOffset`: the visible height; `move.cxx` `SwWrtShell::PushCursor`: the text at the caret's point moved by it | `pageMoveHere`: 0.9 of the visible height, the text at that point as far as the page shows text, line by line over a page's edge | the gaps between pages count as height |
 | What is brought into view | `cursor.ts` `revealAll`: the active position, never the selection's start | `crsrsh.cxx` `MakeSelVisible`: `m_aCharRect`, the cursor's | `revealCaretLine`: the focus end | none |
 
-At a wrapped line's end one text place has two boxes; the browser paints the caret at the next line's start
-(`drawnCaretBox`), which may be on the next page. End, Up / Down, Page Up / Down and a click keep it on the line they mean.
-A break alone in its paragraph has no line of its own on its page, so `addBreakLine` draws the paragraph mark's line there.
+At a wrapped line's end one text place has two boxes, the line's end (`caretBox`, the range's first) and the next line's
+start (`drawnCaretBox`), which may be on the next page. End, Up / Down, Page Up / Down and a click keep the caret on the line
+they mean. End is made here too (`coreCommands.ts` `EndCommand`: move, then reveal): the browser scrolled to the other box. A
+line's last spaces hang past the text area's edge, still on the line (`isShown`).
+
+On the document's last (first) line Down (Up), Page Down (Up), also with Shift, go to its end (start), the place across kept
+unless the caret was there already (`cursorMoveOperations.ts` `vertical`, `allowMoveOnEdgeLine`). The browser forgets that place
+once a script moves the caret, so `lineMoveHere` keeps it over the browser's moves too (`browserLineGoal`).
+
+A break alone in its paragraph has no line of its own on its page, so `addBreakLine` draws the paragraph mark's line there. It
+takes no room (`.paged-break-line`): the pages were laid out without it, and what it pushed down was on no page.
