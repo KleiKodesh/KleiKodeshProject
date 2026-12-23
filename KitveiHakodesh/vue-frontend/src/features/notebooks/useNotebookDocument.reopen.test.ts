@@ -38,6 +38,7 @@ const showToast = vi.hoisted(() => vi.fn())
 vi.mock('@/composables/useToast', () => ({ showToast }))
 
 import { useFastDocViewEditor } from '@/features/fast-doc-view/useFastDocViewEditor'
+import { t as message } from '@/i18n'
 import { useNotebookDocument } from './useNotebookDocument'
 
 let stop: (() => Promise<void>) | null = null
@@ -197,6 +198,7 @@ describe('the file saved by another program, and an edit over text chosen before
     await new Promise((resolve) => setTimeout(resolve, 200))
     expect(service.edits).toEqual([])
     expect(showToast).toHaveBeenCalledTimes(1)
+    expect(t.keyDown('ArrowLeft')).toBe(true)
     expect(t.keyDown('Backspace')).toBe(true)
   })
   it('a letter that waited behind the refused key: not typed, told as one action', async () => {
@@ -243,6 +245,59 @@ describe('the file saved by another program, and an edit over text chosen before
     t.press('deleteContentForward')
     await vi.waitFor(() => expect(service.edits.length).toBe(1), 3000)
     expect(showToast).toHaveBeenCalledTimes(1)
+  })
+  it('Delete again after a refused one over a selection takes no letter of the new text, until the user does something else', async () => {
+    const t = await open('habit')
+    t.select(0, 1, 1, 2)
+    savedOutside()
+    t.keyDown('Delete')
+    t.press('deleteContentForward')
+    await told()
+    expect(showToast.mock.calls[0]![0]).toBe(message('notebooks.textChangedSelect'))
+    await vi.waitFor(() => expect(getSelection()!.isCollapsed).toBe(true))
+    expect([t.keyDown('Delete'), t.keyDown('Backspace'), t.keyDown('Shift'), t.keyDown('Delete', true)]).toEqual([false, false, true, false])
+    expect(showToast).toHaveBeenCalledTimes(3)      // told at each press, not at a held key's repeats
+    // each way out
+    t.select(0, 0, 0, 1)
+    expect(t.keyDown('Delete')).toBe(true)
+    getSelection()!.collapseToStart()
+    expect(t.keyDown('Delete')).toBe(true)
+  })
+  for (const [name, act] of Object.entries({
+    'the caret moved': (t: Awaited<ReturnType<typeof open>>) => t.keyDown('ArrowRight'),
+    'a click': (t: Awaited<ReturnType<typeof open>>) => t.host.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })),
+    'a letter': (t: Awaited<ReturnType<typeof open>>) => t.keyDown('x'),
+  })) it(`${name} after a refusal: Delete deletes again`, async () => {
+    const t = await open(name)
+    t.select(0, 1, 1, 2)
+    savedOutside()
+    t.keyDown('Delete')
+    t.press('deleteContentForward')
+    await told()
+    await vi.waitFor(() => expect(getSelection()!.isCollapsed).toBe(true))
+    expect(t.keyDown('Delete')).toBe(false)
+    act(t)
+    expect(t.keyDown('Delete')).toBe(true)
+  })
+  it('nothing was selected: the message does not say to select again, and Delete goes on', async () => {
+    const t = await open('caret')
+    t.select(1, 1, 1, 1)
+    savedOutside()
+    t.keyDown('Backspace')
+    t.press('deleteContentBackward')
+    await told()
+    expect(showToast.mock.calls[0]![0]).toBe(message('notebooks.textChanged'))
+    expect(t.keyDown('Backspace')).toBe(true)
+  })
+  it('bold at a caret behind a refused key: not kept for what is typed next', async () => {
+    const t = await open('caret format')
+    t.select(1, 1, 1, 1)
+    savedOutside()
+    t.press('deleteContentBackward')
+    t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+    await told()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(t.editor.caretFormatHere()).toBe(null)
   })
   it('a paste from the ribbon behind a refused key: not made, and it ends', async () => {
     const t = await open('ribbon')

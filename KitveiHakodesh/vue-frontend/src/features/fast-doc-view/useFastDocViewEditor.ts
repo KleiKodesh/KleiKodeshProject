@@ -241,6 +241,14 @@ export function useFastDocViewEditor(options: {
   /** The key pressed last is a held one's repeat. */
   let isKeyRepeat = false
   let keysLost = 0
+  /** caretMoves when a refusal took the selection away, until another key or a press (-1: not so): Delete pressed again would take letters of the new text. */
+  let deselectedAt = -1
+  /** The refused edit was over a virtual selection. */
+  let isVirtualRefused = false
+  const isSelectionInText = () => {
+    const selection = hostWindow.getSelection()
+    return !!virtual || !!(selection && !selection.isCollapsed && host.value?.contains(selection.anchorNode))
+  }
   function noteRefused(): void { refusals++; isHeldOff = true }
   /**
    * What was selected is of a text that is gone: the caret alone stays, so that the user selects anew (put back, it would be refused again and again;
@@ -1639,13 +1647,13 @@ export function useFastDocViewEditor(options: {
     pendingInputs++
     let workEnded!: () => void
     editsDone = new Promise<void>((resolve) => { workEnded = () => { workOpens = null; resolve() } })
-    const moves = caretMoves
+    const moves = caretMoves, hadSelection = isSelectionInText()
     const inTurn = keepsTyping ? work : () => { modelTypedTo = null; return work() }
     inputs = inputs.then(() => {
       const held = cellSelection.value
       workOpens = opens
       // an edit changes its offsets; what this work itself selected stays
-      return runNow(inTurn, workEnded, moves).finally(() => { if (cellSelection.value === held) cellSelection.value = null })
+      return runNow(inTurn, workEnded, moves, hadSelection).finally(() => { if (cellSelection.value === held) cellSelection.value = null })
     }).finally(() => { pendingInputs-- })
   }
   /**
@@ -1664,7 +1672,7 @@ export function useFastDocViewEditor(options: {
     if (!typing) lastTyping = { block: end.block, kind: 'insert', caret: end.offset, endsWithSpace: /\s$/.test(text) }
   }
 
-  async function runNow(work: () => Promise<Place | null>, workEnded: () => void, moves: number): Promise<void> {
+  async function runNow(work: () => Promise<Place | null>, workEnded: () => void, moves: number, hadSelection: boolean): Promise<void> {
     try {
       let caret: Place | null
       try {
@@ -1700,8 +1708,13 @@ export function useFastDocViewEditor(options: {
       if (error instanceof RefusedEdit) showToast(t('notebooks.cannotEditHere'))
       else if (error instanceof FastDocViewTextChanged) {
         noteRefused()
-        if (caretMoves === moves) deselect()      // else the user chose another place since
-        showToast(t('notebooks.textChanged'), { variant: 'error', duration: 6000 })
+        const wasSelected = hadSelection || isVirtualRefused
+        isVirtualRefused = false
+        if (caretMoves === moves) {      // else the user chose another place since
+          deselect()
+          if (wasSelected) deselectedAt = caretMoves
+        }
+        showToast(t(wasSelected ? 'notebooks.textChangedSelect' : 'notebooks.textChanged'), { variant: 'error', duration: 6000 })
       }
       else {
         console.error('[FastDocView] edit failed', error)
@@ -2390,6 +2403,7 @@ export function useFastDocViewEditor(options: {
           return caret
         } catch (error) {
           isOldText = error instanceof FastDocViewTextChanged
+          isVirtualRefused = isOldText && !!cut.selected
           throw error
         } finally {
           resolve(false)
@@ -2422,7 +2436,8 @@ export function useFastDocViewEditor(options: {
     const work = unlessRefused(keyWork)
     return !selected ? work : async () => {
       try { return await work() } catch (error) {
-        if (!(error instanceof FastDocViewTextChanged)) selectAgain(selected, acts, presses)
+        if (error instanceof FastDocViewTextChanged) isVirtualRefused = true
+        else selectAgain(selected, acts, presses)
         throw error
       }
     }
@@ -2753,6 +2768,15 @@ export function useFastDocViewEditor(options: {
       event.stopPropagation()
       return
     }
+    if (deselectedAt >= 0) {
+      if ((event.key === 'Delete' || event.key === 'Backspace') && deselectedAt === caretMoves && !isSelectionInText()) {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!event.repeat) showToast(t('notebooks.textChangedSelect'), { variant: 'error', duration: 6000 })
+        return
+      }
+      if (!['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(event.key)) deselectedAt = -1
+    }
     if (event.key === 'Enter' && !event.shiftKey) caretOffItemsBreak()
     caretOutOfLabel(!NAVIGATION_KEYS.has(event.key))      // (a key may come before the last move's selectionchange ran)
     // the keys that move the caret or the selection, or edit without a beforeinput (typing counts in onBeforeInput): Ctrl+S,
@@ -2947,7 +2971,7 @@ export function useFastDocViewEditor(options: {
   const listenOn = () => host.value?.parentElement ?? null
   useEventListener(listenOn, 'keydown', onKeyDown, { capture: true })
   // a left click selects anew; a right click (the context menu) keeps the selection
-  useEventListener(hostWindow.document, 'mousedown', () => { windowPresses++; isHeldOff = isKeyRepeat = false }, { capture: true })
+  useEventListener(hostWindow.document, 'mousedown', () => { windowPresses++; isHeldOff = isKeyRepeat = false; deselectedAt = -1 }, { capture: true })
   useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; if (event.button === 0) { virtual = null; isParagraphClicked = event.detail >= 3 } })
   useEventListener(listenOn, 'keydown', (event: KeyboardEvent) => { if (NAVIGATION_KEYS.has(event.key) || event.key === 'Tab') isParagraphClicked = false }, { capture: true })
   // VS Code sets the cursor from the mouse explicitly: a click or touch puts the caret where it lands, queued keys follow it
@@ -3406,14 +3430,14 @@ export function useFastDocViewEditor(options: {
     // keys still queued (Ctrl+B right after typing): set where they leave the caret, in turn after them (VS Code runs a
     // command on the model's cursor once the edits before it are in)
     if (pendingInputs > 0 || awaitingCaret > 0 || replay.pending) {
-      const moves = caretMoves
+      const moves = caretMoves, asked = refusals
       inTurn(() => {
         // counted as a queued input once chained (not before: the replay waits while inputs are pending): the keys typed
         // meanwhile queue behind it and take it (the model-path run below)
         pendingInputs++
         inputs = inputs.then(() => {
           try {
-            if (caretMoves !== moves) return      // the user moved the caret since: dropped, as Word drops it
+            if (caretMoves !== moves || refusals !== asked) return      // the user moved the caret since: dropped, as Word drops it; a key before it was refused: the caret is not where it was meant
             const now = captureFormatTarget()?.places
             if (!now || !samePlace(now[0], now[1])) return
             placeCaretFormat(now[0], format, clear)
