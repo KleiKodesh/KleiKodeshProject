@@ -1192,8 +1192,8 @@ export function useFastDocViewEditor(options: {
   let markStopTried: Node | null = null
   /**
    * The note's mark the user's caret came to from behind, and where the caret stands for it: a Backspace there takes the note
-   * (LibreOffice delete.cxx SwWrtShell::DelLeft: the character left of the caret, which the mark is; Word selects it first and
-   * takes it at the second press). Until the caret stands elsewhere or an edit is made.
+   * (LibreOffice delete.cxx SwWrtShell::DelLeft: the character left of the caret, which the mark is).
+   * Until the caret stands elsewhere or an edit is made.
    */
   let behindMark: { mark: HTMLElement; node: Node; offset: number } | null = null
   /** The caret was put where it is by the user (an arrow, a click), not by an edit's redraw. */

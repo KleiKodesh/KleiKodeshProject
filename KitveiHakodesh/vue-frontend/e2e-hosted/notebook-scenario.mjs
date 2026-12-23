@@ -1498,11 +1498,16 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
   })
 
   // The caret at a note's mark inside text, with real keys. After the mark Backspace takes the note (LibreOffice
-  // SwWrtShell::DelLeft: the character left of the caret, which the note is; Word, word-note-mark-probe.ps1: selected first, taken at the second press); before it Delete does, and Backspace takes the letter before.
+  // SwWrtShell::DelLeft: the character left of the caret, which the note is); before it Delete does, and Backspace takes the letter before.
   await check('notebook: Backspace and Delete at a note mark inside text', async () => {
     const line = 'סימן באמצע'
+    // a line of its own before the last one: a note's mark may stand at the document's end (the checks before)
     await caretToEnd()
+    await page.keyboard.press('Home')
     await page.keyboard.press('Enter')
+    await settle()
+    await page.keyboard.press('ArrowUp')
+    await settle()
     await page.keyboard.type(line, { delay: 15 })
     for (let i = 0; i < 'אמצע'.length; i++) await page.keyboard.press('ArrowRight')      // right to left: back in the text
     await page.keyboard.press('Control+Alt+f')
