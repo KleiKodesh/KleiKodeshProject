@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.ExceptionServices;
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.LocalFiles;
 using KitveiHakodesh.Core.PdfText;
@@ -13,7 +14,9 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// per page (locator = 1-based page), then put into the folder's index. The text is NOT kept (postings and positions only): a
 /// shown hit's page is read again with PDFium for its snippet (<see cref="UserSpaceFolderIndexSearch"/>).
 /// <list type="bullet">
-/// <item><b>Thread.</b> One below-normal thread (OS background mode): PDFium reads one document at a time per process.</item>
+/// <item><b>Threads.</b> One below-normal thread (OS background mode) takes the queue and puts the PDFs in queue order. PDFium reads
+/// one document at a time per process, so where the host runs helper processes (<see cref="PdfTextWorkers"/>, half the CPUs, up to
+/// 4) the next PDFs are read in them side by side while this thread puts the ones before; else they are read here one by one.</item>
 /// <item><b>Failures.</b> A PDF PDFium cannot open (corrupt, encrypted) is counted in <see cref="UserSpaceFolderIndexState.PdfsFailed"/>,
 /// reported in full to <see cref="HandledErrorLog"/> and put with no pages under its stamp, so it is tried again only when the
 /// file changes. A page PDFium cannot read is left out; the other pages are put.</item>
@@ -52,6 +55,9 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
     private readonly object _gate = new();
     private Thread? _thread;
     private int _disposed;
+
+    /// <summary>Reads the PDFs, in helper processes side by side where the host runs them (else here, one at a time).</summary>
+    private readonly PdfTextWorkers _workers = new();
 
     public UserSpaceFolderIndexPdfText(Action notifyStatus) => _notifyStatus = notifyStatus;
 
@@ -129,71 +135,164 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
     private void Run()
     {
         using BackgroundPriority background = BackgroundPriority.Enter();
+        // the PDFs taken from the queue, read side by side in helpers (one at a time in this process without them) and put in
+        // the order they were queued: the batches, the merge after an index's last PDF and the status go as with one at a time
+        var reads = new Queue<Read>();
+        int window = _workers.Parallelism == 1 ? 1 : _workers.Parallelism * 2;
         try
         {
-            foreach (var item in _queue.GetConsumingEnumerable(_shutdown.Token))
+            while (true)
             {
-                try { if (!ReferenceEquals(item.Path, PassEndMarker)) Process(item.Entry, item.Path); }
-                catch (OperationCanceledException) when (_shutdown.IsCancellationRequested || item.Entry.IsRemoved) { }
-                catch (Exception exception)
+                if (reads.Count < window)
                 {
-                    HandledErrorLog.Report($"Folder index {item.Entry.Folder}: the text of {item.Path} could not be put", exception);
-                }
-                finally
-                {
-                    Interlocked.Increment(ref _finishing);   // still busy through the merge below
-                    try
+                    (UserSpaceFolderIndexEntry Entry, string Path) item;
+                    bool taken;
+                    if (reads.Count == 0)
                     {
-                        if (!ReferenceEquals(item.Path, PassEndMarker)) _queued.TryRemove(item.Path, out _);
-                        if (_pendingPerEntry.AddOrUpdate(item.Entry, 0, (_, n) => n - 1) <= 0)
-                        {
-                            _pendingPerEntry.TryRemove(item.Entry, out _);
-                            if (!_shutdown.IsCancellationRequested)
-                            {
-                                FlushQuietly(item.Entry, _shutdown.Token);
-                                // once per change: only when something was put since the last merge
-                                if (_changed.TryRemove(item.Entry, out _)) MergeIndex(item.Entry);
-                            }
-                        }
+                        if (!_queue.TryTake(out item, Timeout.Infinite, _shutdown.Token)) break;   // shutting down
+                        taken = true;
                     }
-                    finally
+                    else taken = _queue.TryTake(out item);
+                    if (taken)
                     {
-                        Interlocked.Decrement(ref _finishing);
-                        _notifyStatus();   // after the count drops: the status stream reads IsBusy again and can end
+                        reads.Enqueue(Begin(item.Entry, item.Path));
+                        continue;
                     }
                 }
+                Read head = reads.Peek();
+                // not read yet: a PDF queued meanwhile starts at once (a helper is free), else wait for the head
+                if (head.Pages is { IsCompleted: false } pending)
+                {
+                    Task.WaitAny(new Task[] { pending }, reads.Count < window ? 50 : Timeout.Infinite);
+                    if (!pending.IsCompleted) continue;
+                }
+                reads.Dequeue();
+                using (head) Finish(head);
             }
         }
         catch (OperationCanceledException) { }
+        finally
+        {
+            // shutting down: the reads still running are stopped (their helpers killed) and their PDFs stay waiting
+            foreach (Read read in reads)
+            {
+                try { read.Pages?.Wait(); } catch (Exception) { }
+                read.Dispose();
+            }
+        }
     }
 
-    private void Process(UserSpaceFolderIndexEntry entry, string path)
+    /// <summary>A PDF taken from the queue: what was checked before its read, and the read (null = nothing to read).</summary>
+    private sealed class Read(UserSpaceFolderIndexEntry entry, string path) : IDisposable
     {
-        if (entry.IsRemoved || entry.Meta.Paused || !IsStillWaiting(entry, path)) return;   // paused: it stays waiting for the resume
-        // its drive is not connected: it stays waiting (the pass after the next connect queues it again)
-        if (!UserSpaceFolderIndexes.IsReachable(entry)) return;
-        // being removed right now ("Safely remove"): it stays waiting for the next pass
-        if (!string.IsNullOrEmpty(entry.Meta.VolumeId) && LocalVolumeWatcher.IsRemovalPending(LocalVolumes.AliasRootOf(entry.Meta.VolumeId))) return;
-        var file = new FileInfo(path);
-        if (!file.Exists)
+        public readonly UserSpaceFolderIndexEntry Entry = entry;
+        public readonly string Path = path;
+        public string Stamp = "";
+        public CancellationTokenSource? Stop;
+        public IDisposable? RemovalNotice;
+        public Task<string?[]>? Pages;
+        /// <summary>The checks before the read threw: rethrown when the PDF's turn comes (<see cref="Finish"/>).</summary>
+        public ExceptionDispatchInfo? Failure;
+        public void Dispose()
         {
-            RemoveFromWaiting(entry, path);   // gone: the next pass removes its document
-            return;
+            RemovalNotice?.Dispose();
+            Stop?.Dispose();
         }
-        string stamp = UserSpaceFolderIndexPass.StampOf(file);
+    }
 
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, _shutdown.Token, entry.VolumeStop.Token, entry.PauseStop.Token);
-        // "Safely remove" while the PDF is read: stop THIS read and let go of the drive (it stays waiting; a vetoed removal leaves
-        // the next read free to run)
-        using IDisposable? removalNotice = string.IsNullOrEmpty(entry.Meta.VolumeId) ? null
-            : LocalVolumes.FindExact(LocalVolumeWatcher.Volumes, entry.Meta.VolumeId) is { } volume
-                ? LocalVolumeWatcher.RegisterRemovalNotice(volume.AliasRoot, () => { try { stop.Cancel(); } catch (ObjectDisposedException) { } })
-                : null;
+    /// <summary>The checks before a PDF's read, then its read: in a helper (it runs while the PDFs before it are put), or here
+    /// and now without helpers.</summary>
+    private Read Begin(UserSpaceFolderIndexEntry entry, string path)
+    {
+        var read = new Read(entry, path);
+        if (ReferenceEquals(path, PassEndMarker)) return read;
+        try
+        {
+            if (entry.IsRemoved || entry.Meta.Paused || !IsStillWaiting(entry, path)) return read;   // paused: it stays waiting for the resume
+            // its drive is not connected: it stays waiting (the pass after the next connect queues it again)
+            if (!UserSpaceFolderIndexes.IsReachable(entry)) return read;
+            // being removed right now ("Safely remove"): it stays waiting for the next pass
+            if (!string.IsNullOrEmpty(entry.Meta.VolumeId) && LocalVolumeWatcher.IsRemovalPending(LocalVolumes.AliasRootOf(entry.Meta.VolumeId))) return read;
+            var file = new FileInfo(path);
+            if (!file.Exists)
+            {
+                RemoveFromWaiting(entry, path);   // gone: the next pass removes its document
+                return read;
+            }
+            read.Stamp = UserSpaceFolderIndexPass.StampOf(file);
+
+            CancellationTokenSource stop = read.Stop = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, _shutdown.Token, entry.VolumeStop.Token, entry.PauseStop.Token);
+            // "Safely remove" while the PDF is read: stop THIS read and let go of the drive (it stays waiting; a vetoed removal leaves
+            // the next read free to run)
+            read.RemovalNotice = string.IsNullOrEmpty(entry.Meta.VolumeId) ? null
+                : LocalVolumes.FindExact(LocalVolumeWatcher.Volumes, entry.Meta.VolumeId) is { } volume
+                    ? LocalVolumeWatcher.RegisterRemovalNotice(volume.AliasRoot, () => { try { stop.Cancel(); } catch (ObjectDisposedException) { } })
+                    : null;
+            CancellationToken token = stop.Token;
+            // FAST: one open, the file read only where PDFium needs it; a scan without a text layer (its first pages blank) stops
+            // after them (put with no pages, tried again only when the file changes, like a failure)
+            if (_workers.Parallelism == 1)
+            {
+                try { read.Pages = Task.FromResult(_workers.ExtractFile(path, ScanProbePages, token)); }
+                catch (Exception exception) { read.Pages = Task.FromException<string?[]>(exception); }
+            }
+            else
+            {
+                read.Pages = Task.Factory.StartNew(() => _workers.ExtractFile(path, ScanProbePages, token),
+                    CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            }
+        }
+        catch (Exception exception) { read.Failure = ExceptionDispatchInfo.Capture(exception); }
+        return read;
+    }
+
+    /// <summary>A PDF's turn, in queue order: its pages put (<see cref="Put"/>), then, after an index's last PDF, its merge.</summary>
+    private void Finish(Read read)
+    {
+        UserSpaceFolderIndexEntry entry = read.Entry;
+        try
+        {
+            read.Failure?.Throw();
+            if (read.Pages is not null) Process(read);
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested || entry.IsRemoved) { }
+        catch (Exception exception)
+        {
+            HandledErrorLog.Report($"Folder index {entry.Folder}: the text of {read.Path} could not be put", exception);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _finishing);   // still busy through the merge below
+            try
+            {
+                if (!ReferenceEquals(read.Path, PassEndMarker)) _queued.TryRemove(read.Path, out _);
+                if (_pendingPerEntry.AddOrUpdate(entry, 0, (_, n) => n - 1) <= 0)
+                {
+                    _pendingPerEntry.TryRemove(entry, out _);
+                    if (!_shutdown.IsCancellationRequested)
+                    {
+                        FlushQuietly(entry, _shutdown.Token);
+                        // once per change: only when something was put since the last merge
+                        if (_changed.TryRemove(entry, out _)) MergeIndex(entry);
+                    }
+                }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _finishing);
+                _notifyStatus();   // after the count drops: the status stream reads IsBusy again and can end
+            }
+        }
+    }
+
+    private void Process(Read read)
+    {
+        UserSpaceFolderIndexEntry entry = read.Entry;
+        string path = read.Path;
+        CancellationTokenSource stop = read.Stop!;
         string?[]? pages = null;
         Exception? failure = null;
-        // FAST: one open, the file read only where PDFium needs it; a scan without a text layer (its first pages blank) stops
-        // after them (put with no pages, tried again only when the file changes, like a failure)
-        try { pages = PdfiumTextExtractor.ExtractFile(path, ScanProbePages, stop.Token); }
+        try { pages = read.Pages!.GetAwaiter().GetResult(); }
         // stopped for a "Safely remove" (or the drive went): no failure - the file stays waiting for the next pass
         catch (OperationCanceledException) when (!_shutdown.IsCancellationRequested && !entry.Cancellation.IsCancellationRequested) { return; }
         catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException) { failure = exception; }
@@ -220,7 +319,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
             HandledErrorLog.Report($"Folder index {entry.Folder}: PDFium could not read {path} (indexed without text until the file changes)",
                 failure ?? new InvalidDataException("no result"));
         }
-        Put(entry, path, stamp, lines, failure: pages is null ? $"{path}\n{failure?.ToString() ?? "no result"}" : null);
+        Put(entry, path, read.Stamp, lines, failure: pages is null ? $"{path}\n{failure?.ToString() ?? "no result"}" : null);
     }
 
     private static bool IsStillWaiting(UserSpaceFolderIndexEntry entry, string path)
@@ -357,6 +456,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         Thread? thread;
         lock (_gate) thread = _thread;
         thread?.Join();
+        _workers.Dispose();
         // what was extracted before the stop is kept (else it is extracted again at the next start)
         foreach (UserSpaceFolderIndexEntry entry in _batches.Keys.ToList()) FlushQuietly(entry, CancellationToken.None);
     }

@@ -25,7 +25,11 @@ on:
         type: string
         default: ''
       command_speed_filter:
-        description: 'With only_command_speed: only the commands this regular expression matches, without Monaco (to look at one command)'
+        description: 'With only_command_speed: only the commands this regular expression matches, beside Monaco's (to look at one command)'
+        type: string
+        default: ''
+      repeat_check:
+        description: 'Diagnostics: the notebook checks whose name matches this regular expression run eight times (a failure that comes and goes)'
         type: string
         default: ''
 
@@ -85,11 +89,12 @@ jobs:
         # a command of Monaco's that failed to measure fails the run, but ours are still measured
         if: success() || (inputs.only_command_speed && !cancelled())
         # a healthy run takes 5-7 min; a hang (runs 49294997937 etc. sat 58 min) now fails fast and still uploads the log
-        timeout-minutes: ${{ inputs.only_command_speed && 130 || 20 }}
+        timeout-minutes: ${{ inputs.only_command_speed && 130 || inputs.repeat_check && 40 || 20 }}
         working-directory: KitveiHakodesh/vue-frontend
         env:
           NOTEBOOK_ARTIFACTS: ${{ github.workspace }}\notebook-artifacts
           NB_NO_MARK_STOP: ${{ inputs.no_mark_stop && '1' || '' }}
+          NB_REPEAT: ${{ inputs.repeat_check }}
           VITE_KH_EDIT_TRAIL: '1'
           KH_EDIT_TIMINGS: '1'
           COMMAND_SPEED_ONLY: ${{ inputs.command_speed_filter }}

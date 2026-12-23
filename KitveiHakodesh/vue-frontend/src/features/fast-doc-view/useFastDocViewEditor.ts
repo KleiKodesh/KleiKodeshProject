@@ -1572,6 +1572,11 @@ export function useFastDocViewEditor(options: {
     if (event.isComposing || event.inputType === 'insertCompositionText') return
     const type = event.inputType
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
+    if (type.startsWith('delete')) editTrail('delete key', () => {
+      const range = event.getTargetRanges()[0], selection = hostWindow.getSelection()
+      const at = selection?.anchorNode
+      return { type, nodes: at?.parentNode && [...at.parentNode.childNodes].map((node) => node.nodeName), ...(range ? rangeDrawnIn(range) : {}), caret: selection?.rangeCount ? rangeDrawnIn(selection.getRangeAt(0)).from : null, lastCaret, startPending, awaitingCaret, replay: replay.pending, pendingInputs }
+    })
     // a caret still landing (an Enter's new row mounting) or inputs still replayed: the key waits its turn
     if (!replay.typingNow && (startPending || awaitingCaret > 0 || replay.pending)) {
       event.preventDefault()
@@ -1622,8 +1627,9 @@ export function useFastDocViewEditor(options: {
     // a Backspace / Delete at a cell paragraph's edge (or beside a table): the model says what it joins, not the browser's range
     if (targetPlaces?.[0] && targetPlaces[1] && type.startsWith('delete') && hostWindow.getSelection()?.isCollapsed
         && goesOverTableEdge(targetPlaces[0], targetPlaces[1])) targetPlaces = null
-    // A range with no text in it that takes no drawn-only part either: from an empty paragraph's copy a page holds hidden past its
-    // end to the copy shown on the next page. The browser found nothing to delete, so the model says what is before the caret
+    // A range with no text in it that takes no drawn-only part either: the caret after a note's mark that is alone in its
+    // paragraph (notebook-live 51279194515: from the caret's text node to the end of the run's span, both views), or from the
+    // copy a page before holds hidden past its end. Nothing to delete there, so the model says what is before the caret
     // (VS Code cursorDeleteOperations.ts deleteLeft: at a line's start the line break before it), else the key was lost.
     if (target && !target.collapsed && targetPlaces?.[0] && targetPlaces[1] && samePlace(targetPlaces[0], targetPlaces[1]) && type.startsWith('delete')
         && hostWindow.getSelection()?.isCollapsed && !takesDrawnOnlyPart(target)) {
@@ -1974,7 +1980,7 @@ export function useFastDocViewEditor(options: {
   }
 
   /** The trail's account of a range's ends: the node, the copy of the block (its place among all drawn) and its page. */
-  function rangeDrawnIn(target: StaticRange) {
+  function rangeDrawnIn(target: AbstractRange) {
     const end = (node: Node, offset: number) => {
       const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
       const row = element?.closest<HTMLElement>(BLOCK_ROW) ?? null

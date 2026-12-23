@@ -124,7 +124,13 @@ const toggleOn = (rPr, name) => new RegExp(`<w:${name}(?:\\s+w:val="(?:1|true|on
 export async function runNotebookChecks({ page, check: runCheck, waitFor, root, consoleErrors, log }) {
   // NB_ONLY=<regular expression>: while working on one check, only those it matches (a notebook is always opened first)
   const only = process.env.NB_ONLY ? new RegExp(`^notebook: a new notebook|no console errors|${process.env.NB_ONLY}`) : null
-  const check = (name, run) => only && !only.test(name) ? Promise.resolve() : runCheck(name, run)
+  // NB_REPEAT=<regular expression>: the checks it matches run eight times, where the whole scenario meets them (a failure that comes and goes)
+  const repeated = process.env.NB_REPEAT ? new RegExp(process.env.NB_REPEAT) : null
+  const check = async (name, run) => {
+    if (only && !only.test(name)) return
+    await runCheck(name, run)
+    if (repeated?.test(name)) for (let time = 2; time <= 8; time++) await runCheck(`${name} (time ${time})`, run)
+  }
   /** A ribbon tab clicked. The banner of a machine with no library (as the runner) hangs over the tabs: closed first, as a user would. */
   async function closeBanner() {
     const banner = page.locator('.service-banner')
