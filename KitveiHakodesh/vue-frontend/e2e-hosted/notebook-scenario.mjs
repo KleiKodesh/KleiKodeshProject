@@ -3044,10 +3044,11 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await page.keyboard.press('End')
     await page.keyboard.type('XY', { delay: 15 })
     await reads('typed right after the field', 'aa [field]XY|aa cdef bb')
-    await sleep(700)                                        // the typing sent: the deletes are steps of their own
+    const sent = () => waitFor('the note\'s typing in the document', async () => (await fdv())?.noteEditorSettled === true && (await fdv())?.editorIdle === true, 10_000)
+    await sent()                                            // the deletes are steps of their own
     for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace')
     await reads('the letters, then the field whole, deleted', 'aa|aa cdef bb')
-    for (let i = 0; i < 4 && (await noteText()) !== 'aa [field]XY|aa cdef bb'; i++) { await page.keyboard.press('Control+z'); await sleep(700) }
+    for (let i = 0; i < 4 && (await noteText()) !== 'aa [field]XY|aa cdef bb'; i++) { await page.keyboard.press('Control+z'); await sent() }
     await reads('undone: the field and the letters again', 'aa [field]XY|aa cdef bb')
     await page.keyboard.press('Control+End')
     await page.keyboard.press('Home')
@@ -3056,7 +3057,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await page.keyboard.type('Z', { delay: 15 })
     await reads('Enter in a field\'s text, a key right after it', 'aa [field]XY|aa cd|Zef bb')
     await shot('30-note-fields')
-    await sleep(700)
+    await sent()
     await page.keyboard.press('Escape')
     await page.locator(NOTE_FIELD).waitFor({ state: 'detached', timeout: 10_000 })
     await page.keyboard.press('Control+s')
