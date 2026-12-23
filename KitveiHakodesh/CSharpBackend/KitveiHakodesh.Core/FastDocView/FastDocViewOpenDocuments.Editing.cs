@@ -45,10 +45,6 @@ public sealed class FastDocViewEditArgs
     public string? Text { get; set; }
     /// <summary>"text": the typing goes on (same kind of edit as the last, same paragraph): one undo step takes both back.</summary>
     public bool ContinuesUndoStep { get; set; }
-    /// <summary>The page has not drawn this edit itself: the blocks it changed come drawn with the reply (<see cref="FastDocViewEditResult.DrawnBlocks"/>).</summary>
-    public bool ReturnsBlocks { get; set; }
-    /// <summary>With <see cref="ReturnsBlocks"/>, on an edit that has a block: the last block it changes, as numbered before it ("undo" / "redo" tell their own).</summary>
-    public int LastBlock { get; set; } = -1;
     /// <summary>"undo" / "redo": how many steps at once (a step picked in the undo list); 0: one.</summary>
     public int Steps { get; set; }
     /// <summary>"replace": where the range ends.</summary>
@@ -443,14 +439,6 @@ public sealed class FastDocViewEditResult
     /// <summary>"undo" / "redo": the block ranges the steps changed, in the order they were made (empty: nothing to undo), told as an edit's own
     /// is (VS Code textModel.ts _applyUndo -> _doApplyEdits); null on any other action.</summary>
     public FastDocViewBlocksChange[]? BlocksChanged { get; set; }
-    /// <summary>
-    /// With <see cref="FastDocViewEditArgs.ReturnsBlocks"/>: the changed blocks as they are drawn now, so the page shows them without asking
-    /// again (VS Code draws an undo in the frame of its key: the model is in the page). Null: more than <see cref="FastDocViewOpenDocuments.MaxBlocksInEditReply"/>,
-    /// or in several places - the page asks for those it shows.
-    /// </summary>
-    public List<FastDocViewBlock>? DrawnBlocks { get; set; }
-    /// <summary>With <see cref="DrawnBlocks"/>, on "undo" / "redo": the text of <see cref="CaretBlock"/> as edits count its places (null: not a text the editor types in).</summary>
-    public string? CaretText { get; set; }
     /// <summary>"paragraph" with indent steps: the range holds a list item (changed, or at its first / last level already).</summary>
     public bool HasListItem { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
@@ -666,39 +654,6 @@ public sealed partial class FastDocViewOpenDocuments
     /// <summary>The live test's timing log (notebook-live.yml sets it): each edit's stages in the service, on the service's stderr.</summary>
     private static readonly bool LogsEditTimings = Environment.GetEnvironmentVariable("KH_EDIT_TIMINGS") == "1";
 
-    /// <summary>The most changed blocks an edit's reply carries: about a screen of short paragraphs. The rest the page asks for as it shows them.</summary>
-    public const int MaxBlocksInEditReply = 32;
-
-    /// <summary>The blocks the edit just made changed, drawn, and an undo's / redo's caret text. The edit is made already: a failure to draw is not
-    /// the edit's - the page asks for the blocks as before, and is told then.</summary>
-    private static (List<FastDocViewBlock>? Blocks, string? CaretText) DrawnAfter(DocxWindowedDocument document, FastDocViewEditArgs args, DocxUndoneChange? undone, int countBefore, int caret)
-    {
-        bool isHistory = args.Action is "undo" or "redo";
-        int first, last;
-        if (isHistory)
-        {
-            if (undone is not { Blocks: [{ IsWhole: false } one] }) return default;
-            (first, last) = (one.First, one.NewLast);
-        }
-        else (first, last) = (args.Block, args.LastBlock < 0 ? -1 : args.LastBlock + document.BlockCount - countBefore);
-        if (first < 0 || last < first || last >= document.BlockCount || last - first >= MaxBlocksInEditReply) return default;
-        try
-        {
-            string? text = null;
-            if (isHistory && caret >= first && caret <= last)
-            {
-                try { text = document.ParagraphText(caret); }
-                catch (DocxEditRefusedException) { }        // a table the editor does not model: the page asks, and is told why
-            }
-            return (BlocksOf(document, first, last - first + 1), text);
-        }
-        catch (Exception exception)
-        {
-            Console.Error.WriteLine($"[fast-doc-view] drawing the blocks of an edit ({args.Action}, blocks {first}-{last}) failed; the page asks for them: {exception}");
-            return default;
-        }
-    }
-
     private FastDocViewEditResult ApplyEditActionCore(FastDocViewEditArgs args)
     {
         var total = System.Diagnostics.Stopwatch.StartNew();
@@ -715,7 +670,7 @@ public sealed partial class FastDocViewOpenDocuments
             // the timing log only: whether a one-step undo / redo takes back a Replace All, and the block count before it
             bool replaceStep = LogsEditTimings && (args.Action is "replacePlain" or "replaceEach"
                 || args.Action is "undo" or "redo" && args.Steps <= 1 && (args.Action == "undo" ? docx.EditSteps(1).Undo : docx.EditSteps(1).Redo) is [{ Kind: DocxEditStepKind.Replace }]);
-            int countBefore = replaceStep || args.ReturnsBlocks ? docx.BlockCount : -1;
+            int countBefore = replaceStep ? docx.BlockCount : -1;
             switch (args.Action)
             {
                 case "start":
@@ -917,10 +872,8 @@ public sealed partial class FastDocViewOpenDocuments
             // why the page lays out a whole range after a Replace All (or its undo / redo, journal-replayed steps alike): no block list told
             if (replaceStep && told is null && (args.Action is "undo" or "redo" ? caret >= 0 : outcome.Changed))
                 Console.Error.WriteLine($"[edit-timing] service {args.Action}: no changed blocks told ({(docx.BlockCount != countBefore ? $"paragraphs added or removed: {countBefore} -> {docx.BlockCount}" : args.Action is "undo" or "redo" ? $"the step holds no block list (it changed more than {DocxEditOutcome.MaxChangedBlockRanges} block ranges)" : $"more than {DocxEditOutcome.MaxChangedBlockRanges} changed block ranges")}): the page lays out the whole range");
-            (List<FastDocViewBlock>? drawnBlocks, string? caretText) = args.ReturnsBlocks ? DrawnAfter(docx, args, undone, countBefore, caret) : default;
             return new FastDocViewEditResult
             {
-                DrawnBlocks = drawnBlocks, CaretText = caretText,
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
