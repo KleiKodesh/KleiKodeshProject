@@ -475,6 +475,8 @@ internal static class OtzariaSharedIndexCheck
             string name = (string)t[0]!;
             if (name == "line") Exec("INSERT INTO main.line SELECT * FROM src.line WHERE bookId IN (" + inBooks + ")");
             else if (name == "line_note") Exec("INSERT INTO main.line_note SELECT n.* FROM src.line_note n JOIN main.line l ON l.id = n.lineId");
+            // schema 7 keeps the line texts apart (line_content, keyed by the line's id)
+            else if (name == "line_content") Exec("INSERT INTO main.line_content SELECT c.* FROM src.line_content c JOIN main.line l ON l.id = c.id");
             else if (Convert.ToInt64(Rows("SELECT COUNT(*) FROM (SELECT 1 FROM src.\"" + name + "\" LIMIT 300001)")[0][0]) <= 300000)
                 Exec("INSERT INTO main.\"" + name + "\" SELECT * FROM src.\"" + name + "\"");
         }
