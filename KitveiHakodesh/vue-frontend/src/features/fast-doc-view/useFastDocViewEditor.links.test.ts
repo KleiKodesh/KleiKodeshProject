@@ -571,6 +571,14 @@ describe('a place an edit left counts the file\'s text, and is not converted aga
     expect(showToast).not.toHaveBeenCalled()
   })
 
+  it('Backspace right after such a link, drawn as an <a> for each of its runs: the link whole', async () => {
+    const t = setUp(['<p>see <a href="#x">Title </a><a href="#x" data-link-goes-on=""></a><a href="#x" data-link-goes-on="">7</a> now</p>'], ['see  now'])
+    t.select(t.at(0, ' now', 0), t.at(0, ' now', 0))
+    press(t, 'deleteContentBackward')
+    await vi.waitFor(() => expect(t.edits.length).toBe(1), 5000)
+    expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', offset: fastDocViewSidedOffset(4, 0), endOffset: fastDocViewSidedOffset(4, 1), lines: [''] })])
+  })
+
   it('Backspace joins to a paragraph with such a link, and a key at once: the key goes to the join', async () => {
     const t = setUp([LINKED, '<p>two</p>'], [LINKED_IN_FILE, 'two'])
     t.select(t.at(1, 'two', 0), t.at(1, 'two', 0))

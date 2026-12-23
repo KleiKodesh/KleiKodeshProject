@@ -119,9 +119,26 @@ export function placeCaretBesideField(root: Element, ordinal: number, isAfter: b
   return true
 }
 
-function linkOf(root: Node, node: Node): Element | null {
+/** On the <a> of a link's second run and on (the service's DocxBlockHtmlRenderer). */
+const LINK_GOES_ON = 'data-link-goes-on'
+
+/** The <a> a node is in: of one run of a link. */
+function anchorOf(root: Node, node: Node): Element | null {
   const link = (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest('a') ?? null
   return link && link !== root && root.contains(link) ? link : null
+}
+
+/** The link a node is in: its first <a>. */
+function linkOf(root: Element, node: Node): Element | null {
+  const link = anchorOf(root, node)
+  if (!link) return null
+  // the service draws a link as an <a> in each of its runs, those after the first told as such: one link, its first <a> (without text too)
+  if (!link.hasAttribute(LINK_GOES_ON)) return link
+  const walk = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_ELEMENT)
+  walk.currentNode = link
+  let first: Element = link
+  while (first.hasAttribute(LINK_GOES_ON) && walk.previousNode()) if (walk.currentNode.nodeName === 'A') first = walk.currentNode as Element
+  return first
 }
 
 /** Text drawn as the file holds it, or (`part`) a field or a link, whose text in the file is another or none. */
@@ -518,7 +535,7 @@ export function meetsLinkEdge(root: Element, node: Node, offset: number, from: n
   if (root.getElementsByTagName('a').length === 0) return false
   if (from === to) {
     // a caret (every key typed): its own link's text alone, or the text just before it
-    const own = linkOf(root, node)
+    const own = anchorOf(root, node)
     if (!own) return linkEndsBefore(root, node, offset)
     const at = domOffset(own, node, offset)
     return at === 0 || at === domText(own).length

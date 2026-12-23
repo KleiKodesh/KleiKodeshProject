@@ -3090,6 +3090,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
       const rows = [...document.querySelectorAll('[data-fast-doc-view-text-root]')], last = rows.findIndex((row) => row.textContent.includes('last line'))
       return last < 0 ? null : rows.slice(0, last).map((row) => {
         const copy = row.cloneNode(true)
+        for (const one of copy.querySelectorAll('a[data-link-goes-on]')) one.remove()      // a link is an <a> for each of its runs
         for (const one of copy.querySelectorAll('a')) one.replaceWith(`[${one.textContent.includes('Title') ? 'link' : one.textContent}]`)
         return copy.textContent.replace(/[\u200b\n]/g, '')
       }).join('|')
