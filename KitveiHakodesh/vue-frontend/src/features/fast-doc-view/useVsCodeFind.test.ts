@@ -13,7 +13,7 @@ afterEach(() => { scope?.stop(); scope = null })
 /** A document of plain paragraphs (a text with \r or \x07: a table; null: no text), edited as the service edits it. */
 function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean; tellsLeft?: boolean } = {}) {
   const query = ref('')
-  const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, plainFinds: 0, actions: [] as string[], isFailing: false, onSelectionRead: () => {} }
+  const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, plainFinds: 0, actions: [] as string[], isFailing: false, onSelectionRead: () => {}, onSettled: () => {} }
   const listeners: ((first: number, oldLast: number, newLast: number) => void)[] = []
   const errors: unknown[] = []
   scope = effectScope()
@@ -41,7 +41,7 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
     selection: async () => { doc.onSelectionRead(); await Promise.resolve(); return doc.selection },
     select: async (to) => { doc.selection = to; doc.isFound = true },
     isSelectionFound: () => doc.isFound,
-    settled: async () => {},
+    settled: async () => { doc.onSettled() },
     replace: async (action) => {
       doc.actions.push(action.action)
       if (action.action === 'replacePlain') {
@@ -457,6 +457,34 @@ describe('useVsCodeFind', () => {
     await idle()
     expect(errors.length).toBe(1)
     expect(doc.blocks).toEqual(['cat dog'])
+  })
+
+  it('no match is left by the edit, but the text or the scope changed before it was in: searched again', async () => {
+    const size = 15_000
+    const partOf = (doc: { blocks: (string | null)[] }, end: number) => ({ start: at(0, 0), end: at(end, 7), startText: doc.blocks[0]!, endText: doc.blocks[end]! })
+    for (const [name, isScoped, meanwhile, left] of [
+      ['typed', false, ({ edit }) => edit(3, 'ab typed'), 1],
+      ['a scope set', false, ({ find, doc }) => { find.scope.value = partOf(doc, 10) }, 0],
+      ['the scope cleared', true, ({ find }) => { find.scope.value = null }, 2],
+    ] as [string, boolean, (made: ReturnType<typeof setup>) => void, number][]) {
+      const made = setup([...Array(size).fill('ab ab x'), 'ab ab'], { step: 4000, plain: true, tellsLeft: true })
+      const { find, doc, type, idle, errors } = made
+      if (isScoped) find.scope.value = partOf(doc, size - 1)
+      await type('ab')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(find.matchCount.value, name).toBe(19999)
+      find.replaceText.value = 'long'
+      doc.onSettled = () => { if (doc.edits === 0) return; doc.onSettled = () => {}; meanwhile(made) }      // once the edit is in
+      doc.plainFinds = 0
+      await find.replaceAll()
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await idle()
+      expect(errors, name).toEqual([])
+      expect(doc.actions, name).toEqual(['replacePlain'])
+      expect(doc.plainFinds, name).toBeGreaterThan(0)
+      expect(find.matchCount.value, name).toBe(left)
+      scope!.stop()
+    }
   })
 
   it('the text changed while Replace All begins: its matches are found again', async () => {
