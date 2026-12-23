@@ -14,10 +14,12 @@
 import { onScopeDispose, watch, type Ref } from 'vue'
 import { useEventListener, useThrottleFn } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { domOffset, domPosition, domText } from '@/features/notebooks/notebookDomText'
-import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, lockDrawnPartsIfEditable, removePageDrawing } from './fastDocViewEditableParts'
+import { domOffset, domPosition, domText, placeCaret } from '@/features/notebooks/notebookDomText'
+import { caretBox, drawnCaretBox, paragraphOf } from './fastDocViewCaretLines'
+import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS, lockDrawnPartsIfEditable, removePageDrawing } from './fastDocViewEditableParts'
 
 const PAGE_BLOCK = '.paged-block[data-block]'
+const LINE_KEYS = new Set(['End', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'])
 
 export function useFastDocViewPagedEditing(options: {
   /** The Pages view's scrolling element (null while the continuous view shows, or before the pages opened). */
@@ -71,44 +73,61 @@ export function useFastDocViewPagedEditing(options: {
     return copies.find((copy) => isShown(copy.getClientRects()[0], copy)) ?? copies[0]!
   }
 
-  /** The copy of table `index` whose page shows the text at `offset` (each page holds a whole copy: the rows of other pages hidden or cut off), or null. */
-  function copyShowing(index: number, offset: number): HTMLElement | null {
-    for (const pending of renumbering.values()) if (index >= pending) return null
-    return copiesOf(index).find((copy) => {
-      const at = domPosition(copy, offset)
-      if (!at) return false
-      const range = hostWindow.document.createRange()
-      range.setStart(at.node, at.offset)
-      let rects = [...range.getClientRects()]
-      if (rects.length === 0) rects = [...elementOf(at.node)?.closest('p, h1, h2, h3, h4, h5, h6')?.getClientRects() ?? []]      // an empty cell
-      return rects.some((rect) => isShown(rect, copy))
-    }) ?? null
+  /** The box of the place at `offset` of a block's copy (past a final break: the line drawn for the paragraph's mark), or null. */
+  function boxAt(copy: HTMLElement, offset: number): DOMRect | null {
+    const at = domPosition(copy, offset)
+    const box = at && drawnCaretBox(at.node, at.offset)
+    if (box) return box
+    const paragraph = at ? paragraphOf(at.node) : [...copy.querySelectorAll<HTMLElement>('p, h1, h2, h3, h4, h5, h6')].at(-1)
+    return [...paragraph?.querySelector(`.${PAGE_MARK_LINE_CLASS}`)?.getClientRects() ?? paragraph?.getClientRects() ?? []].at(-1) ?? null
   }
 
-  /** A caret in a hidden part of a block's copy goes to the same place in a copy a page shows. */
-  let moving = false
-  function showCaret(): void {
-    const root = options.host.value
-    const selection = hostWindow.getSelection()
-    if (moving || !root || !selection?.rangeCount || !selection.isCollapsed || !root.contains(selection.anchorNode)) return
-    const block = elementOf(selection.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
-    if (!block) return
-    const index = Number(block.dataset.block)
-    if (isShown(rectOf(selection.getRangeAt(0)), block)) return
-    const offset = domOffset(block, selection.anchorNode!, selection.anchorOffset)
-    const text = domText(block)
+  /** The copy of block `index` whose page shows the text at `offset` (each page holds a whole copy, the parts of other pages hidden), or null. */
+  function copyShowing(index: number, offset: number): HTMLElement | null {
+    for (const pending of renumbering.values()) if (index >= pending) return null
+    return copiesOf(index).find((copy) => isShown(boxAt(copy, offset) ?? undefined, copy)) ?? null
+  }
+
+  /** Whether a page shows the caret put at (node, offset). `endsLine`: a caret at a wrapped line's end counts as on that line. */
+  function isShownAt(node: Node, offset: number, endsLine = false): boolean {
+    const block = elementOf(node)?.closest<HTMLElement>(PAGE_BLOCK)
+    const box = block && drawnCaretBox(node, offset)
+    return !box || isShown(box, block) || (endsLine && isShown(caretBox(node, offset) ?? undefined, block))
+  }
+
+  /**
+   * No end of the selection stays in a hidden part of a block's copy: it goes to the same place in the copy a page shows,
+   * whatever put it there (a key, a click, a drag once the button is up, code).
+   */
+  // End, a move by lines and a click may put the caret at a wrapped line's end, where the browser then draws it; the other
+  // moves mean the start of the next line, the same place in the text
+  let mayEndLine = false
+  useEventListener(hostWindow.document, 'keydown', (event: KeyboardEvent) => { mayEndLine = LINE_KEYS.has(event.key) }, { capture: true })
+  useEventListener(hostWindow.document, 'pointerdown', () => { mayEndLine = true }, { capture: true })
+  function shownPlace(node: Node | null, offset: number): { node: Node; offset: number } | null {
+    const block = node && options.host.value?.contains(node) ? elementOf(node)?.closest<HTMLElement>(PAGE_BLOCK) : null
+    if (!node || !block || !block.hasAttribute(FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE) || isShownAt(node, offset, mayEndLine)) return null
+    const index = Number(block.dataset.block), at = domOffset(block, node, offset), text = domText(block)
     for (const copy of copiesOf(index)) {
       // only a copy showing the same text (typing not laid out yet is in this copy only: the caret waits for the layout)
-      if (copy === block || domText(copy) !== text) continue
-      const position = domPosition(copy, offset)
-      if (!position) continue
-      const range = hostWindow.document.createRange()
-      range.setStart(position.node, position.offset)
-      if (!isShown(rectOf(range), copy)) continue
-      moving = true
-      try { selection.collapse(position.node, position.offset) } finally { moving = false }
-      return
+      if (copy === block || domText(copy) !== text || !isShown(boxAt(copy, at) ?? undefined, copy)) continue
+      const position = domPosition(copy, at)
+      if (position) return position
+      placeCaret(copy, at)
+      const selection = hostWindow.getSelection()!
+      return { node: selection.focusNode!, offset: selection.focusOffset }
     }
+    return null
+  }
+  function showCaret(): void {
+    const selection = hostWindow.getSelection()
+    if (!selection?.rangeCount || !selection.anchorNode || !selection.focusNode || (buttonsDown && !selection.isCollapsed)) return
+    const anchor = { node: selection.anchorNode, offset: selection.anchorOffset }, focus = { node: selection.focusNode, offset: selection.focusOffset }
+    const shownFocus = shownPlace(focus.node, focus.offset)
+    const shownAnchor = selection.isCollapsed ? shownFocus : shownPlace(anchor.node, anchor.offset)
+    if (!shownFocus && !shownAnchor) return
+    const from = shownAnchor ?? anchor, to = shownFocus ?? focus
+    selection.setBaseAndExtent(from.node, from.offset, to.node, to.offset)
   }
   useEventListener(hostWindow.document, 'selectionchange', showCaret)
   // A page typed into taken out of the document: the DOM collapses the caret to the page's layer (the page replaced) or to
@@ -134,6 +153,7 @@ export function useFastDocViewPagedEditing(options: {
     buttonsDown = event.buttons
     const from = dragFrom
     dragFrom = null
+    showCaret()
     const endnote = endnoteOf(hostWindow.document.elementFromPoint(event.clientX, event.clientY))
     if (!from || !endnote || !from.node.isConnected) return
     // the last text root drawn before the endnote: the text's end
@@ -167,6 +187,19 @@ export function useFastDocViewPagedEditing(options: {
   }, { immediate: true })
   onScopeDispose(() => removals.disconnect())
 
+  /**
+   * A paragraph holding only a break has no line on its page, and the browser draws no caret there: the line of its mark is
+   * drawn before the break. Nothing on the page comes after it, so the pages stay as they were laid out.
+   */
+  function addBreakLine(block: HTMLElement): void {
+    const mark = block.querySelector(FAST_DOC_VIEW_BREAK_SELECTOR)
+    if (!mark?.parentElement?.matches('p, h1, h2, h3, h4, h5, h6')) return
+    const line = hostWindow.document.createElement('span')
+    line.className = PAGE_MARK_LINE_CLASS
+    line.textContent = '\u200B'
+    mark.before(line)
+  }
+
   /** A page drawn: its blocks are text roots, the rest locked; the caret put back if its page was the one drawn again. */
   function pageFilled(page: HTMLElement): void {
     for (const child of page.children) if (!child.classList.contains('paged-page-body')) child.setAttribute('contenteditable', 'false')
@@ -174,6 +207,7 @@ export function useFastDocViewPagedEditing(options: {
       // an endnote drawn after the text (withEndnotes: block bodyBlocks + k) is not a body paragraph: never a text root
       if (block.querySelector(':scope > .paged-endnote')) { block.setAttribute('contenteditable', 'false'); continue }
       block.setAttribute(FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, '')
+      if (block.classList.contains('paged-break-only')) addBreakLine(block)
       lockDrawnPartsIfEditable(block, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)
     }
     adoptTypedCopy(page)
@@ -295,5 +329,5 @@ export function useFastDocViewPagedEditing(options: {
   })
   onScopeDispose(stop)
 
-  return { blockElement, copyShowing, pageFilled }
+  return { blockElement, copyShowing, isShownAt, pageFilled }
 }

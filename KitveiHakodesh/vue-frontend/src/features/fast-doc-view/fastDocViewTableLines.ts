@@ -5,7 +5,8 @@
  * Only the caret's cell, the row it goes to and one line of text are measured.
  */
 import { domOffset, domPosition } from '@/features/notebooks/notebookDomText'
-import { nextCharLength } from './fastDocViewGraphemes'
+import { caretBox, isSameLine, markLinePlace } from './fastDocViewCaretLines'
+import { nextCharLength, prevCharLength } from './fastDocViewGraphemes'
 
 const PARAGRAPHS = 'p, h1, h2, h3, h4, h5, h6'
 const elementOf = (node: Node) => node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
@@ -25,37 +26,21 @@ function gridOf(table: HTMLTableElement): HTMLTableCellElement[][] {
   return grid
 }
 
-/** The box of a caret position: its own, or an empty paragraph's start edge (right to left: its right one). */
-export function caretBox(node: Node, offset: number): DOMRect | null {
-  const range = node.ownerDocument!.createRange()
-  range.setStart(node, offset)
-  const own = [...range.getClientRects()].at(-1)
-  if (own) return own.width || own.height ? own : null
-  const paragraph = elementOf(node)?.closest(PARAGRAPHS)
-  const rect = paragraph?.getClientRects()[0]
-  if (!paragraph || !rect?.height) return null
-  const isRtl = paragraph.ownerDocument.defaultView!.getComputedStyle(paragraph).direction === 'rtl'
-  return new DOMRect(isRtl ? rect.right : rect.left, rect.top, 0, rect.height)
-}
-
 /** The text positions of a paragraph, a character (grapheme) at a time, from its start or its end. */
-function* positionsOf(paragraph: Element, fromEnd: boolean): Generator<[Text, number]> {
+function* positionsOf(paragraph: Element, fromEnd: boolean): Generator<[Node, number]> {
+  const mark = markLinePlace(paragraph)
+  if (mark && fromEnd) yield mark
   const walker = paragraph.ownerDocument.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT)
   const texts: Text[] = []
   while (walker.nextNode()) if (!walker.currentNode.parentElement?.closest('[contenteditable="false"]')) texts.push(walker.currentNode as Text)
   for (const text of fromEnd ? texts.reverse() : texts) {
-    const offsets = [0]
-    while (offsets.at(-1)! < text.data.length) offsets.push(offsets.at(-1)! + Math.max(1, nextCharLength(text.data, offsets.at(-1)!)))
-    for (const offset of fromEnd ? offsets.reverse() : offsets) yield [text, offset]
+    const length = text.data.length
+    for (let at = fromEnd ? length : 0; ; at += fromEnd ? -Math.max(1, prevCharLength(text.data, at)) : Math.max(1, nextCharLength(text.data, at))) {
+      yield [text, at]
+      if (fromEnd ? at <= 0 : at >= length) break
+    }
   }
-}
-
-/** Two boxes on one drawn line (the column of a page they are in told apart by the paragraph's own boxes). */
-function isSameLine(a: DOMRect, b: DOMRect, paragraph: Element): boolean {
-  if (Math.abs(a.top + a.bottom - b.top - b.bottom) / 2 > Math.max(a.height, b.height) / 2) return false
-  const parts = [...paragraph.getClientRects()]
-  const partOf = (box: DOMRect) => parts.findIndex((part) => box.left >= part.left - 2 && box.left <= part.right + 2 && box.top >= part.top - 2 && box.top <= part.bottom + 2)
-  return parts.length < 2 || partOf(a) === partOf(b)
+  if (mark && !fromEnd) yield mark
 }
 
 /** Whether the caret's line is the paragraph's last (first) one. */

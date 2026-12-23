@@ -34,7 +34,8 @@ import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fa
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
-import { caretBox, edgeRowParagraph, isOnBlockEdgeLine, offsetAt, paragraphAt, tableLineStep } from './fastDocViewTableLines'
+import { caretBox, drawnCaretBox, hasLineBeside, nearestOnLine, paragraphOf, positionOffLine, shownTextEdge } from './fastDocViewCaretLines'
+import { edgeRowParagraph, isOnBlockEdgeLine, offsetAt, paragraphAt, tableLineStep } from './fastDocViewTableLines'
 import { FastDocViewTypingInFlight, characterStep, drawnTextMatch, moveOverDrawnRows } from './fastDocViewTypingInFlight'
 import { FastDocViewStaleFetchError, type useFastDocViewDocument } from './useFastDocViewDocument'
 
@@ -110,6 +111,8 @@ export function useFastDocViewEditor(options: {
   blockElement?: (index: number) => HTMLElement | null | undefined
   /** The Pages view: the copy of table `index` whose page shows the text at `offset` (null: no page drawn now); undefined in the continuous view. */
   copyShowing?: (index: number, offset: number) => HTMLElement | null | undefined
+  /** Whether the caret put at (node, offset) is seen (the Pages view: false in what a page holds hidden). */
+  isShownAt?: (node: Node, offset: number) => boolean
   /** Brings a row into view (the caret's after an edit). */
   revealIndex: (index: number) => void
   /** Lands on a row anywhere in the document (Ctrl+Home / End). */
@@ -1151,6 +1154,9 @@ export function useFastDocViewEditor(options: {
     })()
   }
 
+  /** The caret's box: at a page's last line, a wrapped line's end is there and not at the next line's start, hidden. */
+  const shownCaretBox = (node: Node, offset: number) => options.isShownAt?.(node, offset) === false ? caretBox(node, offset) : drawnCaretBox(node, offset)
+
   /** A table may be taller than the window, a step may go to another page: the caret's own line brought into view (the row alone may be shown without it). */
   function revealCaretLine(): void {
     const root = host.value
@@ -1159,7 +1165,8 @@ export function useFastDocViewEditor(options: {
     if (!root || !selection?.rangeCount || !node) return
     // an empty cell's caret has no box of its own: its paragraph's
     const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
-    const rect = selection.getRangeAt(0).getClientRects()[0] ?? element?.closest('p, h1, h2, h3, h4, h5, h6')?.getBoundingClientRect()
+    // the moving end's, not the selection's start (VS Code cursor.ts revealAll: the view position, the active end)
+    const rect = shownCaretBox(node, selection.focusOffset) ?? element?.closest('p, h1, h2, h3, h4, h5, h6')?.getBoundingClientRect()
     if (!rect || (rect.width === 0 && rect.height === 0)) return      // not drawn (a row another page shows)
     const view = root.getBoundingClientRect()
     if (rect.bottom > view.bottom) root.scrollTop += rect.bottom - view.bottom + 8
@@ -1995,88 +2002,199 @@ export function useFastDocViewEditor(options: {
     return null
   }
 
-  /** The place across that Up / Down keeps over short lines and cells (VS Code cursor.ts leftoverVisibleColumns), while the caret stays where they left it. */
-  let lineGoal: { x: number; node: Node | null; offset: number } | null = null
+  /** The kind of a block that is drawn, also when its reading is not kept any more. */
+  function kindDrawn(block: number): string | undefined {
+    const kind = kindAt(block)
+    if (kind !== undefined) return kind
+    const drawn = blockElement(block)
+    return drawn ? drawn.querySelector('td') ? 'table' : drawn.querySelector(PARAGRAPH_SELECTOR) ? 'paragraph' : 'other' : undefined
+  }
+  /** The drawing of `place` to put the caret in: the one that shows it (`from`: the copy the caret is in, when it does). */
+  function shownRoot({ block, offset }: Place, from: HTMLElement | null = null): HTMLElement | null {
+    const own = from && rowBlock(from.closest<HTMLElement>(BLOCK_ROW)!) === block ? from : null
+    const at = own && domPosition(own, offset)
+    if (at && (options.isShownAt?.(at.node, at.offset) ?? true)) return own
+    const copy = options.copyShowing?.(block, offset)
+    return copy === undefined ? blockElement(block) : copy
+  }
+
   /**
-   * Up / Down where a table has a say (fastDocViewTableLines.ts): in a cell, and into a table from the paragraph beside it.
-   * False: the browser's own move does it. 'waiting': a page of the table (or the row beside it) is not drawn now, the caret
-   * lands once it is; keys wait for it and go after it, the user's own move meanwhile wins (as caretToDocumentEdge).
+   * A move over a page's edge or into a table: `land` puts the caret, or gives null while its line is not drawn. Then
+   * 'waiting': `reveal` brings it (called before each frame), the caret lands once it is; keys wait for it and go after it,
+   * the user's own move meanwhile wins (as caretToDocumentEdge).
    */
-  function lineMoveHere(down: boolean, extend: boolean): 'moved' | 'waiting' | false {
-    const selection = hostWindow.getSelection()
-    const node = selection?.focusNode
-    const at = node && placeOf(node, selection.focusOffset)
-    const row = node && elementOfNode(node)?.closest<HTMLElement>(BLOCK_ROW)
-    const root = row && rowTextRoot(row)
-    if (!selection || !node || !at || !root) return false
-    const isTable = kindAt(at.block) === 'table'
-    // the text beside (bookmarks and the like between are blocks of their own)
-    let beside = at.block + (down ? 1 : -1)
-    while (beside >= 0 && beside < count() && kindAt(beside) === 'other') beside += down ? 1 : -1
-    if (!isTable && kindAt(beside) !== 'table') return false
-    const box = caretBox(node, selection.focusOffset)
-    if (!box) return false
-    const x = lineGoal && lineGoal.node === node && lineGoal.offset === selection.focusOffset ? lineGoal.x : box.left
-    // pages side by side: the place across is taken from each page's own edge
-    const edgeOf = (element: Element) => (element.closest('.paged-page-body') ?? host.value!).getBoundingClientRect().left
-    const across = x - edgeOf(root)
-    let target: { block: number; start: number | null }
-    if (isTable) {
-      const step = tableLineStep(root, node, selection.focusOffset, down, x)
-      if (step.to === 'native') return false
-      target = step.to === 'paragraph' ? { block: at.block, start: step.start } : { block: beside, start: null }
-    } else {
-      if (!isOnBlockEdgeLine(root, node, selection.focusOffset, down)) return false
-      target = { block: beside, start: null }
-    }
-    if (target.block < 0 || target.block >= count()) return 'moved'      // nothing there: the caret stays
-    const land = (): Place | null => {
-      let drawn = target.start === null ? blockElement(target.block) : elementShowing({ block: target.block, offset: target.start })
-      if (!drawn) return null
-      let paragraph: Element | null
-      if (target.start !== null) paragraph = paragraphAt(drawn, target.start)
-      else {
-        const table = kindAt(target.block) === 'table' ? drawn.querySelector<HTMLTableElement>('table:not(.paged-repeated-header)') : null
-        paragraph = table ? edgeRowParagraph(table, edgeOf(drawn) + across, !down) : drawn.querySelector(PARAGRAPH_SELECTOR) ?? drawn
-        if (table && paragraph) {
-          // (the first / last row may be on another page's copy)
-          const start = domOffset(drawn, paragraph, 0)
-          drawn = elementShowing({ block: target.block, offset: start }) ?? drawn
-          paragraph = paragraphAt(drawn, start)
-        }
-      }
-      if (!paragraph) return null
-      const place = { block: target.block, offset: offsetAt(drawn, paragraph, edgeOf(drawn) + across, !down) }
-      const [anchorNode, anchorOffset] = [selection.anchorNode, selection.anchorOffset]
-      placeCaret(drawn, place.offset)
-      if (extend && anchorNode?.isConnected) selection.setBaseAndExtent(anchorNode, anchorOffset, selection.focusNode!, selection.focusOffset)
-      lineGoal = { x: edgeOf(drawn) + across, node: selection.focusNode, offset: selection.focusOffset }
-      revealCaretLine()
-      return place
-    }
-    const isDrawn = () => target.start === null || kindAt(target.block) !== 'table'
-      ? !!blockElement(target.block) : options.copyShowing?.(target.block, target.start) !== null
-    if (isDrawn() && land()) return 'moved'
+  let landing: Promise<void> | null = null
+  function landWhenDrawn(land: () => Place | null, reveal: (frame: number) => void, extend: boolean): 'moved' | 'waiting' {
+    if (land()) return 'moved'
     const moves = caretMoves
     awaitingCaret++
-    void (async () => {
+    landing = (async () => {
       try {
-        if (target.start === null) options.revealIndex(target.block)
-        for (let frame = 0; frame < 40 && host.value && caretMoves === moves; frame++) {
-          if (isDrawn()) break
-          if (target.start !== null) host.value.scrollTop += (down ? 1 : -1) * host.value.clientHeight / 2
+        let place: Place | null = null
+        for (let frame = 0; frame < 40 && host.value && caretMoves === moves && !place; frame++) {
+          reveal(frame)
           await nextFrame()
+          if (caretMoves === moves) place = land()
         }
         if (caretMoves !== moves) return
-        const place = land()
-        if (!place) console.warn('[FastDocView] the caret was not moved: the line beside the table was not drawn', { at, target })
+        if (!place) console.warn('[FastDocView] the caret was not moved: the line it goes to was not drawn')
         else if (extend) userMovedCaret()      // a selection made: the drawing's
         else { modelCaret = place; modelCaretMoves = moves; lastCaret = place }
       } catch (error) {
-        console.error('[FastDocView] moving the caret by a line failed', { at, target, error })
+        console.error('[FastDocView] moving the caret failed', error)
       } finally { awaitingCaret-- }
     })()
     return 'waiting'
+  }
+
+  /** The place across that Up / Down keeps over short lines and cells (VS Code cursor.ts leftoverVisibleColumns), while the caret stays where they left it. */
+  let lineGoal: { x: number; node: Node | null; offset: number } | null = null
+  /**
+   * Up / Down where the browser goes wrong: in a table's cell and into a table from the paragraph beside it
+   * (fastDocViewTableLines.ts), and from a page's first or last line, whose next line another page shows. False: the
+   * browser's own move does it. 'waiting': see landWhenDrawn. Without Shift a selection is left from its start (Up) or its
+   * end (Down), as VS Code cursorMoveOperations.ts moveUp / moveDown.
+   */
+  function lineMoveHere(down: boolean, extend: boolean): 'moved' | 'waiting' | false {
+    const selection = hostWindow.getSelection()
+    if (!selection?.rangeCount) return false
+    const range = selection.getRangeAt(0)
+    const [node, offset] = extend || selection.isCollapsed ? [selection.focusNode!, selection.focusOffset]
+      : down ? [range.endContainer, range.endOffset] : [range.startContainer, range.startOffset]
+    const at = placeOf(node, offset)
+    const row = elementOfNode(node)?.closest<HTMLElement>(BLOCK_ROW)
+    const root = row && rowTextRoot(row)
+    if (!at || !root?.contains(node)) return false
+    const isPaged = root.matches('.paged-block')
+    const isTable = kindDrawn(at.block) === 'table'
+    // the text beside (bookmarks and the like between are blocks of their own)
+    const next = (block: number) => { do block += down ? 1 : -1; while (block >= 0 && block < count() && kindAt(block) === 'other'); return block }
+    let beside = next(at.block)
+    if (!isTable && !isPaged && kindAt(beside) !== 'table') return false
+    const box = shownCaretBox(node, offset)
+    if (!box) return false
+    // (most lines of a long paragraph: no need to look at them)
+    const page = isPaged && !isTable ? root.closest('.paged-page-body')?.getBoundingClientRect() : null
+    if (page && hasLineBeside(node, box, page, down)) return false
+    const x = lineGoal && lineGoal.node === node && lineGoal.offset === offset ? lineGoal.x : box.left
+    // pages side by side: the place across is taken from each page's own edge
+    const edgeOf = (element: Element) => (element.closest('.paged-page-body') ?? host.value!).getBoundingClientRect().left
+    const across = x - edgeOf(root)
+    // where it goes: a paragraph of the block by its start, a line of the paragraph by a place on it, or (null) the text beside
+    let target: { start: number } | { on: number } | null = null
+    const step = isTable ? tableLineStep(root, node, offset, down, x) : { to: isOnBlockEdgeLine(root, node, offset, down) ? 'out' as const : 'native' as const }
+    if (step.to === 'paragraph') target = { start: step.start }
+    else if (step.to === 'native') {
+      const line = isPaged ? positionOffLine(node, offset, box, down) : null
+      if (!line || (options.isShownAt?.(line.node, line.offset) ?? true)) return false
+      target = { on: domOffset(root, line.node, line.offset) }
+    } else if (!isTable && kindDrawn(beside) === 'paragraph') {
+      // the text beside on this page: the browser's move
+      const here = root.parentElement?.closest('.paged-page-body')?.querySelector<HTMLElement>(`.paged-block[data-block="${beside}"]`)
+      if (!isPaged) return false
+      // (the line of a paragraph's mark after a break holds no text: the browser goes over it)
+      if (here && !here.querySelector(`.${PAGE_MARK_LINE_CLASS}`)
+          && options.copyShowing?.(beside, down ? 0 : domText(here).length) === here) return false
+    }
+    if (!target && (beside < 0 || beside >= count())) return 'moved'      // nothing there: the caret stays
+    const land = (): Place | null => {
+      let drawn: HTMLElement | null, put: number
+      const kind = target ? null : kindDrawn(beside)
+      if (kind === 'other') beside = next(beside)
+      if (!target && kind !== 'table') {
+        const text = blockElement(beside)
+        if (!text || kindDrawn(beside) === 'other') return null
+        put = down || text.classList.contains('paged-break-only') ? 0 : domText(text).length
+        drawn = shownRoot({ block: beside, offset: put })
+      } else if (target && 'on' in target) drawn = shownRoot({ block: at.block, offset: put = target.on })
+      else {
+        let start = target?.start
+        if (start === undefined) {
+          const table = blockElement(beside)?.querySelector<HTMLTableElement>('table:not(.paged-repeated-header)')
+          const cell = table && edgeRowParagraph(table, edgeOf(table) + across, !down)
+          if (!cell) return null
+          start = domOffset(table.closest<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)!, cell, 0)
+        }
+        drawn = shownRoot({ block: target ? at.block : beside, offset: put = start })      // (the row may be on another page's copy)
+        const paragraph = drawn && paragraphAt(drawn, start)
+        if (!drawn || !paragraph) return null
+        put = offsetAt(drawn, paragraph, edgeOf(drawn) + across, !down)
+      }
+      if (!drawn) return null
+      const on = kind === 'table' || (target && 'start' in target) ? null : domPosition(drawn, put)
+      if (on) { const nearest = nearestOnLine(on.node, on.offset, edgeOf(drawn) + across); put = domOffset(drawn, nearest.node, nearest.offset) }
+      placeCaretFrom(drawn, put, extend)
+      lineGoal = { x: edgeOf(drawn) + across, node: selection.focusNode, offset: selection.focusOffset }
+      revealCaretLine()
+      return { block: target ? at.block : beside, offset: put }
+    }
+    return landWhenDrawn(land, (frame) => {
+      if (!target) { if (frame === 0) options.revealIndex(beside) }
+      else host.value!.scrollTop += (down ? 1 : -1) * host.value!.clientHeight / 2
+    }, extend)
+  }
+
+  /**
+   * Page Up / Page Down in the Pages view: line by line as Up / Down is made, up to one window's height, and the pages scroll
+   * by what the caret went (LibreOffice viewport.cxx SwView::PageDownCursor, by GetPageScrollDownOffset: the visible height);
+   * `lines` at the most (VS Code coreCommands.ts CursorMoveBasedCommand: pageSize wrapped lines).
+   */
+  function pageMoveHere(down: boolean, extend: boolean, lines: number): boolean {
+    const root = host.value
+    if (!root || !caretRoot()?.matches('.paged-block')) return false
+    const caretTop = () => {
+      const selection = hostWindow.getSelection()
+      return selection?.focusNode ? shownCaretBox(selection.focusNode, selection.focusOffset)?.top ?? null : null
+    }
+    const screen = caretTop(), from = screen === null ? null : root.scrollTop + screen
+    const moves = caretMoves
+    /**
+     * As far as the page plainly shows text, in one step: the place under the point that many lines away (LibreOffice
+     * move.cxx SwWrtShell::PushCursor: GetContentPos of the caret's point moved by the offset). Returns the lines left.
+     */
+    const goShown = (left: number): number => {
+      const selection = hostWindow.getSelection()!, drawn = caretRoot(), node = selection.focusNode
+      const body = drawn?.closest('.paged-page-body'), page = body?.getBoundingClientRect()
+      const edge = page && drawn ? shownTextEdge(drawn, page, down) : null
+      const box = node && shownCaretBox(node, selection.focusOffset)
+      if (!node || !body || !page || !box || edge === null || from === null || (!extend && !selection.isCollapsed)) return left
+      const far = from - root.scrollTop + (down ? 1 : -1) * root.clientHeight * 0.9
+      const room = down ? Math.min(edge, far) - box.bottom : box.top - Math.max(edge, far)
+      const lines = Math.min(left, Math.floor(room / box.height) - 1)
+      if (lines < 2) return left
+      const x = lineGoal && lineGoal.node === node && lineGoal.offset === selection.focusOffset ? lineGoal.x : box.left
+      const y = box.top + box.height / 2 + (down ? 1 : -1) * lines * box.height
+      // the point into the window, to be found there (the pages are scrolled to the caret at the end)
+      const view = root.getBoundingClientRect(), top = root.scrollTop
+      root.scrollTop += y - (view.top + view.height / 2)
+      const hit = hostWindow.document.caretPositionFromPoint(x, y - (root.scrollTop - top))
+      if (!hit || !body.contains(hit.offsetNode) || !placeOf(hit.offsetNode, hit.offset) || !(options.isShownAt?.(hit.offsetNode, hit.offset) ?? true)) return left
+      if (extend) selection.extend(hit.offsetNode, hit.offset)
+      else selection.collapse(hit.offsetNode, hit.offset)
+      lineGoal = { x, node: hit.offsetNode, offset: hit.offset }
+      return left - lines
+    }
+    const go = (left: number): void => {
+      let last: Element | null = null
+      for (; left > 0; left--) {
+        const page = caretRoot()?.closest('.paged-page-body') ?? null
+        if (page !== last) { last = page; left = goShown(left); if (left <= 0) break }
+        const at = caretTop()
+        if (at !== null && from !== null && Math.abs(root.scrollTop + at - from) >= root.clientHeight * 0.9) break
+        const moved = lineMoveHere(down, extend)
+        if (moved === false) hostWindow.getSelection()?.modify(extend ? 'extend' : 'move', down ? 'forward' : 'backward', 'line')
+        else if (moved === 'waiting') {
+          awaitingCaret++
+          void landing!.then(() => { awaitingCaret--; if (caretMoves === moves) go(left - 1) })
+          return
+        }
+      }
+      const at = caretTop()
+      if (at !== null && screen !== null) root.scrollTop += at - screen
+      revealCaretLine()
+    }
+    go(lines)
+    return true
   }
 
   async function editTable(start: Place, end: Place, command: FastDocViewTableCommand | { rows: number; columns: number }, fromModel = false): Promise<Place | null> {
@@ -2717,9 +2835,11 @@ export function useFastDocViewEditor(options: {
     }
     const domMove = () => {
       const selection = hostWindow.getSelection()
-      const line = move.granularity === 'line' && move.times === 1 && lineMoveHere(move.direction === 'forward', move.alter === 'extend')
+      const extend = move.alter === 'extend', down = move.direction === 'forward'
+      const line = move.granularity === 'line' && (move.times === 1 ? lineMoveHere(down, extend) : pageMoveHere(down, extend, move.times) && (awaitingCaret > 0 ? 'waiting' : 'moved'))
       if (line === 'waiting') { virtual = null; return }      // the model's caret is set where it lands
-      const isStep = move.granularity === 'character' && (move.direction === 'left' || move.direction === 'right') && caretStepHere(move.direction, move.alter === 'extend')
+      const isStep = (move.direction === 'left' || move.direction === 'right')
+        && (move.granularity === 'character' ? caretStepHere(move.direction, extend) : move.granularity === 'word' && wordMoveHere(move.direction, extend))
       if (!line && !isStep)
         for (let i = 0; i < move.times; i++) selection?.modify(move.alter, move.direction, move.granularity)
       caretOutOfLabel()
@@ -2848,8 +2968,12 @@ export function useFastDocViewEditor(options: {
         else extendToDocumentEdge(toEnd, movesBefore)
       }
       else inTurn(() => { caretToDocumentEdge(toEnd).catch((error) => console.error('[FastDocView] moving the caret to the document edge failed', error)) })
-    } else if (control && !event.shiftKey && !event.altKey && !virtual && (event.code === 'ArrowLeft' || event.code === 'ArrowRight')
-               && wordMoveHere(event.code === 'ArrowRight' ? 'right' : 'left')) {
+    } else if (control && !event.altKey && !virtual && (event.code === 'ArrowLeft' || event.code === 'ArrowRight')
+               && wordMoveHere(event.code === 'ArrowRight' ? 'right' : 'left', event.shiftKey)) {
+      event.preventDefault()
+      event.stopPropagation()
+    } else if ((event.key === 'PageUp' || event.key === 'PageDown') && !control && !event.altKey && !virtual
+               && pageMoveHere(event.key === 'PageDown', event.shiftKey, caretMoveOf(event)!.times)) {
       event.preventDefault()
       event.stopPropagation()
     } else if (event.key === 'Home' || event.key === 'End' || (control && (event.code === 'ArrowLeft' || event.code === 'ArrowRight'))) {
@@ -2884,8 +3008,8 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * Left / Right from a paragraph's edge in the Pages view. A page holds the blocks after its end too, hidden: from the
-   * first line of the next page the browser's caret goes into those, the end of a later paragraph.
+   * Left / Right in the Pages view where the text goes on in another block or on another page: a page holds the blocks after
+   * its end too, hidden, and the browser's caret goes from the page's first line into those, the end of a later paragraph.
    */
   function edgeStepHere(direction: 'left' | 'right', extend: boolean): boolean {
     const selection = hostWindow.getSelection()
@@ -2895,18 +3019,38 @@ export function useFastDocViewEditor(options: {
     const forward = (direction === 'right') !== isRtlAt(root, node)
     if (node.nodeType === Node.TEXT_NODE && (forward ? selection.focusOffset < (node as Text).data.length : selection.focusOffset > 0)) return false
     const block = rowBlock(root)
-    if (kindAt(block) !== 'paragraph') return false
+    if (kindDrawn(block) === 'other') return false
     // a break alone in its paragraph: the place after it has no line on a page, the step goes over it
     const isBreakAlone = (one: Element) => one.classList.contains('paged-break-only')
-    const offset = domOffset(root, node, selection.focusOffset)
-    if (forward ? offset < domText(root).length && !isBreakAlone(root) : offset > 0) return false
-    const beside = forward ? nextParagraph(block) : previousParagraph(block)
-    if (beside === block || beside < 0 || !isTextKind(kindAt(beside))) return false
-    const drawn = blockElement(beside)
-    if (!drawn) return false
-    const to = forward || isBreakAlone(drawn) ? 0 : domText(drawn).length
-    placeCaretFrom(options.copyShowing?.(beside, to) ?? drawn, to, extend)
-    revealCaretLine()
+    const offset = domOffset(root, node, selection.focusOffset), text = domText(root)
+    if (forward ? offset < text.length && !isBreakAlone(root) : offset > 0) {
+      // over a cell's edge to a row another page shows
+      const to = { block, offset: offset + (forward ? 1 : -1) }
+      if (!crossesCellParagraph(text.charAt(Math.min(offset, to.offset))) || shownRoot(to, root) === root) return false
+      return stepTo(() => to, extend)
+    }
+    let beside = forward ? nextParagraph(block) : previousParagraph(block)
+    if (beside === block || beside < 0) return false
+    return stepTo(() => {
+      if (kindDrawn(beside) === 'other') beside = forward ? nextParagraph(beside) : previousParagraph(beside)
+      const drawn = beside < 0 ? null : blockElement(beside)
+      return drawn && { block: beside, offset: forward || isBreakAlone(drawn) ? 0 : domText(drawn).length }
+    }, extend)
+  }
+  /** The caret (`extend`: the selection's moving end) to `place`, now or once its line is drawn. */
+  function stepTo(place: () => Place | null, extend: boolean): true {
+    const from = caretRoot()
+    const land = () => {
+      const wanted = place()
+      // (after a break alone in its paragraph no page has a line)
+      const to = wanted && blockElement(wanted.block)?.classList.contains('paged-break-only') ? { block: wanted.block, offset: 0 } : wanted
+      const root = to && shownRoot(to, from?.isConnected ? from : null)
+      if (!to || !root) return null
+      placeCaretFrom(root, to.offset, extend)
+      if (root !== from) revealCaretLine()
+      return to
+    }
+    landWhenDrawn(land, (frame) => { const to = place(); if (frame === 0 && to) options.revealIndex(to.block) }, extend)
     return true
   }
 
@@ -2921,26 +3065,31 @@ export function useFastDocViewEditor(options: {
     const forward = (direction === 'right') !== isRtlAt(root, selection.focusNode)
     if (!isBreakAtCaret(forward)) return false
     const at = domOffset(root, selection.focusNode, selection.focusOffset)
-    placeCaretFrom(root, at + (forward ? 1 : -1), extend)
-    return true
+    const to = { block: rowBlock(root.closest<HTMLElement>(BLOCK_ROW)!), offset: at + (forward ? 1 : -1) }
+    return stepTo(() => to, extend)
   }
 
-  /** A word move now (nothing queued) from the drawn caret, placed at once; false when the browser's move is kept. */
-  function wordMoveHere(direction: 'left' | 'right'): boolean {
-    const places = selectionPlaces()
-    if (!places || places[0].block !== places[1].block || places[0].offset !== places[1].offset) return false
+  /**
+   * A word move now (nothing queued) from the drawn caret or the selection's moving end (VS Code wordOperations.ts
+   * MoveWordCommand: from the position; `extend` moves the position alone); false when the browser's move is kept.
+   */
+  function wordMoveHere(direction: 'left' | 'right', extend: boolean): boolean {
+    const selection = hostWindow.getSelection()
+    const root = caretRoot()
+    const at = root && placeOf(selection!.focusNode!, selection!.focusOffset)
+    if (!at || (!extend && !selection!.isCollapsed)) return false
     // the drawn caret's text is the model's here (typing drawn and buffered included)
     // (a paragraph not read yet: as it is drawn)
-    const drawnText = (block: number) => { const root = kindAt(block) === 'paragraph' ? blockElement(block) : null; return root ? domText(root) : undefined }
+    const drawnText = (block: number) => { const drawn = kindDrawn(block) === 'paragraph' ? blockElement(block) : null; return drawn ? domText(drawn) : undefined }
     const textOf = (block: number) => typing?.block === block ? typing.text : textKnownHere(block) ?? drawnText(block)
-    const from = places[0]
-    const forward = (direction === 'right') !== placeIsRtl(from)
+    const forward = (direction === 'right') !== isRtlAt(root, selection!.focusNode!)
+    const from = forward && root.classList.contains('paged-break-only') ? { block: at.block, offset: domText(root).length } : at
     const place = forward ? wordRight(from, textOf, fastDocument.blockCount.value) : wordLeft(from, textOf)
-    const element = place && ((place.block !== from.block ? options.copyShowing?.(place.block, place.offset) : null) ?? blockElement(place.block))
-    if (!place || !element) return false
+    // the text beside not known here: never the browser's move over a page's edge (edgeStepHere)
+    if (!place) return edgeStepHere(direction, extend)
+    if (!blockElement(place.block) && !options.copyShowing) return false
     editTrail('word move', () => ({ from, to: place }))
-    placeCaret(element, place.offset)      // at once (VS Code: setCursorStates, then reveal)
-    return true
+    return stepTo(() => place, extend)      // at once (VS Code: setCursorStates, then reveal)
   }
 
   // Listened on the scroller's own element, before its viewport (capture): Home / End stay the caret's.
