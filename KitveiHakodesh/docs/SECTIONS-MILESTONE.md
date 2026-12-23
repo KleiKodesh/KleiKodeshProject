@@ -138,7 +138,7 @@ w:sectPr, which stands at that section's end".
 |---|---|---|---|---|
 | Where refused | cmd | the dialog's page break is off in frames, headers, footers and footnotes (ui/chrdlg/break.cxx:191 `CheckEnable`); after a folded heading (uibase/wrtsh/wrtsh1.cxx:190 `lcl_IsAllowed`) | not probed | refused in headers, footers, notes, text boxes |
 | A selection | cmd | deleted first, unless in a table (wrtsh1.cxx:1015 `InsertPageBreak`) | PROBE [insert-over-selection] | as LibreOffice, same undo step |
-| At the caret | cmd | the paragraph is split (`SplitNode`, DCOM:3469); at its start an empty paragraph stays before | PROBE [insert-start, insert-inside, insert-end] | as LibreOffice; the part before the caret holds the new w:sectPr |
+| At the caret | cmd | the paragraph is split (`SplitNode`, DCOM:3469); at its start an empty paragraph stays before | the same (run 51422065303, cases insert-start, insert-inside, insert-end): an empty paragraph before at a paragraph's start, an empty one after at its end | as LibreOffice; the part before the caret holds the new w:sectPr |
 | List number of the part before | cmd | taken off when that part is empty (core/docnode/ndtbl.cxx:4545 `ClearLineNumAttrs`) | PROBE [insert-list-start] | as LibreOffice |
 | In a table | cmd | nothing is split; the page style goes on the OUTERMOST table, so the break comes before the whole table (DCOM:1426 `lcl_InsAttr`, the FindTableNode loops) | PROBE [insert-in-table] | as LibreOffice, no extra line: the paragraph already before the outermost table takes the w:sectPr; a new empty one only at the document's start, after another table, or when the paragraph before already ends a section |
 | Setup after the break | cmd | the page style picked in the dialog; none picked: only a page break | the current setup on both sides (section 1) | DIFFERS: no list of page styles in a .docx, so the setup stays the same on both sides |
@@ -233,7 +233,7 @@ Whole document = every w:sectPr. One undo step each. DIFFERS from Word, should t
 sections: LibreOffice's new page style ends at the next page style.
 LibreOffice's model for "this page only" and for a selection: Insert Landscape Page (uibase/shells/textsh1.cxx:957
 `FN_INSERT_LANDSCAPE_PAGE`): a break after the selection with the old style, then one before it with the landscape style, one undo step.
-Ours for "Selected text" the same way; the landscape command itself is not planned here.
+Ours for "Selected text" the same way; the landscape command itself is the plan's last phase.
 
 ### 3.7 Columns for a selection
 
@@ -312,10 +312,12 @@ Page Number (PAGE field in the part), Page Number Format (`w:pgNumType`). New pa
 **Phase 5 - numbering per section.** Line numbers (`w:lnNumType`: read, draw in the Pages view, edit); footnote / endnote numbering
 per section (This section); chapter page numbers (chapStyle) if Word samples need them.
 
-**Phase 6 - columns per section and for a selection.** Columns per section exists (this branch: DocxSetColumns, run 50650771533 Word
+**Phase 6 - columns per section and for a selection.** First read how LibreOffice balances columns (core/layout/sectfrm.cxx). Columns per section exists (this branch: DocxSetColumns, run 50650771533 Word
 both ways, live test run 50649713292). Add "Apply to: This point forward / Selected text" (continuous breaks from phase 2), column
 breaks, and columns of their own widths drawn as Word draws them (CSS multicol cannot: needs our own column boxes in pagedFlow -
 measure first). Balancing at a continuous break checked against Word.
+
+**Phase 7 - Insert Landscape Page.** LibreOffice's own command (3.6; uibase/shells/textsh1.cxx:957): one undo step, built from phase 2 and 3.
 
 **After this milestone:** TOC / page references, page borders editing (Design tab), text direction (vertical) - stated out of scope
 until asked.
