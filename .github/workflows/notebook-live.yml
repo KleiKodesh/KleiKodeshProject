@@ -20,6 +20,14 @@ on:
         description: 'Only timings: Replace All, undo and redo on the 123,000-paragraph sample, key press to changed text'
         type: boolean
         default: false
+      only_command_speed:
+        description: "Only timings: every small command on 50,000 paragraphs beside Monaco's; one of flow-start, flow-middle, flow-end, pages-start, pages-middle, pages-end"
+        type: string
+        default: ''
+      command_speed_filter:
+        description: 'With only_command_speed: only the commands this regular expression matches, without Monaco (to look at one command)'
+        type: string
+        default: ''
       only_view_switch:
         description: 'Only: a long document switched from the Pages view to the continuous view while its pages are laid out, no blank rows'
         type: boolean
@@ -32,7 +40,7 @@ on:
 jobs:
   notebook:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.only_command_speed && 180 || 60 }}
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
@@ -67,9 +75,25 @@ jobs:
         working-directory: KitveiHakodesh/vue-frontend
         run: npx vite build
 
+      # Monaco first, on the same runner: the scenario after it sets each command beside Monaco's number
+      - name: Monaco's small commands
+        if: inputs.only_command_speed && !inputs.command_speed_filter
+        timeout-minutes: 25
+        working-directory: KitveiHakodesh/vue-frontend
+        shell: pwsh
+        env:
+          PART: ${{ inputs.only_command_speed }}
+        run: |
+          $monaco = Join-Path $env:RUNNER_TEMP 'monaco'
+          npm install --prefix $monaco monaco-editor --no-audit --no-fund --no-save | Out-Null
+          node e2e-hosted/monaco-command-speed.mjs $env:PART (Join-Path $monaco 'node_modules/monaco-editor') (Join-Path $env:RUNNER_TEMP 'monaco-command-speed.json')
+          exit $LASTEXITCODE
+
       - name: Run the notebook scenario
+        # a command of Monaco's that failed to measure fails the run, but ours are still measured
+        if: success() || (inputs.only_command_speed && !cancelled())
         # a healthy run takes 5-7 min; a hang (runs 49294997937 etc. sat 58 min) now fails fast and still uploads the log
-        timeout-minutes: ${{ inputs.repeat_check && 40 || 20 }}
+        timeout-minutes: ${{ inputs.only_command_speed && 130 || inputs.repeat_check && 40 || 20 }}
         working-directory: KitveiHakodesh/vue-frontend
         env:
           NOTEBOOK_ARTIFACTS: ${{ github.workspace }}\notebook-artifacts
@@ -77,9 +101,10 @@ jobs:
           NB_REPEAT: ${{ inputs.repeat_check }}
           VITE_KH_EDIT_TRAIL: '1'
           KH_EDIT_TIMINGS: '1'
+          COMMAND_SPEED_ONLY: ${{ inputs.command_speed_filter }}
         shell: pwsh
         run: |
-          node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_replace_speed && format('--replace-speed ../FastDocView/samples/dor-hamelaktim-shabbat.docx --profile {0}/replace.cpuprofile', runner.temp) || inputs.only_view_switch && '--view-switch' || inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
+          node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_command_speed && format('--command-speed {0} --monaco {1}/monaco-command-speed.json --profile unused', inputs.only_command_speed, runner.temp) || inputs.only_replace_speed && format('--replace-speed ../FastDocView/samples/dor-hamelaktim-shabbat.docx --profile {0}/replace.cpuprofile', runner.temp) || inputs.only_view_switch && '--view-switch' || inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
           exit $LASTEXITCODE
 
       # Monaco on the same runner, same text, same Replace All, undo, redo: its numbers beside ours
