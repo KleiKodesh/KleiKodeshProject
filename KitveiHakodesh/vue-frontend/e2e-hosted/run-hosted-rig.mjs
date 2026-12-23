@@ -78,11 +78,11 @@ const pdfGlyphDir = pdfGlyphOpt && path.resolve(pdfGlyphOpt)
 // --replace-speed <file.docx> [--find <text> --replace <text>] [--profile <file.cpuprofile>]: Replace All, undo, redo timed (replace-speed-scenario.mjs)
 const replaceSpeed = option('--replace-speed', null)
 if (flag('--replace-speed') && !replaceSpeed) throw new Error('--replace-speed needs a .docx')
-// --view-switch <file.docx>: Pages to continuous while the pages are laid out, no blank rows (view-switch-scenario.mjs)
-const viewSwitch = option('--view-switch', null)
+// --view-switch: Pages to continuous while the pages are laid out, no blank rows (view-switch-scenario.mjs)
+const viewSwitch = flag('--view-switch')
 // --semantic [--query <text>]: search by meaning as a new user meets it (semantic-scenario.mjs; the workflow lays out the library)
 const semantic = flag('--semantic')
-const noFileLaunch = semantic || !!viewSwitch || !!replaceSpeed || notebook || fileEditing || userspace || !!pdfGlyphDir
+const noFileLaunch = semantic || viewSwitch || !!replaceSpeed || notebook || fileEditing || userspace || !!pdfGlyphDir
 // --require-all: a check that could not run here (NOT-CHECKED) fails the run (CI: every check must run)
 const requireAll = flag('--require-all')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
@@ -422,7 +422,7 @@ async function runChecks(page, consoleErrors) {
 // ── main ────────────────────────────────────────────────────────────────────
 async function main() {
   if (aot) publishAotService()
-  for (const f of [...[replaceSpeed, viewSwitch].filter(Boolean).map((file) => path.resolve(file)), ...(noFileLaunch ? [] : api ? [apiPdf] : [textDoc, pictureDoc]), path.join(serviceBuildDir, 'KitveiHakodeshService.exe')])
+  for (const f of [...(replaceSpeed ? [path.resolve(replaceSpeed)] : []), ...(noFileLaunch ? [] : api ? [apiPdf] : [textDoc, pictureDoc]), path.join(serviceBuildDir, 'KitveiHakodeshService.exe')])
     if (!fs.existsSync(f)) throw new Error(`missing ${f}`)
   log(`rig folder ${root}`)
   // --host-dir <folder>: reuse a host build this rig made (the "host" folder of a --keep run)
@@ -462,7 +462,7 @@ async function main() {
   const ownFiles = fileEditing ? fileEditingScenario({ check, waitFor, root, frontendDir, dataDir: serviceBuildDir }) : null
   await attachAndRun(port, async (page, consoleErrors) => {
     if (replaceSpeed) await runReplaceSpeed({ page, check, waitFor, root, log, doc: path.resolve(replaceSpeed), find: option('--find', 'שבת'), replace: option('--replace', 'קקק'), profileTo: option('--profile', null) })
-    else if (viewSwitch) await runViewSwitch({ page, check, waitFor, root, log, doc: path.resolve(viewSwitch) })
+    else if (viewSwitch) await runViewSwitch({ page, check, waitFor, root, log })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
     else if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log })
     else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })
