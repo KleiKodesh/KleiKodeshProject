@@ -1488,6 +1488,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         editorKeysViaModelReasons: editor?.keysViaModelReasons() ?? null,
         editorRedrawWatchCost: editor?.redrawWatchCost() ?? null,
         ownEditsCameBackWhole: fastDocument.ownEditsCameBackWhole(),
+        unacknowledgedDraws: fastDocument.unacknowledgedDraws(),
       }
     },
     /** Saves the TOC's per-file state (search, expanded headings, scroll) as closing the panel does. */

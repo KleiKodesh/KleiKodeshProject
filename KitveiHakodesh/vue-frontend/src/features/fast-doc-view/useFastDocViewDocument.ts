@@ -17,6 +17,8 @@ import { acquireSharedOpen, cancelSharedOpen, summaryWithScanState, type FastDoc
 
 /** Blocks kept near the window. A window is a few dozen blocks; this is several windows. */
 export const FAST_DOC_VIEW_BLOCK_CACHE_CAPACITY = 800
+/** Ended asks of the scroller kept at most beside a running one (see windowAsks): a landing makes a few. */
+const ENDED_ASKS_KEPT = 4
 /** Largest single blocks request; a longer missing span is asked for in pieces. */
 export const FAST_DOC_VIEW_MAX_BLOCKS_PER_REQUEST = 100
 /** Blocks fetched beyond each ask, in the reader's direction (well inside the cache capacity). */
@@ -66,6 +68,29 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     shallowReactive(new Map<number, FastDocViewBlock>()),
     0.9,
   )
+
+  /**
+   * The scroller's own asks (ensureBlocks), kept in the cache like the mounted window: a landing asks for its rows BEFORE
+   * it mounts them, and until then no mounted range covers them. Another reader's store in between (the Pages view still
+   * laying out a long document, a copy) would trim them, and the rows would mount without their blocks - blank for good,
+   * since a mounted row is not asked for again. An ask is kept while it runs, answered or not; one that ended (its rows
+   * had, refused or superseded) until the scroller has mounted them: it does so in the turn the ask resolves in, or asks
+   * for the rows just before them first (blockAlignedStart) - so until none runs and that turn is over (a timer comes
+   * after it, however late). An ask that never ends keeps only its own rows and the last few beside it; an ask
+   * somewhere else (a jump) lets go of those that ended.
+   */
+  let windowAsks: { start: number; end: number; isRunning: boolean }[] = []
+  const retainedRanges = () => [...(options.retainedRanges?.() ?? []), ...windowAsks.map(({ start, end }) => [start, end] as const)]
+  function beginWindowAsk(start: number, end: number) {
+    const ask = { start, end, isRunning: true }
+    const ended = windowAsks.filter((one) => !one.isRunning && one.start <= end && one.end >= start).slice(-ENDED_ASKS_KEPT)
+    windowAsks = [...windowAsks.filter((one) => one.isRunning), ...ended, ask]
+    return ask
+  }
+  function endWindowAsk(ask: { isRunning: boolean }) {
+    ask.isRunning = false
+    setTimeout(() => { if (!windowAsks.some((one) => one.isRunning)) windowAsks = [] })
+  }
 
   const summary = shallowRef<FastDocViewSummary | null>(null)
   const blockCount = ref(0)
@@ -344,14 +369,15 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       }
     } else {
       cache.splice(change.first, change.oldLast, change.newLast, withIndex)
-      const isRenumbered = change.renumbersLists && change.newLast === change.oldLast
-      if (change.newLast !== change.oldLast || isRenumbered) markStaleFrom(change.newLast + 1)
+      // a changed count has every later block drawn again anyway
+      const renumbersFrom = change.newLast !== change.oldLast ? undefined : change.renumbersFrom ?? (change.renumbersLists ? change.newLast + 1 : undefined)
+      if (change.newLast !== change.oldLast || renumbersFrom !== undefined) markStaleFrom(renumbersFrom ?? change.newLast + 1)
       blockCount.value = held.summary.blockCount + localDelta
       for (const listener of [...spliceListeners]) listener(change.first, change.oldLast, change.newLast, change.madeBy === origin)
       refetchVersion.value++
       blocksChanged(change.first, change.oldLast, change.newLast, false, false, change.oldLast === change.newLast ? change.changedBlocks : undefined)
       // nothing after moved: only read again
-      if (isRenumbered && change.newLast + 1 < blockCount.value) blocksChanged(change.newLast + 1, blockCount.value - 1, blockCount.value - 1, false, true)
+      if (renumbersFrom !== undefined && renumbersFrom < blockCount.value) blocksChanged(renumbersFrom, blockCount.value - 1, blockCount.value - 1, false, true)
     }
     if (summary.value.blockCount !== blockCount.value)
       summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
@@ -415,7 +441,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const newLast = first + drawn.length - 1
     cache.splice(first, oldLast, newLast, withIndex)
     // fresh until the file holds the edit (its change then marks them stale): a fetch before that would bring the old blocks
-    cache.store(drawn.map((one, i) => ({ index: first + i, kind: one.kind, html: one.html, notes: [] })), [first, newLast + 1], options.retainedRanges?.() ?? [])
+    cache.store(drawn.map((one, i) => ({ index: first + i, kind: one.kind, html: one.html, notes: [] })), [first, newLast + 1], retainedRanges())
     blockCount.value += newLast - oldLast
     localDelta += newLast - oldLast
     unacknowledgedDraws++
@@ -654,7 +680,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (numberedOld) throw new FastDocViewStaleFetchError('FastDocView: numbered before an edit drawn here')
     // a block the editor holds keeps its drawing (typing drawn ahead of the file): it stays stale, fetched once let go
     const held = options.isBlockHeld
-    cache.store(held ? fetched.filter((block) => !(held(block.index) && cache.has(block.index))) : fetched, focus, options.retainedRanges?.() ?? [])
+    cache.store(held ? fetched.filter((block) => !(held(block.index) && cache.has(block.index))) : fetched, focus, retainedRanges())
     // a fetch begun before the index completed may still bring provisional blocks: those (only) are fetched again
     if (isIndexComplete.value) {
       const provisional = fetched.filter((block) => block.provisional === true).map((block) => block.index)
@@ -761,6 +787,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const generation = openGeneration
     const isGoingBack = start < lastEnsureStart
     lastEnsureStart = start
+    const ask = beginWindowAsk(start, clampedEnd)
     try {
       try {
         await fetchMissing()
@@ -794,6 +821,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         readError.value = caught
       }
       throw caught
+    } finally {
+      endWindowAsk(ask)
     }
   }
 
@@ -905,6 +934,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     isIndexComplete.value = true
     indexBuildFailed.value = false
     cache.clear()
+    windowAsks = []
     if (held) await held.release().catch(logged('useFastDocViewDocument: api.close'))
   }
 
@@ -945,6 +975,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     redrawFromFile,
     /** Own drawn edits whose change came back as the whole content (the live test). */
     ownEditsCameBackWhole: () => ownEditsCameBackWhole,
+    /** Enters / joins drawn here whose change has not come back: fetches are refused meanwhile (the live test reads it). */
+    unacknowledgedDraws: () => unacknowledgedDraws,
     refetchBlocks,
     refetchRange,
     /** Editing mode: told when another holder's edit changed the notes (the note list is read again). Returns the unsubscribe. */

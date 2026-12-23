@@ -45,6 +45,13 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
         private readonly string _databasePath;
 
+        /// <summary>The library as Otzaria's index holds it (<see cref="OtzariaLayout"/>): each line with its
+        /// footnotes laid out after it as text parts, no notes books, books in Otzaria's catalog order.</summary>
+        private readonly bool _otzariaLayout;
+        private KitveiHakodesh.SeforimDbReading.OtzariaIndex.OtzariaSeforimSource? _otzariaSource;
+        private KitveiHakodesh.SeforimDbReading.OtzariaIndex.OtzariaSeforimSource OtzariaSource =>
+            _otzariaSource ??= new KitveiHakodesh.SeforimDbReading.OtzariaIndex.OtzariaSeforimSource(_databasePath);
+
         /// <summary>The order the index lays its books out in (<see cref="SeforimDbFtsBookOrder"/>):
         /// catalog tree order, or a book order the user made the default.</summary>
         private readonly string _bookOrder;
@@ -54,7 +61,12 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// (<see cref="SeforimDbFtsCompositeCorpus"/>).</param>
         /// <param name="scanTuning">False opens the connection without the index build's bigger page cache (a
         /// long-lived reader of a few rows at a time).</param>
-        public SeforimDbFtsCorpus(string databasePath, string? bookOrder = null, bool includeNotes = true, bool scanTuning = true)
+        /// <param name="otzariaLayout">The corpus of an index of Otzaria's format (its build feed,
+        /// <c>OtzariaIndexBuilder.BookLineDocuments</c>): a line's text is the line laid out with its footnotes
+        /// (<c>OtzariaNoteLayout.LaidOutText</c>), there are no notes books, and the books follow Otzaria's catalog
+        /// order (<c>OtzariaSeforimSource.CatalogBookOrder</c>), the order the index's positions follow.</param>
+        public SeforimDbFtsCorpus(string databasePath, string? bookOrder = null, bool includeNotes = true, bool scanTuning = true,
+                                  bool otzariaLayout = false)
         {
             _databasePath = databasePath;
             _bookOrder = SeforimDbFtsBookOrder.Normalize(bookOrder);
@@ -62,7 +74,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             // line of a multi-gigabyte file in one pass, which earns a bigger page cache.
             _session = SeforimDbQueries.OpenScanSession(databasePath, scanTuning);
             _codec = _session.Codec;
-            _hasNotes = includeNotes && _session.Schema.HasLineNoteTable;
+            _otzariaLayout = otzariaLayout;
+            _hasNotes = includeNotes && !otzariaLayout && _session.Schema.HasLineNoteTable;
         }
 
         public long CountDocuments()
@@ -233,6 +246,19 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
         private (List<long> BookOrder, Dictionary<long, long> LineCounts) BooksInResultOrder()
         {
+            if (_otzariaLayout)
+            {
+                // the order Otzaria's builder numbers the positions in (OtzariaIndexBuilder.BuildFeed)
+                var counts = _session.ReadLineCountsByBook();
+                var order = new List<long>();
+                foreach (long b in OtzariaSource.CatalogBookOrder())
+                {
+                    if (SeforimDbNoteIds.IsVirtual(b)) continue;
+                    order.Add(b);
+                    if (!counts.ContainsKey(b)) counts[b] = 0;
+                }
+                return (order, counts);
+            }
             var (categories, books) = _session.ReadTreeOrderInputs();
             var treeOrder = SeforimDbBookTreeOrder.Compute(categories, books);
 
@@ -324,9 +350,20 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
         private IEnumerable<(long Id, string Text, string Title)> FetchTextChunk(List<long> ids)
         {
+            var notes = NotesOf(ids);
             foreach (var (id, content) in _session.ReadLinesByIds(ids))
-                yield return (id, DecodeForSearch(content, id), "");
+                yield return (id, LaidOut(id, DecodeForSearch(content, id), notes), "");
         }
+
+        /// <summary>Otzaria's layout: the footnote rows of these lines (null otherwise, or without notes).</summary>
+        private Dictionary<long, List<KitveiHakodesh.SeforimDbReading.OtzariaIndex.OtzariaLineNote>>? NotesOf(IReadOnlyList<long> ids) =>
+            _otzariaLayout && _session.Schema.HasLineNoteTable ? OtzariaSource.LineNoteRows(ids) : null;
+
+        /// <summary>A line's text as an index of Otzaria's format holds it: laid out with its footnotes.</summary>
+        private static string LaidOut(long id, string text,
+            Dictionary<long, List<KitveiHakodesh.SeforimDbReading.OtzariaIndex.OtzariaLineNote>>? notes) =>
+            notes != null && notes.TryGetValue(id, out var rows)
+                ? KitveiHakodesh.SeforimDbReading.OtzariaIndex.OtzariaNoteLayout.LaidOutText(text, rows) : text;
 
         /// <summary>
         /// The placement (book id, lineIndex) of each line, no text - what the
@@ -420,8 +457,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
         private IEnumerable<(long Id, string Text, FtsDocumentPlacement Placement)> FetchPlacedChunk(List<long> ids)
         {
+            var notes = NotesOf(ids);
             foreach (var (id, content, bookId, lineIndex) in _session.ReadPlacedLinesByIds(ids))
-                yield return (id, DecodeForSearch(content, id), new FtsDocumentPlacement(bookId: bookId, lineIndex: lineIndex));
+                yield return (id, LaidOut(id, DecodeForSearch(content, id), notes), new FtsDocumentPlacement(bookId: bookId, lineIndex: lineIndex));
         }
 
         /// <summary>How many lines per side a SHORT snippet's context reaches (same book only).
@@ -472,6 +510,14 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 int plainCount = Math.Min(perStatement, plain.Count - p);
                 int shortCount = Math.Min(perStatement - plainCount, shortIds.Count - q);
                 var rows = _session.ReadSnippetLines(plain, p, plainCount, shortIds, q, shortCount, SnippetNeighbourLineRadius);
+                Dictionary<long, List<KitveiHakodesh.SeforimDbReading.OtzariaIndex.OtzariaLineNote>>? notes = null;
+                if (_otzariaLayout)
+                {
+                    var own = new List<long>(plainCount + shortCount);
+                    for (int k = 0; k < plainCount; k++) own.Add(plain[p + k]);
+                    for (int k = 0; k < shortCount; k++) own.Add(shortIds[q + k]);
+                    notes = NotesOf(own);
+                }
                 p += plainCount;
                 q += shortCount;
 
@@ -482,7 +528,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     string text = delta == 0
                         ? DecodeForSearch(content, id, unreadable, alwaysLenient: true)
                         : DecodeForSearch(content, -1, null, alwaysLenient: true);
-                    if (delta == 0) { texts[id] = text; continue; }
+                    // Otzaria's layout: the line with its footnotes, part breaks shown as spaces (offsets hold)
+                    if (delta == 0) { texts[id] = notes == null ? text : SeforimDbFtsSearcher.ShownText(LaidOut(id, text, notes)); continue; }
                     if (text.Length == 0) continue;   // empty neighbours are skipped, not joined
                     var side = delta < 0 ? before : after;
                     if (!side.TryGetValue(id, out var parts)) side[id] = parts = new SortedList<int, string>();
@@ -651,7 +698,11 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
         /// <summary>Releases the codec (megabytes of zstd dictionary) and the connection, with
         /// the standard read pragmas put back on the pooled handle (ScanSession.Dispose).</summary>
-        public void Dispose() => _session.Dispose();
+        public void Dispose()
+        {
+            _session.Dispose();
+            _otzariaSource?.Dispose();
+        }
     }
 
     /// <summary>One matched line's same-book neighbours: each side's joined text and the ids
