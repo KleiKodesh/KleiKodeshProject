@@ -91,6 +91,8 @@ export interface FastDocViewBlock {
   /** Drawn before the index was final with something only the final index knows (an .odt connector
    * glued to shapes in other blocks): fetched again once the index is complete. */
   provisional?: boolean
+  /** Which reading this is, numbered by the page as it takes the block in (kept when the block is only renumbered). */
+  reading?: number
 }
 
 /** What `fastDocViewScan` returns: the index state after one more building step. */

@@ -28,6 +28,7 @@ import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
+import { markBrowserDrawn, setComposingRoot } from './fastDocViewBrowserDrawn'
 import { drawnLooksOf, firstTextInSelectionOf } from './fastDocViewSelectionLooks'
 import { typedServiceError } from '@/webview-host/serviceClient'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
@@ -3139,6 +3140,19 @@ export function useFastDocViewEditor(options: {
   // VS Code sets the cursor from the mouse explicitly: a click or touch puts the caret where it lands, queued keys follow it
   useEventListener(host, 'pointerdown', () => { selectionActs++; userMovedCaret() })
   useEventListener(host, 'beforeinput', onBeforeInput as (event: Event) => void)
+  // The rows an input changes: those of its ranges and of the caret it leaves (a drop's text is not where the caret was).
+  let inputRoots: Element[] = []
+  const rootOfNode = (node: Node | null | undefined) => (node ? elementOfNode(node)?.closest(ROOT_SELECTOR) ?? null : null)
+  useEventListener(host, 'beforeinput', (event: InputEvent) => {
+    inputRoots = event.getTargetRanges().flatMap((range) => [rootOfNode(range.startContainer), rootOfNode(range.endContainer)]).filter((root) => root !== null)
+  }, { capture: true })
+  useEventListener(host, 'input', () => {
+    const caret = rootOfNode(hostWindow.getSelection()?.focusNode)
+    for (const root of caret ? [...inputRoots, caret] : inputRoots) markBrowserDrawn(root)
+    inputRoots = []
+  }, { capture: true })
+  useEventListener(host, 'compositionstart', () => setComposingRoot(rootOfNode(hostWindow.getSelection()?.focusNode)), { capture: true })
+  useEventListener(host, 'compositionend', () => setComposingRoot(null), { capture: true })
   useEventListener(host, 'input', onInput)
   useEventListener(host, 'compositionstart', onCompositionStart)
   useEventListener(host, 'compositionend', onCompositionEnd as (event: Event) => void)

@@ -402,6 +402,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     blocksChanged(first, last, last, false, true)
   }
 
+  /** Readings of blocks taken in so far (FastDocViewBlock.reading). */
+  let readings = 0
   const withIndex = (block: FastDocViewBlock, index: number): FastDocViewBlock => ({ ...block, index })
 
   /**
@@ -415,7 +417,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const newLast = first + drawn.length - 1
     cache.splice(first, oldLast, newLast, withIndex)
     // fresh until the file holds the edit (its change then marks them stale): a fetch before that would bring the old blocks
-    cache.store(drawn.map((one, i) => ({ index: first + i, kind: one.kind, html: one.html, notes: [] })), [first, newLast + 1], options.retainedRanges?.() ?? [])
+    cache.store(drawn.map((one, i) => ({ index: first + i, kind: one.kind, html: one.html, notes: [], reading: ++readings })), [first, newLast + 1], options.retainedRanges?.() ?? [])
     blockCount.value += newLast - oldLast
     localDelta += newLast - oldLast
     unacknowledgedDraws++
@@ -654,7 +656,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (numberedOld) throw new FastDocViewStaleFetchError('FastDocView: numbered before an edit drawn here')
     // a block the editor holds keeps its drawing (typing drawn ahead of the file): it stays stale, fetched once let go
     const held = options.isBlockHeld
-    cache.store(held ? fetched.filter((block) => !(held(block.index) && cache.has(block.index))) : fetched, focus, options.retainedRanges?.() ?? [])
+    const taken = held ? fetched.filter((block) => !(held(block.index) && cache.has(block.index))) : fetched
+    cache.store(taken.map((block) => ({ ...block, reading: ++readings })), focus, options.retainedRanges?.() ?? [])
     // a fetch begun before the index completed may still bring provisional blocks: those (only) are fetched again
     if (isIndexComplete.value) {
       const provisional = fetched.filter((block) => block.provisional === true).map((block) => block.index)

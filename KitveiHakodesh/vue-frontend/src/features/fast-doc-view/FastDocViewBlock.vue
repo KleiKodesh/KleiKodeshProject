@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onBeforeUpdate, onUpdated, ref, type StyleValue } from 'vue'
-import { domOffset, placeCaret } from '@/features/notebooks/notebookDomText'
+import { onBeforeUpdate, onUpdated, ref, watch, type StyleValue } from 'vue'
+import { domOffset, domPosition, placeCaret } from '@/features/notebooks/notebookDomText'
 import { vFastDocViewFontwork } from './fastDocViewFontwork'
 import { vFastDocViewShapeText } from './fastDocViewShapeText'
 import { vFastDocViewMath } from './fastDocViewMath'
 import { vFastDocViewTabs } from './fastDocViewTabs'
 import { FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE } from './fastDocViewEditableParts'
+import { clearBrowserDrawn, mustDrawAnew } from './fastDocViewBrowserDrawn'
 
 /**
  * One FastDocView block as the reader draws it: its column (the section's text width) and its text
@@ -16,37 +17,57 @@ import { FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE } from './fastDocViewEditableParts'
  */
 const props = defineProps<{
   html: string
+  /** Which reading of the block `html` is (FastDocViewBlock.reading). */
+  reading?: number
   columnStyle?: StyleValue
   textStyle?: StyleValue
   editable?: boolean
 }>()
 
-// Editing: a block drawn again from the file (after typing is saved) replaces its text nodes, which would put the
-// caret back at the paragraph's start - the caret inside it is kept at the same text offset.
 const textRoot = ref<HTMLElement | null>(null)
-let caretOffset: number | null = null
+
+// A row the browser drew into, its block read again with the very HTML it was rendered from (an undo or a refusal before the
+// typing was ever read): v-html sees no change and would leave the browser's drawing - the element is made anew.
+const drawing = ref(0)
+watch([() => props.html, () => props.reading], ([html], [renderedHtml]) => {
+  const root = textRoot.value
+  if (!root) return
+  if (html !== renderedHtml) clearBrowserDrawn(root)      // v-html replaces the row's nodes
+  else if (mustDrawAnew(root)) drawing.value++
+})
+
+// Editing: a block drawn again from the file replaces its text nodes, which would put the caret back at the paragraph's
+// start - the selection's ends inside it are kept at the same text offsets.
+interface End { node: Node; offset: number; inText: number | null }
+let ends: { anchor: End; focus: End } | null = null
+const endAt = (root: Element, node: Node, offset: number): End => ({ node, offset, inText: root.contains(node) ? domOffset(root, node, offset) : null })
 onBeforeUpdate(() => {
-  caretOffset = null
+  ends = null
   const root = textRoot.value
   if (!props.editable || !root) return
   const selection = root.ownerDocument.defaultView?.getSelection()
-  if (!selection?.isCollapsed || !selection.focusNode || !root.contains(selection.focusNode)) return
-  caretOffset = domOffset(root, selection.focusNode, selection.focusOffset)
+  if (!selection?.anchorNode || !selection.focusNode) return
+  const anchor = endAt(root, selection.anchorNode, selection.anchorOffset), focus = endAt(root, selection.focusNode, selection.focusOffset)
+  if (anchor.inText !== null || focus.inText !== null) ends = { anchor, focus }
 })
 onUpdated(() => {
-  if (caretOffset === null || !textRoot.value) return
+  const kept = ends
+  ends = null
   const root = textRoot.value
-  const selection = root.ownerDocument.defaultView?.getSelection()
-  // only when the redraw took the caret away (the selection left this paragraph's new nodes)
-  if (selection?.focusNode && root.contains(selection.focusNode) && domOffset(root, selection.focusNode, selection.focusOffset) === caretOffset) return
-  placeCaret(root, caretOffset)
-  caretOffset = null
+  const selection = root?.ownerDocument.defaultView?.getSelection()
+  if (!kept || !root || !selection) return
+  // only when the redraw took an end away (its nodes are gone)
+  if ([kept.anchor, kept.focus].every((end) => end.inText === null || root.contains(end.node))) return
+  if (kept.anchor.inText === kept.focus.inText) { placeCaret(root, kept.focus.inText!); return }
+  const place = (end: End) => end.inText === null ? end : domPosition(root, end.inText) ?? { node: root, offset: root.childNodes.length }
+  const anchor = place(kept.anchor), focus = place(kept.focus)
+  if (anchor.node.isConnected && focus.node.isConnected) selection.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset)
 })
 </script>
 
 <template>
   <div class="reading-column-line fast-doc-view-block" :style="columnStyle">
-    <div ref="textRoot" v-fast-doc-view-tabs v-fast-doc-view-fontwork v-fast-doc-view-shape-text v-fast-doc-view-math class="fast-doc-view-block-text word-document" :class="{ editable }" :style="textStyle" :[FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE]="editable ? '' : undefined" v-html="html" />
+    <div ref="textRoot" :key="drawing" v-fast-doc-view-tabs v-fast-doc-view-fontwork v-fast-doc-view-shape-text v-fast-doc-view-math class="fast-doc-view-block-text word-document" :class="{ editable }" :style="textStyle" :[FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE]="editable ? '' : undefined" v-html="html" />
   </div>
 </template>
 
