@@ -3,14 +3,15 @@
  * (useFastDocViewEditor). Typing and deleting inside one paragraph is drawn by the browser and sent as one edit when typing
  * pauses; everything else (Enter, a delete over paragraphs, a paste, a format, undo) is an edit the service makes, the note
  * drawn from the file after it - keys typed meanwhile wait their turn. A place is a paragraph of the note and an offset in
- * the text the service counts (notebookDomText); the note's own number has no length and is never typed into or before.
+ * the text the service counts (notebookDomText); the note's own number has no length and is never typed into or before. A field
+ * is one character of it, deleted whole.
  */
 import { onScopeDispose, ref, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import { domOffset, domText, placeCaret } from '@/features/notebooks/notebookDomText'
+import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR } from './fastDocViewEditableParts'
 import { changeCaret, notePasteEdits, noteTextChange, type NotePlace } from './fastDocViewNoteText'
@@ -18,7 +19,7 @@ import { drawnLooksOf, firstTextInSelectionOf } from './fastDocViewSelectionLook
 import { layoutTabs, PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { deleteWordLeftFrom, deleteWordRightTo } from './fastDocViewWordOperations'
 
-/** The note as the service has it; a paragraph null: it is not typed into (a field's code, a tracked change). */
+/** The note as the service has it; a paragraph null: it is not typed into (a tracked change, an end of a field over paragraphs). */
 export interface NoteContent { html: string; paragraphs: (string | null)[] }
 /** The paragraphs' texts; one not typed into has none. */
 const textsIn = (content: NoteContent) => content.paragraphs.map((text) => text ?? '')
@@ -56,7 +57,7 @@ export function useFastDocViewNoteField(options: {
   /** The note's HTML as last read; typing of its own sent since: its text is another by now. */
   let knownHtml = options.content.html
   let isTypedSince = false
-  /** Paragraphs not typed into: their drawing is not their text (a field's result, a link). */
+  /** Paragraphs not typed into: null in the service's texts, or their drawing is not their text. */
   const lockedText = new Map<Element, string>()
   let selection: NoteRange = endOfNote()
   let hasUnsent = false
@@ -68,6 +69,8 @@ export function useFastDocViewNoteField(options: {
   let isComposing = false
   /** What the composition stands in place of. */
   let composedOver: NoteRange | null = null
+  /** It began beside a field or at a link's edge. */
+  let isComposedAtEdge = false
   /** The composition began while an edit was under way: its text is typed anew once the note is drawn from the file. */
   let isComposedOverEdit = false
   let compositionDone: () => void = () => {}
@@ -350,6 +353,18 @@ export function useFastDocViewNoteField(options: {
     typeInFile(type, data, range)
   }
 
+  /**
+   * Text typed over [start, end) from the drawn place (node, offset) stands beside a field or meets a link's edge: which of the two
+   * looks it takes, and that it is outside the link, the service decides.
+   */
+  function isAtEdge([start, end]: NoteRange, node: Node, offset: number): boolean {
+    const paragraph = drawnParagraphs()[start.paragraph]
+    if (paragraph?.nodeType !== Node.ELEMENT_NODE) return false
+    const text = textOf(paragraph)
+    return text[start.offset - 1] === FIELD_CHARACTER || text[end.offset] === FIELD_CHARACTER
+      || meetsLinkEdge(paragraph as Element, node, offset, start.offset, end.offset)
+  }
+
   /** Typing inside one paragraph's text, away from the note's number and from drawn parts, the paragraph not left empty. */
   function isDrawnByBrowser(type: string, [start, end]: NoteRange, target: StaticRange | undefined): boolean {
     const isInsert = type === 'insertText'
@@ -358,7 +373,7 @@ export function useFastDocViewNoteField(options: {
     if (paragraph?.nodeType !== Node.ELEMENT_NODE) return false
     const length = textOf(paragraph).length
     if (length === 0 || (start.offset === 0 && (paragraph as Element).querySelector('.note-mark'))) return false
-    if (isInsert && caretFormatAt(start)) return false
+    if (isInsert && (caretFormatAt(start) || isAtEdge([start, end], target.startContainer, target.startOffset))) return false
     if (!isInsert && (start.offset === end.offset || end.offset - start.offset >= length)) return false
     if (start.offset === end.offset) return true
     const range = hostWindow.document.createRange()
@@ -381,6 +396,8 @@ export function useFastDocViewNoteField(options: {
     isComposing = true
     isComposedOverEdit = isBusy
     composedOver = readSelection()
+    const at = hostWindow.getSelection()?.rangeCount ? hostWindow.getSelection()!.getRangeAt(0) : null
+    isComposedAtEdge = !!at && !!composedOver && composedOver[0].paragraph === composedOver[1].paragraph && isAtEdge(composedOver, at.startContainer, at.startOffset)
     composed = new Promise((resolve) => { compositionDone = resolve })
   }
   /** The IME's text where it was begun (the texts alone do not tell which of two equal letters is new); null: the drawing is not that. */
@@ -413,8 +430,8 @@ export function useFastDocViewNoteField(options: {
       const pending = caretFormatAt(start)
       const wasEmpty = !texts[change.block]
       texts = now
-      // typed where the browser may have put it beside the note's number, over paragraphs, or in a pending format: drawn from the file
-      if (pending || change.offset === 0 || wasEmpty || change.lines.length > 1 || change.endBlock !== change.block)
+      // typed where the browser may have put it beside the note's number or a field, in a link, over paragraphs, or in a pending format: drawn from the file
+      if (pending || isComposedAtEdge || change.offset === 0 || wasEmpty || change.lines.length > 1 || change.endBlock !== change.block)
         void drawAgain(async () => {
           await options.send([change, ...(pending && change.lines.length === 1 ? [formatEdit([start, caret], pending.format, pending.clear)] : [])])
           return [caret, caret]

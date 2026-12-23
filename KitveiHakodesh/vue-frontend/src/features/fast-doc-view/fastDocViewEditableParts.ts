@@ -14,6 +14,9 @@ export const GHOST_TEXT_CLASS = 'fast-doc-view-ghost-text'
 /** A page or column break of a .docx (w:br w:type="page" / "column"): drawn, never entered, one '\n' of the text (notebookDomText.ts lockedText). */
 export const FAST_DOC_VIEW_BREAK_SELECTOR = '.page-break, .column-break'
 
+/** Around a field of an edited note that is one character of its text (the library's DocxNoteFields.DrawnClass). */
+export const FAST_DOC_VIEW_FIELD_CLASS = 'field-object'
+
 /** The empty line a page draws for a paragraph mark that stands after a break (pagedFlow.ts markLine): the page's, never text. */
 export const PAGE_MARK_LINE_CLASS = 'paged-mark-line'
 /** The line of a paragraph's own mark: not the ones a page draws before a break without text (pagedFlow.ts markBreaksWithoutText). */
@@ -32,6 +35,7 @@ export function removePageDrawing(copy: Element): void {
  * pictures, shapes, charts, math, form controls, breaks. In editable text the caret never enters them.
  */
 export const FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR = [
+  // (a note's field is one of these: FAST_DOC_VIEW_FIELD_CLASS)
   '[data-field]', '[class^="field-"]', '[class*=" field-"]',
   '.note-reference', '.note-mark', '.footnote-marker', '.list-marker', '.te-label', '.tab', '.toc-leader',
   'img', 'svg', '.word-picture', '.word-shape', '.word-chart', '.word-art', '[data-fontwork]', '[data-autogrow]',

@@ -6,13 +6,16 @@
  * Parts drawn, not typed (contenteditable="false", fastDocViewEditableParts: list labels, fields, note marks, pictures)
  * are not the paragraph's text and are skipped - except a tab's span, which is the tab character itself, and a page or
  * column break, which is one '\n' as a <br> is (every w:br is one character of the service's text, DocxRunEditor.Segments).
+ * A field of an edited note is one character too, U+FFFC, whatever it shows (the service's DocxNoteFields.FieldCharacter).
  *
  * A table's text is its cell paragraphs' texts in the order they are drawn, with one character between two of them:
  * PARAGRAPH_MARK inside one cell, CELL_MARK from a cell to the next (the service's DocxTableText counts the same).
  */
 
-import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, PAGE_MARK_LINE_CLASS, removePageDrawing } from '@/features/fast-doc-view/fastDocViewEditableParts'
+import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_FIELD_CLASS, PAGE_MARK_LINE_CLASS, removePageDrawing } from '@/features/fast-doc-view/fastDocViewEditableParts'
 
+/** A field of an edited note, in the service's text (LibreOffice's CH_TXTATR_BREAKWORD). */
+export const FIELD_CHARACTER = '\uFFFC'
 /** Between two paragraphs of one table cell. */
 export const PARAGRAPH_MARK = '\r'
 /** Between the last paragraph of a table cell and the first of the next (a nested table's cells too). */
@@ -47,7 +50,7 @@ function cellParagraphs(node: Node): Element[] {
 }
 
 /**
- * A locked (drawn-only) element's share of the text ('' for most; a tab span is its tab, a page or column break its '\n'),
+ * A locked (drawn-only) element's share of the text ('' for most; a tab span is its tab, a page or column break its '\n', a note's field its one character),
  * or null for any other node.
  * A drawn-only part counts as locked by what it is, not only by its contenteditable="false": a copy drawn without the
  * lock (a Pages-view block drawn from the typed HTML, a paragraph half split by an Enter) must not count a note mark's
@@ -57,7 +60,7 @@ function lockedText(node: Node): string | null {
   if (node.nodeType !== Node.ELEMENT_NODE) return null
   const element = node as Element
   if (element.getAttribute('contenteditable') !== 'false' && !element.matches(FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)) return null
-  return element.classList.contains('tab-space') ? '\t' : element.matches(FAST_DOC_VIEW_BREAK_SELECTOR) ? '\n' : ''
+  return element.classList.contains(FAST_DOC_VIEW_FIELD_CLASS) ? FIELD_CHARACTER : element.classList.contains('tab-space') ? '\t' : element.matches(FAST_DOC_VIEW_BREAK_SELECTOR) ? '\n' : ''
 }
 
 /** Elements the drawing adds that are not the paragraph's own text (list labels, note marks are text too, so they fail the check). */
