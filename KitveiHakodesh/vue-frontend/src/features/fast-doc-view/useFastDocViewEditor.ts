@@ -3084,7 +3084,9 @@ export function useFastDocViewEditor(options: {
       const root = to && shownRoot(to, from?.isConnected ? from : null)
       if (!to || !root) return null
       placeCaretFrom(root, to.offset, extend)
-      if (root !== from) revealCaretLine()
+      // always: the caret may have been scrolled away since the last key (VS Code reveals after every move: wordOperations.ts
+      // MoveWordCommand.runEditorCommand revealPosition, coreCommands.ts CursorMoveImpl revealAllCursors)
+      revealCaretLine()
       return to
     }
     landWhenDrawn(land, (frame) => { const to = place(); if (frame === 0 && to) options.revealIndex(to.block) }, extend)
