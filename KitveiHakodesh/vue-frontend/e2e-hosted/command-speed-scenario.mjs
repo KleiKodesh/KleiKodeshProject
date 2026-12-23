@@ -233,6 +233,12 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   const scrollTo = async (block) => {
     await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), block)
     await waitFor(`block ${block} drawn`, () => page.evaluate((b) => window.__speedMeter.rows().some((row) => row.index === b), block), 15_000)
+    // the Pages view's jump shows the block's page from its top: the block itself brought up, as the reader who edits it sees it
+    if (view === 'pages' && await pages()) {
+      await page.evaluate((b) => window.__speedMeter.rows().find((row) => row.index === b)?.text.scrollIntoView({ block: 'start' }), block)
+      await page.waitForTimeout(300)
+      await waitFor(`block ${block} still drawn`, () => page.evaluate((b) => window.__speedMeter.rows().some((row) => row.index === b), block), 15_000)
+    }
   }
 
   let opened = false
@@ -390,7 +396,14 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   /** After a command that failed: whatever it left in the document undone in the file (every timed round undoes its own), and all read again. */
   const cleaned = async (blocks) => {
     if (view === 'pages') await showPages(false)
-    for (let i = 0; i < 30; i++) if ((await page.evaluate(() => window.__fastDocViewTest.serviceEdit({ action: 'undo' }))).error) break
+    await page.keyboard.press('Escape')
+    await page.evaluate((range) => Object.assign(window.__speedMeter, { window: range, onScreen: false }), [base - 1, base + 7])
+    await scrollTo(base - 1)
+    await page.evaluate(() => window.__speedMeter.focusText())
+    const undoButton = page.locator('[data-test="ribbon-undo"]').first()
+    for (let i = 0; i < 40 && await undoButton.isEnabled(); i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(250) }
+    if (await undoButton.isEnabled()) throw new Error('the document could not be put back: 40 undos were not enough')
+    // what was undone in the file alone (afterPagesRound's restore) is read again
     await page.evaluate(() => window.__fastDocViewTest.reloadAll())
     await waitFor('the document as it was', async () => (await state()).blockCount === blocks, 30_000)
     await scrollTo(base - 1)
@@ -398,10 +411,12 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
     if (view === 'pages') await showPages(true)
   }
 
+  const { blockCount } = await state()
   if (view === 'pages') {
     await check(`command speed ${part}: the text's own keys`, async () => {
       const routes = () => page.evaluate(() => window.__khTest.tabStore.tabs.map((one) => one.route))
       const before = await routes(), blocks = (await state()).blockCount
+      await page.evaluate((range) => Object.assign(window.__speedMeter, { window: range, onScreen: false }), [base - 1, base + 7])
       await select('word')
       await page.keyboard.press('Control+u')
       await page.waitForTimeout(1500)
@@ -479,7 +494,8 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   for (const { command, scope, how } of jobs) {
     const name = `${command.id} / ${scope}${view === 'pages' && how === 'undo' ? ' (undo, redo)' : ''}`
     await check(`command speed ${part}: ${name}`, async () => {
-      const blocks = (await state()).blockCount
+      if ((await pages() !== null) !== (view === 'pages')) await showPages(view === 'pages')      // a failure before left the other view
+      if ((await pages() !== null) !== (view === 'pages')) throw new Error(`not the ${view} view`)
       let timed
       try { timed = await run(command, scope, ROUNDS, how) } catch (error) {
         failures.push(`${name}: ${error.message.split('\n')[0]}`)
@@ -492,7 +508,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
           await waitFor('the document shown again', async () => (await state())?.isIndexComplete, 60_000)
           await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), view === 'pages')
         }
-        await cleaned(blocks)
+        await cleaned(blockCount)
         throw new Error(`not measured: ${error.message}`)
       }
       const told = [], shown = []
