@@ -43,6 +43,8 @@ export interface FastDocViewEditResult {
   hasListItem?: boolean
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
   noteVersion?: number
+  /** 'text': the paragraph is no heading and was none: the outline holds, it is not read again */
+  outlineKept?: boolean
   /** 'insertNote': the new reference's place among the paragraph's note references (typed there) */
   noteOrdinal?: number
 }

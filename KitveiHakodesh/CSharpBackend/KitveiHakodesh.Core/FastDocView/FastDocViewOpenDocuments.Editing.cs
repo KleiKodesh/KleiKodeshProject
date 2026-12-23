@@ -455,6 +455,8 @@ public sealed class FastDocViewEditResult
     public bool HasListItem { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
     public int NoteVersion { get; set; }
+    /// <summary>"text": the paragraph is no heading and was none, so the page's outline holds and is not read again (a letter only moves its own length).</summary>
+    public bool OutlineKept { get; set; }
     /// <summary>"insertNote": the new reference's place among the paragraph's note references (the note editor opens on it); else -1.</summary>
     public int NoteOrdinal { get; set; } = -1;
 }
@@ -708,7 +710,7 @@ public sealed partial class FastDocViewOpenDocuments
             DocxWindowedDocument docx = Editable(document);
             int caret = -1;
             DocxUndoneChange? undone = null;      // an undo / redo: what its steps changed, together where they touch
-            bool recovered = false, dropped = false;
+            bool recovered = false, dropped = false, outlineKept = false;
             DocxEditOutcome outcome = default;
             // the timing log only: whether a one-step undo / redo takes back a Replace All, and the block count before it
             bool replaceStep = LogsEditTimings && (args.Action is "replacePlain" or "replaceEach"
@@ -733,7 +735,9 @@ public sealed partial class FastDocViewOpenDocuments
                     // a caret format (Word: Bold pressed at a caret): the typed text gets it in the same edit
                     // (the Font group's run properties too: strike, sub/superscript, underline style, font)
                     DocxRunFormat? typedFormat = CaretFormatOf(args);
+                    outlineKept = !docx.IsHeadingBlock(args.Block);
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat));
+                    outlineKept = outlineKept && !docx.IsHeadingBlock(args.Block);
                     caret = args.Block;
                     break;
                 case "replace":
@@ -926,7 +930,7 @@ public sealed partial class FastDocViewOpenDocuments
                     RenumbersFrom = change.RenumbersFrom, IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
                 }).ToArray() : null,
                 HasListItem = outcome.HasListItem,
-                NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
+                OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
         if (flushed is not null)

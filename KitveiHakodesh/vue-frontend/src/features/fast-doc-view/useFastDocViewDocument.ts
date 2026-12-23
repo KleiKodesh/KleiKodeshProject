@@ -280,7 +280,9 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   /** Outline loads: only the latest one's answer is taken. */
   let outlineToken = 0
   /** The outline asked again a moment after content changes stop (typing changes headings' text, not each key's worth). */
+  let isOutlineDue = false
   const loadOutlineSoon = useDebounceFn(() => {
+    isOutlineDue = false
     if (summary.value) void loadOutline(summary.value.documentId, openGeneration)
   }, 500)
 
@@ -382,6 +384,10 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     }
     if (summary.value.blockCount !== blockCount.value)
       summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
+    // typing in a paragraph that is no heading: the headings hold, and one length a letter off moves no scroll bar - both lists were read again
+    // after each pause in typing (VS Code reads nothing whole: textModel.ts _doApplyEdits tells the changed lines). One due already waits on, as before.
+    if (change.kind === 'blocks' && change.outlineKept && !isOutlineDue) return
+    isOutlineDue = true
     loadOutlineSoon().catch((error) => console.error('[FastDocView] loading the outline after an edit failed', error))
   }
 
