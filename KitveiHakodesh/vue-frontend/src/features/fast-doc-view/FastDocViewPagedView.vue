@@ -340,6 +340,8 @@ defineExpose({
   topBlock: () => host.value?.topBlock() ?? props.initialBlock,
   hostElement: () => host.value?.hostElement() ?? null,
   state: () => host.value?.state(),
+  /** The paginator itself, for the work-count check. */
+  view: () => host.value?.view() ?? null,
   /** Blocks [first, last] read again, the count unchanged: the shown pages laid out again now, the others when shown. */
   blocksRefetched: (first: number, last: number) => host.value?.blocksRefetched(first, last) ?? Promise.resolve(),
   /** Blocks changed in place, the count kept ([first, last] pairs): only those laid out again, the shown pages now, the rest when idle. */

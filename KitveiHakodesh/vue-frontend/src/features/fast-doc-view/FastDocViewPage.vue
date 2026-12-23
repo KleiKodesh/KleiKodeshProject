@@ -1490,6 +1490,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     scrollToBlock: (index: number) => pagesView.value ? pagedView.value?.jumpToBlock(index) : windowedScroller.value?.scrollToIndex(index),
     /** The Pages view's own state (pages measured, regions, timings); null in the continuous view. */
     pagesState: () => pagedView.value?.state() ?? null,
+    /** The parts whose work the check "a small change costs a small change" counts (e2e-hosted/work-count-meter.mjs). */
+    workParts: () => ({ document: fastDocument, paged: pagedView.value?.view() ?? null, editor, save: () => props.editing?.save() }),
     /** The notes pane's sync toggle (the toolbar button's state). */
     setNotesSync: (on: boolean) => { notesSync.value = on },
     setZoom,

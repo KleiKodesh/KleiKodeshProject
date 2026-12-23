@@ -509,6 +509,8 @@ function dropThumbnails(changed: { fromPage: number; toPage: number } | null | u
 const dirtyMeasured = (changed: Promise<{ fromPage: number; toPage: number } | null>) => { void changed.then((result) => { dropThumbnails(result); reportPage() }) }
 
 defineExpose({
+  /** The paginator itself: the work-count check (e2e-hosted/work-count-meter.mjs) counts what its parts do. */
+  view: () => view.value,
   /** Shows block `block` at the top (the TOC, search, links, line and section steps). */
   jumpToBlock: (block: number) => view.value?.jumpToBlock(block).catch(logged('PagedViewHost: jumpToBlock')),
   /** A search step: the current match shown, its mark centred. */
