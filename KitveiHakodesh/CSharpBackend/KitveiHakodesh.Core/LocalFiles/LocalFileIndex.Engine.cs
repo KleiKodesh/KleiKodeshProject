@@ -12,7 +12,7 @@ namespace KitveiHakodesh.Core.LocalFiles
     {
         /// <summary>The engine index's document format (the payload of every commit). A different
         /// or missing stamp starts the index over, as the Lucene format file did.</summary>
-        internal const string EngineIndexFormatVersion = "9";   // 9: the "parent" term (a folder's own files in one term lookup)
+        internal const string EngineIndexFormatVersion = "10";   // 10: recrawl once, earlier journal catch-ups lost new and renamed files
         internal const string EnginePayloadPrefix = "local-files-format=";
         internal static string EnginePayload => EnginePayloadPrefix + EngineIndexFormatVersion;
 
