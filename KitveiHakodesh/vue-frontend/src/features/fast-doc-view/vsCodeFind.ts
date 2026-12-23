@@ -9,7 +9,6 @@
  * The service searches by the same rules (FastDocView DocxTextFind.cs) and is what a notebook's find asks; what is matched here is an expression
  * with a line end in it, one .NET's engine cannot be made to read alike, and a single paragraph. Not VS Code's: what a word is (vsCodeFindWords.ts).
  */
-import { USUAL_WORD_SEPARATORS } from './fastDocViewWordOperations'
 import { withWordsWritten } from './vsCodeFindWords'
 
 /** What the find box holds, with its toggles. */
@@ -96,16 +95,17 @@ export function regexError(options: VsCodeFindOptions): string | null {
   }
 }
 
-/** The default editor.wordSeparators, the whitespace class (space, tab) and the line ends. */
-const SEPARATORS = new Set([...USUAL_WORD_SEPARATORS, ' ', '\t', '\r', '\n'])
-const isSeparatorAt = (text: string, at: number) => SEPARATORS.has(text.charAt(at))
+/**
+ * What parts words for the Whole word box: LibreOffice's rule (i18npool textsearch.cxx TextSearch::IsDelimiter, cclass_unicode.cxx getCharType),
+ * all but letters and digits, a maqaf, a curly quote and a note's mark too; but a combining mark, a Hebrew point, goes with its letter.
+ * The service's own is DocxTextFind.PartsWords. A character beyond the first plane parts words, its halves being no letters.
+ */
+const partsWords = (char: string) => !/[\p{L}\p{N}\p{M}]/u.test(char)
 
-/** textModelSearch.ts isValidMatch: the whole-word test. */
+/** The whole word test: at each end the text ends too, or a character that parts words stands there. */
 export function isWholeWordMatch(text: string, start: number, length: number): boolean {
   const end = start + length
-  const left = start === 0 || isSeparatorAt(text, start - 1) || (length > 0 && isSeparatorAt(text, start))
-  const right = end === text.length || isSeparatorAt(text, end) || (length > 0 && isSeparatorAt(text, end - 1))
-  return left && right
+  return (start === 0 || partsWords(text.charAt(start - 1))) && (end === text.length || partsWords(text.charAt(end)))
 }
 
 /** textModelSearch.ts Searcher: the matches of one text, one after the other. */
