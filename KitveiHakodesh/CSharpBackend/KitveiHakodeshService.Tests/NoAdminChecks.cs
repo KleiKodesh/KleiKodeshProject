@@ -165,6 +165,7 @@ internal static class NoAdminChecks
 
         RunUserSpaceMovedInAndFailed(Path.GetFullPath(scratch));
         RunUserSpaceOldLayoutCheck(Path.GetFullPath(scratch));
+        RunUserSpaceTextVersionCheck(Path.GetFullPath(scratch));
         RunFingerprintCheck(Path.GetFullPath(scratch));
         RunFormatUpgradeCheck(Path.GetFullPath(scratch));
 
@@ -366,6 +367,75 @@ internal static class NoAdminChecks
         meta.Marker = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderChangeMarker { UtcMs = 2 };
         using (var engine = global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexes.OpenOrRebuild(directory, meta))
             Check(meta.Marker is not null, "user space: the rebuilt index opens plainly (no second rebuild)");
+    }
+
+    /// <summary>FastDocView came to read a file type with other blocks (an OpenDocument index title is a block now): a folder index of the
+    /// version before reads those files again and no others, its hits then open the right block and the title is found; a search's
+    /// stored results are told the same files.</summary>
+    private static void RunUserSpaceTextVersionCheck(string scratch)
+    {
+        string folder = Path.Combine(scratch, "userspace-text-version");
+        string indexDir = Path.Combine(scratch, "userspace-text-version-index");
+        foreach (string d in new[] { folder, indexDir }) { if (Directory.Exists(d)) Directory.Delete(d, true); Directory.CreateDirectory(d); }
+        string document = Path.Combine(folder, "book.fodt"), other = Path.Combine(folder, "other.txt");
+        File.WriteAllText(document, "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\""
+            + " xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" office:version=\"1.3\" office:mimetype=\"application/vnd.oasis.opendocument.text\">"
+            + "<office:body><office:text><text:p>first words</text:p><text:table-of-content text:name=\"contents\"><text:table-of-content-source text:outline-level=\"1\"/>"
+            + "<text:index-body><text:index-title text:name=\"title\"><text:p>titleword</text:p></text:index-title><text:p>entry</text:p></text:index-body></text:table-of-content>"
+            + "<text:p>afterword</text:p></office:text></office:body></office:document>");
+        File.WriteAllText(other, "plain words");
+        var old = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        foreach (string path in new[] { document, other }) { File.SetCreationTimeUtc(path, old); File.SetLastWriteTimeUtc(path, old); }
+
+        global::KitveiHakodesh.Search.NativeAbi.UseMessagePack();
+        using var engine = global::KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch.UserSpaceIndex.Create(Path.Combine(indexDir, "engine"));
+        var meta = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexMeta { Folder = folder };
+        var entry = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexEntry(folder, indexDir, engine, meta);
+        (int Checked, int Indexed) Pass()
+        {
+            int before;
+            lock (entry.State) before = entry.State.FilesIndexed;
+            global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPass.Run(entry, Array.Empty<string>(), () => { }, _ => true, CancellationToken.None);
+            lock (entry.State) return (entry.State.FilesToCheck, entry.State.FilesIndexed - before);
+        }
+        // the block the word's one hit opens at, and that block's text as the page reads it
+        (int Block, string Text) Find(string word)
+        {
+            using var found = engine.Index.SearchStreaming(new global::KitveiHakodesh.Search.SearchOptions(FtsLib.Index.FtsQuerySyntax.Terms(word)));
+            found.Pull(10);
+            var hits = found.GetHits(0, 10);
+            if (hits.Length != 1) return (-1, $"{hits.Length} hits");
+            int block = global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexLocator.Decode(engine.LineSources(new[] { hits[0].LineId })[0]!.Locator).Block;
+            using var opened = global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexFastDocViewText.OpenWithKeptIndex(document,
+                global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPaths.FastDocViewSidecarDirectory(indexDir, document), CancellationToken.None);
+            return (block, global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexFastDocViewText.ReadBlock(opened, block));
+        }
+
+        Pass();
+        // the document as the version before left it: no title, so every later block one number lower, and a stamp of size and time only
+        string enginePath = global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPaths.EngineForm(document);
+        using (var writer = engine.OpenWriter(0, threads: 1, lowPriority: true))
+        {
+            writer.PutDocument(enginePath, $"{new FileInfo(document).Length}:{old.Ticks}", new[] { "first words", "entry", "afterword" }
+                .Select((text, block) => new global::KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch.UserDocumentLine(text, block, 0)).ToList(), storeText: false);
+            writer.Commit();
+        }
+        meta.Marker!.TextVersion = 0;
+        var stored = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderChangeMarker { Cursors = meta.Marker.Cursors, UtcMs = meta.Marker.UtcMs };
+        (int Block, string Text) before = Find("afterword"), title = Find("titleword");
+        Check(before == (2, "entry") && title.Block == -1, $"user space: the index of the version before opens the wrong block ({before}) and has no title ({title.Text})");
+
+        var changes = global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderChangeScan.Scan(new[] { folder }, Array.Empty<string>(), stored, Array.Empty<string>());
+        Check(changes.Changed.Count == 1 && changes.Changed[0].EndsWith("book.fodt", StringComparison.OrdinalIgnoreCase)
+            && global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderChangeScan.Scan(new[] { folder }, Array.Empty<string>(), changes.Marker, Array.Empty<string>()).Changed.Count == 0,
+            $"user space: a search's stored results read the .fodt again, once, and nothing else ({string.Join(", ", changes.Changed)}; journal {changes.UsedJournal})");
+
+        (int Checked, int Indexed) update = Pass();
+        Check(update == (1, 1), $"user space: after the update only the .fodt is read again {update}");
+        (int Block, string Text) after = Find("afterword");
+        title = Find("titleword");
+        Check(after == (3, "afterword") && title == (1, "titleword"), $"user space: hits open the right block after an index title, and the title is found ({after}, {title})");
+        Check(Pass() == (0, 0), "user space: the next pass has nothing to read");
     }
 
     /// <summary>DbFileFingerprint: FSCTL_READ_FILE_USN_DATA on a file handle (documented as needing no administrator rights).</summary>

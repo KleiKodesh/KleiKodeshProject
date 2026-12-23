@@ -352,7 +352,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     public FastDocViewPagedLayoutResult PagedLayoutLoad(string documentId, string key) =>
         Use(documentId, document =>
         {
-            string? path = PagedLayoutPath(document.FilePath, key);
+            string? path = PagedLayoutPath(document, key);
             return new FastDocViewPagedLayoutResult { Data = path is not null && File.Exists(path) ? File.ReadAllBytes(path) : [] };
         });
 
@@ -361,7 +361,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     public void PagedLayoutSave(string documentId, string key, byte[] data) =>
         Use(documentId, document =>
         {
-            string? path = PagedLayoutPath(document.FilePath, key);
+            string? path = PagedLayoutPath(document, key);
             if (path is null) return 0;
             Directory.CreateDirectory(IndexCacheDirectory);
             string temporary = $"{path}.{Guid.NewGuid():N}.tmp";
@@ -379,14 +379,15 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
             return 0;
         });
 
-    /// <summary>{hash of the file's path}.{hash of path + size + write time}.{key}.pages: the first part groups every version of one file.</summary>
-    private static string? PagedLayoutPath(string filePath, string key)
+    /// <summary>{hash of the file's path}.{hash of path + size + write time + index version}.{key}.pages: the first part groups every version of one
+    /// file. The page starts are block numbers, and an index of another version may count the blocks differently.</summary>
+    private static string? PagedLayoutPath(IWordWindowedDocument document, string key)
     {
-        var file = new FileInfo(filePath);
+        var file = new FileInfo(document.FilePath);
         if (!file.Exists) return null;
         static string Hash(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..24];
         string pathHash = Hash(file.FullName);
-        string versionHash = Hash($"{file.FullName}|{file.Length}|{file.LastWriteTimeUtc.Ticks}");
+        string versionHash = Hash($"{file.FullName}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{document.IndexFormatVersion()}");
         string safeKey = new string(key.Where(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_').Take(32).ToArray());
         return Path.Combine(IndexCacheDirectory, $"{pathHash}.{versionHash}.{safeKey}.pages");
     }
