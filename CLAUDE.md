@@ -79,6 +79,17 @@ list into memory to then serve windows from it - that is NOT lazy loading, do no
 Small metadata (counts, ids) may be fetched when needed, but nothing may rely on holding the whole
 data set. If a full read is truly unavoidable for one feature (e.g. a search), say so plainly up front.
 
+# No felt difference from MS Word (VITAL CANON, user 2026-12-23)
+
+- The goal: the user edits a document in MS Word and in our app, back and forth, and feels no real difference.
+- So every editing feature gives the user the result Word gives (what a key or command does included) and is
+  saved in the .docx itself, as Word saves it. Track changes: exactly like Word. How the editor works inside
+  (buffer, undo stack, rendering, speed) stays VS Code's (below).
+- Word's behaviour decides: documented or measured in real Word in CI. Where neither tells, LibreOffice's
+  source does (below). A difference from Word is named with its reason in the report.
+- Not a difference to fix: commands the user left off the ribbon on purpose because they are elsewhere
+  (search and replace, copy and paste, side bar and tab strip buttons).
+
 # Two sources of truth: VS Code and LibreOffice (VITAL CANON, user 2026-12-21)
 
 - Why: LibreOffice is a real, fully featured paged layout editor like Word; VS Code has the windowed

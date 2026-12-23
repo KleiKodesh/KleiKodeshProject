@@ -42,6 +42,11 @@ VS Code-grade performance.
    Office Deployment Tool, not activated: no license is needed to drive it by COM; see docx-package-save.yml), so every
    feature IS checked in Word; "not checked in Word" only for a step that truly could not run. A LibreOffice read-back is not proof of Word fidelity; where they differ, Word wins (3b).
    Applies to existing features too: auditing them is a queued task (handoff, task 9).
+11. CANON (user, 2026-12-23): NO FELT DIFFERENCE FROM MS WORD. The user edits the same document in Word and in our app, back
+    and forth, and feels no real difference: each feature behaves as Word's does and is saved in the .docx as Word saves it
+    (track changes included). Word's behaviour, documented or measured in real Word in CI, decides; where neither tells,
+    LibreOffice's source. Any difference is named with its reason in the report. This is 3b and 10 stated as the goal;
+    dogma 1 stands for how the editor works inside.
 
 ## Standing rules
 
@@ -143,7 +148,7 @@ our windowed on-disk index.
    blockNoteReferences; find 879 ms / Replace All 1.78 s (was 0.5-0.8 s / 1.1 s) - measure and fix.
 3. Select-all bold under 150 ms on 50k paragraphs, the VS Code way.
 4. Word-ribbon roadmap: every MS Word ribbon button, tab by tab, Home first. Everyday authoring first; page
-   setup is everyday (now); print, word count, links, TOC, comments, track changes much later.
+   setup is everyday (now); print, word count, links, TOC, comments much later; track changes now (user, 2026-12-23).
    - Home: Clipboard (cut/copy/paste, paste options keep/merge/text only, rich paste from Word and the web
      converted to docx - the browser never pastes by itself, format painter); Font (font, size, grow/shrink,
      change case, clear formatting, B/I/U + underline styles, strikethrough, sub/superscript, highlight, font
