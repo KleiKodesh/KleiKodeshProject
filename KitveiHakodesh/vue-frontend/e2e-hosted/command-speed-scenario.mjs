@@ -236,7 +236,19 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
       await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), block)
       if (await waitFor(`block ${block} drawn`, isDrawn, 5_000).then(() => true, () => false)) break
     }
-    if (!await isDrawn()) throw new Error(`block ${block} not drawn after 5 jumps`)
+    if (!await isDrawn()) {
+      // a reader's blank screen, or a fault of this test: what is on the screen, and what the view says of itself
+      const seen = await page.evaluate(() => {
+        const viewport = [...document.querySelectorAll('.windowed-scroller-viewport')].find((one) => one.getBoundingClientRect().height > 0)
+        const box = viewport?.getBoundingClientRect()
+        const inView = (one) => { const r = one.getBoundingClientRect(); return !!box && r.height > 0 && r.bottom > box.top && r.top < box.bottom }
+        return { scrollTop: viewport?.scrollTop, scrollHeight: viewport?.scrollHeight, blocks: window.__speedMeter.rows().map((row) => row.index),
+          pages: [...document.querySelectorAll('.paged-page')].filter(inView).map((one) => one.textContent.length), text: document.elementFromPoint(box ? box.left + box.width / 2 : 0, box ? box.top + box.height / 2 : 0)?.className }
+      })
+      log(`NOT DRAWN block ${block}: ${JSON.stringify(seen)}; pages ${JSON.stringify(await pages())}`)
+      await page.screenshot({ path: path.join(artifacts, `not-drawn-${block}-${Date.now()}.png`) }).catch(() => {})
+      throw new Error(`block ${block} not drawn after 5 jumps`)
+    }
     // the Pages view's jump shows the block's page from its top: the block itself brought up, as the reader who edits it sees it
     if (view === 'pages' && await pages()) {
       await page.evaluate((b) => window.__speedMeter.rows().find((row) => row.index === b)?.text.scrollIntoView({ block: 'start' }), block)
