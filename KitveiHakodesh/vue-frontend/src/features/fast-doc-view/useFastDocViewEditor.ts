@@ -1572,6 +1572,10 @@ export function useFastDocViewEditor(options: {
     if (event.isComposing || event.inputType === 'insertCompositionText') return
     const type = event.inputType
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
+    if (type.startsWith('delete')) editTrail('delete key', () => {
+      const range = event.getTargetRanges()[0], selection = hostWindow.getSelection()
+      return { type, ...(range ? rangeDrawnIn(range) : {}), caret: selection?.rangeCount ? rangeDrawnIn(selection.getRangeAt(0)).from : null, lastCaret, startPending, awaitingCaret, replay: replay.pending, pendingInputs }
+    })
     // a caret still landing (an Enter's new row mounting) or inputs still replayed: the key waits its turn
     if (!replay.typingNow && (startPending || awaitingCaret > 0 || replay.pending)) {
       event.preventDefault()
@@ -1974,7 +1978,7 @@ export function useFastDocViewEditor(options: {
   }
 
   /** The trail's account of a range's ends: the node, the copy of the block (its place among all drawn) and its page. */
-  function rangeDrawnIn(target: StaticRange) {
+  function rangeDrawnIn(target: AbstractRange) {
     const end = (node: Node, offset: number) => {
       const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
       const row = element?.closest<HTMLElement>(BLOCK_ROW) ?? null
