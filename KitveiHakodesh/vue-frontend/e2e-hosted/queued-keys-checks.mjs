@@ -132,9 +132,14 @@ export async function checkQueuedKeys(page, idle, cases, { until = Infinity } = 
     for (let tries = 0; from !== undefined && at !== from && tries < 5; tries++) { await page.waitForTimeout(200); at = await start(index, copy, one.steps) }
     for (const key of one.keys) { await page.keyboard.press(key); if (isSlow) await rested() }
     await rested()
-    // (a paragraph typed in and pushed down by a later Enter is drawn from the service's answer, after the editor is idle)
+    // (a paragraph typed in may be drawn once more from the service's answer after the editor is idle: read when it stays the same)
     let text = await read(index, copy)
-    for (let tries = 0; expected !== undefined && text !== expected && tries < 40; tries++) { await page.waitForTimeout(50); text = await read(index, copy) }
+    for (let tries = 0, same = 0; tries < 40 && same < 4 && (expected === undefined || text !== expected); tries++) {
+      await page.waitForTimeout(50)
+      const now = await read(index, copy)
+      same = now === text ? same + 1 : 0
+      text = now
+    }
     return { at, text }
   }
   const wrong = []
@@ -144,8 +149,10 @@ export async function checkQueuedKeys(page, idle, cases, { until = Infinity } = 
     const first = await start(index, 'a', one.steps), other = await start(index, 'b', one.steps)
     if (first === null || other === null) { skipped++; continue }      // (the keys of the case before went over into this one's first line)
     const slow = await type(index, 'a', one, true, first), fast = await type(index, 'b', one, false, slow.at, slow.text)
+    // (the slow keys went on into the next case's first line: nothing to tell the two copies apart by)
+    if (slow.text === null || slow.text.includes('=')) { skipped++; continue }
     checked++
-    if (slow.text === null || slow.text !== fast.text) wrong.push({ ...one, keys: one.keys.join(' '), slow: slow.text, fast: fast.text, ...(slow.at === fast.at ? {} : { from: [slow.at, fast.at] }) })
+    if (slow.text !== fast.text) wrong.push({ ...one, keys: one.keys.join(' '), slow: slow.text, fast: fast.text, ...(slow.at === fast.at ? {} : { from: [slow.at, fast.at] }) })
   }
   return { checked, skipped, wrong }
 }

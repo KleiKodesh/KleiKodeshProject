@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { BREAK_NOTEBOOK, checkBreakKeys } from './break-checks.mjs'
+import { checkQueuedKeys, queuedKeyCases, queuedKeysDocument } from './queued-keys-checks.mjs'
 
 const BOOK_ID = 990001
 const TITLE = 'מחברת בדיקה'
@@ -3139,14 +3140,15 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     return 'PAGE (locked) kept byte for byte, deleted whole and undone; an ADDIN field split by Enter is one field over two paragraphs'
   })
 
+  let linkRuns = 0      // (a notebook of its own for each time)
   await check('notebook: keys on both sides of a link that holds a page-number field: outside it; Backspace takes it whole; undone (page and docx)', async () => {
-    const title = 'מחברת קישור ושדה'
+    const title = `מחברת קישור ושדה ${++linkRuns}`
     const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
     const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     const run = (text) => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`
     const mark = (type) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`
     const link = `<w:hyperlink w:anchor="target">${run('Title ')}${mark('begin')}<w:r><w:instrText xml:space="preserve"> PAGEREF target \\h </w:instrText></w:r>${mark('separate')}${run('7')}${mark('end')}</w:hyperlink>`
-    await openWrittenNotebook(BOOK_ID + 5, title, {
+    await openWrittenNotebook(BOOK_ID + 100 + linkRuns, title, {
       '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
       '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
       'word/document.xml': `${head}<w:document ${W}><w:body><w:p>${run('ab')}${link}${run('cd')}</w:p><w:p><w:bookmarkStart w:id="0" w:name="target"/>${run('last line')}<w:bookmarkEnd w:id="0"/></w:p><w:sectPr/></w:body></w:document>`,
@@ -3202,6 +3204,21 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     const paragraphs = saved.split('</w:p>')
     if (!paragraphs[0].includes(link) || !/abXY<\/w:t><\/w:r><w:hyperlink/.test(paragraphs[0]) || paragraphs[1].includes('hyperlink')) throw new Error(`the link is not as it was, or the letters not beside it: ${saved}`)
     return 'typed before and after, outside the link; Backspace takes it whole, undone; Enter after it; the link kept byte for byte'
+  })
+
+  let queuedRuns = 0
+  for (const [seed, isPages] of [[21, false], [22, true]]) await check(`notebook: random keys typed fast beside links, page numbers and notes give what the same keys typed slowly give (${isPages ? 'Pages' : 'continuous'} view)`, async () => {
+    const cases = queuedKeyCases(seed + 100 * queuedRuns, 40)
+    await openWrittenNotebook(BOOK_ID + 200 + ++queuedRuns, `מחברת מקשים ${queuedRuns}`, queuedKeysDocument(cases))
+    const isDrawn = () => page.evaluate((isPages) => !!document.querySelector('.paged-block[data-block]') === isPages
+      && [...document.querySelectorAll('[data-fast-doc-view-text-root]')].some((row) => row.textContent.includes('=0a=')), isPages)
+    await waitFor('the notebook open', async () => (await fdv())?.editorIdle === true && page.evaluate(() => document.body.textContent.includes('=0a=')), 30_000)
+    await page.evaluate((isPages) => window.__fastDocViewTest.setPagesView(isPages), isPages)
+    await waitFor('its view drawn', isDrawn, 15_000)
+    const { checked, skipped, wrong } = await checkQueuedKeys(page, async () => (await fdv())?.editorIdle === true, cases, { until: Date.now() + 40_000 })
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    if (wrong.length || checked < 6) throw new Error(`${wrong.length} of ${checked} differ (${skipped} skipped): ${wrong.map((one) => JSON.stringify(one)).join(' ')}`)
+    return `${checked} key sequences alike (${skipped} skipped)`
   })
 
   await check('notebook: Enter on an empty list item that ends a section: out of the list, the section break stays in it (page, undo, docx)', async () => {
