@@ -5,10 +5,12 @@ using System.Threading;
 namespace KitveiHakodesh.Core.SeforimDbFullTextSearch;
 
 /// <summary>
-/// The coordinator on OTZARIA'S index (<see cref="OtzariaSharedIndex"/>): when the library is Otzaria's, every
-/// public entry of the coordinator that touches the index goes here instead of to this app's own index, which is
-/// then never opened, built or wiped. Not used with extra libraries (Otzaria's index holds Otzaria's library only)
-/// or an index handed to the app (FTS_INDEX_PATH).
+/// The coordinator on OTZARIA'S index (<see cref="OtzariaSharedIndex"/>): when the library is Otzaria's, the index's
+/// lifecycle - where it is, building and updating it with Otzaria's feed under the folder's update lock, its status -
+/// goes here instead of to this app's own index, which is then never opened, built or wiped. Searching is the same
+/// code for both (GetEngine opens Otzaria's folder read-only; the one difference, the positions it stores, is
+/// FtsSeforimIndex.HasPositions). Not used with extra libraries (Otzaria's index holds Otzaria's library only: this
+/// app's own index then covers them all, as before) or an index handed to the app (FTS_INDEX_PATH).
 /// </summary>
 public sealed partial class SeforimDbFtsIndexCoordinator
 {
@@ -16,6 +18,17 @@ public sealed partial class SeforimDbFtsIndexCoordinator
 
     /// <summary>Searches run on Otzaria's index (its folder), or null: this app's own index.</summary>
     public string? OtzariaIndexFolder => _otzaria?.Folder;
+
+    /// <summary>Searches are served: this app's own index is ready, or Otzaria's holds a finished build.</summary>
+    private bool Ready => _otzaria?.IsReady ?? _isReady;
+
+    /// <summary>Otzaria's folder is emptied for a full build: the open engine lets go of it (the next search opens
+    /// it again once the build is done).</summary>
+    private void ReleaseOtzariaEngine()
+    {
+        // closed, not only dropped: the build deletes the folder's files (Windows refuses while a handle is open)
+        lock (_lock) _engine?.Invalidate(close: true);
+    }
 
     private OtzariaSharedIndex? OtzariaFor(string? databasePath)
     {
@@ -29,7 +42,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         }
         if (folder == null) return null;
         _log(FtsIndexLogLevel.Information, "FTS: the library is Otzaria's; searching Otzaria's index at " + folder, null);
-        return new OtzariaSharedIndex(databasePath!, folder, _log, NotifyProgress);
+        return new OtzariaSharedIndex(databasePath!, folder, _log, NotifyProgress, ReleaseOtzariaEngine);
     }
 
     private FtsIndexStatus OtzariaSnapshot()
@@ -79,95 +92,5 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         // stale: the per-book update decides what changed; a reset the user asked for rebuilds the folder
         if (onlyIfStale) _otzaria!.Refresh(); else _otzaria!.Rebuild();
         NotifyProgress();
-    }
-
-    /// <summary>A stream's batches on Otzaria's index (empty while nothing is searchable).</summary>
-    private IEnumerable<SeforimDbFtsHitBatch> OtzariaBatches(string query, int maxWordDistance, bool requireOrdered, int contextWords,
-        FtsTermTable terms, CancellationToken ct, Action<string>? onStage, FtsLib.FtsScope? scope, FtsLib.FtsPositionSet? skipPositions)
-    {
-        var books = _otzaria!.BooksIn(scope);
-        if (books is { Count: 0 }) return Array.Empty<SeforimDbFtsHitBatch>();
-        return _otzaria.Search(query, maxWordDistance, requireOrdered, contextWords, terms, books, HiddenBookIds(), skipPositions,
-                   onStage, seed: true, ct) ?? Array.Empty<SeforimDbFtsHitBatch>();
-    }
-
-    private FtsSearchResult OtzariaSearch(string query, int cap, int maxWordDistance, bool requireOrdered, int contextWords)
-    {
-        var result = new FtsSearchResult();
-        if (!HasDb || !_otzaria!.IsReady) return result;
-        result.Ready = true;
-        if (string.IsNullOrWhiteSpace(query)) return result;
-        lock (_lock) _activeOneShotSearches++;
-        try
-        {
-            var terms = new FtsTermTable();
-            foreach (var batch in OtzariaBatches(query, maxWordDistance, requireOrdered, contextWords, terms, default, null, null, null))
-            {
-                result.Results.AddRange(batch.Hits);
-                result.SnippetTexts.AddRange(batch.SnippetTexts);
-                if (cap > 0 && result.Results.Count >= cap) break;
-            }
-            if (cap > 0 && result.Results.Count > cap) result.Results.RemoveRange(cap, result.Results.Count - cap);
-            result.Terms = terms.All();
-        }
-        catch (Exception ex)
-        {
-            _log(FtsIndexLogLevel.Error, "FTS search (Otzaria's index) failed", ex);
-            result.Error = ex.Message;
-        }
-        finally
-        {
-            lock (_lock) _activeOneShotSearches--;
-        }
-        return result;
-    }
-
-    /// <summary>The rows' texts as Otzaria's index holds them (the windows' offsets are into them); a short
-    /// row's neighbour context as this app reads it.</summary>
-    private List<FtsSnippetText> OtzariaSnippetTexts(IReadOnlyList<long> lineIds, IReadOnlyList<long> shortLineIds)
-    {
-        var all = new List<long>(lineIds.Count + shortLineIds.Count);
-        all.AddRange(lineIds);
-        all.AddRange(shortLineIds);
-        var texts = _otzaria!.DisplayTexts(all);
-        var result = new List<FtsSnippetText>(all.Count);
-        var seen = new HashSet<long>();
-        if (shortLineIds.Count > 0)
-        {
-            using var corpus = SeforimDbFtsLibrarySet.OpenCorpus(_dbPath!, SeforimDbFtsBookOrder.Catalog, _libraries);
-            foreach (var row in corpus.FetchSnippetTexts(Array.Empty<long>(), shortLineIds))
-            {
-                if (!seen.Add(row.LineId)) continue;
-                row.Text = texts.TryGetValue(row.LineId, out var t) ? t : row.Text;
-                result.Add(row);
-            }
-        }
-        foreach (long id in lineIds)
-            if (seen.Add(id) && texts.TryGetValue(id, out var t))
-                result.Add(new FtsSnippetText { LineId = id, Text = t });
-        return result;
-    }
-
-    private FtsEvaluateResult OtzariaEvaluateLines(string query, IReadOnlyList<long> lineIds, int maxWordDistance, bool requireOrdered,
-        int contextWords, IReadOnlyList<long>? positions)
-    {
-        if (!HasDb || !_otzaria!.IsReady || lineIds.Count == 0 || string.IsNullOrWhiteSpace(query)) return new FtsEvaluateResult();
-        if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query)) query = RewriteRelated(query);
-        lock (_lock) _activeOneShotSearches++;
-        try
-        {
-            var terms = new FtsTermTable();
-            var hits = _otzaria.Windows(query, lineIds, positions, maxWordDistance, requireOrdered, contextWords, terms);
-            return new FtsEvaluateResult { Hits = hits, Terms = terms.TakeNewTerms() };
-        }
-        catch (Exception ex)
-        {
-            _log(FtsIndexLogLevel.Error, "FTS windows (Otzaria's index) failed", ex);
-            throw;
-        }
-        finally
-        {
-            lock (_lock) _activeOneShotSearches--;
-        }
     }
 }

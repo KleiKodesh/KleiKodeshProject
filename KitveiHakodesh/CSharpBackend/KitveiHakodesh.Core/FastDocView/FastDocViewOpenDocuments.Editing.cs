@@ -976,27 +976,16 @@ public sealed partial class FastDocViewOpenDocuments
             try { flushed.FlushJournalToDisk(); }
             catch (ObjectDisposedException) { throw new FastDocViewSourceChangedException("the document was closed"); }
             double journalMs = (System.Diagnostics.Stopwatch.GetTimestamp() - flushStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            long copyStart = System.Diagnostics.Stopwatch.GetTimestamp();
-            DocxWindowedDocument.OriginalCopyPlan? originalPlan = null;
-            try
-            {
-                originalPlan = Use(args.DocumentId, _ => flushed.PlanOriginalCopy());
-                if (originalPlan is not null)
-                {
-                    DocxWindowedDocument.CopyOriginal(originalPlan);
-                    Use(args.DocumentId, _ => { flushed.CompleteOriginalCopy(originalPlan); return 0; });
-                }
-            }
-            // the edits are safe in the journal already (written above): whatever keeps the original from being copied now (the
-            // disk, the file changed or closed meanwhile) is logged and tried at the next flush - the flush itself succeeded
-            // (Use turns a closed copy into FastDocViewSourceChangedException); any other failure is a bug and surfaces
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FastDocViewSourceChangedException or FastDocViewChangedOutsideException)
+            // outside the document's lock too: the document is asked for its own values only, so a disk or a virus scanner that keeps the
+            // copy waiting keeps no block or edit waiting
+            DocxWindowedDocument.OriginalTimes original = default;
+            try { original = flushed.KeepOriginal(); }
+            // the edits are safe in the journal already (written above): whatever keeps the original from being copied now (the disk) is
+            // logged and tried at the next flush - the flush itself succeeded; any other failure is a bug and surfaces
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             { HandledErrorLog.Report("Keeping the original of an edited document", exception); }
-            finally { if (originalPlan is not null) flushed.DropOriginalCopy(originalPlan); }
             if (LogsEditTimings)
-                Console.Error.WriteLine(originalPlan is null
-                    ? FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms (no original to copy)")
-                    : FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms keepOriginal={(System.Diagnostics.Stopwatch.GetTimestamp() - copyStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:0.0}ms"));
+                Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms keepOriginal: look={original.LookMs:0.0}ms copy={original.CopyMs:0.0}ms move={original.MoveMs:0.0}ms"));
         }
         if (args.Action == "revert") Close(args.DocumentId);
         if (LogsEditTimings && args.Action is "replacePlain" or "replaceEach" or "undo" or "redo")

@@ -571,11 +571,29 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
             return _earlyCancels.Remove(openId, out DateTime at) && DateTime.UtcNow - at <= EarlyCancelLifetime;
     }
 
-    private T Use<T>(string documentId, Func<IWordWindowedDocument, T> action)
+    private T Use<T>(string documentId, Func<IWordWindowedDocument, T> action, [System.Runtime.CompilerServices.CallerMemberName] string asked = "")
     {
-        try { return _documents.Use(documentId, action); }
+        try { return LogsEditTimings ? _documents.Use(documentId, Timed(action, asked)) : _documents.Use(documentId, action); }
         catch (WordDocumentClosedException exception) { throw new FastDocViewSourceChangedException(exception.Message); }
         catch (WordDocumentChangedOutsideException exception) { throw new FastDocViewChangedOutsideException(exception.Message); }
+    }
+
+    /// <summary>With the timing log on: a request that waited long for the document, or held it long, is told with its name, so a wait has its cause beside it.</summary>
+    private static Func<IWordWindowedDocument, T> Timed<T>(Func<IWordWindowedDocument, T> action, string asked)
+    {
+        const double LongMs = 100;
+        long from = System.Diagnostics.Stopwatch.GetTimestamp();
+        return document =>
+        {
+            double waited = System.Diagnostics.Stopwatch.GetElapsedTime(from).TotalMilliseconds;
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { return action(document); }
+            finally
+            {
+                double held = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+                if (waited >= LongMs || held >= LongMs) Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service {asked}: waited {waited:0.0}ms for the document, held it {held:0.0}ms"));
+            }
+        };
     }
 
     private static string NoteKindName(WordDocumentNoteKind kind) => kind == WordDocumentNoteKind.Endnote ? "endnote" : "footnote";
