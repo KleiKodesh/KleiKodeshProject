@@ -243,8 +243,13 @@ selection cuts them; refused where it overlaps other sections partly (ndsect.cxx
 paragraphs again (core/undo/unsect.cxx:129).
 Ours: a continuous break before and after the selection, split and refused as LibreOffice; no break where the selection starts or ends
 at a section's edge. [data] Word's elements: PROBE [apply-columns-3, apply-columns-part-of-paragraph, apply-columns-with-headers].
-How columns are filled is layout: LibreOffice decides (core/layout/sectfrm.cxx, `GetBalancedColumns`; not read, before phase 6). Only what switches
-balancing off is data (w:noColumnBalance, the section's type).
+How columns are filled is layout, so LibreOffice decides (core/layout/wsfrm.cxx:3919 `SwLayoutFrame::FormatWidthCols`): a section's columns
+get the least height at which everything fits, found by trying heights between the last one that was too small and the last one that fitted;
+not over what the page has left. With "don't balance" it takes the page's rest and only gives back what is empty in every column.
+What switches balancing off when a .docx is read (writerfilter/dmapper/PropertyMap.cxx): w:noColumnBalance, or the document's last section
+(:904), and every section followed by one that starts a page (:1936, "effectively page-breaks"). Ours (`sectionColumns`, pagedGeometry.ts) has
+the first two and lacks the third: told to the Pages view's owner. An insert or a delete of a break so also changes how the columns before
+it are filled: the section BEFORE the break is laid out again too.
 
 ### 3.8 Paste of text holding a break
 
@@ -267,7 +272,7 @@ joins with the empty one first), the section writers of filter/ww8.
 Checked by the source checker (a8f9091259507c138, 2026-12-23): 3.1 to 3.4 hold, with its points 1 to 4 written in above. Word's cells and our
 engine were not part of that. Its soffice run of the deletes is still queued.
 Undo of a delete puts both paragraphs' attributes back, page style included (core/undo/undel.cxx `SwUndoDelete::UndoImpl`).
-Not read: how columns are balanced, table splits with a page style (ndtbl.cxx), the layout of even / odd blank pages (core/layout), block and multiple selections.
+Not read: table splits with a page style (ndtbl.cxx), the layout of even / odd blank pages (core/layout), block and multiple selections.
 [MS-OI29500]: host not reachable.
 
 ## 4. Plan - ordered phases
@@ -312,7 +317,7 @@ Page Number (PAGE field in the part), Page Number Format (`w:pgNumType`). New pa
 **Phase 5 - numbering per section.** Line numbers (`w:lnNumType`: read, draw in the Pages view, edit); footnote / endnote numbering
 per section (This section); chapter page numbers (chapStyle) if Word samples need them.
 
-**Phase 6 - columns per section and for a selection.** First read how LibreOffice balances columns (core/layout/sectfrm.cxx). Columns per section exists (this branch: DocxSetColumns, run 50650771533 Word
+**Phase 6 - columns per section and for a selection.** Columns per section exists (this branch: DocxSetColumns, run 50650771533 Word
 both ways, live test run 50649713292). Add "Apply to: This point forward / Selected text" (continuous breaks from phase 2), column
 breaks, and columns of their own widths drawn as Word draws them (CSS multicol cannot: needs our own column boxes in pagedFlow -
 measure first). Balancing at a continuous break checked against Word.
