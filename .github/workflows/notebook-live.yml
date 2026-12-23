@@ -25,7 +25,7 @@ on:
         type: string
         default: ''
       command_speed_filter:
-        description: 'With only_command_speed: only the commands this regular expression matches, beside Monaco's (to look at one command)'
+        description: 'With only_command_speed: only the commands this regular expression matches (to look at one command)'
         type: string
         default: ''
       repeat_check:
