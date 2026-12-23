@@ -1491,7 +1491,9 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     })
     await typeNote(page, 'בסוף')
     await settle()
-    await page.keyboard.press('Control+z')
+    // the note's text is a step, the note another: both taken back, or the checks after this one meet a mark at the document's end
+    for (let i = 0; i < 2; i++) { await page.keyboard.press('Control+z'); await settle() }
+    if (await count() !== before) throw new Error(`the note is not undone by two undos: ${await count()} marks, ${before} before it`)
     return 'at the end'
   })
 
@@ -1510,7 +1512,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       const copy = root.cloneNode(true)
       for (const mark of copy.querySelectorAll('.note-reference')) mark.remove()
       return copy.textContent.replace(/\u200b/g, '').trim() === text
-    }).map((root) => root.querySelectorAll('.note-reference').length)[0] ?? -1, line)
+    }).map((root) => root.querySelectorAll('.note-reference').length).at(-1) ?? -1, line)
     const is = (count, what) => waitFor(what, async () => await marks() === count, 10_000)
       .catch(async (e) => { throw new Error(`${e.message}: ${await marks()} marks, page ${JSON.stringify((await pageParagraphs(page)).slice(-3))}`) })
     await is(1, 'the note in the middle of the text')
