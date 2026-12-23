@@ -2769,6 +2769,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     if (!big) throw new Error('no 50k document')
     const count = (await fdv()).blockCount
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+    try {
     await waitFor('pages shown', async () => {
       const st = await page.evaluate(() => window.__fastDocViewTest.pagesState())
       return st && st.mountedPages > 0 && (await pageParagraphs(page)).length > 0
@@ -2818,7 +2819,9 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     result('pages.refetch50k.editPasses', after.editPasses - before.editPasses)
     if (!(after.dirtyBlocks > count / 2)) throw new Error(`most blocks should wait until shown: dirty ${after.dirtyBlocks} of ${count}`)
     // one pass: the shown pages' dirty blocks are batched into one blocksChanged (FastDocView a29b4d7a)
-    if (after.editPasses - before.editPasses > 1) throw new Error(`edit layout passes ${before.editPasses} -> ${after.editPasses} for ${before.mountedPages} shown pages`)
+    // the idle steps (pagedView.ts idleLayoutStep, 1.5 s after the last edit) lay out waiting blocks a few at a time: not the refetch's
+    const idleSteps = after.idleSteps - before.idleSteps
+    if (after.editPasses - before.editPasses - idleSteps > 1) throw new Error(`edit layout passes ${before.editPasses} -> ${after.editPasses}, ${idleSteps} of them idle steps, for ${before.mountedPages} shown pages`)
     // far away: those pages are laid out when shown, so fewer blocks wait
     await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(40_000))
     const later = await waitFor('the dirty blocks shrink once far pages are shown', async () => {
@@ -2838,8 +2841,11 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     const reloaded = await page.evaluate(() => window.__fastDocViewTest.pagesState())
     result('pages.reloadAll50k.ms', reloadMs)
     if (!(reloaded.dirtyBlocks > count / 2)) throw new Error(`a whole redraw laid out every page: dirty ${reloaded.dirtyBlocks} of ${count}`)
-    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
-    return `refetch ${ms} ms (${after.editPasses - before.editPasses} edit passes, ${before.mountedPages} shown pages); ${after.dirtyBlocks} -> ${later.dirtyBlocks} dirty after a jump; reloadAll ${reloadMs} ms`
+    return `refetch ${ms} ms (${after.editPasses - before.editPasses} edit passes, ${idleSteps} of them idle steps, ${before.mountedPages} shown pages); ${after.dirtyBlocks} -> ${later.dirtyBlocks} dirty after a jump; reloadAll ${reloadMs} ms`
+    } finally {
+      // a failure here must not leave the checks after it in the Pages view
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    }
   })
 
   await check('notebook: the 50k paste undone', async () => {
