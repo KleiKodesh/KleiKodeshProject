@@ -62,6 +62,8 @@
     <InternalsVisibleTo Include="ParallelPlaceCheck" />
     <InternalsVisibleTo Include="CompletionCluesBench" />
     <InternalsVisibleTo Include="SemanticSearchCheck" />
+    <!-- CI bench of the folder index PDF text (.github/workflows/pdf-index-bench.yml). -->
+    <InternalsVisibleTo Include="PdfIndexBench" />
   </ItemGroup>
 
   <ItemGroup>

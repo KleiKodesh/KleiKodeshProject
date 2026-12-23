@@ -1,0 +1,81 @@
+# Folder index PDF text speed (KitveiHakodesh/CSharpBackend/Benchmarks/PdfIndexBench): generated Hebrew PDFs indexed
+# stage by stage and through the app's whole pipeline (folder pass + background PDF text), RESULT lines in the log.
+# With `before` (a commit that has the bench), that build runs too, rounds interleaved on the same runner, and its
+# DIGEST lines (every indexed line, documents, search hits) must equal this build's.
+name: PDF index bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      before:
+        description: 'Commit to compare against (must contain the bench); empty = this build only'
+        type: string
+        default: ''
+      files:
+        description: PDFs to generate
+        type: string
+        default: '48'
+      rounds:
+        description: Rounds (each runs every build once)
+        type: string
+        default: '2'
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive, fetch-depth: 0 }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Generate PDFs
+        run: |
+          python -m pip install --quiet fpdf2
+          python KitveiHakodesh/CSharpBackend/Benchmarks/PdfIndexBench/make_pdfs.py "$env:RUNNER_TEMP\pdfs" ${{ inputs.files }} C:/Windows/Fonts/arial.ttf C:/Windows/Fonts/times.ttf C:/Windows/Fonts/verdana.ttf
+          if ($LASTEXITCODE) { throw 'make_pdfs.py failed' }
+      - name: Build
+        env:
+          BEFORE: ${{ inputs.before }}
+        run: |
+          dotnet build KitveiHakodesh/CSharpBackend/Benchmarks/PdfIndexBench -c Release -nologo -v q -o "$env:RUNNER_TEMP\bench-after"
+          if ($LASTEXITCODE) { throw 'build failed' }
+          if ($env:BEFORE) {
+            git worktree add "$env:RUNNER_TEMP\src-before" $env:BEFORE
+            git -C "$env:RUNNER_TEMP\src-before" submodule update --init --recursive
+            dotnet build "$env:RUNNER_TEMP\src-before\KitveiHakodesh\CSharpBackend\Benchmarks\PdfIndexBench" -c Release -nologo -v q -o "$env:RUNNER_TEMP\bench-before"
+            if ($LASTEXITCODE) { throw 'build of before failed' }
+          }
+      - name: Measure
+        env:
+          BEFORE: ${{ inputs.before }}
+        run: |
+          $builds = @('after'); if ($env:BEFORE) { $builds = @('before', 'after') }
+          $code = 0
+          $log = @{}
+          foreach ($r in 1..${{ inputs.rounds }}) {
+            foreach ($b in $builds) {
+              "=== round $r, build $b"
+              $out = & "$env:RUNNER_TEMP\bench-$b\PdfIndexBench.exe" "$env:RUNNER_TEMP\pdfs" "$env:RUNNER_TEMP\work" "$b#$r" 2>&1
+              $out | ForEach-Object { "$_" }
+              if ($LASTEXITCODE) { $code = 1; "FAIL $b round $r exited $LASTEXITCODE" }
+              $log["$b#$r"] = @($out | ForEach-Object { "$_" } | Where-Object { $_ -like 'DIGEST *' } | ForEach-Object { ($_ -split ' ')[2,3] -join ' ' })
+            }
+          }
+          "=== digests"
+          $first = $null
+          foreach ($k in $log.Keys) {
+            $d = $log[$k] -join ';'
+            "$k : $d"
+            if ($null -eq $first) { $first = $d } elseif ($d -ne $first) { $code = 1; "FAIL digests of $k differ" }
+          }
+          "=== summary (ms)"
+          exit $code
