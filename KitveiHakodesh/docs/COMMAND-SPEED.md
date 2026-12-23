@@ -76,6 +76,27 @@ Full causes and fixes: at the end of this file.
 | table split cell | 33/25 x1.3 (3/3) | 35/29 x1.2 (3/3) | 34/32 x1.1 (3/3) | 99/33 x3.0 (3/3) |
 | delete table | 54/33 x1.6 (3/3) | 81/31 x2.6 (3/3) | 70/29 x2.4 (3/3) | 113/20 x5.6 (2/2) |
 
+## Since then: undo and redo draw only the blocks they changed (branch wip/undo-range)
+Pages view at the end of the document, run 51418912312 (app 769625a30), caret at paragraph 49,986; ms, ours / Monaco in the same run, L = our longest frame.
+Before: 11,000-13,000 for every undo and redo here.
+
+| Command | Undo | Redo |
+|---|---|---|
+| type a letter | 35 / 12, L26 | 48 / 12, L29 |
+| Enter | 41 / 12, L29 | 42 / 12, L29 |
+| cut five paragraphs | 46 / 13, L29 | 39 / 10, L28 |
+| paste five paragraphs | 49 / 10, L20 | 52 / 15, L20 |
+| bold, a word | 48 / 12, L29 | 47 / 12, L30 |
+| centre | 48 / 10, L30 | 44 / 12, L30 |
+| list, five paragraphs | 54 / 12, L38 | 58 / 17, L41 |
+| insert table 3x3 | 44 / 13, L32 | 49 / 12, L18 |
+| table row below | 31 / 10, L26 | 35 / 11, L27 |
+
+Undo work is in proportion to the step's own blocks (the range is read from the piece tree, O(log n)); the page asks for those blocks again: a second round trip.
+Still over Monaco: that second trip and the page's layout pass. Middle of Pages (run 51406632619): an Enter, its undo and redo, and a letter over
+several lines still cost what comes after them, 345-2,926 ms. Not measured in Pages: footnote, endnote and the side bar ("changed nothing that is drawn").
+Not measured since: the continuous view and the start of Pages.
+
 ## Continuous, per scope
 | Command | On | Do ours / Monaco (ratio), worst, longest frame | Undo ours / Monaco (ratio), worst, longest frame | Redo ours / Monaco (ratio), worst, longest frame |
 |---|---|---|---|---|
