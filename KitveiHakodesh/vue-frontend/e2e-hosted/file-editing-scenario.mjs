@@ -35,6 +35,11 @@ const LINK_PARTS = {
 /** A line with a link that holds a page number's code (as a table of contents' entry), whose text the file's own does not count, and enough lines after it that it is scrolled out of the page. */
 const CODED_LINK = '<w:hyperlink w:anchor="place"><w:r><w:t xml:space="preserve">כותרת </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGEREF place \\h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>7</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:hyperlink>'
 const FILLER = Array.from({ length: 400 }, (_, index) => `שורה מספר ${index + 1}`)
+/** A contents entry alone at the document's start and at its end, lines between. */
+const EDGE_LINK_PARTS = {
+  ...PARTS,
+  'word/document.xml': PARTS['word/document.xml'].replace(/<w:body>.*<\/w:body>/s, `<w:body><w:p>${CODED_LINK}</w:p>${['השורה הראשונה', 'השורה השנייה', 'השורה האחרונה'].map((line) => `<w:p><w:r><w:t>${line}</w:t></w:r></w:p>`).join('')}<w:p>${CODED_LINK}</w:p></w:body>`),
+}
 const CODED_LINK_PARTS = {
   ...PARTS,
   'word/document.xml': PARTS['word/document.xml'].replace('</w:t></w:r></w:p>', `</w:t></w:r>${CODED_LINK}<w:r><w:t xml:space="preserve"> עכשיו ועוד מילים</w:t></w:r></w:p>`
@@ -135,6 +140,42 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
       await waitFor('the pages gone', () => page.evaluate(() => ![...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].some((one) => one.offsetParent !== null)), 30_000)
     }
+    /** Keeps what the editor hands the clipboard (the runner's may refuse a read); a write that fails is the editor's to know. */
+    const keepCopied = () => page.evaluate(() => {
+      const clipboard = navigator.clipboard
+      const real = window.__rigRealClipboard ??= { write: clipboard.write.bind(clipboard), writeText: clipboard.writeText.bind(clipboard) }
+      window.__copiedText = null
+      clipboard.write = async (items) => {
+        let text = null
+        for (const item of items) if (item.types.includes('text/plain')) text = await (await item.getType('text/plain')).text()
+        await real.write(items)
+        window.__copiedText = text
+      }
+      clipboard.writeText = async (text) => { await real.writeText(text); window.__copiedText = text }
+    })
+    /** Selects from `offset` into the drawn text that holds `from` to the end of the one that is `to` (null: a caret). */
+    const selectDrawn = async (from, offset, to) => {
+      await page.evaluate(([start, at, end]) => {
+        const roots = [...document.querySelectorAll('[contenteditable="true"] [data-fast-doc-view-text-root]')].filter((one) => one.offsetParent !== null && !one.closest('.paged-page[data-retiring]'))
+        const textWith = (text) => {
+          for (const root of roots) {
+            const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+            for (let node = walk.nextNode(); node; node = walk.nextNode()) if (node.data.includes(text)) return node
+          }
+          throw new Error(`"${text}" is not drawn`)
+        }
+        const first = textWith(start), last = end === null ? null : textWith(end)
+        first.parentElement.closest('[contenteditable="true"]').focus()
+        const place = first.data.indexOf(start) + at
+        getSelection().setBaseAndExtent(first, place, last ?? first, last ? last.data.length : place)
+      }, [from, offset, to])
+      await sleep(300)
+    }
+    /** What was copied since the last call, once it is written. */
+    const copied = async (what) => {
+      await waitFor(what, () => page.evaluate(() => window.__copiedText !== null), 15_000)
+      return page.evaluate(() => { const text = window.__copiedText; window.__copiedText = null; return text })
+    }
     const closed = (id) => waitFor('the tab closed', async () => !(await tab(id)), 15_000)
     const answer = async (which) => {
       await page.locator(`.dlg-btn[data-answer="${which}"]:visible`).click({ timeout: 15_000 })
@@ -184,7 +225,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       }
       if (await tab(active)) await show(active)
     }
-    return { checkAlone, tab, tabOf, show, open, shows, shownText, isEditing, drawn, pressEdit, startEditing, stopEditing, type, unsaved, nothingUnsaved, fileMenu, closeTab, leavePagesView, closed, answer, noDialog, answerHost, onDisk, idle }
+    return { checkAlone, tab, tabOf, show, open, shows, shownText, isEditing, drawn, pressEdit, startEditing, stopEditing, type, unsaved, nothingUnsaved, fileMenu, closeTab, leavePagesView, keepCopied, selectDrawn, copied, closed, answer, noDialog, answerHost, onDisk, idle }
   }
 
   const noErrors = (consoleErrors) => {
@@ -500,39 +541,10 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
         [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].some((one) => one.offsetParent !== null) === on, pages), 30_000)
       await d.shows(BASE, 'the view asked for')
       await d.idle()
-      // what the editor hands the clipboard (the runner's may refuse a read)
-      await page.evaluate(() => {
-        const clipboard = navigator.clipboard
-        const real = window.__rigRealClipboard ??= { write: clipboard.write.bind(clipboard), writeText: clipboard.writeText.bind(clipboard) }
-        window.__copiedText = null
-        clipboard.write = async (items) => {
-          for (const item of items) if (item.types.includes('text/plain')) window.__copiedText = await (await item.getType('text/plain')).text()
-          return real.write(items).catch(() => {})
-        }
-        clipboard.writeText = async (text) => { window.__copiedText = text; return real.writeText(text).catch(() => {}) }
-      })
-      /** Selects from `offset` into the drawn text that holds `from` to the end of the one that is `to` (null: a caret). */
-      const select = async (from, offset, to) => {
-        await page.evaluate(([start, at, end]) => {
-          const roots = [...document.querySelectorAll('[contenteditable="true"] [data-fast-doc-view-text-root]')].filter((one) => one.offsetParent !== null && !one.closest('.paged-page[data-retiring]'))
-          const textWith = (text) => {
-            for (const root of roots) {
-              const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-              for (let node = walk.nextNode(); node; node = walk.nextNode()) if (node.data.includes(text)) return node
-            }
-            throw new Error(`"${text}" is not drawn`)
-          }
-          const first = textWith(start), last = end === null ? null : textWith(end)
-          first.parentElement.closest('[contenteditable="true"]').focus()
-          const place = first.data.indexOf(start) + at
-          getSelection().setBaseAndExtent(first, place, last ?? first, last ? last.data.length : place)
-        }, [from, offset, to])
-        await sleep(300)
-      }
-      await select(' עכשיו', 0, FILLER[0])
+      await d.keepCopied()
+      await d.selectDrawn(' עכשיו', 0, FILLER[0])
       await page.keyboard.press('Control+c')
-      await waitFor('the copy written', () => page.evaluate(() => window.__copiedText !== null), 15_000)
-      const copied = await page.evaluate(() => { const text = window.__copiedText; window.__copiedText = null; return text })
+      const copied = await d.copied('the copy written')
       must(copied === ` עכשיו ועוד מילים\n${FILLER[0]}`, `copied "${copied}"`)
       await page.keyboard.press('Control+x')
       await sleep(1500)
@@ -540,7 +552,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       must(await page.evaluate(() => window.__copiedText) === null, `a refused cut wrote "${await page.evaluate(() => window.__copiedText)}"`)
       await d.shows('עכשיו ועוד מילים', 'nothing was cut')
       // from inside the last word to the document's end, its row scrolled away
-      await select('מילים', 2, null)
+      await d.selectDrawn('מילים', 2, null)
       await page.keyboard.press('Control+Shift+End')
       await sleep(300)
       await page.evaluate((last) => window.__fastDocViewTest.scrollToBlock(last), FILLER.length)
@@ -570,6 +582,56 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await d.closeTab(codedTab)
       await d.closed(codedTab)
       return `copied after the link; bold and Delete from the end of the document`
+    })
+    for (const pages of [false, true]) await d.checkAlone(`own file (${pages ? 'Pages' : 'continuous'} view): a cut over paragraphs; select all, then Delete and a cut, with contents links at the document's edges`, async () => {
+      const file = makeDocx(pages ? 'גזירה בעמודים.docx' : 'גזירה.docx', EDGE_LINK_PARTS)
+      const tab = await d.open(file)
+      const first = 'השורה הראשונה', last = 'השורה האחרונה'
+      await d.shows(first, 'opened')
+      await d.pressEdit()
+      await waitFor('editing', d.isEditing, 30_000)
+      await d.idle()
+      await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), pages)
+      await waitFor(pages ? 'pages drawn' : 'the continuous view', () => page.evaluate((on) =>
+        [...document.querySelectorAll('.paged-block[data-block][data-fast-doc-view-text-root]')].some((one) => one.offsetParent !== null) === on, pages), 30_000)
+      await d.shows(first, 'the view asked for')
+      await d.idle()
+      await d.keepCopied()
+      const saved = () => readDocx(file, scratch)
+      const links = (xml) => (xml.match(/<w:hyperlink\b/g) ?? []).length
+      await d.selectDrawn(first, 5, 'השורה השנייה')
+      await page.keyboard.press('Control+x')
+      const cut = await d.copied('the cut written')
+      must(cut === ` ${first.slice(6)}\nהשורה השנייה`, `cut "${cut}"`)
+      await d.idle()
+      await page.keyboard.press('Control+s')
+      await waitFor('the cut in the file', () => { try { return !saved().documentXml.includes('השנייה') } catch { return false } }, 20_000, 400)
+      const after = saved()
+      must(links(after.documentXml) === 2 && after.documentXml.includes(last) && !after.documentXml.includes('הראשונה') && after.documentXml.includes(first.slice(0, 5)), `after the cut: ${after.paragraphs.join(' / ')}`)
+      // everything, by Delete: taken back, then by a cut
+      await d.selectDrawn(last, 0, null)
+      await page.keyboard.press('Control+a')
+      await page.keyboard.press('Delete')
+      await waitFor('everything deleted', async () => !(await d.shownText()).includes('כותרת') && !(await d.shownText()).includes(last), 20_000)
+      await d.idle()
+      await page.keyboard.press('Control+z')
+      await waitFor('undone', async () => (await d.shownText()).split('כותרת').length === 3 && (await d.shownText()).includes(last), 20_000)
+      await d.idle()
+      await page.keyboard.press('Control+a')
+      await page.keyboard.press('Control+x')
+      const all = await d.copied('the cut of everything written')
+      must(all.split('כותרת').length === 3 && all.includes(last), `cut "${all}"`)
+      await waitFor('everything cut', async () => !(await d.shownText()).includes('כותרת') && !(await d.shownText()).includes(last), 20_000)
+      await d.idle()
+      await page.keyboard.press('Control+s')
+      await waitFor('the empty document in the file', () => { try { return links(saved().documentXml) === 0 } catch { return false } }, 20_000, 400)
+      const { documentXml } = saved()
+      must(!/<w:t[ >]|<w:fldChar/.test(documentXml), `left in the file: ${documentXml.slice(-600)}`)
+      await page.evaluate(() => { Object.assign(navigator.clipboard, window.__rigRealClipboard) })
+      if (pages) await d.leavePagesView()
+      await d.closeTab(tab)
+      await d.closed(tab)
+      return 'cut, deleted, taken back, cut whole'
     })
     await d.checkAlone('own file: an unsaved edit in a file another program will change; its original is kept', async () => {
       makeDocx(path.basename(changed.file))

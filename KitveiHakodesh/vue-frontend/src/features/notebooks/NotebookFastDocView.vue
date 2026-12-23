@@ -174,7 +174,7 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     filePath,
     startCaret,
     startFormat,
-    edit: (action, drawn, madeBy) => notebook.edit(action, drawn, madeBy),
+    edit: (action, drawn, madeBy, atTurn) => notebook.edit(action, drawn, madeBy, atTurn),
     drawLocally: (first, removed, texts) => notebook.drawLocally(first, removed, texts),
     paragraphText: (block, keepsCodes) => notebook.paragraphText(block, keepsCodes),
     knownText: (block) => notebook.knownText(block),

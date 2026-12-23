@@ -36,9 +36,13 @@ function setUp(html: string[], texts: Texts, kind = 'paragraph') {
   Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: clipboard })
   const edits: Record<string, unknown>[] = []
   let refuses = false
+  const others: (() => void)[] = []
+  let spliced: (first: number, oldLast: number, newLast: number, own: boolean) => void = () => {}, whole = () => {}
   const session = {
     filePath: 'x.docx',
-    edit: vi.fn(async (action: Record<string, unknown>) => {
+    edit: vi.fn(async (action: Record<string, unknown>, _drawn?: unknown, _madeBy?: unknown, atTurn?: () => Record<string, unknown> | null) => {
+      others.splice(0).forEach((edit) => edit())      // edits queued before this one, another window's
+      if (atTurn) { const now = atTurn(); if (!now) throw new Error('changed'); action = now }
       if (refuses && action.action !== 'undo') throw new Error('refused')
       edits.push(action)
       return { blockCount: html.length, caretBlock: -1, unformattedRuns: 0, skippedTables: 0, canUndo: true, canRedo: false }
@@ -53,7 +57,7 @@ function setUp(html: string[], texts: Texts, kind = 'paragraph') {
   const fastDocument = {
     blockAt: (index: number) => index < html.length ? { kind, html: html[index] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length),
     drawLocally: vi.fn(), redrawFromFile: vi.fn(), refetchBlocks: vi.fn(), refetchRange: vi.fn(),
-    onSpliced: () => () => {}, onWholeChange: () => () => {}, readBlocks: vi.fn(async () => []), origin: {}, summary: ref(null),
+    onSpliced: (listener: typeof spliced) => { spliced = listener; return () => {} }, onWholeChange: (listener: () => void) => { whole = listener; return () => {} }, readBlocks: vi.fn(async () => []), origin: {}, summary: ref(null),
   }
   const scope = effectScope()
   const editor = scope.run(() => useFastDocViewEditor({
@@ -72,7 +76,7 @@ function setUp(html: string[], texts: Texts, kind = 'paragraph') {
     host.focus()
     getSelection()!.setBaseAndExtent(from[0], from[1], to[0], to[1])
   }
-  return { editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
+  return { others, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: () => whole(), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
     settled: async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 1)) } }
 }
 
@@ -204,6 +208,62 @@ describe('copy and cut beside such a link', () => {
   })
 })
 
+describe('a cut while another window edits', () => {
+  const four = () => setUp(['<p>zero</p>', '<p>one</p>', '<p>two</p>', '<p>three</p>'], ['zero', 'one', 'two', 'three'])
+  const start = (t: ReturnType<typeof setUp>) => { t.select(t.at(1, 'one', 1), t.at(2, 'two', 2)) }
+  const waits = { 'its text is read': 'read', 'the clipboard is written': 'write', 'its delete waits its turn': 'turn' } as const
+  /** `edit` runs while the cut waits at `at`. */
+  const during = (t: ReturnType<typeof setUp>, at: typeof waits[keyof typeof waits], edit: () => void) => {
+    if (at === 'read') t.session.selectionText.mockImplementationOnce(async () => { edit(); return 'other' })
+    else if (at === 'write') t.clipboard.writeText.mockImplementationOnce(async (text: string) => { edit(); t.written.push(text) })
+    else t.others.push(edit)
+  }
+  for (const [when, at] of Object.entries(waits)) {
+    it(`a paragraph added above while ${when}: the selected text is what goes`, async () => {
+      const t = four()
+      start(t)
+      during(t, at, () => t.spliced(0, 0, 1, false))
+      t.editor.cutSelection()
+      await vi.waitFor(() => expect(t.edits.length).toBe(1), 3000)
+      expect([t.written, t.edits]).toEqual([['copied'], [expect.objectContaining({ action: 'replace', block: 2, offset: 1, endBlock: 3, endOffset: 2 })]])
+    })
+    it(`its own text changed while ${when}: nothing deleted, told`, async () => {
+      const t = four()
+      start(t)
+      during(t, at, () => t.spliced(2, 2, 2, false))
+      t.editor.cutSelection()
+      await vi.waitFor(() => expect(showToast).toHaveBeenCalled(), 3000)
+      expect([t.written, t.edits]).toEqual([at === 'read' ? [] : ['copied'], []])
+    })
+  }
+  for (const [where, first, oldLast, newLast] of [['before the first', 0, -1, 0], ['after the last', 4, 3, 4]] as const) it(`select all, a paragraph added ${where}: nothing deleted, told`, async () => {
+    const t = four()
+    t.host.focus()
+    t.editor.selectAll()
+    t.others.push(() => t.spliced(first, oldLast, newLast, false))
+    t.editor.cutSelection()
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalled(), 3000)
+    expect(t.edits).toEqual([])
+  })
+  it('the file opened again before the delete: nothing deleted', async () => {
+    const t = four()
+    start(t)
+    t.others.push(() => t.whole())
+    t.editor.cutSelection()
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalled(), 3000)
+    expect(t.edits).toEqual([])
+  })
+  it('a cut at close too', async () => {
+    const t = four()
+    t.editor.caretTo({ block: 0, offset: 0 })
+    start(t)
+    t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
+    t.others.push(() => t.spliced(0, 0, 1, false))
+    await t.editor.flush()
+    expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 2, offset: 1, endBlock: 3, endOffset: 2 })])
+  })
+})
+
 describe('the document\'s own edges, and the last keys', () => {
   const ALONE = '<p><a href="#x">Title <span data-field="PAGEREF" contenteditable="false">#</span></a></p>'
   const press = (t: ReturnType<typeof setUp>, type: string) => t.host.dispatchEvent(new InputEvent('beforeinput', { inputType: type, bubbles: true, cancelable: true }))
@@ -216,6 +276,61 @@ describe('the document\'s own edges, and the last keys', () => {
     press(t, 'deleteContentBackward')
     await t.settled()
     expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 0, offset: -1, endBlock: 2, endOffset: -1, lines: [''] })])
+  })
+
+  for (const type of ['deleteContentBackward', 'deleteContentForward', 'cut']) it(`a document that is a contents link alone: select all and ${type} take it`, async () => {
+    const t = setUp([ALONE], [''])
+    t.host.focus()
+    t.editor.selectAll()
+    if (type === 'cut') t.editor.cutSelection()
+    else press(t, type)
+    await t.settled()
+    expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 0, offset: -1, endBlock: 0, endOffset: -1, lines: [''] })])
+    if (type === 'cut') expect(t.session.selectionText).toHaveBeenCalledWith(0, 0, 0, 0, { endsPastNested: true, cutOffset: -1, cutEndOffset: -1 })
+  })
+
+  it('select all of an empty document is a caret', async () => {
+    const t = setUp(['<p></p>'], [''])
+    t.host.focus()
+    t.editor.selectAll()
+    press(t, 'deleteContentBackward')
+    t.editor.selectAll()
+    t.editor.cutSelection()
+    await t.settled()
+    expect([t.edits, t.written]).toEqual([[], []])
+  })
+
+  for (const way of ['refused', 'not copied', 'key']) it(`select all, then a cut or a key that is ${way}: all of it stays selected`, async () => {
+    const t = setUp(['<p>one</p>', '<p>two</p>', '<p>three</p>'], ['one', 'two', 'three'])
+    t.host.focus()
+    t.row(1).remove(); t.row(2).remove()
+    t.editor.selectAll()
+    if (way === 'not copied') t.clipboard.writeText.mockRejectedValueOnce(new Error('no clipboard'))
+    if (way === 'refused') t.session.selectionText.mockRejectedValueOnce(new Error('refused'))
+    if (way === 'key') { t.session.edit.mockRejectedValueOnce(new Error('refused')); press(t, 'deleteContentBackward') }
+    else t.editor.cutSelection()
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalled(), 3000)
+    await t.settled()
+    press(t, 'deleteContentBackward')
+    await t.settled()
+    expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 0, offset: -1, endBlock: 2, endOffset: -1 })])
+  })
+
+  for (const failing of ['clipboard', 'service']) it(`closing: a cut the ${failing} refuses and the key after it are counted and told, the key not typed before the uncut text`, async () => {
+    const t = setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
+    if (failing === 'clipboard') t.clipboard.writeText.mockRejectedValue(new Error('no clipboard'))
+    else t.session.edit.mockRejectedValueOnce(new Error('refused'))
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    t.editor.caretTo({ block: 0, offset: 0 })
+    t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
+    t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
+    press(t, 'insertParagraph')
+    await t.editor.flush()
+    await t.settled()
+    expect(t.edits).toEqual([])
+    expect(warned).toHaveBeenCalledWith(expect.stringContaining('2 key(s) typed while closing were dropped'))
+    expect(showToast).toHaveBeenCalledTimes(1)
+    warned.mockRestore()
   })
 
   it('a cut of everything: asked and deleted with the same edges', async () => {
@@ -261,12 +376,27 @@ describe('the document\'s own edges, and the last keys', () => {
     if (refused) {
       expect([t.edits, t.written]).toEqual([[], []])
       expect(warned).toHaveBeenCalledWith(expect.stringContaining('2 key(s) typed while closing were dropped'))
+      expect(showToast).toHaveBeenCalledTimes(1)
     } else {
       expect(t.written).toEqual(['copied'])
       expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 0, offset: 6, endBlock: 1, endOffset: 1 }), expect.objectContaining({ action: 'text', block: 0, offset: 6, text: 'x' })])
     }
     warned.mockRestore()
   })
+})
+
+it('keys waiting at close, their caret in a paragraph with such a link: not typed at the drawn place, counted and told', async () => {
+  const t = setUp([LINKED, '<p>two</p>'], [LINKED_IN_FILE, 'two'])
+  const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  t.editor.caretTo({ block: 0, offset: 'see Title  now'.length })
+  t.host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'x', bubbles: true, cancelable: true }))
+  t.host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'y', bubbles: true, cancelable: true }))
+  await t.editor.flush()
+  await t.settled()
+  expect(t.edits).toEqual([])
+  expect(warned).toHaveBeenCalledWith(expect.stringContaining('2 key(s) typed while closing were dropped'))
+  expect(showToast).toHaveBeenCalledTimes(1)
+  warned.mockRestore()
 })
 
 it('a format over such a link tells that a part was left', async () => {

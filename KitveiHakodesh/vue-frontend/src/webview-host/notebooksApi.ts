@@ -449,13 +449,6 @@ export async function fastDocViewSaveEdits(documentId: string, overwrite = false
 }
 
 /**
- * The plain text from `offset` of `block` to `endOffset` of `endBlock` (copy / cut, select-all included), shaped as the
- * page copy: one line per paragraph, counted as edit offsets count them, hyperlink / content control text where it sits,
- * a text box's paragraphs after their paragraph; no trailing line end, out-of-range blocks clamped. A table, or a
- * paragraph the editor does not model (a field, a tracked deletion), gives all its paragraphs whole: offsets are not
- * applied inside it (a selection starting or ending there takes all of that block).
- */
-/**
  * On which side of content the offsets do not count (a link holding a field's code, no length in them) the range's ends are:
  * `startsPastNested` - it starts after the one at `offset`; `endsPastNested` - it takes the one at `endOffset` (not told: only at the paragraph's end).
  * `cutOffset`, `cutEndOffset`: the text is asked for a cut, whose "replace" will have these offsets: refused where the edit would be, nothing is edited.
@@ -469,6 +462,13 @@ export async function fastDocViewSelectionHtml(documentId: string, block: number
   return (await serviceCall<string>('fastDocViewSelectionHtml', { documentId, block, offset, endBlock, endOffset, ...sides })) ?? ''
 }
 
+/**
+ * The plain text from `offset` of `block` to `endOffset` of `endBlock` (copy / cut, select-all included), shaped as the
+ * page copy: one line per paragraph, counted as edit offsets count them, hyperlink / content control text where it sits,
+ * a text box's paragraphs after their paragraph; no trailing line end, out-of-range blocks clamped. A table, or a
+ * paragraph the editor does not model (a field, a tracked deletion), gives all its paragraphs whole: offsets are not
+ * applied inside it (a selection starting or ending there takes all of that block).
+ */
 export async function fastDocViewSelectionText(documentId: string, block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string> {
   return (await serviceCall<string>('fastDocViewSelectionText', { documentId, block, offset, endBlock, endOffset, ...sides })) ?? ''
 }
