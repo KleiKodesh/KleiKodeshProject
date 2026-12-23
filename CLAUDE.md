@@ -101,6 +101,12 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
   (github.com/LibreOffice/core, sw/...) for pages, layout, docx handling and
   what commands do; what is saved in the file follows Word (above).
   Never from memory or a guess; cite file:function in code comments and reports.
+- Written "read" is not proof (user, 2026-12-23): no design, plan or report is accepted, and nothing is built on
+  it, until someone other than its author (the coordinator or a QA reviewer) has opened the cited functions in the
+  real source and compared them with it line by line. They also look for what was not cited: a rule with no citation, or a function on
+  the path left out, is a finding. What differs is fixed or named with its reason; what was
+  not opened is listed as "not verified", and nothing is built on that
+  part until it is. The user is told "verified" only for what passed this.
 - Every session follows this unreminded: each subagent brief states it, and each QA review treats a
   citation not actually read in this session as a finding.
 - Speed and efficiency in all code: the editor as fast as VS Code / Monaco, measured side by side

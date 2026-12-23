@@ -48,6 +48,12 @@ VS Code-grade performance.
     Everything else (what a formatting or document command does, layout, lists, tables, views) goes by LibreOffice's actual code, read and
     cited. VS Code / Monaco stays the model for instant windowed rendering, editing and speed (dogma 1, 4-6).
 
+12. CANON (user, 2026-12-23): THE SOURCE CHECK IS DONE TWICE. The author reads LibreOffice's / VS Code's source before designing;
+    then someone else (the coordinator or a QA reviewer) opens the cited functions and compares, BEFORE the design is accepted
+    or code is built on it. An author's "read" is not proof. They also look for what
+    was not cited: a rule with no citation, or a function on the path left out, is a finding. Differences are fixed or named; the rest is
+    "not verified" and not built on until it is.
+
 ## Standing rules
 
 - Notebooks + the editor stay DEV-ONLY (`import.meta.env.DEV` gates in features/home/useHomeNavCards.ts and
