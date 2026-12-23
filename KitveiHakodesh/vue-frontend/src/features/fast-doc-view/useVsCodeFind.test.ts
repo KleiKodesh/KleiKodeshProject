@@ -13,14 +13,15 @@ afterEach(() => { scope?.stop(); scope = null })
 /** A document of plain paragraphs (a text with \r or \x07: a table; null: no text), edited as the service edits it. */
 function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean } = {}) {
   const query = ref('')
-  const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, actions: [] as string[], isFailing: false, onSelectionRead: () => {}, opens: 0, opensGiven: -1 }
+  const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, actions: [] as string[], isFailing: false, isOpenFailing: false, onSelectionRead: () => {}, opens: 0, opensGiven: -1 }
   const listeners: ((first: number, oldLast: number, newLast: number) => void)[] = []
   const errors: unknown[] = []
   scope = effectScope()
   const find = scope.run(() => useVsCodeFind({
     query, isActive: () => true, documentId: () => 'd', blockCount: () => doc.blocks.length, host: ref(null),
     texts: async (from, max, containing) => {
-      if (doc.isFailing) throw new Error('no answer')
+      if (doc.isOpenFailing) doc.opens++      // counted too
+      if (doc.isFailing || doc.isOpenFailing) throw new Error('no answer')
       doc.reads++
       const texts = doc.blocks.slice(from, from + Math.min(max, options.step ?? Infinity))
       const next = from + texts.length
@@ -116,6 +117,23 @@ describe('useVsCodeFind', () => {
     await idle()
     expect(doc.selection).toEqual(range(7, 1, 1))
     expect(find.matchCount.value).toBe(1)
+  })
+
+  it('the file cannot be opened again: a command searches once more, told, and ends; the next one finds again', async () => {
+    const { find, doc, type, idle, errors } = setup(['ab ab', 'x'])
+    await type('ab')
+    doc.isOpenFailing = true
+    doc.opens++
+    find.replaceText.value = 'c'
+    await find.replaceAll()
+    await find.step('forward')
+    await idle()
+    expect(errors.length).toBeLessThan(6)
+    expect(find.isReplacing.value).toBe(false)
+    expect(doc.edits).toBe(0)
+    doc.isOpenFailing = false
+    await find.replaceAll()
+    expect(doc.blocks).toEqual(['c c', 'x'])
   })
 
   it('a line break and a paragraph end in one match are each put back as they were', async () => {
