@@ -78,8 +78,8 @@ async function open(name: string) {
     Object.defineProperty(event, 'getTargetRanges', { value: () => [] })
     host.dispatchEvent(event)
   }
-  const keyDown = (key: string, repeat = false) => {
-    const event = new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true })
+  const keyDown = (key: string, repeat = false, more: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', { key, repeat, ...more, bubbles: true, cancelable: true })
     host.dispatchEvent(event)
     return !event.defaultPrevented
   }
@@ -224,6 +224,44 @@ describe('the file saved by another program, and an edit over text chosen before
     await t.notebook.selectionText(0, 0, 0, 1)
     act()
     await told()
+    expect(service.edits).toEqual([])
+  })
+  it('a selection to the document\'s end is refused once: the caret alone stays, and what is selected anew is deleted', async () => {
+    const t = await open('to the end')
+    t.select(0, 1, 0, 1)
+    t.keyDown('End', false, { ctrlKey: true, shiftKey: true })
+    expect(getSelection()!.isCollapsed).toBe(false)
+    savedOutside()
+    t.keyDown('Delete')
+    t.press('deleteContentForward')
+    await told()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(getSelection()!.isCollapsed).toBe(true)
+    expect(service.edits).toEqual([])
+    t.select(0, 1, 1, 2)
+    t.keyDown('Delete')
+    t.press('deleteContentForward')
+    await vi.waitFor(() => expect(service.edits.length).toBe(1), 3000)
+    expect(showToast).toHaveBeenCalledTimes(1)
+  })
+  it('a paste from the ribbon behind a refused key: not made, and it ends', async () => {
+    const t = await open('ribbon')
+    t.select(0, 1, 1, 2)
+    savedOutside()
+    t.press('deleteContentForward')
+    expect(await t.editor.pasteContent(['y'])).toBe(null)
+    expect(service.edits).toEqual([])
+  })
+  it('a menu paste over a selection, waiting behind a refused key: not made', async () => {
+    const t = await open('menu')
+    t.select(0, 1, 1, 2)
+    savedOutside()
+    t.keyDown('Delete')
+    t.press('deleteContentForward')
+    t.press('insertText', 'x')
+    t.editor.pasteText('y')
+    await told()
+    await new Promise((resolve) => setTimeout(resolve, 200))
     expect(service.edits).toEqual([])
   })
   it('matches found before: not replaced', async () => {

@@ -123,6 +123,8 @@ export function useVsCodeFind(options: {
   }
   /** options.opens when the listed matches were searched for. */
   let foundOpens = options.opens?.()
+  /** The last search failed (told): nothing is listed. */
+  let hasFailed = false
 
   /** The blocks first..last in order, a step at a time; `visit` returning false ends it. */
   async function eachBlock(first: number, last: number, isCurrent: () => boolean, visit: (block: number, content: FindBlock) => boolean | void, containing: string | null = null): Promise<void> {
@@ -248,10 +250,12 @@ export function useVsCodeFind(options: {
   function research(moveCursor: boolean): Promise<void> {
     const mine = ++generation
     isStale = false
+    hasFailed = false
     owesMove = moveCursor
     const work = run(mine).catch((caught: unknown) => {
       if (!(caught instanceof Superseded)) {
         options.onError('search', caught)
+        if (mine === generation) hasFailed = true
         if (mine === generation) publish([], '')      // what is listed is of another search
         return
       }
@@ -379,7 +383,8 @@ export function useVsCodeFind(options: {
       if (isStale || foundOpens !== options.opens?.()) void research(owesMove)
       const seen = running
       await seen
-      if (!isStale && seen === running && foundOpens === options.opens?.()) return
+      // a search that failed is not made again here: an open that fails counts too, so it would never end
+      if (seen === running && (hasFailed || (!isStale && foundOpens === options.opens?.()))) return
     }
   }
 

@@ -69,8 +69,18 @@ export function useFastDocViewFindReplace(options: {
   }
 
   /** The search's step source (useFastDocViewSearch's `stepper`): the service's find over the paragraphs. */
-  const stepper = (documentId: string, text: string, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep> =>
-    options.find ? options.find(findOptions(text), fromBlock, maxBlocks) : fastDocViewFind(documentId, findOptions(text), fromBlock, maxBlocks)
+  const stepper = (documentId: string, text: string, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep> => {
+    if (search.isSearching.value) searchOpens ??= options.opens?.()
+    return options.find ? options.find(findOptions(text), fromBlock, maxBlocks) : fastDocViewFind(documentId, findOptions(text), fromBlock, maxBlocks)
+  }
+  /** options.opens when the listed matches were searched for, and when the search running now read its first blocks. */
+  let foundOpens = options.opens?.()
+  let searchOpens: number | undefined
+  watch(() => search.isSearching.value, (isSearching) => {
+    if (isSearching) return
+    foundOpens = searchOpens ?? foundOpens
+    searchOpens = undefined
+  }, { flush: 'sync' })
 
   /** Where the results' matches are in `blocks`, as the edits before it left them. */
   async function placesOf(blocks: readonly number[]): Promise<FastDocViewFoundPlaces[]> {
@@ -176,14 +186,11 @@ export function useFastDocViewFindReplace(options: {
     showToast(t(error instanceof FastDocViewTextChanged ? 'notebooks.textChanged' : 'fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
   }
 
-  /** session.opens of the file the listed matches were found in. */
-  let foundOpens = options.opens?.()
   /** The matches as the text is now: searched again when it changed, or the file was opened again. */
   async function upToDate(): Promise<void> {
     if (foundOpens !== options.opens?.()) { isStale = true; shownMatch = null }
     if (!isStale) return
     isStale = false
-    foundOpens = options.opens?.()
     await search.refresh()
   }
 
