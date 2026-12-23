@@ -26,7 +26,7 @@
 import { computed, ref, shallowReactive, shallowRef, type Ref } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { acquireSharedOpen, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
-import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph } from '@/features/fast-doc-view/fastDocViewEditing'
+import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged } from '@/features/fast-doc-view/fastDocViewEditing'
 import { EDIT_TRAIL_ON, editTiming, editTrail } from '@/features/fast-doc-view/editTrail'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { typedServiceError } from '@/webview-host/serviceClient'
@@ -353,8 +353,12 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (rescued) view?.notify('rescuedEdits', rescued)
   }
 
+  /** Counts the file's opens after its first: what a view chose before one is not known to be the same text after it. */
+  let opens = 0
+
   async function openFile(filePath: string): Promise<{ recovered: boolean }> {
     const previous = copy
+    if (previous) opens++
     // a stale copy (changed on disk, service restarted): the open below must not attach to it
     previous?.retire()
     // The file's one copy, shared with every FastDocView of it (they follow its saves and content changes, fastDocViewSharedOpens).
@@ -519,7 +523,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   function editAtTurn(atTurn: () => FastDocViewEditAction | null): FastDocViewEditAction {
     const action = atTurn()
-    if (!action) throw new Error('What the edit was for changed before its turn.')
+    if (!action) throw new FastDocViewTextChanged('What the edit was for changed before its turn.')
     return action
   }
 
@@ -544,8 +548,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       try {
         if (drawn && view.failed) throw new NotebookTypingSkipped('An earlier typing edit failed.')
         if (atTurn) {
-          action = editAtTurn(atTurn)
-          shape = view.shapeOf?.(action) ?? { before: countOf(view), last: lastBlockOf(view, action) }
+          const now = editAtTurn(atTurn)
+          if (now !== action) shape = view.shapeOf?.(now) ?? { before: countOf(view), last: lastBlockOf(view, now) }
+          action = now
         }
         return await applyEdit(view, action, drawn, shape, madeBy, atTurn)
       } catch (error) {
@@ -650,7 +655,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
           renumbersLists: action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps),
           changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }
-      : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
+      : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
     const others = [...views].filter((one) => one !== view)
     const unexpected = !whole && last >= 0 && drawn && result.blockCount !== before
     // an undo / redo has no block of its own (last < 0): told by its changed blocks it is redrawn as the range edit it takes back
@@ -904,6 +909,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     rescuedTold: () => { if (path) rescuedPaths.delete(path) },
     attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
     filePath: () => path,
+    opens: () => opens,
   }
 }
 
@@ -995,6 +1001,7 @@ export function useNotebookDocument() {
     knownText: (index: number) => shared.value?.knownText(view, index),
     reloadAll: () => shared.value?.reloadAll() ?? Promise.resolve(),
     filePath: () => shared.value?.filePath() ?? null,
+    opens: () => shared.value?.opens() ?? 0,
     /** The copy `documentId` failed a view's read (gone, changed on disk): brought back by the notebook (see recover). */
     recover: (documentId: string) => shared.value?.recover(documentId) ?? Promise.resolve(),
     selectionText: (block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides) =>
