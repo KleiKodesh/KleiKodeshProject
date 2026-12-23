@@ -11,9 +11,9 @@ let scope: EffectScope | null = null
 afterEach(() => { scope?.stop(); scope = null })
 
 /** A document of plain paragraphs (a text with \r or \x07: a table; null: no text), edited as the service edits it. */
-function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean } = {}) {
+function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean; tellsLeft?: boolean } = {}) {
   const query = ref('')
-  const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, actions: [] as string[], isFailing: false, onSelectionRead: () => {} }
+  const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, plainFinds: 0, actions: [] as string[], isFailing: false, onSelectionRead: () => {} }
   const listeners: ((first: number, oldLast: number, newLast: number) => void)[] = []
   const errors: unknown[] = []
   scope = effectScope()
@@ -29,6 +29,7 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
       return { texts, marks: texts.map((_, i) => options.marks?.[from + i] ?? null), nextBlock: reachedEnd ? -1 : next, reachedEnd }
     },
     plainMatches: !options.plain ? undefined : async (asked, from, fromOffset, end, endOffset, limit) => {
+      doc.plainFinds++
       const places: number[] = []
       let block = from
       for (; block <= end && block < from + (options.step ?? Infinity) && places.length / 2 < limit; block++) {
@@ -52,7 +53,7 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
           doc.blocks[block] = text.slice(0, from) + text.slice(from, to).split(action.query).join(action.text) + text.slice(to)
         }
         for (const listener of listeners) listener(action.block, action.endBlock, action.endBlock)
-        return {} as never
+        return { hasNoMatchLeft: !!options.tellsLeft && !action.text.includes(action.query) } as never
       }
       const { block, endBlock, places, replacements } = action
       doc.edits++
@@ -414,6 +415,23 @@ describe('useVsCodeFind', () => {
     expect(new Set(doc.blocks)).toEqual(new Set(['long long x', 'end']))
     expect(doc.selection).toEqual({ start: at(14_000, 10), end: at(14_000, 10) })
     expect(find.matchCount.value).toBe(0)
+  })
+
+  it('the edit tells that no match is left: the text is not searched again, unless what is asked changed meanwhile', async () => {
+    for (const [text, asksAnew, isRead] of [['long', false, false], ['ab-', false, true], ['long', true, true]] as const) {
+      const { find, doc, type, query, idle, errors } = setup(Array(15_000).fill('ab ab x'), { step: 4000, plain: true, tellsLeft: true })
+      await type('ab')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      find.replaceText.value = text
+      if (asksAnew) doc.onSelectionRead = () => { doc.onSelectionRead = () => {}; query.value = 'x' }
+      doc.plainFinds = 0
+      await find.replaceAll()
+      await idle()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(errors).toEqual([])
+      expect(doc.plainFinds > 0).toBe(isRead)
+      expect(find.matchCount.value).toBe(asksAnew ? 15_000 : text === 'long' ? 0 : 19999)
+    }
   })
 
   it('all the matches listed are replaced as they are, the text not read again for them', async () => {

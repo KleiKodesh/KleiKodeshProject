@@ -31,6 +31,8 @@ export interface FastDocViewEditResult {
   skippedTables: number
   /** 'replaceMatches': how many matches were replaced (0: nothing changed, no undo step) */
   replaced?: number
+  /** 'replacePlain': the range replaced holds no match any more (not searched again); false: it may */
+  hasNoMatchLeft?: boolean
   /** 'replaceEach' / 'replacePlain' that kept the block count: the blocks really changed, [first, last] pairs (bounded); null: the whole range */
   changedBlocks?: number[] | null
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */

@@ -239,12 +239,15 @@ export function useVsCodeFind(options: {
   /** The search now running, for what must not act on results being replaced. */
   let running: Promise<void> = Promise.resolve()
 
-  /** research: searched again, and with `moveCursor` the next match from the start position selected. */
-  function research(moveCursor: boolean): Promise<void> {
+  /**
+   * research: searched again, and with `moveCursor` the next match from the start position selected. `isKnownEmpty`: the text is known to hold no
+   * match of what is asked now (Replace All looked while it replaced), so it is not read.
+   */
+  function research(moveCursor: boolean, isKnownEmpty = false): Promise<void> {
     const mine = ++generation
     isStale = false
     owesMove = moveCursor
-    const work = run(mine).catch((caught: unknown) => {
+    const work = run(mine, isKnownEmpty).catch((caught: unknown) => {
       if (!(caught instanceof Superseded)) {
         options.onError('search', caught)
         if (mine === generation) publish([], '')      // what is listed is of another search
@@ -257,7 +260,7 @@ export function useVsCodeFind(options: {
     }).finally(() => { if (mine === generation) isSearching.value = false })
     return (running = work)
   }
-  async function run(mine: number): Promise<void> {
+  async function run(mine: number, isKnownEmpty: boolean): Promise<void> {
     const isSameText = textUnchanged()
     const isCurrent = () => mine === generation && isSameText()
     const search = options.isActive() ? parseSearch(optionsNow()) : null
@@ -277,7 +280,7 @@ export function useVsCodeFind(options: {
         if (mine === generation) owesMove = false
       }
     }
-    const matches = await allMatches(search, false, MATCHES_LIMIT, isCurrent, searchRange(), find)
+    const matches = isKnownEmpty ? [] : await allMatches(search, false, MATCHES_LIMIT, isCurrent, searchRange(), find)
     publish(matches, searched)
     const selection = await options.selection()
     if (!isCurrent()) throw new Superseded()
@@ -408,12 +411,14 @@ export function useVsCodeFind(options: {
       replacements: isOneText ? [first.text] : changes.map((change) => change.text),
     }, selectionAfter)
   }
-  async function applyAs(action: ReplaceAction, selectionAfter: FindRange | null | Promise<FindRange>): Promise<void> {
+  /** True: no match is left in the range replaced, and the text is still as the edit left it. */
+  async function applyAs(action: ReplaceAction, selectionAfter: FindRange | null | Promise<FindRange>): Promise<boolean> {
     isApplying = true
     try {
       // the replace's own stages in the timing log: the edit, the edits queued behind it, the selection put back
       let stage = performance.now()
-      await options.replace(action)
+      const { hasNoMatchLeft } = await options.replace(action)
+      const isSameText = textUnchanged()
       editTiming(`${action.action}: edit made and drawn`, stage)
       stage = performance.now()
       await options.settled()
@@ -421,6 +426,7 @@ export function useVsCodeFind(options: {
       stage = performance.now()
       if (selectionAfter) await options.select(await selectionAfter, false)
       editTiming(`${action.action}: selection put back`, stage)
+      return hasNoMatchLeft === true && isSameText()
     } finally { isApplying = false }
   }
   const replacing = (what: string, work: () => Promise<void>) => command(what, async () => {
@@ -456,7 +462,7 @@ export function useVsCodeFind(options: {
    * _largeReplaceAll: more matches than are listed, found and replaced in one step where the text is. The blocks stay the same ones (no
    * line end comes in), so the selection moves only by the matches in its own two.
    */
-  async function replaceAllPlain(search: VsCodeSearch, text: string, selection: FindRange | null, isCurrent: () => boolean, { start, end }: FindRange, first: FindPlace, find: FastDocViewPlainFind, list: typeof found.value): Promise<void> {
+  async function replaceAllPlain(search: VsCodeSearch, text: string, selection: FindRange | null, isCurrent: () => boolean, { start, end }: FindRange, first: FindPlace, find: FastDocViewPlainFind, list: typeof found.value): Promise<boolean> {
     if (!isCurrent()) throw new Superseded()
     // where the selection goes (VS Code's _largeReplaceAll keeps it by the matches in its own lines): from the listed matches when
     // they hold all of its blocks' matches, as the list is the first MATCHES_LIMIT in order and is up to date (upToDate, isCurrent);
@@ -482,7 +488,7 @@ export function useVsCodeFind(options: {
       })
     // a failed edit never awaits it: its failure is the edit's, not an unhandled one
     if (selectionAfter instanceof Promise) selectionAfter.catch(() => undefined)
-    await applyAs({ action: 'replacePlain', block: first.block, offset: first.offset, endBlock: end.block, endOffset: Math.min(end.offset, SERVICE_END), text, ...find },
+    return applyAs({ action: 'replacePlain', block: first.block, offset: first.offset, endBlock: end.block, endOffset: Math.min(end.offset, SERVICE_END), text, ...find },
       selectionAfter)
   }
 
@@ -508,10 +514,13 @@ export function useVsCodeFind(options: {
     if (!isWholeList && search.plain && options.plainMatches && fixedText !== null && !/[\r\n]/.test(fixedText)) {
       editTiming('replace all before the edit', began)
       const editing = performance.now()
-      await replaceAllPlain(search, fixedText, selection, isSameText, range, listed.at(0)!.start, find, listed)
+      const isWholeText = !scope.value
+      const isNoneLeft = await replaceAllPlain(search, fixedText, selection, isSameText, range, listed.at(0)!.start, find, listed)
       editTiming('replace all edit', editing)
       const counting = performance.now()
-      await research(false)
+      // asked of the same text as what was replaced: the box, its toggles and the scope may have changed meanwhile
+      const now = plainFind(), isSameFind = now.query === find.query && now.matchCase === find.matchCase && now.wholeWord === find.wholeWord
+      await research(false, isNoneLeft && isSameFind && isWholeText && !scope.value && !!parseSearch(optionsNow())?.plain)
       editTiming('replace all count again', counting)
       return
     }
