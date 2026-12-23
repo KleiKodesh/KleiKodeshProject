@@ -752,6 +752,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     await journalWritten()
     if (!summary.value || !hasUnsavedEdits.value) return
     let saved: FastDocViewSaveResult
+    isSaving = true
     try {
       saved = (await onOpenCopy((id) => fastDocViewSaveEdits(id))).value
       if (saved.changedOutside) {
@@ -769,7 +770,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       toldFileBusy = true
       setTimeout(() => { void enqueue(saveAgain).catch(reportSaveError) }, SAVE_RETRY_AFTER_MS)
       return
-    }
+    } finally { isSaving = false }
     toldFileBusy = false
     adoptSaved(saved)
     await fastDocViewEdit(summary.value!.documentId, { action: 'start' })
@@ -795,6 +796,12 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   }
   /** A journal write to the disk under way (one at a time; the next is asked by the next edit's debounce). */
   let journalWriting: Promise<void> | null = null
+  /**
+   * The file is being written: the save closes the copy the journal belongs to, so a journal write that comes due waits for the
+   * copy after it (VS Code: a save's discardBackup cancels the pending backup, workingCopyBackupTracker.ts; edits made
+   * during the save schedule their own).
+   */
+  let isSaving = false
   /** The background journal write finished: a save, a discard, a removal or the last view's leaving waits for it first. */
   const journalWritten = (): Promise<void> => journalWriting ?? Promise.resolve()
   // Not in the edit queue: an undo or a key pressed meanwhile never waits for the disk (the first write also copies the
@@ -802,7 +809,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   // content changes (workingCopyBackupTracker.ts scheduleBackup), never in the edit path. The service writes beside the
   // edits: every edit made before the call is on the disk after it, one made meanwhile is the next write's.
   const scheduleJournalToDisk = useDebounceFn(() => {
-    if (journalWriting) { scheduleJournalToDisk(); return }
+    if (journalWriting || isSaving) { scheduleJournalToDisk(); return }
     journalWriting = journalToDisk()
       .catch((error) => console.error('[notebooks] writing the edit journal to the disk failed', error))
       .finally(() => { journalWriting = null })
