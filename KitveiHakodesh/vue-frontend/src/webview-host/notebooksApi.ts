@@ -33,6 +33,8 @@ export interface FastDocViewEditResult {
   replaced?: number
   /** 'replacePlain': the range replaced holds no match any more (not searched again); false: it may */
   hasNoMatchLeft?: boolean
+  /** 'replaceEach' / 'replacePlain': matches left as they were, in locked content controls; tell the user when > 0 */
+  leftOutMatches?: number
   /** 'replaceEach' / 'replacePlain' that kept the block count: the blocks really changed, [first, last] pairs (bounded); null: the whole range */
   changedBlocks?: number[] | null
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */

@@ -7,7 +7,8 @@
  * are not the paragraph's text and are skipped - except a tab's span, which is the tab character itself.
  *
  * A table's text is its cell paragraphs' texts in the order they are drawn, with one character between two of them:
- * PARAGRAPH_MARK inside one cell, CELL_MARK from a cell to the next (the service's DocxTableText counts the same).
+ * PARAGRAPH_MARK inside one cell, CELL_MARK from a cell to the next (the service's DocxTableText counts the same). A content
+ * control's own paragraphs count as one cell's.
  */
 
 import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR } from '@/features/fast-doc-view/fastDocViewEditableParts'
@@ -29,11 +30,18 @@ export function lineAround(text: string, offset: number): { start: number; end: 
   return { start, end }
 }
 
-/** The table cell whose paragraph `node` is, or null for any other node. */
+const isParagraphName = (name: string) => name === 'P' || (name.length === 2 && name[0] === 'H' && name !== 'HR')
+/**
+ * The table cell whose paragraph `node` is, or null for any other node. A block that is a content control draws its paragraphs
+ * side by side with no cell around them (DocxBlockHtmlRenderer.RenderBlock, w:sdt): what holds them all is their cell
+ * (the service's DocxTableText counts the same). A paragraph alone in its block is no cell's.
+ */
 function cellOfParagraph(node: Node): Element | null {
-  const name = node.nodeName
-  if (name !== 'P' && !(name.length === 2 && name[0] === 'H' && name !== 'HR')) return null
-  return node.parentElement?.closest('td, th') ?? null
+  if (!isParagraphName(node.nodeName)) return null
+  const cell = node.parentElement?.closest('td, th')
+  if (cell) return cell
+  const { previousElementSibling: before, nextElementSibling: after } = node as Element
+  return [before, after].some((beside) => beside && (isParagraphName(beside.nodeName) || beside.nodeName === 'TABLE')) ? node.parentElement : null
 }
 
 /** The cell paragraphs under `node` (itself included), a page's repeated header rows left out. */
@@ -41,7 +49,6 @@ function cellParagraphs(node: Node): Element[] {
   if (node.nodeType !== Node.ELEMENT_NODE) return []
   const element = node as Element
   if (cellOfParagraph(element)) return [element]
-  if (!element.querySelector('td, th') && !element.matches('td, th')) return []
   return [...element.querySelectorAll('p, h1, h2, h3, h4, h5, h6')].filter((one) => cellOfParagraph(one) && !lockedAncestor(element, one))
 }
 

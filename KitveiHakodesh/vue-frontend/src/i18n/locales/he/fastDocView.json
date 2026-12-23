@@ -144,6 +144,7 @@
     "replaceAll": "החלף הכול",
     "replaceAllTitle": "החלף הכול (Ctrl+Enter)",
     "replacedAll": "הוחלפו {count}",
+    "leftOut": "לא הוחלפו: {count} בתוך פקדי תוכן נעולים",
     "tooSlow": "חיפוש הביטוי נמשך זמן רב מדי. דבר לא השתנה.",
     "notTogether": "המילים אינן סמוכות זו לזו, ולכן לא הוחלפו",
     "failed": "ההחלפה נכשלה"

@@ -455,14 +455,19 @@ export function useVsCodeFind(options: {
     try {
       // the replace's own stages in the timing log: the edit, the edits queued behind it, the selection put back
       let stage = performance.now()
-      const { hasNoMatchLeft } = await options.replace(action)
+      const { hasNoMatchLeft, leftOutMatches } = await options.replace(action)
       const isSameText = textUnchanged()
       editTiming(`${action.action}: edit made and drawn`, stage)
       stage = performance.now()
       await options.settled()
       editTiming(`${action.action}: queued edits settled`, stage)
       stage = performance.now()
-      if (selectionAfter) await options.select(await selectionAfter, false)
+      const after = await selectionAfter
+      if (after && leftOutMatches) {
+        // reckoned with every match replaced: where some were left as they were, a place never goes past its text
+        const inText = async (place: FindPlace) => ({ ...place, offset: Math.min(place.offset, (await textOf(place.block)).length) })
+        await options.select({ start: await inText(after.start), end: await inText(after.end) }, false)
+      } else if (after) await options.select(after, false)
       editTiming(`${action.action}: selection put back`, stage)
       return hasNoMatchLeft === true && isSameText()
     } finally { isApplying = false }

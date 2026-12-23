@@ -150,6 +150,15 @@ describe('alignDrawing: a drawing whose fields and links read otherwise in the f
     const at = alignDrawing(drawn('<p>see <a href="#x">link</a></p>'), 'see ')
     expect([at.placeAt(4), at.placeAt(8), at.hasLinkIn(0, Infinity)]).toEqual([4, 4, true])
   })
+  it("a content control's paragraphs and table: as the service counts them", () => {
+    const root = drawn('<p>one</p><p>two</p><table><tbody><tr><td><p>in</p></td></tr></tbody></table><p>last</p>')
+    expect(domText(root)).toBe('one\rtwo\x07in\x07last')
+    for (const [at, text, offset] of [[4, 'two', 0], [9, 'in', 1], [15, 'last', 4]] as const) {
+      const place = domPosition(root, at)!
+      expect([place.node.textContent, place.offset]).toEqual([text, offset])
+      expect(domOffset(root, place.node, place.offset)).toBe(at)
+    }
+  })
   it('cells one by one', () => {
     const root = drawn(`<table><tbody><tr><td><p>ab${FIELD}</p></td><td><p>cd</p></td></tr></tbody></table>`)
     const at = alignDrawing(root, domText(root).replace('ab', 'ab7'))

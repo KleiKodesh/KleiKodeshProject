@@ -10,8 +10,8 @@ const MID_BOTH = String.raw`.'\u2018\u2019\u2024\uFE52\uFF07\uFF0E`
 const FIRST_PLANE = String.raw`(?![\u{10000}-\u{10FFFF}])`
 const oneOf = (characters: string) => `(?:${FIRST_PLANE}[${characters}])`
 
-/** \w: a letter, a vowel point, a digit, a connector. */
-const WORD_CHARACTERS = String.raw`\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Pc}`
+/** \w: a letter, a mark, a digit, a letter number, a connector, the two joiners (ICU's, but for its circled letters). */
+const WORD_CHARACTERS = String.raw`\p{L}\p{M}\p{Nd}\p{Nl}\p{Pc}\u200C\u200D`
 const WORD = oneOf(WORD_CHARACTERS)
 const NOT_WORD = String.raw`(?:[^${WORD_CHARACTERS}]|[\u{10000}-\u{10FFFF}])`
 
