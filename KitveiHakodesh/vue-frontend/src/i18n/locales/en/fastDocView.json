@@ -385,6 +385,8 @@
     "multilevelList": "Multilevel List",
     "restartNumbering": "Restart at 1",
     "continueNumbering": "Continue Numbering",
+    "numberingNotInNotes": "The numbers of a list in a footnote or endnote cannot be changed yet",
+    "numberingNotInTables": "The numbers of a list in a table cannot be changed yet",
     "setNumberingValue": "Set Numbering Value…",
     "numberingValue": "Set value to",
     "none": "None",
@@ -475,8 +477,7 @@
         "dotted": "Dotted",
         "dashSmallGap": "Short dashes",
         "dashed": "Dashes",
-        "double": "Double",
-        "other": "As in the document"
+        "double": "Double"
       },
       "from": {
         "top": "Top:",

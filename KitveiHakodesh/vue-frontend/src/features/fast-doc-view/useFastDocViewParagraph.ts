@@ -22,7 +22,7 @@ import { useFastDocViewSpaceMarks } from './useFastDocViewSpaceMarks'
 import './fastDocViewMarks.css'
 
 export type FastDocViewParagraphEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
-  'captureFormatTarget' | 'placeToLookAt' | 'caretBlock' | 'applyParagraphFormat' | 'applyRunFormat' | 'sortParagraphs' | 'setNoteProperties' | 'selectionOrCaret' | 'selectionTo'>
+  'captureFormatTarget' | 'placeToLookAt' | 'caretBlock' | 'isInTable' | 'applyParagraphFormat' | 'applyRunFormat' | 'sortParagraphs' | 'setNoteProperties' | 'selectionOrCaret' | 'selectionTo'>
 
 export type VisualAlignment = 'left' | 'center' | 'right' | 'justify'
 export type BorderChoice = 'bottom' | 'top' | 'left' | 'right' | 'none' | 'all' | 'outside' | 'inside'
@@ -163,10 +163,14 @@ export function useFastDocViewParagraph(options: {
   /** On a numbered item (Word: its right-click menu, and Set Numbering Value at the end of the Numbering menu); none elsewhere. */
   function numberingItems(): ContextMenuItem[] {
     if (looks.value?.listKind !== 'number') return []
+    // a note's paragraph and a table's cell: their numbers are not drawn, so the service refuses to change them
+    const block = editor.captureFormatTarget()?.places?.[0]?.block ?? editor.caretBlock.value ?? 0
+    const refused = block < 0 ? 'numberingNotInNotes' : editor.isInTable.value ? 'numberingNotInTables' : null
+    const state = refused ? { disabled: true, title: t(`fastDocView.paragraphGroup.${refused}`) } : {}
     return [
-      { label: t('fastDocView.paragraphGroup.restartNumbering'), action: () => apply({ list: 'restart' }) },
-      { label: t('fastDocView.paragraphGroup.continueNumbering'), action: () => apply({ list: 'previous' }) },
-      { label: t('fastDocView.paragraphGroup.setNumberingValue'), action: openListValue },
+      { label: t('fastDocView.paragraphGroup.restartNumbering'), action: () => apply({ list: 'restart' }), ...state },
+      { label: t('fastDocView.paragraphGroup.continueNumbering'), action: () => apply({ list: 'previous' }), ...state },
+      { label: t('fastDocView.paragraphGroup.setNumberingValue'), action: openListValue, ...state },
     ]
   }
 

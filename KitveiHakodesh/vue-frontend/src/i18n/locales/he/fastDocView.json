@@ -385,6 +385,8 @@
     "multilevelList": "רשימה מרובת רמות",
     "restartNumbering": "התחל מחדש מ-1",
     "continueNumbering": "המשך מספור",
+    "numberingNotInNotes": "עדיין אי אפשר לשנות מספור של רשימה בהערת שוליים או בהערת סיום",
+    "numberingNotInTables": "עדיין אי אפשר לשנות מספור של רשימה בטבלה",
     "setNumberingValue": "קבע ערך מספור…",
     "numberingValue": "קבע את הערך ל",
     "none": "ללא",
@@ -475,8 +477,7 @@
         "dotted": "מנוקד",
         "dashSmallGap": "מקווקו צפוף",
         "dashed": "מקווקו",
-        "double": "כפול",
-        "other": "כמו במסמך"
+        "double": "כפול"
       },
       "from": {
         "top": "למעלה:",

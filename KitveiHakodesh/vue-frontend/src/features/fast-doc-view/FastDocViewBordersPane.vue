@@ -2,8 +2,10 @@
 /**
  * The Borders tab of the text dialog (FastDocViewTextDialog), Word's Borders and Shading for paragraphs (the fill is the ribbon's Shading): a line is
  * picked (style, width, colour) and put on a side by its button, taken off by the same button when the side has that line; None and Box; each side's
- * distance from the text (LibreOffice: cui/source/tabpages/border.cxx FillItemSet). Offers the lines the page draws; another the paragraph has is kept.
- * `changes`: the sides changed, as the edit names them; undefined when none, null while a distance is not valid.
+ * distance from the text (LibreOffice: cui/source/tabpages/border.cxx FillItemSet). Offers the lines the page draws; another the paragraph has stays on
+ * its side and is not offered for the others (Word's art lines are for pages).
+ * `changes`: the sides changed, as the edit names them - of a side whose line stays, its distance alone; undefined when none, null while a distance is
+ * not valid.
  */
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -32,9 +34,8 @@ for (const text of props.looks.borderLines) {
   spaces[side] = Number(space)
 }
 const initial = new Map(props.looks.borderLines.map((text) => [text.slice(0, text.indexOf(':')), text.slice(text.indexOf(':') + 1)]))
-const first = SIDES.map((side) => lines[side]).find(Boolean)
+const first = SIDES.map((side) => lines[side]).find((line) => line && STYLES.includes(line.style) && line.size >= 2 && line.size <= 96)
 const picked = reactive<Line>({ style: first?.style ?? 'single', size: first?.size ?? 4, color: first?.color ?? 'auto' })
-const styles = STYLES.includes(picked.style) ? STYLES : [...STYLES, picked.style]
 const sizes = SIZES.includes(picked.size) ? SIZES : [...SIZES, picked.size].sort((a, b) => a - b)
 const choices = colorChoices(t)
 const colorsShown = ref(false)
@@ -56,8 +57,10 @@ const changes = computed<string | null | undefined>(() => {
   if (SIDES.some((side) => lines[side] && !isSpace(spaces[side]))) return null
   const changed = SIDES.flatMap((side) => {
     const line = lines[side]
-    const text = line && `${line.style}:${line.size}:${spaces[side]}:${line.color}`
-    return text === initial.get(side) ? [] : [text ? `${side}+:${text}` : `${side}-`]
+    const held = initial.get(side)?.split(':')
+    if (!line) return held ? [`${side}-`] : []
+    if (!held || held[0] !== line.style || Number(held[1]) !== line.size || held[3] !== line.color) return [`${side}+:${line.style}:${line.size}:${spaces[side]}:${line.color}`]
+    return Number(held[2]) === spaces[side] ? [] : [`${side}+:::${spaces[side]}:`]
   })
   return changed.length ? changed.join(',') : undefined
 })
@@ -75,7 +78,7 @@ const preview = computed(() => ({ borderTop: css(lines.top), borderBottom: css(l
       <label class="row">
         <span class="row-label">{{ t('fastDocView.paragraphGroup.borderLines.style') }}</span>
         <select v-model="picked.style" data-test="borders-style">
-          <option v-for="style in styles" :key="style" :value="style">{{ STYLES.includes(style) ? t(`fastDocView.paragraphGroup.borderLines.styles.${style}`) : t('fastDocView.paragraphGroup.borderLines.styles.other') }}</option>
+          <option v-for="style in STYLES" :key="style" :value="style">{{ t(`fastDocView.paragraphGroup.borderLines.styles.${style}`) }}</option>
         </select>
       </label>
       <label class="row">
