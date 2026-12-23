@@ -79,6 +79,17 @@ list into memory to then serve windows from it - that is NOT lazy loading, do no
 Small metadata (counts, ids) may be fetched when needed, but nothing may rely on holding the whole
 data set. If a full read is truly unavoidable for one feature (e.g. a search), say so plainly up front.
 
+# Data as MS Word, everything else as LibreOffice (VITAL CANON, user 2026-12-23)
+
+- The goal: the user edits a document in MS Word and in our app, back and forth, and feels no real difference.
+- That is a rule about DATA: what Word wrote in the .docx is kept, and what we write is what Word writes and
+  expects, saved in the .docx itself (track changes included). Checked in real Word in CI, both ways.
+- Everything else (what a formatting or document command does, layout, lists, tables, views) goes by
+  LibreOffice's actual code, read, never remembered (below).
+- VS Code / Monaco stays the model for instant windowed rendering, editing and speed (below).
+- Not a difference to fix: commands the user left off the ribbon on purpose because they are elsewhere
+  (search and replace, copy and paste, side bar and tab strip buttons).
+
 # Two sources of truth: VS Code and LibreOffice (VITAL CANON, user 2026-12-21)
 
 - Why: LibreOffice is a real, fully featured paged layout editor like Word; VS Code has the windowed
@@ -87,7 +98,8 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 - Every editor, viewer, layout or docx change, and anything else where VS Code or LibreOffice has an
   answer, is checked against the REAL source, read in full along the whole path, BEFORE design or
   code: VS Code (github.com/microsoft/vscode) for editing, rendering and speed; LibreOffice
-  (github.com/LibreOffice/core, sw/...) for pages, layout, docx and Word semantics.
+  (github.com/LibreOffice/core, sw/...) for pages, layout, docx handling and
+  what commands do; what is saved in the file follows Word (above).
   Never from memory or a guess; cite file:function in code comments and reports.
 - Every session follows this unreminded: each subagent brief states it, and each QA review treats a
   citation not actually read in this session as a finding.
