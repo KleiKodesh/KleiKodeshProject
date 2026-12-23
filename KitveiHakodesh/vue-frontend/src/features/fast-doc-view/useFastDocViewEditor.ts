@@ -25,7 +25,7 @@ import {
   type FastDocViewSelectionSides, type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
-import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, hasFieldPart, placeCaretBesideField, readDrawing, readsAs, type DrawnText } from '@/features/notebooks/notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, breakBeside, noteMarkAhead, noteMarkAt, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, hasFieldPart, placeCaretBesideField, readDrawing, readsAs, type DrawnText } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf } from './fastDocViewSelectionLooks'
@@ -34,28 +34,13 @@ import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fa
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { nestedPlaces } from '@/features/notebooks/notebookNestedPlaces'
+import { nextCharLength } from './fastDocViewGraphemes'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
+import { filePlace, PAST_ALL, placeLike, type FilePlace, type Place } from './fastDocViewPlaces'
 import { caretBox, edgeRowParagraph, isOnBlockEdgeLine, offsetAt, paragraphAt, tableLineStep } from './fastDocViewTableLines'
 import { FastDocViewTypingInFlight, characterStep, drawnTextMatch, moveOverDrawnRows } from './fastDocViewTypingInFlight'
 import { FastDocViewStaleFetchError, type useFastDocViewDocument } from './useFastDocViewDocument'
 
-/**
- * `fields`: a drawn place's fieldPartsBefore (a page number counts no text in the drawing, its saved result does in the file).
- * `drawn`: an end of a selection, the drawing its offset was read from: its row may be out of the page by the time the
- * selection is used (VS Code turns a view position into the model's when the cursor is set and edits by that, oneCursor.ts Cursor._setState ->
- * convertViewPositionToModelPosition; here the file's text is the service's, so what the conversion needs is kept instead). `isInFile`: the offset counts the file's text, not a drawing's.
- * `nested` (with isInFile): how many of the links and fields without a length in the file's text at `offset` are before the place (notebookNestedPlaces); not told: none is there, or the first.
- * `isDocumentEdge`: the document's own start or end: all that stands there goes with a deletion, what the offsets do not count too.
- */
-export interface ShownPlace { block: number; offset: number; isInFile: false; fields?: number; drawn?: DrawnText; nested?: undefined; isDocumentEdge?: undefined }
-export interface FilePlace { block: number; offset: number; isInFile: true; nested?: number; isDocumentEdge?: true; fields?: undefined; drawn?: undefined }
-/** A caret or a selection's end: whichever made it says which text its offset counts, so that a file's offset is never converted as a drawing's again. */
-type Place = ShownPlace | FilePlace
-/** As `nested`: past all that stand there, how many is not known (their row is not drawn, or not of this text yet); told to the service as such. */
-const PAST_ALL = Infinity
-/** A place whose offset counts the same text as `like`'s. */
-const placeLike = (like: Place, block: number, offset: number, nested?: number): Place =>
-  like.isInFile ? { block, offset, isInFile: true, ...(nested === undefined ? {} : { nested }) } : { block, offset, isInFile: false }
 /** A virtual selection's end: a place, or the document's own start / end (found when needed). */
 type Edge = Place | 'documentStart' | 'documentEnd'
 type TypingKind = 'insert' | 'delete'
@@ -349,11 +334,11 @@ export function useFastDocViewEditor(options: {
       if (kind !== 'other') break
       last--
     }
-    return { block: last, offset: (await session.paragraphText(last, true)).length, isInFile: true }
+    return filePlace(last, (await session.paragraphText(last, true)).length)
   }
 
   async function placeOfEdge(edge: Edge): Promise<Place> {
-    if (edge === 'documentStart') return { block: 0, offset: 0, isInFile: true, isDocumentEdge: true }
+    if (edge === 'documentStart') return { ...filePlace(0, 0), isDocumentEdge: true }
     return edge === 'documentEnd' ? { ...await documentEnd(), isDocumentEdge: true } : edge
   }
 
@@ -481,9 +466,24 @@ export function useFastDocViewEditor(options: {
   }
 
   /** A place read from `drawing` in the file's `text` of its block; null: not one there (inside a link the text does not count, a drawing of another text). */
-  function placeInKnown(place: Place, drawing: DrawnText, text: string): Place | null {
+  function placeInKnown(place: Place, drawing: DrawnText, text: string): FilePlace | null {
     const at = nestedPlaces(drawing, text)?.inFile(place.offset, place.fields)
-    return at ? { block: place.block, offset: at.offset, isInFile: true, ...(at.beside > 0 ? { nested: at.nested } : {}) } : null
+    return at ? filePlace(place.block, at.offset, at.beside > 0 ? at.nested : undefined) : null
+  }
+
+  /** A caret as a place of the file's text, by what this page knows of that text; null: it is not known here, or the place is not one in it (inside such a link). */
+  function caretInFile(place: Place): FilePlace | null {
+    if (place.isInFile) return place
+    const element = blockElement(place.block), text = textKnownHere(place.block)
+    if (!element || text === undefined) return null
+    if (holdsUncounted(place.block)) return placeInKnown(place, readDrawing(element), text)
+    return domText(element) === text ? filePlace(place.block, place.offset) : null
+  }
+
+  /** Whether `block` is drawn with a link or field the file's text does not count (or with a link, and that text is not known or not the one drawn). */
+  function holdsUncounted(block: number): boolean {
+    const element = blockElement(block)
+    return !!element && (hasFieldPart(element) || (!!element.querySelector('a') && domText(element) !== textKnownHere(block)))
   }
 
   /** The end of paragraph `block`, whose text in the file is `text`: past a link or field without a length there. `notDrawn`: its `nested` when the drawing does not tell whether one is there. */
@@ -491,7 +491,7 @@ export function useFastDocViewEditor(options: {
     const element = blockElement(block)
     const isPlain = !!element && !hasFieldPart(element) && !element.querySelector('a')
     const nested = isPlain ? 0 : (element && nestedPlaces(readDrawing(element), text)?.besideAt(text.length)) ?? notDrawn
-    return { block, offset: text.length, isInFile: true, ...(nested ? { nested } : {}) }
+    return filePlace(block, text.length, nested || undefined)
   }
 
   /** How many links and fields without a length stand at `offset` of the file's text of `block`. */
@@ -524,7 +524,7 @@ export function useFastDocViewEditor(options: {
     if (!element && !place.drawn) return place
     const drawn = element ? domText(element) : drawnTextBeside(place.drawn!, text)
     const offset = drawn === null ? null : sameCellParagraph(drawn, text, place.offset)
-    if (offset !== null) return { block: place.block, offset, isInFile: true }
+    if (offset !== null) return filePlace(place.block, offset)
     if (!(await drawnWith(place.block, text))) throw new RefusedEdit()
     return place
   }
@@ -542,7 +542,7 @@ export function useFastDocViewEditor(options: {
         const text = await session.paragraphText(place.block, true)
         const offset = readsAs(place.drawn, text) ? place.offset : alignDrawn(place.drawn, text).placeAt(place.offset, place.fields)
         if (offset === null) throw new RefusedEdit()
-        return { block: place.block, offset, isInFile: true }
+        return filePlace(place.block, offset)
       }
       // not read from a drawing: a paragraph holding a field is refused, but for its start
       if (place.offset > 0 || place.fields) await session.paragraphText(place.block)
@@ -559,7 +559,7 @@ export function useFastDocViewEditor(options: {
       for (let frame = 0; offset === null && frame < 60; frame++) { await nextFrame(); offset = inFile() }
       if (offset === null) throw new RefusedEdit()
     }
-    return { block: place.block, offset, isInFile: true }
+    return filePlace(place.block, offset)
   }
 
   /** placeInFile for a look only read (the ribbon): at once, the place as it is when the file's text is not known or differs. */
@@ -567,7 +567,7 @@ export function useFastDocViewEditor(options: {
     const element = kindAt(place.block) === 'table' ? blockElement(place.block) : null
     if (!element) return place
     try {
-      return { block: place.block, offset: sameCellParagraph(domText(element), await session.paragraphText(place.block), place.offset) ?? place.offset, isInFile: true }
+      return filePlace(place.block, sameCellParagraph(domText(element), await session.paragraphText(place.block), place.offset) ?? place.offset)
     } catch { return place }      // a table the service does not edit has no look either (looksOf says so)
   }
 
@@ -591,14 +591,14 @@ export function useFastDocViewEditor(options: {
       const reads = readsAs(read, text)
       if (reads && !read.some((pieces) => pieces.some((piece) => piece.part === 'field'))) return place
       const found = alignDrawn(read, text).copyEnd(place.offset, place.fields, isEnd)
-      if (found) return { block: place.block, ...found, isInFile: true }
+      if (found) return { ...filePlace(place.block, found.offset), isPastNested: found.isPastNested }
       if (reads) return place
       const drawn = kindAt(place.block) === 'table' ? element ? domText(element) : drawnTextBeside(read, text) : null
       const at = drawn === null ? null : cellParagraphIn(drawn, text, place.offset)
       if (drawn === null || !at) return place
       const within = place.offset - lineAround(drawn, place.offset).start
       const offset = at.isSame ? at.offset : isEnd ? (within === 0 ? at.start : at.end) : (within === at.length ? at.end : at.start)
-      return { block: place.block, offset, isInFile: true }
+      return filePlace(place.block, offset)
     }
     const [from, to] = [await inFile(start, false), await inFile(end, true)]
     // everything, in a document whose one paragraph is a link the file does not count: no length, but not nothing
@@ -649,7 +649,7 @@ export function useFastDocViewEditor(options: {
         : placeLike(start, start.block, start.offset + lines.reduce((length, line) => length + line.length, lines.length - 1))
     return lines.length === 1
       ? after(start.offset + lines[0]!.length)
-      : { block: start.block + lines.length - 1, offset: lines.at(-1)!.length, isInFile: true }
+      : filePlace(start.block + lines.length - 1, lines.at(-1)!.length)
   }
 
   /** A place in a "replace": the document's own edge is told as such (its offset does not tell what stands there without a length, a contents link). */
@@ -686,7 +686,7 @@ export function useFastDocViewEditor(options: {
   /** Paragraph `block` leaves its list (its text stays): one edit, one undo step. */
   async function leaveList(block: number): Promise<Place> {
     await editHere({ action: 'paragraph', block, offset: 0, endBlock: block, endOffset: 0, list: 'none' })
-    return { block, offset: 0, isInFile: true }
+    return filePlace(block, 0)
   }
 
   /**
@@ -799,7 +799,7 @@ export function useFastDocViewEditor(options: {
     }
     lastTyping = null      // typing after it is a new undo step
     modelTypedTo = null
-    return { block: at.block, offset: 0, isInFile: true }
+    return filePlace(at.block, 0)
   }
 
   /** The drawn caret is in a list item and `type` acts on the item: Backspace at its start, Enter when it is empty. */
@@ -831,11 +831,23 @@ export function useFastDocViewEditor(options: {
     await checkEditable(at.block)
     const nested = await nestedAt(previous, previousLength)
     await editHere({ action: 'join', block: previous })
-    return { block: previous, offset: previousLength, isInFile: true, ...(nested > 0 ? { nested } : {}) }
+    return filePlace(previous, previousLength, nested || undefined)
+  }
+
+  /** The note whose reference mark is right after the place `at` of the file's text: its place among its paragraph's marks, by the drawing once it is of that text; null: none. */
+  async function noteAhead(at: Place): Promise<{ block: number; ordinal: number } | null> {
+    if (!blockElement(at.block)?.querySelector('.note-reference')) return null
+    const places = await nestedIn(at.block, await session.paragraphText(at.block)), element = blockElement(at.block)
+    const mark = places && element && noteMarkAt(element, places.drawn(at.offset, at.nested).offset)
+    const ordinal = mark ? blockNoteReferences(mark.closest(BLOCK_ROW)!).indexOf(mark as HTMLElement) : -1
+    return ordinal < 0 ? null : { block: at.block, ordinal }
   }
 
   async function deleteForward(at: Place): Promise<Place> {
     at = await placeInText(at)
+    // a note's mark right after it goes with its note, as a Delete typed with nothing waiting (LibreOffice: the mark is one character of the text)
+    const note = await noteAhead(at)
+    if (note) { await editHere({ action: 'deleteNote', ...note }); return at }
     if (at.isInFile && (at.nested ?? 0) < await nestedAt(at.block, at.offset)) return replaceLines({ ...at, nested: at.nested ?? 0 }, { ...at, nested: (at.nested ?? 0) + 1 }, [''])
     const length = await checkEditable(at.isInFile ? at : at.block)
     if (at.offset < length) {
@@ -984,7 +996,7 @@ export function useFastDocViewEditor(options: {
       redrawnRoots.delete(element)
       return null
     }
-    return { block, offset: Math.min(typedCaret.offset, truth.length), isInFile: true }
+    return filePlace(block, Math.min(typedCaret.offset, truth.length))
   }
   /**
    * The text root the page's typing went into last and the typed text it was known to show (`typedTruth`), and the roots
@@ -1093,7 +1105,7 @@ export function useFastDocViewEditor(options: {
     else typed.text = typed.text.slice(0, start.offset) + (kind === 'insert' ? text : '') + typed.text.slice(end.offset)
     lastTyping = { block, kind, caret: start.offset, endsWithSpace: kind === 'insert' && /\s$/.test(text) }
     // where this key leaves the caret in the typed text (the model's caret while the typing is the paragraph's truth)
-    typedCaret = { block, offset: kind === 'insert' ? start.offset + text.length : Math.min(start.offset, end.offset), isInFile: true }
+    typedCaret = filePlace(block, kind === 'insert' ? start.offset + text.length : Math.min(start.offset, end.offset))
     // the drawing shows this typing once the browser draws the key: the fast path's truth moves with it
     const typedInto = blockElement(block)
     lastTypedInto = typedInto
@@ -1232,7 +1244,7 @@ export function useFastDocViewEditor(options: {
           const element = elementShowing(place)
           const drawn = element && text !== undefined ? domText(element) : undefined
           // what the file's text does not count is drawn in it: its place there, once the drawing is of this text
-          const nested = element && text !== undefined && (drawn !== text || place.nested) ? nestedPlaces(readDrawing(element), text)?.drawn(place.offset, place.nested) : undefined
+          const nested = element && text !== undefined && (drawn !== text || place.nested || hasFieldPart(element)) ? nestedPlaces(readDrawing(element), text)?.drawn(place.offset, place.nested) : undefined
           if (element && nested) {
             if (!nested.field || !placeCaretBesideField(element, nested.field.ordinal, nested.field.isAfter)) placeCaret(element, nested.offset)
             if (kindAt(place.block) === 'table') revealCaretLine()
@@ -1333,7 +1345,7 @@ export function useFastDocViewEditor(options: {
       fastDocument.drawLocally(first, first, [{ kind: 'paragraph', html: halves[0] }, { kind: 'paragraph', html: halves[1] }])
       session.drawLocally(first, 1, [[first, firstText.slice(0, start.offset)], [first + 1, firstText.slice(start.offset)]])
       action = { action: 'split', block: first, offset: start.offset }
-      caret = { block: first + 1, offset: 0, isInFile: true }
+      caret = filePlace(first + 1, 0)
     } else {
       const joined = joinDrawnParagraphs(firstElement, secondElement)
       if (joined === null) return false
@@ -1349,7 +1361,7 @@ export function useFastDocViewEditor(options: {
       fastDocument.drawLocally(first, second, [{ kind: 'paragraph', html: joined }, ...between])
       session.drawLocally(first, 1, [[first, firstText + secondText]])
       action = { action: 'join', block: first }
-      caret = { block: first, offset: firstText.length, isInFile: true }
+      caret = filePlace(first, firstText.length)
     }
     // keys typed from now wait for the caret in its row (counted at once, before the row mounts)
     caretSoon(caret)
@@ -1565,7 +1577,7 @@ export function useFastDocViewEditor(options: {
   // The document drawn anew shorter (an "all" change): the caret's places stay inside it.
   watch(count, (blocks) => {
     const clamp = (place: Place | null): Place | null => !place || place.block < blocks ? place
-      : blocks > 0 ? { block: blocks - 1, offset: 0, isInFile: true } : null
+      : blocks > 0 ? filePlace(blocks - 1, 0) : null
     caretPlace.value = clamp(caretPlace.value)
     lastCaret = clamp(lastCaret)
     modelCaret = clamp(modelCaret)
@@ -1853,7 +1865,7 @@ export function useFastDocViewEditor(options: {
       const result = await editHere({ action: redo ? 'redo' : 'undo', steps })
       if (result.caretBlock < 0) return null
       const text = await textOfCaretBlock(result.caretBlock)
-      return { block: result.caretBlock, offset: text === undefined ? 0 : changeEnd(before.get(result.caretBlock) ?? '', text), isInFile: true }
+      return filePlace(result.caretBlock, text === undefined ? 0 : changeEnd(before.get(result.caretBlock) ?? '', text))
     })
   }
 
@@ -2200,7 +2212,7 @@ export function useFastDocViewEditor(options: {
         const place = land()
         if (!place) console.warn('[FastDocView] the caret was not moved: the line beside the table was not drawn', { at, target })
         else if (extend) userMovedCaret()      // a selection made: the drawing's
-        else { modelCaret = place; modelCaretMoves = moves; lastCaret = place }
+        else { modelCaret = lastCaret = caretInFile(place) ?? place; modelCaretMoves = moves }
       } catch (error) {
         console.error('[FastDocView] moving the caret by a line failed', { at, target, error })
       } finally { awaitingCaret-- }
@@ -2212,7 +2224,7 @@ export function useFastDocViewEditor(options: {
     const from = fromModel ? start : await placeInFile(start), to = fromModel ? end : await placeInFile(end)
     const range = { block: from.block, offset: from.offset, endOffset: to.offset }
     const result = await editHere(typeof command === 'string' ? { action: 'table', ...range, command } : { action: 'splitCell', ...range, ...command })
-    return result.caretBlock < 0 ? null : { block: result.caretBlock, offset: result.caretOffset ?? 0, isInFile: true }
+    return result.caretBlock < 0 ? null : filePlace(result.caretBlock, result.caretOffset ?? 0)
   }
 
   /** `edit` at the selection as it is now, in its turn after the keys typed before it; refusals told as a format's. */
@@ -2258,7 +2270,7 @@ export function useFastDocViewEditor(options: {
       const at = await placeInText(end)
       await checkEditable(at.isInFile ? at : at.block)
       const result = await editHere({ action: 'insertTable', block: at.block, offset: editOffset(at), rows, columns })
-      return result.caretBlock < 0 ? null : { block: result.caretBlock, offset: result.caretOffset ?? 0, isInFile: true }
+      return result.caretBlock < 0 ? null : filePlace(result.caretBlock, result.caretOffset ?? 0)
     }, 'refusedInsertTable')
   }
 
@@ -2703,7 +2715,7 @@ export function useFastDocViewEditor(options: {
       // the document's end is read after them, else a key still queued lands after the caret (an Enter split it off)
       await inputs.catch(() => {})
       let place: Place
-      if (!toEnd) place = { block: 0, offset: 0, isInFile: true }
+      if (!toEnd) place = filePlace(0, 0)
       else {
         try {
           place = await documentEnd()
@@ -2818,24 +2830,30 @@ export function useFastDocViewEditor(options: {
 
   /**
    * A navigation key taken in turn (inputs were still pending): it starts from the caret the inputs left in the model
-   * (cursor.ts: moves read the model's cursor state, cursorMoveCommands.ts). A character step is computed in the model; a
-   * row, page, line-edge or word move uses the drawn rows of that paragraph, from the DOM caret placed at the model's
-   * caret first. The result is the model caret again with the count the move was queued with (modelCaretMoves =
+   * (cursor.ts: moves read the model's cursor state, cursorMoveCommands.ts). A character or word step is computed in the model; a
+   * row, page or line-edge move uses the drawn rows of that paragraph, from the DOM caret placed at the model's
+   * caret first. So does any step in a paragraph with a link or field the file's text does not count: the browser's own arrow
+   * stops on both its sides and inside it, places that text does not tell apart (VS Code moves over a drawn line's injected text
+   * by the view's position too, modelLineProjectionData.ts). The result is the model caret again with the count the move was queued with (modelCaretMoves =
    * movesBefore), so the keys after it take the model path to the same place.
    */
   /**
    * Ctrl+Left / Ctrl+Right from `from`: VS Code's word moves (wordOperations.ts CursorWordLeft = WordStartFast, CursorWordEndRight
    * = WordEnd; cursorWordOperations.ts moveWordLeft / moveWordRight) on the model's text. The keys are visual: in a
-   * right-to-left paragraph Left goes forward (as the browser moves the caret). Null when a text is not known here.
+   * right-to-left paragraph Left goes forward (as the browser moves the caret). Null when a text is not known here, or it lands in one drawn with more.
    */
-  function wordMoveFrom(from: Place, direction: 'left' | 'right' | 'backward' | 'forward'): Place | null {
+  function wordMoveFrom(from: FilePlace, direction: 'left' | 'right' | 'backward' | 'forward'): FilePlace | null {
     const forward = direction === 'forward' ? true : direction === 'backward' ? false : (direction === 'right') !== placeIsRtl(from)
-    return steppedTo(from, forward ? wordRight(from, textKnownHere, fastDocument.blockCount.value) : wordLeft(from, textKnownHere))
+    const to = forward ? wordRight(from, textKnownHere, fastDocument.blockCount.value) : wordLeft(from, textKnownHere)
+    return to && holdsUncounted(to.block) ? null : steppedTo(from, to)
   }
 
-  /** Where a step over the paragraphs' known text went: a place of the file's text (`from` itself: it did not move). */
-  const steppedTo = (from: Place, to: { block: number; offset: number } | null): Place | null =>
-    !to || to === from ? to as Place | null : { block: to.block, offset: to.offset, isInFile: true }
+  /** Where a step over the paragraphs' known text went (`from` itself: it did not move); at another paragraph's end: past a link that ends it. */
+  function steppedTo(from: FilePlace, to: { block: number; offset: number } | null): FilePlace | null {
+    if (!to || to === from) return to && from
+    const text = to.block === from.block ? undefined : textKnownHere(to.block)
+    return text !== undefined && to.offset > 0 && to.offset === text.length ? endInFile(to.block, text, PAST_ALL) : filePlace(to.block, to.offset)
+  }
   /** The caret put at `place` of the file's text: by that text where the drawing holds more (a link or a field). */
   function caretInTextSoon(place: Place): void {
     const element = blockElement(place.block)
@@ -2843,12 +2861,14 @@ export function useFastDocViewEditor(options: {
   }
 
   function moveInTurn(move: NonNullable<ReturnType<typeof caretMoveOf>>, movesBefore: number): void {
-    const from = modelCaretFor(movesBefore)
-    const setModel = (place: Place) => { modelCaret = place; modelCaretMoves = movesBefore; virtual = null }
-    if (from && move.alter === 'move' && move.granularity === 'character') {
+    const model = modelCaretFor(movesBefore), known = model && caretInFile(model), from = known ?? model
+    /** Where a step may be made on the file's text. */
+    const inText = known && !holdsUncounted(known.block) ? known : null
+    const setModel = (place: Place) => { modelCaret = caretInFile(place) ?? place; modelCaretMoves = movesBefore; virtual = null }
+    if (inText && move.alter === 'move' && move.granularity === 'character') {
       const forward = move.direction === 'forward' ? true : move.direction === 'backward' ? false
-        : (move.direction === 'right') !== placeIsRtl(from)
-      let place: Place | null = from
+        : (move.direction === 'right') !== placeIsRtl(inText)
+      let place: FilePlace | null = inText
       for (let i = 0; i < move.times && place; i++) place = steppedTo(place, characterStep(place, forward, textKnownHere, fastDocument.blockCount.value))
       if (place) {
         editTrail('move in turn, model', () => ({ from, to: place }))
@@ -2858,8 +2878,8 @@ export function useFastDocViewEditor(options: {
       }
     }
     // a word move: VS Code's WordOperations over the paragraphs' model text (fastDocViewWordOperations.ts wordLeft / wordRight)
-    if (from && move.alter === 'move' && move.granularity === 'word') {
-      const place = wordMoveFrom(from, move.direction)
+    if (inText && move.alter === 'move' && move.granularity === 'word') {
+      const place = wordMoveFrom(inText, move.direction)
       if (place) {
         editTrail('move in turn, word', () => ({ from, to: place }))
         setModel(place)
@@ -2869,9 +2889,11 @@ export function useFastDocViewEditor(options: {
     }
     const domMove = () => {
       const selection = hostWindow.getSelection()
+      caretBeforeMark()      // (where selectionchange puts the caret an edit left, before a move is made from it)
       const line = move.granularity === 'line' && move.times === 1 && lineMoveHere(move.direction === 'forward', move.alter === 'extend')
       if (line === 'waiting') { virtual = null; return }      // the model's caret is set where it lands
-      const isStep = move.granularity === 'character' && (move.direction === 'left' || move.direction === 'right') && caretStepHere(move.direction, move.alter === 'extend')
+      const isStep = (move.direction === 'left' || move.direction === 'right')
+        && (move.granularity === 'character' ? caretStepHere(move.direction, move.alter === 'extend') : move.granularity === 'word' && move.alter === 'move' && wordMoveHere(move.direction))
       if (!line && !isStep)
         for (let i = 0; i < move.times; i++) selection?.modify(move.alter, move.direction, move.granularity)
       caretOutOfLabel()
@@ -2883,16 +2905,19 @@ export function useFastDocViewEditor(options: {
         const place = caretOutOfBodyMarkup(places[1])
         if (place) places = [place, place]
       }
-      if (move.alter === 'move') setModel(places[1])
+      if (move.alter === 'move') { if (caretBeforeMark()) places = selectionPlaces() ?? places; setModel(places[1]) }
       else { userMovedCaret(); virtual = null }   // a selection made: the DOM's, as a user's own selection
       editTrail('move in turn, drawn rows', () => ({ from, to: places }))
     }
     const shown = selectionPlaces()
-    const atModel = !!shown && !!from && shown[0].block === from.block && shown[0].offset === from.offset
-      && shown[1].block === from.block && shown[1].offset === from.offset
+    const isAtModel = (place: Place): boolean => {
+      const at = known ? caretInFile(place) ?? place : place
+      return !!from && at.block === from.block && at.offset === from.offset && (at.nested ?? 0) === (from.nested ?? 0) && (!!known || at.fields === from.fields)
+    }
+    const atModel = !!shown && isAtModel(shown[0]) && isAtModel(shown[1])
     moveOverDrawnRows({
       from, atModel, domMove, setModel, caretSoon,
-      placeAt: (place) => placeCaretWhenDrawn(place),
+      placeAt: (place) => placeCaretWhenDrawn(place, place.isInFile && holdsUncounted(place.block) ? textKnownHere(place.block) : undefined),
       gaveUp: () => console.warn('[FastDocView] a queued move was not made: the caret\'s row was not drawn', { from, move }),
     }).catch((error: unknown) => console.error('[FastDocView] a queued move failed', { from, error }))
   }
@@ -3034,7 +3059,7 @@ export function useFastDocViewEditor(options: {
   }
 
   /** A character step the browser gets wrong, made as the model's (VS Code cursorMoveOperations.ts). False: the browser's move. */
-  const caretStepHere = (direction: 'left' | 'right', extend: boolean) => edgeStepHere(direction, extend) || breakStepHere(direction, extend)
+  const caretStepHere = (direction: 'left' | 'right', extend: boolean) => edgeStepHere(direction, extend) || breakStepHere(direction, extend) || markStepHere(direction, extend)
 
   /** Puts the caret at `offset` of `root`; `extend`: the selection's moving end alone. */
   function placeCaretFrom(root: HTMLElement, offset: number, extend: boolean): void {
@@ -3086,14 +3111,34 @@ export function useFastDocViewEditor(options: {
     return true
   }
 
+  /**
+   * An arrow over a note's reference mark: to the next character's place, the mark being no stop of its own (caretBeforeMark; VS Code
+   * injected text with a stop on its left passes with one key). The browser's own move stops after the mark, from where the caret goes back before it. False: the browser's move.
+   */
+  function markStepHere(direction: 'left' | 'right', extend: boolean): boolean {
+    const selection = hostWindow.getSelection()
+    const root = caretRoot()
+    if (extend || !selection?.focusNode || !root || !selection.isCollapsed || (direction === 'right') === isRtlAt(root, selection.focusNode)
+      || !noteMarkAhead(root, selection.focusNode, selection.focusOffset)) return false
+    const block = rowBlock(root.closest<HTMLElement>(BLOCK_ROW)!), at = domOffset(root, selection.focusNode, selection.focusOffset), text = domText(root)
+    if (at < text.length) placeCaret(root, at + nextCharLength(text, at))
+    else {
+      const next = nextParagraph(block), drawn = next > block && next < count() ? blockElement(next) : null
+      if (!drawn) return false
+      placeCaret(options.copyShowing?.(next, 0) ?? drawn, 0)
+    }
+    revealCaretLine()
+    return true
+  }
+
   /** A word move now (nothing queued) from the drawn caret, placed at once; false when the browser's move is kept. */
   function wordMoveHere(direction: 'left' | 'right'): boolean {
     const places = selectionPlaces()
     if (!places || places[0].block !== places[1].block || places[0].offset !== places[1].offset) return false
     // the drawn caret's text is the model's here (typing drawn and buffered included)
-    // (a paragraph not read yet: as it is drawn)
+    // (a paragraph not read yet, or drawn with a link or field the file's text does not count: as it is drawn, the place's own text)
     const drawnText = (block: number) => { const root = kindAt(block) === 'paragraph' ? blockElement(block) : null; return root ? domText(root) : undefined }
-    const textOf = (block: number) => typing?.block === block ? typing.text : textKnownHere(block) ?? drawnText(block)
+    const textOf = (block: number) => typing?.block === block ? typing.text : holdsUncounted(block) ? drawnText(block) : textKnownHere(block) ?? drawnText(block)
     const from = places[0]
     const forward = (direction === 'right') !== placeIsRtl(from)
     const place = forward ? wordRight(from, textOf, fastDocument.blockCount.value) : wordLeft(from, textOf)
@@ -3187,11 +3232,11 @@ export function useFastDocViewEditor(options: {
       } else if (input.type === 'insertParagraph') {
         if (kindAt(place.block) === 'table' || place.nested !== undefined) {
           sent.push(sendClosing({ action: 'replace', block: place.block, offset: editOffset(place), endBlock: place.block, endOffset: editOffset(place), lines: ['', ''] }, input.type))
-          at = kindAt(place.block) === 'table' ? placeLike(place, place.block, place.offset + 1) : { block: place.block + 1, offset: 0, isInFile: true }
+          at = kindAt(place.block) === 'table' ? placeLike(place, place.block, place.offset + 1) : filePlace(place.block + 1, 0)
           continue
         }
         sent.push(sendClosing({ action: 'split', block: place.block, offset: place.offset }, input.type))
-        at = { block: place.block + 1, offset: 0, isInFile: true }
+        at = filePlace(place.block + 1, 0)
       } else if (input.type === 'deleteContentBackward' && place.nested) {
         const from: Place = { ...place, nested: place.nested - 1 }
         sent.push(sendClosing({ action: 'replace', block: place.block, offset: editOffset(from), endBlock: place.block, endOffset: editOffset(place), lines: [''] }, input.type))
@@ -3476,12 +3521,12 @@ export function useFastDocViewEditor(options: {
       if (isRunFormat && !samePlace(start, end) && to.offset <= first!.offset) throw new RefusedEdit()      // a link alone
       return { start: first!, end: to, isPartial: await leavesLink(start.offset) }
     }
-    const from: Place = first ?? { block: start.block + 1, offset: 0, isInFile: true }
+    const from: Place = first ?? filePlace(start.block + 1, 0)
     let to = last
     if (!to) {
       const before = end.block - 1
       if (before < from.block) throw new RefusedEdit()
-      to = { block: before, offset: isTextKind(kindAt(before)) ? (await session.paragraphText(before, true)).length : 0, isInFile: true }
+      to = filePlace(before, isTextKind(kindAt(before)) ? (await session.paragraphText(before, true)).length : 0)
     }
     if (from.block > to.block) throw new RefusedEdit()
     return { start: from, end: to, isPartial: !first || !last || await leavesLink(0) }
@@ -3705,7 +3750,7 @@ export function useFastDocViewEditor(options: {
     const from = Math.min(edge, at.offset), to = Math.max(edge, at.offset)
     if (!at.isInFile) return replace(placeLike(at, at.block, from), placeLike(at, at.block, to), '')
     // (a link or field at the word's far edge stays: on its near side)
-    const other: Place = { block: at.block, offset: edge, isInFile: true }
+    const other: Place = filePlace(at.block, edge)
     const nested = backward ? await nestedAt(at.block, edge) : 0
     if (nested > 0) other.nested = nested
     return backward ? replace(other, at, '') : replace(at, other, '')
@@ -3728,7 +3773,7 @@ export function useFastDocViewEditor(options: {
         const from = type === 'deleteWordBackward' ? wordEdge(known, at.offset, true)
           : at.offset - (at.offset > 1 && /[\uDC00-\uDFFF]/.test(known[at.offset - 1] ?? '') ? 2 : 1)
         await editHere({ action: 'text', block: at.block, offset: from, length: at.offset - from, text: '' })
-        return { block: at.block, offset: from, isInFile: true }
+        return filePlace(at.block, from)
       }
       if (await isListItem(at.block)) return leaveList(at.block)
       if (at.block === 0) return at
@@ -3738,7 +3783,7 @@ export function useFastDocViewEditor(options: {
       }
       const previous = (await session.paragraphText(at.block - 1)).length
       await editHere({ action: 'join', block: at.block - 1 })
-      return { block: at.block - 1, offset: previous, isInFile: true }
+      return filePlace(at.block - 1, previous)
     }
     if (type === 'deleteContentForward' || type === 'deleteWordForward') {
       const known = await session.paragraphText(at.block)
@@ -3771,14 +3816,14 @@ export function useFastDocViewEditor(options: {
     for (let index = 0; index < lines.length; index++) {
       if (index > 0) {
         await editHere({ action: 'split', block: place.block, offset: place.offset })
-        place = { block: place.block + 1, offset: 0, isInFile: true }
+        place = filePlace(place.block + 1, 0)
         if (pending && !lines.slice(index).some(Boolean)) caretFormat = { ...pending, at: place }
       }
       const line = lines[index]!
       if (!line) continue
       if (pending) caretFormat = null
       await editHere({ action: 'text', block: place.block, offset: place.offset, length: 0, text: line, ...(pending ? caretFormatFields(pending) : {}) })
-      place = { block: place.block, offset: place.offset + line.length, isInFile: true }
+      place = filePlace(place.block, place.offset + line.length)
     }
     if (text === ' ') return listFromMarker(place)
     return place
@@ -3826,7 +3871,7 @@ export function useFastDocViewEditor(options: {
   }
 
   if (session.startCaret) {
-    const start: Place = { ...session.startCaret, isInFile: true }
+    const start: Place = filePlace(session.startCaret.block, session.startCaret.offset)
     let taken = false
     let stop: (() => void) | null = null
     const take = (blockShown: boolean) => {

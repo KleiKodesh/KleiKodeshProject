@@ -95,7 +95,8 @@ import { useReadAloud } from '@/composables/readAloud/useReadAloud'
 import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighlight'
 import { FastDocViewTextChanged, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { BLOCK_ROW, blockNoteReferences, rowBlock } from './fastDocViewEditableParts'
-import { useFastDocViewEditor, type ShownPlace } from './useFastDocViewEditor'
+import { useFastDocViewEditor } from './useFastDocViewEditor'
+import { filePlace, type ShownPlace } from './fastDocViewPlaces'
 import { editorInlineCompletionTarget, noteInlineCompletionTarget, useFastDocViewInlineCompletion } from './useFastDocViewInlineCompletion'
 import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
@@ -1786,7 +1787,7 @@ useEventListener(editingHost, 'keydown', (event: KeyboardEvent) => {
  */
 async function goToNote(kind: FastDocViewNoteKind, forward: boolean) {
   if (!editor) return
-  const from = editor.caretOrLast() ?? { block: forward ? -1 : fastDocument.blockCount.value, offset: 0, isInFile: true as const }
+  const from = editor.caretOrLast() ?? filePlace(forward ? -1 : fastDocument.blockCount.value, 0)
   editingHost.value?.focus({ preventScroll: true })     // a menu pressed may have taken it: the caret lands in the text
   if (from.block >= 0 && editor.caretToNoteReferenceInRow(from, kind, forward)) return
   const block = await noteBlockOf(kind, from.block, forward)

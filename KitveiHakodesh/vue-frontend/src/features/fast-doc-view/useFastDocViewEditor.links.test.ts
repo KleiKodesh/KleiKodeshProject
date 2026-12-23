@@ -588,3 +588,33 @@ describe('a place an edit left counts the file\'s text, and is not converted aga
     expect(t.edits).toEqual([expect.objectContaining({ action: 'join', block: 0 }), expect.objectContaining({ action: 'text', block: 0, offset: LINKED_IN_FILE.length, text: 'x' })])
   })
 })
+
+describe('keys typed while one before them is still made', () => {
+  const press = (t: ReturnType<typeof setUp>, key: string) => {
+    if (/^(Arrow|Home|End)/.test(key)) { t.host.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); return }
+    const type = key === 'Delete' ? 'deleteContentForward' : 'insertText'
+    const event = new InputEvent('beforeinput', { inputType: type, data: type === 'insertText' ? key : null, bubbles: true, cancelable: true })
+    event.getTargetRanges = () => []      // (not in jsdom)
+    t.host.dispatchEvent(event)
+  }
+
+  it('Delete right before a note\'s mark takes the note, not the character after it', async () => {
+    const t = setUp(['<p>ab<sup class="note-reference" data-note-kind="footnote" contenteditable="false">1</sup>cd<sup class="note-reference" data-note-kind="footnote" contenteditable="false">2</sup></p>'], ['abcd'])
+    t.select(t.at(0, 'ab', 2), t.at(0, 'ab', 2))
+    press(t, 'Delete')
+    await vi.waitFor(() => expect(t.edits.length).toBe(1), 5000)
+    expect(t.edits).toEqual([{ action: 'deleteNote', block: 0, ordinal: 0 }])
+  })
+  it('a step from a place read off the drawing counts the file\'s text', async () => {
+    const t = setUp([LINKED], [LINKED_IN_FILE]), end = [t.row(0).querySelector('p')!.lastChild!, ' now, more text'.length] as const
+    // jsdom has no caret moves of its own: End as the browser makes it
+    getSelection()!.modify = (_alter?: string, direction?: string, granularity?: string) => {
+      if (granularity === 'lineboundary') getSelection()!.collapse(...end)
+      else if (direction === 'left') getSelection()!.collapse(getSelection()!.focusNode, getSelection()!.focusOffset - 1)
+    }
+    t.select(t.at(0, 'see', 4), t.at(0, 'see', 4))
+    for (const key of ['x', 'End', 'ArrowLeft', 'y']) press(t, key)
+    await vi.waitFor(() => expect(t.edits.length).toBe(2), 5000)
+    expect(t.edits[1]).toEqual(expect.objectContaining({ action: 'text', offset: LINKED_IN_FILE.length - 1, text: 'y' }))
+  })
+})

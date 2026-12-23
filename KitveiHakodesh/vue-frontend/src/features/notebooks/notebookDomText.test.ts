@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs } from './notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, noteMarkAhead, noteMarkAt, placeCaretPast, drawnTextBeside, readDrawing, readsAs } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -38,6 +38,33 @@ describe('positionBeforeEmptyDrawnPart', () => {
     const text = block.querySelector('p')!.lastChild!.firstChild!
     expect(positionBeforeEmptyDrawnPart(block, text, 0)).toBeNull()
     expect(afterEmptyDrawnPart(block, text, 0)).toBe(false)
+  })
+})
+
+describe('a note mark ahead', () => {
+  const MARK = (id: string) => `<sup class="note-reference" id="${id}">1</sup>`
+  it('is the next thing, text or another drawn part between it is not', () => {
+    const block = root(`<p>ab<span>${MARK('a')}</span>${MARK('b')}cd</p>`), p = block.querySelector('p')!
+    expect(noteMarkAhead(block, p.firstChild!, 2)?.id).toBe('a')
+    expect(noteMarkAhead(block, p.firstChild!, 1)).toBeNull()
+    expect(noteMarkAhead(block, p, 2)?.id).toBe('b')
+    expect(noteMarkAhead(block, p.lastChild!, 0)).toBeNull()
+  })
+  it('by the text\'s offset: the first there, at the paragraph\'s start too', () => {
+    const block = root(`<p>${MARK('a')}${MARK('b')}cd${MARK('c')}</p>`)
+    expect([0, 1, 2].map((offset) => noteMarkAt(block, offset)?.id)).toEqual(['a', undefined, 'c'])
+  })
+})
+
+describe('a caret put back on its side of a page number', () => {
+  it('counts the fields before it', () => {
+    const block = root('<p>ab<span data-field="PAGE" contenteditable="false">3</span>cd</p>'), [ab, , cd] = block.querySelector('p')!.childNodes
+    document.body.append(block)
+    placeCaretPast(block, 2, 0)
+    expect([getSelection()!.focusNode, getSelection()!.focusOffset]).toEqual([ab, 2])
+    placeCaretPast(block, 2, 1)
+    expect([getSelection()!.focusNode, getSelection()!.focusOffset]).toEqual([cd, 0])
+    block.remove()
   })
 })
 

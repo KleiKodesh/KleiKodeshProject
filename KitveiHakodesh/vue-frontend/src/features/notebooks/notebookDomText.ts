@@ -119,6 +119,15 @@ export function placeCaretBesideField(root: Element, ordinal: number, isAfter: b
   return true
 }
 
+/** Puts the caret at `offset` of `root`'s text, past as many of its field parts as `fields` tells (fieldPartsBefore): at one the offset alone does not tell the side. */
+export function placeCaretPast(root: HTMLElement, offset: number, fields: number): void {
+  placeCaret(root, offset)
+  if (!hasFieldPart(root)) return
+  const selection = root.ownerDocument.defaultView?.getSelection()
+  const past = selection?.focusNode ? fieldPartsBefore(root, selection.focusNode, selection.focusOffset) : fields
+  if (past !== fields) placeCaretBesideField(root, past < fields ? fields : fields + 1, past < fields)
+}
+
 /** On the <a> of a link's second run and on (the service's DocxBlockHtmlRenderer). */
 const LINK_GOES_ON = 'data-link-goes-on'
 
@@ -613,22 +622,39 @@ function emptyDrawnPartBefore(root: Node, node: Node, offset: number): Element |
  * Whether a page or column break is the next thing after (`forward`) or before the DOM position (node, offset) in `root`:
  * no text and no other drawn part between. The browser has no caret stop of its own for it and no range that deletes it.
  */
-export function breakBeside(root: Node, node: Node, offset: number, forward: boolean): boolean {
-  if (node.nodeType === Node.TEXT_NODE && (forward ? offset < (node as Text).data.length : offset > 0)) return false
+export const breakBeside = (root: Node, node: Node, offset: number, forward: boolean): boolean =>
+  drawnPartBeside(root, node, offset, forward)?.matches(FAST_DOC_VIEW_BREAK_SELECTOR) ?? false
+
+/** The note's reference mark that is the next thing after the DOM position (node, offset) in `root`, no text between; null: another thing is. */
+export function noteMarkAhead(root: Node, node: Node, offset: number): Element | null {
+  const part = drawnPartBeside(root, node, offset, true)
+  return part?.matches('.note-reference') ? part : null
+}
+
+/** The same after the first `offset` characters of `root`'s text: the first mark there. */
+export function noteMarkAt(root: Node, offset: number): Element | null {
+  let place: { node: Node; offset: number } | null = domPosition(root, offset)
+  // (the place of a paragraph's text after a mark that begins it is past the mark)
+  for (let before = place; before; before = positionBeforeEmptyDrawnPart(root, before.node, before.offset)) place = before
+  return place && noteMarkAhead(root, place.node, place.offset)
+}
+
+/** The drawn part (locked) right after (`forward`) or before the DOM position (node, offset) in its paragraph of `root`, with no text between; null: text, or the paragraph's edge. */
+function drawnPartBeside(root: Node, node: Node, offset: number, forward: boolean): Element | null {
+  if (node.nodeType === Node.TEXT_NODE && (forward ? offset < (node as Text).data.length : offset > 0)) return null
   let at = node
   let next: Node | null = node.nodeType === Node.TEXT_NODE ? null : node.childNodes[forward ? offset : offset - 1] ?? null
   for (;;) {
     while (!next) {
-      if (at === root || cellOfParagraph(at)) return false      // the paragraph's edge
+      if (at === root || cellOfParagraph(at)) return null      // the paragraph's edge
       next = forward ? at.nextSibling : at.previousSibling
       if (!next) at = at.parentNode!
     }
     if (lockedText(next) !== null) {
-      if ((next as Element).matches(FAST_DOC_VIEW_BREAK_SELECTOR)) return true
-      if (!(next as Element).classList.contains(PAGE_MARK_LINE_CLASS)) return false
+      if (!(next as Element).classList.contains(PAGE_MARK_LINE_CLASS)) return next as Element
     } else if (next.nodeType === Node.TEXT_NODE) {
-      if ((next as Text).data.length > 0) return false
-    } else if (next.nodeName === 'BR') return false
+      if ((next as Text).data.length > 0) return null
+    } else if (next.nodeName === 'BR') return null
     else {
       const child: Node | null = forward ? next.firstChild : next.lastChild
       if (child) { next = child; continue }

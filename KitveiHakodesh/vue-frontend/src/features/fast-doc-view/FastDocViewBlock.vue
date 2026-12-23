@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUpdate, onUpdated, ref, type StyleValue } from 'vue'
-import { domOffset, placeCaret } from '@/features/notebooks/notebookDomText'
+import { domOffset, fieldPartsBefore, placeCaretPast } from '@/features/notebooks/notebookDomText'
 import { vFastDocViewFontwork } from './fastDocViewFontwork'
 import { vFastDocViewShapeText } from './fastDocViewShapeText'
 import { vFastDocViewMath } from './fastDocViewMath'
@@ -22,9 +22,9 @@ const props = defineProps<{
 }>()
 
 // Editing: a block drawn again from the file (after typing is saved) replaces its text nodes, which would put the
-// caret back at the paragraph's start - the caret inside it is kept at the same text offset.
+// caret back at the paragraph's start - the caret inside it is kept at the same text offset, on its side of a page number there.
 const textRoot = ref<HTMLElement | null>(null)
-let caretOffset: number | null = null
+let caretOffset: number | null = null, caretFields = 0
 onBeforeUpdate(() => {
   caretOffset = null
   const root = textRoot.value
@@ -32,6 +32,7 @@ onBeforeUpdate(() => {
   const selection = root.ownerDocument.defaultView?.getSelection()
   if (!selection?.isCollapsed || !selection.focusNode || !root.contains(selection.focusNode)) return
   caretOffset = domOffset(root, selection.focusNode, selection.focusOffset)
+  caretFields = fieldPartsBefore(root, selection.focusNode, selection.focusOffset)
 })
 onUpdated(() => {
   if (caretOffset === null || !textRoot.value) return
@@ -39,7 +40,7 @@ onUpdated(() => {
   const selection = root.ownerDocument.defaultView?.getSelection()
   // only when the redraw took the caret away (the selection left this paragraph's new nodes)
   if (selection?.focusNode && root.contains(selection.focusNode) && domOffset(root, selection.focusNode, selection.focusOffset) === caretOffset) return
-  placeCaret(root, caretOffset)
+  placeCaretPast(root, caretOffset, caretFields)
   caretOffset = null
 })
 </script>

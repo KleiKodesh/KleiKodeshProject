@@ -5,7 +5,8 @@
 import { computed } from 'vue'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import type { FilePlace, useFastDocViewEditor } from './useFastDocViewEditor'
+import { filePlace, type FilePlace } from './fastDocViewPlaces'
+import type { useFastDocViewEditor } from './useFastDocViewEditor'
 import type { NotePlace } from './fastDocViewNoteText'
 import type { FastDocViewNoteField, NoteRange } from './useFastDocViewNoteField'
 
@@ -14,7 +15,7 @@ type Target = ReturnType<Editor['captureFormatTarget']>
 
 /** The note paragraph a place's block stands for (a body block: negative). */
 export const noteParagraphOf = (block: number) => -1 - block
-const toPlace = (at: NotePlace): FilePlace => ({ block: -1 - at.paragraph, offset: at.offset, isInFile: true })
+const toPlace = (at: NotePlace): FilePlace => filePlace(-1 - at.paragraph, at.offset)
 const toNote = (at: { block: number; offset: number }): NotePlace => ({ paragraph: noteParagraphOf(at.block), offset: at.offset })
 
 export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField | null) {
