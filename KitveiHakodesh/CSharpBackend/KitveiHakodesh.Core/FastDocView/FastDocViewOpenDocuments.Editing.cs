@@ -475,6 +475,8 @@ public sealed class FastDocViewEditResult
     public int SkippedTables { get; set; }
     /// <summary>"replaceMatches": how many matches were replaced (0: nothing changed, no undo step).</summary>
     public int Replaced { get; set; }
+    /// <summary>"replacePlain": the range replaced holds no match any more, so the page does not search it again; false: it may.</summary>
+    public bool HasNoMatchLeft { get; set; }
     /// <summary>"replaceEach" / "replacePlain" that kept the block count, and one undo / redo of such an edit: the blocks really changed, [first, last] pairs (bounded);
     /// null: the edit's whole range. The Pages view lays out only these again.</summary>
     public int[]? ChangedBlocks { get; set; }
@@ -923,7 +925,7 @@ public sealed partial class FastDocViewOpenDocuments
             {
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
-                UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
+                UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced, HasNoMatchLeft = outcome.HasNoMatchLeft,
                 // one undo / redo step of an edit in place tells its blocks as the edit did (several steps: their whole range)
                 ChangedBlocks = told, HasListItem = outcome.HasListItem,
                 PageSetupChanged = args.Action is "pageSetup" or "columns"
