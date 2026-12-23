@@ -506,7 +506,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   function lastBlockOf(_view: NotebookView, action: FastDocViewEditAction): number {
     const count = copy?.summary.blockCount ?? 0
     switch (action.action) {
-      case 'text': case 'split': case 'insertTable': case 'splitCell': case 'note': return action.block
+      case 'text': case 'split': case 'insertTable': case 'splitCell': case 'note': case 'insertNote': case 'deleteNote': return action.block
       case 'table': return action.command.startsWith('delete') ? Math.min(action.block + 1, count - 1) : action.block
       case 'replace': case 'format': case 'style': case 'createStyle': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': case 'replaceEach': case 'replacePlain': return action.endBlock
       case 'join': return Math.max(action.block, Math.min(action.block + 1, count - 1))
@@ -618,28 +618,30 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       && (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole === true
     if (testWhole) (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole = false
     const whole = reopened || testWhole
-    // one undo / redo of an edit in place (a Replace All): the blocks it changed back, told as the edit told them (VS Code
-    // textModel._applyUndo / _applyRedo send the same content-change events as the edit) - every other page is kept
-    const undoneInPlace = !whole && !drawn && (action.action === 'undo' || action.action === 'redo') && (action.steps ?? 1) <= 1
-      && result.blockCount === before && result.changedBlocks && result.changedBlocks.length >= 2 ? result.changedBlocks : null
-    copy?.noteContentChanged(undoneInPlace
-      ? { kind: 'blocks', first: undoneInPlace[0]!, oldLast: undoneInPlace[undoneInPlace.length - 1]!, newLast: undoneInPlace[undoneInPlace.length - 1]!,
-          origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged, changedBlocks: undoneInPlace }
-      : !whole && last >= 0 && 'block' in action
+    // an undo / redo: the ranges its steps changed, told as the edits told them (VS Code textModel.ts _applyUndo / _applyRedo ->
+    // _doApplyEdits send the same content-change events as an edit) - every other block and page is kept. Drawn whole only when a
+    // step reaches any block (a style, a section), or the counts do not add up
+    const undone = !whole && !drawn && (action.action === 'undo' || action.action === 'redo') && result.blocksChanged
+      && !result.blocksChanged.some((one) => one.isWhole)
+      && result.blocksChanged.reduce((count, one) => count + one.newLast - one.oldLast, before) === result.blockCount ? result.blocksChanged : null
+    undone?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', first: one.first, oldLast: one.oldLast, newLast: one.newLast,
+      madeBy, notesChanged: step === 0 && notesChanged, renumbersFrom: one.renumbersFrom ?? undefined, changedBlocks: one.changedBlocks ?? undefined }))
+    if (!undone) copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
-          renumbersLists: action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps),
+          // a list item's place, a note more or less: the numbers in the blocks after follow
+          renumbersLists: (action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps)) || action.action === 'insertNote' || action.action === 'deleteNote',
           changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }
       : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
     const others = [...views].filter((one) => one !== view)
     const unexpected = !whole && last >= 0 && drawn && result.blockCount !== before
     // an undo / redo has no block of its own (last < 0): told by its changed blocks it is redrawn as the range edit it takes back
-    if (action.action === 'undo' || action.action === 'redo') editTrail('undo / redo blocks', () => ({ action: action.action, ranges: result.changedBlocks ? result.changedBlocks.length / 2 : null, inPlace: !!undoneInPlace }))
-    const reloadsAll = !undoneInPlace && (whole || last < 0)
+    if (action.action === 'undo' || action.action === 'redo') editTrail('undo / redo blocks', () => ({ action: action.action, changes: result.blocksChanged ?? null, whole: !undone }))
+    const reloadsAll = !undone && (whole || last < 0)
     if (reloadsAll) editTrail('reload all', () => ({ action: action.action, reopened, testWhole, last, before, result: result.blockCount }))
     // a drawn edit the file counts otherwise than the view drew it: a bug (the live test fails on this error)
     if (unexpected) console.error('[notebooks] a drawn edit was counted otherwise by the file: the views are drawn whole again',
       { action, before, result: result.blockCount, copy: copy?.summary.blockCount ?? null, ahead: view.ahead })
-    if (undoneInPlace) await redrawRange(undoneInPlace[0]!, undoneInPlace[undoneInPlace.length - 1]!, undoneInPlace[undoneInPlace.length - 1]!, views)
+    if (undone) for (const one of undone) await redrawRange(one.first, one.oldLast, one.newLast, views)
     else if (reloadsAll || unexpected) {
       // A view with drawn edits still queued after this one is drawn whole only once the file has them all (the finally
       // in edit()): drawing it now from the file would drop rows and typing it drew and has not sent yet.
