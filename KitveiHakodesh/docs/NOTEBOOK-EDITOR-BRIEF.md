@@ -53,6 +53,11 @@ VS Code-grade performance.
     or code is built on it. An author's "read" is not proof. They also look for what
     was not cited: a rule with no citation, or a function on the path left out, is a finding. Differences are fixed or named; the rest is
     "not verified" and not built on until it is.
+13. CANON (user, 2026-12-23): A SMALL CHANGE COSTS A SMALL CHANGE. An action's work follows what changed plus what is on
+    screen, never the document's size (whole-document commands and the first open: see there): keep and shift, never drop
+    and read again; the service tells exactly which blocks a change reaches (list, note and field numbers, the neighbour).
+    A breach found in existing code is fixed, never copied. Rules and proof: root CLAUDE.md, "A small change costs a small
+    change".
 
 ## Standing rules
 

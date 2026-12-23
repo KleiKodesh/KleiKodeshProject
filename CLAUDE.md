@@ -112,6 +112,28 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 - Speed and efficiency in all code: the editor as fast as VS Code / Monaco, measured side by side
   with Monaco in the same GitHub Actions run, never assumed.
 
+# A small change costs a small change (VITAL CANON, user 2026-12-23)
+
+- The work an action causes follows the size of WHAT CHANGED plus what is on screen, never the size of the document,
+  or of everything after the change. The bug this comes from: Enter threw away every paragraph after the caret and read
+  them all again, only because a list number might have changed. They are kept, as VS Code keeps the lines after an added
+  one and moves only their number (viewLayer.ts RenderedLinesCollection.onLinesInserted).
+- Keep and shift, never drop and read again. What depends on the change (list, note and field numbers, the neighbour's
+  spacing and borders) is told exactly: which blocks. "It might have changed" is not a reason to drop the rest.
+- Not allowed in an ordinary action: emptying or marking stale a whole cache, reloading all, a loop over all blocks,
+  rebuilding or sending again a whole index, laying out again more than the change reached, asking for data that is
+  then thrown away, a whole-document walk that a key press waits for. If one is truly unavoidable in an
+  ordinary action, ask the user first, and name it in NOTES.md with its reason and measured time.
+- Ordinary action = typing, Enter, Backspace, a paste, a format or a table command where the user stands, scrolling, and
+  undoing an edit. Commands on the whole document (Find, Replace All, select-all formatting, save) and the first index
+  or layout on open may walk it once: windowed, never held whole in memory, what is on screen first, the rest without
+  holding up input. They too change, send and lay out again only what they changed.
+- Every design and report says for each action what its work is proportional to, beside VS Code's or LibreOffice's.
+  Every QA review looks for this and treats a breach as a bug, not a nit.
+- Proof, for a change on an edit path (in GitHub Actions): count the blocks read, laid out and drawn by an ordinary
+  action on 1,000 and on 50,000 paragraphs; the counts must not grow with the document. What is kept must equal a fresh
+  read (random edits).
+
 # Do what was asked; claim only what was checked (VITAL, user 2026-12-11)
 
 - Do what the user asked. Never swap in another design on your own (e.g. a port instead of the
