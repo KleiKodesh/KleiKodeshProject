@@ -330,7 +330,8 @@
     "keepSource": "שמירה על עיצוב המקור (K)",
     "merge": "מיזוג עיצוב (M)",
     "textOnly": "שמירת טקסט בלבד (T)",
-    "noFormatCopied": "יש להעתיק עיצוב תחילה (Ctrl+Shift+C או מברשת העיצוב)."
+    "noFormatCopied": "יש להעתיק עיצוב תחילה (Ctrl+Shift+C או מברשת העיצוב).",
+    "picturesNotPasted": "עדיין אי אפשר להדביק תמונות."
   },
   "font": {
     "title": "גופן",
