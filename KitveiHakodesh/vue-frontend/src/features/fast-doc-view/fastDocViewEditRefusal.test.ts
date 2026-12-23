@@ -8,11 +8,12 @@ describe('an edit refusal names its reason', () => {
   it('ChangedOutside (a big file changed on disk during edits) is named, unknown reasons are Other', () => {
     expect(editRefusalReason('ChangedOutside')).toBe('ChangedOutside')
     expect(editRefusalReason('Field')).toBe('Field')
+    expect(editRefusalReason('Lists')).toBe('Lists')
     expect(editRefusalReason('Something')).toBe('Other')
     expect(editRefusalReason(undefined)).toBe('Other')
   })
   it('every named reason has its he and en text', () => {
-    for (const reason of ['Field', 'TrackedChange', 'Style', 'StyleName', 'ChangedOutside', 'NotRectangle', 'TooManyColumns', 'Other']) {
+    for (const reason of ['Field', 'TrackedChange', 'Style', 'StyleName', 'ChangedOutside', 'NotRectangle', 'TooManyColumns', 'Lists', 'Other']) {
       expect((he as any).formatBar.refusedReason[reason]).toBeTruthy()
       expect((en as any).formatBar.refusedReason[reason]).toBeTruthy()
     }

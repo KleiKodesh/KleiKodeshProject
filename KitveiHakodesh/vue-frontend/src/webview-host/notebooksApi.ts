@@ -56,7 +56,7 @@ export const FAST_DOC_VIEW_CHANGED_OUTSIDE = 'FastDocViewChangedOutside'
 /**
  * The service's error when a format / style edit was refused: `FastDocViewEditRefused:<reason>: detail`, reason one of
  * Field (a field's code), TrackedChange (a tracked deletion), Style (a style the document lacks), ChangedOutside (a big
- * file changed on disk during edits), Other.
+ * file changed on disk during edits), Lists (the file's list definitions are damaged), Other.
  */
 export const FAST_DOC_VIEW_EDIT_REFUSED = 'FastDocViewEditRefused'
 /** The service's error when an edit's place is past the paragraph's text or runs (the page and the file disagree). */
@@ -469,6 +469,8 @@ export interface FastDocViewSaveCopyResult {
   path: string
   /** the file changed outside so this version no longer fits its other parts: only the text was kept */
   textOnly: boolean
+  /** Save As: the changes made before it cannot be undone in the new file */
+  undoDropped: boolean
 }
 
 /**

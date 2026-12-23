@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
 vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
@@ -131,6 +131,7 @@ describe('typing in flight, wired into the editor', () => {
 
   it('the lost-typing check is O(1) per key on a long paragraph (no drawing read while the row is the one typed into)', async () => {
     const t = setUp()
+    onTestFinished(() => t.stop())
     const root = document.querySelector('[data-index="1"] p')!
     const long = 'א'.repeat(200_000)
     root.textContent = long
@@ -138,16 +139,17 @@ describe('typing in flight, wired into the editor', () => {
     t.editor.forTests.sentInFlight.send(1, long)
     t.editor.forTests.setTypedCaret({ block: 1, offset: long.length })
     expect(t.editor.forTests.lostTypingCaret()).toBeNull()       // the first check reads it once and settles
-    const t0 = performance.now()
+    // the reads of the drawing counted, not timed: a busy machine changes nothing
+    const reads = [vi.spyOn(CharacterData.prototype, 'data', 'get'), vi.spyOn(Node.prototype, 'textContent', 'get'), vi.spyOn(Node.prototype, 'nodeValue', 'get')]
+    const readCount = () => reads.reduce((sum, read) => sum + read.mock.calls.length, 0)
+    onTestFinished(() => { for (const read of reads) read.mockRestore() })
     for (let i = 0; i < 1000; i++) t.editor.forTests.lostTypingCaret()
-    const perKey = (performance.now() - t0) / 1000
-    console.log(`lostTypingCaret on a 200k-character paragraph: ${perKey.toFixed(4)} ms per key`)
-    expect(perKey).toBeLessThan(0.5)   // jsdom; a full read of 200k characters costs far more
+    expect(readCount()).toBe(0)
     // a redraw of that row is seen: read again (lost now)
     root.textContent = 'x'
     await Promise.resolve()
     expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: long.length })
-    t.stop()
+    expect(readCount()).toBeGreaterThan(0)
   })
 
   it('the fast path is dropped when the truth changes without a redraw (an undo / model edit splice, a new truth)', () => {

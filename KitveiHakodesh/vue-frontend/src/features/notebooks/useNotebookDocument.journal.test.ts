@@ -40,4 +40,32 @@ describe('the journal write that comes due while the file is saved', () => {
     written({ summary: { documentId: 'three', blockCount: 1 }, changedOutside: false })
     await closing
   })
+
+  // an edit finds the file changed in Word and the user keeps this version: that save closes the copy just the same
+  it('is not asked during the save an edit asks for, after the file was changed outside', async () => {
+    vi.useFakeTimers()
+    const flushes = () => edit.mock.calls.filter(([, action]) => action.action === 'flush').map(([id]) => id)
+    let isChanged = false
+    edit.mockImplementation(async (id: string, action: { action: string }) => {
+      if (isChanged && id === 'one' && action.action === 'split') throw new Error('FastDocViewChangedOutside: changed')
+      return { blockCount: 1, hasEdits: action.action === 'split', recovered: false, droppedEdits: false }
+    })
+    let written: (result: object) => void = () => {}
+    saveEdits.mockImplementation(() => new Promise((resolve) => { written = resolve }))
+    const notebook = useNotebookDocument()
+    await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath: 'changed.docx' })
+    await notebook.edit({ action: 'split', block: 0, offset: 0 })
+    isChanged = true
+    const second = notebook.edit({ action: 'split', block: 0, offset: 0 })
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(saveEdits).toHaveBeenCalledWith('one', true)
+    expect(flushes()).toEqual([])
+    written({ summary: { documentId: 'two', blockCount: 1 }, changedOutside: false, historyKept: true })
+    await vi.advanceTimersByTimeAsync(10)
+    await second
+    const closing = notebook.close()
+    await vi.advanceTimersByTimeAsync(10)
+    written({ summary: { documentId: 'three', blockCount: 1 }, changedOutside: false, historyKept: true })
+    await closing
+  })
 })

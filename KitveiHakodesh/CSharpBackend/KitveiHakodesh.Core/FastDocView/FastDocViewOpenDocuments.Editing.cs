@@ -480,6 +480,8 @@ public sealed class FastDocViewSaveCopyResult
     public string Path { get; set; } = "";
     /// <summary>The file changed outside so this body no longer fits its other parts: the copy holds the text, without formatting, pictures or notes.</summary>
     public bool TextOnly { get; set; }
+    /// <summary>Save As: changes could be undone before it and cannot be in the new file (their old text could not be kept: a full disk; or text only).</summary>
+    public bool UndoDropped { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -656,6 +658,7 @@ public sealed partial class FastDocViewOpenDocuments
                 case "start":
                     // A copy already editing (the notebook reopened while a reader tab kept the copy) attaches nothing
                     // again: Empty comes back, nothing is replayed, the held edits stay.
+                    if (!docx.IsEditing) AdoptSavedAs(docx);
                     DocxEditJournalState state = docx.AttachJournal(EditJournalDirectory);
                     // Edits of another version of the file (it was changed outside, in Word, after a crash): the file wins.
                     // Told to the page: the user learns their old unsaved edits are gone (they cannot apply to another file).
@@ -1105,6 +1108,7 @@ public sealed partial class FastDocViewOpenDocuments
             {
                 throw new FastDocViewFileBusyException(exception.Message, exception);      // the page tries again
             }
+            catch (DocxEditRefusedException exception) { throw new FastDocViewEditRefusedException(exception); }      // the page says why
             history = docx.TakeEditHistory();
             return docx.FilePath;
         });
@@ -1140,9 +1144,48 @@ public sealed partial class FastDocViewOpenDocuments
         {
             DocxWindowedDocument docx = Editable(document);
             string path = Path.GetFullPath(docx.FilePath);
-            if (args.TargetPath is { Length: > 0 } target) return SaveAs(docx, path, Path.GetFullPath(target));
+            if (args.TargetPath is { Length: > 0 } target)
+            {
+                FastDocViewSaveCopyResult saved = SaveAs(docx, path, Path.GetFullPath(target));
+                DocxEditHistory? history = saved.TextOnly ? null : docx.CopyEditHistory(saved.Path);
+                saved.UndoDropped = history is null && (docx.CanUndo || docx.CanRedo);
+                KeepForSavedAs(saved.Path, history);
+                return saved;
+            }
             return SaveEditsBeside(docx, Path.GetDirectoryName(path)!, path);
         });
+
+    /// <summary>
+    /// The undo history of the last Save As until its new file is opened for editing: the page goes on there, as LibreOffice's document
+    /// does (sfx2 objstor.cxx SfxObjectShell::DoSaveCompleted: another file under the same document). One at a time.
+    /// </summary>
+    private (string Path, DocxEditHistory History)? _savedAs;
+    private readonly object _savedAsLock = new();
+
+    private void KeepForSavedAs(string path, DocxEditHistory? history)
+    {
+        DocxEditHistory? before;
+        lock (_savedAsLock)
+        {
+            before = _savedAs?.History;
+            _savedAs = history is null ? null : (path, history);
+        }
+        before?.Dispose();
+    }
+
+    /// <summary>The waiting history given to the new file's copy; a file changed since then is another text: no undo over it.</summary>
+    private void AdoptSavedAs(DocxWindowedDocument docx)
+    {
+        DocxEditHistory history;
+        lock (_savedAsLock)
+        {
+            if (_savedAs is not { } waiting || !string.Equals(waiting.Path, Path.GetFullPath(docx.FilePath), StringComparison.OrdinalIgnoreCase)) return;
+            history = waiting.History;
+            _savedAs = null;
+        }
+        try { docx.AdoptEditHistory(history); }       // disposes it when it refuses
+        catch (DocxEditRefusedException exception) { Console.Error.WriteLine("[FastDocView] undo does not go on in the new file: " + exception.Message); }
+    }
 
     /// <summary>The held edited version as a new file in <paramref name="folder"/>, named after <paramref name="path"/>.</summary>
     private static FastDocViewSaveCopyResult SaveEditsBeside(DocxWindowedDocument docx, string folder, string path)

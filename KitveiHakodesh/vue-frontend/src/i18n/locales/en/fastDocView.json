@@ -203,6 +203,7 @@
       "ChangedOutside": "the file changed on disk while it was being edited.",
       "NotRectangle": "the cells do not make a full rectangle.",
       "TooManyColumns": "there is no room for so many columns.",
+      "Lists": "the file's list definitions are damaged, so a list can't be added to it.",
       "Other": "the content there is not supported yet."
     }
   },

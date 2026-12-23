@@ -331,7 +331,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     for (const view of views) view.beforeRedraw()
     return enqueue(async () => {
       if (!summary.value) throw new Error('The file is not open.')
-      await onOpenCopy((id) => fastDocViewSaveEditsAsCopy(id, targetPath))
+      const { value: saved } = await onOpenCopy((id) => fastDocViewSaveEditsAsCopy(id, targetPath))
+      if (saved.undoDropped) firstView()?.notify('undoDropped')
       savedElsewhere = views.size <= 1
     })
   }
@@ -396,7 +397,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const view = firstView()
     if (view?.keepMineOverChangedFile() ?? true) {
       // a FileBusy error goes to the caller: the save is tried again (saveNow)
-      const saved = await fastDocViewSaveEdits(id, true)
+      // (asked by an edit too, not only by a save: the journal's write waits here as well)
+      const outer = isSaving
+      isSaving = true
+      let saved: FastDocViewSaveResult
+      try { await journalWritten(); saved = await fastDocViewSaveEdits(id, true) } finally { isSaving = outer }
       if (saved.summary) {
         adoptSaved(saved)
         await fastDocViewEdit(summary.value!.documentId, { action: 'start' })

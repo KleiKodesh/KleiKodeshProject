@@ -75,6 +75,8 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
     }, file)
     const shows = (text, what) => waitFor(`${what}: the page shows "${text}"`, async () => (await shownText()).includes(text), 60_000)
       .catch(async (e) => { throw new Error(`${e.message}; it shows "${await shownText()}"`) })
+    const gone = (text, what) => waitFor(`${what}: the page no longer shows "${text}"`, async () => !(await shownText()).includes(text), 20_000)
+      .catch(async (e) => { throw new Error(`${e.message}; it shows "${await shownText()}"`) })
     const isEditing = async () => await editor.count() > 0
     /** The document drawn, for reading or editing. */
     const drawn = async (editing, what) => {
@@ -128,7 +130,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       return waitFor(what, () => { try { last = savedText(file) } catch (e) { last = String(e); return false } return last.includes(text) }, 20_000, 400)
         .catch((e) => { throw new Error(`${e.message}; the file holds "${last}"`) })
     }
-    return { tab, tabOf, show, open, shows, shownText, isEditing, drawn, pressEdit, startEditing, stopEditing, type, unsaved, nothingUnsaved, fileMenu, closeTab, closed, answer, noDialog, answerHost, onDisk, idle }
+    return { tab, tabOf, show, open, shows, gone, shownText, isEditing, drawn, pressEdit, startEditing, stopEditing, type, unsaved, nothingUnsaved, fileMenu, closeTab, closed, answer, noDialog, answerHost, onDisk, idle }
   }
 
   const noErrors = (consoleErrors) => {
@@ -297,12 +299,44 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       must(savedText(target).includes('בשם'), `the new file holds "${savedText(target)}"`)
       must(savedText(file) === before, `the old file changed: "${savedText(file)}"`)
       await d.nothingUnsaved()
+      // undo goes on in the new file (LibreOffice: the same document under another file), back past the Save As
+      await page.locator('[data-fast-doc-view-text-root]:visible').last().click()
+      await page.keyboard.press('Control+z')
+      await d.gone('בשם', 'undone after the Save As')
+      await page.keyboard.press('Control+y')
+      await d.shows('בשם', 'redone after the Save As')
+      await d.nothingUnsaved()
       await d.type('המשך')
       await page.keyboard.press('Control+s')
       await d.onDisk(target, 'המשך', 'the next save goes to the new file')
       must(savedText(file) === before, 'the next save changed the old file')
       must(!fs.readdirSync(folder).some((name) => name.startsWith('~')), `left beside the files: ${fs.readdirSync(folder)}`)
       return path.basename(target)
+    })
+
+    await check('own file: an older version put back while it is open is shown; undo does not reach over it, and goes on from there', async () => {
+      const { path: target } = await d.tab(id)
+      const older = fs.readFileSync(target)
+      const olderText = savedText(target)
+      await d.type('חדש')
+      await page.keyboard.press('Control+s')
+      await d.onDisk(target, 'חדש', 'the newer version')
+      fs.writeFileSync(target, older)
+      await page.locator('[data-fast-doc-view-text-root]:visible').last().click()
+      await page.keyboard.press('Control+z')
+      await d.gone('חדש', 'the older version')
+      await d.idle()
+      await d.noDialog('the older version')
+      must(savedText(target) === olderText, `the older version changed: "${savedText(target)}"`)
+      must(await d.shownText() === olderText, `the page shows "${await d.shownText()}", the file holds "${olderText}"`)
+      await d.type('מכאן')
+      await page.keyboard.press('Control+z')
+      await d.gone('מכאן', 'the edit after it undone')
+      await page.keyboard.press('Control+y')
+      await d.shows('מכאן', 'and redone')
+      await page.keyboard.press('Control+s')
+      await d.onDisk(target, 'מכאן', 'saved over the older version')
+      return 'shown, edited, saved'
     })
 
     await check('own file: AutoSave on writes what waits and every edit after; off again stops', async () => {
