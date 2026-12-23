@@ -209,8 +209,8 @@ const viewport: PagedViewport = {
     // rows that only changed size: told before the new sizes render (rows below the window then move nothing shown)
     if (change.resized) scroller.value?.rowsResized(change.resized)
     readRows()
-    // the live test's frame log: the scroller's share of a relayout (set by the test rig only)
-    if ((globalThis as { __pagedViewTimings?: boolean }).__pagedViewTimings)
+    // the live test's frame log: the scroller's share of a relayout (the test build only)
+    if (import.meta.env.VITE_KH_TEST_HOOKS === '1' && (globalThis as { __pagedViewTimings?: boolean }).__pagedViewTimings)
       performance.measure(`scroller rows replaced ${change.at} -${change.removed} +${change.inserted}`, { start: began, end: performance.now() })
   },
   rowsSettled: () => scroller.value?.whenUpdated() ?? nextTick(),

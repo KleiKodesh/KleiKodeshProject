@@ -5,9 +5,9 @@ export const ribbonGroup: RibbonGroupMeta = { id: 'pageSetup', tab: 'layout', or
 
 <script setup lang="ts">
 /**
- * Layout > Page Setup, as Word's: Margins, Orientation and Size galleries, each choice lit when it is the current section's, applied
- * to the section of the selection's first block (Word's "Apply to: This section"; one undo step). The margin presets are Word's (LibreOffice's sidebar has the same values,
- * sw/source/uibase/sidebar/PageMarginUtils.hxx: Narrow 720, Moderate 1080 left / right, Normal 1440, Wide 2880 left / right, in twips).
+ * Layout > Page Setup, as Word's: Margins, Orientation, Size and Columns galleries, each choice lit when it is the current section's,
+ * applied to the section of the selection's first block (Word's "Apply to: This section"; one undo step). The margin presets are
+ * Word's (LibreOffice's sidebar has the same values, sw/source/uibase/sidebar/PageMarginUtils.hxx: Narrow 720, Moderate 1080 left / right, Normal 1440, Wide 2880 left / right, in twips).
  * Orientation turns the paper and keeps the margins, shrinking them only when they would leave no text area, as LibreOffice's
  * PageOrientationControl::ExecuteOrientationChange does.
  * Columns, as Word's gallery: One, Two, Three (equal, 0.5 in apart), Left, Right (two columns, the narrow one a third of what the space
