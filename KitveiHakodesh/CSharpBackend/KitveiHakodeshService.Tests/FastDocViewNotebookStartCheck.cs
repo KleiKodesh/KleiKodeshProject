@@ -126,17 +126,7 @@ public static class FastDocViewNotebookStartCheck
         string body = string.Concat(Enumerable.Range(0, 300).Select(i => i % 50 == 3
             ? $"<w:p><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr><w:r><w:t>part {i} ab</w:t></w:r></w:p>"
             : $"<w:p><w:r><w:t>line {i}{(i % 25 == 9 ? " ab" : "")}</w:t></w:r></w:p>"));
-        using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
-        {
-            void Entry(string entry, string text)
-            {
-                using var writer = new StreamWriter(zip.CreateEntry(entry).Open(), new System.Text.UTF8Encoding(false));
-                writer.Write(text);
-            }
-            Entry("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>");
-            Entry("_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>");
-            Entry("word/document.xml", $"<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}<w:sectPr/></w:body></w:document>");
-        }
+        WriteDocument(path, body);
 
         using var documents = new FastDocViewOpenDocuments();
         FastDocViewSummary opened = documents.Open(path);
@@ -167,6 +157,81 @@ public static class FastDocViewNotebookStartCheck
         Expect(TextOf(1) == "line 1" && TextOf(3) == "part 3 ab" && TextOf(9) == "line 9 ab" && TextOf(4) == "line 4",
                $"after the last undo the texts are the file's ({TextOf(1)} | {TextOf(3)} | {TextOf(9)} | {TextOf(4)})");
         Console.WriteLine(failures == 0 ? "Replace All undo / redo selftest: all ok" : $"Replace All undo / redo selftest: {failures} FAILED");
+        return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>The least a .docx needs, around <paramref name="body"/>; with <paramref name="settings"/> (w:settings' content) a settings part.</summary>
+    private static void WriteDocument(string path, string body, string? settings = null)
+    {
+        const string Head = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>", W = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
+        const string PartType = "application/vnd.openxmlformats-officedocument.wordprocessingml.", Relations = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
+        using var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create);
+        void Entry(string entry, string text)
+        {
+            using var writer = new StreamWriter(zip.CreateEntry(entry).Open(), new System.Text.UTF8Encoding(false));
+            writer.Write(Head + text);
+        }
+        string settingsType = settings is null ? "" : $"<Override PartName=\"/word/settings.xml\" ContentType=\"{PartType}settings+xml\"/>";
+        Entry("[Content_Types].xml", "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+            + $"<Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"{PartType}document.main+xml\"/>{settingsType}</Types>");
+        Entry("_rels/.rels", $"<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{Relations}officeDocument\" Target=\"word/document.xml\"/></Relationships>");
+        Entry("word/document.xml", $"<w:document {W}><w:body>{body}<w:sectPr/></w:body></w:document>");
+        if (settings is null) return;
+        Entry("word/_rels/document.xml.rels", $"<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{Relations}settings\" Target=\"settings.xml\"/></Relationships>");
+        Entry("word/settings.xml", $"<w:settings {W}>{settings}</w:settings>");
+    }
+
+    /// <summary>
+    ///   --fastdocview-protected-selftest: a file its owner locked. An edit or an undo of it is refused; edits an earlier session left unsaved (made by a version
+    /// that did not know the lock) come back at "start", are shown to a reader of the file, and are saved when asked, or given up.
+    /// </summary>
+    public static int RunProtectedSelftest()
+    {
+        int failures = 0;
+        void Expect(bool ok, string what)
+        {
+            if (!ok) failures++;
+            Console.WriteLine((ok ? "  ok:   " : "  FAIL: ") + what);
+        }
+        string folder = Path.Combine(AppContext.BaseDirectory, "TestOutput", "protected");
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        Directory.CreateDirectory(folder);
+        using var documents = new FastDocViewOpenDocuments();
+        foreach (bool saves in new[] { true, false })
+        {
+            string path = Path.Combine(folder, saves ? "saved.docx" : "given-up.docx");
+            WriteDocument(path, "<w:p><w:r><w:t>first line</w:t></w:r></w:p><w:p><w:r><w:t>second line</w:t></w:r></w:p>", "<w:documentProtection w:edit=\"readOnly\" w:enforcement=\"1\"/>");
+            using (var earlier = global::FastDocView.Docx.DocxWindowedDocument.Open(path))
+            {
+                earlier.CompleteIndex();
+                earlier.AttachJournal(FastDocViewOpenDocuments.EditJournalDirectory);
+                earlier.ApplyParagraphEdit(0, new global::FastDocView.Docx.DocxParagraphReplaceText(0, 0, "left "));
+            }
+            string id = documents.Open(path).DocumentId;
+            FastDocViewEditResult Do(string action) => documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = action, Block = 1, Offset = 0, Length = 0, Text = "x" });
+            bool Refused(string action) { try { Do(action); return false; } catch (FastDocViewEditRefusedException) { return true; } }
+            FastDocViewEditResult started = Do("start");
+            Expect(started is { Protection: "readOnly", Recovered: true, HasEdits: true }, $"start says the lock and brings the left edits back ({started.Protection}, {started.Recovered}, {started.HasEdits})");
+            foreach (string action in new[] { "text", "split", "undo", "redo" }) Expect(Refused(action), $"\"{action}\" is refused");
+            Expect(documents.ParagraphText(id, 0) == "left first line" && documents.ParagraphText(id, 1) == "second line", "the left edits are shown, nothing else changed");
+            if (saves)
+            {
+                FastDocViewSaveResult saved = documents.SaveEdits(new FastDocViewSaveEditsArgs { DocumentId = id });
+                Expect(saved.Summary is not null, "the left edits are saved");
+                id = saved.Summary!.DocumentId;
+            }
+            else
+            {
+                Do("revert");
+                documents.Close(id);
+                id = documents.Open(path).DocumentId;
+            }
+            FastDocViewEditResult after = Do("start");
+            Expect(after is { Protection: "readOnly", Recovered: false, HasEdits: false }, "then nothing is unsaved, and the lock is still in the file");
+            Expect(documents.ParagraphText(id, 0) == (saves ? "left first line" : "first line"), saves ? "the file holds them" : "given up: the file is as it was");
+            documents.Close(id);
+        }
+        Console.WriteLine(failures == 0 ? "Protected file selftest: all ok" : $"Protected file selftest: {failures} FAILED");
         return failures == 0 ? 0 : 1;
     }
 

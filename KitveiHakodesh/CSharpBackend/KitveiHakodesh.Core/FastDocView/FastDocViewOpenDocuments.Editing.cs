@@ -677,8 +677,9 @@ public sealed partial class FastDocViewOpenDocuments
             bool replaceStep = LogsEditTimings && (args.Action is "replacePlain" or "replaceEach"
                 || args.Action is "undo" or "redo" && args.Steps <= 1 && (args.Action == "undo" ? docx.EditSteps(1).Undo : docx.EditSteps(1).Redo) is [{ Kind: DocxEditStepKind.Replace }]);
             int countBefore = replaceStep ? docx.BlockCount : -1;
-            // a file its owner locked is shown read only: an edit that comes all the same is never made
-            if (ProtectionOf(docx) is { } locked && args.Action is not ("start" or "revert" or "flush" or "undo" or "redo"))
+            // a file its owner locked is shown read only: an edit that comes all the same is never made, an undo neither. Edits an earlier session left are
+            // brought back by "start": the user saves them or gives them up ("revert")
+            if (ProtectionOf(docx) is { } locked && args.Action is not ("start" or "revert" or "flush"))
                 throw new FastDocViewEditRefusedException(new DocxEditRefusedException($"The document is protected ({locked}): it is not edited."));
             switch (args.Action)
             {

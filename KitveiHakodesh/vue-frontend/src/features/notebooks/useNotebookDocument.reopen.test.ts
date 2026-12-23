@@ -30,7 +30,7 @@ vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
   acquireSharedOpen: vi.fn(async () => {
     await service.opening?.()
     const documentId = `copy ${service.open}`
-    return { documentId, summary: { documentId, blockCount: 3 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), noteContentChanged: vi.fn() }
+    return { documentId, summary: { documentId, blockCount: 3 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), noteContentChanged: vi.fn(), onRetired: vi.fn() }
   }),
 }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: true }) }))

@@ -10,10 +10,10 @@ export interface NotebookFile {
   exists: boolean
 }
 
-/** The document after an edit: lay it out again from `blockCount`; the caret goes in `caretBlock` (-1: nothing changed). */
 /** w:documentProtection's w:edit, when it is enforced. */
 export type FastDocViewProtection = 'trackedChanges' | 'readOnly' | 'comments' | 'forms'
 
+/** The document after an edit: lay it out again from `blockCount`; the caret goes in `caretBlock` (-1: nothing changed). */
 export interface FastDocViewEditResult {
   blockCount: number
   caretBlock: number

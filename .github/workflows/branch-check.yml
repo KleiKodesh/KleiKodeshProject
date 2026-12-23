@@ -32,6 +32,7 @@ jobs:
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --combined-search-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --semantic-catalog-parity
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fastdocview-replace-undo-selftest
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fastdocview-protected-selftest
       # The full-text index on small synthetic libraries: book order, scopes, notes books, and the index folder shared
       # with a second process (the engine's update lock, a reset in place, another library's commit, read-only).
       - name: Full-text index selftests

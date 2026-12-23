@@ -3,10 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const edit = vi.hoisted(() => vi.fn())
 const saveEdits = vi.hoisted(() => vi.fn())
+/** What each open copy tells when another view found it changed on the disk. */
+const retired = vi.hoisted(() => [] as (() => void)[])
 vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: true }) }))
 vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
-  acquireSharedOpen: vi.fn(async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), noteContentChanged: vi.fn() })),
+  acquireSharedOpen: vi.fn(async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), noteContentChanged: vi.fn(), onRetired: (told: () => void) => { retired.push(told); return () => {} } })),
 }))
 
 import { useNotebookDocument } from './useNotebookDocument'
@@ -107,5 +109,43 @@ describe('what the file says of editing it', () => {
     await first.notebook.revertToFile()
     expect([second.notebook.tracksChanges.value, second.notebook.protection.value]).toEqual([false, null])
     await Promise.all([first.notebook.close(), second.notebook.close()])
+  })
+
+  it('is read again when Word saved the file while it is open here: a lock taken off, a lock set', async () => {
+    const LOCKED = { ...STARTED, protection: 'readOnly' }
+    let started: object = LOCKED
+    let changed = false
+    edit.mockImplementation(async (_id: string, action: { action: string }) => {
+      if (action.action === 'start') return started
+      if (changed) { changed = false; throw new Error('FastDocViewSourceChanged') }
+      return STARTED
+    })
+    const one = view()
+    await one.show('word.docx')
+    expect(one.notebook.protection.value).toBe('readOnly')
+    // read only, nothing is sent from here: the view that reads the file finds the change
+    started = STARTED
+    retired.at(-1)!()
+    await vi.waitFor(() => expect(one.notebook.protection.value).toBeNull())
+    // editable: the next edit finds it, and is asked again of a file that is locked now (the service refuses it)
+    started = LOCKED
+    changed = true
+    await one.notebook.edit({ action: 'split', block: 0, offset: 0 })
+    expect(one.notebook.protection.value).toBe('readOnly')
+    await one.notebook.close()
+  })
+
+  it('leaves edits of an earlier session to be saved, though the file is locked', async () => {
+    let held = true
+    edit.mockImplementation(async (_id: string, action: { action: string }) => ({ ...STARTED, protection: 'readOnly', hasEdits: held, recovered: held && action.action === 'start' }))
+    saveEdits.mockImplementation(async () => { held = false; return { summary: { documentId: 'two', blockCount: 1 }, changedOutside: false } })
+    saveEdits.mockClear()
+    const one = view()
+    await one.show('left.docx')
+    expect([one.notices, one.notebook.protection.value, one.notebook.hasUnsavedEdits.value]).toEqual([['recovered'], 'readOnly', true])
+    one.notebook.keepRecovered()
+    expect(await one.notebook.saveHeld()).toBe(true)
+    expect([saveEdits.mock.calls.length, one.notebook.hasUnsavedEdits.value]).toEqual([1, false])
+    await one.notebook.close()
   })
 })

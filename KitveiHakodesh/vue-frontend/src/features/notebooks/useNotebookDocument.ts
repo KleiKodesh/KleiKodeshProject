@@ -378,6 +378,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // The file's one copy, shared with every FastDocView of it (they follow its saves and content changes, fastDocViewSharedOpens).
     const opened = await acquireSharedOpen(fastDocViewApi, filePath, `notebook-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`)
     copy = opened
+    // A locked file gets no edit, so nothing here would find that Word saved it since: a view reading it does. What the file says is read again (the lock taken off).
+    opened.onRetired(() => {
+      if (!protection.value) return
+      void enqueue(async () => { if (copy === opened) await openFile(filePath) }).catch((error) => console.error('[notebooks] opening the changed file again failed', error))
+    })
     void previous?.release().catch((error) => console.error('[notebooks] closing the stale copy failed', error))
     summary.value = opened.summary
     const started = await fastDocViewEdit(opened.documentId, { action: 'start' })
