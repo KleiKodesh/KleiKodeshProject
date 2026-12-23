@@ -572,11 +572,14 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       const { documentXml } = readDocx(coded, scratch)
       const text = (xml) => [...xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join('')
       const written = documentXml.split('</w:p>').slice(0, -1)
-      const bold = (xml) => xml.split('</w:r>').filter((run) => /<w:b\/>/.test(run)).map(text).join('')
+      // the text's own bold: the paragraph's properties, where its mark's bold is, stand before its first run
+      const bold = (xml) => xml.replace(/<w:pPr>[\s\S]*?<\/w:pPr>/, '').split('</w:r>').filter((run) => /<w:b\/>/.test(run)).map(text).join('')
       must(written.length === FILLER.length + 1, `${written.length} paragraphs: the refused Delete changed the file`)
       must(documentXml.includes(CODED_LINK), 'the link is not as it was')
       must(text(written[0]) === `${BASE}כותרת 7 עכשיו ועוד מילים` && bold(written[0]) === 'לים', `bold in the first line: "${bold(written[0])}" of "${text(written[0])}"`)
       must(written.slice(1).every((one, index) => bold(one) === FILLER[index]), 'a line after it is not bold whole')
+      // selected on to the document's end: every paragraph's mark is in it, as in Word
+      must(written.every((one) => /<w:pPr>(?:(?!<\/w:pPr>)[\s\S])*<w:rPr><w:b\/>/.test(one)), 'a paragraph\'s mark is not bold')
       await page.evaluate(() => { Object.assign(navigator.clipboard, window.__rigRealClipboard) })
       if (pages) await d.leavePagesView()
       await d.closeTab(codedTab)

@@ -246,5 +246,14 @@ async function breakKeys(page, waitFor, setView) {
   await press('Shift+End'); await caretAt('Shift+Down to line 80', 85, 7)
   await press('Shift+ArrowRight'); await caretAt('Shift+Right at a paragraph\'s end, far from the selection\'s start', 86, 0)
   await press('ArrowLeft')
+  // scrolled away, a word's step (alone or selecting) brings the caret back into view
+  for (const [key, offset] of [['Control+ArrowRight', 4], ['Control+Shift+ArrowRight', 4], ['Control+ArrowLeft', 0], ['Control+Shift+ArrowLeft', 0]]) {
+    await caretIn('line 20', 25, 0, false)
+    if (offset === 0) { await press('Control+ArrowRight'); await caretAt('a word on', 25, 4) }
+    await page.evaluate(() => { const host = document.querySelector('.paged-page').closest('[contenteditable="true"]'); host.scrollTop += host.clientHeight * 1.5 })
+    await waitFor('the caret scrolled away', async () => (await caret())?.isSeen === false, 10_000)
+    await press(key); await caretAt(`Pages view: ${key} after scrolling away`, 25, offset)
+  }
+  await press('ArrowLeft')
   return 'arrows, keys, Backspace, Delete and undo beside a break in both directions and views; moves and selections over a page\'s edge, a line\'s end there, the document\'s first and last line, the caret always seen'
 }
