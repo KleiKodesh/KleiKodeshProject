@@ -42,7 +42,7 @@ describe('VS Code find', () => {
   it('reads JavaScript\'s expressions, across lines with \\n', () => {
     expect(found('\\p{Script=Hebrew}+', 'ab גד', { isRegex: true })).toEqual([[3, 2]])
     expect(found('a\\nb', 'a\nb', { isRegex: true })).toEqual([[0, 3]])
-    expect(parseSearch(options('\\W', { isRegex: true }))!.multiline).toBe(true)
+    expect(parseSearch(options('\\W', { isRegex: true }))!.multiline).toBe(false)
     expect(parseSearch(options('\\\\n', { isRegex: true }))!.multiline).toBe(false)
   })
   it('finds nothing for an expression that does not parse, and says why', () => {

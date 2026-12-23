@@ -86,8 +86,12 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
   const type = async (text: string) => { find.typeQuery(text); await idle() }
   const caret = async (place: FindPlace) => { doc.selection = { start: place, end: place }; doc.isFound = false; await find.takeStartPosition() }
   const edit = (block: number, text: string) => { doc.blocks[block] = text; for (const listener of listeners) listener(block, block, block) }
+  const change = (first: number, oldLast: number, texts: string[]) => {
+    doc.blocks.splice(first, oldLast - first + 1, ...texts)
+    for (const listener of listeners) listener(first, oldLast, first + texts.length - 1)
+  }
   const count = () => `${find.position.value || '?'}/${find.matchCount.value}`
-  return { find, query, doc, errors, idle, type, caret, edit, count }
+  return { find, query, doc, errors, idle, type, caret, edit, change, count }
 }
 
 describe('useVsCodeFind', () => {
@@ -515,6 +519,56 @@ describe('useVsCodeFind', () => {
       await idle()
       expect(doc.blocks).toEqual(['xc', ''])
     }
+  })
+
+  it('a note in the text: a match runs over its mark, the mark alone is none, and a text has it between its letters', async () => {
+    for (const plain of [true, false]) {
+      const { find, doc, type, idle, errors } = setup(['xaby', 'ab'], { plain, marks: { 0: [2, 2] } })
+      await type('ab')
+      expect(find.matchCount.value).toBe(1)
+      find.isRegex.value = true
+      await type('a.b')
+      expect([find.matchCount.value, doc.selection]).toEqual([1, range(0, 1, 3)])
+      await type('.')
+      expect(find.matchCount.value).toBe(6)
+      await type('x*')
+      expect(find.matchCount.value).toBe(5 + 3)
+      await type('(a.b)y')
+      find.replaceText.value = '<$1>'
+      await find.replaceAll()
+      await idle()
+      expect([errors, doc.blocks]).toEqual([[], ['x<ab>', 'ab']])
+    }
+  })
+
+  it('after an edit the list is what a whole search makes, reading only the blocks it changed', async () => {
+    let seed = 7
+    const random = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n }
+    vi.useFakeTimers()
+    try {
+      for (const [count, words, plain, isRegex] of [[400, 3, true, false], [400, 3, false, true], [300, 120, true, true]] as const) {
+        const line = () => Array.from({ length: random(words + 1) }, () => ['ab', 'cd', 'abab', 'x'][random(4)]!).join(' ')
+        const { find, doc, type, change, idle, errors } = setup(Array.from({ length: count }, line), { plain })
+        find.isRegex.value = isRegex
+        const query = isRegex ? 'a(b)' : 'ab'
+        await type(query)
+        for (let round = 0; round < 60; round++) {
+          for (let edits = 1 + random(3); edits > 0; edits--) {
+            const first = random(doc.blocks.length - 4), oldLast = first + random(3)
+            change(first, oldLast, Array.from({ length: 1 + random(3) }, line))
+          }
+          doc.reads = doc.plainFinds = 0
+          await vi.advanceTimersByTimeAsync(300)
+          await idle()
+          expect(doc.reads + doc.plainFinds).toBeLessThan(12)
+          const whole = doc.blocks.flatMap((text, block) => matchesInBlock(parseSearch({ query, matchCase: false, wholeWord: false, isRegex })!, block, { text, marks: null }, 0, Infinity, false, Infinity))
+          expect(find.matchCount.value).toBe(Math.min(19999, whole.length))
+          expect(find.found.value.all()).toEqual(whole.slice(0, 19999))
+        }
+        expect(errors).toEqual([])
+        scope?.stop()
+      }
+    } finally { vi.useRealTimers() }
   })
 
   it('all the matches listed are replaced as they are, the text not read again for them', async () => {
