@@ -79,7 +79,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     host.focus()
     getSelection()!.setBaseAndExtent(from[0], from[1], to[0], to[1])
   }
-  return { others, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
+  return { others, fastDocument, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
     settled: async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 1)) } }
 }
 
@@ -616,5 +616,51 @@ describe('keys typed while one before them is still made', () => {
     for (const key of ['x', 'End', 'ArrowLeft', 'y']) press(t, key)
     await vi.waitFor(() => expect(t.edits.length).toBe(2), 5000)
     expect(t.edits[1]).toEqual(expect.objectContaining({ action: 'text', offset: LINKED_IN_FILE.length - 1, text: 'y' }))
+  })
+  it('two Enters before such a link: the second is told its side, the new paragraph is not drawn yet', async () => {
+    const t = setUp([LINKED], [LINKED_IN_FILE])
+    t.select(t.at(0, 'see', 4), t.at(0, 'see', 4))
+    for (let i = 0; i < 2; i++) {
+      const event = new InputEvent('beforeinput', { inputType: 'insertParagraph', bubbles: true, cancelable: true })
+      event.getTargetRanges = () => []
+      t.host.dispatchEvent(event)
+    }
+    await vi.waitFor(() => expect(t.edits.length).toBe(2), 5000)
+    expect(t.edits[1]).toEqual(expect.objectContaining({ action: 'replace', block: 1, offset: fastDocViewSidedOffset(0, 0) }))
+  })
+  it('an arrow right after a note\'s mark, before the last move\'s selectionchange: from before the mark', () => {
+    const t = setUp(['<p>ab<sup class="note-reference" data-note-kind="footnote" contenteditable="false">1</sup>cd</p>'], ['abcd'])
+    t.select(t.at(0, 'cd', 0), t.at(0, 'cd', 0))
+    press(t, 'ArrowLeft')
+    expect([getSelection()!.focusNode, getSelection()!.focusOffset]).toEqual([...t.at(0, 'ab', 2)])
+  })
+  it('a place asked for beside a link while typing is not sent: the paragraph is not drawn from the file, which would lose the typing', async () => {
+    const text = 'see link now', t = setUp(['<p>see <a href="#x">link</a> now</p>'], [text])
+    const [node, offset] = t.at(0, ' now', 4)
+    t.select([node, offset], [node, offset])
+    const event = new InputEvent('beforeinput', { inputType: 'insertText', data: 'x', bubbles: true, cancelable: true })
+    event.getTargetRanges = () => []
+    t.host.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(false)
+    ;(node as Text).insertData(offset, 'x')      // the browser draws the key
+    getSelection()!.collapse(node, offset + 1)
+    t.host.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: 'x', bubbles: true }))
+    const caret = t.editor.caretOrLast()!
+    expect(await t.editor.placeInText(caret)).toEqual(expect.objectContaining({ offset: text.length + 1 }))
+    expect(t.fastDocument.refetchBlocks).not.toHaveBeenCalled()
+  })
+})
+
+describe('a page drawn again', () => {
+  it('while the last arrow\'s selectionchange has not come: the caret is where the arrow put it', async () => {
+    const t = setUp(['<p>one two</p>'], ['one two'])
+    t.select(t.at(0, 'one', 5), t.at(0, 'one', 5))
+    document.dispatchEvent(new Event('selectionchange'))
+    await t.settled()
+    getSelection()!.collapse(...t.at(0, 'one', 2))
+    t.editor.keepCaret()      // the new page is filled, the old one still stands
+    t.row(0).replaceWith(t.row(0).cloneNode(true))
+    t.editor.keepCaret()
+    expect([getSelection()!.focusNode, getSelection()!.focusOffset]).toEqual([...t.at(0, 'one', 2)])
   })
 })

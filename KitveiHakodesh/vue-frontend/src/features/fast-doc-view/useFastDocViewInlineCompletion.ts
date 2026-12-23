@@ -54,7 +54,7 @@ export function editorInlineCompletionTarget(editor: ReturnType<typeof useFastDo
       // keys or an edit still running (an accept): read once they are done
       for (let tries = 0; !editor.inputIdle() && tries < 40; tries++) await new Promise((resolve) => setTimeout(resolve, 25))
       const shown = editor.caretOrLast()
-      const caret = shown && await editor.placeInText(shown).catch(() => null)      // (none inside a link the file's text does not count)
+      const caret = shown && await editor.placeToSuggestAt(shown).catch(() => null)
       if (!caret) return null
       const typed = editor.typedText()
       const text = typed?.block === caret.block ? typed.text : await session.paragraphText(caret.block)

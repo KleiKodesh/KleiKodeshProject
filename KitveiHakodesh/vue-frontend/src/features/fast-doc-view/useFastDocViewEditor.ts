@@ -25,7 +25,7 @@ import {
   type FastDocViewSelectionSides, type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
-import { afterEmptyDrawnPart, alignDrawing, breakBeside, noteMarkAhead, noteMarkAt, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, hasFieldPart, placeCaretBesideField, readDrawing, readsAs, type DrawnText } from '@/features/notebooks/notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, breakBeside, noteMarkAhead, noteMarkAt, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, hasFieldPart, placeCaretBesideField, placeCaretPast, readDrawing, readsAs, type DrawnText } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf } from './fastDocViewSelectionLooks'
@@ -393,6 +393,11 @@ export function useFastDocViewEditor(options: {
     return previous
   }
 
+  /** A drawing that does not show the file's text: drawn from the file again. One ahead of the file (typing not in it yet) is once the file holds it (releaseSent): drawn now, it would lose the typing. */
+  function drawAgain(block: number): void {
+    if (!isBlockHeld(block)) fastDocument.refetchBlocks([block])
+  }
+
   /** Waits (a few frames) until block `index` is drawn with `text`; false when it is not. */
   async function drawnWith(index: number, text: string): Promise<boolean> {
     for (let frame = 0; frame < 60; frame++) {
@@ -428,7 +433,7 @@ export function useFastDocViewEditor(options: {
       return text.length
     }
     if (domText(element) === text || (!place && nestedPlaces(readDrawing(element), text))) return text.length
-    fastDocument.refetchBlocks([block])
+    drawAgain(block)
     // the edit's offsets come from the drawing: never send them against different text (refused, even while hidden)
     if (!(await drawnWith(block, text))) throw new RefusedEdit()
     return text.length
@@ -439,7 +444,7 @@ export function useFastDocViewEditor(options: {
     const now = () => { const element = blockElement(block); return element && nestedPlaces(readDrawing(element), text) }
     let found = now()
     if (found || !blockElement(block)) return found
-    fastDocument.refetchBlocks([block])
+    drawAgain(block)
     for (let frame = 0; !found && frame < 60; frame++) { await nextFrame(); found = now() }
     return found
   }
@@ -450,7 +455,7 @@ export function useFastDocViewEditor(options: {
    */
   async function placeInText(place: Place): Promise<Place> {
     if (place.nested === PAST_ALL && !place.isDocumentEdge && blockElement(place.block)) return placeLike(place, place.block, place.offset, await nestedAt(place.block, place.offset) || undefined)
-    if (place.isInFile) return place
+    if (place.isInFile) return place.nested === undefined && !place.isDocumentEdge && mayMeetNested(place) ? filePlace(place.block, place.offset, 0) : place
     const element = blockElement(place.block)
     if (element ? !hasFieldPart(element) && !element.querySelector('a') : !place.drawn) return place
     const kind = kindAt(place.block)
@@ -463,6 +468,18 @@ export function useFastDocViewEditor(options: {
     const at = placeInKnown(place, element ? readDrawing(blockElement(place.block) ?? element) : drawing, text)
     if (!at && !isSame) throw new RefusedEdit()
     return at ?? place
+  }
+
+  /**
+   * Whether a link or field without a length may stand at a place of the file's text that tells no side (an edit left it: a character between the two
+   * deleted, a new paragraph begun with one). The place is before it then (FilePlace.nested), which the service has to be told: an offset alone is past it for an Enter.
+   */
+  function mayMeetNested(place: FilePlace): boolean {
+    const element = blockElement(place.block)
+    if (!element) return true      // (not drawn yet, an Enter's new paragraph)
+    if (!hasFieldPart(element) && !element.querySelector('a')) return false
+    const text = textKnownHere(place.block)
+    return (text === undefined ? undefined : nestedPlaces(readDrawing(element), text)?.besideAt(place.offset)) !== 0
   }
 
   /** A place read from `drawing` in the file's `text` of its block; null: not one there (inside a link the text does not count, a drawing of another text). */
@@ -555,7 +572,7 @@ export function useFastDocViewEditor(options: {
     }
     let offset = inFile()
     if (offset === null) {
-      fastDocument.refetchBlocks([place.block])
+      drawAgain(place.block)
       for (let frame = 0; offset === null && frame < 60; frame++) { await nextFrame(); offset = inFile() }
       if (offset === null) throw new RefusedEdit()
     }
@@ -569,6 +586,14 @@ export function useFastDocViewEditor(options: {
     try {
       return filePlace(place.block, sameCellParagraph(domText(element), await session.paragraphText(place.block), place.offset) ?? place.offset)
     } catch { return place }      // a table the service does not edit has no look either (looksOf says so)
+  }
+
+  /** The caret's place in its paragraph's text with the typing so far, for a suggestion: only read, so nothing is drawn or sent for it. Null: it has none (inside a link the file's text does not count). */
+  async function placeToSuggestAt(place: Place): Promise<Place | null> {
+    const element = blockElement(place.block)
+    if (!element || (!hasFieldPart(element) && !element.querySelector('a'))) return place
+    if (textKnownHere(place.block) === undefined) await session.paragraphText(place.block)
+    return caretInFile(place)
   }
 
   /**
@@ -807,7 +832,7 @@ export function useFastDocViewEditor(options: {
     if (at.offset !== 0 || (type !== 'insertParagraph' && type !== 'deleteContentBackward' && type !== 'deleteWordBackward')) return false
     const element = blockElement(at.block)
     if (!element?.querySelector(`.list-marker, [${UNLABELLED_ITEM_ATTRIBUTE}]`)) return false
-    return type !== 'insertParagraph' || ((typing?.block === at.block ? typing.text : textKnownHere(at.block) ?? domText(element)) === '' && showsOnlyItsLabel(element))
+    return type !== 'insertParagraph' || ((textKnownHere(at.block) ?? domText(element)) === '' && showsOnlyItsLabel(element))
   }
   /** A marker the page's last key completed, made a list once the browser drew the key (onInput). */
   let typedMarkerAt: Place | null = null
@@ -959,8 +984,9 @@ export function useFastDocViewEditor(options: {
   }
   const sendTypingSoon = useDebounceFn(() => sendTyping(), 100, { maxWait: 500 })
 
-  /** A paragraph's text as this page knows it: the typing in flight for it, else the session's (a flight unknown: not known). */
+  /** A paragraph's text as this page knows it: the typing not sent or in flight for it, else the session's (a flight unknown: not known). */
   function textKnownHere(block: number): string | undefined {
+    if (typing?.block === block) return typing.text
     const flight = sentInFlight.stateOf(block)
     return flight === 'unknown' ? undefined : flight ?? session.knownText(block)
   }
@@ -1571,7 +1597,11 @@ export function useFastDocViewEditor(options: {
     // before the row was drawn again, which may lag the last key (VS Code: the cursor is the model's, not the DOM's)
     const at = typedCaret && typedCaret.block === place.block && !composing.value ? typedCaret : place
     const element = blockElement(at.block)
-    if (element) placeCaret(element, Math.min(at.offset, domText(element).length))
+    if (!element) return
+    // (at a page number alone the offset does not tell the side: the fields before the caret do)
+    const offset = Math.min(at.offset, domText(element).length)
+    if (place.fields === undefined || place.offset !== at.offset) placeCaret(element, offset)
+    else placeCaretPast(element, offset, place.fields)
   }
 
   // The document drawn anew shorter (an "all" change): the caret's places stay inside it.
@@ -2719,7 +2749,7 @@ export function useFastDocViewEditor(options: {
     if (places[0].block !== places[1].block) return false
     if (!cut || samePlace(places[0], places[1])) return true
     const element = blockElement(places[0].block)
-    return !!element && domText(element) === (typing?.block === places[0].block ? typing.text : textKnownHere(places[0].block))
+    return !!element && domText(element) === textKnownHere(places[0].block)
   }
 
   function onCopyOrCut(event: ClipboardEvent, cut: boolean) {
@@ -2977,7 +3007,7 @@ export function useFastDocViewEditor(options: {
       if (!['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(event.key)) deselectedAt = -1
     }
     if (event.key === 'Enter' && !event.shiftKey) caretOffItemsBreak()
-    caretOutOfLabel(!NAVIGATION_KEYS.has(event.key))      // (a key may come before the last move's selectionchange ran)
+    if (!caretOutOfLabel(!NAVIGATION_KEYS.has(event.key))) caretBeforeMark()      // (a key may come before the last move's selectionchange ran)
     // the keys that move the caret or the selection, or edit without a beforeinput (typing counts in onBeforeInput): Ctrl+S,
     // Ctrl+C, Escape or a modifier alone leave a selection waiting to be put back after a format
     if (NAVIGATION_KEYS.has(event.key) || event.key === 'Tab'
@@ -3175,7 +3205,7 @@ export function useFastDocViewEditor(options: {
     // the drawn caret's text is the model's here (typing drawn and buffered included)
     // (a paragraph not read yet, or drawn with a link or field the file's text does not count: as it is drawn, the place's own text)
     const drawnText = (block: number) => { const root = kindAt(block) === 'paragraph' ? blockElement(block) : null; return root ? domText(root) : undefined }
-    const textOf = (block: number) => typing?.block === block ? typing.text : holdsUncounted(block) ? drawnText(block) : textKnownHere(block) ?? drawnText(block)
+    const textOf = (block: number) => holdsUncounted(block) ? drawnText(block) : textKnownHere(block) ?? drawnText(block)
     const from = places[0]
     const forward = (direction === 'right') !== placeIsRtl(from)
     const place = forward ? wordRight(from, textOf, fastDocument.blockCount.value) : wordLeft(from, textOf)
@@ -3996,6 +4026,7 @@ export function useFastDocViewEditor(options: {
     caretBlock: computed(() => caretPlace.value?.block ?? null),
     captureFormatTarget,
     placeToLookAt,
+    placeToSuggestAt,
     placeInText,
     caretFormatHere,
     caretFormatVersion,
@@ -4032,7 +4063,14 @@ export function useFastDocViewEditor(options: {
       inTurn(() => typeReplayed({ type: 'insertFromPaste', data: text, opens }), true)
     },
     /** The caret put back where it was when its drawing went away (the Pages view drew its page again). */
-    keepCaret: () => keepCaret(caretPlace.value ?? lastCaret),
+    /** Told of each page drawn (again), the one it replaces still standing, and once more when that one is gone. */
+    keepCaret: () => {
+      // where the caret is now, for when its page goes: the last arrow's selectionchange, a task of its own, may come after that
+      const selection = hostWindow.getSelection(), node = selection?.focusNode
+      const row = (node?.nodeType === Node.ELEMENT_NODE ? node as Element : node?.parentElement)?.closest(BLOCK_ROW)
+      if (caretPlace.value && selection!.isCollapsed && row && host.value?.contains(row)) caretPlace.value = selectionPlaces(false)?.[0] ?? caretPlace.value
+      keepCaret(caretPlace.value ?? lastCaret)
+    },
     /** The block and text offset of a DOM position in the editing host (a right-clicked word), or null outside every block's text. */
     placeAt: (node: Node, offset: number) => placeOf(node, offset),
     /**
