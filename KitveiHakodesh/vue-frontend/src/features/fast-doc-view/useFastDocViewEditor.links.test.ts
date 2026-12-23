@@ -19,6 +19,8 @@ import { useFastDocViewEditor } from './useFastDocViewEditor'
  */
 const LINKED = '<p>see <a href="#x">Title <span data-field="PAGEREF" contenteditable="false">#</span></a> now, more text</p>'
 const LINKED_IN_FILE = 'see  now, more text'
+/** A drawing with text the file's does not count that is no link and no field (a tracked insertion). */
+const UNKNOWN = '<p>one <ins>shown</ins> now, more</p>', UNKNOWN_IN_FILE = 'one  now, more'
 
 type Texts = (string | undefined)[]
 let stop: (() => void) | null = null
@@ -93,14 +95,14 @@ describe('a selection whose first row is gone, begun after a link the file does 
     expect(t.edits).toEqual([expect.objectContaining({ action: 'format', block: 0, offset: LINKED_IN_FILE.indexOf('more') + 2, endBlock: 2, endOffset: 3 })])
   })
 
-  it('a delete is refused, not made at the drawn place', async () => {
+  it('a delete goes to the place in the file, not the drawn one', async () => {
     const t = three()
     t.select(t.at(0, 'more', 2), t.at(2, 'three', 3))
     t.editor.cutSelection()
     t.row(0).remove()
     await t.settled()
-    expect(t.edits).toEqual([])
-    expect(showToast).toHaveBeenCalled()
+    expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 0, offset: LINKED_IN_FILE.indexOf('more') + 2, endBlock: 2, endOffset: 3, lines: [''] })])
+    expect(showToast).not.toHaveBeenCalled()
   })
 
   it('a paragraph whose drawing is the file\'s text is deleted from as before', async () => {
@@ -152,7 +154,7 @@ describe('copy and cut beside such a link', () => {
   })
 
   it('a cut that is refused leaves the clipboard as it was', async () => {
-    const t = two()
+    const t = setUp([UNKNOWN, '<p>two</p>'], [UNKNOWN_IN_FILE, 'two'])
     t.select(t.at(0, 'more', 0), t.at(1, 'two', 2))
     t.editor.cutSelection()
     // told once the drawing had its frames to become the file's: waited for, or it is told in a later test
@@ -191,7 +193,13 @@ describe('copy and cut beside such a link', () => {
     plain.select(plain.at(0, 'one', 1), plain.at(0, 'one', 3))
     expect(cut(plain)).toBe(false)
     plain.host.remove()
-    const t = two()
+    const linked = two()
+    linked.select(linked.at(0, 'more', 0), linked.at(0, 'more', 4))
+    expect(cut(linked)).toBe(true)
+    await linked.settled()
+    linked.host.remove()
+    expect([linked.written, linked.edits]).toEqual([['copied'], [expect.objectContaining({ offset: LINKED_IN_FILE.indexOf('more'), length: 4, text: '' })]])
+    const t = setUp([UNKNOWN, '<p>two</p>'], [UNKNOWN_IN_FILE, 'two'])
     t.select(t.at(0, 'more', 0), t.at(0, 'more', 4))
     expect(cut(t)).toBe(true)
     await vi.waitFor(() => expect(showToast).toHaveBeenCalled(), 3000)      // (the drawing gets its frames to become the file's)
@@ -407,7 +415,7 @@ describe('the document\'s own edges, and the last keys', () => {
   })
 
   for (const refused of [true, false]) it(`closing with a cut waiting and a key after it: ${refused ? 'a refused cut drops both' : 'the text is copied, cut, and the key typed at its start'}`, async () => {
-    const t = refused ? setUp([LINKED, '<p>two</p>'], [LINKED_IN_FILE, 'two']) : setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
+    const t = refused ? setUp([UNKNOWN, '<p>two</p>'], [UNKNOWN_IN_FILE, 'two']) : setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
     const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
     // a caret still landing: its row comes in a later frame, so the keys wait
     t.editor.caretTo({ block: 0, offset: 0 })
@@ -428,7 +436,7 @@ describe('the document\'s own edges, and the last keys', () => {
   })
 })
 
-it('keys waiting at close, their caret in a paragraph with such a link: not typed at the drawn place, counted and told', async () => {
+it('keys waiting at close, their caret in a paragraph with such a link: typed at the place in the file', async () => {
   const t = setUp([LINKED, '<p>two</p>'], [LINKED_IN_FILE, 'two'])
   const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
   t.editor.caretTo({ block: 0, offset: 'see Title  now'.length })
@@ -436,9 +444,8 @@ it('keys waiting at close, their caret in a paragraph with such a link: not type
   t.host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'y', bubbles: true, cancelable: true }))
   await t.editor.flush()
   await t.settled()
-  expect(t.edits).toEqual([])
-  expect(warned).toHaveBeenCalledWith(expect.stringContaining('2 key(s) typed while closing were dropped'))
-  expect(showToast).toHaveBeenCalledTimes(1)
+  expect(t.edits).toEqual([expect.objectContaining({ action: 'text', offset: 'see  now'.length, text: 'x' }), expect.objectContaining({ action: 'text', offset: 'see  now'.length + 1, text: 'y' })])
+  expect(showToast).not.toHaveBeenCalled()
   warned.mockRestore()
 })
 
@@ -462,4 +469,59 @@ it('bold over part of an ordinary link, drawn as an <a> for each run, goes to th
     expect(showToast).not.toHaveBeenCalled()
     t.host.remove()
   }
+})
+
+describe('keys beside a link the file does not count', () => {
+  const sided = (offset: number, nested: number) => -2 - offset * 64 - nested
+  /** One paragraph `ab[Title #]cd`, the caret put by `place`, a key pressed. */
+  async function key(place: (t: ReturnType<typeof setUp>) => readonly [Node, number], inputType: string, data: string | null = null, html = '<p>ab<a href="#x">Title <span data-field="PAGEREF" contenteditable="false">#</span></a>cd</p>', text = 'abcd') {
+    const t = setUp([html], [text])
+    const at = place(t)
+    t.select(at, at)
+    const event = new InputEvent('beforeinput', { inputType, data, bubbles: true, cancelable: true })
+    // a delete's range is the browser's: the drawn character, in the link's text too
+    const range = document.createRange()
+    range.setStart(...at)
+    if (inputType === 'deleteContentBackward' && at[1] === 0) range.setStart(t.row(0).querySelector('a')?.firstChild ?? at[0], 5)
+    Object.assign(event, { getTargetRanges: () => [range] })
+    t.host.dispatchEvent(event)
+    await t.settled()
+    return t.edits
+  }
+  const link = (t: ReturnType<typeof setUp>) => t.row(0).querySelector('a')!
+  const before = (t: ReturnType<typeof setUp>) => t.at(0, 'ab', 2)
+  const after = (t: ReturnType<typeof setUp>) => t.at(0, 'cd')
+  const inEnd = (t: ReturnType<typeof setUp>) => [link(t), 2] as const
+
+  it('typed on the caret\'s side', async () => {
+    expect(await key(before, 'insertText', 'X')).toEqual([expect.objectContaining({ action: 'text', offset: sided(2, 0), length: 0, text: 'X' })])
+    expect(await key(after, 'insertText', 'X')).toEqual([expect.objectContaining({ action: 'text', offset: sided(2, 1), length: 0, text: 'X' })])
+    expect(await key(inEnd, 'insertText', 'X')).toEqual([expect.objectContaining({ action: 'text', offset: sided(2, 1), text: 'X' })])
+    expect(await key((t) => t.at(0, 'cd', 1), 'insertText', 'X')).toEqual([expect.objectContaining({ action: 'text', offset: 3, text: 'X' })])
+  })
+  it('inside it: refused', async () => {
+    expect(await key((t) => t.at(0, 'Title', 2), 'insertText', 'X')).toEqual([])
+    expect(showToast).toHaveBeenCalled()
+  })
+  it('Enter on the caret\'s side', async () => {
+    expect(await key(before, 'insertParagraph')).toEqual([expect.objectContaining({ action: 'replace', offset: sided(2, 0), endOffset: sided(2, 0), lines: ['', ''] })])
+    expect(await key(after, 'insertParagraph')).toEqual([expect.objectContaining({ action: 'replace', offset: sided(2, 1), endOffset: sided(2, 1), lines: ['', ''] })])
+  })
+  it('Backspace and Delete take it whole beside it, the character on the other side', async () => {
+    const whole = [expect.objectContaining({ action: 'replace', offset: sided(2, 0), endOffset: sided(2, 1), lines: [''] })]
+    expect(await key(after, 'deleteContentBackward')).toEqual(whole)
+    expect(await key(before, 'deleteContentForward')).toEqual(whole)
+    expect(await key(before, 'deleteContentBackward')).toEqual([expect.objectContaining({ action: 'replace', offset: 1, endOffset: sided(2, 0), lines: [''] })])
+    expect(await key(after, 'deleteContentForward')).toEqual([expect.objectContaining({ action: 'replace', offset: sided(2, 1), endOffset: 3, lines: [''] })])
+  })
+  it('a page number alone: both its sides, though the drawing is the file\'s text', async () => {
+    const page = '<p>ab<span data-field="PAGE" contenteditable="false">3</span>cd</p>'
+    expect(await key(before, 'insertText', 'X', page)).toEqual([expect.objectContaining({ offset: sided(2, 0) })])
+    expect(await key(after, 'insertText', 'X', page)).toEqual([expect.objectContaining({ offset: sided(2, 1) })])
+  })
+  it('alone in its paragraph', async () => {
+    const alone = '<p><a href="#x">Title <span data-field="PAGEREF" contenteditable="false">#</span></a></p>'
+    expect(await key((t) => [link(t).parentNode!, 0], 'insertText', 'X', alone, '')).toEqual([expect.objectContaining({ offset: sided(0, 0) })])
+    expect(await key((t) => [link(t).parentNode!, 1], 'insertText', 'X', alone, '')).toEqual([expect.objectContaining({ offset: sided(0, 1) })])
+  })
 })

@@ -102,6 +102,23 @@ export function fieldPartsBefore(root: Element, node: Node, offset: number): num
   return parts.filter((part) => part === locked ? offset > 0 : at.comparePoint(part.parentNode!, indexOf(part) + 1) <= 0).length
 }
 
+/** Whether `root` draws a field part at all (cheap: most paragraphs draw none). */
+export const hasFieldPart = (root: Element) => root.querySelector(FIELD_PART) !== null
+
+/** The caret right before or after (`isAfter`) the `ordinal`th field part of `root` (from 1), in the text there when there is any; false: there is no such field. */
+export function placeCaretBesideField(root: Element, ordinal: number, isAfter: boolean): boolean {
+  const part = [...root.querySelectorAll(FIELD_PART)].filter((one) => isFieldPart(one) && lockedAncestor(root, one) === one)[ordinal - 1]
+  const selection = root.ownerDocument.defaultView?.getSelection()
+  if (!part || !selection) return false
+  // out of the elements that start or end with it (a run's span), so that what is typed there is not in them
+  let at: Node = part
+  while (!(isAfter ? at.nextSibling : at.previousSibling) && at.parentNode && at.parentNode !== root && !/^(P|H[1-6]|TD|TH)$/.test(at.parentNode.nodeName) && !(at.parentNode as Element).hasAttribute('data-fast-doc-view-text-root')) at = at.parentNode
+  const beside = isAfter ? at.nextSibling : at.previousSibling
+  if (beside?.nodeType === Node.TEXT_NODE) selection.collapse(beside, isAfter ? 0 : (beside as Text).data.length)
+  else selection.collapse(at.parentNode!, indexOf(at) + (isAfter ? 1 : 0))
+  return true
+}
+
 function linkOf(root: Node, node: Node): Element | null {
   const link = (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest('a') ?? null
   return link && link !== root && root.contains(link) ? link : null
@@ -561,6 +578,8 @@ function emptyDrawnPartBefore(root: Node, node: Node, offset: number): Element |
     }
     if (!previous) return null
     const locked = lockedText(previous)
+    // a field (a page number) has a place on each side of it, told by nestedPlaces
+    if (locked === '' && (previous as Element).matches(FIELD_PART)) return null
     // a list label is not in the text: the item's start is after it, never before
     if (locked !== null && (previous as Element).classList.contains('list-marker')) return null
     if (locked !== null) return locked.length === 0 ? previous as Element : null

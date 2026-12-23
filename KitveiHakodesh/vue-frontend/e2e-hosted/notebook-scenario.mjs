@@ -3073,6 +3073,70 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     return 'PAGE (locked) kept byte for byte, deleted whole and undone; an ADDIN field split by Enter is one field over two paragraphs'
   })
 
+  await check('notebook: keys on both sides of a link that holds a page-number field: outside it; Backspace takes it whole; undone (page and docx)', async () => {
+    const title = 'מחברת קישור ושדה'
+    const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    const run = (text) => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`
+    const mark = (type) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`
+    const link = `<w:hyperlink w:anchor="target">${run('Title ')}${mark('begin')}<w:r><w:instrText xml:space="preserve"> PAGEREF target \\h </w:instrText></w:r>${mark('separate')}${run('7')}${mark('end')}</w:hyperlink>`
+    await openWrittenNotebook(BOOK_ID + 5, title, {
+      '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+      '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+      'word/document.xml': `${head}<w:document ${W}><w:body><w:p>${run('ab')}${link}${run('cd')}</w:p><w:p><w:bookmarkStart w:id="0" w:name="target"/>${run('last line')}<w:bookmarkEnd w:id="0"/></w:p><w:sectPr/></w:body></w:document>`,
+    })
+    /** The notebook's paragraphs before its last, the link in brackets. */
+    const shown = () => page.evaluate(() => {
+      const rows = [...document.querySelectorAll('[data-fast-doc-view-text-root]')], last = rows.findIndex((row) => row.textContent.includes('last line'))
+      return last < 0 ? null : rows.slice(0, last).map((row) => {
+        const copy = row.cloneNode(true)
+        for (const one of copy.querySelectorAll('a')) one.replaceWith(`[${one.textContent.includes('Title') ? 'link' : one.textContent}]`)
+        return copy.textContent.replace(/[\u200b\n]/g, '')
+      }).join('|')
+    })
+    const reads = (what, want) => waitFor(what, async () => (await shown())?.endsWith(want) && (await fdv())?.editorIdle === true, 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}: "${await shown()}", want "${want}"`) })
+    await waitFor('the notebook with the link drawn', async () => (await shown())?.endsWith('ab[link]cd'), 30_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${await shown()}`) })
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await waitFor('the continuous view drawn', async () => !(await page.evaluate(() => !!document.querySelector('.paged-block[data-block]'))) && (await shown())?.endsWith('ab[link]cd'), 15_000)
+    await caretToEnd()
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.type('XY', { delay: 15 })
+    await reads('typed right before the link', 'abXY[link]cd')
+    await page.keyboard.press('End')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.type('ZW', { delay: 15 })
+    await reads('typed right after it', 'abXY[link]ZWcd')
+    await page.keyboard.press('Backspace')
+    await page.keyboard.press('Backspace')
+    await reads('the letters after it deleted', 'abXY[link]cd')
+    await page.keyboard.press('Backspace')
+    await reads('the link whole deleted', 'abXYcd')
+    await page.keyboard.press('Control+z')
+    await reads('undone', 'abXY[link]cd')
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('End')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('Q', { delay: 15 })
+    await reads('Enter right after it, a key after that', 'abXY[link]|Qcd')
+    await shot('31-link-field-sides')
+    await page.keyboard.press('Control+s')
+    let saved = ''
+    await waitFor('saved', async () => {
+      try { saved = readDocx(path.join(folder, `${title}.docx`), scratch).documentXml.replace(/ \/>/g, '/>') } catch { return false }
+      return saved.includes('Qcd')
+    }, 20_000, 500).catch(() => { throw new Error(`saved: ${saved}`) })
+    const paragraphs = saved.split('</w:p>')
+    if (!paragraphs[0].includes(link) || !/abXY<\/w:t><\/w:r><w:hyperlink/.test(paragraphs[0]) || paragraphs[1].includes('hyperlink')) throw new Error(`the link is not as it was, or the letters not beside it: ${saved}`)
+    return 'typed before and after, outside the link; Backspace takes it whole, undone; Enter after it; the link kept byte for byte'
+  })
+
   await check('notebook: Enter on an empty list item that ends a section: out of the list, the section break stays in it (page, undo, docx)', async () => {
     const title = 'מחברת מקטע'
     const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
