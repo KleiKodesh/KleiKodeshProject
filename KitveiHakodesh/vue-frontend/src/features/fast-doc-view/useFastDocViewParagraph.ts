@@ -83,20 +83,41 @@ export function useFastDocViewParagraph(options: {
   useFastDocViewSpaceMarks(options.marksHost, showMarks)
 
   let asked = 0
-  const refresh = useDebounceFn(async () => {
+  /** `looks` is of a place the selection left, or from before an edit: a new one is not read yet. */
+  let isLookOld = false
+  async function readLook(target = editor.captureFormatTarget()) {
     if (!options.looksOf) return
-    const at = editor.captureFormatTarget()?.places?.[0]
+    const at = target?.places?.[0]
     const block = at?.block ?? editor.caretBlock.value ?? 0 // not pressed in the text yet: its start
     const ask = ++asked
     try {
       const read = await options.looksOf(block, at ? (await editor.placeToLookAt(at)).offset : 0)
-      if (ask === asked) looks.value = read
+      if (ask === asked) { looks.value = read; isLookOld = false }
     } catch (error) {
       // a failed read: no look shown (a block that is no paragraph reads as null)
-      if (ask === asked) looks.value = null
+      if (ask === asked) { looks.value = null; isLookOld = false }
       logged('fast doc view: paragraph look')(error)
     }
-  }, 60)
+  }
+  const readLookSoon = useDebounceFn(() => readLook(), 60)
+  function refresh() { isLookOld = true; return readLookSoon() }
+  /**
+   * A command that turns something the paragraph has off, and on when it lacks it: decided by the look it has now, read first when the shown one
+   * is old (a key or a press right after the caret moved took the paragraph before's: its border was "removed" from one that had none).
+   */
+  function toggle(formatFor: () => FastDocViewParagraphFormat) {
+    if (!isLookOld && !togglesWaiting) return apply(formatFor())
+    const target = editor.captureFormatTarget()
+    togglesWaiting++
+    // one after the other: the second of two quick presses reads what the first one made
+    toggles = toggles.then(async () => {
+      try {
+        await readLook(target)
+        apply(formatFor(), target)
+      } finally { togglesWaiting-- }
+    }).catch(logged('fast doc view: paragraph command'))
+  }
+  let toggles = Promise.resolve(), togglesWaiting = 0
   useEventListener(() => hostWindow.document, 'selectionchange', () => {
     const anchor = hostWindow.getSelection()?.anchorNode
     if (anchor && host.value?.contains(anchor)) void refresh()
@@ -105,8 +126,8 @@ export function useFastDocViewParagraph(options: {
 
   const rightToLeft = () => looks.value?.rightToLeft ?? true
 
-  function apply(format: FastDocViewParagraphFormat) {
-    editor.applyParagraphFormat(editor.captureFormatTarget(), format)
+  function apply(format: FastDocViewParagraphFormat, target = editor.captureFormatTarget()) {
+    editor.applyParagraphFormat(target, format)
     void refresh()
   }
 
@@ -123,8 +144,7 @@ export function useFastDocViewParagraph(options: {
     if (visual === 'center') return apply({ alignment: 'center' })
     if (visual === 'justify') return apply({ alignment: 'both' })
     // left / right visual: the start side is left in a left-to-right paragraph, right in a right-to-left one
-    const start = (visual === 'left') !== rightToLeft()
-    apply({ alignment: start ? 'left' : 'right' })
+    toggle(() => ({ alignment: (visual === 'left') !== rightToLeft() ? 'left' : 'right' }))
   }
 
   function setDirection(rtl: boolean) { apply({ rightToLeft: rtl }) }
@@ -134,10 +154,10 @@ export function useFastDocViewParagraph(options: {
   const lastBullet = ref<string>(BULLET_LIBRARY[0])
   const lastNumber = ref<{ format: string; text: string }>({ format: NUMBER_LIBRARY[0].format, text: NUMBER_LIBRARY[0].text })
   function toggleBullets() {
-    apply({ list: looks.value?.listKind === 'bullet' ? 'none' : `bullet:${lastBullet.value}` })
+    toggle(() => ({ list: looks.value?.listKind === 'bullet' ? 'none' : `bullet:${lastBullet.value}` }))
   }
   function toggleNumbering() {
-    apply({ list: looks.value?.listKind === 'number' ? 'none' : `continue:number:${lastNumber.value.format}:${lastNumber.value.text}` })
+    toggle(() => ({ list: looks.value?.listKind === 'number' ? 'none' : `continue:number:${lastNumber.value.format}:${lastNumber.value.text}` }))
   }
   function applyBullet(bullet: string | null) {
     if (bullet) lastBullet.value = bullet
@@ -184,8 +204,7 @@ export function useFastDocViewParagraph(options: {
   /** Add / Remove Space Before / After Paragraph: 12 pt added, or the space taken away (before: Word's
    *  OpenOrCloseUp, measured; after: no source found for Word's amount). */
   function toggleSpace(side: 'before' | 'after') {
-    const has = side === 'before' ? (looks.value?.spaceBefore ?? 0) > 0 : (looks.value?.spaceAfter ?? 0) > 0
-    apply(side === 'before' ? { spaceBefore: has ? 0 : 240 } : { spaceAfter: has ? 0 : 240 })
+    toggle(() => side === 'before' ? { spaceBefore: (looks.value?.spaceBefore ?? 0) > 0 ? 0 : 240 } : { spaceAfter: (looks.value?.spaceAfter ?? 0) > 0 ? 0 : 240 })
   }
 
   const lastShading = ref('FFFF00')
@@ -198,17 +217,17 @@ export function useFastDocViewParagraph(options: {
   const lastBorder = ref<BorderChoice>('bottom')
   function border(choice: BorderChoice) {
     lastBorder.value = choice
-    const has = new Set(looks.value?.borders ?? [])
+    const has = (side: string) => looks.value?.borders?.some((one) => one === side) ?? false
     const sides = (names: string[], on: boolean) => names.map((name) => `${name}${on ? '+' : '-'}`).join(',')
     switch (choice) {
       case 'none': return apply({ borders: 'none' })
       case 'all': return apply({ borders: sides(['top', 'bottom', 'left', 'right', 'between'], true) })
       case 'outside': {
         const outside = ['top', 'bottom', 'left', 'right']
-        return apply({ borders: sides(outside, !outside.every((side) => has.has(side))) })
+        return toggle(() => ({ borders: sides(outside, !outside.every(has)) }))
       }
-      case 'inside': return apply({ borders: sides(['between'], !has.has('between')) })
-      default: return apply({ borders: sides([choice], !has.has(choice)) })
+      case 'inside': return toggle(() => ({ borders: sides(['between'], !has('between')) }))
+      default: return toggle(() => ({ borders: sides([choice], !has(choice)) }))
     }
   }
   function borderLit(choice: BorderChoice): boolean {
