@@ -445,6 +445,24 @@ namespace FtsLib.Index
             return result;
         }
 
+        /// <summary>The blocks (books) <paramref name="scope"/> takes, by the same rules as a search over this
+        /// index type (see <see cref="BlocksIn(FtsScope)"/>), over the block scope keys of <paramref name="keysOf"/>
+        /// (<see cref="BlockKeysOf"/>): for a host searching another index of the same library.</summary>
+        public static List<long> BlocksIn(FtsScope scope, IReadOnlyDictionary<long, string[]> keysOf)
+        {
+            var result = new List<long>();
+            foreach (var entry in keysOf)
+            {
+                var keys = entry.Value;
+                if (!Takes(scope, keys)) continue;
+                bool without = false;
+                foreach (var w in scope.Without)
+                    if (w.IsEverything || Takes(w, keys)) { without = true; break; }
+                if (!without) result.Add(entry.Key);
+            }
+            return result;
+        }
+
         static bool Takes(FtsScope scope, string[] keys)
         {
             bool any = false;
@@ -481,7 +499,7 @@ namespace FtsLib.Index
 
         /// <summary>Every block in the corpus's result order with its scope keys (a block
         /// without keys carries none).</summary>
-        static Dictionary<long, string[]> BlockKeysOf(IFtsCorpus corpus)
+        public static Dictionary<long, string[]> BlockKeysOf(IFtsCorpus corpus)
         {
             var map = new Dictionary<long, string[]>();
             var ordered = corpus as IFtsOrderedCorpus;

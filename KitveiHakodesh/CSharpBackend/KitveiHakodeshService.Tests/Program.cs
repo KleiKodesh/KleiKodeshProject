@@ -105,6 +105,7 @@ for (int i = 0; i < args.Length; i++)
         case "--personal-books-selftest": return KitveiHakodeshService.Tests.PersonalBooksMergeCheck.Run() == 0 ? 0 : 1;
         case "--notesbook-selftest": return KitveiHakodeshService.Tests.NotesBookCheck.Run() == 0 ? 0 : 1;
         case "--fts-scope-selftest": return KitveiHakodeshService.Tests.FtsSelectionScopeCheck.Run() == 0 ? 0 : 1;
+        case "--otzaria-index-selftest": return KitveiHakodeshService.Tests.OtzariaSharedIndexCheck.Run() == 0 ? 0 : 1;
         case "--fts-shared-selftest": return KitveiHakodeshService.Tests.FtsSharedFolderCheck.Run() == 0 ? 0 : 1;
         case "--fts-shared-child": return KitveiHakodeshService.Tests.FtsSharedFolderCheck.Child(args.Skip(i + 1).ToArray());
         case "--index-order-selftest": return KitveiHakodeshService.Tests.IndexBookOrderCheck.Run() == 0 ? 0 : 1;

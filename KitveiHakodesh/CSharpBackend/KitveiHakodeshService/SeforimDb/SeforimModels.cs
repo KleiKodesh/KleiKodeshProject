@@ -456,6 +456,9 @@ public sealed class FtsEvaluateLinesArgs
 {
     public string? Query { get; set; }
     public List<long>? LineIds { get; set; }
+    /// <summary>Each line's hit index position (FtsHit.IndexPosition), in the order of LineIds: on Otzaria's
+    /// shared index it finds the hit in its search's session, whose positions decide the window. Optional.</summary>
+    public List<long>? Positions { get; set; }
     public int MaxWordDistance { get; set; } = 10;
     public bool RequireOrdered { get; set; }
     public int ContextWords { get; set; } = 8;
