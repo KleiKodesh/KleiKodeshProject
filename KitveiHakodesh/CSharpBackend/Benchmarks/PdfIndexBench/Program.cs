@@ -30,6 +30,8 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        if (args is [PdfTextWorkers.WorkerArgument]) return PdfTextWorkers.RunWorker();
+        PdfTextWorkers.HostRunsWorkers = true;
         if (args.Length < 3) { Console.Error.WriteLine("usage: PdfIndexBench <pdfDir> <workDir> <label>"); return 2; }
         string pdfDir = Path.GetFullPath(args[0]);
         string work = Path.GetFullPath(args[1]);
@@ -204,6 +206,7 @@ internal static class Program
         pdfText.Dispose();
         Result("pipeline.pass", pass);
         Result("pipeline.total", total);
+        using (var workers = new PdfTextWorkers()) Console.WriteLine($"{_label}: {workers.Parallelism} PDF readers at once");
         lock (entry.State) Console.WriteLine($"{_label}: pipeline {entry.State.Documents} documents, {entry.State.PdfsFailed} PDFs failed, FM problem '{entry.State.FmSidecarProblem}'");
         return IndexDigest("pipeline", pdfDir, engine);
     }

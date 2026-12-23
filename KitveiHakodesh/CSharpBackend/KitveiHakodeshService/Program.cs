@@ -25,6 +25,9 @@ internal static partial class Program
 {
     private static int Main(string[] args)
     {
+        // a helper that reads PDF texts for the folder indexes (PdfTextWorkers): nothing else of the service starts
+        if (args is [KitveiHakodesh.Core.PdfText.PdfTextWorkers.WorkerArgument]) return KitveiHakodesh.Core.PdfText.PdfTextWorkers.RunWorker();
+        KitveiHakodesh.Core.PdfText.PdfTextWorkers.HostRunsWorkers = true;
         string mode = args.Length > 0 ? args[0] : WindowsServiceMode.IsWindowsService ? "windows service" : "console";
         ServiceFileLog.Begin(args, mode);
         try
