@@ -78,6 +78,8 @@ export type FastDocViewEditAction =
   /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
   /** paragraphs: a rich paste (Keep Source / Merge Formatting) - `lines` with each run's formatting and each pasted mark's style */
   | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[] }
+  /** Enter with a look chosen at the caret (Bold, then Enter): the new paragraph mark has it, at the paragraph's end what is typed next too */
+  | ({ action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: ['', '']; paragraphs?: undefined; clearFormat?: boolean } & FastDocViewRunFormat)
   /** run formatting over [block offset, endBlock endOffset), one undo step; a field left out is not touched */
   /**
    * clearFormat: Word's "Clear character formatting" (every direct run property removed first); resetParagraphs: "Clear All

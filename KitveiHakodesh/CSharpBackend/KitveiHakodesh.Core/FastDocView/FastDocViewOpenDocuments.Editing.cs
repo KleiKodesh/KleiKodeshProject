@@ -706,6 +706,9 @@ public sealed partial class FastDocViewOpenDocuments
                         lines = Array.ConvertAll(pasted, paragraph => paragraph.Text);
                         docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted));
                     }
+                    // Enter with a look chosen at the caret (Bold, then Enter)
+                    else if (lines is ["", ""] && args.EndBlock == args.Block && args.EndOffset == args.Offset && PendingLookOf(args) is { } chosen)
+                        docx.ApplyParagraphEdit(args.Block, new DocxParagraphEnter(args.Offset, chosen));
                     else docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.EndBlock, args.EndOffset, lines));
                     caret = args.Block + lines.Length - 1;
                     break;

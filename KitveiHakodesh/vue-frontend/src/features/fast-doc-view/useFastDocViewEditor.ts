@@ -689,8 +689,14 @@ export function useFastDocViewEditor(options: {
 
   /** Enter at a caret: on an empty list item the list ends there (LibreOffice edtwin.cxx KEY_RETURN -> NumOff), else a new paragraph. */
   async function enterAt(at: Place): Promise<Place> {
+    // a caret format set here (Ctrl+B, then Enter) goes in the same edit: the service puts it on the marks (DocxParagraphEnter)
+    const pending = caretFormatAt(at)
+    if (pending) caretFormat = null
     if (at.offset === 0 && await isEmptyListItem(at.block)) return leaveList(at.block)
-    return replaceLines(at, at, ['', ''])
+    if (!pending) return replaceLines(at, at, ['', ''])
+    await checkEditable(at)
+    await editHere({ action: 'replace', block: at.block, offset: at.offset, endBlock: at.block, endOffset: at.offset, lines: ['', ''], ...caretFormatFields(pending) })
+    return kindAt(at.block) === 'table' ? { block: at.block, offset: at.offset + 1 } : { block: at.block + 1, offset: 0 }
   }
 
   /**
@@ -1850,8 +1856,15 @@ export function useFastDocViewEditor(options: {
     const pending = caretFormat
     // a place not known now (inputs still replayed): the caret format is kept for when it is
     if (typedAt?.[0]) caretFormat = null
-    const formatted = !!pending && (type === 'insertText' || type === 'insertReplacementText') && !!text && !/[\r\n]/.test(text)
-      && !!typedAt?.[0] && !!typedAt[1] && samePlace(typedAt[0], pending.at) && samePlace(typedAt[1], pending.at)
+    const atPending = !!pending && !!typedAt?.[0] && !!typedAt[1] && samePlace(typedAt[0], pending.at) && samePlace(typedAt[1], pending.at)
+    if (atPending && type === 'insertParagraph') {
+      event.preventDefault()
+      caretFormat = pending      // enterAt takes it
+      sendTyping()
+      run(() => enterAt(pending.at), true)
+      return
+    }
+    const formatted = atPending && (type === 'insertText' || type === 'insertReplacementText') && !!text && !/[\r\n]/.test(text)
     if (formatted) {
       event.preventDefault()
       const at = pending.at

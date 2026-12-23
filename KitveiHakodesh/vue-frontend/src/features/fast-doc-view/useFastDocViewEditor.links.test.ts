@@ -488,3 +488,42 @@ it('bold over part of an ordinary link, drawn as an <a> for each run, goes to th
     t.host.remove()
   }
 })
+
+describe('Enter with a look chosen at the caret', () => {
+  const press = (t: ReturnType<typeof setUp>, type: string, data: string | null = null) => {
+    const event = new InputEvent('beforeinput', { inputType: type, data, bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'getTargetRanges', { value: () => [] })
+    t.host.dispatchEvent(event)
+    return event
+  }
+  const bolded = (offset: number, kind = 'paragraph', html = '<p>plain</p>') => {
+    const t = setUp([html, '<p>next</p>'], ['plain', 'next'], [kind, 'paragraph'])
+    t.select(t.at(0, 'plain', offset), t.at(0, 'plain', offset))
+    t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+    return t
+  }
+
+  it.each([5, 2, 0])('goes with the Enter, in one edit, at %i', async (offset) => {
+    const t = bolded(offset)
+    expect(press(t, 'insertParagraph').defaultPrevented).toBe(true)
+    await t.settled()
+    expect(t.edits).toEqual([{ action: 'replace', block: 0, offset, endBlock: 0, endOffset: offset, lines: ['', ''], bold: true }])
+    expect(t.session.drawLocally).not.toHaveBeenCalled()
+  })
+
+  it('in a table cell too', async () => {
+    const t = bolded(5, 'table', '<table><tbody><tr><td><p>plain</p></td></tr></tbody></table>')
+    press(t, 'insertParagraph')
+    await t.settled()
+    expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 0, endBlock: 0, lines: ['', ''], bold: true })])
+  })
+
+  it('is gone once the caret is elsewhere', async () => {
+    const t = bolded(5)
+    t.select(t.at(0, 'plain', 1), t.at(0, 'plain', 1))
+    press(t, 'insertParagraph')
+    await t.settled()
+    expect(t.edits.length).toBe(1)
+    expect(t.edits[0]).not.toHaveProperty('bold')
+  })
+})
