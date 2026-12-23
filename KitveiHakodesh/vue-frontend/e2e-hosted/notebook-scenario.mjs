@@ -790,12 +790,30 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
 
   await check('notebook: ribbon Home > Paragraph (lists incl. Hebrew numbering, indent, sort, marks, align keys, direction, spacing, shading, borders, dialog)', async () => {
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    let plainEnd = null
     try {
       const ribbon = (id) => page.locator(`[data-test="ribbon-${id}"]`).first()
       await ribbon('group-text').waitFor({ timeout: 10_000 })
       const idle = () => waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
       const steps = []
       const step = async (name, act) => { const t0 = Date.now(); await act(); await sleep(400); await idle(); steps.push(`${name} ${Date.now() - t0} ms`) }
+      // later checks type at the end: a new paragraph with no list and no paragraph formatting (Word's Enter would continue the list)
+      plainEnd = async () => {
+        await caretToEnd()
+        await page.keyboard.press('Enter')
+        await settle()
+        await idle()
+        const tail = () => page.evaluate(() => {
+          const p = [...document.querySelectorAll('[data-fast-doc-view-text-root] p')].at(-1)
+          return p ? { marker: !!p.querySelector('.list-marker'), background: getComputedStyle(p).backgroundColor } : null
+        })
+        await step('no list', async () => { await ribbon('list-menu').click(); await page.locator('[data-test="ribbon-bullet-library-none"]').click() })
+        await waitFor('the last paragraph is no list item', async () => (await tail())?.marker === false, 10_000)
+          .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tail())}`) })
+        await step('clear formatting', () => pressRibbon('clear-formatting'))
+        await waitFor('the last paragraph unshaded', async () => !/255, 255, 0/.test((await tail())?.background ?? ''), 10_000)
+          .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tail())}`) })
+      }
       // three new paragraphs, out of order; the caret in the middle one for the caret-only commands
       await caretToEnd()
       for (const word of ['פסקהגגג', 'פסקהאאא', 'פסקהבבב']) { await page.keyboard.press('Enter'); await page.keyboard.type(word, { delay: 10 }) }
@@ -914,10 +932,14 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       const d = await saveAndRead((x) => /<w:shd [^>]*w:fill="FFFF00"/.test(x.documentXml) && /w:after="240"/.test(x.documentXml), 'paragraph group')
       const para = d.documentXml.split('</w:p>').find((p) => p.includes('פסקהגגג')) ?? ''
       const numId = para.match(/<w:numId w:val="(\d+)"/)?.[1]
+      // in effect: the paragraph's own, or its style's (List Paragraph has it, and what the style gives is not written again)
+      const styleId = para.match(/<w:pStyle w:val="([^"]+)"/)?.[1]
+      const styleXml = d.stylesXml.split('</w:style>').find((x) => x.includes(`w:styleId="${styleId}"`)) ?? ''
+      const isSameStyle = toggleOn(/<w:contextualSpacing/.test(para) ? para : styleXml, 'contextualSpacing')
       const want = [
         ['Hebrew list', numId && listFormat(d.numberingXml, numId) === 'hebrew1'], ['jc', /<w:jc w:val="center"\/>/.test(para)],
         ['bidi', /<w:bidi\/>/.test(para)], ['shading', /<w:shd [^>]*w:fill="FFFF00"/.test(para)], ['bottom border', /<w:pBdr>.*<w:bottom /.test(para)],
-        ['keep with next', /<w:keepNext\/>/.test(para)], ['widow control off', /<w:widowControl w:val="0"\/>/.test(para)], ['same-style spacing', /<w:contextualSpacing\/>/.test(para)],
+        ['keep with next', /<w:keepNext\/>/.test(para)], ['widow control off', /<w:widowControl w:val="0"\/>/.test(para)], ['same-style spacing', isSameStyle],
         ['tab stop', /<w:tab w:val="center" w:leader="dot" w:pos="2835"\/>/.test(para)], ['double top border', /<w:top w:val="double" w:sz="12" w:space="1" w:color="auto"\/>/.test(para)],
         ['line 1.5', /w:line="360" w:lineRule="auto"/.test(para)], ['space after', /w:after="240"/.test(para)],
       ].filter(([, ok]) => !ok).map(([n]) => n)
@@ -935,22 +957,13 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       result('notebook.selectAllCenterMs', selectAllCenter)
       await page.keyboard.press('Control+z')
       await idle()
-      // later checks type at the end: a new paragraph with no list and no paragraph formatting (Word's Enter would continue the list)
-      await caretToEnd()
-      await page.keyboard.press('Enter')
-      await settle()
-      await idle()
-      const tail = () => page.evaluate(() => {
-        const p = [...document.querySelectorAll('[data-fast-doc-view-text-root] p')].at(-1)
-        return p ? { marker: !!p.querySelector('.list-marker'), background: getComputedStyle(p).backgroundColor } : null
-      })
-      await step('no list', async () => { await ribbon('list-menu').click(); await page.locator('[data-test="ribbon-bullet-library-none"]').click() })
-      await waitFor('the last paragraph is no list item', async () => (await tail())?.marker === false, 10_000)
-        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tail())}`) })
-      await step('clear formatting', () => pressRibbon('clear-formatting'))
-      await waitFor('the last paragraph unshaded', async () => !/255, 255, 0/.test((await tail())?.background ?? ''), 10_000)
-        .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await tail())}`) })
+      await plainEnd()
       return `sort, Hebrew numbering (${numId}), Ctrl+E/caret only, ¶ marks, Ctrl+Left/Right Shift, shading, border, 1.5, dialog, bullets + undo - in page and docx; select-all center ${selectAllCenter} ms; ${steps.join('; ')}`
+    } catch (error) {
+      // the next checks type at the end: no dialog open, no list item left there
+      await page.keyboard.press('Escape').catch(() => {})
+      await plainEnd?.().catch((e) => log(`ribbon Home > Paragraph: the end was not made plain after its failure: ${e.message}`))
+      throw error
     } finally {
       await ribbonTab('home').catch(() => {}) // a step that failed on More
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
