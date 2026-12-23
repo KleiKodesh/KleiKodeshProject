@@ -30,6 +30,14 @@ describe('nestedPlaces', () => {
     const places = nestedPlaces(readDrawing(root(htmlOf('abLcd'))), 'abcd')!
     expect(places.inFile(4)).toBeNull()
   })
+  it('a link the service draws as an <a> for each of its runs is one', () => {
+    const runs = '<a href="#x">Title </a><a href="#x" data-link-goes-on=""></a><a href="#x" data-link-goes-on="">7</a><a href="#x" data-link-goes-on=""></a>'
+    const places = nestedPlaces(readDrawing(root(`<p>ab${runs}cd</p>`)), 'abcd')!
+    expect([places.inFile(2), places.inFile(8), places.inFile(9)]).toEqual([{ offset: 2, nested: 0, beside: 1 }, null, { offset: 2, nested: 1, beside: 1 }])
+    // two of them side by side, the second's first run without text
+    const two = nestedPlaces(readDrawing(root(`<p>ab${runs}<a href="#x"></a>${runs.replace('<a href="#x">', '<a href="#x" data-link-goes-on="">')}cd</p>`)), 'abcd')!
+    expect([two.besideAt(2), two.inFile(9)]).toEqual([2, { offset: 2, nested: 1, beside: 2 }])
+  })
   it('a drawing of another text, or more in it than links and fields: none', () => {
     const drawn = readDrawing(root(htmlOf('abLcd')))
     expect(nestedPlaces(drawn, 'abXcd')).toBeNull()

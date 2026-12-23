@@ -5,18 +5,17 @@
 import { computed } from 'vue'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import type { useFastDocViewEditor } from './useFastDocViewEditor'
+import type { FilePlace, useFastDocViewEditor } from './useFastDocViewEditor'
 import type { NotePlace } from './fastDocViewNoteText'
 import type { FastDocViewNoteField, NoteRange } from './useFastDocViewNoteField'
 
 type Editor = ReturnType<typeof useFastDocViewEditor>
 type Target = ReturnType<Editor['captureFormatTarget']>
-type Place = { block: number; offset: number }
 
 /** The note paragraph a place's block stands for (a body block: negative). */
 export const noteParagraphOf = (block: number) => -1 - block
-const toPlace = (at: NotePlace): Place => ({ block: -1 - at.paragraph, offset: at.offset })
-const toNote = (at: Place): NotePlace => ({ paragraph: noteParagraphOf(at.block), offset: at.offset })
+const toPlace = (at: NotePlace): FilePlace => ({ block: -1 - at.paragraph, offset: at.offset, isInFile: true })
+const toNote = (at: { block: number; offset: number }): NotePlace => ({ paragraph: noteParagraphOf(at.block), offset: at.offset })
 
 export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField | null) {
   const refused = () => showToast(t('notebooks.cannotEditHere'))
@@ -41,7 +40,7 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
     captureFormatTarget: target,
     selectionOrCaret: () => note() ? target() : editor.selectionOrCaret(),
     selectionTo: (back: NonNullable<Target>) => on(back, (field, range) => field.focus(range), () => editor.selectionTo(back)),
-    placeToLookAt: (place: Place) => place.block < 0 ? Promise.resolve(place) : editor.placeToLookAt(place),
+    placeToLookAt: (place: Parameters<Editor['placeToLookAt']>[0]) => place.block < 0 ? Promise.resolve(place) : editor.placeToLookAt(place),
     caretFormatVersion: computed(() => editor.caretFormatVersion.value + (note()?.caretFormatVersion.value ?? 0)),
     caretFormatHere: () => { const field = note(); return field ? field.caretFormat() : editor.caretFormatHere() },
     firstTextInSelection: () => { const field = note(); return field ? field.firstText() : editor.firstTextInSelection() },

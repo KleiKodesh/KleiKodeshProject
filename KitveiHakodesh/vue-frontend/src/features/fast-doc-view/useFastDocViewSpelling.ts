@@ -47,7 +47,7 @@ export function useFastDocViewSpelling(options: {
   blockElement?: (index: number) => HTMLElement | null | undefined
   editor: {
     placeAt: (node: Node, offset: number) => { block: number; offset: number } | null
-    replaceText: (block: number, offset: number, length: number, text: string) => void
+    replaceText: (from: { block: number; offset: number; isInFile: false }, length: number, text: string) => void
   }
   /** The editor's splices of the block list (first..oldLast became first..newLast); returns the unsubscribe. */
   onSpliced: (listener: (first: number, oldLast: number, newLast: number) => void) => () => void
@@ -225,7 +225,7 @@ export function useFastDocViewSpelling(options: {
     }
     if (start < 0) return
     target = null
-    options.editor.replaceText(current.block, start, current.length, suggestion)
+    options.editor.replaceText({ block: current.block, offset: start, isInFile: false }, current.length, suggestion)
   }
 
   const ignoreItems = (word: string): ContextMenuItem[] => [

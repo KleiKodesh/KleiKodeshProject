@@ -53,7 +53,8 @@ export function editorInlineCompletionTarget(editor: ReturnType<typeof useFastDo
     caretText: async () => {
       // keys or an edit still running (an accept): read once they are done
       for (let tries = 0; !editor.inputIdle() && tries < 40; tries++) await new Promise((resolve) => setTimeout(resolve, 25))
-      const caret = editor.caretOrLast()
+      const shown = editor.caretOrLast()
+      const caret = shown && await editor.placeInText(shown).catch(() => null)      // (none inside a link the file's text does not count)
       if (!caret) return null
       const typed = editor.typedText()
       const text = typed?.block === caret.block ? typed.text : await session.paragraphText(caret.block)
@@ -66,7 +67,7 @@ export function editorInlineCompletionTarget(editor: ReturnType<typeof useFastDo
     rootOf: (node) => (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ?? null,
     replaceAtCaret: (skip, replaced, text) => {
       const caret = editor.caretOrLast()
-      if (caret) editor.replaceText(caret.block, caret.offset + skip, replaced, text)
+      if (caret) editor.replaceText({ ...caret, offset: caret.offset + skip }, replaced, text)
     },
   }
 }

@@ -531,7 +531,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await d.closed(linkTab)
       return paragraphs[0]
     })
-    for (const pages of [false, true]) await d.checkAlone(`own file (${pages ? 'Pages' : 'continuous'} view): a selection begun after a link that holds a page number: copied and formatted at its place, scrolled away too; a cut that is refused leaves the clipboard`, async () => {
+    for (const pages of [false, true]) await d.checkAlone(`own file (${pages ? 'Pages' : 'continuous'} view): a selection begun after a link that holds a page number: copied and formatted at its place, scrolled away too; cut there, the link stays, undone; a cut from inside the link is refused and leaves the clipboard`, async () => {
       const coded = makeDocx(pages ? 'קישור לעמוד בעמודים.docx' : 'קישור לעמוד.docx', CODED_LINK_PARTS)
       const codedTab = await d.open(coded)
       await d.drawn(false, 'opened')
@@ -546,11 +546,27 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await page.keyboard.press('Control+c')
       const copied = await d.copied('the copy written')
       must(copied === ` עכשיו ועוד מילים\n${FILLER[0]}`, `copied "${copied}"`)
+      await page.evaluate(() => { window.__copiedText = null })
+      await page.keyboard.press('Control+x')
+      const cut = await d.copied('the cut written')
+      must(cut === copied, `cut "${cut}"`)
+      await waitFor('the text after the link and the line after it cut, the link left', async () => {
+        const left = await d.shownText()
+        return left.includes('כותרת') && !left.includes('עכשיו ועוד')
+      }, 15_000)
+      await d.idle()
+      await page.keyboard.press('Control+z')
+      await d.shows('עכשיו ועוד מילים', 'the cut undone')
+      await d.idle()
+      // from inside the link: its text is not the paragraph's in the file, so the cut is refused before anything is written
+      await page.evaluate(() => { window.__copiedText = null })
+      await d.selectDrawn('כותרת', 2, FILLER[0])
       await page.keyboard.press('Control+x')
       await sleep(1500)
       await d.idle()
       must(await page.evaluate(() => window.__copiedText) === null, `a refused cut wrote "${await page.evaluate(() => window.__copiedText)}"`)
       await d.shows('עכשיו ועוד מילים', 'nothing was cut')
+      must((await d.shownText()).includes('כותרת'), 'the link was cut')
       // from inside the last word to the document's end, its row scrolled away
       await d.selectDrawn('מילים', 2, null)
       await page.keyboard.press('Control+Shift+End')
