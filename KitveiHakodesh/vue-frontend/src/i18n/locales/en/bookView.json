@@ -183,6 +183,8 @@
     "send": "Send"
   },
   "search": {
+    "previousResult": "Previous result (Shift+Enter)",
+    "nextResult": "Next result (Enter)",
     "placeholderCommentary": "Search commentaries...",
     "placeholderText": "Search text...",
     "recents": "Recent searches",

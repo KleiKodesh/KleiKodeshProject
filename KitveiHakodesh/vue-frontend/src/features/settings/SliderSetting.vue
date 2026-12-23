@@ -123,7 +123,7 @@ useEventListener(hostWindow, 'blur', endFloat)
       <input
         type="range"
         class="fluent-range"
-        :name="label"
+        :name="label" :aria-label="label"
         :value="modelValue"
         :min="min"
         :max="max"
@@ -171,7 +171,7 @@ useEventListener(hostWindow, 'blur', endFloat)
     </div>
     <input
       type="range"
-      :name="label"
+      :name="label" :aria-label="label"
       :value="modelValue"
       :min="min"
       :max="max"
