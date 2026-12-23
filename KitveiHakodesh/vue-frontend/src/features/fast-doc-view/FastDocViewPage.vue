@@ -877,7 +877,7 @@ useFastDocViewCopy({
 // ── Side panel (TOC) and notes pane ──────────────────────────────────────────
 const pageElement = ref<HTMLElement | null>(null)
 // the document's embedded fonts, registered when the machine lacks them (the stylesheet's @font-face rules)
-useFastDocViewEmbeddedFonts(fastDocViewApi, () => fastDocument.summary.value?.documentId, () => fastDocument.summary.value?.stylesheet,
+useFastDocViewEmbeddedFonts(fastDocViewApi, () => fastDocument.summary.value?.documentId, fastDocument.openedTimes, () => fastDocument.summary.value?.stylesheet,
   () => pageElement.value?.ownerDocument.fonts ?? document.fonts)
 const tocVisible = ref(false)
 /** A search result opened here: a contents panel restored beside it leaves the focus alone, until the reader opens or switches it. */
@@ -1552,6 +1552,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
 const fastNotes = useFastDocViewNotes({
   api: fastDocViewApi,
   summary: fastDocument.summary,
+  openedTimes: fastDocument.openedTimes,
   reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
   retainedRanges: () => {
     const range = notesPaneRef.value?.renderedRange()

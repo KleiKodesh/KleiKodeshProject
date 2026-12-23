@@ -273,12 +273,18 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     // the saved copy's index is final: blocks drawn provisionally are fetched again, as the index build does
     if (completed) refetchProvisionalBlocks()
     if (saved.sections?.length && !sameSections(saved.sections, sections.value)) sections.value = saved.sections
-    void loadOutline(saved.documentId, generation)
+    // the same blocks: the whole outline read for them stays (the saved file's index, still building, would give a part of it)
+    if (isOutlineWhole) {
+      summary.value = { ...summary.value, headingCount: headings.value.length }
+      held.noteHeadingCount(headings.value.length)
+    } else void loadOutline(saved.documentId, generation)
     if (!saved.isIndexComplete) void buildIndexInBackground(saved.documentId, generation)
   }
 
   /** Outline loads: only the latest one's answer is taken. */
   let outlineToken = 0
+  /** The headings and weights shown are the whole document's, read since its last change. */
+  let isOutlineWhole = false
   /** The outline asked again a moment after content changes stop (typing changes headings' text, not each key's worth). */
   const loadOutlineSoon = useDebounceFn(() => {
     if (summary.value) void loadOutline(summary.value.documentId, openGeneration)
@@ -326,6 +332,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   function followContentChange(held: SharedOpenHandle, change: FastDocViewContentChange) {
     if (copy !== held || !summary.value) return
     contentEpoch++
+    isOutlineWhole = false
     // first: the note list starts its refresh before the blocks are fetched again (the Pages view waits for it)
     if (change.notesChanged) for (const listener of [...notesChangedListeners]) listener(change.notesChanged === 'text' ? 'text' : 'list')
     const countBefore = blockCount.value
@@ -453,6 +460,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   function applySummary(opened: FastDocViewSummary) {
     localDelta = 0
     unacknowledgedDraws = 0
+    isOutlineWhole = false
     summary.value = opened
     blockCount.value = opened.blockCount
     isIndexComplete.value = opened.isIndexComplete
@@ -463,6 +471,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
 
   async function loadOutline(documentId: string, generation: number) {
     const token = ++outlineToken
+    const epoch = contentEpoch
     try {
       // Sections (the margins) are not fetched here: they arrive with the open and scan replies.
       // Weights only once the index is complete: rowWeights takes them only when they cover every block.
@@ -471,6 +480,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       if (generation !== openGeneration || summary.value?.documentId !== documentId || token !== outlineToken) return
       headings.value = loadedHeadings
       weights.value = loadedWeights
+      isOutlineWhole = !!withWeights && epoch === contentEpoch
       // the complete index's heading count (the open reply's counted only the part indexed then): for this view and
       // for every view that attaches later
       if (summary.value.isIndexComplete && summary.value.headingCount !== loadedHeadings.length) {
@@ -542,7 +552,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         // Blocks drawn with what only the final index knows: marked stale, so the scroller asks for
         // the ones on screen again (only those - the rest are fetched when scrolled to).
         refetchProvisionalBlocks()
-        await loadOutline(documentId, generation)
+        if (!isOutlineWhole) await loadOutline(documentId, generation)
       }
     }
   }
