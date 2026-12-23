@@ -162,10 +162,16 @@ public static class FastDocViewNotebookStartCheck
         Expect(undoSecond.ChangedBlocks is { } a && a.SequenceEqual(expected), $"its undo tells them ({undoSecond.ChangedBlocks?.Length ?? -1} numbers)");
         FastDocViewEditResult undoTyping = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
         Expect(undoTyping.ChangedBlocks is null, "the typing step's undo tells no Replace All blocks (its own block is redrawn)");
+        Expect(undoTyping.BlocksChanged is [{ First: 1, OldLast: 1, NewLast: 1, RenumbersFrom: null, IsWhole: false }], $"it tells its own block, 1 ({undoTyping.BlocksChanged?.Count ?? -1} ranges)");
         FastDocViewEditResult undoFirst = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
         Expect(undoFirst.ChangedBlocks is { } b && b.SequenceEqual(expected), $"then the first Replace All's undo tells its blocks ({undoFirst.ChangedBlocks?.Length ?? -1} numbers)");
         Expect(TextOf(1) == "line 1" && TextOf(3) == "part 3 ab" && TextOf(9) == "line 9 ab" && TextOf(4) == "line 4",
                $"after the last undo the texts are the file's ({TextOf(1)} | {TextOf(3)} | {TextOf(9)} | {TextOf(4)})");
+        // two Enters far from each other undone at once: each its own range, in the order undone
+        foreach (int block in new[] { 20, 200 }) documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "split", Block = block, Offset = 2 });
+        FastDocViewEditResult enters = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo", Steps = 2 });
+        Expect(enters.BlockCount == 301 && enters.BlocksChanged is [{ First: 200, OldLast: 201, NewLast: 200 }, { First: 20, OldLast: 21, NewLast: 20 }],
+               $"two Enters undone at once: two ranges ({string.Join(" ", enters.BlocksChanged?.Select(one => $"{one.First}-{one.OldLast}>{one.NewLast}") ?? [])})");
         Console.WriteLine(failures == 0 ? "Replace All undo / redo selftest: all ok" : $"Replace All undo / redo selftest: {failures} FAILED");
         return failures == 0 ? 0 : 1;
     }
