@@ -432,6 +432,78 @@ describe('useFastDocViewNotes', () => {
   })
 })
 
+describe('a landing while another reader reads far away', () => {
+  it('keeps the rows a landing asked for until they are mounted (Pages still laying out: the rows were blank for good)', async () => {
+    vi.useFakeTimers()
+    const total = 50_000
+    const { api } = fakeApi(total)
+    api.blocks = async (_documentId, first, count) => {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return Array.from({ length: count }, (_, i) => block(first + i))
+    }
+    let mounted: [number, number] = [0, 0]
+    const scope = effectScope()
+    const document = scope.run(() => useFastDocViewDocument({ api, retainedRanges: () => [mounted] }))!
+    await document.open('/a.docx')
+    // the Pages view's layout has filled the cache around the reader and goes on reading, far on
+    const filled = document.readBlocks(24_966, 790)
+    await vi.advanceTimersByTimeAsync(20)
+    await filled
+    let reads = 0
+    const layout = (async () => { for (; reads < 20; reads++) await document.readBlocks(26_000 + reads * 300, 300) })()
+    // the continuous view opens at block 24966: its first row, then its first window (12 rows above, 36 from it on)
+    const landing = (async () => {
+      await document.ensureBlocks(24_966, 24_967)
+      await document.ensureBlocks(24_954, 25_002)
+      mounted = [24_954, 25_002]
+    })()
+    await vi.advanceTimersByTimeAsync(200)
+    await Promise.all([landing, layout])
+    const blank = []
+    for (let index = 24_954; index < 25_002; index++) if (!document.blockAt(index)) blank.push(index)
+    expect(blank).toEqual([])
+    expect(document.cachedBlockCount()).toBeLessThanOrEqual(1200)
+    scope.stop()
+    vi.useRealTimers()
+  })
+
+  it('lets go of asks that failed, and one never answered keeps no more than its own rows and a few beside it', async () => {
+    vi.useFakeTimers()
+    const { api } = fakeApi(50_000)
+    let answer: 'blocks' | 'fails' | 'never' = 'blocks'
+    api.blocks = async (_documentId, first, count) => {
+      const how = answer
+      if (how === 'never') return new Promise(() => {})
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      if (how === 'fails') throw new Error('transient')
+      return Array.from({ length: count }, (_, i) => block(first + i))
+    }
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const scope = effectScope()
+    const document = scope.run(() => useFastDocViewDocument({ api, cacheCapacity: 300 }))!
+    await document.open('/a.docx')
+    const run = async (work: Promise<unknown>) => { await Promise.all([work.catch(() => {}), vi.advanceTimersByTimeAsync(50)]) }
+    // rows had, then an ask beside them that fails: once over, a far read may trim them
+    await run(document.ensureBlocks(1000, 1040))
+    answer = 'fails'
+    await run(document.ensureBlocks(1140, 1180))
+    answer = 'blocks'
+    await run(document.readBlocks(20_000, 300))
+    expect(document.blockAt(1000)).toBeUndefined()
+    // an ask never answered, then a long scroll elsewhere
+    answer = 'never'
+    void document.ensureBlocks(5000, 5040)
+    await vi.advanceTimersByTimeAsync(50)
+    answer = 'blocks'
+    for (let at = 30_000; at < 34_000; at += 40) await run(document.ensureBlocks(at, at + 40))
+    expect(document.cachedBlockCount()).toBeLessThanOrEqual(300 + 5 * 40)
+    expect(document.blockAt(33_990)).toBeDefined()
+    scope.stop()
+    vi.mocked(console.error).mockRestore()
+    vi.useRealTimers()
+  })
+})
+
 describe('decodeFastDocViewWeights', () => {
   it('reads little-endian Int32 values', () => {
     expect([...decodeFastDocViewWeights(new Uint8Array([1, 0, 0, 0, 0, 1, 0, 0]))]).toEqual([1, 256])
