@@ -929,6 +929,22 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       await waitFor('a bullet', async () => { const m = (await blockOf('פסקהאאא'))?.marker; return !!m && !m.includes('א') }, 10_000)
       await page.keyboard.press('Control+z')
       await waitFor('undo: Hebrew number back', async () => (await blockOf('פסקהאאא'))?.marker?.includes('א') === true, 10_000)
+      // two paragraphs with the same border are one box: the first one's line goes when the second gets it, and is back after the undo
+      const lineUnder = (text) => page.evaluate((t) => {
+        const el = [...document.querySelectorAll('[data-fast-doc-view-text-root] :is(p,h1,h2,h3)')].find((p) => p.textContent.includes(t))
+        return el ? parseFloat(getComputedStyle(el).borderBottomWidth) : null
+      }, text)
+      const linesAre = (first, second, what) => waitFor(what, async () => (await lineUnder('פסקהאאא') > 0) === first && (await lineUnder('פסקהבבב') > 0) === second, 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}: ${await lineUnder('פסקהאאא')} / ${await lineUnder('פסקהבבב')}`) })
+      await step('border on the first', () => pressRibbon('borders'))
+      await linesAre(true, false, 'a line under the first')
+      await page.keyboard.press('ArrowDown')
+      await step('border on the second', () => pressRibbon('borders'))
+      await linesAre(false, true, 'one box around the two')
+      await page.keyboard.press('Control+z'); await idle()
+      await linesAre(true, false, 'undo: the line under the first again')
+      await page.keyboard.press('Control+z'); await idle()
+      await linesAre(false, false, 'undo: no line')
       const d = await saveAndRead((x) => /<w:shd [^>]*w:fill="FFFF00"/.test(x.documentXml) && /w:after="240"/.test(x.documentXml), 'paragraph group')
       const para = d.documentXml.split('</w:p>').find((p) => p.includes('פסקהגגג')) ?? ''
       const numId = para.match(/<w:numId w:val="(\d+)"/)?.[1]
