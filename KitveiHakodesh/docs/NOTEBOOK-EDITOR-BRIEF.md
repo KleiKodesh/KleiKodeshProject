@@ -45,7 +45,8 @@ VS Code-grade performance.
 11. CANON (user, 2026-12-23): NO FELT DIFFERENCE FROM MS WORD. The user edits the same document in Word and in our app, back
     and forth, and feels no real difference: each feature behaves as Word's does and is saved in the .docx as Word saves it
     (track changes included). Word's behaviour, documented or measured in real Word in CI, decides; where neither tells,
-    LibreOffice's source. Any difference is named with its reason in the report. This is 3b and 10 stated as the goal;
+    LibreOffice's source. Any difference is named with its reason in the report. It is about data handling more than
+    anything else (user, 2026-12-23): what Word wrote is kept, what we write is what Word expects. This is 3b and 10 stated as the goal;
     dogma 1 stands for how the editor works inside.
 
 ## Standing rules

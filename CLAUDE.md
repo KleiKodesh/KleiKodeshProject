@@ -82,6 +82,8 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 # No felt difference from MS Word (VITAL CANON, user 2026-12-23)
 
 - The goal: the user edits a document in MS Word and in our app, back and forth, and feels no real difference.
+- It is about data handling more than anything else (user, 2026-12-23): what Word wrote is kept, and what we
+  write is what Word expects. When the two compete for time, data handling goes first; both are required.
 - So every editing feature gives the user the result Word gives (what a key or command does included) and is
   saved in the .docx itself, as Word saves it. Track changes: exactly like Word. How the editor works inside
   (buffer, undo stack, rendering, speed) stays VS Code's (below).
