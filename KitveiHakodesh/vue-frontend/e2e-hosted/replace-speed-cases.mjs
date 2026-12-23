@@ -1,0 +1,26 @@
+/**
+ * What the Replace All speed test replaces, the same for the app (replace-speed-scenario.mjs) and for Monaco (monaco-replace-speed.mjs).
+ * `gone` / `come`: a text no drawn row holds any more, and one that some row holds, once it is replaced (the other way round after an undo).
+ */
+const LETTERS = '[\\u05d0-\\u05ea]'
+
+export const REPLACE_CASES = {
+  plain: { find: 'שבת', replace: 'קקק', gone: 'שבת', come: 'קקק' },
+  // a plain text, its replacement made from each match
+  keepCase: { find: 'שבת', replace: 'קקק', preserveCase: true, gone: 'שבת', come: 'קקק' },
+  // an expression that begins with a letter, one fixed text for every match
+  regex: { find: 'ש[בפ]ת', replace: 'קקק', isRegex: true, gone: 'שבת', come: 'קקק' },
+  // the new text made from the match's group
+  groups: { find: 'ש(בת)', replace: 'קק$1', isRegex: true, gone: 'שבת', come: 'קקבת' },
+  // one that begins at every letter, whole words around the one looked for, both turned about it
+  words: { find: `(${LETTERS}*)שבת(${LETTERS}*)`, replace: '$2קקק$1', isRegex: true, gone: 'שבת', come: 'קקק' },
+}
+
+/** The cases named in `names` ("plain,groups"); "all": every one. */
+export function replaceCases(names) {
+  const asked = names === 'all' ? Object.keys(REPLACE_CASES) : names.split(',').map((name) => name.trim()).filter(Boolean)
+  return asked.map((name) => {
+    if (!REPLACE_CASES[name]) throw new Error(`No Replace All case "${name}": ${Object.keys(REPLACE_CASES).join(', ')}`)
+    return { name, ...REPLACE_CASES[name] }
+  })
+}

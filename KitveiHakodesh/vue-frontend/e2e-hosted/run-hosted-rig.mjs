@@ -32,6 +32,7 @@ import { runTwoHostsChecks } from './two-hosts-scenario.mjs'
 import { runNotebookChecks } from './notebook-scenario.mjs'
 import { fileEditingScenario } from './file-editing-scenario.mjs'
 import { runReplaceSpeed } from './replace-speed-scenario.mjs'
+import { replaceCases } from './replace-speed-cases.mjs'
 import { runViewSwitch } from './view-switch-scenario.mjs'
 import { runUserSpaceChecks, runServiceBannerChecks, cleanupSetupStub } from './userspace-scenario.mjs'
 import { runSemanticChecks } from './semantic-scenario.mjs'
@@ -75,7 +76,7 @@ const hostConfig = option('--host-config', 'Debug')
 // --pdf-glyph <dir>: the PDF reader's PDFium glyph checks on the test PDFs in <dir> (pdf-glyph/pdf-glyph-desktop.mjs)
 const pdfGlyphOpt = option('--pdf-glyph', null)
 const pdfGlyphDir = pdfGlyphOpt && path.resolve(pdfGlyphOpt)
-// --replace-speed <file.docx> [--find <text> --replace <text>] [--profile <file.cpuprofile>]: Replace All, undo, redo timed (replace-speed-scenario.mjs)
+// --replace-speed <file.docx> [--cases <names>] [--profile <file.cpuprofile>]: Replace All, undo, redo timed (replace-speed-scenario.mjs)
 const replaceSpeed = option('--replace-speed', null)
 if (flag('--replace-speed') && !replaceSpeed) throw new Error('--replace-speed needs a .docx')
 // --view-switch: Pages to continuous while the pages are laid out, no blank rows (view-switch-scenario.mjs)
@@ -461,7 +462,7 @@ async function main() {
   startProcess('host', hostExe, noFileLaunch ? [] : [api ? launchPdf : textDoc], hostEnv)
   const ownFiles = fileEditing ? fileEditingScenario({ check, waitFor, root, frontendDir, dataDir: serviceBuildDir }) : null
   await attachAndRun(port, async (page, consoleErrors) => {
-    if (replaceSpeed) await runReplaceSpeed({ page, check, waitFor, root, log, doc: path.resolve(replaceSpeed), find: option('--find', 'שבת'), replace: option('--replace', 'קקק'), profileTo: option('--profile', null) })
+    if (replaceSpeed) await runReplaceSpeed({ page, check, waitFor, root, log, doc: path.resolve(replaceSpeed), cases: replaceCases(option('--cases', 'plain')), profileTo: option('--profile', null) })
     else if (viewSwitch) await runViewSwitch({ page, check, waitFor, root, log })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
     else if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log })
