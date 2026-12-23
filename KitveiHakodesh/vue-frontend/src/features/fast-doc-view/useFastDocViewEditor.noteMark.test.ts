@@ -7,7 +7,7 @@ vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 
 const TEXT = 'אבגד'
-const MARK = '<span><sup class="note-reference" contenteditable="false">1</sup></span>'
+const MARK = '<span><sup class="note-reference" data-note-kind="footnote" contenteditable="false">1</sup></span>'
 const soon = () => new Promise((resolve) => setTimeout(resolve, 30))
 
 /** A paragraph with a note's mark in the middle of its text, and the final section break after it. */
