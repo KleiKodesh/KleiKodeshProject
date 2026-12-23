@@ -645,6 +645,8 @@ public sealed partial class FastDocViewOpenDocuments
         {
             waited = total.Elapsed.TotalMilliseconds;
             DocxWindowedDocument docx = Editable(document);
+            // written by another program with nothing unsaved here: the page opens it again first (it would edit, or undo to, a text the file no longer has)
+            if (args.Action is not ("start" or "flush" or "revert")) docx.ThrowIfChangedOutsideUnedited();
             int caret = -1;
             int[]? undoneBlocks = null;      // one undo / redo step of an edit in place: the blocks it changed (told by that step)
             bool recovered = false, dropped = false;

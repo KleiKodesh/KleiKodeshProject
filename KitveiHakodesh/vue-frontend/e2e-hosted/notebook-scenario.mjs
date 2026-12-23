@@ -1475,6 +1475,26 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return `reference in page; footnotes.xml ${d.footnotesXml.length} chars`
   })
 
+  await check('notebook: an arrow past the document\'s end, then a footnote (Ctrl+Alt+F): it goes to the end', async () => {
+    const count = () => page.evaluate(() => document.querySelectorAll('[data-fast-doc-view-text-root] .note-reference').length)
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('סוף', { delay: 15 })
+    await settle()
+    const before = await count()
+    for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft')         // right to left: on in the text
+    await page.keyboard.press('Control+Alt+f')
+    await waitFor('the note', async () => await count() === before + 1, 10_000).catch(async (e) => {
+      const where = await page.evaluate(() => { const s = getSelection(), n = s?.anchorNode; const el = n?.nodeType === 1 ? n : n?.parentElement
+        return { active: document.activeElement?.className, node: n?.nodeName, offset: s?.anchorOffset, row: el?.closest('[data-index], .paged-block')?.outerHTML?.slice(0, 300) } })
+      throw new Error(`${e.message}; the caret ${JSON.stringify(where)}`)
+    })
+    await typeNote(page, 'בסוף')
+    await settle()
+    await page.keyboard.press('Control+z')
+    return 'at the end'
+  })
+
   // The caret at a note's mark inside text, with real keys. After the mark Backspace takes the note (Word, word-note-mark-probe.ps1; LibreOffice
   // SwWrtShell::DelLeft: the character left of the caret, which the note is); before it Delete does, and Backspace takes the letter before.
   await check('notebook: Backspace and Delete at a note mark inside text', async () => {
@@ -1482,7 +1502,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await caretToEnd()
     await page.keyboard.press('Enter')
     await page.keyboard.type(line, { delay: 15 })
-    for (let i = 0; i < 'אמצע'.length; i++) await page.keyboard.press('ArrowLeft')
+    for (let i = 0; i < 'אמצע'.length; i++) await page.keyboard.press('ArrowRight')      // right to left: back in the text
     await page.keyboard.press('Control+Alt+f')
     await typeNote(page, 'הערה באמצע')
     await settle()
@@ -1497,7 +1517,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     /** The caret with real keys: from the line's end to behind the mark, or from its start to before it. */
     const goTo = async (side) => {
       await page.keyboard.press(side === 'behind' ? 'End' : 'Home')
-      for (let i = 0; i < (side === 'behind' ? 'אמצע' : 'סימן ב').length; i++) await page.keyboard.press(side === 'behind' ? 'ArrowLeft' : 'ArrowRight')
+      for (let i = 0; i < (side === 'behind' ? 'אמצע' : 'סימן ב').length; i++) await page.keyboard.press(side === 'behind' ? 'ArrowRight' : 'ArrowLeft')
       await settle()
     }
     for (const [side, key] of [['behind', 'Backspace'], ['before', 'Delete']]) {
