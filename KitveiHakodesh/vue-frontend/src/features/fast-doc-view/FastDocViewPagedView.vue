@@ -325,6 +325,61 @@ async function notesChanged(kind: 'list' | 'text'): Promise<void> {
   } else await host.value?.blocksChanged(body - 1, body - 1 + before, body - 1 + now)
 }
 
+/** What places a section's pages: the blocks of a section whose page setup differs from the one before are laid out again. */
+const pageSetupKey = (section: PagedSection) => [section.pageWidthTwips, section.pageHeightTwips, section.textWidthTwips, section.columnLeftTwips,
+  section.topMarginTwips, section.bottomMarginTwips, section.headerDistanceTwips, section.footerDistanceTwips, section.columnCount,
+  section.columnSpacingTwips, section.hasColumnSeparator, section.start, section.isRightToLeft, section.hasTitlePage].join(',')
+
+/**
+ * An edit in place over blocks [first, last] that holds a section's end (its w:sectPr: Layout > Margins / Orientation / Size, or
+ * their undo) may have changed that section's page setup: the sections are read again (index data, a few numbers each), and the
+ * blocks of each section whose setup or extent differs are laid out again - the shown pages now, the rest when idle
+ * (PagedView.sectionsChanged). Run only when the service flags a page setup (FastDocViewEditResult.PageSetupChanged: the edit or its
+ * undo / redo): typing in a paragraph that ends a section reads nothing again.
+ */
+/**
+ * One queue for every layout call and every sections refresh, across edits: a refresh (sectionsChanged) never runs beside an
+ * edit's layout, and reads the sections and block count only when its turn comes. A failed step does not stop the queue.
+ */
+let layoutQueue: Promise<unknown> = Promise.resolve()
+function queued<T>(step: () => Promise<T> | undefined): Promise<T | null> {
+  const run = layoutQueue.then(() => step() ?? null)
+  layoutQueue = run.catch(() => {})
+  return run
+}
+/** The sections read again after the queued layout, off to the side: the caller's promise does not wait for the service. */
+function sectionsAfter(ranges: readonly number[]): void {
+  void queued(() => followSections(ranges))
+}
+
+async function followSections(ranges: readonly number[]): Promise<void> {
+  if (!source || ranges.length < 2) return
+  const before = source.sections
+  const blocks = source.knownBlockCount()
+  const holdsEnd = (first: number, last: number) => last >= blocks - 1
+    || before.some((section, i) => { const end = (before[i + 1]?.firstBlockIndex ?? blocks) - 1; return end >= first && end <= last })
+  let endsSection = false
+  for (let k = 0; k + 1 < ranges.length && !endsSection; k += 2) endsSection = ranges[k + 1]! >= ranges[k]! && holdsEnd(ranges[k]!, ranges[k + 1]!)
+  if (!endsSection) return
+  const first = ranges[0]!, last = ranges[ranges.length - 1]!
+  try {
+    await source.refresh()
+    const after = source.sections
+    if (after === before) return
+    const pairs: number[] = []
+    after.forEach((section, i) => {
+      const end = (after[i + 1]?.firstBlockIndex ?? blocks) - 1
+      const old = before.find((one, j) => one.firstBlockIndex === section.firstBlockIndex && ((before[j + 1]?.firstBlockIndex ?? blocks) - 1) === end)
+      if (end < section.firstBlockIndex || (old && pageSetupKey(old) === pageSetupKey(section))) return
+      if (pairs.length > 0 && pairs[pairs.length - 1]! + 1 >= section.firstBlockIndex) pairs[pairs.length - 1] = end
+      else pairs.push(section.firstBlockIndex, end)
+    })
+    if (pairs.length > 0) await host.value?.sectionsChanged(pairs)
+  } catch (error) {
+    console.error('[FastDocView] laying out the pages after a page setup change failed', { first, last, error })
+  }
+}
+
 defineExpose({
   notesChanged: (kind: 'list' | 'text') => { afterNotes(() => notesChanged(kind)).catch(logged('FastDocViewPagedView: notes changed')) },
   /** The block note `noteIndex` (body order) is drawn as after the text, or null when it is no endnote. */
@@ -341,13 +396,19 @@ defineExpose({
   hostElement: () => host.value?.hostElement() ?? null,
   state: () => host.value?.state(),
   /** Blocks [first, last] read again, the count unchanged: the shown pages laid out again now, the others when shown. */
-  blocksRefetched: (first: number, last: number) => host.value?.blocksRefetched(first, last) ?? Promise.resolve(),
+  blocksRefetched: (first: number, last: number) => queued(() => host.value?.blocksRefetched(first, last)),
   /** Blocks changed in place, the count kept ([first, last] pairs): only those laid out again, the shown pages now, the rest when idle. */
-  blocksChangedInPlace: (pairs: readonly number[]) => host.value?.blocksChangedInPlace(pairs) ?? Promise.resolve(),
+  blocksChangedInPlace: (pairs: readonly number[], pageSetup = false) => {
+    const done = queued(() => host.value?.blocksChangedInPlace(pairs))
+    if (pageSetup) sectionsAfter(pairs)
+    return done
+  },
   /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. */
-  blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string) => {
+  blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string, pageSetup = false) => {
     source?.renumber(first, oldLast, newLast)
-    return host.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml) ?? Promise.resolve()
+    const done = queued(() => host.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml))
+    if (pageSetup) sectionsAfter([first, newLast])
+    return done
   },
 })
 </script>

@@ -320,6 +320,10 @@ public sealed class FastDocViewPageSection
     public bool HasMirrorMargins { get; set; }
     /// <summary>Two paragraphs the larger of space after / before apart (IWordDocumentWithParagraphSpacing).</summary>
     public bool UsesLargerParagraphSpacing { get; set; }
+    /// <summary>The Word version the document is laid out for: 11, 12, 14, 15 (IWordDocumentWithCompatibilityMode); null = no Word format.</summary>
+    public int? WordCompatibilityMode { get; set; }
+    /// <summary>The mark after a page break at a paragraph's end has a line of its own (IWordDocumentWithCompatibilityMode).</summary>
+    public bool HasMarkLineAfterPageBreak { get; set; }
     /// <summary>Where the section's text sits between the margins (.docx w:vAlign): Top, Center, Bottom, Justified.</summary>
     public string VerticalAlignment { get; set; } = "Top";
     /// <summary>The page border (.docx w:pgBorders); null = none.</summary>

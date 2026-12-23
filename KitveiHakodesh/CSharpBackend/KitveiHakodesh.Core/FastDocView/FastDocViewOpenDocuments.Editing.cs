@@ -39,6 +39,12 @@ public sealed class FastDocViewEditArgs
     public int NoteStart { get; set; } = 1;
     /// <summary>"noteProperties": "continuous", "eachSect" or "eachPage".</summary>
     public string? NoteRestart { get; set; }
+    /// <summary>"pageSetup" (Word's Layout tab Margins / Orientation / Size): the section of the first of blocks <see cref="Block"/>..<see cref="EndBlock"/>
+    /// gets this paper and these margins (twips; FastDocView DocxSetPageSetup), one undo step.</summary>
+    public FastDocViewPageSetup? PageSetup { get; set; }
+    /// <summary>"columns" (Word's Layout tab Columns and its dialog): the section of the first of blocks <see cref="Block"/>..<see cref="EndBlock"/>
+    /// gets these text columns (twips; FastDocView DocxSetColumns), one undo step.</summary>
+    public FastDocViewColumns? SectionColumns { get; set; }
     public int Block { get; set; }
     public int Offset { get; set; }
     public int Length { get; set; }
@@ -227,6 +233,42 @@ public sealed class FastDocViewNoteProperties
 {
     public FastDocViewNoteKindProperties Footnote { get; set; } = new();
     public FastDocViewNoteKindProperties Endnote { get; set; } = new();
+}
+
+/// <summary>A section's paper and margins in twips (Word's Page Setup dialog; FastDocView DocxPageSetup).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPageSetup
+{
+    public int PageWidth { get; set; }
+    public int PageHeight { get; set; }
+    public bool IsLandscape { get; set; }
+    public int Top { get; set; }
+    public int Right { get; set; }
+    public int Bottom { get; set; }
+    public int Left { get; set; }
+    public int Header { get; set; }
+    public int Footer { get; set; }
+    public int Gutter { get; set; }
+}
+
+/// <summary>A section's text columns in twips (Word's Columns dialog; FastDocView DocxColumns): <see cref="Widths"/> / <see cref="Spaces"/> empty = equal columns <see cref="Space"/> apart.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewColumns
+{
+    public int Count { get; set; } = 1;
+    public int Space { get; set; } = 720;
+    public bool HasSeparator { get; set; }
+    /// <summary>Columns of their own widths: each column's width, and the space after it (the last one's is not written).</summary>
+    public int[] Widths { get; set; } = [];
+    public int[] Spaces { get; set; } = [];
+}
+
+/// <summary>fastDocViewPageSetup / fastDocViewColumns: the page setup or the columns of the section holding <see cref="Block"/>.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPageSetupArgs
+{
+    public string DocumentId { get; set; } = "";
+    public int Block { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -436,6 +478,9 @@ public sealed class FastDocViewEditResult
     /// <summary>"replaceEach" / "replacePlain" that kept the block count, and one undo / redo of such an edit: the blocks really changed, [first, last] pairs (bounded);
     /// null: the edit's whole range. The Pages view lays out only these again.</summary>
     public int[]? ChangedBlocks { get; set; }
+    /// <summary>A page setup changed a section's w:sectPr ("pageSetup", or an undo / redo that took a Page Setup step; several steps: may have):
+    /// the page reads the sections again only then, never on typing.</summary>
+    public bool PageSetupChanged { get; set; }
     /// <summary>"paragraph" with indent steps: the range holds a list item (changed, or at its first / last level already).</summary>
     public bool HasListItem { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
@@ -783,6 +828,26 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = -1;
                     break;
                 }
+                case "pageSetup":
+                {
+                    FastDocViewPageSetup page = args.PageSetup ?? throw new ArgumentException("A page setup edit carries its page setup.", nameof(args));
+                    // the section of the selection's first block (Word's "Apply to: This section"; DocxSetPageSetup: one section a step)
+                    var setup = new DocxSetPageSetup(docx.SectionOfBlock(Math.Min(args.Block, args.EndBlock)), page.PageWidth, page.PageHeight, page.IsLandscape,
+                                                     page.Top, page.Right, page.Bottom, page.Left, page.Header, page.Footer, page.Gutter);
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(0, setup));
+                    caret = -1;
+                    break;
+                }
+                case "columns":
+                {
+                    FastDocViewColumns columns = args.SectionColumns ?? throw new ArgumentException("A columns edit carries its columns.", nameof(args));
+                    if (columns.Widths.Length != columns.Spaces.Length) throw new ArgumentException("A width and a space for each column.", nameof(args));
+                    DocxColumn[]? widths = columns.Widths.Length == 0 ? null : columns.Widths.Select((width, i) => new DocxColumn(width, columns.Spaces[i])).ToArray();
+                    var edit = new DocxSetColumns(docx.SectionOfBlock(Math.Min(args.Block, args.EndBlock)), columns.Count, columns.Space, columns.HasSeparator, widths);
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(0, edit));
+                    caret = -1;
+                    break;
+                }
                 case "noteText":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetNoteText(args.Ordinal, args.Lines is { Length: > 0 } noteLines ? noteLines : [""], args.NoteId)));
                     caret = outcome.Changed ? args.Block : -1;
@@ -846,6 +911,10 @@ public sealed partial class FastDocViewOpenDocuments
                 case "flush": flushed = docx; break;      // written to the disk below, outside the document's lock
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
             }
+            // one undo / redo of a page setup changed only its section's w:sectPr block (the step's returned block): told as that block,
+            // so the Pages view lays out that section's pages again, not the whole document
+            if (args.Action is "undo" or "redo" && args.Steps <= 1 && undoneBlocks is null && caret >= 0 && docx.LastUndoRedoKind is DocxEditStepKind.PageSetup or DocxEditStepKind.Columns)
+                undoneBlocks = [caret, caret];
             int[]? told = args.Action is "undo" or "redo" ? undoneBlocks : outcome.ChangedBlocks;
             // why the page lays out a whole range after a Replace All (or its undo / redo, journal-replayed steps alike): no block list told
             if (replaceStep && told is null && (args.Action is "undo" or "redo" ? caret >= 0 : outcome.Changed))
@@ -857,6 +926,8 @@ public sealed partial class FastDocViewOpenDocuments
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
                 // one undo / redo step of an edit in place tells its blocks as the edit did (several steps: their whole range)
                 ChangedBlocks = told, HasListItem = outcome.HasListItem,
+                PageSetupChanged = args.Action is "pageSetup" or "columns"
+                    || (args.Action is "undo" or "redo" && (args.Steps > 1 || docx.LastUndoRedoKind is DocxEditStepKind.PageSetup or DocxEditStepKind.Columns)),
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
@@ -1009,6 +1080,32 @@ public sealed partial class FastDocViewOpenDocuments
                 Restart = properties.Restart switch { WordDocumentNoteRestart.EachSection => "eachSect", WordDocumentNoteRestart.EachPage => "eachPage", _ => "continuous" },
             };
             return new FastDocViewNoteProperties { Footnote = Of(docx.NoteProperties(WordDocumentNoteKind.Footnote)), Endnote = Of(docx.NoteProperties(WordDocumentNoteKind.Endnote)) };
+        });
+
+    /// <summary>The page setup of the section holding a block (Word's Layout tab shows which preset is current; the Page Setup dialog opens on it).</summary>
+    public FastDocViewPageSetup PageSetup(FastDocViewPageSetupArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            DocxWindowedDocument docx = Editable(document);
+            DocxPageSetup setup = docx.PageSetup(docx.SectionOfBlock(args.Block));
+            return new FastDocViewPageSetup
+            {
+                PageWidth = setup.PageWidth, PageHeight = setup.PageHeight, IsLandscape = setup.IsLandscape, Top = setup.Top, Right = setup.Right,
+                Bottom = setup.Bottom, Left = setup.Left, Header = setup.Header, Footer = setup.Footer, Gutter = setup.Gutter,
+            };
+        });
+
+    /// <summary>The columns of the section holding a block (Word's Columns gallery lights the current one; its dialog opens on it).</summary>
+    public FastDocViewColumns Columns(FastDocViewPageSetupArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            DocxWindowedDocument docx = Editable(document);
+            DocxColumns columns = docx.Columns(docx.SectionOfBlock(args.Block));
+            return new FastDocViewColumns
+            {
+                Count = columns.Count, Space = columns.Space, HasSeparator = columns.HasSeparator,
+                Widths = columns.Widths?.Select(column => column.Width).ToArray() ?? [], Spaces = columns.Widths?.Select(column => column.Space).ToArray() ?? [],
+            };
         });
 
     /// <summary>The plain text of a note (one line per note paragraph), for the page's note editor.</summary>

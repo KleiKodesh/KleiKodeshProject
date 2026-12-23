@@ -20,7 +20,7 @@ import type { FastDocViewFormatting } from '../useFastDocViewFormatting'
 import type { FastDocViewClipboard } from '../useFastDocViewClipboard'
 import type { FastDocViewParagraph } from '../useFastDocViewParagraph'
 import type { FastDocViewStyles } from '../useFastDocViewStyles'
-import type { FastDocViewEditHistory, FastDocViewTableCommand } from '@/webview-host/notebooksApi'
+import type { FastDocViewColumns, FastDocViewEditHistory, FastDocViewPageSetup, FastDocViewTableCommand } from '@/webview-host/notebooksApi'
 
 /** Word's tabs, in Word's order (cut, copy, paste and select all are in the text's right-click menu). A tab shows once a group is on it ('view': once the page has its reading toolbar, drawn there). */
 export const RIBBON_TABS = ['home', 'insert', 'layout', 'references', 'review', 'view'] as const
@@ -87,6 +87,20 @@ export interface FastDocViewRibbonContext {
   styles: FastDocViewStyles | null
   /** Insert > Table: a table at the caret, commands on the table the selection is in. */
   table: FastDocViewRibbonTable | null
+  /** Layout > Page Setup: the paper and margins of the selection's section (none over a notebook not made yet). */
+  layout?: FastDocViewRibbonLayout | null
+}
+
+export interface FastDocViewRibbonLayout {
+  /** The page setup of the selection's first section (the galleries light the current choice). */
+  current(): Promise<FastDocViewPageSetup>
+  /** The selection's section gets `change(current)`, one undo step. */
+  apply(change: (current: FastDocViewPageSetup) => FastDocViewPageSetup): void
+  /** Layout > Columns: the selection's section's columns, and a change of them (given its page setup), one undo step. */
+  columns?: {
+    current(): Promise<FastDocViewColumns>
+    apply(change: (current: FastDocViewColumns, setup: FastDocViewPageSetup) => FastDocViewColumns): void
+  }
 }
 
 export interface FastDocViewRibbonTable {
