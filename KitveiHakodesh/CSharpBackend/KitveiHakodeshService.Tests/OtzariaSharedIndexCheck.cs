@@ -406,6 +406,7 @@ internal static class OtzariaSharedIndexCheck
             while (r.Read()) { var row = new object?[r.FieldCount]; r.GetValues(row!); rows.Add(row); }
             return rows;
         }
+        Exec("PRAGMA foreign_keys = OFF");   // large tables (links etc.) stay empty: their keys are not checked
         Exec("ATTACH DATABASE '" + source.Replace("'", "''") + "' AS src");
         var all = Rows("SELECT name, sql FROM src.sqlite_master WHERE type = 'table' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'");
         // virtual tables (and their shadow tables) are not copied: nothing here reads them
