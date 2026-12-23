@@ -3131,7 +3131,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     let saved = ''
     await waitFor('saved', async () => {
       try { saved = readDocx(path.join(folder, `${title}.docx`), scratch).documentXml.replace(/ \/>/g, '/>') } catch { return false }
-      return saved.includes('Qcd')
+      return saved.replace(/<[^>]*>/g, '').includes('Qcd')      // (the letter may have a run of its own)
     }, 20_000, 500).catch(() => { throw new Error(`saved: ${saved}`) })
     const paragraphs = saved.split('</w:p>')
     if (!paragraphs[0].includes(link) || !/abXY<\/w:t><\/w:r><w:hyperlink/.test(paragraphs[0]) || paragraphs[1].includes('hyperlink')) throw new Error(`the link is not as it was, or the letters not beside it: ${saved}`)
