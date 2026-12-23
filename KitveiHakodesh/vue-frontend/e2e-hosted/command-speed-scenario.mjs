@@ -171,9 +171,9 @@ function installHands() {
     let near = meter.near().map((row) => ({ ...row, box: row.text.getBoundingClientRect() }))
     if (meter.onScreen) near = near.filter(({ box }) => box.top > 100 && box.bottom < innerHeight)
     near.sort((a, b) => a.index - b.index || a.box.top - b.box.top)
-    const top = near.length ? near[0].box.top : 0
+    const top = near.length ? near[0].box.top : 0, left = near.length ? near[0].box.left : 0      // (sideways too: a page moves over when the pages' width settles)
     const marks = document.querySelector('.fdv-show-marks') ? 'marks\n' : ''
-    return marks + near.map(({ text, index, box }) => `${index} ${Math.round(box.left)},${Math.round(box.top - top)} ${Math.round(box.width)}x${Math.round(box.height)} ${text.getAttribute('style') ?? ''} ${text.innerHTML.replace(/ data-note-id="\d+"/g, '')}`).join('\n')
+    return marks + near.map(({ text, index, box }) => `${index} ${Math.round(box.left - left)},${Math.round(box.top - top)} ${Math.round(box.width)}x${Math.round(box.height)} ${text.getAttribute('style') ?? ''} ${text.innerHTML.replace(/ data-note-id="\d+"/g, '')}`).join('\n')
   }
   const host = () => document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
   meter.focusText = () => { if (document.activeElement !== host()) host().focus({ preventScroll: true }) }
@@ -231,8 +231,12 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   const pages = () => page.evaluate(() => window.__fastDocViewTest?.pagesState() ?? null)
 
   const scrollTo = async (block) => {
-    await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), block)
-    await waitFor(`block ${block} drawn`, () => page.evaluate((b) => window.__speedMeter.rows().some((row) => row.index === b), block), 15_000)
+    const isDrawn = () => page.evaluate((b) => window.__speedMeter.rows().some((row) => row.index === b), block)
+    for (let i = 0; i < 5; i++) {      // asked again: a jump made while a view just opened is still coming up is lost
+      await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), block)
+      if (await waitFor(`block ${block} drawn`, isDrawn, 5_000).then(() => true, () => false)) break
+    }
+    if (!await isDrawn()) throw new Error(`block ${block} not drawn after 5 jumps`)
     // the Pages view's jump shows the block's page from its top: the block itself brought up, as the reader who edits it sees it
     if (view === 'pages' && await pages()) {
       await page.evaluate((b) => window.__speedMeter.rows().find((row) => row.index === b)?.text.scrollIntoView({ block: 'start' }), block)
@@ -441,7 +445,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
     if ((command.tab ?? 'home') !== tab) { tab = command.tab ?? 'home'; await page.locator(`[data-test="ribbon-tab-${tab}"]`).click() }
     const isLow = ['cell', 'cells', 'lastCell', 'listItem'].includes(scope)      // the table and the list, under the paragraphs
     await page.evaluate(([range, onScreen]) => Object.assign(window.__speedMeter, { window: range, onScreen }),
-      command.side ? [[heading, heading + 1], true] : [isLow ? [base + 5, base + 11] : [base - 1, base + 7], false])
+      command.side ? [view === 'pages' ? [heading - 45, heading + 45] : [heading, heading + 1], true] : [isLow ? [base + 5, base + 11] : [base - 1, base + 7], false])
     const top = isLow ? base + 4 : base - 1
     await scrollTo(top)
     await settled()
