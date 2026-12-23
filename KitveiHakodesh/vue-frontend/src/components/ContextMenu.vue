@@ -452,6 +452,17 @@ function toggleCheckbox(item: ContextMenuCheckboxItem) {
   // Intentionally does NOT close the menu — checkbox is a persistent toggle
 }
 
+// Esc closes what is open, the submenu first. On the document in capture: before the page's own Esc (close the search,
+// the panel). The ribbon's menus take the key earlier, on the window (useRibbonMenu).
+useEventListener(hostWindow.document, 'keydown', (event: KeyboardEvent) => {
+  if (!visible.value || event.key !== 'Escape' || event.defaultPrevented) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (drilledIndex.value !== null) drillBack()
+  else if (openSubmenuIndex.value !== null) closeSubmenu()
+  else hide()
+}, { capture: true })
+
 defineExpose({ show, showAtPosition, hide, isOpen: () => visible.value })
 </script>
 
