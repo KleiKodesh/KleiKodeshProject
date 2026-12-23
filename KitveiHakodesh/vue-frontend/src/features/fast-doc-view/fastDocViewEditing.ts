@@ -19,8 +19,10 @@ export interface FastDocViewEditingSession {
   readonly startCaret?: { block: number; offset: number }
   /** One edit. `drawn`: the page drew it already (typing: the paragraph's new text); `origin` names the page's own edits. */
   /** `madeBy`: the document view whose editor made the edit (drawn or not): its holders tell their own splices from others'. */
-  /** `atTurn`: asked for the edit to make when its turn comes, after the edits queued before (another view's too); null: none, the edit fails. Asked again when the file was opened again. */
+  /** `atTurn`: asked for the edit to make when its turn comes, after the edits queued before (another view's too); null: none, the edit fails (FastDocViewTextChanged). Asked again when the file was opened again. */
   edit(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown }, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null): Promise<FastDocViewEditResult>
+  /** How many times the file was opened again: a place chosen at another count may be other text now (another program saved the file). */
+  opens?(): number
   /** The page drew an Enter, a join or a delete over paragraphs: the paragraph texts it now knows (by block). */
   drawLocally(first: number, removed: number, texts: [number, string][]): void
   /** A paragraph's text as edit offsets count it (after the edits queued before), and the same when known at once.
@@ -83,6 +85,9 @@ export interface FastDocViewEditorHooks {
   /** Sends typing not sent yet (an IME still composing too): the owner calls it before it closes or saves on leaving. */
   flush: () => Promise<void>
 }
+
+/** The text an edit was for changed before its turn (another window's edit, the file opened again): not made. */
+export class FastDocViewTextChanged extends Error {}
 
 /** An edit the page drew was not sent: an earlier one failed, and the page is being drawn from the file again (no message). */
 export class FastDocViewEditSkipped extends Error {}

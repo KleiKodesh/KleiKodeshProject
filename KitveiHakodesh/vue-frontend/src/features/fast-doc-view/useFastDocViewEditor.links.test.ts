@@ -37,7 +37,7 @@ function setUp(html: string[], texts: Texts, kind = 'paragraph') {
   const edits: Record<string, unknown>[] = []
   let refuses = false
   const others: (() => void)[] = []
-  let spliced: (first: number, oldLast: number, newLast: number, own: boolean) => void = () => {}, whole = () => {}
+  let spliced: (first: number, oldLast: number, newLast: number, own: boolean) => void = () => {}, whole: (own: boolean) => void = () => {}
   const session = {
     filePath: 'x.docx',
     edit: vi.fn(async (action: Record<string, unknown>, _drawn?: unknown, _madeBy?: unknown, atTurn?: () => Record<string, unknown> | null) => {
@@ -57,7 +57,7 @@ function setUp(html: string[], texts: Texts, kind = 'paragraph') {
   const fastDocument = {
     blockAt: (index: number) => index < html.length ? { kind, html: html[index] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length),
     drawLocally: vi.fn(), redrawFromFile: vi.fn(), refetchBlocks: vi.fn(), refetchRange: vi.fn(),
-    onSpliced: (listener: typeof spliced) => { spliced = listener; return () => {} }, onWholeChange: (listener: () => void) => { whole = listener; return () => {} }, readBlocks: vi.fn(async () => []), origin: {}, summary: ref(null),
+    onSpliced: (listener: typeof spliced) => { spliced = listener; return () => {} }, onWholeChange: (listener: typeof whole) => { whole = listener; return () => {} }, readBlocks: vi.fn(async () => []), origin: {}, summary: ref(null),
   }
   const scope = effectScope()
   const editor = scope.run(() => useFastDocViewEditor({
@@ -76,7 +76,7 @@ function setUp(html: string[], texts: Texts, kind = 'paragraph') {
     host.focus()
     getSelection()!.setBaseAndExtent(from[0], from[1], to[0], to[1])
   }
-  return { others, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: () => whole(), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
+  return { others, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
     settled: async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 1)) } }
 }
 
@@ -253,6 +253,17 @@ describe('a cut while another window edits', () => {
     await vi.waitFor(() => expect(showToast).toHaveBeenCalled(), 3000)
     expect(t.edits).toEqual([])
   })
+  it('its own undo running when all is selected and cut: what is there then is cut', async () => {
+    const t = four()
+    t.host.focus()
+    t.others.push(() => t.whole(true))
+    t.editor.undoInTurn(false)
+    t.editor.selectAll()
+    t.editor.cutSelection()
+    await vi.waitFor(() => expect(t.edits.length).toBe(2), 3000)
+    expect(t.edits[1]).toMatchObject({ action: 'replace', block: 0, offset: -1, endBlock: 3, endOffset: -1 })
+    expect(showToast).not.toHaveBeenCalled()
+  })
   it('a cut at close too', async () => {
     const t = four()
     t.editor.caretTo({ block: 0, offset: 0 })
@@ -314,6 +325,38 @@ describe('the document\'s own edges, and the last keys', () => {
     press(t, 'deleteContentBackward')
     await t.settled()
     expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 0, offset: -1, endBlock: 2, endOffset: -1 })])
+  })
+
+  it('a ribbon field pressed while a cut is being refused keeps the focus', async () => {
+    const t = setUp(['<p>one</p>', '<p>two</p>'], ['one', 'two'])
+    const ribbon = document.createElement('div')
+    ribbon.className = 'fdv-ribbon'
+    ribbon.innerHTML = '<input>'
+    document.body.append(ribbon)
+    const field = ribbon.firstElementChild as HTMLInputElement
+    t.host.focus()
+    t.editor.selectAll()
+    t.session.selectionText.mockImplementationOnce(async () => {
+      field.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      field.focus()
+      throw new Error('refused')
+    })
+    t.editor.cutSelection()
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalled(), 3000)
+    await t.settled()
+    expect(document.activeElement).toBe(field)
+    ribbon.remove()
+  })
+
+  it('closing: keys the service refuses are told once, all of them', async () => {
+    const t = setUp(['<p>one</p>'], ['one'])
+    t.refuse()
+    t.editor.caretTo({ block: 0, offset: 0 })
+    press(t, 'insertParagraph')
+    press(t, 'insertParagraph')
+    await t.editor.flush()
+    await t.settled()
+    expect(showToast).toHaveBeenCalledTimes(1)
   })
 
   for (const failing of ['clipboard', 'service']) it(`closing: a cut the ${failing} refuses and the key after it are counted and told, the key not typed before the uncut text`, async () => {
