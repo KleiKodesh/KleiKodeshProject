@@ -17,7 +17,7 @@ import { ftsResultRows, ftsEvaluateLines, type BookSummary, type FtsSnippetText 
 import { seedBookSummaries } from '@/stores/bookSummaries'
 import { logged } from '@/utils/errorLog'
 import {
-  SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_SHORT, SNIPPET_FLAG_TRAILING_ELLIPSIS, SNIPPET_MARK_STRIDE,
+  SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_PENDING, SNIPPET_FLAG_SHORT, SNIPPET_FLAG_TRAILING_ELLIPSIS, SNIPPET_MARK_STRIDE,
 } from './fullTextSearchTypes'
 import type { FullTextSearchResult } from './fullTextSearchTypes'
 
@@ -131,10 +131,11 @@ export function snippetSearchChanged(): void {
   snippetsVersion.value++
 }
 
-/** The hit's descriptor was located under other settings than its search's current ones. */
+/** The hit's descriptor was located under other settings than its search's current ones, or it has none
+ *  yet (SNIPPET_FLAG_PENDING: located now, for the rows shown only). */
 function needsRelocate(hit: FullTextSearchResult): boolean {
   const owner = owners.get(hit)
-  return !!owner && ((hit.snippetDistance || owner.maxWordDistance) !== owner.maxWordDistance
+  return !!owner && (((hit.snippetFlags ?? 0) & SNIPPET_FLAG_PENDING) !== 0 || (hit.snippetDistance || owner.maxWordDistance) !== owner.maxWordDistance
     || (hit.snippetContext || owner.contextWords) !== owner.contextWords)
 }
 
@@ -157,7 +158,7 @@ async function relocateFor(owner: SnippetSearch, hits: readonly FullTextSearchRe
     const batch = hits.slice(i, i + FETCH_BATCH)
     const now = { query: owner.query, d: owner.maxWordDistance, ordered: owner.requireOrdered, ctx: owner.contextWords }
     const { hits: located, terms } = await ftsEvaluateLines({
-      query: now.query, lineIds: batch.map((h) => h.lineId),
+      query: now.query, lineIds: batch.map((h) => h.lineId), positions: batch.map((h) => h.indexPosition ?? 0),
       maxWordDistance: now.d, requireOrdered: now.ordered, contextWords: now.ctx,
     })
     // Settings moved on meanwhile: the next pass locates under them.
@@ -175,8 +176,11 @@ async function relocateFor(owner: SnippetSearch, hits: readonly FullTextSearchRe
         hit.snippetMarks = marks
         hit.wordDistance = fresh.wordDistance
         hit.score = fresh.score
+      } else {
+        // A line that no longer passes keeps its old descriptor (the page filters it by distance); one that
+        // had none yet shows without a window rather than being asked again forever.
+        hit.snippetFlags = (hit.snippetFlags ?? 0) & ~SNIPPET_FLAG_PENDING
       }
-      // A line that no longer passes keeps its old descriptor (the page filters it by distance).
       hit.snippetDistance = now.d
       hit.snippetContext = now.ctx
       snippetHtml.delete(hit)

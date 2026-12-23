@@ -662,7 +662,7 @@ public sealed partial class FastDocViewOpenDocuments
             waited = total.Elapsed.TotalMilliseconds;
             DocxWindowedDocument docx = Editable(document);
             int caret = -1;
-            var undone = new List<DocxBlocksChange>();      // an undo / redo: what each step changed, together where they touch
+            DocxUndoneChange? undone = null;      // an undo / redo: what its steps changed, together where they touch
             bool recovered = false, dropped = false;
             DocxEditOutcome outcome = default;
             // the timing log only: whether a one-step undo / redo takes back a Replace All, and the block count before it
@@ -859,12 +859,12 @@ public sealed partial class FastDocViewOpenDocuments
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext());
                     caret = args.Block;
                     break;
-                case "undo": caret = StepThrough(args.Steps, undone, docx.Undo); break;
-                case "redo": caret = StepThrough(args.Steps, undone, docx.Redo); break;
+                case "undo": caret = StepThrough(args.Steps, docx.Undo, out undone); break;
+                case "redo": caret = StepThrough(args.Steps, docx.Redo, out undone); break;
                 case "flush": flushed = docx; break;      // written to the disk below, outside the document's lock
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
             }
-            int[]? told = args.Action is "undo" or "redo" ? (args.Steps <= 1 && undone.Count == 1 ? undone[0].ChangedBlocks : null) : outcome.ChangedBlocks;
+            int[]? told = args.Action is "undo" or "redo" ? (args.Steps <= 1 && undone is { Blocks: [var only] } ? only.ChangedBlocks : null) : outcome.ChangedBlocks;
             // why the page lays out a whole range after a Replace All (or its undo / redo, journal-replayed steps alike): no block list told
             if (replaceStep && told is null && (args.Action is "undo" or "redo" ? caret >= 0 : outcome.Changed))
                 Console.Error.WriteLine($"[edit-timing] service {args.Action}: no changed blocks told ({(docx.BlockCount != countBefore ? $"paragraphs added or removed: {countBefore} -> {docx.BlockCount}" : args.Action is "undo" or "redo" ? $"the step holds no block list (it changed more than {DocxEditOutcome.MaxChangedBlockRanges} block ranges)" : $"more than {DocxEditOutcome.MaxChangedBlockRanges} changed block ranges")}): the page lays out the whole range");
@@ -873,7 +873,7 @@ public sealed partial class FastDocViewOpenDocuments
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
-                ChangedBlocks = told, BlocksChanged = args.Action is "undo" or "redo" ? undone.Select(change => new FastDocViewBlocksChange
+                ChangedBlocks = told, BlocksChanged = args.Action is "undo" or "redo" ? (undone?.Blocks ?? []).Select(change => new FastDocViewBlocksChange
                 {
                     First = change.First, OldLast = change.OldLast, NewLast = change.NewLast,
                     RenumbersFrom = change.RenumbersFrom, IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
@@ -925,11 +925,12 @@ public sealed partial class FastDocViewOpenDocuments
         catch (Exception exception) when (exception is not OutOfMemoryException) { return ""; }
     }
 
-    private delegate int? UndoStep(out DocxBlocksChange? change);
+    private delegate int? UndoStep(out DocxUndoneChange? change);
 
-    /// <summary>Undoes or redoes <paramref name="steps"/> steps, what they changed added to <paramref name="changes"/>; the last one's block, -1 when there was none.</summary>
-    private static int StepThrough(int steps, List<DocxBlocksChange> changes, UndoStep step)
+    /// <summary>Undoes or redoes <paramref name="steps"/> steps, what they changed in <paramref name="undone"/> (null: nothing); the last one's block, -1 when there was none.</summary>
+    private static int StepThrough(int steps, UndoStep step, out DocxUndoneChange? undone)
     {
+        DocxUndoneChange? all = null;
         int caret = Made() ?? -1;
         for (int done = 1; done < steps && caret >= 0; done++)
         {
@@ -940,12 +941,13 @@ public sealed partial class FastDocViewOpenDocuments
             if (next is null) break;
             caret = next.Value;
         }
+        undone = all;
         return caret;
 
         int? Made()
         {
-            int? block = step(out DocxBlocksChange? change);
-            if (change is { } made) DocxBlocksChange.Add(changes, made);
+            int? block = step(out DocxUndoneChange? change);
+            if (change is not null) all = all?.Then(change) ?? change;
             return block;
         }
     }

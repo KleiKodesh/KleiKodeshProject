@@ -1999,7 +1999,7 @@ public sealed class Dispatcher(
                 case "ftsEvaluateLines":
                 {
                     var a = MsgPack.De<FtsEvaluateLinesArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fts.EvaluateLines(a.Query ?? "", a.LineIds ?? new(), a.MaxWordDistance, a.RequireOrdered, a.ContextWords)));
+                    return RpcResponse.Ok(MsgPack.Ser(fts.EvaluateLines(a.Query ?? "", a.LineIds ?? new(), a.MaxWordDistance, a.RequireOrdered, a.ContextWords, a.Positions)));
                 }
 
                 // Notebook autocomplete: the words that follow the text before the caret (Core

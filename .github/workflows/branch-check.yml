@@ -32,8 +32,9 @@ jobs:
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --combined-search-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --semantic-catalog-parity
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fastdocview-replace-undo-selftest
-      # The full-text index on small synthetic libraries: book order, scopes, notes books, and the index folder shared
-      # with a second process (the engine's update lock, a reset in place, another library's commit, read-only).
+      # The full-text index on small synthetic libraries: book order, scopes, notes books, the index folder shared
+      # with a second process (the engine's update lock, a reset in place, another library's commit, read-only), and
+      # Otzaria's index used for Otzaria's library (same lines as the own index, windows for shown rows only, updates).
       - name: Full-text index selftests
         if: ${{ !cancelled() }}   # independent of the step above: its failure must not hide these
         shell: bash
@@ -42,6 +43,7 @@ jobs:
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fts-scope-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --notesbook-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fts-shared-selftest
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --otzaria-index-selftest
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - name: Type check the frontend
