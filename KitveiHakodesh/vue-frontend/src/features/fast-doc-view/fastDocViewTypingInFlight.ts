@@ -100,13 +100,13 @@ export function characterStep(from: FastDocViewPlace, forward: boolean, textOf: 
  * the model's caret first; if its row is never drawn (a hidden window: no frames), the move is not made - the model
  * caret stays where the inputs left it, and its placing is tried again (caretSoon) so the next key finds it.
  */
-export async function moveOverDrawnRows(steps: {
-  from: FastDocViewPlace | null
+export async function moveOverDrawnRows<Place extends FastDocViewPlace>(steps: {
+  from: Place | null
   atModel: boolean
-  placeAt: (place: FastDocViewPlace) => Promise<boolean>
+  placeAt: (place: Place) => Promise<boolean>
   domMove: () => void
-  setModel: (place: FastDocViewPlace) => void
-  caretSoon: (place: FastDocViewPlace) => void
+  setModel: (place: Place) => void
+  caretSoon: (place: Place) => void
   gaveUp: () => void
 }): Promise<void> {
   if (!steps.from || steps.atModel) { steps.domMove(); return }

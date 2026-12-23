@@ -92,8 +92,8 @@ describe('typing in flight, wired into the editor', () => {
   it("a key after a relayout lost the typing goes at the typing's caret, not the stale drawing's", () => {
     const t = setUp()
     t.editor.forTests.sentInFlight.send(1, 'שו')
-    t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
-    expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 2 })
+    t.editor.forTests.setTypedCaret({ block: 1, offset: 2, isInFile: true })
+    expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 2, isInFile: true })
     // the drawing shows the typing: nothing lost
     document.querySelector('[data-index="1"] p')!.textContent = 'שו'
     expect(t.editor.forTests.lostTypingCaret()).toBeNull()
@@ -105,16 +105,16 @@ describe('typing in flight, wired into the editor', () => {
     const t = setUp()
     document.querySelector('[data-index="1"] p')!.textContent = 'שורה '
     t.editor.forTests.sentInFlight.send(1, 'שורה בעמודי')
-    t.editor.forTests.setTypedCaret({ block: 1, offset: 11 })
-    expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 11 })
+    t.editor.forTests.setTypedCaret({ block: 1, offset: 11, isInFile: true })
+    expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 11, isInFile: true })
     t.stop()
   })
 
   it("the typing's caret moves with this view's own splices; another view's splice over its block drops it", () => {
     const t = setUp()
-    t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
+    t.editor.forTests.setTypedCaret({ block: 1, offset: 2, isInFile: true })
     t.splice()(0, 0, 1, true)            // this view's Enter in block 0
-    expect(t.editor.forTests.typedCaret()).toEqual({ block: 2, offset: 2 })
+    expect(t.editor.forTests.typedCaret()).toEqual({ block: 2, offset: 2, isInFile: true })
     t.splice()(2, 2, 2, false)           // another view changed that block
     expect(t.editor.forTests.typedCaret()).toBeNull()
     t.stop()
@@ -123,9 +123,9 @@ describe('typing in flight, wired into the editor', () => {
   it('an IME starting on a row that lost the typing composes into the model at the typing\'s caret', () => {
     const t = setUp()
     t.editor.forTests.sentInFlight.send(1, 'שו')
-    t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
+    t.editor.forTests.setTypedCaret({ block: 1, offset: 2, isInFile: true })
     t.editor.forTests.onCompositionStart()
-    expect(t.editor.forTests.compositionStart()).toEqual({ places: [{ block: 1, offset: 2 }, { block: 1, offset: 2 }], selected: null })
+    expect(t.editor.forTests.compositionStart()).toEqual({ places: [{ block: 1, offset: 2, isInFile: true }, { block: 1, offset: 2, isInFile: true }], selected: null })
     t.stop()
   })
 
@@ -136,7 +136,7 @@ describe('typing in flight, wired into the editor', () => {
     root.textContent = long
     await Promise.resolve()                       // the mutation observer's record of that redraw
     t.editor.forTests.sentInFlight.send(1, long)
-    t.editor.forTests.setTypedCaret({ block: 1, offset: long.length })
+    t.editor.forTests.setTypedCaret({ block: 1, offset: long.length, isInFile: true })
     expect(t.editor.forTests.lostTypingCaret()).toBeNull()       // the first check reads it once and settles
     const t0 = performance.now()
     for (let i = 0; i < 1000; i++) t.editor.forTests.lostTypingCaret()
@@ -146,7 +146,7 @@ describe('typing in flight, wired into the editor', () => {
     // a redraw of that row is seen: read again (lost now)
     root.textContent = 'x'
     await Promise.resolve()
-    expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: long.length })
+    expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: long.length, isInFile: true })
     t.stop()
   })
 
@@ -155,17 +155,17 @@ describe('typing in flight, wired into the editor', () => {
     const root = document.querySelector('[data-index="1"] p')!
     root.textContent = 'שו'
     t.editor.forTests.sentInFlight.send(1, 'שו')
-    t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
+    t.editor.forTests.setTypedCaret({ block: 1, offset: 2, isInFile: true })
     expect(t.editor.forTests.lostTypingCaret()).toBeNull()          // read once: the row shows the typing
     ;(root.firstChild as Text).data = 'x'                            // the drawing changes in place (no node replaced)
     expect(t.editor.forTests.lostTypingCaret()).toBeNull()          // fast path (nothing told it)
     t.splice()(0, 0, 0, true)                                         // an undo / model edit comes back as a splice
-    expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 2 })
+    expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 2, isInFile: true })
     ;(root.firstChild as Text).data = 'שו'
     expect(t.editor.forTests.lostTypingCaret()).toBeNull()
     // a new truth (another flight) with the row untouched: read again, not taken from the fast path
     t.editor.forTests.sentInFlight.send(1, 'שוב')
-    expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 2 })
+    expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 2, isInFile: true })
     t.stop()
   })
 
@@ -192,7 +192,7 @@ describe('typing in flight, wired into the editor', () => {
   it('an IME that started on a row that lost the typing ends in one model edit at the typing\'s caret, the row fetched again', async () => {
     const t = setUp()
     t.editor.forTests.sentInFlight.send(1, 'שו')
-    t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
+    t.editor.forTests.setTypedCaret({ block: 1, offset: 2, isInFile: true })
     t.editor.forTests.onCompositionStart()
     t.session.edit.mockClear()
     t.editor.forTests.onCompositionEnd({ data: 'ק' } as CompositionEvent)

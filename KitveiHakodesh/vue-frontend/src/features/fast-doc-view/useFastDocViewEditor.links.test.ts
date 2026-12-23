@@ -11,6 +11,7 @@ vi.mock('@/features/notebooks/notebookDomText', async (original) => {
   return { ...real, readDrawing: readDrawing.mockImplementation(real.readDrawing) }
 })
 
+import { fastDocViewSidedOffset } from '@/webview-host/notebooksApi'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 
 /*
@@ -27,7 +28,7 @@ let stop: (() => void) | null = null
 afterEach(() => { stop?.(); stop = null; showToast.mockClear() })
 
 /** The editor over drawn paragraphs (`html`, as the service draws them) whose text in the file is `texts`. */
-function setUp(html: string[], texts: Texts, kind = 'paragraph') {
+function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragraph') {
   const host = document.createElement('div')
   host.contentEditable = 'true'
   host.tabIndex = 0
@@ -57,7 +58,7 @@ function setUp(html: string[], texts: Texts, kind = 'paragraph') {
     attachEditor: () => {},
   }
   const fastDocument = {
-    blockAt: (index: number) => index < html.length ? { kind, html: html[index] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length),
+    blockAt: (index: number) => index < html.length ? { kind: typeof kind === 'string' ? kind : kind[index], html: html[index] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length),
     drawLocally: vi.fn(), redrawFromFile: vi.fn(), refetchBlocks: vi.fn(), refetchRange: vi.fn(),
     onSpliced: (listener: typeof spliced) => { spliced = listener; return () => {} }, onWholeChange: (listener: typeof whole) => { whole = listener; return () => {} }, readBlocks: vi.fn(async () => []), origin: {}, summary: ref(null),
   }
@@ -274,7 +275,7 @@ describe('a cut while another window edits', () => {
   })
   it('a cut at close too', async () => {
     const t = four()
-    t.editor.caretTo({ block: 0, offset: 0 })
+    t.editor.caretTo({ block: 0, offset: 0, isInFile: false })
     start(t)
     t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
     t.others.push(() => t.spliced(0, 0, 1, false))
@@ -359,7 +360,7 @@ describe('the document\'s own edges, and the last keys', () => {
   it('closing: keys the service refuses are told once, all of them', async () => {
     const t = setUp(['<p>one</p>'], ['one'])
     t.refuse()
-    t.editor.caretTo({ block: 0, offset: 0 })
+    t.editor.caretTo({ block: 0, offset: 0, isInFile: false })
     press(t, 'insertParagraph')
     press(t, 'insertParagraph')
     await t.editor.flush()
@@ -372,7 +373,7 @@ describe('the document\'s own edges, and the last keys', () => {
     if (failing === 'clipboard') t.clipboard.writeText.mockRejectedValue(new Error('no clipboard'))
     else t.session.edit.mockRejectedValueOnce(new Error('refused'))
     const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    t.editor.caretTo({ block: 0, offset: 0 })
+    t.editor.caretTo({ block: 0, offset: 0, isInFile: false })
     t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
     t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
     press(t, 'insertParagraph')
@@ -418,7 +419,7 @@ describe('the document\'s own edges, and the last keys', () => {
     const t = refused ? setUp([UNKNOWN, '<p>two</p>'], [UNKNOWN_IN_FILE, 'two']) : setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
     const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
     // a caret still landing: its row comes in a later frame, so the keys wait
-    t.editor.caretTo({ block: 0, offset: 0 })
+    t.editor.caretTo({ block: 0, offset: 0, isInFile: false })
     t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
     t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
     t.host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'x', bubbles: true, cancelable: true }))
@@ -439,7 +440,7 @@ describe('the document\'s own edges, and the last keys', () => {
 it('keys waiting at close, their caret in a paragraph with such a link: typed at the place in the file', async () => {
   const t = setUp([LINKED, '<p>two</p>'], [LINKED_IN_FILE, 'two'])
   const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  t.editor.caretTo({ block: 0, offset: 'see Title  now'.length })
+  t.editor.caretTo({ block: 0, offset: 'see Title  now'.length, isInFile: false })
   t.host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'x', bubbles: true, cancelable: true }))
   t.host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'y', bubbles: true, cancelable: true }))
   await t.editor.flush()
@@ -536,5 +537,46 @@ describe('keys beside a link the file does not count', () => {
     const alone = '<p><a href="#x">Title <span data-field="PAGEREF" contenteditable="false">#</span></a></p>'
     expect(await key((t) => [link(t).parentNode!, 0], 'insertText', 'X', alone, '')).toEqual([expect.objectContaining({ offset: sided(0, 0) })])
     expect(await key((t) => [link(t).parentNode!, 1], 'insertText', 'X', alone, '')).toEqual([expect.objectContaining({ offset: sided(0, 1) })])
+  })
+})
+
+describe('a place an edit left counts the file\'s text, and is not converted again', () => {
+  const press = (t: ReturnType<typeof setUp>, type: string, data: string | null = null) => {
+    const event = new InputEvent('beforeinput', { inputType: type, data, bubbles: true, cancelable: true })
+    event.getTargetRanges = () => []      // (not in jsdom)
+    t.host.dispatchEvent(event)
+  }
+
+  it('Enter in a cell after one with such a link, and a key at once: the key goes into the new paragraph', async () => {
+    const t = setUp([`<table><tbody><tr><td>${LINKED}</td><td><p>beside</p></td></tr></tbody></table>`], [`${LINKED_IN_FILE}\x07beside`], 'table')
+    const at = LINKED_IN_FILE.length + 1 + 'bes'.length
+    Range.prototype.getClientRects = () => [] as unknown as DOMRectList      // (not in jsdom)
+    t.select(t.at(0, 'beside', 3), t.at(0, 'beside', 3))
+    press(t, 'insertParagraph')
+    press(t, 'insertText', 'x')
+    await vi.waitFor(() => expect(t.edits.length).toBe(2), 5000)
+    expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', offset: at, endOffset: at, lines: ['', ''] }), expect.objectContaining({ action: 'text', offset: at + 1, text: 'x' })])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  for (const [name, last, text, end] of [
+    ['before its end', LINKED, LINKED_IN_FILE, LINKED_IN_FILE.length],
+    ['at its very end', '<p>see <a href="#x">Title <span data-field="PAGEREF" contenteditable="false">#</span></a></p>', 'see ', fastDocViewSidedOffset(4, 1)],
+  ] as const) it(`a selection to the final section break, such a link in the last paragraph ${name}: all of it goes`, async () => {
+    const t = setUp(['<p>one</p>', last, '<div class="section-break">break</div>'], ['one', text, ''], ['paragraph', 'paragraph', 'other'])
+    t.select(t.at(0, 'one', 1), t.at(2, 'break', 0))
+    press(t, 'deleteContentBackward')
+    await vi.waitFor(() => expect(t.edits.length).toBe(1), 5000)
+    expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 0, offset: 1, endBlock: 1, endOffset: end, lines: [''] })])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('Backspace joins to a paragraph with such a link, and a key at once: the key goes to the join', async () => {
+    const t = setUp([LINKED, '<p>two</p>'], [LINKED_IN_FILE, 'two'])
+    t.select(t.at(1, 'two', 0), t.at(1, 'two', 0))
+    press(t, 'deleteContentBackward')
+    press(t, 'insertText', 'x')
+    await vi.waitFor(() => expect(t.edits.length).toBe(2), 5000)
+    expect(t.edits).toEqual([expect.objectContaining({ action: 'join', block: 0 }), expect.objectContaining({ action: 'text', block: 0, offset: LINKED_IN_FILE.length, text: 'x' })])
   })
 })

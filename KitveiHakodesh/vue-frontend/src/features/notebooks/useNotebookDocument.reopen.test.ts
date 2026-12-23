@@ -145,7 +145,7 @@ describe('the file saved by another program, and an edit over text chosen before
     'Delete': (t) => t.press('deleteContentForward'),
     'Backspace': (t) => t.press('deleteContentBackward'),
     'a cut': (t) => t.editor.cutSelection(),
-    'a word of another spelling': (t) => t.editor.replaceText(0, 0, 2, 'x'),
+    'a word of another spelling': (t) => t.editor.replaceText({ block: 0, offset: 0, isInFile: false }, 2, 'x'),
   }
   for (const [name, act] of Object.entries(deletes)) {
     it(`${name} pressed while the file is being opened again: not made, told once`, async () => {
@@ -216,7 +216,7 @@ describe('the file saved by another program, and an edit over text chosen before
   const late: Record<string, (t: Awaited<ReturnType<typeof open>>) => () => void> = {
     'a format': (t) => { const target = t.editor.captureFormatTarget(); return () => t.editor.applyRunFormat(target, { bold: true }) },
     'a style deleted': (t) => { const target = t.editor.captureFormatTarget(); return () => t.editor.changeOwnStyle(target, 'Own', null) },
-    'a selection put back': (t) => { t.editor.selectAll(); const kept = t.editor.selectionOrCaret()!; return () => { kept.selected!.start = { block: 0, offset: 1 }; t.editor.selectionTo(kept); setTimeout(() => t.press('deleteContentForward'), 20) } },
+    'a selection put back': (t) => { t.editor.selectAll(); const kept = t.editor.selectionOrCaret()!; return () => { kept.selected!.start = { block: 0, offset: 1, isInFile: false }; t.editor.selectionTo(kept); setTimeout(() => t.press('deleteContentForward'), 20) } },
   }
   for (const [name, capture] of Object.entries(late)) it(`${name}, chosen before the file was opened again: not made, told`, async () => {
     const t = await open(name)

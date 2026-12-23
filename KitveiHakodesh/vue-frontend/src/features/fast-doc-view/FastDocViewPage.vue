@@ -95,7 +95,7 @@ import { useReadAloud } from '@/composables/readAloud/useReadAloud'
 import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighlight'
 import { FastDocViewTextChanged, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { BLOCK_ROW, blockNoteReferences, rowBlock } from './fastDocViewEditableParts'
-import { useFastDocViewEditor } from './useFastDocViewEditor'
+import { useFastDocViewEditor, type ShownPlace } from './useFastDocViewEditor'
 import { editorInlineCompletionTarget, noteInlineCompletionTarget, useFastDocViewInlineCompletion } from './useFastDocViewInlineCompletion'
 import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
@@ -678,13 +678,15 @@ async function onSearchStep(direction: 'forward' | 'backward') {
  * match is not inside the viewport (here: below the find bar), and then puts it in the viewport's center.
  */
 let landings = 0
+/** A match's ends count the text drawn in its row. */
+const shownPlaces = ([start, end]: [FindRange['start'], FindRange['end']]): [ShownPlace, ShownPlace] => [{ ...start, isInFile: false }, { ...end, isInFile: false }]
 async function landInEditor(match: FastDocViewMatch) {
   if (!editor || !findReplace) return
   const mine = ++landings
   await drawBlockOf(match)
   const places = await findReplace.matchPlaces(match)
   if (mine !== landings) return                 // a newer landing (the user stepped on)
-  editor.landOnMatch(places)
+  editor.landOnMatch(shownPlaces(places))
   revealInCenterIfOutsideViewport(places)
 }
 /** The notebook find's selection: put on `range`, and with `reveal` brought into view the same way. */
@@ -694,7 +696,7 @@ async function selectFound(range: FindRange, reveal: boolean) {
   if (reveal) await drawBlockOf({ block: range.start.block })
   if (mine !== landings) return
   const places: [FindRange['start'], FindRange['end']] = [range.start, range.end]
-  editor.landOnMatch(places)
+  editor.landOnMatch(shownPlaces(places))
   if (reveal) revealInCenterIfOutsideViewport(places)
 }
 /** The block not drawn: brought into the view first (the Pages view through its block lookup), to be measured then. */
@@ -1784,7 +1786,7 @@ useEventListener(editingHost, 'keydown', (event: KeyboardEvent) => {
  */
 async function goToNote(kind: FastDocViewNoteKind, forward: boolean) {
   if (!editor) return
-  const from = editor.caretOrLast() ?? { block: forward ? -1 : fastDocument.blockCount.value, offset: 0 }
+  const from = editor.caretOrLast() ?? { block: forward ? -1 : fastDocument.blockCount.value, offset: 0, isInFile: true as const }
   editingHost.value?.focus({ preventScroll: true })     // a menu pressed may have taken it: the caret lands in the text
   if (from.block >= 0 && editor.caretToNoteReferenceInRow(from, kind, forward)) return
   const block = await noteBlockOf(kind, from.block, forward)
