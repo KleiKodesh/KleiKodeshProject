@@ -258,6 +258,16 @@ describe('a link the file does not count, its page number drawn as a field', () 
     expect([number.copyEnd(4, 0, true), number.copyEnd(4, 1, true)]).toEqual([{ offset: 4, isPastNested: false }, { offset: 4, isPastNested: true }])
     expect(alignDrawing(drawn('<p>old text</p>'), 'new text').copyEnd(3, 0, false)).toBeNull()
   })
+  it('is one piece with a page break in it, which the page draws between two halves of it', () => {
+    const cut = (inside: string) => alignDrawing(drawn(`<p>see ${inside} now</p>`), 'see  now')
+    const BREAK = '<span class="page-break" contenteditable="false" data-paged-in-link=""></span>', ON = 'data-paged-link-goes-on=""'
+    for (const inside of [`<a href="#x">ab</a>${BREAK}<span class="paged-mark-line">\u200B</span><a href="#x" ${ON}>cd</a>`, `<a href="#x">abcd</a>${BREAK}`, `${BREAK}<a href="#x" ${ON}>abcd</a>`]) {
+      const at = cut(inside)
+      expect([at.placeAt(4, 0), at.placeAt(6, 0), at.placeAt(9, 0), at.placeAt(13, 0), at.hasLinkIn(4, 9), at.hasLinkIn(4, 6)]).toEqual([4, null, 4, 8, true, false])
+    }
+    // the text of a link the file counts is lined up as plain text, the break too
+    expect(alignDrawing(drawn(`<p>see <a href="#x">ab</a>${BREAK}<a href="#x" ${ON}>cd</a> now</p>`), 'see ab\ncd now').placeAt(8, 0)).toBe(8)
+  })
   it('reads as the file\'s text only without it, cell by cell', () => {
     expect([readsAs(readDrawing(drawn(`<p>see ${CODED} now</p>`)), 'see  now'), readsAs(readDrawing(drawn('<p>see <a href="#x">it</a></p>')), 'see it'), readsAs(readDrawing(drawn('<p></p>')), '')]).toEqual([false, true, true])
     const table = drawn('<table><tbody><tr><td><p>ab</p><p>c</p></td><td><p></p></td></tr></tbody></table>')
