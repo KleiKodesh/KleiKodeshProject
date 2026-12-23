@@ -914,7 +914,7 @@ public sealed partial class FastDocViewOpenDocuments
                     : FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms keepOriginal={(System.Diagnostics.Stopwatch.GetTimestamp() - copyStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:0.0}ms"));
         }
         if (args.Action == "revert") Close(args.DocumentId);
-        if (LogsEditTimings && args.Action is "replacePlain" or "replaceEach" or "undo" or "redo")
+        if (LogsEditTimings && args.Action is "replacePlain" or "replaceEach" or "undo" or "redo" or "split" or "join" or "replace")
             Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service {args.Action}: total={total.Elapsed.TotalMilliseconds:0.0}ms lockWait={waited:0.0}ms {LastStagesOf(args.DocumentId)}"));
         return edited;
     }

@@ -89,6 +89,7 @@ export function installMeter() {
       return { failed: run.t0 ? 'the result was not shown as in the calibration round' : 'the event did not reach the page', want: run.want, seen: meter.signature() }
     }
     const shownAt = run.t0 + run.shown
+    performance.mark('CS key', { startTime: run.t0 }); performance.mark('CS shown', { startTime: shownAt })
     // idle for 120 ms: what the command still does after its result is shown is in the longest frame too
     let since = performance.now()
     while (performance.now() - since < 120 && performance.now() < end) { await pause(20); if (!meter.idle()) since = performance.now() }
@@ -109,6 +110,28 @@ export function installMeter() {
       long: long && { at: long.startTime - run.t0, ms: long.duration, layout: long.styleAndLayoutStart ? long.startTime + long.duration - long.styleAndLayoutStart : 0,
         scripts: (long.scripts ?? []).slice(0, 4).map((s) => `${s.invoker}|${s.sourceFunctionName} ${Math.round(s.duration)}ms (layout ${Math.round(s.forcedStyleAndLayoutDuration)})`) },
     }
+  }
+}
+
+/** One Chromium trace (timeline, scripts by function, user timings) over `work`, written to `file`: where a command's time goes, stage by stage. */
+export async function traced(page, file, work) {
+  const { default: fs } = await import('node:fs')
+  let session = await page.context().newCDPSession(page)
+  const start = () => session.send('Tracing.start', { transferMode: 'ReturnAsStream', traceConfig: { recordMode: 'recordUntilFull', traceBufferSizeInKb: 800_000, includedCategories: [
+    'devtools.timeline', 'disabled-by-default-devtools.timeline', 'blink.user_timing', 'loading', 'v8.execute', 'disabled-by-default-v8.cpu_profiler'] } })
+  try { await start() } catch (error) { console.log(`trace on the page: ${error.message}; on the browser`); session = await page.context().browser().newBrowserCDPSession(); await start() }
+  try { await work() } finally {
+    const done = new Promise((resolve) => session.once('Tracing.tracingComplete', resolve))
+    await session.send('Tracing.end')
+    const { stream } = await done
+    const out = fs.openSync(file, 'w')
+    for (;;) {
+      const part = await session.send('IO.read', { handle: stream })
+      fs.writeSync(out, part.base64Encoded ? Buffer.from(part.data, 'base64') : part.data)
+      if (part.eof) break
+    }
+    fs.closeSync(out)
+    await session.send('IO.close', { handle: stream })
   }
 }
 

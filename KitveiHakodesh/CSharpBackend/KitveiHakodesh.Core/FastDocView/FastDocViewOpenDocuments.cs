@@ -410,14 +410,19 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         });
 
     /// <summary>Int32 little-endian per known block: the estimated text length (index-time data, no file access).</summary>
-    public byte[] Weights(string documentId) =>
-        Use(documentId, document =>
+    public byte[] Weights(string documentId)
+    {
+        var asked = System.Diagnostics.Stopwatch.StartNew();
+        return Use(documentId, document =>
         {
+            double waited = asked.Elapsed.TotalMilliseconds;
             int[] lengths = document.EstimatedTextLengths();
             var bytes = new byte[lengths.Length * 4];
             Buffer.BlockCopy(lengths, 0, bytes, 0, bytes.Length);
+            Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service weights: lockWait={waited:0.0}ms held={asked.Elapsed.TotalMilliseconds - waited:0.0}ms"));
             return bytes;
         });
+    }
 
     /// <summary>Builds up to <paramref name="blocks"/> more of the index, stopping once
     /// <see cref="ScanTimeBudget"/> is spent; renders nothing, returns only counts. The page calls

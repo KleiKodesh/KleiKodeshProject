@@ -19,7 +19,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { chromium } from 'playwright'
-import { HEADINGS, LINES, PARAGRAPHS, PLACES, TABLE_ROWS, WORD, installMeter, kindOf, summary, textOf, timeCommand } from './command-speed-meter.mjs'
+import { traced, HEADINGS, LINES, PARAGRAPHS, PLACES, TABLE_ROWS, WORD, installMeter, kindOf, summary, textOf, timeCommand } from './command-speed-meter.mjs'
 
 const [part, monacoDir, output] = process.argv.slice(2)
 const base = PLACES[part.split('-')[1]]
@@ -133,11 +133,13 @@ try {
         window.editor.setSelection(at)       // on the match, so one press replaces it (findModel.ts replace)
         controller.getState().change({ searchString: text, replaceString: 'other words', isReplaceRevealed: true }, false)
       }, textOf(base).slice(0, textOf(base).indexOf(WORD) + WORD.length))
-      const timed = await timeCommand({
+      const how2 = {
         page, type: 'keydown', firstFrame: how.firstFrame, undoable: how.undoable, cleanup: how.cleanup,
         select: async () => { if (how.scrolls) await show(line); await select(scope); if (how.find) await find() },
         prepare: async () => () => page.keyboard.press(key), beforeUndo: () => page.evaluate(() => window.editor.focus()),
-      })
+      }
+      const timed = await timeCommand(how2)
+      if (name === 'enter' && scope === 'caret') await traced(page, path.join(process.env.GITHUB_WORKSPACE ?? path.dirname(output), 'monaco-enter.trace.json'), () => timeCommand(how2)).catch((error) => console.log(`trace: ${error.message}`))
       for (const action of ['do', 'undo', 'redo']) {
         if (!timed[action].length) continue
         results[`${name}|${scope}|${action}`] = summary(timed[action])

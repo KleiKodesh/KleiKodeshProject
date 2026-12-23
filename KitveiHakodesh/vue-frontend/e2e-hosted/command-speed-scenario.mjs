@@ -17,7 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { writeDocxParts } from './notebook-scenario.mjs'
 import { logProfile } from './replace-speed-scenario.mjs'
-import { HEADINGS, LINES, LIST_AT, PARAGRAPHS, PLACES, ROUNDS, TABLE_AT, TABLE_ROWS, WORD, installMeter, kindOf, rounded, summary, textOf, timeCommand } from './command-speed-meter.mjs'
+import { traced, HEADINGS, LINES, LIST_AT, PARAGRAPHS, PLACES, ROUNDS, TABLE_AT, TABLE_ROWS, WORD, installMeter, kindOf, rounded, summary, textOf, timeCommand } from './command-speed-meter.mjs'
 
 const HEADING_TEXT = (i) => `כותרת ${i}`
 
@@ -562,6 +562,8 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
     for (const one of over) if (one.excess > 17 && one.excess > (worstOf.get(one.command.id)?.excess ?? 0)) worstOf.set(one.command.id, one)
     const session = await page.context().newCDPSession(page)
     const chosen = [...worstOf.values()].sort((a, b) => b.excess - a.excess).slice(0, 12)
+    for (const { command, scope, how } of over.filter((one, i) => over.findIndex((other) => other.command === one.command && other.scope === one.scope) === i))
+      await traced(page, path.join(artifacts, `${part}-${command.id.replace(/\W+/g, '-')}-${scope}.trace.json`), () => run(command, scope, 5, how)).catch((error) => log(`trace of ${command.id}: ${error.message}`))
     for (const { command, scope, how } of chosen) {
       await session.send('Profiler.enable')
       await session.send('Profiler.setSamplingInterval', { interval: 200 })
