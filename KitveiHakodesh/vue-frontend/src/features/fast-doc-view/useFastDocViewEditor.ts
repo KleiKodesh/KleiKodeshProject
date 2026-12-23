@@ -2393,7 +2393,7 @@ export function useFastDocViewEditor(options: {
   // An IME composes in the DOM: inside one known paragraph it is typing like any other; elsewhere (a virtual selection
   // too) the finished text is one service edit over the range it started on (checked against the text shown before it
   // began), and the DOM it changed is drawn from the file again.
-  let compositionStart: { places: [Place, Place] | null; selected: VirtualSelection | null; shown?: string; format?: NonNullable<typeof caretFormat> } | null = null
+  let compositionStart: { places: [Place, Place] | null; selected: VirtualSelection | null; shown?: string; drawn?: DrawnText; format?: NonNullable<typeof caretFormat> } | null = null
   function onCompositionStart() {
     userActs++
     // the caret's row lost the page's typing (a relayout drew the copy): the IME is not composed into that stale row's
@@ -2413,7 +2413,7 @@ export function useFastDocViewEditor(options: {
     if (pending) {
       sendTyping()
       const element = blockElement(places![0].block)
-      compositionStart = { places: places!, selected: null, shown: element ? domText(element) : undefined, format: pending }
+      compositionStart = { places: places!, selected: null, shown: element ? domText(element) : undefined, drawn: drawnWithParts(element), format: pending }
       return
     }
     if (!virtual && typeInPage('insertCompositionText', '', places?.[0] ?? null, places?.[1] ?? null)) {
@@ -2422,9 +2422,12 @@ export function useFastDocViewEditor(options: {
       return
     }
     const element = places && places[0].block === places[1].block ? blockElement(places[0].block) : null
-    compositionStart = { places, selected: virtual, shown: element ? domText(element) : undefined }
+    compositionStart = { places, selected: virtual, shown: element ? domText(element) : undefined, drawn: drawnWithParts(element) }
     virtual = null
   }
+  /** The drawing before an IME changes it, where it may hold what the file's text does not count: its places are read from it when the text is put in. */
+  const drawnWithParts = (element: Element | null) => element && (hasFieldPart(element) || element.querySelector('a')) ? readDrawing(element) : undefined
+
   function onCompositionEnd(event: CompositionEvent) {
     if (composing.value) {
       composing.value = false
@@ -2445,8 +2448,13 @@ export function useFastDocViewEditor(options: {
       if (!range) return null
       const [start, end] = range
       if (started.format) caretFormat = null
-      try { return await replace(start, end, event.data, started.selected ? undefined : started.shown, started.format ? caretFormatFields(started.format) : undefined) }
-      finally {
+      try {
+        // beside a link or field the file's text does not count: at the caret's side of it
+        const text = started.drawn && !started.selected && start.block === end.block ? await session.paragraphText(start.block) : null
+        const inFile = text === null ? null : [placeInKnown(start, started.drawn!, text), placeInKnown(end, started.drawn!, text)]
+        if (inFile?.[0] && inFile[1]) return await replace(inFile[0], inFile[1], event.data, undefined, started.format ? caretFormatFields(started.format) : undefined)
+        return await replace(start, end, event.data, started.selected ? undefined : started.shown, started.format ? caretFormatFields(started.format) : undefined)
+      } finally {
         const changed: number[] = []
         for (let index = start.block; index <= Math.min(end.block, start.block + 100); index++) changed.push(index)
         fastDocument.refetchBlocks(changed)

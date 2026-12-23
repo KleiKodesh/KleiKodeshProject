@@ -519,6 +519,19 @@ describe('keys beside a link the file does not count', () => {
     expect(await key(before, 'insertText', 'X', page)).toEqual([expect.objectContaining({ offset: sided(2, 0) })])
     expect(await key(after, 'insertText', 'X', page)).toEqual([expect.objectContaining({ offset: sided(2, 1) })])
   })
+  it('composed with an input method on the caret\'s side', async () => {
+    for (const [place, nested] of [[before, 0], [after, 1]] as const) {
+      const t = setUp(['<p>ab<a href="#x">Title <span data-field="PAGEREF" contenteditable="false">#</span></a>cd</p>'], ['abcd'])
+      const at = place(t)
+      t.select(at, at)
+      t.host.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      ;(at[0] as Text).insertData(at[1], 'XY')      // the browser draws it as it is composed
+      t.host.dispatchEvent(new CompositionEvent('compositionend', { data: 'XY', bubbles: true }))
+      await t.settled()
+      expect(t.edits).toEqual([expect.objectContaining({ action: 'text', offset: sided(2, nested), length: 0, text: 'XY' })])
+      t.host.remove()
+    }
+  })
   it('alone in its paragraph', async () => {
     const alone = '<p><a href="#x">Title <span data-field="PAGEREF" contenteditable="false">#</span></a></p>'
     expect(await key((t) => [link(t).parentNode!, 0], 'insertText', 'X', alone, '')).toEqual([expect.objectContaining({ offset: sided(0, 0) })])
