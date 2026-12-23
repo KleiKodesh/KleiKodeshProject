@@ -506,7 +506,7 @@ const firstText = (page, selector) => page.evaluate((sel) => {
 async function bookIdOf(page, title) {
   const r = await call(page, 'catalogSearch', { query: title, categoryIds: [], firstRows: 1 })
   const id = r.r.firstRows?.[0]?.bookId
-  if (!id) throw new Error(`no book for ${title}`)
+  if (!id) throw new Error(`no book for ${title}: ${JSON.stringify(r.r.catalog ?? r.r).slice(0, 300)}`)
   return id
 }
 
@@ -649,7 +649,8 @@ async function bookScrollSession(side) {
   }
   try {
     await openRoute(page, '/', HOME_BOX.inputSelector)
-    const id = await bookIdOf(page, BOOKS[0])
+    // (a first start builds the catalog's index: no book is found before it is there)
+    const id = await waitFor('the catalog index', () => bookIdOf(page, BOOKS[0]), 600_000, 1000)
     await page.evaluate(([bookId, title]) => window.__khTest.tabStore.openTab({ route: '/book-view', title, bookId }), [id, BOOKS[0]])
     await waitDrawn(page, BOOK_LINE)
     await sleep(1500)
