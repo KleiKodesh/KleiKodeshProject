@@ -908,8 +908,8 @@ public sealed partial class FastDocViewOpenDocuments
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext());
                     caret = args.Block;
                     break;
-                case "undo": caret = StepThrough(args.Steps, docx.Undo, out undone); break;
-                case "redo": caret = StepThrough(args.Steps, docx.Redo, out undone); break;
+                case "undo": caret = StepThrough(docx, args.Steps, docx.Undo, out undone); break;
+                case "redo": caret = StepThrough(docx, args.Steps, docx.Redo, out undone); break;
                 case "flush": flushed = docx; break;      // written to the disk below, outside the document's lock
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
             }
@@ -979,16 +979,24 @@ public sealed partial class FastDocViewOpenDocuments
     private delegate int? UndoStep(out DocxUndoneChange? change);
 
     /// <summary>Undoes or redoes <paramref name="steps"/> steps, what they changed in <paramref name="undone"/> (null: nothing); the last one's block, -1 when there was none.</summary>
-    private static int StepThrough(int steps, UndoStep step, out DocxUndoneChange? undone)
+    private static int StepThrough(DocxWindowedDocument docx, int steps, UndoStep step, out DocxUndoneChange? undone)
     {
         DocxUndoneChange? all = null;
         int caret = Made() ?? -1;
         for (int done = 1; done < steps && caret >= 0; done++)
         {
             int? next;
-            // the steps before are made: the page is told of them (it draws the document again), the failure is logged
+            int countBefore = docx.BlockCount;
+            // the steps before are made: the page is told of them, the failure is logged. The step that failed may have changed the body
+            // before it did (the index after it could not be made), so the whole document is drawn again
             try { next = Made(); }
-            catch (Exception exception) { HandledErrorLog.Report("Undoing several steps", exception); break; }
+            catch (Exception exception)
+            {
+                HandledErrorLog.Report("Undoing several steps", exception);
+                var whole = new DocxUndoneChange([new DocxBlocksChange(0, Math.Max(0, countBefore - 1), Math.Max(0, docx.BlockCount - 1)) { IsWhole = true }], []);
+                all = all?.Then(whole) ?? whole;
+                break;
+            }
             if (next is null) break;
             caret = next.Value;
         }
