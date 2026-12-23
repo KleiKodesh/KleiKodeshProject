@@ -1110,20 +1110,24 @@ public sealed partial class FastDocViewOpenDocuments
         });
         if (path is null) return new FastDocViewSaveResult { ChangedOutside = true };
         if (path.Length == 0) return new FastDocViewSaveResult { ChangedOutside = true, CannotOverwrite = true };
-        Close(args.DocumentId);
-        FastDocViewSummary summary = Open(path);
         bool kept = false;
-        if (history is not null)
+        try
         {
-            // Undo goes on across the save (VS Code): the saved file's copy takes the history over when it holds the same body.
-            try
+            Close(args.DocumentId);
+            FastDocViewSummary summary = Open(path);
+            if (history is not null)
             {
-                Use(summary.DocumentId, document => { Editable(document).AdoptEditHistory(history); return 0; });
-                kept = true;
+                // Undo goes on across the save (VS Code): the saved file's copy takes the history over when it holds the same body.
+                try
+                {
+                    Use(summary.DocumentId, document => { Editable(document).AdoptEditHistory(history); return 0; });
+                    kept = true;
+                }
+                catch (DocxEditRefusedException) { kept = false; }       // reported to the page: HistoryKept false
             }
-            catch (DocxEditRefusedException) { kept = false; }       // reported to the page: HistoryKept false
+            return new FastDocViewSaveResult { Summary = summary, HistoryKept = kept };
         }
-        return new FastDocViewSaveResult { Summary = summary, HistoryKept = kept };
+        finally { if (!kept) history?.Dispose(); }       // no copy took it (the saved file did not open): its file goes
     }
 
     /// <summary>
