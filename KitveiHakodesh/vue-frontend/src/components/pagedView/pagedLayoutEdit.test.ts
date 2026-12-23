@@ -41,6 +41,8 @@ function setUp(paragraphs: Paragraph[], pagesPerPass?: number) {
   const measurer = {
     measured: new Array(6).fill(0) as number[],
     measuredColumns: new Array(6).fill(0) as number[],
+    /** An edit drops the table laid out for the passes in it; this measurer holds none. */
+    forgetTable(): void {},
     measure(geometry: { bodyHeight: number } | undefined, _sections: unknown, start: PageStart, items: { index: number; html: string }[], isEnd: boolean): MeasuredPass {
       calls.push({ from: start.block, end: items.length > 0 ? items[items.length - 1]!.index + 1 : start.block })
       const starts: PageStart[] = [{ block: start.block, offset: 0, y0: 0 }]

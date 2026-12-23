@@ -236,6 +236,7 @@
         "DeleteNote": "Delete note",
         "InsertTable": "Insert table",
         "Table": "Table change",
+        "PageSetup": "Page setup",
         "Columns": "Columns"
       }
     },

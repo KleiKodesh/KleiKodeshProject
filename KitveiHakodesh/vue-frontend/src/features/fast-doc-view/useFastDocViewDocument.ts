@@ -324,7 +324,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       if (count < blockCount.value) cache.splice(count, blockCount.value - 1, count - 1, withIndex)
       blockCount.value = count
       refetchVersion.value++
-      blocksChanged(0, countBefore - 1, count - 1)
+      blocksChanged(0, countBefore - 1, count - 1, false, false, undefined, change.pageSetup === true)
     } else if (change.origin === origin) {
       // only an edit drawn since the last redraw from the file is counted back (a redraw already dropped the others)
       const structural = !(change.newLast === change.oldLast && change.first === change.oldLast)
