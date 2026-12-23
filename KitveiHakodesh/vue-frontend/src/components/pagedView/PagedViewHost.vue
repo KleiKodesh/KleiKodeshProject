@@ -551,7 +551,7 @@ defineExpose({
   },
   /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */
   hostElement: () => host.value,
-  state: () => view.value?.state(),
+  state: () => view.value && { ...view.value.state(), idleSteps: view.value.idleSteps },
   /**
    * Brings a point of the shown pages (its screen rectangle, e.g. a bookmarked word) to the top of the view: moved there along
    * the rows, or, one page at a time, the page turned to it. `gap`: the space kept above it (CSS px).
