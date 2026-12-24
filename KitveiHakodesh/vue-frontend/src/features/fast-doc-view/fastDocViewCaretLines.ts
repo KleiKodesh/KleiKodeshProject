@@ -3,7 +3,7 @@
  * whole and the blocks after its end too, hidden beside it (pagedFlow.ts), and the browser's caret goes into those: a move
  * over a page's edge is made from the drawn lines here, as VS Code moves by view lines (cursorMoveOperations.ts vertical).
  */
-import { FAST_DOC_VIEW_BREAK_SELECTOR, PAGE_LAST_MARK_LINE, PAGE_MARK_LINE_CLASS } from './fastDocViewEditableParts'
+import { FAST_DOC_VIEW_BREAK_SELECTOR, PAGE_BREAK_JOINED_SELECTOR, PAGE_LAST_MARK_LINE, PAGE_MARK_LINE_CLASS } from './fastDocViewEditableParts'
 import { nextCharLength, prevCharLength } from './fastDocViewGraphemes'
 
 const PARAGRAPHS = 'p, h1, h2, h3, h4, h5, h6'
@@ -20,6 +20,12 @@ export function caretBox(node: Node, offset: number): DOMRect | null {
   range.setStart(node, offset)
   const own = range.getClientRects()[0]
   if (own) return own.width || own.height ? own : null
+  // before a break the pages hide: the place after it
+  const hidden = node.nodeType === Node.ELEMENT_NODE && node.childNodes[offset]
+  if (hidden && hidden.nodeType === Node.ELEMENT_NODE && (hidden as Element).matches(PAGE_BREAK_JOINED_SELECTOR)) {
+    const text = textsFrom(elementOf(node)!, hidden, true).next().value
+    if (text) return caretBox(text, 0)
+  }
   const paragraph = elementOf(node)?.closest(PARAGRAPHS)
   // beside a break: the line a page draws for the paragraph's mark
   const marked = (node.nodeType === Node.TEXT_NODE ? [node.previousSibling] : [node.childNodes[offset - 1], node.childNodes[offset]])
@@ -29,10 +35,9 @@ export function caretBox(node: Node, offset: number): DOMRect | null {
   return new DOMRect(isRtl(paragraph) ? rect.right : rect.left, rect.top, 0, rect.height)
 }
 
-/** Two boxes on one drawn line (the column of a page they are in told apart by the paragraph's own boxes). */
-export function isSameLine(a: DOMRect, b: DOMRect, paragraph: Element): boolean {
+/** Two boxes on one drawn line (the column of a page they are in told apart by the paragraph's own boxes, `parts`). */
+export function isSameLine(a: DOMRect, b: DOMRect, paragraph: Element, parts: readonly DOMRect[] = [...paragraph.getClientRects()]): boolean {
   if (Math.abs(a.top + a.bottom - b.top - b.bottom) / 2 > Math.max(a.height, b.height) / 2) return false
-  const parts = [...paragraph.getClientRects()]
   const partOf = (box: DOMRect) => parts.findIndex((part) => box.left >= part.left - 2 && box.left <= part.right + 2 && box.top >= part.top - 2 && box.top <= part.bottom + 2)
   return parts.length < 2 || partOf(a) === partOf(b)
 }
@@ -52,35 +57,70 @@ export function markLinePlace(paragraph: Element): [Node, number] | null {
   return [line.parentNode!, [...line.parentNode!.childNodes].indexOf(line) + 1]
 }
 
-/** The caret positions of `paragraph` after (before) one in it, a character (grapheme) at a time, its mark's line last. */
-function* positionsFrom(paragraph: Element, node: Node, offset: number, forward: boolean): Generator<[Node, number]> {
-  const mark = markLinePlace(paragraph)
-  const range = mark && paragraph.ownerDocument.createRange()
-  range?.setStart(...mark!)
-  const isBeforeMark = range?.comparePoint(node, offset) === -1
-  yield* textPositionsFrom(paragraph, node, offset, forward)
-  if (mark && forward && isBeforeMark) yield mark
-}
-function* textPositionsFrom(paragraph: Element, node: Node, offset: number, forward: boolean): Generator<[Text, number]> {
-  function* inText(text: Text, from: number): Generator<[Text, number]> {
-    let at = from
-    while (forward ? at < text.data.length : at > 0) {
-      at += forward ? Math.max(1, nextCharLength(text.data, at)) : -Math.max(1, prevCharLength(text.data, at))
-      yield [text, at]
-    }
-  }
+/** The texts of `paragraph` from a position in it on (backward: before it), each with the offset it is entered at. */
+function* textsFromPosition(paragraph: Element, node: Node, offset: number, forward: boolean): Generator<[Text, number]> {
+  const isTyped = (one: Node) => one.nodeType === Node.TEXT_NODE && !one.parentElement?.closest('[contenteditable="false"]')
+  const enter = (text: Text): [Text, number] => [text, forward ? 0 : text.data.length]
   let from = node
-  if (node.nodeType === Node.TEXT_NODE) yield* inText(node as Text, offset)
+  if (node.nodeType === Node.TEXT_NODE) yield [node as Text, offset]
   // between nodes: walked from the node the place is before
-  else if (node.childNodes[offset]) from = node.childNodes[offset]!
+  else if (node.childNodes[offset]) { from = node.childNodes[offset]!; if (forward && isTyped(from)) yield enter(from as Text) }
   else if (forward) return
-  else { let last: Node = node; while (last.lastChild) last = last.lastChild; from = last; if (last.nodeType === Node.TEXT_NODE && last !== node && !last.parentElement?.closest('[contenteditable="false"]')) yield* inText(last as Text, (last as Text).data.length) }
-  if (forward && from !== node && from.nodeType === Node.TEXT_NODE) yield* inText(from as Text, 0)
-  for (const text of textsFrom(paragraph, from, forward)) {
-    const edge = forward ? 0 : text.data.length
-    yield [text, edge]
-    yield* inText(text, edge)
+  else { while (from.lastChild) from = from.lastChild; if (from !== node && isTyped(from)) yield enter(from as Text) }
+  for (const text of textsFrom(paragraph, from, forward)) yield enter(text)
+}
+
+/** The next caret place (grapheme) of `data` after `at`, and the one at or before it. */
+const placeAfter = (data: string, at: number) => Math.min(data.length, at + Math.max(1, nextCharLength(data, at)))
+function placeAtOrBefore(data: string, at: number): number {
+  if (at <= 0 || at >= data.length) return Math.max(0, Math.min(at, data.length))
+  const before = at - Math.max(1, prevCharLength(data, at))
+  return placeAfter(data, before) === at ? at : before
+}
+
+/**
+ * How far the drawn line goes on in `text` from the place `from` on it: the last place on it and the first one off it (null:
+ * the text ends on the line). By steps that double, then by halving: a line is a run of the text's places, so a few boxes tell.
+ */
+function lineEdge(text: Text, from: number, forward: boolean, isOn: (text: Text, at: number) => boolean): { on: number; off: number | null } {
+  const data = text.data, end = forward ? data.length : 0
+  let on = from, off: number | null = null
+  for (let step = 32; on !== end && off === null; step *= 2) {
+    const to = forward ? Math.max(placeAfter(data, on), placeAtOrBefore(data, on + step)) : placeAtOrBefore(data, on - step)
+    if (isOn(text, to)) on = to
+    else off = to
   }
+  while (off !== null) {
+    const low = Math.min(on, off), middle = Math.max(placeAfter(data, low), placeAtOrBefore(data, (on + off) >> 1))
+    if (middle >= Math.max(on, off)) break
+    if (isOn(text, middle)) on = middle
+    else off = middle
+  }
+  return { on, off }
+}
+
+/**
+ * The drawn line `line` from a position on it to its end (start): the parts of the texts on it, and the first position off it, if any.
+ * The place of a paragraph's mark after its last break is a position too, the last one.
+ */
+function lineFrom(paragraph: Element, node: Node, offset: number, forward: boolean, line: DOMRect, parts: readonly DOMRect[]) {
+  // (a place without a box, in what is not drawn, is no line's: passed over)
+  const isOn = (one: Node, at: number) => { const box = drawnCaretBox(one, at, parts); return !box || isSameLine(line, box, paragraph, parts) }
+  const texts: { text: Text; from: number; to: number }[] = []
+  let isFirst = node.nodeType === Node.TEXT_NODE
+  for (const [text, from] of textsFromPosition(paragraph, node, offset, forward)) {
+    if (!isFirst && !isOn(text, from)) return { texts, off: { node: text as Node, offset: from } }
+    isFirst = false
+    const { on, off } = lineEdge(text, from, forward, isOn)
+    texts.push({ text, from: Math.min(from, on), to: Math.max(from, on) })
+    if (off !== null) return { texts, off: { node: text as Node, offset: off } }
+  }
+  const mark = forward ? markLinePlace(paragraph) : null
+  if (!mark) return { texts, off: null }
+  const range = paragraph.ownerDocument.createRange()
+  range.setStart(...mark)
+  if (range.comparePoint(node, offset) !== -1) return { texts, off: null }
+  return isOn(...mark) ? { texts, off: null, mark } : { texts, off: { node: mark[0], offset: mark[1] } }
 }
 
 /** The text that goes on right after the text node `node`, or null: a line or page break, or nothing, comes first. */
@@ -98,7 +138,7 @@ function textRightAfter(paragraph: Element, node: Node): Text | null {
  * The box the browser draws the caret of a position in. Where a line wraps, one position is the end of a line and the start
  * of the next; a range's box is the first, a caret put there is drawn at the second.
  */
-export function drawnCaretBox(node: Node, offset: number): DOMRect | null {
+export function drawnCaretBox(node: Node, offset: number, parts?: readonly DOMRect[]): DOMRect | null {
   const box = caretBox(node, offset)
   const paragraph = paragraphOf(node)
   if (!box || !paragraph || node.nodeType !== Node.TEXT_NODE) return box
@@ -110,7 +150,7 @@ export function drawnCaretBox(node: Node, offset: number): DOMRect | null {
   range.setEnd(text, Math.min(text.data.length, at + Math.max(1, nextCharLength(text.data, at))))
   const next = range.getClientRects()[0]
   // (a line break's own character has no box on the line after it)
-  if (!next?.height || !next.width || isSameLine(box, next, paragraph)) return box
+  if (!next?.height || !next.width || isSameLine(box, next, paragraph, parts)) return box
   return new DOMRect(isRtl(paragraph) ? next.right : next.left, next.top, 0, next.height)
 }
 
@@ -120,14 +160,24 @@ export function drawnCaretBox(node: Node, offset: number): DOMRect | null {
  */
 export function hasLineBeside(node: Node, line: DOMRect, page: DOMRect, down: boolean): boolean {
   const paragraph = paragraphOf(node)
-  // (a break leaves the rest of the page empty inside the paragraph's box)
-  if (paragraph?.querySelector(FAST_DOC_VIEW_BREAK_SELECTOR)) return false
   const parts = [...paragraph?.getClientRects() ?? []]
-  const part = parts.find((rect) => line.left >= rect.left - 2 && line.left <= rect.right + 2 && line.top >= rect.top - 2 && line.bottom <= rect.bottom + 2)
+  const isIn = (rect: DOMRect, box: DOMRect) => box.left >= rect.left - 2 && box.left <= rect.right + 2 && box.top >= rect.top - 2 && box.bottom <= rect.bottom + 2
+  const part = parts.find((rect) => isIn(rect, line))
   if (!paragraph || !part) return false
   // a part that goes on to the next page may end with a line's room or two left empty (widow control)
   const room = (down && part !== parts.at(-1) ? 2 : 1) * Math.max(2 * line.height, parseFloat(paragraph.ownerDocument.defaultView!.getComputedStyle(paragraph).lineHeight) || 0)
-  return down ? Math.min(part.bottom, page.bottom) - line.bottom > room : line.top - Math.max(part.top, page.top) > room
+  let end = down ? Math.min(part.bottom, page.bottom) : Math.max(part.top, page.top)
+  // a break in this part ends its lines there: it leaves the rest of the page empty inside the paragraph's box. The break that ends
+  // the part itself stands at the next one's top (pagedFlow.ts, break-before: column): the last line is not known from here
+  const onward = down ? parts[parts.indexOf(part) + 1] : undefined
+  for (const mark of paragraph.querySelectorAll(FAST_DOC_VIEW_BREAK_SELECTOR)) {
+    const box = mark.getClientRects()[0]
+    if (box && onward && isIn(onward, box) && box.top <= onward.top + 2) return false
+    if (!box || !isIn(part, box)) continue
+    if (down && box.top >= line.top + line.height / 2) end = Math.min(end, box.top)
+    else if (!down && box.bottom <= line.top + line.height / 2) end = Math.max(end, box.bottom)
+  }
+  return down ? end - line.bottom > room : line.top - end > room
 }
 
 /**
@@ -152,27 +202,54 @@ export function shownTextEdge(root: HTMLElement, page: DOMRect, down: boolean): 
 export function positionOffLine(node: Node, offset: number, line: DOMRect, down: boolean): { node: Node; offset: number } | null {
   const paragraph = paragraphOf(node)
   if (!paragraph) return null
-  const own = drawnCaretBox(node, offset)
-  if (own && down && !isSameLine(line, own, paragraph)) return { node, offset }
-  for (const [text, at] of positionsFrom(paragraph, node, offset, down)) {
-    const box = drawnCaretBox(text, at)
-    if (box && !isSameLine(line, box, paragraph)) return { node: text, offset: at }
-  }
-  return null
+  const parts = [...paragraph.getClientRects()]
+  const own = drawnCaretBox(node, offset, parts)
+  if (own && down && !isSameLine(line, own, paragraph, parts)) return { node, offset }
+  return lineFrom(paragraph, node, offset, down, line, parts).off
 }
 
-/** The position nearest to `x` on the line of the position given. */
+/**
+ * The position nearest to `x` on the line of the position given. Found from the boxes of parts of the line, halved: a line may
+ * hold text of both directions, so the places are not in order across, but the halves' boxes tell which holds `x`.
+ * (LibreOffice asks the frame's line for the place at a point, itrcrsr.cxx SwTextCursor::GetModelPositionForViewPoint, portion by portion.)
+ */
 export function nearestOnLine(node: Node, offset: number, x: number): { node: Node; offset: number } {
   const paragraph = paragraphOf(node)
-  const line = drawnCaretBox(node, offset)
+  const parts = [...paragraph?.getClientRects() ?? []]
+  const line = drawnCaretBox(node, offset, parts)
   let best = { node, offset }
   if (!paragraph || !line) return best
   let distance = Math.abs(line.left - x)
-  for (const forward of [true, false]) for (const [text, at] of positionsFrom(paragraph, node, offset, forward)) {
-    const box = drawnCaretBox(text, at)
-    if (!box) continue
-    if (!isSameLine(line, box, paragraph)) break
-    if (Math.abs(box.left - x) < distance) { distance = Math.abs(box.left - x); best = { node: text, offset: at } }
+  const consider = (one: Node, at: number) => {
+    const box = drawnCaretBox(one, at, parts)
+    if (box && Math.abs(box.left - x) < distance && isSameLine(line, box, paragraph, parts)) { distance = Math.abs(box.left - x); best = { node: one, offset: at } }
   }
+  const range = paragraph.ownerDocument.createRange()
+  /** How far `x` is from what is drawn of a part of a text. */
+  const away = (text: Text, from: number, to: number) => {
+    range.setStart(text, from)
+    range.setEnd(text, to)
+    return Math.min(...[...range.getClientRects()].map((box) => Math.max(box.left - x, x - box.right, 0)), Number.POSITIVE_INFINITY)
+  }
+  const onward = lineFrom(paragraph, node, offset, true, line, parts)
+  let near: { text: Text; from: number; to: number } | null = null, least = Number.POSITIVE_INFINITY
+  for (const part of [...onward.texts, ...lineFrom(paragraph, node, offset, false, line, parts).texts]) {
+    if (part.from === part.to) { consider(part.text, part.from); continue }
+    const far = away(part.text, part.from, part.to)
+    if (far < least) { near = part; least = far }
+  }
+  if (near) {
+    let { from, to } = near
+    const { text } = near
+    for (;;) {
+      const middle = Math.max(placeAfter(text.data, from), placeAtOrBefore(text.data, (from + to) >> 1))
+      if (middle >= to) break
+      if (away(text, from, middle) <= away(text, middle, to)) to = middle
+      else from = middle
+    }
+    consider(text, from)
+    consider(text, to)
+  }
+  if (onward.mark) consider(...onward.mark)
   return best
 }

@@ -12,6 +12,8 @@ import type { FastDocViewCaseChange, FastDocViewHighlight, FastDocViewParagraphS
 import type { FastDocViewHeading } from '@/webview-host/fastDocViewApi'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 import { grownFontSize } from './fastDocViewFontChoices'
+import { isOverRows } from './fastDocViewEditableParts'
+import { selectedDrawing } from './fastDocViewSelectedDrawing'
 
 export type FastDocViewFormatEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
   'captureFormatTarget' | 'caretFormatHere' | 'caretFormatVersion' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
@@ -224,7 +226,8 @@ export function useFastDocViewFormatting(options: {
   function cycleCase() {
     const selection = hostWindow.getSelection()
     if (selection?.isCollapsed) selectWordAtCaret(selection)
-    const text = (selection?.toString() ?? '').slice(0, 4000)
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null
+    const text = ((range && isOverRows(range) ? selectedDrawing(range).textContent : selection?.toString()) ?? '').slice(0, 4000)
     const letters = text.replace(/[^\p{L}]/gu, '')
     // all lowercase (or no cased letters) -> upper; all uppercase -> Capitalize Each Word, or lower when that changes
     // nothing ("A B": the cycle never sticks); anything else -> lower

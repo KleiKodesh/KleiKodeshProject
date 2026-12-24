@@ -21,14 +21,8 @@ export const FAST_DOC_VIEW_FIELD_CLASS = 'field-object'
 export const PAGE_MARK_LINE_CLASS = 'paged-mark-line'
 /** The line of a paragraph's own mark: not the ones a page draws before a break without text (pagedFlow.ts markBreaksWithoutText). */
 export const PAGE_LAST_MARK_LINE = `.${PAGE_MARK_LINE_CLASS}:not(.paged-mark-before)`
-/** On a break before the page's start in its block: it broke the page before, and breaks nothing on this one (pagedFlow.ts markBreaksDone). */
-const PAGE_BREAK_DONE_CLASS = 'paged-break-done'
-
-/** Takes out of a copy of a block's drawing what the page it is on added around a break: other pages are laid out from that copy. */
-export function removePageDrawing(copy: Element): void {
-  for (const line of copy.querySelectorAll(`.${PAGE_MARK_LINE_CLASS}`)) line.remove()
-  for (const done of copy.querySelectorAll(`.${PAGE_BREAK_DONE_CLASS}`)) done.classList.remove(PAGE_BREAK_DONE_CLASS)
-}
+/** On a break of the file that LibreOffice counts with the one beside it: hidden on the pages, still a character of the text (pagedFlow.ts joinWaitingBreaks). */
+export const PAGE_BREAK_JOINED_SELECTOR = '.paged-break-joined'
 
 /**
  * The parts of a block's HTML that are drawn, not typed: field results, note marks, list labels, tab fills,
@@ -66,6 +60,16 @@ export function syncDrawnPartLocks(root: Element, selector: string): void {
 export const BLOCK_ROW = '[data-index], .paged-block[data-block]'
 /** The block a row draws. */
 export const rowBlock = (row: HTMLElement) => Number(row.dataset.index ?? row.dataset.block)
+/**
+ * Whether the two ends of a range stand in two drawn rows: two blocks, or one block that a page's edge cuts, in the copies of two pages.
+ * What lies between them in the document is then not the text between them (the hidden rest of a copy, the pages' footers and headers), so
+ * nothing the browser does by itself to such a range is right: it is copied, cut, typed over and composed over by the model.
+ */
+export function isOverRows(range: { startContainer: Node; endContainer: Node }): boolean {
+  if (range.startContainer === range.endContainer) return false
+  const [start, end] = [range.startContainer, range.endContainer].map((node) => (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest(BLOCK_ROW) ?? null)
+  return !!start && !!end && start !== end
+}
 /** A row's text root (the row itself on a page). */
 export const rowTextRoot = (row: HTMLElement) => row.matches(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ? row : row.querySelector<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
 

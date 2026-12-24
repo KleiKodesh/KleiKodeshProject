@@ -5,7 +5,7 @@
  * Only the caret's cell, the row it goes to and one line of text are measured.
  */
 import { domOffset, domPosition } from '@/features/notebooks/notebookDomText'
-import { caretBox, isSameLine, markLinePlace } from './fastDocViewCaretLines'
+import { caretBox, isSameLine, markLinePlace, nearestOnLine } from './fastDocViewCaretLines'
 import { nextCharLength, prevCharLength } from './fastDocViewGraphemes'
 
 const PARAGRAPHS = 'p, h1, h2, h3, h4, h5, h6'
@@ -54,17 +54,12 @@ function isOnEdgeLine(paragraph: Element, box: DOMRect, last: boolean): boolean 
 
 /** The text offset in `root` nearest to `x` on the first (last) line of `paragraph`. */
 export function offsetAt(root: HTMLElement, paragraph: Element, x: number, lastLine: boolean): number {
-  let line: DOMRect | null = null
-  let best: { node: Node; offset: number; distance: number } | null = null
   for (const [node, offset] of positionsOf(paragraph, lastLine)) {
-    const box = caretBox(node, offset)
-    if (!box) continue
-    line ??= box
-    if (!isSameLine(line, box, paragraph)) break
-    const distance = Math.abs(box.left - x)
-    if (!best || distance < best.distance) best = { node, offset, distance }
+    if (!caretBox(node, offset)) continue
+    const nearest = nearestOnLine(node, offset, x)
+    return domOffset(root, nearest.node, nearest.offset)
   }
-  return best ? domOffset(root, best.node, best.offset) : domOffset(root, paragraph, 0)
+  return domOffset(root, paragraph, 0)
 }
 
 export type TableLineStep =

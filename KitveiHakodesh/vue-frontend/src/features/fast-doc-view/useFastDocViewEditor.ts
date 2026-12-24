@@ -25,8 +25,8 @@ import {
   type FastDocViewSelectionSides, type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
-import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText } from '@/features/notebooks/notebookDomText'
-import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
+import { afterEmptyDrawnPart, alignDrawing, breakBeside, stepOverBreak, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText } from '@/features/notebooks/notebookDomText'
+import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, isOverRows, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf } from './fastDocViewSelectionLooks'
 import { typedServiceError } from '@/webview-host/serviceClient'
@@ -935,12 +935,19 @@ export function useFastDocViewEditor(options: {
   }, { immediate: true })
   onScopeDispose(() => redrawWatch.disconnect())
 
+  /** The selection's ends stand in two rows (isOverRows): the browser's own edit of it would take the page's parts between them. */
+  function isSelectionOverRows(): boolean {
+    const selection = hostWindow.getSelection()
+    return !!selection && !selection.isCollapsed && isOverRows(selection.getRangeAt(0))
+  }
+
   function typeInPage(type: string, text: string, start: Place | null, end: Place | null): boolean {
     refusedBecause = 'other'
     const refuse = (why: string) => { refusedBecause = why; return false }
     if (pendingInputs > 0) return refuse('pending')
     if (virtual || !start || !end) return refuse('no place')
     if (start.block !== end.block) return refuse('several blocks')
+    if (isSelectionOverRows()) return refuse('over a page edge')
     // the drawing lost typing still buffered or in flight (a relayout drew the copy): never typed on - the model path
     // sends the typing first and types this key at the typing's caret
     if (lostTypingCaret()) {
@@ -1813,6 +1820,8 @@ export function useFastDocViewEditor(options: {
     if (targetPlaces?.[0] && targetPlaces[1] && type.startsWith('delete') && hostWindow.getSelection()?.isCollapsed
         && (targetPlaces[0].block > targetPlaces[1].block
           || (targetPlaces[0].block === targetPlaces[1].block && targetPlaces[0].offset > targetPlaces[1].offset))) targetPlaces = null
+    // a word deleted at a page's first letter may begin in the copy the page before shows: the model says what the word is
+    if (target && targetPlaces?.[0]?.block === targetPlaces?.[1]?.block && isOverRows(target)) targetPlaces = null
     // beside a page or column break the browser's range is empty (it draws the break as a block, and joins nothing): the model
     // takes the one character (VS Code cursorDeleteOperations.ts deleteLeft / deleteRight, LibreOffice delete.cxx DelLeft)
     const isOverBreak = (type === 'deleteContentBackward' || type === 'deleteContentForward') && !!target
@@ -2497,6 +2506,10 @@ export function useFastDocViewEditor(options: {
     const element = places && places[0].block === places[1].block ? blockElement(places[0].block) : null
     compositionStart = { places, selected: virtual, shown: element ? domText(element) : undefined }
     virtual = null
+    // over two rows the IME would take the page's own parts between them out of the document: it composes at the selection's
+    // start, and the model's one edit at the end takes what was selected (VS Code: the IME writes into a text area beside the
+    // text, textAreaEditContextInput.ts, never into the lines; cursor.ts compositionType edits the model's selection)
+    if (isSelectionOverRows()) hostWindow.getSelection()!.collapseToStart()
   }
   function onCompositionEnd(event: CompositionEvent) {
     if (composing.value) {
@@ -2534,7 +2547,7 @@ export function useFastDocViewEditor(options: {
    */
   function copySelection(): Promise<boolean | null> {
     const captured = captureSelection()
-    if (!captured || (!captured.selected && captured.places![0].block === captured.places![1].block)) return Promise.resolve(null)
+    if (!captured || (!captured.selected && captured.places![0].block === captured.places![1].block && !isSelectionOverRows())) return Promise.resolve(null)
     return copyCaptured(captured)
   }
 
@@ -2704,7 +2717,7 @@ export function useFastDocViewEditor(options: {
   const cutOffsets = (start: Place, end: Place) => ({ cutOffset: replacedOffset(start), cutEndOffset: replacedOffset(end) })
 
   /**
-   * Whether the browser's own copy or cut does for the selection: inside one block, and for a cut one whose drawing is the file's text.
+   * Whether the browser's own copy or cut does for the selection: inside one drawn row, and for a cut one whose drawing is the file's text.
    * Chromium's cut writes the clipboard before it asks (clipboard_commands.cc ExecuteCut: WriteSelectionToClipboard, then
    * the beforeinput deleteByCut), so one that would be refused here must not begin.
    */
@@ -2712,7 +2725,7 @@ export function useFastDocViewEditor(options: {
     if (virtual) return false
     const places = selectionPlaces(false)
     if (!places) return true
-    if (places[0].block !== places[1].block) return false
+    if (places[0].block !== places[1].block || isSelectionOverRows()) return false
     if (!cut || samePlace(places[0], places[1])) return true
     const element = blockElement(places[0].block)
     return !!element && domText(element) === (typing?.block === places[0].block ? typing.text : textKnownHere(places[0].block))
@@ -2728,8 +2741,8 @@ export function useFastDocViewEditor(options: {
       if (captured) cutInTurn(captured)
       return
     }
-    // a copy over paragraphs is the service's too (text and HTML, as VS Code's copy handles the event itself): one paragraph's
-    // drawn text stays the browser's
+    // a copy over paragraphs, or over a page's edge, is the service's too (text and HTML, as VS Code's copy handles the event
+    // itself): the drawn text of one paragraph on one page stays the browser's
     if (isBrowsersToCopy(cut)) return
     event.preventDefault()
     event.stopPropagation()
@@ -3082,6 +3095,8 @@ export function useFastDocViewEditor(options: {
     if (extend && anchorNode?.isConnected) selection.setBaseAndExtent(anchorNode, anchorOffset, selection.focusNode!, selection.focusOffset)
   }
 
+  /** A break alone in its paragraph: the place after it has no line on a page, a step goes over it. */
+  const isBreakAlone = (block: Element) => block.classList.contains('paged-break-only')
   /**
    * Left / Right in the Pages view where the text goes on in another block or on another page: a page holds the blocks after
    * its end too, hidden, and the browser's caret goes from the page's first line into those, the end of a later paragraph.
@@ -3095,8 +3110,6 @@ export function useFastDocViewEditor(options: {
     if (node.nodeType === Node.TEXT_NODE && (forward ? selection.focusOffset < (node as Text).data.length : selection.focusOffset > 0)) return false
     const block = rowBlock(root)
     if (kindDrawn(block) === 'other') return false
-    // a break alone in its paragraph: the place after it has no line on a page, the step goes over it
-    const isBreakAlone = (one: Element) => one.classList.contains('paged-break-only')
     const offset = domOffset(root, node, selection.focusOffset), text = domText(root)
     if (forward ? offset < text.length && !isBreakAlone(root) : offset > 0) {
       // over a cell's edge to a row another page shows
@@ -3104,6 +3117,10 @@ export function useFastDocViewEditor(options: {
       if (!crossesCellParagraph(text.charAt(Math.min(offset, to.offset))) || shownRoot(to, root) === root) return false
       return stepTo(() => to, extend)
     }
+    return stepBeside(block, forward, extend)
+  }
+  /** The caret into the text before or after `block`: its end or start. False: there is none. */
+  function stepBeside(block: number, forward: boolean, extend: boolean): boolean {
     let beside = forward ? nextParagraph(block) : previousParagraph(block)
     if (beside === block || beside < 0) return false
     return stepTo(() => {
@@ -3141,9 +3158,11 @@ export function useFastDocViewEditor(options: {
     if (!selection?.focusNode || !root || (!extend && !selection.isCollapsed)) return false
     const forward = (direction === 'right') !== isRtlAt(root, selection.focusNode)
     if (!isBreakAtCaret(forward)) return false
-    const at = domOffset(root, selection.focusNode, selection.focusOffset)
-    const to = { block: rowBlock(root.closest<HTMLElement>(BLOCK_ROW)!), offset: at + (forward ? 1 : -1) }
-    return stepTo(() => to, extend)
+    const block = rowBlock(root.closest<HTMLElement>(BLOCK_ROW)!)
+    const offset = stepOverBreak(root, domOffset(root, selection.focusNode, selection.focusOffset), forward)
+    // (only hidden breaks to the paragraph's edge: on into the text beside)
+    if (offset === null) return stepBeside(block, forward, extend) || stepTo(() => ({ block, offset: forward ? domText(root).length : 0 }), extend)
+    return stepTo(() => ({ block, offset }), extend)
   }
 
   /**

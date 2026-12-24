@@ -12,8 +12,18 @@ browser gives no caret stop of its own and no delete range, so the keys beside i
 | Backspace / Delete | `cursorDeleteOperations.ts` `deleteLeft` / `deleteRight`: the range from the model's position | `delete.cxx` `SwWrtShell::DelLeft`: `Left(1, Chars)`, then `Delete` | `breakAtCaret`: the browser's empty range is dropped, the model deletes one character | none |
 | Caret after a break that ends the paragraph | the next line | the next paragraph, on the new page | `placeCaret` draws the mark's line, as the Pages view does (`pagedFlow.ts` `markLine`) | the line is drawn only, never text |
 
-The Pages view adds two things around a break (the mark's line, `paged-break-done`). They belong to one page's copy:
-`removePageDrawing` takes them out before the copy is laid out again, split, cut or joined.
+Rule: what is drawn for a page never goes into what is stored, copied or sent. A page's copy of a paragraph is not the paragraph: it holds
+the lines another page shows, hidden, and parts of the page's own (the mark's line, breaks marked done or joined, a table's repeated
+header, spaces changed at a page's top).
+- Before a copy is laid out again, split, cut or joined, `removePageDrawing` (FastDocView, beside `buildFlow` that adds them, so that whoever adds one
+  sees where it is taken off; `pagedDrawingCheck.mjs` there compares the two flows) takes them out.
+- "The same block" does not mean "the browser can do it": the two ends of a selection may be in two pages' copies of one paragraph, with a footer and
+  a header between. Ask `isOverRows`. Such a selection is copied, cut, deleted, typed over and composed over by the model;
+  `selectedDrawing` gives its drawn text where that is all that is asked for.
+
+Two breaks in a row are shown as one, as LibreOffice's import counts them (`paged-break-joined`), but both are characters of the file. A
+place beside the hidden one looks like the place on its other side, so Left / Right go over it with the next character (`stepOverBreak`). Backspace
+and Delete take one character of the file, so a press may take the hidden one alone (Word shows it; LibreOffice does not have it).
 
 A page draws the blocks after its end too, hidden (`pagedFlow.ts`). From a page's first line the browser's caret and delete
 range go into those hidden copies (the end of a later paragraph), with or without a break, so there the model decides:
@@ -35,6 +45,10 @@ hidden, and the same text shown is still wrong. So the moves go by the model or 
 | Up / Down | `cursorMoveOperations.ts` `vertical`, by view lines, keeping the column; without Shift from the selection's start / end | `swcrsr.cxx` `SwCursor::UpDown`: `UnitUp` / `UnitDown` by the x from the frame's left | `lineMoveHere`: a line another page shows, else the browser's | the column is kept in pixels, from each page's edge |
 | Page Up / Down | `coreCommands.ts` `CursorMoveBasedCommand`: `pageSize` view lines | `viewport.cxx` `SwView::PageDownCursor`, by `GetPageScrollDownOffset`: the visible height; `move.cxx` `SwWrtShell::PushCursor`: the text at the caret's point moved by it | `pageMoveHere`: 0.9 of the visible height, the text at that point as far as the page shows text, line by line over a page's edge | the gaps between pages count as height |
 | What is brought into view | `cursor.ts` `revealAll`: the active position, never the selection's start | `crsrsh.cxx` `MakeSelVisible`: `m_aCharRect`, the cursor's | `revealCaretLine`: the focus end | none |
+
+| Copy, cut, a key or Delete on a selection over it | `clipboard.ts` `registerExecCommandImpl`, `cursor.ts` `type`: the model's selection | `swdtflvr.cxx` `SwTransferable::PrepareForCopy`: the shell's selection | `isOverRows`: the service's copy, one model edit | none |
+| An IME on such a selection | `cursor.ts` `compositionType`: an edit of the model's selections | `edtwin.cxx` `StartExtTextInput`: the selection is deleted first (`DelRight`), then the input text goes in | `onCompositionStart`: composed at the selection's start, one edit at the end takes both | the selected text stays shown until the composition ends |
+| The place across, on a line | the view line's column | `itrcrsr.cxx` `GetModelPositionForViewPoint`: portion by portion, then inside one | `nearestOnLine`: the boxes of parts of the line, halved; the line's end by doubled steps (`lineEdge`) | a few dozen boxes, not one per letter |
 
 At a wrapped line's end one text place has two boxes, the line's end (`caretBox`, the range's first) and the next line's
 start (`drawnCaretBox`), which may be on the next page. End, Up / Down, Page Up / Down and a click keep the caret on the line

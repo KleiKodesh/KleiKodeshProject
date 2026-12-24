@@ -12,7 +12,9 @@
  * PARAGRAPH_MARK inside one cell, CELL_MARK from a cell to the next (the service's DocxTableText counts the same).
  */
 
-import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_FIELD_CLASS, PAGE_MARK_LINE_CLASS, removePageDrawing } from '@/features/fast-doc-view/fastDocViewEditableParts'
+import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_FIELD_CLASS, PAGE_BREAK_JOINED_SELECTOR, PAGE_MARK_LINE_CLASS } from '@/features/fast-doc-view/fastDocViewEditableParts'
+import { nextCharLength, prevCharLength } from '@/features/fast-doc-view/fastDocViewGraphemes'
+import { removePageDrawing } from '@fast-doc-view-paged'
 
 /** A field of an edited note, in the service's text (LibreOffice's CH_TXTATR_BREAKWORD). */
 export const FIELD_CHARACTER = '\uFFFC'
@@ -583,6 +585,20 @@ function emptyDrawnPartBefore(root: Node, node: Node, offset: number): Element |
     at = previous
     previous = previous.previousSibling
   }
+}
+
+/**
+ * One character on from text offset `offset` of `root`, over the breaks there that the pages hide (LibreOffice counts them with the one beside
+ * them: no place of its own on either side), so that the step is seen; nor does it end between two breaks. Null: only such breaks are left on that side.
+ */
+export function stepOverBreak(root: Element, offset: number, forward: boolean): number | null {
+  const text = domText(root)
+  const hidden = new Set([...root.querySelectorAll(PAGE_BREAK_JOINED_SELECTOR)].map((mark) => textBefore(root, mark)))
+  const overHidden = (at: number) => { while (forward ? hidden.has(at) : at > 0 && hidden.has(at - 1)) at += forward ? 1 : -1; return at }
+  const at = overHidden(offset)
+  if (forward ? at >= text.length : at <= 0) return null
+  const to = at + (forward ? Math.max(1, nextCharLength(text, at)) : -Math.max(1, prevCharLength(text, at)))
+  return text[forward ? at : to] === '\n' ? overHidden(to) : to
 }
 
 /**

@@ -5,6 +5,7 @@ import { effectScope, ref } from 'vue'
 vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 
 import { domOffset, domText } from '@/features/notebooks/notebookDomText'
+import { selectedDrawing } from './fastDocViewSelectedDrawing'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 
 const BREAK = '<span class="page-break" contenteditable="false"></span>'
@@ -76,6 +77,29 @@ describe('Left / Right over a break', () => {
     getSelection()!.collapse(t.text('ab'), 2)
     expect(t.press('ArrowRight', true)).toBe(true)
     expect([getSelection()!.anchorOffset, ...t.at()]).toEqual([2, 0, 3])
+  })
+})
+
+describe('Left / Right at two breaks shown as one', () => {
+  const HIDDEN = '<span class="page-break paged-break-joined" contenteditable="false"></span>'
+  const walk = (html: string, from: [string, number], key: string) => {
+    const t = setUp(['<p>gh</p>', `<p>${html}</p>`, '<p>ij</p>'], { paged: true })
+    getSelection()!.collapse(t.text(from[0]), from[1])
+    expect(t.press(key)).toBe(true)
+    const at = t.at()
+    stop()
+    return at
+  }
+  it('one press goes over the hidden one and a letter, or the shown break', () => {
+    expect(walk(`ab${BREAK}${HIDDEN}cd`, ['ab', 2], 'ArrowRight')).toEqual([1, 4])
+    expect(walk(`ab${BREAK}${HIDDEN}cd`, ['cd', 0], 'ArrowLeft')).toEqual([1, 2])
+    expect(walk(`ab${HIDDEN}${BREAK}cd`, ['ab', 2], 'ArrowRight')).toEqual([1, 4])
+    expect(walk(`ab${HIDDEN}cd`, ['ab', 2], 'ArrowRight')).toEqual([1, 4])
+    expect(walk(`ab${HIDDEN}cd`, ['cd', 0], 'ArrowLeft')).toEqual([1, 1])
+  })
+  it("only hidden ones to the paragraph's edge: into the paragraph beside", () => {
+    expect(walk(`${HIDDEN}cd`, ['cd', 0], 'ArrowLeft')).toEqual([0, 2])
+    expect(walk(`ab${HIDDEN}`, ['ab', 2], 'ArrowRight')).toEqual([2, 0])
   })
 })
 
@@ -180,4 +204,48 @@ describe('Backspace and Delete where the browser gives no true range', () => {
       t.input('deleteContentBackward', [node, 2, t.text('cd'), 0])
       expect(await edited(t)).toEqual(expect.objectContaining({ action: 'join', block: 0 }))
     })
+})
+
+describe("a selection over a page's edge inside one paragraph", () => {
+  /** The paragraph drawn on two pages, a foot between them; "bcdefg" selected, from the first page's copy to the second's. */
+  const select = () => {
+    const t = setUp(['<p>abcdefgh</p>'], { paged: true })
+    const foot = document.createElement('div'), copy = t.roots[0]!.cloneNode(true) as HTMLElement
+    foot.contentEditable = 'false'
+    foot.textContent = 'foot'
+    t.host.append(foot, copy)
+    getSelection()!.setBaseAndExtent(t.text('abcdefgh'), 1, copy.querySelector('p')!.firstChild!, 7)
+    return { ...t, foot, copy }
+  }
+  it('is copied and cut by the service', () => {
+    for (const type of ['copy', 'cut']) {
+      const t = select()
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      t.host.querySelector('p')!.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+      stop()
+    }
+  })
+  it('is typed over and deleted by the model, never by the browser', () => {
+    for (const type of ['insertText', 'deleteContentBackward', 'deleteWordForward']) {
+      const t = select()
+      const event = new InputEvent('beforeinput', { inputType: type, data: type === 'insertText' ? 'x' : null, bubbles: true, cancelable: true })
+      const range = getSelection()!.getRangeAt(0)
+      Object.assign(event, { getTargetRanges: () => [range] })
+      t.host.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+      stop()
+    }
+  })
+  it('is composed over at its start: the page between stays', () => {
+    const t = select()
+    t.host.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    expect(getSelection()!.isCollapsed).toBe(true)
+    expect(t.at()).toEqual([0, 1])
+    expect(t.foot.isConnected).toBe(true)
+  })
+  it('its drawing holds the selected text alone', () => {
+    select()
+    expect(selectedDrawing(getSelection()!.getRangeAt(0)).textContent).toBe('bcdefg')
+  })
 })
