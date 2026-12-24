@@ -932,17 +932,21 @@ function headingPlace(): readonly string[] | null {
 // The title bar's breadcrumb (as the book view and PDF): the headings as path-keyed entries,
 // the current heading's path published as the tab's tocPath.
 const OUTLINE_SEPARATOR = ' · '
-const breadcrumbEntries = computed<PdfOutlineEntry[]>(() => {
+/** An edit that only moved headings (an Enter above them) gives the list it was: the title bar, which reads it, does nothing. */
+const breadcrumbEntries = computed<PdfOutlineEntry[]>((previous) => {
   const pathById = new Map<number, string>()
-  return outline.value.map((node) => {
+  const entries = outline.value.map((node) => {
     const parentPath = node.parentId == null ? '' : (pathById.get(node.parentId as number) ?? '')
     const fullPath = parentPath ? parentPath + OUTLINE_SEPARATOR + node.text : node.text
     pathById.set(node.id as number, fullPath)
     return { id: node.id as number, text: node.text, fullPath, parentPath }
   })
+  const isSame = previous?.length === entries.length
+    && entries.every((entry, at) => entry.id === previous[at]!.id && entry.text === previous[at]!.text && entry.fullPath === previous[at]!.fullPath)
+  return isSame ? previous : entries
 })
-// the current heading's path alone: the list of all is made when the breadcrumb asks for it (LibreOffice's Navigator likewise
-// does nothing while it is not shown: content.cxx SwContentTree::TimerUpdate)
+// The current heading's path. (LibreOffice's Navigator compares too, and shows its list again only when it differs: content.cxx
+// SwContentTree::TimerUpdate, HasContentChanged.)
 const currentTocPath = computed(() => headingPlace()?.join(OUTLINE_SEPARATOR))
 watch(currentTocPath, (tocPath) => {
   const tab = tabStore.tabs.find((t) => t.id === tabId)
