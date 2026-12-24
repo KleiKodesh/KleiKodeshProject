@@ -108,7 +108,7 @@ page.on('console', hear)
 page.off('console', hear)
 {
   const edits = (await page.evaluate(() => window.edits)).filter((one) => one.action)
-  check('dragged, refused in the middle', edits.length === 2 && edits[0].text === moved && edits[1].action === 'undo' && edits[1].steps === 1 && said.some((one) => one.includes('TOAST notebooks.textChanged')), JSON.stringify([edits, said]).slice(0, 600))
+  check('dragged, refused in the middle', edits.length === 2 && edits[0].text === moved && edits[1].action === 'undo' && edits[1].steps === 1 && said.some((one) => one.includes('TOAST notebooks.draggedTextStays')), JSON.stringify([edits, said]).slice(0, 600))
 }
 // dragged out of the read-only view: the data of a copy
 await setUp([`<p>${WORDS}</p>`], two, 'read')

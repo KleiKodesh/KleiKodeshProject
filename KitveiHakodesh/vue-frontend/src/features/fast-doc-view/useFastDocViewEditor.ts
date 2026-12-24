@@ -69,6 +69,8 @@ type CapturedSelection = { selected: VirtualSelection | null; places: [Place, Pl
 type CapturedCut = CapturedSelection & { isChanged?: true; acts?: number; presses?: number }
 
 class RefusedEdit extends Error {}
+/** A drop whose first half was done: the text stands in both places. */
+class DraggedTextStays extends FastDocViewTextChanged {}
 
 /** What an empty paragraph may show. */
 const EMPTY_PARAGRAPH_PARTS = `.list-marker, .te-label, .${PAGE_MARK_LINE_CLASS}, .${GHOST_TEXT_CLASS}`
@@ -1715,7 +1717,7 @@ export function useFastDocViewEditor(options: {
       else if (error instanceof FastDocViewTextChanged) {
         noteRefused()
         if (caretMoves === moves) deselect()      // else the user chose another place since
-        showToast(t('notebooks.textChanged'), { variant: 'error', duration: 6000 })
+        showToast(t(error instanceof DraggedTextStays ? 'notebooks.draggedTextStays' : 'notebooks.textChanged'), { variant: 'error', duration: 6000 })
       }
       else {
         console.error('[FastDocView] edit failed', error)
@@ -2784,9 +2786,14 @@ export function useFastDocViewEditor(options: {
             : { ...place, block: place.block + after.block - at.block }
         const [cutStart, cutEnd] = [shifted(first), shifted(last)]
         // another window's edit since: what stands there now is not the text that was moved
-        const now = await copyEnds(cutStart, cutEnd)
-        if (await session.selectionText(now.start.block, now.start.offset, now.end.block, now.end.offset, now.sides) !== text) throw new FastDocViewTextChanged()
-        await replace(cutStart, cutEnd, '')
+        try {
+          const now = await copyEnds(cutStart, cutEnd)
+          if (await session.selectionText(now.start.block, now.start.offset, now.end.block, now.end.offset, now.sides) !== text) throw new FastDocViewTextChanged()
+          await replace(cutStart, cutEnd, '')
+        } catch (error) {
+          console.warn('[FastDocView] the dragged text was put in, its source not taken out', error)
+          throw new DraggedTextStays()
+        }
         if (isBefore) return after
         return after.block === last.block ? { block: first.block, offset: first.offset + after.offset - last.offset }
           : { block: after.block - (last.block - first.block), offset: after.offset }
