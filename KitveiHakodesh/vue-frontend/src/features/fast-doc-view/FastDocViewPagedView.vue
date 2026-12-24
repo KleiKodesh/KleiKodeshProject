@@ -240,7 +240,8 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
   /** Edits that changed the block count (renumber). */
   let renumbered = 0
   let indexState = { known: 0, complete: false, settled: 0 }
-  const setups = new PagedSectionChanges(source, pairs => host.value?.sectionsChanged(pairs), logged('FastDocViewPagedView: page setup change'))
+  const setups = new PagedSectionChanges(source, pairs => host.value?.sectionsChanged(pairs), logged('FastDocViewPagedView: page setup change'),
+    (stories, refresh) => host.value?.headersChanged(stories, refresh))
   return Object.assign(source, { setups })
 }
 
@@ -347,6 +348,8 @@ defineExpose({
   },
   /** The note (body order) drawn as block `block` after the text, or null. */
   noteOfEndnoteBlock: (block: number): number | null => source && endnotes ? endnotes.positions()[block - source.knownBlockCount()] ?? null : null,
+  /** The headers and footers changed, no block did: the text of `stories`, or (null) any text and which ones the sections show (then the sections are read again). After the layouts under way. */
+  headersChanged: (stories: readonly number[] | null) => { source?.setups.followHeaders(stories) },
   jumpToBlock: (block: number) => host.value?.jumpToBlock(block),
   goToPage: (page: number) => host.value?.goToPage(page),
   thumbnailSource: () => host.value?.thumbnailSource(),

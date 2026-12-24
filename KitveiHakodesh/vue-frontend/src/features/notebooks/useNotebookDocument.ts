@@ -37,6 +37,7 @@ import {
   fastDocViewEdit, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewPageSetup, fastDocViewColumns, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewNoteText, type FastDocViewSaveResult,
   type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES, DEFAULT_PAGE_SETUP, type FastDocViewPageSetup, DEFAULT_COLUMNS, type FastDocViewColumns, NO_NOTE_TEXT,
+  fastDocViewHeaderFooterState, fastDocViewHeaderFooterText, NO_HEADERS_FOOTERS, NO_HEADER_FOOTER_TEXT, type FastDocViewHeaderFooterState, type FastDocViewHeaderFooterText,
 } from '@/webview-host/notebooksApi'
 
 export interface NotebookBlock {
@@ -631,6 +632,13 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       scheduleJournalToDisk()
       return result
     }
+    // headers and footers: no block changed, the views' own are drawn again (undone or redone: with the blocks the step tells, below)
+    if (!whole && result.headersChanged !== undefined && (action.action === 'headerFooter' || action.action === 'linkHeaderFooter' || action.action === 'headerFooterText')) {
+      if (result.headersChanged) copy?.noteContentChanged({ kind: 'headers', stories: action.action === 'headerFooterText' ? [action.story] : undefined })
+      if (result.hasEdits) scheduleSave()
+      scheduleJournalToDisk()
+      return result
+    }
     // an undo / redo: the ranges its steps changed, told as the edits told them (VS Code textModel.ts _applyUndo / _applyRedo ->
     // _doApplyEdits send the same content-change events as an edit) - every other block and page is kept. Drawn whole only when a
     // step reaches any block (a style, a section), or the counts do not add up
@@ -646,6 +654,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
           renumbersLists: (action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps)) || action.action === 'insertNote' || action.action === 'deleteNote',
           changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }
       : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined, pageSetup: result.pageSetupChanged === true })
+    if (result.headersChanged) copy?.noteContentChanged({ kind: 'headers' })
     const others = [...views].filter((one) => one !== view)
     const unexpected = !whole && last >= 0 && drawn && result.blockCount !== before
     // an undo / redo has no block of its own (last < 0): told by its changed blocks it is redrawn as the range edit it takes back
@@ -707,6 +716,22 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     return enqueue(async () => {
       if (!summary.value) return DEFAULT_COLUMNS
       return (await onOpenCopy((id) => fastDocViewColumns(id, block))).value
+    })
+  }
+
+  /** The headers and footers of the section holding `block`, after the edits queued before; none before the notebook is made. */
+  function headerFooterState(block: number): Promise<FastDocViewHeaderFooterState> {
+    return enqueue(async () => {
+      if (!summary.value) return NO_HEADERS_FOOTERS
+      return (await onOpenCopy((id) => fastDocViewHeaderFooterState(id, block))).value
+    })
+  }
+
+  /** The header or footer `story` as it is edited in place, after the edits queued before. */
+  function headerFooterText(story: number): Promise<FastDocViewHeaderFooterText> {
+    return enqueue(async () => {
+      if (!summary.value) return NO_HEADER_FOOTER_TEXT
+      return (await onOpenCopy((id) => fastDocViewHeaderFooterText(id, story))).value
     })
   }
 
@@ -921,7 +946,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     isUserFile: !!location.filePath, savesByItself, hasUnsaved, noteTyped, keepRecovered,
     /** The user was told where the rescued edits are. */
     rescuedTold: () => { if (path) rescuedPaths.delete(path) },
-    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, pageSetup, columns, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
+    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, pageSetup, columns, headerFooterState, headerFooterText, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
     filePath: () => path,
   }
 }
@@ -1024,6 +1049,8 @@ export function useNotebookDocument() {
     noteProperties: () => shared.value?.noteProperties() ?? Promise.resolve(DEFAULT_NOTE_PROPERTIES),
     pageSetup: (block: number) => shared.value?.pageSetup(block) ?? Promise.resolve(DEFAULT_PAGE_SETUP),
     columns: (block: number) => shared.value?.columns(block) ?? Promise.resolve(DEFAULT_COLUMNS),
+    headerFooterState: (block: number) => shared.value?.headerFooterState(block) ?? Promise.resolve(NO_HEADERS_FOOTERS),
+    headerFooterText: (story: number) => shared.value?.headerFooterText(story) ?? Promise.resolve(NO_HEADER_FOOTER_TEXT),
     paragraphLooks: (block: number, offset?: number, noteOrdinal?: number) => shared.value?.paragraphLooks(block, offset, noteOrdinal) ?? Promise.resolve(null),
     quickStyles: () => shared.value?.quickStyles() ?? Promise.resolve(null),
     editHistory: () => shared.value?.editHistory() ?? Promise.resolve(NO_EDIT_HISTORY),

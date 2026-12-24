@@ -578,6 +578,14 @@ defineExpose({
     shown.onDirtyMeasured ??= dirtyMeasured
     await shown.sectionsChanged(pairs)
   },
+  /** Headers and footers changed: the text of `stories`, or (null) any and which ones a section shows, once `refresh` read the sections again (PagedView.headersChanged). */
+  headersChanged: async (stories: readonly number[] | null, refresh: (() => Promise<void>) | null) => {
+    const shown = view.value
+    if (!shown) { await refresh?.(); return }
+    layoutSaved = false
+    shown.onDirtyMeasured ??= dirtyMeasured
+    await shown.headersChanged(stories, refresh)
+  },
   /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */
   hostElement: () => host.value,
   state: () => view.value && { ...view.value.state(), idleSteps: view.value.idleSteps },

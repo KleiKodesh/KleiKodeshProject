@@ -50,6 +50,8 @@ export type FastDocViewContentChange =
   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
   /** `pageSetup`: a page setup is among what changed (several steps undone): the sections are read again too */
   | { kind: 'all'; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; drawnShift?: number; pageSetup?: boolean }
+  /** the headers and footers changed, every block stays: the text of `stories` alone (typing), or any text and which ones the sections show */
+  | { kind: 'headers'; stories?: readonly number[] }
 
 /** One holder's hold on a shared copy. */
 export interface SharedOpenHandle {
@@ -165,7 +167,7 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
   noteContentChanged(change: FastDocViewContentChange): void {
     if (this.released) return
     const current = this.entry.summary!
-    const count = change.kind === 'all' ? change.blockCount : current.blockCount + change.newLast - change.oldLast
+    const count = change.kind === 'headers' ? current.blockCount : change.kind === 'all' ? change.blockCount : current.blockCount + change.newLast - change.oldLast
     if (count !== current.blockCount) this.entry.summary = { ...current, blockCount: count, knownBlockCount: count }
     for (const other of [...this.entry.handles]) if (other !== this) other.tellContentChanged(change)
   }

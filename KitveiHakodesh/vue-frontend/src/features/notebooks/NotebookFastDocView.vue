@@ -189,6 +189,8 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     noteProperties: () => notebook.noteProperties(),
     pageSetup: (block) => notebook.pageSetup(block),
     columns: (block) => notebook.columns(block),
+    headerFooterState: (block) => notebook.headerFooterState(block),
+    headerFooterText: (story) => notebook.headerFooterText(story),
     paragraphLooks: (block, offset, noteOrdinal) => notebook.paragraphLooks(block, offset, noteOrdinal),
     quickStyles: () => notebook.quickStyles(),
     editHistory: () => notebook.editHistory(),

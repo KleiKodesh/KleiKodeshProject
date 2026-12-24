@@ -35,6 +35,8 @@ export interface FastDocViewEditResult {
   changedBlocks?: number[] | null
   /** A section's page setup changed (the edit, or an undo / redo of it): the sections are read again. */
   pageSetupChanged?: boolean
+  /** A header or footer changed, its text or which one a section shows (the edit, or an undo / redo of it): no block is drawn otherwise. */
+  headersChanged?: boolean
   /** 'undo' / 'redo': the block ranges the steps changed, in the order they were made (empty: nothing to undo) */
   blocksChanged?: FastDocViewBlocksChange[] | null
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
@@ -141,6 +143,12 @@ export type FastDocViewEditAction =
   | { action: 'columns'; block: number; endBlock: number; sectionColumns: FastDocViewColumns }
   /** the note referenced `ordinal`-th in paragraph `block` (body order, both kinds) edited where it is drawn: `noteEdits` in order, one undo step */
   | { action: 'note'; block: number; ordinal: number; noteId: number; noteEdits: FastDocViewNoteEdit[] }
+  /** a header, a footer, a different first page, or different odd and even pages put on or off in the section of block `block` (`wholeDocument`: in all), one undo step */
+  | { action: 'headerFooter'; block: number; headerFooter: FastDocViewHeaderFooterSwitch; isOn: boolean; wholeDocument?: boolean }
+  /** Word's Link to Previous: that section shows the header or footer of the section before, or gets a copy of its own */
+  | { action: 'linkHeaderFooter'; block: number; headerFooter: 'header' | 'footer'; headerFooterKind: FastDocViewHeaderFooterKind; isOn: boolean }
+  /** a header or footer edited where it is drawn: `noteEdits` in order, one undo step (`story`: its id, for the views: the service goes by `partName`) */
+  | { action: 'headerFooterText'; block: number; partName: string; story: number; noteEdits: FastDocViewNoteEdit[] }
   /** that reference deleted, and its note with it */
   | { action: 'deleteNote'; block: number; ordinal: number }
   /** Insert > Table: rows x columns empty cells at `offset` (a paragraph is split there; in a cell: a table in it); caretBlock / caretOffset: its first cell */
@@ -150,15 +158,42 @@ export type FastDocViewEditAction =
   /** the cell at [offset, endOffset) of table `block` made rows x columns cells, its text in the first; several cells are merged first (one undo step) */
   | { action: 'splitCell'; block: number; offset: number; endOffset: number; rows: number; columns: number }
 
-/** An edit inside a note: the body's own, its blocks counting the note's paragraphs from 0 (no lists, styles or tables). */
+/** An edit inside a note, a header or a footer: the body's own, its blocks counting its paragraphs from 0 (no lists, styles or tables). */
 export type FastDocViewNoteEdit =
   | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[] }
+  /** a field in place of [offset, endOffset): one character of the text after it; `fieldResult`: what it shows until it is counted */
+  | { action: 'insertField'; block: number; offset: number; endBlock: number; endOffset: number; fieldCode: string; fieldResult: string }
   | Extract<FastDocViewEditAction, { action: 'format' | 'paragraph' }>
 
 /** insertRowBelow: an empty row like the selection's last one, below it. */
 /** Columns go in the table's own order: in a right-to-left table "before" is at the right. */
 export type FastDocViewTableCommand = 'deleteTable' | 'insertRowBelow' | 'insertRowsAbove' | 'insertRowsBelow'
   | 'insertColumnsBefore' | 'insertColumnsAfter' | 'deleteRows' | 'deleteColumns' | 'mergeCells'
+
+export type FastDocViewHeaderFooterSwitch = 'header' | 'footer' | 'firstPage' | 'oddEven'
+export type FastDocViewHeaderFooterKind = 'default' | 'first' | 'even'
+/** The headers and footers of one section, for the buttons. The lists: the default, first and even header, then the footers. */
+export interface FastDocViewHeaderFooterState {
+  section: number
+  sectionCount: number
+  hasDifferentFirstPage: boolean
+  hasDifferentOddAndEven: boolean
+  /** the story ids shown, the section's own or the one before's; 0: none */
+  shown: number[]
+  isLinked: boolean[]
+}
+/** A document without headers and footers. */
+export const NO_HEADERS_FOOTERS: FastDocViewHeaderFooterState = { section: 0, sectionCount: 1, hasDifferentFirstPage: false, hasDifferentOddAndEven: false, shown: [0, 0, 0, 0, 0, 0], isLinked: [true, true, true, true, true, true] }
+/** The headers and footers of the section holding block `block`. */
+export async function fastDocViewHeaderFooterState(documentId: string, block: number): Promise<FastDocViewHeaderFooterState> {
+  return (await serviceCall<FastDocViewHeaderFooterState>('fastDocViewHeaderFooterState', { documentId, block }))!
+}
+/** A header or footer as it is drawn, to edit in place; its paragraphs' texts as the edit's offsets count them (null: not edited). */
+export interface FastDocViewHeaderFooterText { partName: string; html: string; paragraphs: (string | null)[] }
+export const NO_HEADER_FOOTER_TEXT: FastDocViewHeaderFooterText = { partName: '', html: '', paragraphs: [] }
+export async function fastDocViewHeaderFooterText(documentId: string, id: number): Promise<FastDocViewHeaderFooterText> {
+  return (await serviceCall<FastDocViewHeaderFooterText>('fastDocViewHeaderFooterText', { documentId, id }))!
+}
 
 export type FastDocViewNoteKind = 'footnote' | 'endnote'
 /** Where a note kind's notes go (ST_FtnPos / ST_EdnPos): a footnote's page bottom or below the text, an endnote's section or document end. */
@@ -384,7 +419,7 @@ export interface FastDocViewQuickStyle {
 }
 
 export type FastDocViewEditStepKind = 'Other' | 'Typing' | 'Delete' | 'NewParagraph' | 'Paste' | 'Replace' | 'Format' | 'Style' | 'Paragraph'
-  | 'List' | 'Sort' | 'InsertNote' | 'Note' | 'DeleteNote' | 'InsertTable' | 'Table' | 'PageSetup' | 'Columns'
+  | 'List' | 'Sort' | 'InsertNote' | 'Note' | 'DeleteNote' | 'InsertTable' | 'Table' | 'PageSetup' | 'Columns' | 'HeaderFooter'
 /** One undo step: what it did, and for typing the text typed (its start). */
 export interface FastDocViewEditStep { kind: FastDocViewEditStepKind; text: string }
 /** The undo and redo lists, the next step first. */

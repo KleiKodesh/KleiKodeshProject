@@ -45,6 +45,18 @@ public sealed class FastDocViewEditArgs
     /// <summary>"columns" (Word's Layout tab Columns and its dialog): the section of the first of blocks <see cref="Block"/>..<see cref="EndBlock"/>
     /// gets these text columns (twips; FastDocView DocxSetColumns), one undo step.</summary>
     public FastDocViewColumns? SectionColumns { get; set; }
+    /// <summary>"headerFooter": "header", "footer", "firstPage" or "oddEven", put on or off (<see cref="IsOn"/>) in the section of <see cref="Block"/> or in all
+    /// (<see cref="WholeDocument"/>). "linkHeaderFooter": "header" or "footer", its <see cref="HeaderFooterKind"/> linked to the section before (<see cref="IsOn"/>) or not.</summary>
+    public string? HeaderFooter { get; set; }
+    /// <summary>"default" (or null), "first" or "even".</summary>
+    public string? HeaderFooterKind { get; set; }
+    public bool IsOn { get; set; }
+    public bool WholeDocument { get; set; }
+    /// <summary>"headerFooterText": the part edited by <see cref="NoteEdits"/> (<see cref="FastDocViewHeaderFooterText.PartName"/>).</summary>
+    public string? PartName { get; set; }
+    /// <summary>"insertField", a step of "headerFooterText" and "note": the field's code and what it shows until it is counted.</summary>
+    public string? FieldCode { get; set; }
+    public string? FieldResult { get; set; }
     public int Block { get; set; }
     public int Offset { get; set; }
     public int Length { get; set; }
@@ -214,6 +226,44 @@ public sealed class FastDocViewNoteText
     public string Html { get; set; } = "";
     /// <summary>The note's own paragraphs' texts as the "note" edit's offsets count them; null for one that is not edited (it holds a field's code or a tracked deletion).</summary>
     public string?[] Paragraphs { get; set; } = [];
+}
+
+/// <summary>fastDocViewHeaderFooterText: the header or footer <see cref="Id"/> (a section's story id) to edit in place.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewHeaderFooterTextArgs
+{
+    public string DocumentId { get; set; } = "";
+    public int Id { get; set; }
+}
+
+/// <summary>A header or footer as it is drawn, to edit in place, and its paragraphs' texts as the edit's offsets count them (null: that one is not edited).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewHeaderFooterText
+{
+    public string PartName { get; set; } = "";
+    public string Html { get; set; } = "";
+    public string?[] Paragraphs { get; set; } = [];
+}
+
+/// <summary>fastDocViewHeaderFooterState: the headers and footers of the section of <see cref="Block"/>.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewHeaderFooterStateArgs
+{
+    public string DocumentId { get; set; } = "";
+    public int Block { get; set; }
+}
+
+/// <summary>What the header and footer buttons show. The lists: the default, first and even header, then the footers.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewHeaderFooterState
+{
+    public int Section { get; set; }
+    public int SectionCount { get; set; }
+    public bool HasDifferentFirstPage { get; set; }
+    public bool HasDifferentOddAndEven { get; set; }
+    /// <summary>The story ids shown, the section's own or the one before's; 0: none.</summary>
+    public int[] Shown { get; set; } = [];
+    public bool[] IsLinked { get; set; } = [];
 }
 
 /// <summary>One note kind's properties as the document's last section has them (Word's "Footnote and Endnote" dialog).</summary>
@@ -483,6 +533,9 @@ public sealed class FastDocViewEditResult
     /// <summary>A page setup changed a section's w:sectPr ("pageSetup", or an undo / redo that took a Page Setup step; several steps: may have):
     /// the page reads the sections again only then, never on typing.</summary>
     public bool PageSetupChanged { get; set; }
+    /// <summary>A header or footer changed: its text, or which one a section shows (an undo or redo of several steps may have). No block is drawn otherwise; the
+    /// page reads the sections and the headers shown again.</summary>
+    public bool HeadersChanged { get; set; }
     /// <summary>"undo" / "redo": the block ranges the steps changed, in the order they were made (empty: nothing to undo), told as an edit's own
     /// is (VS Code textModel.ts _applyUndo -> _doApplyEdits); null on any other action.</summary>
     public FastDocViewBlocksChange[]? BlocksChanged { get; set; }
@@ -873,15 +926,30 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "note":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphEditNote(args.Ordinal,
-                        Array.ConvertAll(args.NoteEdits ?? [], step => new DocxNoteStep(step.Block, step.Action switch
-                        {
-                            "replace" => new DocxParagraphReplaceRange(step.Offset, step.EndBlock, step.EndOffset, step.Lines is { Length: > 0 } typed ? typed : [""]),
-                            "format" => FormatEditOf(step),
-                            "paragraph" => ParagraphEditOf(step),
-                            _ => throw new ArgumentException($"A note does not take the edit '{step.Action}'.", nameof(args)),
-                        })), args.NoteId)));
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphEditNote(args.Ordinal, NoteStepsOf(args), args.NoteId)));
                     caret = outcome.Changed ? args.Block : -1;
+                    break;
+                case "headerFooter":
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxSwitchHeaderFooter(args.HeaderFooter switch
+                    {
+                        "header" => DocxHeaderFooterSwitch.Header, "footer" => DocxHeaderFooterSwitch.Footer,
+                        "firstPage" => DocxHeaderFooterSwitch.DifferentFirstPage, "oddEven" => DocxHeaderFooterSwitch.DifferentOddAndEven,
+                        _ => throw new ArgumentException($"Unknown header or footer switch '{args.HeaderFooter}'.", nameof(args)),
+                    }, args.IsOn, args.WholeDocument)));
+                    caret = -1;
+                    break;
+                case "linkHeaderFooter":
+                    if (args.HeaderFooter is not ("header" or "footer")) throw new ArgumentException($"Unknown header or footer '{args.HeaderFooter}'.", nameof(args));
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxLinkHeaderFooter(args.HeaderFooterKind switch
+                    {
+                        "default" or null => DocxHeaderFooterKind.Default, "first" => DocxHeaderFooterKind.First, "even" => DocxHeaderFooterKind.Even,
+                        _ => throw new ArgumentException($"Unknown header or footer kind '{args.HeaderFooterKind}'.", nameof(args)),
+                    }, args.HeaderFooter == "footer", args.IsOn)));
+                    caret = -1;
+                    break;
+                case "headerFooterText":
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxEditHeaderFooter(args.PartName ?? "", NoteStepsOf(args))));
+                    caret = -1;
                     break;
                 case "deleteNote":
                     Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphDeleteNote(args.Ordinal)));
@@ -948,6 +1016,8 @@ public sealed partial class FastDocViewOpenDocuments
                 HasListItem = outcome.HasListItem,
                 PageSetupChanged = args.Action is "pageSetup" or "columns"
                     || (args.Action is "undo" or "redo" && (args.Steps > 1 || docx.LastUndoRedoKind is DocxEditStepKind.PageSetup or DocxEditStepKind.Columns)),
+                HeadersChanged = args.Action is "headerFooter" or "linkHeaderFooter" or "headerFooterText" ? outcome.Changed
+                    : args.Action is "undo" or "redo" && (args.Steps > 1 || docx.LastUndoRedoKind is DocxEditStepKind.HeaderFooter),
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
@@ -1119,6 +1189,44 @@ public sealed partial class FastDocViewOpenDocuments
                 Restart = properties.Restart switch { WordDocumentNoteRestart.EachSection => "eachSect", WordDocumentNoteRestart.EachPage => "eachPage", _ => "continuous" },
             };
             return new FastDocViewNoteProperties { Footnote = Of(docx.NoteProperties(WordDocumentNoteKind.Footnote)), Endnote = Of(docx.NoteProperties(WordDocumentNoteKind.Endnote)) };
+        });
+
+    /// <summary>The steps of an edit inside a note, a header or a footer.</summary>
+    private static DocxNoteStep[] NoteStepsOf(FastDocViewEditArgs args) =>
+        Array.ConvertAll(args.NoteEdits ?? [], step => new DocxNoteStep(step.Block, step.Action switch
+        {
+            "replace" => new DocxParagraphReplaceRange(step.Offset, step.EndBlock, step.EndOffset, step.Lines is { Length: > 0 } typed ? typed : [""]),
+            "format" => FormatEditOf(step),
+            "paragraph" => ParagraphEditOf(step),
+            "insertField" => new DocxInsertField(step.Offset, step.FieldCode ?? "", step.FieldResult ?? "", step.EndBlock, step.EndOffset),
+            _ => throw new ArgumentException($"A note, header or footer does not take the edit '{step.Action}'.", nameof(args)),
+        }));
+
+    /// <summary>A header or footer to edit in place.</summary>
+    public FastDocViewHeaderFooterText HeaderFooterText(FastDocViewHeaderFooterTextArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            DocxWindowedDocument docx = Editable(document);
+            try
+            {
+                (string html, string?[] paragraphs, string partName) = docx.HeaderFooterForEditing(args.Id);
+                return new FastDocViewHeaderFooterText { PartName = partName, Html = html, Paragraphs = paragraphs };
+            }
+            catch (DocxEditRefusedException exception) { throw new FastDocViewEditRefusedException(exception); }
+        });
+
+    /// <summary>The headers and footers of a block's section, for the buttons.</summary>
+    public FastDocViewHeaderFooterState HeaderFooterState(FastDocViewHeaderFooterStateArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            DocxWindowedDocument docx = Editable(document);
+            DocxHeaderFooterState state = docx.HeaderFooterState(args.Block);
+            WordDocumentHeaderFooterSet shown = state.Shown;
+            return new FastDocViewHeaderFooterState
+            {
+                Section = state.Section, SectionCount = state.SectionCount, HasDifferentFirstPage = state.HasDifferentFirstPage, HasDifferentOddAndEven = state.HasDifferentOddAndEven,
+                Shown = [shown.HeaderDefault, shown.HeaderFirst, shown.HeaderEven, shown.FooterDefault, shown.FooterFirst, shown.FooterEven], IsLinked = state.IsLinked,
+            };
         });
 
     /// <summary>The page setup of the section holding a block (Word's Layout tab shows which preset is current; the Page Setup dialog opens on it).</summary>

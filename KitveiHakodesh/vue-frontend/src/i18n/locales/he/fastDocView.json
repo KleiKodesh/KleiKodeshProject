@@ -237,7 +237,8 @@
         "InsertTable": "הוספת טבלה",
         "Table": "שינוי בטבלה",
         "PageSetup": "הגדרת עמוד",
-        "Columns": "עמודות"
+        "Columns": "עמודות",
+        "HeaderFooter": "כותרת עליונה או תחתונה"
       }
     },
     "more": "עוד פקודות",
@@ -257,6 +258,7 @@
       "layout": "פריסה",
       "references": "הפניות",
       "review": "סקירה",
+      "headerFooter": "כותרת עליונה ותחתונה",
       "view": "תצוגה"
     }
   },
@@ -513,6 +515,38 @@
       "a5": "A5 ‏(14.8 x 21 ס\"מ)",
       "b5": "B5 (JIS) ‏(18.2 x 25.7 ס\"מ)"
     }
+  },
+  "headerFooterGroup": {
+    "title": "כותרת עליונה ותחתונה",
+    "header": "כותרת עליונה",
+    "footer": "כותרת תחתונה",
+    "headerFirst": "כותרת עליונה של העמוד הראשון",
+    "headerEven": "כותרת עליונה של עמוד זוגי",
+    "headerOdd": "כותרת עליונה של עמוד אי-זוגי",
+    "footerFirst": "כותרת תחתונה של העמוד הראשון",
+    "footerEven": "כותרת תחתונה של עמוד זוגי",
+    "footerOdd": "כותרת תחתונה של עמוד אי-זוגי",
+    "pageNumber": "מספר עמוד",
+    "pageCount": "מספר העמודים",
+    "date": "תאריך",
+    "time": "שעה",
+    "linkToPrevious": "כמו במקטע הקודם",
+    "goToHeader": "מעבר לכותרת העליונה",
+    "goToFooter": "מעבר לכותרת התחתונה",
+    "close": "סגירה (Esc)",
+    "headerSection": "כותרת עליונה במקטע הזה",
+    "footerSection": "כותרת תחתונה במקטע הזה",
+    "headerAll": "כותרת עליונה בכל המקטעים",
+    "footerAll": "כותרת תחתונה בכל המקטעים",
+    "headerRemoveAll": "הסרת הכותרת העליונה מכל המקטעים",
+    "footerRemoveAll": "הסרת הכותרת התחתונה מכל המקטעים",
+    "firstPage": "עמוד ראשון שונה",
+    "oddEven": "עמודים זוגיים ואי-זוגיים שונים",
+    "remove": "הסרה",
+    "headerRemoveTitle": "להסיר את הכותרת העליונה?",
+    "footerRemoveTitle": "להסיר את הכותרת התחתונה?",
+    "headerRemoveText": "גם הטקסט שבה יוסר.",
+    "footerRemoveText": "גם הטקסט שבה יוסר."
   },
   "columnsGroup": {
     "title": "עמודות",

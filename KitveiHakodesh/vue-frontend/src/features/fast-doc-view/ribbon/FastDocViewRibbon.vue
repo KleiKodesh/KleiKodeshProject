@@ -9,7 +9,7 @@
  * Layout menu: classic or single line, the ribbon always shown or its tabs only (both kept, settings). The side panel's
  * button is first in the tab strip.
  */
-import { computed, markRaw, ref, shallowRef } from 'vue'
+import { computed, markRaw, ref, shallowRef, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
@@ -23,7 +23,7 @@ import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { usePressRepeat } from '@/composables/usePressRepeat'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
 import FastDocViewRibbonGroup from './FastDocViewRibbonGroup.vue'
-import { provideRibbonContext, provideRibbonSingleRow, ribbonGroups, RIBBON_TABS, useRibbonMenu, useRibbonTab, type FastDocViewRibbonEditing, type FastDocViewRibbonLayout, type FastDocViewRibbonNotes, type FastDocViewRibbonTable, type RibbonClipboard, type RibbonParagraph, type RibbonFormatting, type RibbonTabId } from './fastDocViewRibbon'
+import { provideRibbonContext, provideRibbonSingleRow, ribbonGroups, RIBBON_TABS, useRibbonMenu, useRibbonTab, type FastDocViewRibbonEditing, type FastDocViewRibbonHeaders, type FastDocViewRibbonLayout, type FastDocViewRibbonNotes, type FastDocViewRibbonTable, type RibbonClipboard, type RibbonParagraph, type RibbonFormatting, type RibbonTabId } from './fastDocViewRibbon'
 import type { FastDocViewStyles } from '../useFastDocViewStyles'
 import { useFileEditing } from '../fastDocViewFileEditing'
 import { useFileSaving } from '../fastDocViewFileSaving'
@@ -43,14 +43,21 @@ const props = defineProps<{
   /** The page has its reading toolbar for the View tab (a notebook not made yet has none). */ navigate?: boolean
   /** Over a notebook not made yet: what needs the page is drawn greyed, so nothing moves when the page comes up. */ preparing?: boolean
   /** File's menu, read when it opens; no File tab without it. */ fileItems?: () => ContextMenuItem[]
-  formatting: RibbonFormatting; clipboard: RibbonClipboard | null; editing: FastDocViewRibbonEditing | null; notes?: FastDocViewRibbonNotes | null; paragraph?: RibbonParagraph | null; styles?: FastDocViewStyles | null; table?: FastDocViewRibbonTable | null; layout?: FastDocViewRibbonLayout | null
+  formatting: RibbonFormatting; clipboard: RibbonClipboard | null; editing: FastDocViewRibbonEditing | null; notes?: FastDocViewRibbonNotes | null; paragraph?: RibbonParagraph | null; styles?: FastDocViewStyles | null; table?: FastDocViewRibbonTable | null; layout?: FastDocViewRibbonLayout | null; headers?: FastDocViewRibbonHeaders | null
 }>()
 const emit = defineEmits<{ toggleSide: [button: HTMLElement]; toggleSearch: []; toggleReadAloud: []; zoomIn: []; zoomOut: [] }>()
-provideRibbonContext({ formatting: props.formatting, clipboard: props.clipboard, editing: props.editing, notes: props.notes ?? null, paragraph: props.paragraph ?? null, styles: props.styles ?? null, table: props.table ?? null, layout: props.layout ?? null })
+provideRibbonContext({ formatting: props.formatting, clipboard: props.clipboard, editing: props.editing, notes: props.notes ?? null, paragraph: props.paragraph ?? null, styles: props.styles ?? null, table: props.table ?? null, layout: props.layout ?? null, headers: props.headers ?? null })
 
 const groups = ribbonGroups()
-const tabs = computed(() => RIBBON_TABS.filter((tab) => (tab === 'view' && (props.navigate || props.preparing)) || groups.some((g) => g.tab === tab)))
+const editedHeader = computed(() => props.headers?.typed?.edited.value ?? null)
+const tabs = computed(() => RIBBON_TABS.filter((tab) => tab === 'headerFooter' ? !!editedHeader.value : (tab === 'view' && (props.navigate || props.preparing)) || groups.some((g) => g.tab === tab)))
 const keptTab = useRibbonTab()
+// a header or footer entered opens its tab, as Word does; left, the tab open before is back
+let tabBefore: RibbonTabId | null = null
+watch(() => !!editedHeader.value, (isTyped) => {
+  if (isTyped) { if (keptTab.value !== 'headerFooter') tabBefore = keptTab.value; keptTab.value = 'headerFooter' }
+  else if (keptTab.value === 'headerFooter') keptTab.value = tabBefore ?? 'home'
+}, { immediate: true })
 const activeTab = computed(() => tabs.value.includes(keptTab.value) && !(props.preparing && keptTab.value === 'view') ? keptTab.value : 'home')
 const shown = computed(() => groups.filter((g) => g.tab === activeTab.value))
 

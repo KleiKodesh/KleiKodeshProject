@@ -258,6 +258,10 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.NoteProperties(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewNotePropertiesArgs>(req.Args))));
                 case "fastDocViewNoteText":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.NoteText(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewNoteTextArgs>(req.Args))));
+                case "fastDocViewHeaderFooterText":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.HeaderFooterText(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewHeaderFooterTextArgs>(req.Args))));
+                case "fastDocViewHeaderFooterState":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.HeaderFooterState(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewHeaderFooterStateArgs>(req.Args))));
                 case "fastDocViewSelectionHtml":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SelectionHtml(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSelectionTextArgs>(req.Args))));
                 case "fastDocViewSelectionText":

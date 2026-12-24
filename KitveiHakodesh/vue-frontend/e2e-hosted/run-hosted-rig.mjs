@@ -33,6 +33,7 @@ import { runNotebookChecks } from './notebook-scenario.mjs'
 import { fileEditingScenario } from './file-editing-scenario.mjs'
 import { runReplaceSpeed } from './replace-speed-scenario.mjs'
 import { runPageLayoutChecks } from './page-layout-scenario.mjs'
+import { runHeaderFooterChecks } from './header-footer-scenario.mjs'
 import { runCommandSpeed } from './command-speed-scenario.mjs'
 import { runViewSwitch } from './view-switch-scenario.mjs'
 import { runUserSpaceChecks, runServiceBannerChecks, cleanupSetupStub } from './userspace-scenario.mjs'
@@ -86,9 +87,11 @@ const viewSwitch = flag('--view-switch')
 const semantic = flag('--semantic')
 // --page-layout: Layout > Page Setup (Margins, Orientation, Size) on 50,000 paragraphs in the Pages view (page-layout-scenario.mjs)
 const pageLayout = flag('--page-layout')
+// --header-footer: headers and footers typed on the page, odd and even, page breaks, saved (header-footer-scenario.mjs)
+const headerFooter = flag('--header-footer')
 // --command-speed <flow|pages>-<start|middle|end> --monaco <results.json>: every small command timed beside Monaco's (command-speed-scenario.mjs)
 const commandSpeed = option('--command-speed', null)
-const noFileLaunch = !!commandSpeed || semantic || viewSwitch || !!replaceSpeed || pageLayout || notebook || fileEditing || userspace || !!pdfGlyphDir
+const noFileLaunch = !!commandSpeed || semantic || viewSwitch || !!replaceSpeed || pageLayout || headerFooter || notebook || fileEditing || userspace || !!pdfGlyphDir
 // --require-all: a check that could not run here (NOT-CHECKED) fails the run (CI: every check must run)
 const requireAll = flag('--require-all')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
@@ -471,6 +474,7 @@ async function main() {
     else if (viewSwitch) await runViewSwitch({ page, check, waitFor, root, log })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
     else if (pageLayout) await runPageLayoutChecks({ page, check, waitFor, root, log, frontendDir })
+    else if (headerFooter) await runHeaderFooterChecks({ page, check, waitFor, root, log, frontendDir })
     else if (commandSpeed) await runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part: commandSpeed, monacoResults: path.resolve(option('--monaco', 'monaco-command-speed.json')) })
     else if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log })
     else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })
@@ -572,7 +576,7 @@ async function attachAndRun(port, run) {
     page.on('console', (m) => { if (m.type() === 'error') { const at = m.location(); consoleErrors.push(m.text() + (at?.url ? `  @ ${at.url}:${at.lineNumber}` : '')) } })
     page.on('pageerror', (e) => consoleErrors.push(e.stack || String(e)))
     // the notebook run prints the whole page console into the log
-    if (replaceSpeed || viewSwitch || commandSpeed || pageLayout || semantic || notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
+    if (replaceSpeed || viewSwitch || commandSpeed || pageLayout || headerFooter || semantic || notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
     await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
     // a fresh profile shows the first-run wizard over everything: seed the two settings it checks
     // (settingsStore app.setupDone / app.termsAccepted under the persistence prefix) and reload once

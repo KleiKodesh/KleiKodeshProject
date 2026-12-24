@@ -1,4 +1,4 @@
-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewPageSetup, FastDocViewColumns, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
+import type { FastDocViewHeaderFooterState, FastDocViewHeaderFooterText, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewPageSetup, FastDocViewColumns, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
 
@@ -45,6 +45,10 @@ export interface FastDocViewEditingSession {
   pageSetup?(block: number): Promise<FastDocViewPageSetup>
   /** The columns of the section holding block `block` (Layout > Columns), after the edits queued before. */
   columns?(block: number): Promise<FastDocViewColumns>
+  /** The headers and footers of the section holding block `block` (the buttons), after the edits queued before. */
+  headerFooterState?(block: number): Promise<FastDocViewHeaderFooterState>
+  /** The header or footer `id` as it is edited in place, after the edits queued before. */
+  headerFooterText?(id: number): Promise<FastDocViewHeaderFooterText>
   /** Paragraph `block`'s resolved look (in a table: its cell paragraph at `offset`; with `noteOrdinal` paragraph `offset` of that note of `block`; Home > Paragraph's lit buttons, the Paragraph dialog), after the edits queued before. */
   paragraphLooks?(block: number, offset?: number, noteOrdinal?: number): Promise<FastDocViewParagraphLooks | null>
   /** Home > Styles' gallery (the document's Quick Styles), after the edits queued before; null before the notebook is made. */

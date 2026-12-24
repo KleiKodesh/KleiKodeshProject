@@ -237,7 +237,8 @@
         "InsertTable": "Insert table",
         "Table": "Table change",
         "PageSetup": "Page setup",
-        "Columns": "Columns"
+        "Columns": "Columns",
+        "HeaderFooter": "Header or footer"
       }
     },
     "more": "More commands",
@@ -257,6 +258,7 @@
       "layout": "Layout",
       "references": "References",
       "review": "Review",
+      "headerFooter": "Header & Footer",
       "view": "View"
     }
   },
@@ -513,6 +515,38 @@
       "a5": "A5 (14.8 x 21 cm)",
       "b5": "B5 (JIS) (18.2 x 25.7 cm)"
     }
+  },
+  "headerFooterGroup": {
+    "title": "Header & Footer",
+    "header": "Header",
+    "footer": "Footer",
+    "headerFirst": "First page header",
+    "headerEven": "Even page header",
+    "headerOdd": "Odd page header",
+    "footerFirst": "First page footer",
+    "footerEven": "Even page footer",
+    "footerOdd": "Odd page footer",
+    "pageNumber": "Page number",
+    "pageCount": "Number of pages",
+    "date": "Date",
+    "time": "Time",
+    "linkToPrevious": "Same as in the section before",
+    "goToHeader": "Go to the header",
+    "goToFooter": "Go to the footer",
+    "close": "Close (Esc)",
+    "headerSection": "Header in this section",
+    "footerSection": "Footer in this section",
+    "headerAll": "Header in all sections",
+    "footerAll": "Footer in all sections",
+    "headerRemoveAll": "Remove the header from all sections",
+    "footerRemoveAll": "Remove the footer from all sections",
+    "firstPage": "Different first page",
+    "oddEven": "Different odd and even pages",
+    "remove": "Remove",
+    "headerRemoveTitle": "Remove the header?",
+    "footerRemoveTitle": "Remove the footer?",
+    "headerRemoveText": "Its text goes with it.",
+    "footerRemoveText": "Its text goes with it."
   },
   "columnsGroup": {
     "title": "Columns",

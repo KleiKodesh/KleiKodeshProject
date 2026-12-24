@@ -4,6 +4,7 @@
  * field laid exactly over the drawn note. It is not inside the page or the pane (every edit draws the note again, which
  * would take the caret with it); it follows the drawn note every frame, with its look. A footnote's field grows upward from
  * the note's foot, the others downward, until the place laid out again has made the room. What is typed: useFastDocViewNoteField.
+ * A header or a footer of a page is typed in the same way (`label`: what it is called on its edge).
  */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useEventListener } from '@vueuse/core'
@@ -29,6 +30,8 @@ const props = defineProps<{
   locked: boolean
   /** The page's find bar shows: its keys are the find's here too (useAppTitleBarShortcuts). */
   isFindShown?: boolean
+  /** A header or footer: its name, on the edge towards the text as LibreOffice's (HeaderFooterWin.cxx SwHeaderFooterWin::SetOffset). */
+  label?: string
 }>()
 const emit = defineEmits<{
   /** Esc, or the note is gone (an undo): back to the text. */
@@ -92,7 +95,12 @@ useEventListener(drawnView, 'pointerdown', () => { keepInViewUntil = 0 })
 function syncMark(): void {
   const mark = field.value?.querySelector('.note-mark')
   if (mark && markText && mark.textContent !== markText) mark.textContent = markText
+  // a header's page number, date, ...: as its page shows them (none in the text the service counts: a field is one character)
+  const drawn = fieldTexts()
+  if (drawn) field.value?.querySelectorAll(FIELDS).forEach((one, index) => { if (drawn[index] !== undefined && one.textContent !== drawn[index]) one.textContent = drawn[index]! })
 }
+const FIELDS = '.field-page-placeholder[data-field]'
+const fieldTexts = () => props.label && lookedAtNote ? [...lookedAtNote.querySelectorAll(FIELDS)].map((one) => one.textContent ?? '') : null
 
 function readLook(note: HTMLElement): void {
   const style = hostWindow.getComputedStyle(note)
@@ -159,7 +167,7 @@ function follow(): void {
   if (note !== lookedAtNote || looks !== lookedAt) {
     lookedAtNote = note
     lookedAt = looks
-    growsUp.value = note.matches('.paged-note')
+    growsUp.value = note.matches('.paged-note, .paged-page-footer')
     isInPane.value = note.matches('.note-body')
     readLook(note)
   }
@@ -250,7 +258,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport :to="hostWindow.document.body">
     <div class="inline-note-view" :style="viewStyle" :inert="locked" :data-doc-find-shown="isFindShown || undefined">
-      <div class="inline-note" :class="{ 'inline-note--away': !isDrawn || !place, 'inline-note--pane': isInPane }" :style="boxStyle" :data-fast-doc-view-root="rootId">
+      <div class="inline-note" :class="{ 'inline-note--away': !isDrawn || !place, 'inline-note--pane': isInPane, 'inline-note--story': label, 'inline-note--foot': growsUp }" :style="boxStyle" :data-fast-doc-view-root="rootId">
         <div
           ref="field"
           class="inline-note-text word-document"
@@ -259,13 +267,14 @@ onBeforeUnmount(() => {
           role="textbox"
           aria-multiline="true"
           :style="fieldStyle"
-          :aria-label="$t('fastDocView.noteEditor.label')"
+          :aria-label="label ?? $t('fastDocView.noteEditor.label')"
           @blur="model.sendNow()"
           @input="emit('typed', ($event as InputEvent).isComposing)"
           @compositionend="emit('typed', false)"
           @wheel="onWheel"
           @contextmenu.prevent="emit('menu', $event)"
         />
+        <span v-if="label" class="inline-story-label" aria-hidden="true">{{ label }}</span>
       </div>
     </div>
   </Teleport>
@@ -284,6 +293,25 @@ onBeforeUnmount(() => {
   transform-origin: 0 0;
   pointer-events: auto;
 }
+/* a header or footer being typed in: the line between it and the text, with its name (LibreOffice: the marks go from the text to it,
+   paintfrm.cxx PaintSubsidiaryLines; the text itself keeps its look) */
+.inline-note--story { box-shadow: 0 1px 0 var(--accent-color); }
+.inline-note--story.inline-note--foot { box-shadow: 0 -1px 0 var(--accent-color); }
+.inline-story-label {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  padding: 1px 8px 2px;
+  border-radius: 0 0 4px 4px;
+  background: var(--accent-color);
+  color: var(--bg-primary);
+  font: 11px/1.4 sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.inline-note--foot .inline-story-label { inset-block: auto 100%; border-radius: 4px 4px 0 0; }
+/* what the text runs through (a watermark) stays the page's */
+.inline-note--story .inline-note-text :deep([style*='--text-through:']) { display: none; }
 /* its page is not drawn (scrolled far away): it keeps the focus, unseen */
 .inline-note--away {
   opacity: 0;

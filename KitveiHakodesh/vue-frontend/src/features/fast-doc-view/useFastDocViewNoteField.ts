@@ -512,6 +512,13 @@ export function useFastDocViewNoteField(options: {
       idleListeners.push(() => resolve(samePlace(selection[1], caret) ? [at[0], caret] : null))
     }))
   }
+  /** A field in place of `range`, the caret after it (one character of the text). */
+  function insertField(range: NoteRange, fieldCode: string, fieldResult: string): void {
+    inTurn(range, ([start, end]) => {
+      const after = { paragraph: start.paragraph, offset: start.offset + 1 }
+      edit([{ action: 'insertField', block: start.paragraph, offset: start.offset, endBlock: end.paragraph, endOffset: end.offset, fieldCode, fieldResult }], [after, after])
+    })
+  }
   /** The selection to the clipboard (the browser's copy), and out of the note. */
   function cut(): void {
     const [start, end] = selectionNow()
@@ -540,7 +547,7 @@ export function useFastDocViewNoteField(options: {
 
   return {
     draw: () => draw(options.content),
-    focus, sendNow, followOutside, undo, cut, selectAll, paste, applyRunFormat, clearFormatting, applyParagraphFormat, placeOf,
+    focus, sendNow, followOutside, undo, cut, selectAll, paste, insertField, applyRunFormat, clearFormatting, applyParagraphFormat, placeOf,
     /** The caret's paragraph text before and after it; null for a selection, an IME or an edit under way (an inline suggestion's read). */
     caretText: (): { before: string; after: string } | null => {
       if (isBusy || isComposing) return null

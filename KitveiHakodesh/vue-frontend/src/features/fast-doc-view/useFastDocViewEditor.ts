@@ -21,7 +21,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import {
-  FAST_DOC_VIEW_EDIT_REFUSED, NO_EDIT_HISTORY, DEFAULT_PAGE_SETUP, type FastDocViewPageSetup, DEFAULT_COLUMNS, type FastDocViewColumns,
+  FAST_DOC_VIEW_EDIT_REFUSED, NO_EDIT_HISTORY, DEFAULT_PAGE_SETUP, type FastDocViewPageSetup, NO_HEADERS_FOOTERS, type FastDocViewHeaderFooterState, type FastDocViewHeaderFooterSwitch, type FastDocViewHeaderFooterKind, DEFAULT_COLUMNS, type FastDocViewColumns,
   type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
@@ -2078,6 +2078,20 @@ export function useFastDocViewEditor(options: {
     })
   }
 
+  /** The headers and footers of the section of the selection's first block (Insert > Header, Footer). */
+  function headerFooterHere(blocks = selectedBlocks()): Promise<FastDocViewHeaderFooterState> {
+    return session.headerFooterState?.(blocks?.[0] ?? 0) ?? Promise.resolve(NO_HEADERS_FOOTERS)
+  }
+
+  /** Word's Link to Previous: the section of block `block` shows that header or footer of the section before, or a copy of its own; one undo step. */
+  const linkHeaderFooter = (block: number, headerFooter: 'header' | 'footer', headerFooterKind: FastDocViewHeaderFooterKind, isOn: boolean) =>
+    editBesideText(() => ({ action: 'linkHeaderFooter', block, headerFooter, headerFooterKind, isOn }))
+
+  /** A header, a footer, a different first page or odd and even pages, on or off in that section, or in every one (LibreOffice's SwWrtShell::ChangeHeaderOrFooter); one undo step, in its turn. */
+  function switchHeaderFooter(which: FastDocViewHeaderFooterSwitch, isOn: boolean, wholeDocument = false, at = selectedBlocks()): Promise<boolean> {
+    return editBesideText(() => ({ action: 'headerFooter', block: at?.[0] ?? 0, headerFooter: which, isOn, wholeDocument }))
+  }
+
   /** The columns of the section of the selection's first block (Layout > Columns lights the current choice; its dialog opens on it). */
   function columnsHere(blocks = selectedBlocks()): Promise<FastDocViewColumns> {
     return session.columns?.(blocks?.[0] ?? 0) ?? Promise.resolve(DEFAULT_COLUMNS)
@@ -2162,11 +2176,15 @@ export function useFastDocViewEditor(options: {
    * Edits inside a note (useFastDocViewNoteField), one undo step, in their turn; the body's caret is left alone. `note`: read
    * when the turn comes (an edit before it may have moved the paragraph). False: not made, the reason shown.
    */
-  function editNote(note: () => { block: number; ordinal: number; noteId: number }, noteEdits: FastDocViewNoteEdit[]): Promise<boolean> {
+  const editNote = (note: () => { block: number; ordinal: number; noteId: number }, noteEdits: FastDocViewNoteEdit[]) => editBesideText(() => ({ action: 'note', ...note(), noteEdits }))
+  /** The same in a header or footer, typed in where a page draws it. */
+  const editHeaderFooter = (header: () => { block: number; story: number; partName: string }, noteEdits: FastDocViewNoteEdit[]) =>
+    editBesideText(() => ({ action: 'headerFooterText', ...header(), noteEdits }))
+  function editBesideText(action: () => FastDocViewEditAction): Promise<boolean> {
     return new Promise((resolve) => {
       run(async () => {
         try {
-          const result = await editHere({ action: 'note', ...note(), noteEdits })
+          const result = await editHere(action())
           if (result.unformattedRuns > 0) showToast(t('fastDocView.formatBar.partlyFormatted'), { duration: 6000 })
           resolve(true)
         } catch (error) {
@@ -3376,10 +3394,14 @@ export function useFastDocViewEditor(options: {
     isInTable,
     isOverCells,
     editNote,
+    editHeaderFooter,
     undoInNote,
     setNoteProperties,
     pageSetupHere,
     setPageSetup,
+    headerFooterHere,
+    switchHeaderFooter,
+    linkHeaderFooter,
     columnsHere,
     setColumns,
     selectedBlocks,

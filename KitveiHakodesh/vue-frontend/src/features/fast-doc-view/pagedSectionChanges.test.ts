@@ -86,4 +86,20 @@ describe('PagedSectionChanges', () => {
     expect(failures).toHaveLength(1)
     expect(said).toEqual([[0, 99]])
   })
+
+  it('tells the headers changed after the layouts under way, once: the stories typed in, or all with the sections read again', async () => {
+    const { source, failures } = open(), layout = later(), said: [readonly number[] | null, boolean][] = []
+    const changes = new PagedSectionChanges(source, async () => {}, error => failures.push(error), async (stories, refresh) => { said.push([stories, refresh !== null]) })
+    void changes.laysOut(layout.promise)
+    changes.followHeaders([3]); changes.followHeaders([3]); changes.followHeaders([4])
+    await settle()
+    expect(said).toEqual([])
+    layout.end()
+    await settle()
+    expect(said).toEqual([[[3, 4], false]])
+    changes.followHeaders([3]); changes.followHeaders(null); changes.followHeaders([4])
+    await settle()
+    expect(said.slice(1)).toEqual([[null, true]])
+    expect(failures).toEqual([])
+  })
 })

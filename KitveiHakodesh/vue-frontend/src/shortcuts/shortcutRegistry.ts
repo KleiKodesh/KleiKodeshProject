@@ -196,6 +196,11 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'doc.insertFootnote', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+KeyF'], label: L + 'insertFootnote' },
   // Insert endnote at the caret, Word's key (typed in the same way).
   { id: 'doc.insertEndnote', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Alt+KeyD'], label: L + 'insertEndnote' },
+  // In a header or footer typed in, Word's keys: a page number, the date, the time, linked to the section before (FastDocViewPage)
+  { id: 'doc.header.pageNumber', group: 'textEditing', scope: 'docEditing', defaults: ['Alt+Shift+KeyP'], label: L + 'headerPageNumber' },
+  { id: 'doc.header.date', group: 'textEditing', scope: 'docEditing', defaults: ['Alt+Shift+KeyD'], label: L + 'headerDate' },
+  { id: 'doc.header.time', group: 'textEditing', scope: 'docEditing', defaults: ['Alt+Shift+KeyT'], label: L + 'headerTime' },
+  { id: 'doc.header.link', group: 'textEditing', scope: 'docEditing', defaults: ['Alt+Shift+KeyR'], label: L + 'headerLink' },
   // The paragraph controls (useFastDocViewParagraph), Word's keys: alignment (visual, as Word's buttons), indent, show / hide marks
   { id: 'doc.para.alignLeft', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyL'], label: L + 'paraAlignLeft' },
   { id: 'doc.para.alignCenter', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyE'], label: L + 'paraAlignCenter' },

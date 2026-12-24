@@ -1,9 +1,10 @@
 import type { PagedSection } from '@fast-doc-view-paged'
 
-/** What places a section's pages: the blocks of a section whose page setup differs from the one they were laid out with are laid out again. */
+/** What places a section's pages: the blocks of a section whose page setup differs from the one they were laid out with are laid out again.
+ *  (Not its headers, nor whether its first page has its own: they move only the pages they leave another body, PagedView.headersChanged.) */
 const pageSetupKey = (section: PagedSection) => [section.pageWidthTwips, section.pageHeightTwips, section.textWidthTwips, section.columnLeftTwips,
   section.topMarginTwips, section.bottomMarginTwips, section.headerDistanceTwips, section.footerDistanceTwips, section.columnCount,
-  section.columnSpacingTwips, section.hasColumnSeparator, section.start, section.isRightToLeft, section.hasTitlePage].join(',')
+  section.columnSpacingTwips, section.hasColumnSeparator, section.start, section.isRightToLeft].join(',')
 
 interface SectionsSource {
   sections: readonly PagedSection[]
@@ -27,7 +28,8 @@ export class PagedSectionChanges {
   private isWaiting = false
 
   constructor(private readonly source: SectionsSource, private readonly sectionsChanged: (pairs: number[]) => Promise<unknown> | undefined,
-              private readonly failed: (error: unknown) => void) {}
+              private readonly failed: (error: unknown) => void,
+              private readonly headersChanged: (stories: readonly number[] | null, refresh: (() => Promise<void>) | null) => Promise<unknown> | undefined = () => undefined) {}
 
   /** The index was read again; it held `known` blocks before: the sections past them are laid out as they are now. One among them may have changed: left for `follow`. */
   grown(known: number): void {
@@ -56,6 +58,23 @@ export class PagedSectionChanges {
       await this.source.refresh()
       const pairs = this.takeChanged()
       if (pairs.length > 0) await this.sectionsChanged(pairs)
+    }).catch(this.failed)
+  }
+
+  /** The headers and footers waiting for their turn: the stories whose text changed, or 'all'. */
+  private headers: Set<number> | 'all' | null = null
+
+  /** Headers or footers changed (`stories`: only the text of these): followed after the layouts under way, once for all the changes until then. */
+  followHeaders(stories: readonly number[] | null): void {
+    const isWaiting = this.headers !== null
+    if (stories === null || this.headers === 'all') this.headers = 'all'
+    else this.headers = new Set([...this.headers ?? [], ...stories])
+    if (isWaiting) return
+    this.layouts = this.layouts.then(async () => {
+      const changed = this.headers
+      this.headers = null
+      if (changed === 'all') await this.headersChanged(null, () => this.source.refresh())
+      else if (changed) await this.headersChanged([...changed], null)
     }).catch(this.failed)
   }
 

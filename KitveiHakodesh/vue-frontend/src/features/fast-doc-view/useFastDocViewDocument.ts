@@ -299,6 +299,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   const wholeChangeListeners = new Set<() => void>()
   /** Told when another holder's edit changed the notes (FastDocViewContentChange.notesChanged): the notes are listed again. */
   const notesChangedListeners = new Set<(kind: 'list' | 'text') => void>()
+  /** Told when the headers and footers changed (the Pages view draws them). */
+  const headersChangedListeners = new Set<(stories: readonly number[] | null) => void>()
   /**
    * Told whenever blocks change, for a view that lays them out itself (the Pages view): blocks [first, oldLast] are
    * [first, newLast] now. `typedHere`: this view's own typing in one paragraph, already drawn by the browser.
@@ -325,6 +327,10 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    */
   function followContentChange(held: SharedOpenHandle, change: FastDocViewContentChange) {
     if (copy !== held || !summary.value) return
+    if (change.kind === 'headers') {
+      for (const listener of [...headersChangedListeners]) listener(change.stories ?? null)
+      return
+    }
     contentEpoch++
     // first: the note list starts its refresh before the blocks are fetched again (the Pages view waits for it)
     if (change.notesChanged) for (const listener of [...notesChangedListeners]) listener(change.notesChanged === 'text' ? 'text' : 'list')
@@ -993,6 +999,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     onWholeChange: (listener: () => void) => {
       wholeChangeListeners.add(listener)
       return () => { wholeChangeListeners.delete(listener) }
+    },
+    /** Told when the headers and footers changed: the text of `stories`, or (null) any text and which ones the sections show. Returns the unsubscribe. */
+    onHeadersChanged: (listener: (stories: readonly number[] | null) => void) => {
+      headersChangedListeners.add(listener)
+      return () => { headersChangedListeners.delete(listener) }
     },
     /** Told whenever blocks change (a view that lays them out itself: the Pages view). Returns the unsubscribe. */
     onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks?: readonly number[], pageSetup?: boolean) => void) => {
