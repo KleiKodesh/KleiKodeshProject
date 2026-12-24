@@ -70,6 +70,25 @@ const screenNow = (page) => page.evaluate(() => {
   }
   return JSON.stringify({ scrolled: Math.round(view.scrollTop), of: view.scrollHeight, height: view.clientHeight, first: shown[0], last: shown.at(-1) })
 })
+/**
+ * A paragraph (by `block`, or the first whose text has `text`) that is on the screen: its text and its middle, else null. In the Pages
+ * view the copy its page shows, not the ones a page draws past its end (clipped). `byPage`: its page at the top of the view is enough -
+ * a jump, and the switch to the Pages view, show the block's page from its top (PagedView.jumpToBlock, openingPosition), and a page is taller than the window.
+ */
+const onTheScreen = (page, wanted) => page.evaluate(({ block, text, byPage }) => {
+  for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
+    const row = root.closest('.windowed-scroller-row[data-index], .paged-block[data-block]')
+    if (!row || root.offsetParent === null) continue
+    if (block !== undefined ? Number(row.dataset.index ?? row.dataset.block) !== block : !root.textContent.includes(text)) continue
+    const box = root.closest('.windowed-scroller-viewport').getBoundingClientRect(), rect = root.getBoundingClientRect()
+    const body = root.closest('.paged-page-body')?.getBoundingClientRect(), sheet = root.closest('.paged-page')?.getBoundingClientRect()
+    if (rect.height === 0 || (body && (rect.left >= body.right || rect.right <= body.left || rect.top >= body.bottom || rect.bottom <= body.top))) continue
+    const isSeen = rect.bottom > box.top && rect.top < box.bottom
+    const isPageAtTop = !!byPage && !!sheet && sheet.top < box.top + box.height / 4 && sheet.bottom > box.top + box.height / 4
+    if (isSeen || isPageAtTop) return { text: root.textContent, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  }
+  return null
+}, wanted)
 export const pageParagraphs = (page) => page.evaluate(() => {
   const byBlock = new Map()
   for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
@@ -475,17 +494,17 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
         }
       }
       /** The drawn text of block `block`, or null; `inView`: only when it is on the screen. */
-      const textAt = (block, inView = false) => page.evaluate(([index, isShown]) => {
+      const textAt = (block) => page.evaluate((index) => {
         for (const one of document.querySelectorAll(`.windowed-scroller-row[data-index="${index}"], .paged-block[data-block="${index}"]`)) {
           const root = one.matches('[data-fast-doc-view-text-root]') ? one : one.querySelector('[data-fast-doc-view-text-root]')
-          const box = root?.closest('.windowed-scroller-viewport').getBoundingClientRect(), rect = root?.getBoundingClientRect()
-          if (root && (!isShown || (rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom))) return root.textContent
+          if (root) return root.textContent
         }
         return null
-      }, [block, inView])
+      }, block)
       const jumpTarget = blocksBefore + 300
-      const comesUp = async (what, block, text) => {
-        await waitFor(`${what}: block ${block} ("${text}") on the screen`, async () => (await textAt(block, true)) === text, 10_000)
+      /** `byPage` (a jump): in the Pages view its page at the top is enough; typing shows its own line. */
+      const comesUp = async (what, block, text, byPage = true) => {
+        await waitFor(`${what}: block ${block} ("${text}") on the screen`, async () => (await onTheScreen(page, { block, byPage }))?.text === text, 10_000)
           .catch(async (e) => { throw new Error(`${e.message}; on the screen: ${await screenNow(page)}`) })
         told.push(what)
       }
@@ -535,7 +554,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
             await sleep(wait)
           }
           await page.keyboard.type(typed)
-          await comesUp(`${where}: typed ${when} after an Enter and a jump`, before.block + 1, typed)
+          await comesUp(`${where}: typed ${when} after an Enter and a jump`, before.block + 1, typed, false)
           await settle()
           if (await textAt(before.block) !== before.text) throw new Error(`${where}: the paragraph above was typed in: ${JSON.stringify([before.text, await textAt(before.block)])}`)
           await undoneTo(`${where}: the typing and the Enter undone`, blocks)
@@ -3411,22 +3430,16 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     })
     await waitFor('the notebook drawn', async () => (await pageParagraphs(page)).includes(text(0)), 30_000)
     const id = await page.evaluate(() => window.__khTest.tabStore.activeTabId)
-    /** The middle of the paragraph with this text when it is on the screen, else null. */
-    const onScreen = (wanted) => page.evaluate((one) => {
-      for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
-        if (root.offsetParent === null || !root.textContent.includes(one)) continue
-        const box = root.closest('.windowed-scroller-viewport').getBoundingClientRect(), rect = root.getBoundingClientRect()
-        if (rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom) return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-      }
-      return null
-    }, wanted)
+    /** The middle of the paragraph with this text when it (or its page's top) is on the screen, else null. */
+    const onScreen = (wanted) => onTheScreen(page, { text: wanted, byPage: true })
     const shown = async (what, n) => waitFor(`${what}: paragraph ${n} on the screen`, () => onScreen(text(n)), 20_000)
       .catch(async (e) => { throw new Error(`${e.message}; on the screen: ${await screenNow(page)}`) })
+    let place = far
     const stays = async (what) => {
-      await shown(what, far)
+      await shown(what, place)
       await settle()
       await sleep(500)
-      if (!await onScreen(text(far))) throw new Error(`${what}: the reader's place was left for ${await screenNow(page)}`)
+      if (!await onScreen(text(place))) throw new Error(`${what}: the reader's place was left for ${await screenNow(page)}`)
     }
     const goTo = async (n) => { await page.evaluate((block) => { void window.__fastDocViewTest.scrollToBlock(block) }, n); return shown('scrolled', n) }
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
@@ -3442,6 +3455,10 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await stays('the Pages view opened in the turn of an Enter far above')
     const blocks = (await fdv()).blockCount
     if (blocks !== count + 1) throw new Error(`no Enter was made: ${blocks} blocks`)
+    // the Pages view opens at the top of the reader's page (openingPosition): the paragraph there is the place from now on
+    const topText = (JSON.parse(await screenNow(page)).first ?? [])[1] ?? ''
+    place = Number(/\d+/.exec(topText)?.[0] ?? NaN)
+    if (!(place <= far && place > far - 80)) throw new Error(`the page of paragraph ${far} is not at the top: ${await screenNow(page)}`)
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     await stays('back in the continuous view')
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
@@ -3451,7 +3468,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await waitFor('the notebook left', () => page.evaluate(() => !document.querySelector('.paged-page')), 30_000)
     await page.evaluate((one) => { window.__khTest.tabStore.activeTabId = one }, id)
     await stays('the notebook opened again')
-    return `paragraph ${far} stayed on the screen, the caret in paragraph ${edited}`
+    return `paragraph ${far}'s page stayed on the screen (paragraph ${place} at its top), the caret in paragraph ${edited}`
   })
 
   await check('notebook: no console errors', async () => {

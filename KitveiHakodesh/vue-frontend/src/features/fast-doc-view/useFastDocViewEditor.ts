@@ -1013,7 +1013,7 @@ export function useFastDocViewEditor(options: {
           const offset = drawn === text ? place.offset : isOther ? sameCellParagraph(text!, drawn!, place.offset) : null
           if (element && offset !== null) {
             placeCaret(element, offset)
-            if (kindAt(place.block) === 'table' && viewSent() === sent) revealCaretInTable()
+            if (viewSent() === sent) revealCaret()
             return true
           }
           const isSentElsewhere = viewSent() !== sent
@@ -1050,8 +1050,11 @@ export function useFastDocViewEditor(options: {
     return !rect || (rect.width === 0 && rect.height === 0) ? null : rect
   }
 
-  /** A table may be taller than the window: the caret's own line brought into view (the row alone may be shown without it). */
-  function revealCaretInTable(): void {
+  /**
+   * The caret's own line brought into view when it is not: its row or page may be shown without it (a page or a table taller than the
+   * window, a row kept mounted off the screen). LibreOffice: crsrsh.cxx SwCursorShell::UpdateCursor makes the cursor's own rectangle visible (MakeVisible(m_aCharRect)).
+   */
+  function revealCaret(): void {
     const root = host.value, rect = caretRect()
     if (!root || !rect) return
     const view = root.getBoundingClientRect()
@@ -1880,7 +1883,7 @@ export function useFastDocViewEditor(options: {
     typedCaret = null
     caretPlace.value = null
     cellSelection.value = [first, last]
-    revealCaretInTable()
+    revealCaret()
     return null
   }
 
@@ -1940,7 +1943,7 @@ export function useFastDocViewEditor(options: {
       placeCaret(drawn, place.offset)
       if (extend && anchorNode?.isConnected) selection.setBaseAndExtent(anchorNode, anchorOffset, selection.focusNode!, selection.focusOffset)
       lineGoal = { x: edgeOf(drawn) + across, node: selection.focusNode, offset: selection.focusOffset }
-      revealCaretInTable()
+      revealCaret()
       return place
     }
     const isDrawn = () => target.start === null || kindAt(target.block) !== 'table'
