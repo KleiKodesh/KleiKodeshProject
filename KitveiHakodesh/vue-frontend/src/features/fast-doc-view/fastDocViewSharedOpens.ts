@@ -34,6 +34,8 @@ interface SharedOpen {
   /** The openId the service's open runs under (the one `cancelOpen` must name). */
   creatorOpenId: string
   retired: boolean
+  /** What the holder that edits the copy said by `tellsChanges`; none edits it: nothing to wait for. */
+  changesTold: () => Promise<void>
 }
 
 /**
@@ -41,6 +43,7 @@ interface SharedOpen {
  * moved by newLast - oldLast), or the whole content (`blockCount` blocks now).
  */
 export type FastDocViewContentChange =
+  /** `version`: the copy's version with this change in it (FastDocViewBlocks.version); the steps of one undo have the same */
   /** `origin`: the view that drew the edit itself (it knows the change already) */
   /** `notesChanged`: the notes changed too (made, deleted, renumbered): the notes are listed again; 'text': only what a note says, the list is the same */
   /** `madeBy`: the view whose editor made the edit, drawn or not (its own splices move its editor's places) */
@@ -49,9 +52,9 @@ export type FastDocViewContentChange =
   /** `renumbersFrom`: the same, from this block on (an undo tells where) */
   /** `changedBlocks`: an edit in place (the count kept) - the blocks it really changed, [first, last] pairs ascending (bounded). */
   /** `textChange`: the edit changed no block's text ('none'), or that of the one block `first` alone, there (another view's typing and carets in it move with it). */
-  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number; changedBlocks?: readonly number[]; outlineKept?: boolean; textChange?: FastDocViewTextChange | 'none' }
+  | { kind: 'blocks'; version: number; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number; changedBlocks?: readonly number[]; outlineKept?: boolean; textChange?: FastDocViewTextChange | 'none' }
   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
-  | { kind: 'all'; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; drawnShift?: number }
+  | { kind: 'all'; version: number; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; drawnShift?: number }
 
 /** One holder's hold on a shared copy. */
 export interface SharedOpenHandle {
@@ -67,6 +70,10 @@ export interface SharedOpenHandle {
   onRetired(listener: () => void): () => void
   /** This holder changed the copy's content: kept in its summary (the block count) and told to every other holder. */
   noteContentChanged(change: FastDocViewContentChange): void
+  /** This holder edits the copy: `changesTold` resolves once every change asked for by then was made and told, or has failed. */
+  tellsChanges(changesTold: () => Promise<void>): void
+  /** Resolves once whoever edits the copy has told every change made by now that it will tell. */
+  changesTold(): Promise<void>
   /** A scan step's state: kept in the copy's summary (counts only grow, newer sections win). Returns the merged summary. */
   noteScanState(state: FastDocViewScanState): FastDocViewSummary
   /** The heading count the complete index knows (the open reply's may be partial). */
@@ -168,8 +175,16 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
     if (this.released) return
     const current = this.entry.summary!
     const count = change.kind === 'all' ? change.blockCount : current.blockCount + change.newLast - change.oldLast
-    if (count !== current.blockCount) this.entry.summary = { ...current, blockCount: count, knownBlockCount: count }
+    this.entry.summary = { ...current, version: change.version, ...(count !== current.blockCount ? { blockCount: count, knownBlockCount: count } : {}) }
     for (const other of [...this.entry.handles]) if (other !== this) other.tellContentChanged(change)
+  }
+
+  tellsChanges(changesTold: () => Promise<void>): void {
+    if (!this.released) this.entry.changesTold = changesTold
+  }
+
+  changesTold(): Promise<void> {
+    return this.entry.changesTold()
   }
 
   noteScanState(state: FastDocViewScanState): FastDocViewSummary {
@@ -224,6 +239,7 @@ export function acquireSharedOpen(api: FastDocViewApi, path: string, openId: str
   if (!entry) {
     const created: SharedOpen = {
       key, opened: null!, summary: null, holders: 0, handles: new Set(), openIds: new Set(), creatorOpenId: openId, retired: false,
+      changesTold: () => Promise.resolve(),
     }
     created.opened = api.open(path, openId).then(
       (summary) => {

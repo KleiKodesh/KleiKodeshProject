@@ -33,7 +33,7 @@ function fakeApi(total: number) {
       return {
         documentId: `doc${generation}`, blockCount: total, knownBlockCount: total, isIndexComplete: true,
         isRightToLeft: true, stylesheet: '', headingCount: 2, footnoteCount: 1, endnoteCount: 0,
-        sections: SECTIONS,
+        sections: SECTIONS, version: 0,
       }
     },
     blocks: async (documentId, first, count) => {
@@ -44,7 +44,7 @@ function fakeApi(total: number) {
       }
       const result: FastDocViewBlock[] = []
       for (let index = first; index < Math.min(first + count, total); index++) result.push(block(index))
-      return result
+      return { version: 0, blockCount: total, blocks: result }
     },
     headings: async () => [
       { blockIndex: 0, level: 1, text: 'a' },
@@ -105,7 +105,7 @@ describe('useFastDocViewDocument', () => {
     const closed: string[] = []
     const summary = (id: string) => ({
       documentId: id, blockCount: 100, knownBlockCount: 100, isIndexComplete: true,
-      isRightToLeft: false, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0,
+      isRightToLeft: false, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0, version: 0,
     })
     api.open = (path, openId) => new Promise((resolve) => {
       const id = `doc-${opens.length + 1}`
@@ -162,7 +162,7 @@ describe('useFastDocViewDocument', () => {
       expect(document.rowWeights.value?.length).toBe(100)
       expect(document.summary.value).toMatchObject({ documentId: 'saved', headingCount: 3 })
       // an edit not read yet when the save comes: the lists are read under the new id
-      holder.noteContentChanged({ kind: 'blocks', first: 4, oldLast: 4, newLast: 4 })
+      holder.noteContentChanged({ kind: 'blocks', version: 1, first: 4, oldLast: 4, newLast: 4 })
       holder.replace({ ...holder.summary, documentId: 'saved again', isIndexComplete: true })
       await flush()
       expect(asked).toEqual(['headings saved again', 'weights saved again'])
@@ -179,9 +179,9 @@ describe('useFastDocViewDocument', () => {
     const told: unknown[] = []
     document.onSpliced((first, _oldLast, _newLast, _own, textChangeIn) => { told.push(textChangeIn!(first), textChangeIn!(first + 1)) })
     const textChange = { offset: 0, length: 0, text: 'x' }
-    holder.noteContentChanged({ kind: 'blocks', first: 4, oldLast: 4, newLast: 4, textChange })
-    holder.noteContentChanged({ kind: 'blocks', first: 4, oldLast: 9, newLast: 9, changedBlocks: [5, 6] })
-    holder.noteContentChanged({ kind: 'blocks', first: 4, oldLast: 5, newLast: 5 })
+    holder.noteContentChanged({ kind: 'blocks', version: 1, first: 4, oldLast: 4, newLast: 4, textChange })
+    holder.noteContentChanged({ kind: 'blocks', version: 2, first: 4, oldLast: 9, newLast: 9, changedBlocks: [5, 6] })
+    holder.noteContentChanged({ kind: 'blocks', version: 3, first: 4, oldLast: 5, newLast: 5 })
     expect(told).toEqual([textChange, textChange, 'none', null, null, null])
     await holder.release()
     scope.stop()
@@ -344,7 +344,7 @@ describe('useFastDocViewDocument', () => {
       const { api } = fakeApi(100)
       api.open = async () => ({
         documentId: 'doc1', blockCount: 10, knownBlockCount: 10, isIndexComplete: false,
-        isRightToLeft: true, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0,
+        isRightToLeft: true, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0, version: 0,
       })
       let scans = 0
       let failuresLeft = 2
@@ -378,7 +378,7 @@ describe('useFastDocViewDocument', () => {
     const { api, calls } = fakeApi(100)
     api.open = async () => ({
       documentId: 'doc1', blockCount: 50, knownBlockCount: 50, isIndexComplete: false,
-      isRightToLeft: true, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0,
+      isRightToLeft: true, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0, version: 0,
     })
     let releaseBlocks: () => void = () => {}
     const blocksGate = new Promise<void>((resolve) => (releaseBlocks = resolve))
@@ -488,7 +488,7 @@ describe('a landing while another reader reads far away', () => {
     const { api } = fakeApi(total)
     api.blocks = async (_documentId, first, count) => {
       await new Promise((resolve) => setTimeout(resolve, 5))
-      return Array.from({ length: count }, (_, i) => block(first + i))
+      return { version: 0, blockCount: 50_000, blocks: Array.from({ length: count }, (_, i) => block(first + i)) }
     }
     let mounted: [number, number] = [0, 0]
     const scope = effectScope()
@@ -525,7 +525,7 @@ describe('a landing while another reader reads far away', () => {
       if (how === 'never') return new Promise(() => {})
       await new Promise((resolve) => setTimeout(resolve, 5))
       if (how === 'fails') throw new Error('transient')
-      return Array.from({ length: count }, (_, i) => block(first + i))
+      return { version: 0, blockCount: 50_000, blocks: Array.from({ length: count }, (_, i) => block(first + i)) }
     }
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const scope = effectScope()

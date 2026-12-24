@@ -13,6 +13,8 @@ export interface NotebookFile {
 /** The document after an edit: lay it out again from `blockCount`; the caret goes in `caretBlock` (-1: nothing changed). */
 export interface FastDocViewEditResult {
   blockCount: number
+  /** The copy's version with this edit in it (FastDocViewBlocks.version) */
+  version: number
   caretBlock: number
   /** 'insertTable' / 'table' / 'splitCell': the caret's place in `caretBlock` */
   caretOffset?: number

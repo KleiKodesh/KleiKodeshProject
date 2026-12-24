@@ -35,6 +35,7 @@ import { runReplaceSpeed } from './replace-speed-scenario.mjs'
 import { runCommandSpeed } from './command-speed-scenario.mjs'
 import { runViewSwitch } from './view-switch-scenario.mjs'
 import { runUndoRedraw } from './undo-redraw-scenario.mjs'
+import { runHeldEnter } from './held-enter-scenario.mjs'
 import { runUserSpaceChecks, runServiceBannerChecks, cleanupSetupStub } from './userspace-scenario.mjs'
 import { runSemanticChecks } from './semantic-scenario.mjs'
 import { runPdfGlyphDesktopChecks } from './pdf-glyph/pdf-glyph-desktop.mjs'
@@ -84,11 +85,13 @@ if (flag('--replace-speed') && !replaceSpeed) throw new Error('--replace-speed n
 const viewSwitch = flag('--view-switch')
 // --undo-redraw: a letter or a Backspace undone, or undone and redone, at once: what is drawn is the file's (undo-redraw-scenario.mjs)
 const undoRedraw = flag('--undo-redraw')
+// --held-enter --monaco <results.json>: Enter held at the top of 50,000 paragraphs, beside Monaco's (held-enter-scenario.mjs)
+const heldEnter = flag('--held-enter')
 // --semantic [--query <text>]: search by meaning as a new user meets it (semantic-scenario.mjs; the workflow lays out the library)
 const semantic = flag('--semantic')
 // --command-speed <flow|pages>-<start|middle|end> --monaco <results.json>: every small command timed beside Monaco's (command-speed-scenario.mjs)
 const commandSpeed = option('--command-speed', null)
-const noFileLaunch = !!commandSpeed || semantic || viewSwitch || undoRedraw || !!replaceSpeed || notebook || fileEditing || userspace || !!pdfGlyphDir
+const noFileLaunch = !!commandSpeed || semantic || viewSwitch || undoRedraw || heldEnter || !!replaceSpeed || notebook || fileEditing || userspace || !!pdfGlyphDir
 // --require-all: a check that could not run here (NOT-CHECKED) fails the run (CI: every check must run)
 const requireAll = flag('--require-all')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
@@ -470,6 +473,7 @@ async function main() {
     if (replaceSpeed) await runReplaceSpeed({ page, check, waitFor, root, log, doc: path.resolve(replaceSpeed), find: option('--find', 'שבת'), replace: option('--replace', 'קקק'), profileTo: option('--profile', null) })
     else if (viewSwitch) await runViewSwitch({ page, check, waitFor, root, log })
     else if (undoRedraw) await runUndoRedraw({ page, check, waitFor, root })
+    else if (heldEnter) await runHeldEnter({ page, check, waitFor, root, log, monacoResults: path.resolve(option('--monaco', 'monaco-held-enter.json')) })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
     else if (commandSpeed) await runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part: commandSpeed, monacoResults: path.resolve(option('--monaco', 'monaco-command-speed.json')) })
     else if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log })
@@ -572,7 +576,7 @@ async function attachAndRun(port, run) {
     page.on('console', (m) => { if (m.type() === 'error') { const at = m.location(); consoleErrors.push(m.text() + (at?.url ? `  @ ${at.url}:${at.lineNumber}` : '')) } })
     page.on('pageerror', (e) => consoleErrors.push(e.stack || String(e)))
     // the notebook run prints the whole page console into the log
-    if (replaceSpeed || viewSwitch || undoRedraw || commandSpeed || semantic || notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
+    if (replaceSpeed || viewSwitch || undoRedraw || heldEnter || commandSpeed || semantic || notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
     await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
     // a fresh profile shows the first-run wizard over everything: seed the two settings it checks
     // (settingsStore app.setupDone / app.termsAccepted under the persistence prefix) and reload once
