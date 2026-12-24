@@ -11,7 +11,7 @@ import { useFastDocViewEditor } from './useFastDocViewEditor'
 import { useFastDocViewFormatting } from './useFastDocViewFormatting'
 import { DEFAULT_LOOKS, useFastDocViewParagraph } from './useFastDocViewParagraph'
 import type { FastDocViewParagraphLooks } from '@/webview-host/notebooksApi'
-import { i18n } from '@/i18n'
+import { i18n, t } from '@/i18n'
 import { provideRibbonContext } from './ribbon/fastDocViewRibbon'
 import TextGroup from './ribbon/groups/TextGroup.vue'
 
@@ -29,13 +29,14 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
   document.body.append(host)
   const answers: { resolve: () => void; reject: (error: unknown) => void }[] = []
   const session = {
-    filePath: 'x.docx', edit: vi.fn(() => new Promise((resolve, reject) => { answers.push({ resolve: () => resolve({ unformattedRuns: 0, skippedTables: 0 }), reject }) })), drawLocally: vi.fn(),
+    filePath: 'x.docx', edit: vi.fn(() => new Promise((resolve, reject) => { answers.push({ resolve: () => resolve({ caretBlock: 0, unformattedRuns: 0, skippedTables: 0 }), reject }) })), drawLocally: vi.fn(),
     paragraphText: vi.fn(async (block: number) => TEXTS[block]!), knownText: (block: number) => TEXTS[block]!,
     save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
   }
+  const fileHtml = ref('<p></p>')
   const fastDocument = {
-    blockAt: () => ({ kind: 'paragraph', html: '<p></p>' }), isBlockFresh: () => true, blockCount: ref(2),
+    blockAt: () => ({ kind: 'paragraph', html: fileHtml.value }), isBlockFresh: () => true, blockCount: ref(2),
     drawLocally: vi.fn(), redrawFromFile: vi.fn(), refetchBlocks: vi.fn(), refetchRange: vi.fn(),
     onSpliced: () => () => {}, onWholeChange: () => () => {}, readBlocks: vi.fn(), origin: {}, summary: ref(null),
   }
@@ -64,7 +65,7 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
     return (session.edit.mock.calls as unknown[][])[0]!.find((one) => !!one && typeof one === 'object' && 'action' in one)
   }
   const edits = () => (session.edit.mock.calls as unknown[][]).map((call) => call.find((one) => !!one && typeof one === 'object' && 'action' in one))
-  return { ...page, host, select, edit, edits, answers, asked, version }
+  return { ...page, host, select, edit, edits, answers, asked, version, fileHtml }
 }
 
 describe('a command pressed at once after the caret moved to another paragraph', () => {
@@ -166,6 +167,61 @@ describe('a command pressed again before the first is drawn', () => {
       expect(page.edits()[1]).toMatchObject(off)
     })
 
+  it('drawn late (the pages laid out after the text came): lit until its row is drawn, not only until the text is here', async () => {
+    const page = await opened(HTML, [{}, {}], true)
+    page.formatting.toggleStrike()
+    await vi.waitFor(() => expect(page.answers).toHaveLength(1), 5000)
+    page.fileHtml.value = '<p>new</p>'
+    page.answers[0]!.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(page.formatting.runLooks.value.strike).toBe(true)
+    // the drawing decides from here: drawn without it (another edit since), it is out
+    page.host.querySelector('[data-block="0"] p')!.innerHTML = 'אבג'
+    page.select(0)
+    await vi.waitFor(() => expect(page.formatting.runLooks.value.strike).toBe(false), 5000)
+  })
+
+  it('text typed before the word meanwhile: its second press still turns it off', async () => {
+    const page = await opened(HTML, [{}, {}], true)
+    page.formatting.toggle('bold')
+    const text = page.host.querySelector('[data-block="0"] p')!.firstChild as Text
+    text.insertData(0, 'שש ')
+    getSelection()!.setBaseAndExtent(text, 3, text, 6)
+    page.formatting.toggle('bold')
+    expect(page.formatting.looks.value.bold).toBe(false)
+    getSelection()!.setBaseAndExtent(text, 0, text, 2)
+    page.formatting.toggle('bold')
+    expect(page.formatting.looks.value.bold).toBe(true)
+  })
+
+  it('formatting cleared, then a command at once: it acts on plain text', async () => {
+    const page = await opened(['<span style="vertical-align: super; font-size: 32px; background-image: linear-gradient(red, red)">אבג</span>', 'דהו'], [{}, {}], true)
+    expect(page.formatting.runLooks.value).toMatchObject({ strike: true, superscript: true, sizePt: 24 })
+    page.formatting.clearFormatting(false)
+    expect(page.formatting.runLooks.value).toMatchObject({ strike: false, superscript: false, sizePt: null })
+    page.formatting.toggleStrike()
+    page.formatting.toggleVertAlign('superscript')
+    page.formatting.applyFontSize(24)
+    expect(page.formatting.runLooks.value).toMatchObject({ strike: true, superscript: true, sizePt: 24 })
+    for (let answered = 0; answered < 4; answered++) {
+      await vi.waitFor(() => expect(page.answers.length).toBeGreaterThan(answered), 5000)
+      page.answers[answered]!.resolve()
+    }
+    expect(page.edits().slice(1)).toMatchObject([{ strike: true }, { vertAlign: 'superscript' }, { fontSizeHalfPoints: 48 }])
+  })
+
+  it('grow font: the new size shows at once, a second step from it', async () => {
+    const page = await opened(['<span style="font-size: 16px">אבג</span>', 'דהו'], [{}, {}], true)
+    page.formatting.growFont(1)
+    expect(page.formatting.runLooks.value.sizePt).toBe(14)
+    page.formatting.growFont(1)
+    expect(page.formatting.runLooks.value.sizePt).toBe(16)
+    page.formatting.applyFontSize(20)
+    expect(page.formatting.runLooks.value.sizePt).toBe(20)
+    page.formatting.growFont(-1)
+    expect(page.formatting.runLooks.value.sizePt).toBe(18)
+  })
+
   it('not made: the button is out again', async () => {
     const page = await opened(HTML, [{}, {}], true)
     page.formatting.toggleStrike()
@@ -174,6 +230,19 @@ describe('a command pressed again before the first is drawn', () => {
     page.answers[0]!.reject(new Error('refused'))
     await vi.waitFor(() => expect(page.formatting.runLooks.value.strike).toBe(false))
   })
+})
+
+it('the document closed while its format is on the way: the selection of what is shown next stays', async () => {
+  const page = await opened(['אבג', 'דהו'], [{}, {}], true)
+  page.formatting.toggle('bold')
+  await vi.waitFor(() => expect(page.answers).toHaveLength(1), 5000)
+  page.host.remove()
+  const next = document.body.appendChild(document.createElement('p'))
+  next.textContent = 'xyz'
+  getSelection()!.setBaseAndExtent(next.firstChild!, 0, next.firstChild!, 2)
+  page.answers[0]!.resolve()
+  await new Promise((resolve) => setTimeout(resolve, 1500))
+  expect(getSelection()!.toString()).toBe('xy')
 })
 
 describe('the ribbon\'s boxes and menus, pressed at once after the caret moved', () => {
@@ -220,8 +289,7 @@ describe('the ribbon\'s boxes and menus, pressed at once after the caret moved',
     const page = await shown([{}, { spaceBefore: 240 }])
     page.select(1)
     await pressOn(page.control('ribbon-line-spacing'))
-    const labels = () => [...document.querySelectorAll('.context-menu .item-label')].map((label) => label.textContent)
-    const { t } = i18n.global
+    const labels = (): string[] => [...document.querySelectorAll('.context-menu .item-label')].map((label) => label.textContent ?? '')
     await vi.waitFor(() => expect(labels()).toContain(t('fastDocView.paragraphGroup.removeSpaceBefore')), 3000)
   })
 })

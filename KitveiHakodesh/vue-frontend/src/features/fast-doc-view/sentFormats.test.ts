@@ -1,0 +1,36 @@
+import { expect, it, vi } from 'vitest'
+import { createSentFormats } from './sentFormats'
+
+function opened(...blocks: string[]) {
+  const formats = createSentFormats((block) => blocks[block] ?? null, vi.fn())
+  formats.add({ block: 1, offset: 4 }, { block: 1, offset: 7 }, { bold: true })      // the "def" of "abc def ghi"
+  const isBold = (block: number, from: number, to = from + 1) => formats.at({ block, offset: from }, { block, offset: to })?.format.bold === true
+  return { blocks, formats, isBold }
+}
+const all = ['first', 'abc def ghi', 'last']
+
+it('typed before it in its own paragraph: it moves with its word', () => {
+  const { blocks, isBold } = opened(...all)
+  blocks[1] = 'abcxyz def ghi'
+  expect([4, 6, 7, 9, 10].map((at) => isBold(1, at))).toEqual([false, false, true, true, false])
+})
+it('Enter in the paragraph above, and before it in its own: it moves with its word', () => {
+  const { blocks, formats, isBold } = opened(...all)
+  blocks.splice(0, 1, 'fi', 'rst')
+  formats.spliced(0, 0, 1)
+  expect([isBold(1, 1), isBold(2, 3), isBold(2, 4), isBold(2, 7)]).toEqual([false, false, true, false])
+  blocks.splice(2, 1, 'ab', 'c def ghi')
+  formats.spliced(2, 2, 3)
+  expect([isBold(2, 1), isBold(3, 1), isBold(3, 2), isBold(3, 5)]).toEqual([false, false, true, false])
+})
+it('its paragraph joined to the one above: it moves with its word', () => {
+  const { blocks, formats, isBold } = opened(...all)
+  blocks.splice(0, 2, 'firstabc def ghi')
+  formats.spliced(0, 1, 0)
+  expect([isBold(0, 4), isBold(0, 8), isBold(0, 9), isBold(0, 12)]).toEqual([false, false, true, false])
+})
+it('an edit in place over its block moves nothing', () => {
+  const { formats, isBold } = opened(...all)
+  formats.spliced(0, 2, 2)
+  expect([isBold(1, 4), isBold(0, 4), isBold(2, 1)]).toEqual([true, false, false])
+})
