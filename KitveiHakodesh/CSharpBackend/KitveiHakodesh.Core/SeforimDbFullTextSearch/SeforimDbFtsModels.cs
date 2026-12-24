@@ -62,10 +62,14 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public const int SnippetFlagLeadingEllipsis = 1;
         public const int SnippetFlagTrailingEllipsis = 2;
         public const int SnippetFlagShort = 4;
-        /// <summary>The hit carries no descriptor yet: on Otzaria's shared index the engine decided the hit
-        /// from the index positions and its window is located when its row is shown (ftsEvaluateLines, with
-        /// <see cref="IndexPosition"/>; <see cref="OtzariaSharedIndex.Windows"/>).</summary>
+        /// <summary>The hit carries no descriptor yet: on an index with positions (Otzaria's) the engine decided
+        /// the hit from the index positions and its window is located when its row is shown (ftsEvaluateLines,
+        /// with <see cref="IndexPosition"/>).</summary>
         public const int SnippetFlagPending = 8;
+        /// <summary>The hit comes from an index with positions: the relevance sort reads its word distance and
+        /// matched terms from the positions (ftsEvaluateLines with RelevanceOnly), for every hit alike, never its
+        /// text.</summary>
+        public const int SnippetFlagPositions = 16;
 
         // Hit -> source (issue #13): a hit in a virtual notes book (LineId >= 2^52, see
         // SeforimDb.SeforimDbNoteIds) opens its SOURCE line with the note shown. Derived from
