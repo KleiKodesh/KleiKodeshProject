@@ -322,7 +322,8 @@ internal static class OtzariaSharedIndexCheck
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var otz = new SeforimDbFtsIndexCoordinator(otzDb, Path.Combine(work, "app", "FtsIndex"), indexIsExternal: false, log: Log);
             var own = new SeforimDbFtsIndexCoordinator(ownDb, Path.Combine(work, "app", "FtsIndexOwn"), indexIsExternal: false, log: Log, useOtzariaIndex: false);
-            Check(string.Equals(otz.OtzariaIndexFolder, folder, StringComparison.OrdinalIgnoreCase), "Otzaria's folder chosen: " + otz.OtzariaIndexFolder);
+            Check(string.Equals(Path.GetFullPath(otz.OtzariaIndexFolder ?? "."), Path.GetFullPath(folder), StringComparison.OrdinalIgnoreCase),
+                  "Otzaria's folder chosen: " + otz.OtzariaIndexFolder);
             Check(WaitReady(otz, 3600), $"Otzaria's index built ({clock.Elapsed.TotalSeconds:F0} s)");
             Check(!OtzariaIndexFormat.NeedsBuild(folder), "the folder holds Otzaria's format (Otzaria's needsBuild is false)");
             Check(WaitReady(own, 3600), $"own index built ({clock.Elapsed.TotalSeconds:F0} s)");
@@ -333,6 +334,7 @@ internal static class OtzariaSharedIndexCheck
                 "\"בית המקדש\"", "\"אמר רבא\" שבת", "כהן | לוי", "כהן | לוי ישראל", "שבת | יום טוב מלאכה",
                 "תפילין מזוזה", "אבל אמרו", "חייב חטאת", "פטור מכלום",
             };
+            Diagnose(otz, own, otzDb, "שבת");
             SameLines(otz, own, queries);
             OnlyShownRows(otz, own, "שבת");
             OnlyShownRows(otz, own, "אמר רבא");
@@ -356,6 +358,45 @@ internal static class OtzariaSharedIndexCheck
         Console.WriteLine(_failures == 0 ? "otzaria shared-index real-db check: PASS" : $"otzaria shared-index real-db check: {_failures} FAILURES");
         return _failures;
     }
+
+    /// <summary>What the real library's rows look like through each layer (printed, not checked).</summary>
+    private static void Diagnose(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string db, string query)
+    {
+        try
+        {
+            var r = otz.Search(query, 0, 10, false, 8);
+            var ids = r.Results.Skip(150).Take(4).Select(h => h.LineId).ToList();
+            var pos = r.Results.Skip(150).Take(4).Select(h => h.IndexPosition).ToList();
+            Console.WriteLine($"  diag: {r.Results.Count} hits, error '{r.Error}', ids {string.Join(",", ids)} positions {string.Join(",", pos)}");
+            using (var c = new SqliteConnection("Data Source=" + db + ";Mode=ReadOnly;Pooling=False"))
+            {
+                c.Open();
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name";
+                using var rd = cmd.ExecuteReader();
+                var names = new List<string>();
+                while (rd.Read()) names.Add(rd.GetString(0));
+                Console.WriteLine("  diag tables: " + string.Join(" ", names));
+            }
+            foreach (bool layout in new[] { true, false })
+            {
+                using var corpus = new SeforimDbFtsCorpus(db, otzariaLayout: layout);
+                foreach (var d in corpus.FetchDocuments(ids))
+                    Console.WriteLine($"  diag corpus layout={layout} {d.Id}: {d.Text.Length} chars: {Head(d.Text)}");
+                foreach (var t in corpus.FetchSnippetTexts(ids, Array.Empty<long>()))
+                    Console.WriteLine($"  diag snippet layout={layout} {t.LineId}: {t.Text.Length} chars");
+            }
+            Console.WriteLine($"  diag coordinator texts: otz {otz.SnippetTexts(ids, Array.Empty<long>()).Count}, own {own.SnippetTexts(ids, Array.Empty<long>()).Count}");
+            var w = otz.EvaluateLines(query, ids, 10, false, 8, pos);
+            Console.WriteLine($"  diag windows with positions: {w.Hits.Count}; without: {otz.EvaluateLines(query, ids, 10, false, 8).Hits.Count}");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("  diag threw: " + ex);
+        }
+    }
+
+    private static string Head(string text) => text.Length <= 80 ? text : text.Substring(0, 80);
 
     /// <summary>The first four words of lines without footnotes, with eight words or more (no heading).</summary>
     private static List<string> TypedStarts(string db, IReadOnlyList<long> books, int count)
@@ -406,6 +447,7 @@ internal static class OtzariaSharedIndexCheck
             while (r.Read()) { var row = new object?[r.FieldCount]; r.GetValues(row!); rows.Add(row); }
             return rows;
         }
+        Exec("PRAGMA foreign_keys = OFF");   // large tables (links etc.) stay empty: their keys are not checked
         Exec("ATTACH DATABASE '" + source.Replace("'", "''") + "' AS src");
         var all = Rows("SELECT name, sql FROM src.sqlite_master WHERE type = 'table' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'");
         // virtual tables (and their shadow tables) are not copied: nothing here reads them
@@ -433,6 +475,8 @@ internal static class OtzariaSharedIndexCheck
             string name = (string)t[0]!;
             if (name == "line") Exec("INSERT INTO main.line SELECT * FROM src.line WHERE bookId IN (" + inBooks + ")");
             else if (name == "line_note") Exec("INSERT INTO main.line_note SELECT n.* FROM src.line_note n JOIN main.line l ON l.id = n.lineId");
+            // schema 7 keeps the line texts apart (line_content, keyed by the line's id)
+            else if (name == "line_content") Exec("INSERT INTO main.line_content SELECT c.* FROM src.line_content c JOIN main.line l ON l.id = c.id");
             else if (Convert.ToInt64(Rows("SELECT COUNT(*) FROM (SELECT 1 FROM src.\"" + name + "\" LIMIT 300001)")[0][0]) <= 300000)
                 Exec("INSERT INTO main.\"" + name + "\" SELECT * FROM src.\"" + name + "\"");
         }
