@@ -204,3 +204,8 @@ and do the whole handoff it describes in one pass. Not auto-loaded, to save toke
 # Semantic search: cloud handoff
 
 @docs/SEMANTIC-CLOUD-HANDOFF.md
+
+# Search engine / Otzaria issues: paused handoff (2026-12-24)
+
+When resuming the search engine or Otzaria issue work, READ docs/handoff/2026-12-24/HANDOFF.md first.
+Not auto-loaded, to save tokens.

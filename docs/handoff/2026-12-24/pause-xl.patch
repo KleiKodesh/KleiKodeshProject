@@ -1,0 +1,73 @@
+diff --git a/dev/engine-tests/units/search/searcher.rs b/dev/engine-tests/units/search/searcher.rs
+index 6c71b24e..3cb79006 100644
+--- a/dev/engine-tests/units/search/searcher.rs
++++ b/dev/engine-tests/units/search/searcher.rs
+@@ -2185,6 +2185,42 @@ fn cross_line_deleted_next_line_and_in_line_wins() {
+     assert_eq!(passing(&index, &o, &texts), vec![(2, false)]);
+ }
+ 
++/// A phrase continuing to the next line is found when the two lines sit in
++/// different segments: even lines in one segment, odd lines in another,
++/// every word on one line only. A span weight reports each slot's terms in
++/// every segment, also after a slot with none there (issue #53).
++#[test]
++fn cross_line_phrase_across_segments_finds_every_pair() {
++    // three-letter words of letters that never spell a Divine Name
++    const LETTERS: [char; 18] = [
++        '\u{05d1}', '\u{05d2}', '\u{05d3}', '\u{05d6}', '\u{05d7}', '\u{05d8}', '\u{05db}', '\u{05dc}', '\u{05de}',
++        '\u{05e0}', '\u{05e1}', '\u{05e2}', '\u{05e4}', '\u{05e6}', '\u{05e7}', '\u{05e8}', '\u{05e9}', '\u{05ea}',
++    ];
++    let word = |n: usize| -> String { [n / 324 % 18, n / 18 % 18, n % 18].iter().map(|&i| LETTERS[i]).collect() };
++    let texts: Vec<String> = (0..40).map(|i| format!("{} {}", word(2 * i + 400), word(2 * i + 401))).collect();
++    let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, false)).collect();
++    for positions in [true, false] {
++        let dir = tempfile::tempdir().unwrap();
++        let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
++        let mut w = index.writer(50_000_000, 1).unwrap();
++        for parity in [0, 1] {
++            for d in docs.iter().filter(|d| d.line_id % 2 == parity) {
++                w.add(d).unwrap();
++            }
++            w.commit(None).unwrap();
++        }
++        for i in 0..39usize {
++            // line i's last word, then line i + 1's first
++            let o = SearchOptions {
++                proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
++                cross_line: true,
++                ..ftslib_query_syntax::opts_plain(&format!("{} {}", word(2 * i + 401), word(2 * i + 402)))
++            };
++            assert_eq!(passing(&index, &o, &texts), vec![(i as u64, true)], "positions={positions} pair {i}");
++        }
++    }
++}
++
+ /// The cross-line pass equals a brute-force text reference
+ /// (`_cross_line::oracle`: every line located alone, else joined with the
+ /// next one, on the texts): the passing hits, crossed or not, and the
+diff --git a/engine/tantivy b/engine/tantivy
+--- a/engine/tantivy
++++ b/engine/tantivy
+@@ -1 +1 @@
+-Subproject commit 6d9961db31f65274d399f8e2f837bb570605fb72
++Subproject commit 6d9961db31f65274d399f8e2f837bb570605fb72-dirty
+diff --git a/engine/tantivy/src/query/span_query.rs b/engine/tantivy/src/query/span_query.rs
+index 06175114..2a8edc1b 100644
+--- a/engine/tantivy/src/query/span_query.rs
++++ b/engine/tantivy/src/query/span_query.rs
+@@ -210,10 +210,12 @@ impl Weight for SpanWeight {
+     /// The slots' terms as the scorer reads them: in order, up to the
+     /// first slot with none (the scorer stops there too).
+     fn collect_matched_terms(&self, reader: &SegmentReader) -> crate::Result<()> {
++        // Every slot reports its terms in this segment, also after a slot
++        // with none (where the scorer stops: nothing can match here). A
++        // caller combining segments (a cross-line pair whose two lines sit
++        // in different segments) needs each slot's terms of every segment.
+         for slot in &self.slots {
+-            if slot.match_term_infos(reader)?.is_empty() {
+-                break;
+-            }
++            slot.match_term_infos(reader)?;
+         }
+         Ok(())
+     }
