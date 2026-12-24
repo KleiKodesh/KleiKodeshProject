@@ -133,8 +133,10 @@ public static class FastDocViewNotebookStartCheck
                 using var writer = new StreamWriter(zip.CreateEntry(entry).Open(), new System.Text.UTF8Encoding(false));
                 writer.Write(text);
             }
-            Entry("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>");
+            Entry("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/></Types>");
             Entry("_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>");
+            Entry("word/_rels/document.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>");
+            Entry("word/styles.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr></w:style></w:styles>");
             Entry("word/document.xml", $"<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}<w:sectPr/></w:body></w:document>");
         }
 
@@ -169,15 +171,15 @@ public static class FastDocViewNotebookStartCheck
         string told = Folded(heading);
         Expect(told == "35 45 55 65 75 85 95", $"the fold tells the captions after it, nothing else ({told})");
 
-        // a range from the end of 13 to the start of 16 holds the caption 15: gone, three blocks fewer
-        FastDocViewEditResult removed = Edit(new FastDocViewEditArgs { Action = "replace", Block = 13, Offset = 7, EndBlock = 16, EndOffset = 0, Lines = [""] });
-        Expect(removed.RenumbersFrom is not null && Shown(22) == "Figure 2", $"a caption deleted: the next one is one less ({removed.RenumbersFrom}, {Shown(22)})");
+        // the heading deleted with the ends of the lines around it: two blocks fewer, the captions counted on
+        FastDocViewEditResult removed = Edit(new FastDocViewEditArgs { Action = "replace", Block = 31, Offset = 7, EndBlock = 33, EndOffset = 0, Lines = [""] });
+        Expect(removed.RenumbersFrom is not null && Shown(33) == "Figure 4", $"a heading deleted: the captions below count on ({removed.RenumbersFrom}, {Shown(33)})");
         told = Folded(removed);
-        Expect(told == "22", $"up to the heading that starts them anew ({told})");
+        Expect(told == "33 43 53 63 73 83 93", $"all of them told ({told})");
         FastDocViewEditResult undone = Edit(new FastDocViewEditArgs { Action = "undo" });
-        Expect(undone.BlocksChanged is [{ RenumbersFrom: not null }] && Shown(25) == "Figure 3", $"put back by an undo: one more again ({Shown(25)})");
+        Expect(undone.BlocksChanged is [{ RenumbersFrom: not null }] && Shown(35) == "Figure 1", $"put back by an undo: counted from it again ({Shown(35)})");
         told = Folded(undone);
-        Expect(told.Split(' ').Contains("25") && !told.Split(' ').Contains("35"), $"the undo's fold tells the caption below it ({told})");
+        Expect(told == "35 45 55 65 75 85 95", $"the undo tells the captions below it, no other ({told})");
         Edit(new FastDocViewEditArgs { Action = "revert" });
         Console.WriteLine(failures == 0 ? "ALL PASSED" : $"{failures} FAILURE(S)");
         return failures == 0 ? 0 : 1;
