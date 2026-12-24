@@ -136,7 +136,7 @@ export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, fi
 }
 
 /** The profile's heaviest functions (self and with what they call), as PROFILE lines in the log. */
-function logProfile(name, profile, top = 30) {
+export function logProfile(name, profile, top = 30) {
   const byId = new Map(profile.nodes.map((node) => [node.id, node]))
   const parent = new Map()
   for (const node of profile.nodes) for (const child of node.children ?? []) parent.set(child, node.id)
