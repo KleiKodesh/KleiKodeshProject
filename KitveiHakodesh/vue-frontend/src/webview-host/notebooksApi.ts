@@ -291,10 +291,12 @@ export interface FastDocViewParagraphLooks {
   styleId?: string | null
 }
 
-/** In a table: its cell paragraph at `offset`. null: the block has no paragraph to edit (a note drawn after the text). */
-/** `noteOrdinal`: a paragraph of the note referenced there in `block` instead, `offset` its number in the note. */
-export async function fastDocViewParagraphLooks(documentId: string, block: number, offset = 0, noteOrdinal = -1): Promise<FastDocViewParagraphLooks | null> {
-  return (await serviceCall<FastDocViewParagraphLooks>('fastDocViewParagraphLooks', { documentId, block, offset, noteOrdinal })) ?? null
+/**
+ * `paragraph`: in a table, which of its paragraphs, counted through the cells; with `noteOrdinal` (the note referenced there in `block`)
+ * which of that note's. null: the block has no paragraph to edit (a note drawn after the text).
+ */
+export async function fastDocViewParagraphLooks(documentId: string, block: number, paragraph = 0, noteOrdinal = -1): Promise<FastDocViewParagraphLooks | null> {
+  return (await serviceCall<FastDocViewParagraphLooks>('fastDocViewParagraphLooks', { documentId, block, paragraph, noteOrdinal })) ?? null
 }
 
 /**

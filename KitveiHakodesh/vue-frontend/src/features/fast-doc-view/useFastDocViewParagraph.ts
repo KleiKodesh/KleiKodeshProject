@@ -21,7 +21,7 @@ import { useWhenInputRests } from './useWhenInputRests'
 import './fastDocViewMarks.css'
 
 export type FastDocViewParagraphEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
-  'captureFormatTarget' | 'placeToLookAt' | 'caretBlock' | 'applyParagraphFormat' | 'applyRunFormat' | 'sortParagraphs' | 'setNoteProperties' | 'selectionOrCaret' | 'selectionTo'>
+  'captureFormatTarget' | 'paragraphInTable' | 'caretBlock' | 'applyParagraphFormat' | 'applyRunFormat' | 'sortParagraphs' | 'setNoteProperties' | 'selectionOrCaret' | 'selectionTo'>
 
 export type VisualAlignment = 'left' | 'center' | 'right' | 'justify'
 export type BorderChoice = 'bottom' | 'top' | 'left' | 'right' | 'none' | 'all' | 'outside' | 'inside'
@@ -65,10 +65,10 @@ export function useFastDocViewParagraph(options: {
   host: Ref<HTMLElement | null>
   /** The text the marks are drawn in (the host, also while a note is typed in). */
   marksHost: Ref<HTMLElement | null>
-  /** The look of paragraph `block` (the session's; in a table its cell paragraph at `offset`), null when unknown. */
-  looksOf: ((block: number, offset: number) => Promise<FastDocViewParagraphLooks | null>) | undefined
-  /** The block is one paragraph (a table's cells, a note's paragraphs: false): its look holds until contentVersion changes. */
-  isOneParagraph: (block: number) => boolean
+  /** The look of paragraph `block` (the session's; in a table its paragraph number `paragraph`), null when unknown. */
+  looksOf: ((block: number, paragraph: number) => Promise<FastDocViewParagraphLooks | null>) | undefined
+  /** The block is a paragraph or a table of the text (a note's: false): a paragraph's look holds until contentVersion changes. */
+  isInText: (block: number) => boolean
   /** Changes when the drawn content changes (an edit redrawn): the look is read again. */
   contentVersion: () => number
 }) {
@@ -85,20 +85,21 @@ export function useFastDocViewParagraph(options: {
 
   let asked = 0
   /** What `looks` was last read for: the caret back in it, or moved inside it, asks nothing. */
-  let known: { block: number; version: number } | null = null
+  let known: { block: number; paragraph: number; version: number } | null = null
   async function read() {
     if (!options.looksOf) return
     const at = editor.captureFormatTarget()?.places?.[0]
     const block = at?.block ?? editor.caretBlock.value ?? 0 // not pressed in the text yet: its start
     const version = options.contentVersion()
-    if (known?.block === block && known.version === version && options.isOneParagraph(block)) return
+    const paragraph = at ? editor.paragraphInTable(at) : 0
+    if (known?.block === block && known.paragraph === paragraph && known.version === version && options.isInText(block)) return
     const ask = ++asked
     known = null
     try {
-      const look = await options.looksOf(block, at ? (await editor.placeToLookAt(at)).offset : 0)
+      const look = await options.looksOf(block, paragraph)
       if (ask !== asked) return
       looks.value = look
-      if (look) known = { block, version }
+      if (look) known = { block, paragraph, version }
     } catch (error) {
       // a failed read: no look shown (a block that is no paragraph reads as null)
       if (ask === asked) looks.value = null
@@ -135,7 +136,7 @@ export function useFastDocViewParagraph(options: {
    */
   function applyFrom(decide: (look: FastDocViewParagraphLooks | null) => FastDocViewParagraphFormat) {
     editor.applyParagraphFormat(editor.captureFormatTarget(), async (start) =>
-      decide(options.looksOf ? await options.looksOf(start.block, (await editor.placeToLookAt(start)).offset) : null))
+      decide(options.looksOf ? await options.looksOf(start.block, editor.paragraphInTable(start)) : null))
     commandSent()
   }
 
@@ -244,7 +245,7 @@ export function useFastDocViewParagraph(options: {
     if (block == null || !options.looksOf) return
     const at = target?.places?.[0]
     try {
-      const read = await options.looksOf(block, at ? (await editor.placeToLookAt(at)).offset : 0)
+      const read = await options.looksOf(block, at ? editor.paragraphInTable(at) : 0)
       if (read && dialog.value === opened) dialog.value = { ...opened, looks: read }
     } catch (error) { logged('fast doc view: paragraph look for the dialog')(error) }
   }

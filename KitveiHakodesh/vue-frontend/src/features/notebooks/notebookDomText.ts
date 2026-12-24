@@ -63,15 +63,18 @@ function isOwnTextNode(node: Node): boolean {
   return node.nodeType === Node.TEXT_NODE
 }
 
+const marks = (text: string) => text.replace(/[^\r\x07]/g, '')
+/** Which paragraph of a table's text `offset` is in, counted through the cells. */
+export const paragraphNumberAt = (text: string, offset: number) => marks(text.slice(0, offset)).length
+
 /**
  * The cell paragraph `offset` of a table's text `from` is in, found in `to` - the same table's text read another way (the
  * drawing counts a link's text, the file's text does not): where it starts and ends in `to`, the place as far into it as it
  * goes, and whether the paragraph reads the same in both. Null when the two do not have the same cells and paragraphs.
  */
 export function cellParagraphIn(from: string, to: string, offset: number): { start: number; end: number; offset: number; isSame: boolean; length: number } | null {
-  const marks = (text: string) => text.replace(/[^\r\x07]/g, '')
   if (from !== to && marks(from) !== marks(to)) return null
-  const index = marks(from.slice(0, offset)).length
+  const index = paragraphNumberAt(from, offset)
   const own = lineAround(from, offset)
   const paragraphs = to.split(/[\r\x07]/)
   const start = paragraphs.slice(0, index).reduce((length, paragraph) => length + paragraph.length + 1, 0)

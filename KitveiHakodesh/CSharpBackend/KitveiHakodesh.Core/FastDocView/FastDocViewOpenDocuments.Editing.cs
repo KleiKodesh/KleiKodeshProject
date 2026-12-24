@@ -235,14 +235,15 @@ public sealed class FastDocViewNotePropertiesArgs
     public string DocumentId { get; set; } = "";
 }
 
-/// <summary>fastDocViewParagraphLooks: paragraph <see cref="Block"/>'s resolved look (in a table: its cell paragraph at <see cref="Offset"/>).</summary>
+/// <summary>fastDocViewParagraphLooks: paragraph <see cref="Block"/>'s resolved look.</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewParagraphLooksArgs
 {
     public string DocumentId { get; set; } = "";
     public int Block { get; set; }
-    public int Offset { get; set; }
-    /// <summary>A paragraph of a note: the note's reference in <see cref="Block"/>, and <see cref="Offset"/> the paragraph's number in it. -1: the body's.</summary>
+    /// <summary>In a table: the paragraph's number among those drawn, counted through the cells; in a note: its number in it.</summary>
+    public int Paragraph { get; set; }
+    /// <summary>A paragraph of a note: the note's reference in <see cref="Block"/>. -1: the body's.</summary>
     public int NoteOrdinal { get; set; } = -1;
 }
 
@@ -1028,7 +1029,7 @@ public sealed partial class FastDocViewOpenDocuments
         Use(args.DocumentId, document =>
         {
             DocxParagraphLooks looks;
-            try { looks = args.NoteOrdinal >= 0 ? Editable(document).NoteParagraphLooks(args.Block, args.NoteOrdinal, args.Offset) : Editable(document).ParagraphLooks(args.Block, args.Offset); }
+            try { looks = args.NoteOrdinal >= 0 ? Editable(document).NoteParagraphLooks(args.Block, args.NoteOrdinal, args.Paragraph) : Editable(document).ParagraphLooks(args.Block, args.Paragraph); }
             catch (DocxEditRefusedException) { return null; }
             return new FastDocViewParagraphLooks
             {

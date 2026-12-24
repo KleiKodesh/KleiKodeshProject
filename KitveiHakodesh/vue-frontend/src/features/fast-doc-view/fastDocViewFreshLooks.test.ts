@@ -48,7 +48,7 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
     })
     const formatting = useFastDocViewFormatting({ editor, host: ref(host), headings: ref([]), contentVersion: () => 0, barShown: () => true, openFontDialog: () => {} })
     const paragraph = useFastDocViewParagraph({
-      editor, host: ref(host), marksHost: ref(null), looksOf: async (block) => { asked(block); return { ...DEFAULT_LOOKS, ...looks[block] } }, contentVersion: () => version.value, isOneParagraph: () => true,
+      editor, host: ref(host), marksHost: ref(null), looksOf: async (block) => { asked(block); return { ...DEFAULT_LOOKS, ...looks[block] } }, contentVersion: () => version.value, isInText: () => true,
     })
     return { formatting, paragraph }
   })!

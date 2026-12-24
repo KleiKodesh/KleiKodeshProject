@@ -211,7 +211,7 @@ const paragraph = typing ? useFastDocViewParagraph({
   marksHost: editingHost,
   // a block gone (an undo, a join) or known as no paragraph (an endnote row's number past the body): no look, not
   // asked (the service answers null for one it refuses, as a race between the caret and an edit may still ask)
-  looksOf: props.editing?.paragraphLooks ? (block, offset) => {
+  looksOf: props.editing?.paragraphLooks ? (block, paragraph) => {
     if (block < 0) {
       const note = noteEditing.value
       return note ? props.editing!.paragraphLooks!(note.block, noteParagraphOf(block), note.ordinal) : Promise.resolve(null)
@@ -219,9 +219,9 @@ const paragraph = typing ? useFastDocViewParagraph({
     if (block >= fastDocument.blockCount.value) return Promise.resolve(null)
     const kind = fastDocument.isBlockFresh(block) ? fastDocument.blockAt(block)?.kind : undefined
     if (kind !== undefined && kind !== 'paragraph' && kind !== 'table') return Promise.resolve(null)
-    return props.editing!.paragraphLooks!(block, offset)
+    return props.editing!.paragraphLooks!(block, paragraph)
   } : undefined,
-  isOneParagraph: (block) => fastDocument.blockAt(block)?.kind === 'paragraph',
+  isInText: (block) => ['paragraph', 'table'].includes(fastDocument.blockAt(block)?.kind ?? ''),
   contentVersion: () => fastDocument.contentVersion.value + fastDocument.refetchVersion.value + (fastDocument.blockCount.value > 0 ? 1 : 0), // the file just opened: its start's look
 }) : null
 // Home > Styles: the document's Quick Style gallery, the paragraph's style lit, a pick over the selection

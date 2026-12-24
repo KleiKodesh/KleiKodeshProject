@@ -679,10 +679,10 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   }
 
   /** Paragraph `block`'s resolved look (Home > Paragraph, the Paragraph dialog), after the edits queued before; null before the notebook is made. */
-  function paragraphLooks(block: number, offset = 0, noteOrdinal = -1): Promise<FastDocViewParagraphLooks | null> {
+  function paragraphLooks(block: number, paragraph = 0, noteOrdinal = -1): Promise<FastDocViewParagraphLooks | null> {
     return enqueue(async () => {
       if (!summary.value) return null
-      return (await onOpenCopy((id) => fastDocViewParagraphLooks(id, block, offset, noteOrdinal))).value
+      return (await onOpenCopy((id) => fastDocViewParagraphLooks(id, block, paragraph, noteOrdinal))).value
     })
   }
 
@@ -990,7 +990,7 @@ export function useNotebookDocument() {
       shared.value?.selectionHtml(block, offset, endBlock, endOffset) ?? Promise.resolve(''),
     noteText: (block: number, ordinal: number) => shared.value?.noteText(block, ordinal) ?? Promise.resolve(NO_NOTE_TEXT),
     noteProperties: () => shared.value?.noteProperties() ?? Promise.resolve(DEFAULT_NOTE_PROPERTIES),
-    paragraphLooks: (block: number, offset?: number, noteOrdinal?: number) => shared.value?.paragraphLooks(block, offset, noteOrdinal) ?? Promise.resolve(null),
+    paragraphLooks: (block: number, paragraph?: number, noteOrdinal?: number) => shared.value?.paragraphLooks(block, paragraph, noteOrdinal) ?? Promise.resolve(null),
     quickStyles: () => shared.value?.quickStyles() ?? Promise.resolve(null),
     editHistory: () => shared.value?.editHistory() ?? Promise.resolve(NO_EDIT_HISTORY),
     settled: () => shared.value?.settled() ?? Promise.resolve(),

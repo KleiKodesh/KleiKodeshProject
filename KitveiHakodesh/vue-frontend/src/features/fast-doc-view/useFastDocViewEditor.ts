@@ -25,7 +25,7 @@ import {
   type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
-import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE } from '@/features/notebooks/notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, paragraphNumberAt, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf } from './fastDocViewSelectionLooks'
@@ -357,13 +357,10 @@ export function useFastDocViewEditor(options: {
     return { block: place.block, offset }
   }
 
-  /** placeInFile for a look only read (the ribbon): at once, the place as it is when the file's text is not known or differs. */
-  async function placeToLookAt(place: Place): Promise<Place> {
+  /** Which of a table's paragraphs `place` is in, counted through the cells as drawn (the service counts the same); 0 in any other block. */
+  function paragraphInTable(place: Place): number {
     const element = kindAt(place.block) === 'table' ? blockElement(place.block) : null
-    if (!element) return place
-    try {
-      return { block: place.block, offset: sameCellParagraph(domText(element), await session.paragraphText(place.block), place.offset) ?? place.offset }
-    } catch { return place }      // a table the service does not edit has no look either (looksOf says so)
+    return element ? paragraphNumberAt(domText(element), place.offset) : 0
   }
 
   /**
@@ -3349,7 +3346,7 @@ export function useFastDocViewEditor(options: {
     /** The caret's row: pinned while editing (windowing never unmounts it). */
     caretBlock: computed(() => caretPlace.value?.block ?? null),
     captureFormatTarget,
-    placeToLookAt,
+    paragraphInTable,
     caretFormatHere,
     caretFormatVersion,
     firstTextInSelection,

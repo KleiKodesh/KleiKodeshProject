@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph } from './notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, paragraphNumberAt, positionBeforeEmptyDrawnPart, sameCellParagraph } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -99,6 +99,8 @@ describe('a table block', () => {
     expect(sameCellParagraph(drawn, file, 10)).toBe(6)
     expect(sameCellParagraph(file, drawn, 8)).toBe(12)
     expect(sameCellParagraph(drawn, 'a\x07b\x07c', 2)).toBeNull()
+    // a place at a paragraph's end is in it, the one after the mark in the next
+    expect([0, 2, 3, 5, 6].map((offset) => paragraphNumberAt('ab\rcd\x07', offset))).toEqual([0, 0, 1, 1, 2])
   })
   it('does not take a drawn part at the end of one cell for one before the next cell\'s start', () => {
     const block = root('<table><tbody><tr><td><p>א<sup class="note-reference">1</sup></p></td><td><p>ב</p></td></tr></tbody></table>')

@@ -41,7 +41,7 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
     captureFormatTarget: target,
     selectionOrCaret: () => note() ? target() : editor.selectionOrCaret(),
     selectionTo: (back: NonNullable<Target>) => on(back, (field, range) => field.focus(range), () => editor.selectionTo(back)),
-    placeToLookAt: (place: Place) => place.block < 0 ? Promise.resolve(place) : editor.placeToLookAt(place),
+    paragraphInTable: (place: Place) => place.block < 0 ? 0 : editor.paragraphInTable(place),
     caretFormatVersion: computed(() => editor.caretFormatVersion.value + (note()?.caretFormatVersion.value ?? 0)),
     caretFormatHere: () => { const field = note(); return field ? field.caretFormat() : editor.caretFormatHere() },
     firstTextInSelection: () => { const field = note(); return field ? field.firstText() : editor.firstTextInSelection() },
