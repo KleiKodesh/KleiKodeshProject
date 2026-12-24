@@ -332,7 +332,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    * The changed blocks still numbered are marked stale (fetched again on screen; their drawing stays meanwhile), the
    * blocks after move by what was added or removed - the cache is never emptied, the window never blanks - and are
    * marked stale too when the count or a list item changed (list numbers). This view's own drawn edits (`origin`) are drawn here
-   * already: typing is only marked to be fetched when next asked (the caret stays); an Enter or a join has its blocks
+   * already: typing is only marked to be fetched when next asked (the caret stays), with the blocks whose numbers it changed; an Enter or a join has its blocks
    * and those after fetched again (notes, list numbers).
    */
   function followContentChange(held: SharedOpenHandle, change: FastDocViewContentChange) {
@@ -377,7 +377,12 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       }
       if (change.newLast === change.oldLast && change.first === change.oldLast) {
         cache.markStale([change.first])
+        // the letter drawn here changed the numbers after it: those blocks from the file (what the cache holds and the screen shows), the
+        // typed one as the browser drew it
+        const renumbersFrom = change.renumbersFrom !== undefined && change.renumbersFrom < blockCount.value ? change.renumbersFrom : undefined
+        if (renumbersFrom !== undefined) { markStaleFrom(renumbersFrom); refetchVersion.value++ }
         blocksChanged(change.first, change.first, change.first, true)
+        if (renumbersFrom !== undefined) blocksChanged(renumbersFrom, blockCount.value - 1, blockCount.value - 1, false, true)
       } else {
         markStaleFrom(change.first)
         refetchVersion.value++

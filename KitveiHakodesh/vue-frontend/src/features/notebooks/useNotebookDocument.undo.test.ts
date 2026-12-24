@@ -42,3 +42,26 @@ describe('an undo tells the views the blocks it changed', () => {
     expect((await toldOnUndo({ blockCount: 98, blocksChanged: [{ first: 40, oldLast: 41, newLast: 40, isWhole: false }] })).map((one) => one.kind)).toEqual(['all'])
   })
 })
+
+describe('an edit in place tells the views where the numbers change', () => {
+  async function toldOnEdit(answer: object, drawn?: { text: string; origin: string }) {
+    edit.mockImplementation(async (_id: string, action: { action: string }) => ({ blockCount: 100, hasEdits: true, recovered: false, droppedEdits: false, ...(action.action === 'text' ? answer : {}) }))
+    const notebook = useNotebookDocument()
+    await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath: 'letter.docx' })
+    noted.mockClear()
+    await notebook.edit({ action: 'text', block: 40, offset: 0, length: 0, text: 'x' }, drawn)
+    const told = noted.mock.calls.map(([change]) => change)
+    await notebook.close()
+    return told
+  }
+  it('the first letter of a list paragraph that ends a section, drawn by the view or not', async () => {
+    for (const drawn of [undefined, { text: 'x', origin: 'view' }]) {
+      const told = await toldOnEdit({ renumbersFrom: 41 }, drawn)
+      expect(told).toHaveLength(1)
+      expect(told[0]).toMatchObject({ kind: 'blocks', first: 40, oldLast: 40, newLast: 40, renumbersFrom: 41 })
+    }
+  })
+  it('an ordinary letter: no numbers (the service answers null)', async () => {
+    expect((await toldOnEdit({ renumbersFrom: null }))[0].renumbersFrom).toBeUndefined()
+  })
+})

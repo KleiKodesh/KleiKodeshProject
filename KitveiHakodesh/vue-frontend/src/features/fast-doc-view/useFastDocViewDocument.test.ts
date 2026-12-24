@@ -170,6 +170,45 @@ describe('useFastDocViewDocument', () => {
       scope.stop()
     })
 
+  for (const total of [1_000, 50_000])
+    for (const isTypedHere of [true, false])
+      it(`a letter that changes the numbers after it: the blocks shown are read again, not the ${total} (typed ${isTypedHere ? 'here' : 'in another view'})`, async () => {
+        const { api, calls } = fakeApi(total)
+        const scope = effectScope()
+        const document = scope.run(() => useFastDocViewDocument({ api, isBlockHeld: (index) => isTypedHere && index === 4 }))!
+        await document.open(`C:/numbers-${total}-${isTypedHere}.docx`)
+        await document.ensureBlocks(0, 40)
+        await flush()
+        const holder = await acquireSharedOpen(api, `C:/numbers-${total}-${isTypedHere}.docx`, 'holder')      // the notebook: it edits
+        const heard: unknown[][] = []
+        document.onBlocksChanged((...change) => heard.push(change.slice(0, 5)))
+        const origin = isTypedHere ? document.origin : undefined
+        /** The blocks read when the rows ask for their window again. */
+        const readBy = async (change: object) => {
+          calls.length = 0
+          heard.length = 0
+          const version = document.refetchVersion.value
+          holder.noteContentChanged({ kind: 'blocks', first: 4, oldLast: 4, newLast: 4, outlineKept: true, origin, ...change })
+          const asksAgain = document.refetchVersion.value !== version
+          if (asksAgain) await document.ensureBlocks(0, 40)
+          await flush()
+          return { asksAgain, blocks: calls.filter((call) => call.op === 'blocks').reduce((sum, call) => sum + (call.args[2] as number), 0) }
+        }
+        const ordinary = await readBy({})
+        if (isTypedHere) expect(ordinary).toEqual({ asksAgain: false, blocks: 0 })
+        expect(heard).toEqual([[4, 4, 4, isTypedHere, false]])
+        const renumbered = await readBy({ renumbersFrom: 5 })
+        expect(renumbered.asksAgain).toBe(true)
+        expect(renumbered.blocks).toBeGreaterThanOrEqual(35)       // the 35 shown after the letter
+        expect(renumbered.blocks).toBeLessThanOrEqual(140)         // and at most the read-ahead, whatever the document's length
+        expect(heard).toEqual([[4, 4, 4, isTypedHere, false], [5, total - 1, total - 1, false, true]])
+        // the last block: nothing after it
+        await readBy({ first: total - 1, oldLast: total - 1, newLast: total - 1, renumbersFrom: total })
+        expect(heard).toHaveLength(1)
+        await holder.release()
+        scope.stop()
+      })
+
   it('fetches only the missing blocks and stays within capacity', async () => {
     const { api, calls } = fakeApi(10_000)
     const scope = effectScope()
