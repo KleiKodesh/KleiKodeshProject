@@ -11,6 +11,7 @@ vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
   acquireSharedOpen: vi.fn(async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 100 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), noteContentChanged: noted })),
 }))
 
+import { acquireSharedOpen } from '@/features/fast-doc-view/fastDocViewSharedOpens'
 import { heldFile, useNotebookDocument } from './useNotebookDocument'
 
 afterEach(() => { edit.mockReset(); noted.mockReset(); count.mockReset(); saveEdits.mockReset() })
@@ -107,6 +108,24 @@ describe('the list numbers after an edit are counted on in steps', () => {
     await closed
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(count).toHaveBeenCalledTimes(1)
+  })
+
+  it('a notebook opened again during a step: the new copy is counted', async () => {
+    const notebook = await opened()
+    let answer = (_: unknown) => {}
+    const asked: string[] = []
+    count.mockImplementation((id: string) => { asked.push(id); return asked.length === 1 ? new Promise((resolve) => { answer = resolve }) : Promise.resolve({ changed: [7, 9], hasMore: false }) })
+    await notebook.edit({ action: 'undo' })
+    await vi.waitFor(() => expect(asked).toHaveLength(1))
+    // the file taken again as it is on the disk, its numbers to be counted too
+    vi.mocked(acquireSharedOpen).mockImplementationOnce(async () => ({ documentId: 'two', summary: { documentId: 'two', blockCount: 100 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), noteContentChanged: noted }) as never)
+    edit.mockImplementation(async (_id: string, action: { action: string }) => ({ blockCount: 100, hasEdits: false, recovered: false, droppedEdits: false, blocksChanged: [], hasNumbersToCount: action.action === 'start' }))
+    const reverted = notebook.revertToFile()
+    answer({ changed: [], hasMore: false })
+    await reverted
+    await vi.waitFor(() => expect(asked).toEqual(['one', 'two']))
+    await vi.waitFor(() => expect(numbers()).toEqual([[7, 9]]))
+    await notebook.close()
   })
 
   it('a notebook dropped between the timer and the step: the step asks nothing', async () => {

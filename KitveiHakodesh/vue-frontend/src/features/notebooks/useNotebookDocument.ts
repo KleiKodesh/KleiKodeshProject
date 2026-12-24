@@ -707,12 +707,15 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (!id) { numbersToCount = false; return }          // closed since: nobody shows them
     try {
       const { changed, hasMore } = await fastDocViewCountNumbers(id, performance.now() - lastEditAt > QUIET_AFTER_MS)
-      // closed or another copy while the step ran: it told of the old copy (a new one's opening asks for its own)
-      if (summary.value?.documentId !== id) { numbersToCount = false; return }
+      if (summary.value?.documentId !== id) {
+        // closed while the step ran, or another copy shown: the answer is the old copy's, and what is to be counted in the new one stands
+        if (!summary.value) numbersToCount = false
+        return
+      }
       numbersToCount = hasMore
       if (changed.length) copy?.noteContentChanged({ kind: 'numbers', pairs: changed })
     } catch (error) {
-      numbersToCount = false
+      if (!summary.value || summary.value.documentId === id) numbersToCount = false
       // the copy gone or changed on disk: the next edit or read opens it again, counted whole
       if (!isFastDocViewSourceChangedError(error) && !isChangedOutside(error)) console.error('[notebooks] counting the list numbers failed', error)
     }
