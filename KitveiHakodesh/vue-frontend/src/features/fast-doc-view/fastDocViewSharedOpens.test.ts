@@ -242,6 +242,64 @@ describe('fastDocViewSharedOpens', () => {
     await editor.release()
   })
 
+  it('list numbers counted on after an edit: only those blocks are asked again, a fetch of them under way too, nothing moves', async () => {
+    const { api, opened } = fakeApi()
+    const asked: [number, number][] = []
+    let number = 'old', hold: Promise<void> | null = null
+    const fullApi = {
+      ...api,
+      open: async (path: string) => { opened.push(path); return summaryOf(`doc-${opened.length}`, { isIndexComplete: true, blockCount: 1000, knownBlockCount: 1000 }) },
+      headings: async () => [],
+      weights: async () => new Int32Array(1000),
+      blocks: async (_id: string, first: number, count: number) => {
+        asked.push([first, count])
+        const drawn = Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `${number} ${first + i}`, notes: [] }))
+        if (hold) await hold
+        return drawn
+      },
+    } as unknown as FastDocViewApi
+    const scope = effectScope()
+    const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
+    await view.open('C:/x.docx')
+    const editor = await acquireSharedOpen(fullApi, 'C:/x.docx', 'editor')
+    await view.ensureBlocks(0, 20)
+    const laidOut: unknown[][] = []
+    view.onBlocksChanged((...told) => laidOut.push(told))
+    const before = view.refetchVersion.value
+
+    editor.noteContentChanged({ kind: 'numbers', pairs: [400, 499] })
+    expect(view.refetchVersion.value).toBe(before)          // none of them cached: the scroller asks nothing
+    expect(laidOut).toEqual([[400, 499, 499, false, true, undefined]])
+
+    number = 'new'
+    editor.noteContentChanged({ kind: 'numbers', pairs: [10, 14] })
+    expect(view.refetchVersion.value).toBe(before + 1)
+    expect(view.blockCount.value).toBe(1000)
+    await view.ensureBlocks(0, 20)
+    expect([9, 10, 14, 15].map((block) => view.blockAt(block)?.html)).toEqual(['old 9', 'new 10', 'new 14', 'old 15'])
+
+    // drawn with the old number, and told of the new one before it came
+    number = 'old'
+    let come = () => {}
+    hold = new Promise((resolve) => { come = resolve })
+    const under = view.ensureBlocks(500, 520).catch(() => {})
+    number = 'new'
+    editor.noteContentChanged({ kind: 'numbers', pairs: [510, 999] })
+    hold = null
+    come()
+    await under
+    await view.ensureBlocks(500, 520)
+    expect(view.blockAt(515)?.html).toBe('new 515')
+
+    // an Enter this view drew and the file does not have: the blocks told are numbered without it
+    view.drawLocally(4, 4, [{ kind: 'paragraph', html: 'a' }, { kind: 'paragraph', html: 'b' }])
+    laidOut.length = 0
+    editor.noteContentChanged({ kind: 'numbers', pairs: [700, 799] })
+    expect(laidOut).toEqual([[699, 800, 800, false, true, undefined]])
+    scope.stop()
+    await editor.release()
+  })
+
   describe('a view\'s own drawn edit that comes back as the whole content', () => {
     async function drawingView() {
       const { api, opened } = fakeApi()

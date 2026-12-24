@@ -39,6 +39,8 @@ export interface FastDocViewEditResult {
   hasListItem?: boolean
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
   noteVersion?: number
+  /** List numbers after the edit are still to be counted (`fastDocViewCountNumbers`): blocks drawn before that may show the old ones */
+  hasNumbersToCount?: boolean
   /** 'text': the paragraph is no heading and was none: the outline holds, it is not read again */
   outlineKept?: boolean
   /** 'insertNote': the new reference's place among the paragraph's note references (typed there) */
@@ -340,6 +342,14 @@ export type FastDocViewEditStepKind = 'Other' | 'Typing' | 'Delete' | 'NewParagr
 /** One undo step: what it did, and for typing the text typed (its start). */
 export interface FastDocViewEditStep { kind: FastDocViewEditStepKind; text: string }
 /** The undo and redo lists, the next step first. */
+/**
+ * One short step of counting the list numbers on after an edit. `changed`: the blocks whose number changed since the last
+ * step, [first, last] pairs ascending; `hasMore`: ask again.
+ */
+export function fastDocViewCountNumbers(documentId: string): Promise<{ changed: number[]; hasMore: boolean }> {
+  return serviceCall<{ changed: number[]; hasMore: boolean }>('fastDocViewCountNumbers', { documentId })
+}
+
 export interface FastDocViewEditHistory { undo: FastDocViewEditStep[]; redo: FastDocViewEditStep[] }
 export const NO_EDIT_HISTORY: FastDocViewEditHistory = { undo: [], redo: [] }
 export async function fastDocViewEditHistory(documentId: string): Promise<FastDocViewEditHistory> {

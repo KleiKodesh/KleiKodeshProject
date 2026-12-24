@@ -34,7 +34,7 @@ import { deleteNotebookFile } from '@/webview-host/bridge'
 import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
-  fastDocViewEdit, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
+  fastDocViewCountNumbers, fastDocViewEdit, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewNoteText, type FastDocViewSaveResult,
   type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES, NO_NOTE_TEXT,
 } from '@/webview-host/notebooksApi'
@@ -370,6 +370,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     hasUnsavedEdits.value = started.hasEdits
     if (started.hasEdits) scheduleSave()
     await reloadBlocks(started.blockCount)
+    countNumbersAfter(started)
     return { recovered: started.recovered && started.hasEdits }
   }
 
@@ -665,7 +666,44 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     editTiming(`views redrawn ${action.action}`, told)
     if (result.hasEdits) scheduleSave()
     scheduleJournalToDisk()
+    countNumbersAfter(result)
     return result
+  }
+
+  /** The numbers of list items after the last edits are still being counted: blocks far below may show the old ones until then. */
+  let numbersToCount = false
+  let countAsked = false
+
+  /**
+   * An edit in a list leaves the numbers after it to be counted in short steps, each in the edit queue: an edit made meanwhile
+   * waits for one step at most and goes before the next, so the blocks a step tells are numbered as the file is then.
+   * VS Code: textModelTokens.ts DefaultBackgroundTokenizer (`_beginBackgroundTokenization`: steps from a timer, input between them).
+   */
+  function countNumbersAfter(result: { hasNumbersToCount?: boolean }): void {
+    numbersToCount = result.hasNumbersToCount === true
+    askToCount()
+  }
+  function askToCount(): void {
+    if (!numbersToCount || countAsked) return
+    countAsked = true
+    setTimeout(() => {
+      countAsked = false
+      void enqueue(countNumbers).then(askToCount)
+    }, 0)
+  }
+
+  /** One step; what it finds is told to every view of the copy. */
+  async function countNumbers(): Promise<void> {
+    if (!numbersToCount || !summary.value) return
+    try {
+      const { changed, hasMore } = await fastDocViewCountNumbers(summary.value.documentId)
+      numbersToCount = hasMore
+      if (changed.length) copy?.noteContentChanged({ kind: 'numbers', pairs: changed })
+    } catch (error) {
+      numbersToCount = false
+      // the copy gone or changed on disk: the next edit or read opens it again, counted whole
+      if (!isFastDocViewSourceChangedError(error) && !isChangedOutside(error)) console.error('[notebooks] counting the list numbers failed', error)
+    }
   }
 
   /** The copy's note version as the last edit reported it: a change tells the views to list the notes again. */
@@ -762,6 +800,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   async function saveNow(): Promise<void> {
     await journalWritten()
     if (!summary.value || !hasUnsavedEdits.value) return
+    // the saved file's copy has every number counted and tells none: what is drawn with old ones is told before
+    while (numbersToCount) await countNumbers()
     let saved: FastDocViewSaveResult
     isSaving = true
     try {

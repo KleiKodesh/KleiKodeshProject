@@ -269,6 +269,16 @@ public sealed class FastDocViewParagraphLooks
     public string? StyleId { get; set; }
 }
 
+/// <summary>fastDocViewCountNumbers: one step of counting the list numbers on after an edit.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewCountNumbersResult
+{
+    /// <summary>The blocks whose number changed since the last step, [first, last] pairs: drawn before, they show the old one.</summary>
+    public int[] Changed { get; set; } = [];
+    /// <summary>Numbers are still to be counted: another step is asked for.</summary>
+    public bool HasMore { get; set; }
+}
+
 /// <summary>fastDocViewEditHistory: the undo and redo steps, for the ribbon's Undo and Redo drop-downs.</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewEditHistoryArgs
@@ -445,6 +455,8 @@ public sealed class FastDocViewEditResult
     public int NoteVersion { get; set; }
     /// <summary>"text": the paragraph is no heading and was none, so the page's outline holds and is not read again (a letter only moves its own length).</summary>
     public bool OutlineKept { get; set; }
+    /// <summary>List numbers after the edit are still to be counted: blocks drawn before that may show the old ones (fastDocViewCountNumbers).</summary>
+    public bool HasNumbersToCount { get; set; }
     /// <summary>"insertNote": the new reference's place among the paragraph's note references (the note editor opens on it); else -1.</summary>
     public int NoteOrdinal { get; set; } = -1;
 }
@@ -882,7 +894,7 @@ public sealed partial class FastDocViewOpenDocuments
                     First = change.First, OldLast = change.OldLast, NewLast = change.NewLast,
                     RenumbersFrom = change.RenumbersFrom, IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
                 }).ToArray() : null,
-                HasListItem = outcome.HasListItem,
+                HasListItem = outcome.HasListItem, HasNumbersToCount = docx.HasListNumberingToFold,
                 OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
@@ -979,6 +991,26 @@ public sealed partial class FastDocViewOpenDocuments
             return block;
         }
     }
+
+    /// <summary>How long a step of <see cref="CountNumbers"/> holds the document: a key pressed meanwhile waits this long at most.</summary>
+    private const double CountNumbersMs = 4;
+
+    /// <summary>
+    /// Counts the list numbers on after an edit, for a few ms, and tells the blocks whose number changed. The page asks again until none is left, after
+    /// the edits that came meanwhile. VS Code: textModelTokens.ts DefaultBackgroundTokenizer._backgroundTokenizeWithDeadline (short steps when idle, the
+    /// changed lines told: onDidChangeTokens). LibreOffice: SwNumberTree.cxx Validate, a number counted when it is asked for; the later items' frames
+    /// told by NotifyInvalidChildren and laid out when idle (SwLayIdle).
+    /// </summary>
+    public FastDocViewCountNumbersResult CountNumbers(string documentId) =>
+        Use(documentId, document =>
+        {
+            var changed = new List<(int FirstBlock, int BlockCount)>();
+            bool more = document is DocxWindowedDocument docx && docx.FoldListNumbering(CountNumbersMs, changed);
+            changed.Sort((one, other) => one.FirstBlock.CompareTo(other.FirstBlock));
+            var pairs = new int[changed.Count * 2];
+            for (int k = 0; k < changed.Count; k++) (pairs[2 * k], pairs[2 * k + 1]) = (changed[k].FirstBlock, changed[k].FirstBlock + changed[k].BlockCount - 1);
+            return new FastDocViewCountNumbersResult { Changed = pairs, HasMore = more };
+        });
 
     /// <summary>Steps the undo list shows at most, as Word's.</summary>
     private const int MaxListedSteps = 100;

@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const edit = vi.hoisted(() => vi.fn())
 const noted = vi.hoisted(() => vi.fn())
-vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: vi.fn() }))
+const count = vi.hoisted(() => vi.fn())
+const saveEdits = vi.hoisted(() => vi.fn())
+vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits, fastDocViewCountNumbers: count }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: false }) }))
 vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
   acquireSharedOpen: vi.fn(async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 100 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), noteContentChanged: noted })),
@@ -11,7 +13,7 @@ vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
 
 import { useNotebookDocument } from './useNotebookDocument'
 
-afterEach(() => { edit.mockReset(); noted.mockReset() })
+afterEach(() => { edit.mockReset(); noted.mockReset(); count.mockReset(); saveEdits.mockReset() })
 
 /** What the open copy's views are told when the service answers an undo with `answer`. */
 async function toldOnUndo(answer: object) {
@@ -40,5 +42,60 @@ describe('an undo tells the views the blocks it changed', () => {
   it('a style, or counts that do not add up: the whole document', async () => {
     expect((await toldOnUndo({ blocksChanged: [{ first: 0, oldLast: 99, newLast: 99, isWhole: true }] })).map((one) => one.kind)).toEqual(['all'])
     expect((await toldOnUndo({ blockCount: 98, blocksChanged: [{ first: 40, oldLast: 41, newLast: 40, isWhole: false }] })).map((one) => one.kind)).toEqual(['all'])
+  })
+})
+
+describe('the list numbers after an edit are counted on in steps', () => {
+  async function opened() {
+    edit.mockImplementation(async (_id: string, action: { action: string }) => ({ blockCount: 100, hasEdits: action.action !== 'start', recovered: false, droppedEdits: false, blocksChanged: [], hasNumbersToCount: action.action === 'undo' }))
+    const notebook = useNotebookDocument()
+    await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath: 'numbers.docx' })
+    return notebook
+  }
+  const numbers = () => noted.mock.calls.map(([change]) => change).filter((change) => change.kind === 'numbers').map((change) => change.pairs)
+
+  it('until none is left, each step told; an edit goes before the next step', async () => {
+    const notebook = await opened()
+    const order: string[] = []
+    let steps = 0, second: Promise<unknown> | null = null
+    count.mockImplementation(async () => {
+      order.push(`step ${++steps}`)
+      if (steps === 2) second = notebook.edit({ action: 'redo' }).then(() => { order.push('redo') })
+      return { changed: steps === 1 ? [] : [steps * 10, steps * 10 + 9], hasMore: steps < 4 }
+    })
+    await notebook.edit({ action: 'undo' })
+    expect(count).not.toHaveBeenCalled()          // the edit is answered first
+    edit.mockImplementation(async () => ({ blockCount: 100, hasEdits: true, blocksChanged: [], hasNumbersToCount: true }))
+    await vi.waitFor(() => expect(order).toEqual(['step 1', 'step 2', 'redo', 'step 3', 'step 4']))
+    await second
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(steps).toBe(4)
+    expect(numbers()).toEqual([[20, 29], [30, 39], [40, 49]])
+    await notebook.close()
+  })
+
+  it('a save waits for them: the saved copy tells none', async () => {
+    const notebook = await opened()
+    let left = 3
+    count.mockImplementation(async () => ({ changed: [left, left], hasMore: --left > 0 }))
+    saveEdits.mockImplementation(async () => { expect(left).toBe(0); return { summary: { documentId: 'two', blockCount: 100 }, historyKept: true } })
+    const undone = notebook.edit({ action: 'undo' })
+    await notebook.save()
+    await undone
+    expect(saveEdits).toHaveBeenCalledTimes(1)
+    expect(numbers()).toEqual([[3, 3], [2, 2], [1, 1]])
+    await notebook.close()
+  })
+
+  it('a step that fails ends the counting', async () => {
+    const notebook = await opened()
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    count.mockRejectedValue(new Error('gone'))
+    await notebook.edit({ action: 'undo' })
+    await vi.waitFor(() => expect(said).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(count).toHaveBeenCalledTimes(1)
+    said.mockRestore()
+    await notebook.close()
   })
 })

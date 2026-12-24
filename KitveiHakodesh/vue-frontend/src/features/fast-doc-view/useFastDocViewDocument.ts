@@ -293,6 +293,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   let localDelta = 0
   /** Structural edits this view drew (an Enter, a join) whose change has not come back: the file numbers blocks the old way. */
   let unacknowledgedDraws = 0
+  /** While there are such edits: how many blocks they added and took out, all together. */
+  let localShift = 0
   /** Own drawn edits whose change came back as the whole content (the live test reads it). */
   let ownEditsCameBackWhole = 0
   /** Told when another holder's change renumbered the blocks (the editor moves its places with them). */
@@ -327,6 +329,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    */
   function followContentChange(held: SharedOpenHandle, change: FastDocViewContentChange) {
     if (copy !== held || !summary.value) return
+    if (change.kind === 'numbers') { numbersChanged(change.pairs); return }
     contentEpoch++
     // first: the note list starts its refresh before the blocks are fetched again (the Pages view waits for it)
     if (change.notesChanged) for (const listener of [...notesChangedListeners]) listener(change.notesChanged === 'text' ? 'text' : 'list')
@@ -390,6 +393,27 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     loadOutlineSoon().catch((error) => console.error('[FastDocView] loading the outline after an edit failed', error))
   }
 
+  /**
+   * List items in `pairs` have other numbers (counted on after an edit, in many short steps): the cached ones are fetched again,
+   * and a fetch of them under way is asked again. A step over blocks neither cached nor asked for has the scroller ask nothing.
+   */
+  function numbersChanged(pairs: readonly number[]) {
+    // blocks this view drew and the file does not have yet (an Enter meanwhile) moved the cache against the file's numbering by this at most
+    const slack = unacknowledgedDraws > 0 ? localShift : 0
+    let marked = 0, asked = false
+    const ranges: [number, number][] = []
+    for (let k = 0; k < pairs.length; k += 2) {
+      const first = Math.max(0, pairs[k]! - slack), last = Math.min(blockCount.value - 1, pairs[k + 1]! + slack)
+      if (last < first) continue
+      marked += cache.markStaleRange(first, last)
+      asked ||= [...inFlight].some((span) => span.start <= last && span.end > first)
+      ranges.push([first, last])
+    }
+    if (asked) contentEpoch++
+    if (asked || marked) refetchVersion.value++
+    for (const [first, last] of ranges) blocksChanged(first, last, last, false, true)
+  }
+
   /** Editing mode: every block shown is fetched from the file again (a drawn edit failed); the rows keep their drawing meanwhile. */
   function redrawFromFile() {
     if (!summary.value) return
@@ -450,6 +474,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     cache.store(drawn.map((one, i) => ({ index: first + i, kind: one.kind, html: one.html, notes: [] })), [first, newLast + 1], retainedRanges())
     blockCount.value += newLast - oldLast
     localDelta += newLast - oldLast
+    localShift = (unacknowledgedDraws > 0 ? localShift : 0) + Math.abs(newLast - oldLast)
     unacknowledgedDraws++
     summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
     // the editor's places move with the blocks (its own Enter renumbers what it holds, as another holder's would)
