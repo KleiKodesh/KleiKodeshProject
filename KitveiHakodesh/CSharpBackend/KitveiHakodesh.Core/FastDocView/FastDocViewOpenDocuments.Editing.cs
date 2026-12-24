@@ -450,6 +450,8 @@ public sealed class FastDocViewEditResult
     public bool HasListItem { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
     public int NoteVersion { get; set; }
+    /// <summary>"text": the paragraph is no heading and was none, so the page's outline holds and is not read again (a letter only moves its own length).</summary>
+    public bool OutlineKept { get; set; }
     /// <summary>"insertNote": the new reference's place among the paragraph's note references (the note editor opens on it); else -1.</summary>
     public int NoteOrdinal { get; set; } = -1;
 }
@@ -689,7 +691,7 @@ public sealed partial class FastDocViewOpenDocuments
             DocxWindowedDocument docx = Editable(document);
             int caret = -1;
             DocxUndoneChange? undone = null;      // an undo / redo: what its steps changed, together where they touch
-            bool recovered = false, dropped = false;
+            bool recovered = false, dropped = false, outlineKept = false;
             DocxEditOutcome outcome = default;
             // an edit whose outcome says nothing else the page needs: only where the counted fields after it moved
             void Apply(DocxParagraphEdit edit) => outcome = outcome with { RenumbersFrom = docx.ApplyParagraphEdit(args.Block, edit).RenumbersFrom };
@@ -716,7 +718,9 @@ public sealed partial class FastDocViewOpenDocuments
                     // a caret format (Word: Bold pressed at a caret): the typed text gets it in the same edit
                     // (the Font group's run properties too: strike, sub/superscript, underline style, font)
                     DocxRunFormat? typedFormat = CaretFormatOf(args);
+                    outlineKept = !docx.IsHeadingBlock(args.Block);
                     Apply(new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat));
+                    outlineKept = outlineKept && !docx.IsHeadingBlock(args.Block);
                     caret = args.Block;
                     break;
                 case "replace":
@@ -912,7 +916,7 @@ public sealed partial class FastDocViewOpenDocuments
                     RenumbersFrom = change.RenumbersFrom, IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
                 }).ToArray() : null,
                 HasListItem = outcome.HasListItem, RenumbersFrom = outcome.RenumbersFrom, NumbersToFold = docx.HasListNumberingToFold,
-                NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
+                OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
         if (flushed is not null)
@@ -924,32 +928,48 @@ public sealed partial class FastDocViewOpenDocuments
             try { flushed.FlushJournalToDisk(); }
             catch (ObjectDisposedException) { throw new FastDocViewSourceChangedException("the document was closed"); }
             double journalMs = (System.Diagnostics.Stopwatch.GetTimestamp() - flushStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            long copyStart = System.Diagnostics.Stopwatch.GetTimestamp();
-            DocxWindowedDocument.OriginalCopyPlan? originalPlan = null;
-            try
-            {
-                originalPlan = Use(args.DocumentId, _ => flushed.PlanOriginalCopy());
-                if (originalPlan is not null)
-                {
-                    DocxWindowedDocument.CopyOriginal(originalPlan);
-                    Use(args.DocumentId, _ => { flushed.CompleteOriginalCopy(originalPlan); return 0; });
-                }
-            }
-            // the edits are safe in the journal already (written above): whatever keeps the original from being copied now (the
-            // disk, the file changed or closed meanwhile) is logged and tried at the next flush - the flush itself succeeded
-            // (Use turns a closed copy into FastDocViewSourceChangedException); any other failure is a bug and surfaces
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FastDocViewSourceChangedException or FastDocViewChangedOutsideException)
-            { HandledErrorLog.Report("Keeping the original of an edited document", exception); }
-            finally { if (originalPlan is not null) flushed.DropOriginalCopy(originalPlan); }
-            if (LogsEditTimings)
-                Console.Error.WriteLine(originalPlan is null
-                    ? FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms (no original to copy)")
-                    : FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms keepOriginal={(System.Diagnostics.Stopwatch.GetTimestamp() - copyStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:0.0}ms"));
+            if (LogsEditTimings) Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms"));
+            KeepOriginalMeanwhile(flushed);
         }
         if (args.Action == "revert") Close(args.DocumentId);
         if (LogsEditTimings && args.Action is "replacePlain" or "replaceEach" or "undo" or "redo")
             Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service {args.Action}: total={total.Elapsed.TotalMilliseconds:0.0}ms lockWait={waited:0.0}ms {LastStagesOf(args.DocumentId)}"));
         return edited;
+    }
+
+    /// <summary>
+    /// The original copied beside the journal, by itself: the flush is answered once the journal is on the disk (the edits are safe then), so a
+    /// save, a close or the next edits wait for no copy. VS Code's edits and saves do not wait for a backup either
+    /// (workingCopyBackupTracker.ts scheduleBackup: on a timer of its own, its error logged).
+    /// </summary>
+    private void KeepOriginalMeanwhile(DocxWindowedDocument document)
+    {
+        var keeping = new Task(() =>
+        {
+            try
+            {
+                BeforeOriginalForTest?.Invoke();
+                DocxWindowedDocument.OriginalTimes original = document.KeepOriginal();
+                if (LogsEditTimings) Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service keepOriginal: look={original.LookMs:0.0}ms copy={original.CopyMs:0.0}ms move={original.MoveMs:0.0}ms"));
+            }
+            // tried again at the next flush; nobody waits for this task, so any failure is told here
+            catch (Exception exception) { HandledErrorLog.Report("Keeping the original of an edited document", exception); }
+        });
+        lock (_originalsUnderWay) _originalsUnderWay.Add(keeping);
+        _ = keeping.ContinueWith(done => { lock (_originalsUnderWay) _originalsUnderWay.Remove(done); }, TaskScheduler.Default);
+        keeping.Start(TaskScheduler.Default);
+    }
+
+    private readonly HashSet<Task> _originalsUnderWay = [];
+    /// <summary>Test hook: runs before an original is copied, and holds it up.</summary>
+    internal Action? BeforeOriginalForTest;
+
+    /// <summary>The service's end: a copy under way is waited for, not for ever (one left half written is deleted by the next).</summary>
+    private void WaitForOriginals()
+    {
+        Task[] underWay;
+        lock (_originalsUnderWay) underWay = [.. _originalsUnderWay];
+        Task.WaitAll(underWay, TimeSpan.FromSeconds(5));
     }
 
     private string LastStagesOf(string documentId)
