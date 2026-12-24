@@ -630,6 +630,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
           // a list item's place, a note more or less: the numbers in the blocks after follow
           renumbersLists: (action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps)) || action.action === 'insertNote' || action.action === 'deleteNote',
+          renumbersFrom: result.renumbersFrom ?? undefined,
           changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }
       : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
     const others = [...views].filter((one) => one !== view)
@@ -658,7 +659,36 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     editTiming(`views redrawn ${action.action}`, told)
     if (result.hasEdits) scheduleSave()
     scheduleJournalToDisk()
+    if (result.numbersToFold) foldNumbersWhenIdle()
     return result
+  }
+
+  let foldAsked = false
+  /**
+   * The numbers an edit left to count on (list items, SEQ captions), a short step at a time when the page is idle, each in the edit queue; the
+   * views draw again only the blocks whose number changed. VS Code textModelTokens.ts DefaultBackgroundTokenizer._beginBackgroundTokenization
+   * (runWhenGlobalIdle, then _backgroundTokenizeWithDeadline until nothing is left); LibreOffice DocumentTimerManager.cxx DocumentTimerManager::DoIdleJobs.
+   */
+  function foldNumbersWhenIdle(): void {
+    if (foldAsked) return
+    foldAsked = true
+    const step = () => {
+      foldAsked = false
+      void enqueue(foldNumbers).catch((error) => console.error('[notebooks] counting the numbers on after an edit failed', error))
+    }
+    if (typeof globalThis.requestIdleCallback === 'function') globalThis.requestIdleCallback(step, { timeout: 1000 })
+    else setTimeout(step, 50)
+  }
+
+  async function foldNumbers(): Promise<void> {
+    if (!summary.value || !copy || discarded || deleted) return
+    // drawn edits on their way to the file: first those
+    if ([...views].some((view) => view.ahead > 0)) return foldNumbersWhenIdle()
+    const held = copy
+    const result = await fastDocViewEdit(summary.value.documentId, { action: 'foldNumbers' })
+    if (copy !== held) return
+    if (result.changedBlocks?.length) held.noteContentChanged({ kind: 'numbers', changedBlocks: result.changedBlocks })
+    if (result.numbersToFold) foldNumbersWhenIdle()
   }
 
   /** The copy's note version as the last edit reported it: a change tells the views to list the notes again. */

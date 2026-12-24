@@ -35,6 +35,10 @@ export interface FastDocViewEditResult {
   changedBlocks?: number[] | null
   /** 'undo' / 'redo': the block ranges the steps changed, in the order they were made (empty: nothing to undo) */
   blocksChanged?: FastDocViewBlocksChange[] | null
+  /** the edit moved the counters of counted fields (SEQ captions, ...): from this block on they may show other numbers (an undo tells it in `blocksChanged`) */
+  renumbersFrom?: number | null
+  /** list numbers or counted fields wait to be counted on: 'foldNumbers' is asked when idle until this is false */
+  numbersToFold?: boolean
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
   hasListItem?: boolean
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
@@ -82,6 +86,8 @@ export const FAST_DOC_VIEW_FILE_BUSY = 'FastDocViewFileBusy'
 export type FastDocViewEditAction =
   /** revert: the unsaved edits are dropped and the document closed (the user took the file's version); open it again */
   | { action: 'start' | 'flush' | 'revert' }
+  /** no edit: a short step of the numbering an edit left to count on (`numbersToFold`), asked when idle; `changedBlocks`: the blocks showing another number */
+  | { action: 'foldNumbers' }
   /** steps: how many at once (a step picked in the undo list), one without it */
   | { action: 'undo' | 'redo'; steps?: number }
   /** continuesUndoStep: the typing goes on, one undo step takes this edit back with the ones before it */

@@ -14,6 +14,7 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// one paragraph per line, as one undo step), "revert" (the unsaved edits are dropped and the document closed: the user
 /// took the file's version after it changed outside; the page opens it again), "undo", "redo", "flush" (the crash journal
 /// forced to the disk: the page asks a moment after the last edit, as VS Code writes its backups 1 s after a change),
+/// "foldNumbers" (no edit: a short step of the numbering an edit left to count on, asked when idle; see <see cref="FastDocViewEditResult.NumbersToFold"/>),
 /// "format" (run formatting over <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/>:
 /// each of <see cref="Bold"/> ... <see cref="FontSizeHalfPoints"/> that is set; one undo step), "style" (paragraph style
 /// <see cref="StyleId"/> on paragraphs <see cref="Block"/>..<see cref="EndBlock"/>; null = Normal), "insertNote" (a footnote,
@@ -439,6 +440,12 @@ public sealed class FastDocViewEditResult
     /// <summary>"undo" / "redo": the block ranges the steps changed, in the order they were made (empty: nothing to undo), told as an edit's own
     /// is (VS Code textModel.ts _applyUndo -> _doApplyEdits); null on any other action.</summary>
     public FastDocViewBlocksChange[]? BlocksChanged { get; set; }
+    /// <summary>The edit moved the counters of counted fields (SEQ, AUTONUM, LISTNUM): from this block on they may show other numbers; null: none. An undo / redo
+    /// tells it by range (<see cref="BlocksChanged"/>).</summary>
+    public int? RenumbersFrom { get; set; }
+    /// <summary>List numbers or counted fields wait to be counted on: the page asks "foldNumbers" when idle, until this is false. That call's
+    /// <see cref="ChangedBlocks"/> are the blocks whose number changed (null: none).</summary>
+    public bool NumbersToFold { get; set; }
     /// <summary>"paragraph" with indent steps: the range holds a list item (changed, or at its first / last level already).</summary>
     public bool HasListItem { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
@@ -652,6 +659,25 @@ public sealed partial class FastDocViewOpenDocuments
     /// <summary>The live test's timing log (notebook-live.yml sets it): each edit's stages in the service, on the service's stderr.</summary>
     private static readonly bool LogsEditTimings = Environment.GetEnvironmentVariable("KH_EDIT_TIMINGS") == "1";
 
+    /// <summary>How long one "foldNumbers" step may hold the document (VS Code's background tokenizer works at least 1 ms at a time, textModelTokens.ts
+    /// _backgroundTokenizeForAtLeast1ms; each step here is a call of the page's, so a little more).</summary>
+    private const double FoldNumbersMs = 4;
+
+    /// <summary>Block ranges as [first, last] pairs, ascending, touching ones joined.</summary>
+    private static int[] JoinedPairs(List<(int FirstBlock, int BlockCount)> ranges)
+    {
+        ranges.Sort();
+        var pairs = new List<int>(ranges.Count * 2);
+        foreach (var (first, count) in ranges)
+        {
+            if (count <= 0) continue;
+            int last = first + count - 1;
+            if (pairs.Count > 0 && first <= pairs[pairs.Count - 1] + 1) pairs[pairs.Count - 1] = Math.Max(pairs[pairs.Count - 1], last);
+            else { pairs.Add(first); pairs.Add(last); }
+        }
+        return pairs.ToArray();
+    }
+
     private FastDocViewEditResult ApplyEditActionCore(FastDocViewEditArgs args)
     {
         var total = System.Diagnostics.Stopwatch.StartNew();
@@ -665,6 +691,8 @@ public sealed partial class FastDocViewOpenDocuments
             DocxUndoneChange? undone = null;      // an undo / redo: what its steps changed, together where they touch
             bool recovered = false, dropped = false;
             DocxEditOutcome outcome = default;
+            // an edit whose outcome says nothing else the page needs: only where the counted fields after it moved
+            void Apply(DocxParagraphEdit edit) => outcome = outcome with { RenumbersFrom = docx.ApplyParagraphEdit(args.Block, edit).RenumbersFrom };
             // the timing log only: whether a one-step undo / redo takes back a Replace All, and the block count before it
             bool replaceStep = LogsEditTimings && (args.Action is "replacePlain" or "replaceEach"
                 || args.Action is "undo" or "redo" && args.Steps <= 1 && (args.Action == "undo" ? docx.EditSteps(1).Undo : docx.EditSteps(1).Redo) is [{ Kind: DocxEditStepKind.Replace }]);
@@ -688,7 +716,7 @@ public sealed partial class FastDocViewOpenDocuments
                     // a caret format (Word: Bold pressed at a caret): the typed text gets it in the same edit
                     // (the Font group's run properties too: strike, sub/superscript, underline style, font)
                     DocxRunFormat? typedFormat = CaretFormatOf(args);
-                    docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat));
+                    Apply(new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat));
                     caret = args.Block;
                     break;
                 case "replace":
@@ -710,9 +738,9 @@ public sealed partial class FastDocViewOpenDocuments
                             paragraph.StyleId is null ? null : Notebooks.NotebookTemplate.StyleName(paragraph.StyleId), DefinitionOf(paragraph.StyleId),
                             paragraph.ListKind, paragraph.ListLevel));
                         lines = Array.ConvertAll(pasted, paragraph => paragraph.Text);
-                        docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted));
+                        Apply(new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted));
                     }
-                    else docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.EndBlock, args.EndOffset, lines));
+                    else Apply(new DocxParagraphReplaceRange(args.Offset, args.EndBlock, args.EndOffset, lines));
                     caret = args.Block + lines.Length - 1;
                     break;
                 case "format":
@@ -817,7 +845,7 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "deleteNote":
-                    Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphDeleteNote(args.Ordinal)));
+                    outcome = outcome with { RenumbersFrom = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphDeleteNote(args.Ordinal))).RenumbersFrom };
                     caret = args.Block;
                     break;
                 case "insertTable":
@@ -852,15 +880,20 @@ public sealed partial class FastDocViewOpenDocuments
                     // the place is read here, before the document's edit: the refusal is told with its block as the document's own are
                     try { (run, offset) = DocxParagraphEditor.RunAt(docx.BlockXml(args.Block), args.Offset); }
                     catch (global::FastDocView.Docx.DocxPlaceOutsideParagraphException exception) when (exception.Block < 0) { throw exception.AtBlock(args.Block); }
-                    docx.ApplyParagraphEdit(args.Block, new DocxParagraphSplit(run, offset));
+                    Apply(new DocxParagraphSplit(run, offset));
                     caret = args.Block + 1;
                     break;
                 case "join":
-                    docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext());
+                    Apply(new DocxParagraphJoinNext());
                     caret = args.Block;
                     break;
                 case "undo": caret = StepThrough(docx, args.Steps, docx.Undo, out undone); break;
                 case "redo": caret = StepThrough(docx, args.Steps, docx.Redo, out undone); break;
+                case "foldNumbers":
+                    var renumbered = new List<(int FirstBlock, int BlockCount)>();
+                    docx.FoldListNumbering(FoldNumbersMs, renumbered);
+                    if (renumbered.Count > 0) outcome = new DocxEditOutcome(false) { ChangedBlocks = JoinedPairs(renumbered) };
+                    break;
                 case "flush": flushed = docx; break;      // written to the disk below, outside the document's lock
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
             }
@@ -878,7 +911,7 @@ public sealed partial class FastDocViewOpenDocuments
                     First = change.First, OldLast = change.OldLast, NewLast = change.NewLast,
                     RenumbersFrom = change.RenumbersFrom, IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
                 }).ToArray() : null,
-                HasListItem = outcome.HasListItem,
+                HasListItem = outcome.HasListItem, RenumbersFrom = outcome.RenumbersFrom, NumbersToFold = docx.HasListNumberingToFold,
                 NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });

@@ -42,3 +42,24 @@ describe('an undo tells the views the blocks it changed', () => {
     expect((await toldOnUndo({ blockCount: 98, blocksChanged: [{ first: 40, oldLast: 41, newLast: 40, isWhole: false }] })).map((one) => one.kind)).toEqual(['all'])
   })
 })
+
+describe('the numbers after an edit (SEQ captions, lists)', () => {
+  it('an edit hands on where they change from; the rest is counted on when idle until nothing waits', async () => {
+    vi.useFakeTimers()
+    try {
+      const folds = [{ changedBlocks: null, numbersToFold: true }, { changedBlocks: [45, 45, 60, 61], numbersToFold: false }]
+      edit.mockImplementation(async (_id: string, action: { action: string }) => ({ blockCount: 100, hasEdits: true, recovered: false, droppedEdits: false,
+        ...(action.action === 'style' ? { renumbersFrom: 45, numbersToFold: true } : action.action === 'foldNumbers' ? folds.shift() : {}) }))
+      const notebook = useNotebookDocument()
+      await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath: 'numbers.docx' })
+      noted.mockClear()
+      await notebook.edit({ action: 'style', block: 40, offset: 0, endBlock: 40, endOffset: 0, styleId: 'Heading1' })
+      expect(noted.mock.calls[0]![0]).toMatchObject({ kind: 'blocks', first: 40, renumbersFrom: 45 })
+      expect(edit.mock.calls.filter(([, action]) => action.action === 'foldNumbers')).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(edit.mock.calls.filter(([, action]) => action.action === 'foldNumbers')).toHaveLength(2)
+      expect(noted.mock.calls.slice(1).map(([change]) => change)).toEqual([{ kind: 'numbers', changedBlocks: [45, 45, 60, 61] }])
+      await notebook.close()
+    } finally { vi.useRealTimers() }
+  })
+})

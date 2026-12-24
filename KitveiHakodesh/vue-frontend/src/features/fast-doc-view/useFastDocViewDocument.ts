@@ -310,6 +310,17 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     for (const listener of [...changeListeners]) listener(first, oldLast, newLast, typedHere, refetchOnly, changedBlocks)
   }
 
+  /** Whether `index` is in one of the [first, last] pairs (ascending). */
+  function isInPairs(pairs: readonly number[], index: number): boolean {
+    let low = 0, high = pairs.length / 2
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (pairs[middle * 2 + 1]! < index) low = middle + 1
+      else high = middle
+    }
+    return low * 2 < pairs.length && pairs[low * 2]! <= index
+  }
+
   /** Marks the cached blocks from `first` on stale (an edit may change their list numbers): fetched when the scroller asks. */
   function markStaleFrom(first: number) {
     return cache.markStaleWhere((block) => block.index >= first)
@@ -326,6 +337,17 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   function followContentChange(held: SharedOpenHandle, change: FastDocViewContentChange) {
     if (copy !== held || !summary.value) return
     contentEpoch++
+    if (change.kind === 'numbers') {
+      const pairs = change.changedBlocks
+      if (!pairs.length) return
+      // an Enter or a join drawn here is not in the file yet: its blocks are numbered otherwise than these. All from there on are
+      // read again once the file has it (its own change comes back)
+      if (unacknowledgedDraws > 0) { markStaleFrom(pairs[0]! + Math.min(0, localDelta)); return }
+      if (cache.markStaleWhere((block) => isInPairs(pairs, block.index)) > 0) refetchVersion.value++
+      const last = pairs[pairs.length - 1]!
+      blocksChanged(pairs[0]!, last, last, false, true, pairs)
+      return
+    }
     // first: the note list starts its refresh before the blocks are fetched again (the Pages view waits for it)
     if (change.notesChanged) for (const listener of [...notesChangedListeners]) listener(change.notesChanged === 'text' ? 'text' : 'list')
     const countBefore = blockCount.value
@@ -366,6 +388,14 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         refetchVersion.value++
         // drawn here already (drawLocally told its splice): the blocks as the file has them now
         blocksChanged(change.first, change.newLast, change.newLast, false, false, change.oldLast === change.newLast ? change.changedBlocks : undefined)
+      }
+      // the count kept, a counted field gone or come with the text: the numbers after it follow (drawn here ahead still: counted from this view's place)
+      if (change.newLast === change.oldLast && change.renumbersFrom !== undefined) {
+        const from = change.renumbersFrom + (unacknowledgedDraws > 0 ? Math.min(0, localDelta) : 0)
+        if (from >= 0 && from < blockCount.value) {
+          if (markStaleFrom(from) > 0) refetchVersion.value++
+          blocksChanged(from, blockCount.value - 1, blockCount.value - 1, false, true)
+        }
       }
     } else {
       cache.splice(change.first, change.oldLast, change.newLast, withIndex)

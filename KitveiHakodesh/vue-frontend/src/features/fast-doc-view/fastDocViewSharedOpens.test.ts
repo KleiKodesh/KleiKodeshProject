@@ -243,6 +243,27 @@ describe('fastDocViewSharedOpens', () => {
       await done()
     })
 
+    it('the numbers that changed: only these blocks are read again, the count and the others stay', async () => {
+      const { view, notebook, done } = await drawingView()
+      const told: unknown[] = []
+      view.onBlocksChanged((...change) => told.push(change))
+      const before = view.refetchVersion.value
+      notebook.noteContentChanged({ kind: 'numbers', changedBlocks: [3, 3, 7, 8] })
+      expect(view.blockCount.value).toBe(10)
+      expect(told).toEqual([[3, 8, 8, false, true, [3, 3, 7, 8]]])
+      expect(view.refetchVersion.value).toBe(before + 1)
+      await done()
+    })
+
+    it('typing that takes a counted field away: the numbers after it are read again', async () => {
+      const { view, notebook, done } = await drawingView()
+      const told: unknown[] = []
+      view.onBlocksChanged((...change) => told.push(change))
+      notebook.noteContentChanged({ kind: 'blocks', first: 2, oldLast: 2, newLast: 2, origin: view.origin, renumbersFrom: 3 })
+      expect(told.map((one) => (one as unknown[]).slice(0, 5))).toEqual([[2, 2, 2, true, false], [3, 9, 9, false, true]])
+      await done()
+    })
+
     it('an origin with no drawnShift (the last draw): the draws are acknowledged', async () => {
       const { view, notebook, enter, done } = await drawingView()
       enter(4)

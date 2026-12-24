@@ -107,6 +107,83 @@ public static class FastDocViewNotebookStartCheck
     }
 
     /// <summary>
+    ///   --fastdocview-renumber-selftest: SEQ captions on a small .docx. An edit that moves their numbers tells from where on (RenumbersFrom), and
+    ///   "foldNumbers", asked until nothing waits, tells just the captions showing another number.
+    /// </summary>
+    public static int RunRenumberSelftest()
+    {
+        int failures = 0;
+        void Expect(bool ok, string what)
+        {
+            if (!ok) failures++;
+            Console.WriteLine((ok ? "  ok:   " : "  FAIL: ") + what);
+        }
+        string folder = Path.Combine(AppContext.BaseDirectory, "TestOutput", "renumber");
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, "captions.docx");
+        // a caption every tenth paragraph from 5 on, each counted anew after a heading (\s 1)
+        string body = string.Concat(Enumerable.Range(0, 100).Select(i => i % 10 == 5
+            ? "<w:p><w:r><w:t xml:space=\"preserve\">Figure </w:t></w:r><w:fldSimple w:instr=\" SEQ Figure \\s 1 \"><w:r><w:t>0</w:t></w:r></w:fldSimple></w:p>"
+            : $"<w:p><w:r><w:t>line {i}</w:t></w:r></w:p>"));
+        using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            void Entry(string entry, string text)
+            {
+                using var writer = new StreamWriter(zip.CreateEntry(entry).Open(), new System.Text.UTF8Encoding(false));
+                writer.Write(text);
+            }
+            Entry("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>");
+            Entry("_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>");
+            Entry("word/document.xml", $"<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}<w:sectPr/></w:body></w:document>");
+        }
+
+        using var documents = new FastDocViewOpenDocuments();
+        FastDocViewSummary opened = documents.Open(path);
+        FastDocViewEditResult Edit(FastDocViewEditArgs args) { args.DocumentId = opened.DocumentId; return documents.Edit(args); }
+        Edit(new FastDocViewEditArgs { Action = "start" });
+        string Shown(int block) => System.Text.RegularExpressions.Regex.Replace(documents.Blocks(opened.DocumentId, block, 1).Single().Html, "<[^>]*>", "").Trim();
+        // the blocks told as changed until nothing waits
+        string Folded(FastDocViewEditResult after)
+        {
+            var told = new SortedSet<int>();
+            int steps = 0;
+            for (bool more = after.NumbersToFold; more && steps < 1000; steps++)
+            {
+                FastDocViewEditResult step = Edit(new FastDocViewEditArgs { Action = "foldNumbers" });
+                for (int k = 0; k + 1 < (step.ChangedBlocks?.Length ?? 0); k += 2) for (int block = step.ChangedBlocks![k]; block <= step.ChangedBlocks[k + 1]; block++) told.Add(block);
+                more = step.NumbersToFold;
+            }
+            Expect(steps < 1000, "the fold comes to an end");
+            return string.Join(" ", told);
+        }
+
+        Folded(Edit(new FastDocViewEditArgs { Action = "text", Block = 1, Offset = 0, Length = 0, Text = "q" }));
+        Expect(Shown(5) == "Figure 1" && Shown(35) == "Figure 4", $"the captions as opened ({Shown(5)} | {Shown(35)})");
+        FastDocViewEditResult typed = Edit(new FastDocViewEditArgs { Action = "text", Block = 1, Offset = 0, Length = 0, Text = "q" });
+        Expect(typed.RenumbersFrom is null && Folded(typed) == "", $"a letter moves no number ({typed.RenumbersFrom})");
+
+        FastDocViewEditResult heading = Edit(new FastDocViewEditArgs { Action = "style", Block = 32, Offset = 0, EndBlock = 32, EndOffset = 0, StyleId = "Heading1" });
+        Expect(heading.CaretBlock == 32 && heading.RenumbersFrom is > 31 and <= 35, $"a heading made above a caption: the numbers from there on ({heading.RenumbersFrom})");
+        Expect(Shown(35) == "Figure 1" && Shown(45) == "Figure 2" && Shown(25) == "Figure 3", $"they show it before the fold ({Shown(25)} | {Shown(35)} | {Shown(45)})");
+        string told = Folded(heading);
+        Expect(told == "35 45 55 65 75 85 95", $"the fold tells the captions after it, nothing else ({told})");
+
+        // a range from the end of 13 to the start of 16 holds the caption 15: gone, three blocks fewer
+        FastDocViewEditResult removed = Edit(new FastDocViewEditArgs { Action = "replace", Block = 13, Offset = 7, EndBlock = 16, EndOffset = 0, Lines = [""] });
+        Expect(removed.RenumbersFrom is not null && Shown(22) == "Figure 2", $"a caption deleted: the next one is one less ({removed.RenumbersFrom}, {Shown(22)})");
+        told = Folded(removed);
+        Expect(told == "22", $"up to the heading that starts them anew ({told})");
+        FastDocViewEditResult undone = Edit(new FastDocViewEditArgs { Action = "undo" });
+        Expect(undone.BlocksChanged is [{ RenumbersFrom: not null }] && Shown(25) == "Figure 3", $"put back by an undo: one more again ({Shown(25)})");
+        told = Folded(undone);
+        Expect(told.Split(' ').Contains("25") && !told.Split(' ').Contains("35"), $"the undo's fold tells the caption below it ({told})");
+        Edit(new FastDocViewEditArgs { Action = "revert" });
+        Console.WriteLine(failures == 0 ? "ALL PASSED" : $"{failures} FAILURE(S)");
+        return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>
     ///   --fastdocview-replace-undo-selftest: a Replace All that renames headings and body lines (the block count kept), on a .docx
     /// written here; its undo and redo through Core tell the same changed blocks as the edit (the page then redraws only them,
     /// never all), as VS Code's textModel._applyUndo / _applyRedo -> _doApplyEdits send the edit's own content changes.

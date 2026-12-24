@@ -250,6 +250,18 @@ export function useFastDocViewPagedEditing(options: {
   })
   useEventListener(options.host, 'compositionend', () => { typedRedrawn = false; typedBlock = caretBlockIndex(); void layOutTyping() })
 
+  /** The [first, last] pairs without `block`. */
+  const withoutBlock = (pairs: readonly number[], block: number): number[] => {
+    const kept: number[] = []
+    for (let k = 0; k < pairs.length; k += 2) {
+      const first = pairs[k]!, last = pairs[k + 1]!
+      if (block < first || block > last) { kept.push(first, last); continue }
+      if (first < block) kept.push(first, block - 1)
+      if (block < last) kept.push(block + 1, last)
+    }
+    return kept
+  }
+
   // every block change laid out again from the edited page on; the page typed into stays (the browser drew the typing)
   const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere, refetchOnly, changedBlocks) => {
     const pages = options.pages()
@@ -258,11 +270,15 @@ export function useFastDocViewPagedEditing(options: {
     // blocks changed in place (a Replace All, the count kept): only the blocks really changed are laid out again, the shown
     // pages now and the rest when idle (PagedView.blocksChangedInPlace, after LibreOffice's SwLayAction / SwLayIdle)
     if (changedBlocks && changedBlocks.length > 0 && newLast === oldLast && !typedHere) {
-      const touchesTyped = (block: number) => { for (let k = 0; k < changedBlocks.length; k += 2) if (block >= changedBlocks[k]! && block <= changedBlocks[k + 1]!) return true; return false }
+      const touchesTyped = (block: number) => { for (let k = 0; k < changedBlocks!.length; k += 2) if (block >= changedBlocks![k]! && block <= changedBlocks![k + 1]!) return true; return false }
+      // the block typed in is still the editor's (its number changed under the typing): read again once let go, as below
+      if (refetchOnly && typedBlock >= 0 && touchesTyped(typedBlock) && options.editor()?.isBlockHeld(typedBlock)) changedBlocks = withoutBlock(changedBlocks, typedBlock)
+      if (!changedBlocks.length) return
       if (typedBlock >= 0 && touchesTyped(typedBlock)) { typedRedrawn = true; typedBlock = -1 }
+      const ranges = changedBlocks.length / 2
       pages.blocksChangedInPlace(changedBlocks)
         .then(() => { options.editor()?.keepCaret(); showCaret() }, (error: unknown) => {
-          console.error('[FastDocView] laying out the pages after an edit in place failed', { first, last: oldLast, ranges: changedBlocks.length / 2, error })
+          console.error('[FastDocView] laying out the pages after an edit in place failed', { first, last: oldLast, ranges, error })
         })
       return
     }

@@ -127,6 +127,7 @@ for (int i = 0; i < args.Length; i++)
         case "--fastdocview-notebook-start-big": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunBig(args[++i]);
         case "--fastdocview-edit-timing": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunEditTiming(args[++i]);
         case "--fastdocview-replace-undo-selftest": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunReplaceUndoSelftest();
+        case "--fastdocview-renumber-selftest": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunRenumberSelftest();
         case "--fastdocview-notebook-start": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.Run(args[++i]);
         case "--fastdocview-cancel-open": cancelOpenFile = args[++i]; break;
         case "--fastdocview-picture-rpc": while (i + 1 < args.Length && !args[i + 1].StartsWith("--")) pictureRpcFiles.Add(args[++i]); break;
