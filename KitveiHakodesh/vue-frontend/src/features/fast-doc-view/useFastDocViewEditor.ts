@@ -26,7 +26,6 @@ import {
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { afterEmptyDrawnPart, alignDrawing, breakBeside, stepOverBreak, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText } from '@/features/notebooks/notebookDomText'
-import { buildPaste } from './fastDocViewPasteHtml'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, isOverRows, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf } from './fastDocViewSelectionLooks'
@@ -2722,79 +2721,14 @@ export function useFastDocViewEditor(options: {
     })])
   }
 
-  // ---- Selected text dragged to another place ----
-
   /**
-   * The text dragged from here: its places, moved with the blocks as a cut's are (cuts). The browser would take its own range out of the
-   * page (over a page's edge the hidden lines and the footer too) and put plain text in. The model moves its own selection instead
-   * (VS Code dragAndDropCommand.ts getEditOperations: the selection's text to the target, the selection deleted unless copied;
-   * LibreOffice swdtflvr.cxx SwTransferable::PrivateDrop: Copy at the point, then DelRight of the source).
+   * Selected text dragged: inside one row the browser's own move. Over two rows it would take what stands between them out of the document
+   * and put it in as text (a page's footer, the lines a page holds hidden), and what is not drawn it does not have: that drag does not begin.
    */
-  let dragged: CapturedCut | null = null
-  function endDrag(): void {
-    if (dragged) cuts.delete(dragged)
-    dragged = null
-  }
   function onDragStart(event: DragEvent): void {
-    endDrag()
-    if (event.defaultPrevented || virtual) return
-    const captured = captureSelection()
-    if (!captured?.places) return
-    dragged = captured
-    cuts.add(dragged)
-  }
-  function onDrop(event: DragEvent): void {
-    const moved = dragged
-    dragged = null
-    if (!moved) return
-    event.preventDefault()
-    userActs++
-    const isCopy = event.ctrlKey
-    const hit = hostWindow.document.caretPositionFromPoint(event.clientX, event.clientY)
-    const target = hit && placeOf(hit.offsetNode, hit.offset)
-    if (!target || !moved.places) { cuts.delete(moved); return }
-    const compare = (a: Place, b: Place) => a.block - b.block || a.offset - b.offset
-    const isInside = (place: Place, [start, end]: [Place, Place]) => compare(place, start) >= 0 && compare(place, end) <= 0
-    // into itself: nothing (a copy may go beside it, VS Code dnd.ts _onEditorMouseDrop)
-    if (isInside(target, moved.places) && !(isCopy && (samePlace(target, moved.places[0]) || samePlace(target, moved.places[1])))) { cuts.delete(moved); return }
-    // the target moves with the blocks too, until its turn
-    const to: CapturedCut = { selected: null, places: [target, target], opens: moved.opens }
-    cuts.add(to)
-    run(async () => {
-      try {
-        if (!isCopy) moved.places = await checkRange(...moved.places!)
-        const [start, end] = moved.places!
-        const { start: from, end: until, sides } = await copyEnds(start, end)
-        const [text, html] = await Promise.all([
-          session.selectionText(from.block, from.offset, until.block, until.offset, sides),
-          session.selectionHtml?.(from.block, from.offset, until.block, until.offset, sides) ?? Promise.resolve(''),
-        ])
-        if (moved.isChanged || to.isChanged) throw new FastDocViewTextChanged()
-        const { lines, paragraphs } = buildPaste({ html: html || null, text }, 'keepSource', new hostWindow.DOMParser())
-        const at = to.places![0], [first, last] = moved.places!
-        // from here the places are counted from what goes in (not moved with the blocks too)
-        cuts.delete(moved)
-        cuts.delete(to)
-        // the text is put in first: refused there, nothing was taken out
-        const after = await replaceLines(at, at, lines, undefined, paragraphs)
-        if (isCopy) return after
-        const isBefore = compare(at, first) <= 0
-        const shifted = (place: Place): Place => !isBefore ? place
-          : place.block === at.block ? { block: after.block, offset: after.offset + place.offset - at.offset }
-            : { ...place, block: place.block + after.block - at.block }
-        const [cutStart, cutEnd] = [shifted(first), shifted(last)]
-        // another window's edit since: what stands there now is not the text that was moved
-        const now = await copyEnds(cutStart, cutEnd)
-        if (await session.selectionText(now.start.block, now.start.offset, now.end.block, now.end.offset, now.sides) !== text) throw new FastDocViewTextChanged()
-        await replace(cutStart, cutEnd, '')
-        if (isBefore) return after
-        return after.block === last.block ? { block: first.block, offset: first.offset + after.offset - last.offset }
-          : { block: after.block - (last.block - first.block), offset: after.offset }
-      } finally {
-        cuts.delete(moved)
-        cuts.delete(to)
-      }
-    })
+    const selection = hostWindow.getSelection()
+    if (virtual || (selection?.rangeCount && event.target instanceof hostWindow.Node && selection.getRangeAt(0).intersectsNode(event.target)
+      && !selection.isCollapsed && (isSelectionOverRows() || !selectionPlaces()))) event.preventDefault()
   }
 
   const cutOffsets = (start: Place, end: Place) => ({ cutOffset: replacedOffset(start), cutEndOffset: replacedOffset(end) })
@@ -3286,8 +3220,6 @@ export function useFastDocViewEditor(options: {
   useEventListener(host, 'compositionstart', onCompositionStart)
   useEventListener(host, 'compositionend', onCompositionEnd as (event: Event) => void)
   useEventListener(host, 'dragstart', onDragStart)
-  useEventListener(host, 'drop', onDrop)
-  useEventListener(hostWindow.document, 'dragend', endDrag)
   useEventListener(host, 'copy', (event: ClipboardEvent) => onCopyOrCut(event, false))
   useEventListener(host, 'cut', (event: ClipboardEvent) => onCopyOrCut(event, true))
 

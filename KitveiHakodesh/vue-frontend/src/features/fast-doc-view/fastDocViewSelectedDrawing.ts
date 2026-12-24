@@ -60,7 +60,16 @@ export function selectedDrawing(range: Range): HTMLElement {
   if (!first || !last || (!isOverRows(range) && !first.matches('.paged-block'))) { holder.append(range.cloneContents()); return holder }
   const start = { node: range.startContainer, offset: range.startOffset }, end = { node: range.endContainer, offset: range.endOffset }
   const from = rowBlock(first), to = rowBlock(last)
-  if (from === to) { holder.append(drawnPart(last, start, end)); return holder }
+  if (from === to) {
+    const part = drawnPart(last, start, end)
+    // inside one cell: the cell's text, not a table around it
+    const cells = [...part.querySelectorAll('td, th')]
+    const isInCell = cells.every((cell, index) => index === 0 || cells[index - 1]!.contains(cell))
+      && [start.node, end.node].every((node) => elementOf(node)?.closest('td, th'))
+    if (isInCell && cells.length > 0) part.replaceChildren(...cells.at(-1)!.childNodes)
+    holder.append(part)
+    return holder
+  }
   const between = new Map<number, HTMLElement>()
   for (const row of (range.commonAncestorContainer as Element).querySelectorAll<HTMLElement>(BLOCK_ROW)) {
     const block = rowBlock(row)
@@ -78,6 +87,30 @@ export const selectedText = (range: Range) => htmlToPlainText(selectedDrawing(ra
 const PARAGRAPH = 'p, h1, h2, h3, h4, h5, h6, li, .word-paragraph-block'
 const LOOKS = ['font-family', 'font-size', 'font-weight', 'font-style', 'color'] as const
 
+/** An element of the look the text at the start of `range` has: what it takes from outside a copy, its blanks kept (the paragraphs' own rule). */
+function lookHolder(range: Range, tag: 'span' | 'div', from: Element): HTMLElement {
+  const document = range.startContainer.ownerDocument!, view = document.defaultView!
+  const whole = document.createElement(tag), looks = view.getComputedStyle(from)
+  for (const look of LOOKS) whole.style.setProperty(look, looks.getPropertyValue(look))
+  const start = elementOf(range.startContainer)
+  const paragraph = start?.closest(PARAGRAPH) ?? start?.querySelector(PARAGRAPH)
+  if (paragraph) whole.style.setProperty('white-space', view.getComputedStyle(paragraph).getPropertyValue('white-space'))
+  // what stands on the paragraph's element and is not inherited, only shown over its text
+  if (tag === 'span') {
+    const background = looks.getPropertyValue('background-color')
+    if (looks.getPropertyValue('text-decoration-line') !== 'none') whole.style.setProperty('text-decoration', looks.getPropertyValue('text-decoration'))
+    if (!/^(transparent|rgba\(.*, 0\))$/.test(background)) whole.style.setProperty('background-color', background)
+  }
+  return whole
+}
+
+/** Whole blocks of the service's HTML as a copy of `range` has them. */
+export function copiedBlocks(range: Range, html: string): string {
+  const whole = lookHolder(range, 'div', drawnRowOf(range.startContainer) ?? elementOf(range.startContainer)!)
+  whole.innerHTML = html
+  return whole.outerHTML
+}
+
 /**
  * The HTML of a copy of `range`, `drawing` its blocks. The text's look stands on it where it comes from outside the copy, as the
  * browser's own copy has it. A part of one paragraph is a run and not a paragraph, over a page's edge too: put into a line it stays in the
@@ -88,9 +121,7 @@ export function copiedHtml(range: Range, drawing: HTMLElement): string {
   const [firstRow, lastRow] = [drawnRowOf(range.startContainer), drawnRowOf(range.endContainer)]
   const paragraphs = drawing.querySelectorAll(PARAGRAPH)
   const isRun = !!first && !!last && !!firstRow && !!lastRow && rowBlock(firstRow) === rowBlock(lastRow) && paragraphs.length === 1 && !drawing.querySelector('table')
-  const whole = drawing.ownerDocument.createElement(isRun ? 'span' : 'div')
-  const looks = getComputedStyle(isRun ? first : firstRow?.parentElement ?? elementOf(range.startContainer)!)
-  for (const look of LOOKS) whole.style.setProperty(look, looks.getPropertyValue(look))
+  const whole = lookHolder(range, isRun ? 'span' : 'div', isRun ? first : firstRow ?? elementOf(range.startContainer)!)
   if (isRun) whole.append(...paragraphs[0]!.cloneNode(true).childNodes)
   // a block's own paragraph or table alone; inline content keeps its row's element (a line)
   else for (const row of drawing.cloneNode(true).childNodes) {

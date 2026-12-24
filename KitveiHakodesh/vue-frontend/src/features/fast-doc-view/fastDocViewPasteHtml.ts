@@ -297,20 +297,3 @@ export function pastedParagraphs(paragraphs: PasteParagraph[], option: Exclude<F
 export function pasteParagraphLines(paragraphs: PasteParagraph[]): string[] {
   return paragraphs.map((paragraph) => paragraph.runs.map((run) => run.text).join(''))
 }
-
-/** Line breaks / control characters in pasted plain text, as the editor's own plain paste (useFastDocViewEditor insertLines). */
-const PASTED_LINE_BREAK = new RegExp('\\r\\n?|[\\v\\f' + String.fromCharCode(0x2028, 0x2029) + ']', 'g')
-// the C0 controls but tab / line feed / CR, and DEL (built from char codes: no control characters in the source)
-const PASTED_CONTROL = new RegExp('[' + String.fromCharCode(0) + '-' + String.fromCharCode(8) + String.fromCharCode(14) + '-' + String.fromCharCode(31) + String.fromCharCode(127) + ']', 'g')
-
-/** What a paste reads: the clipboard's HTML (a rich paste) and its plain text. */
-export interface ClipboardContent { html: string | null; text: string }
-
-/** What a paste of `content` sends as `option`: its lines, and for a rich paste the paragraphs' runs and styles. */
-export function buildPaste(content: ClipboardContent, option: FastDocViewPasteOption, parser: DOMParser): { lines: string[]; paragraphs?: FastDocViewPastedParagraph[] } {
-  const plainLines = () => content.text.replace(PASTED_LINE_BREAK, '\n').replace(PASTED_CONTROL, '').split('\n')
-  if (option === 'textOnly' || !content.html) return { lines: plainLines() }
-  const parsed = htmlToPasteParagraphs(parser.parseFromString(content.html, 'text/html'))
-  if (parsed.length === 0) return { lines: plainLines() }
-  return { lines: pasteParagraphLines(parsed), paragraphs: pastedParagraphs(parsed, option) }
-}

@@ -4,7 +4,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { htmlToPlainText, wrapRtlHtml } from '@/composables/useLineCopy'
 import { logged } from '@/utils/errorLog'
 import { BLOCK_ROW, rowBlock } from './fastDocViewEditableParts'
-import { copiedHtml, cutAround, drawnPart, drawnRowOf, selectedDrawing } from './fastDocViewSelectedDrawing'
+import { copiedBlocks, copiedHtml, cutAround, drawnPart, drawnRowOf, selectedDrawing } from './fastDocViewSelectedDrawing'
 import { domOffset, domPosition } from '@/features/notebooks/notebookDomText'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
@@ -96,9 +96,10 @@ export function useFastDocViewCopy(options: FastDocViewCopyOptions) {
       html = (await readRange(0, options.blockCount())).join('')
     }
     const clipboard = hostWindow.navigator.clipboard
-    await clipboard.write([new ClipboardItem({
-      'text/html': new Blob([wrapped(html)], { type: 'text/html' }),
-      'text/plain': new Blob([htmlToPlainText(html, true)], { type: 'text/plain' }),
+    const { ClipboardItem: HostClipboardItem, Blob: HostBlob } = hostWindow
+    await clipboard.write([new HostClipboardItem({
+      'text/html': new HostBlob([wrapped(copiedBlocks(range, html))], { type: 'text/html' }),
+      'text/plain': new HostBlob([htmlToPlainText(html, true)], { type: 'text/plain' }),
     })])
   }
 
@@ -130,13 +131,15 @@ export function useFastDocViewCopy(options: FastDocViewCopyOptions) {
     })
   })
 
-  // A drag of the selected text out of the view gives what a copy gives. Its data must be there at once: a selection whose middle is not
+  // A drag of the selected text out of the read-only view gives what a copy gives. Its data must be there at once: a selection whose middle is not
   // drawn has it in the service only, so that drag does not begin (a part of the text without a word would be worse).
   useEventListener(hostWindow.document, 'dragstart', (event: DragEvent) => {
     const viewport = options.viewport()
     const range = selectedRange(viewport)
     const target = event.target as Node | null
     if (!range || !target || !viewport!.contains(target) || !range.intersectsNode(target)) return
+    // while editing a drag moves the text: useFastDocViewEditor onDragStart
+    if (drawnRowOf(range.startContainer)?.isContentEditable) return
     const rows = options.isSelectAll.value ? null : selectedRows(range, viewport!)
     if (!rows && !options.isSelectAll.value) return
     if (!rows?.isDrawn) { event.preventDefault(); return }

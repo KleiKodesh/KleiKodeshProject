@@ -79,8 +79,8 @@ export function htmlToPlainText(html: string, keepEmptyLines = false): string {
   // of more than ~500 lines came out with every heading glued to the next line's body.
   const withBreaks = html
     .replace(/<br\s*\/?>/gi, '\n')
-    // Blocks closing together (a row and the line in it) end one line, not one each.
-    .replace(/(?:<\/(?:div|p|h[1-6]|li)>\s*)+/gi, '\n$&')
+    // Blocks closing together (a row and the line in it) end one line, not one each - the cell, table or list around them too.
+    .replace(/(?:<\/(?:div|p|h[1-6]|li)>\s*(?:<\/(?:td|th|tr|tbody|thead|tfoot|table|ul|ol)>\s*)*)+/gi, '\n$&')
   const tempDiv = document.createElement('div')
   tempDiv.innerHTML = withBreaks
   // One line per text line, no empty ones (issue #442): the selection's markup holds empty
