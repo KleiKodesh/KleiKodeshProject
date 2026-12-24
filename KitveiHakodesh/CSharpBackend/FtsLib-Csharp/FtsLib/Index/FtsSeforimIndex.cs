@@ -69,6 +69,26 @@ namespace FtsLib.Index
 
         bool IsBuilt => File.Exists(Path.Combine(_indexPath, IndexFileName));
 
+        /// <summary>The folder is built by another program's builder (Otzaria's index): its commit payload is not
+        /// FtsLib's build state, and a finished build is taken as given (the host checks it before searching).</summary>
+        public bool ExternalFormat { get; set; }
+
+        bool _positions;   // the open engine's index stores word positions
+
+        /// <summary>The index stores word positions (Otzaria's format). Then the engine decides each hit's word
+        /// distance, order and phrases from the positions (no line text is read to check them) and a hit's
+        /// snippet window comes from its positions (<see cref="WindowsFromPositions"/>); without positions
+        /// FtsLib checks the fetched text, as always.</summary>
+        public bool HasPositions
+        {
+            get
+            {
+                if (!IsBuilt) return false;
+                Engine();
+                lock (_lock) return _positions;
+            }
+        }
+
         /// <summary>The host's provenance of the corpus (for Kitvei HaKodesh: the library's content
         /// fingerprint, which names its version). Every commit of a build carries it in its payload,
         /// so whoever opens the index - this program later, or another program sharing the folder -
@@ -96,6 +116,7 @@ namespace FtsLib.Index
                 if (_engine == null)
                 {
                     _engine = _readOnly ? SeforimIndex.OpenReadOnly(_indexPath) : SeforimIndex.Open(_indexPath);
+                    _positions = _engine.GetInfo().Positions;
                     _engineMeta = stamp;
                     _sinceChangeCheck.Restart();
                     _generation++;
@@ -108,7 +129,7 @@ namespace FtsLib.Index
                     try
                     {
                         elsewhere = _engine.ReloadIfChanged();
-                        if (elsewhere) _blockKeys = null;   // another build: its block table, read again
+                        if (elsewhere) { _blockKeys = null; _positions = _engine.GetInfo().Positions; }   // another build: its block table, read again
                         if (elsewhere || _engineMeta != stamp) _generation++;
                         _engineMeta = stamp;
                     }
@@ -236,7 +257,9 @@ namespace FtsLib.Index
         /// constraint (FtsLib's hardMiss). Null when nothing can match.
         /// </summary>
         QueryPlan Plan(string query, IEnumerable<long> filterIds, CancellationToken ct, Action<string> onStage,
-                       FtsScope scope, long afterPosition, bool noHits)
+                       FtsScope scope, long afterPosition, bool noHits,
+                       int maxWordDistance = int.MaxValue, bool requireOrdered = false, int contextWords = DefaultContextWords,
+                       List<(long First, long Last)> positionRanges = null)
         {
             if (scope != null && scope.IsEmpty) return null;
             onStage?.Invoke("parse");
@@ -262,13 +285,18 @@ namespace FtsLib.Index
             // A query with a quoted phrase is sent as FtsLib parsed it: its words as a plain AND
             // (the phrase is checked on each fetched line, CarriesPhrases), with no quote that
             // would turn on the engine's Otzaria literal-phrase mode (adjacency, across lines).
-            var request = ToRequest(QueryParser.QuotedPhrases(query).Count > 0 ? FromParsed(parsed) : query);
+            var engine = Engine();
+            bool positions;
+            lock (_lock) positions = _positions;
+            var request = positions ? PositionsRequest(query, maxWordDistance, requireOrdered, contextWords)
+                : ToRequest(QueryParser.QuotedPhrases(query).Count > 0 ? FromParsed(parsed) : query);
             if (books != null) request.Books = books;
             if (afterPosition > 0) request.AfterPosition = afterPosition - 1;
             if (noHits) request.PositionRanges = new List<(long First, long Last)>();
+            else if (positionRanges != null) request.PositionRanges = positionRanges;
             // a search streams its hits in index order as the engine reads them (FtsLib's
             // FTS5 stream): the first batch does not wait for the last hit
-            var session = noHits ? Engine().Search(request, ct) : Engine().SearchStreaming(request, ct);
+            var session = noHits || positionRanges != null ? engine.Search(request, ct) : engine.SearchStreaming(request, ct);
             bool keep = false;
             try
             {
@@ -398,6 +426,29 @@ namespace FtsLib.Index
                 // has one cap for every kind, so a host setting the two apart is not followed.
                 MaxExpandedTerms = HebrewWildcardExpander.MaxExpandedTerms,
             };
+            return request;
+        }
+
+        /// <summary>
+        /// The engine request on an index with positions: FtsLib's word rules (<see cref="ToRequest"/>) plus the
+        /// search's word distance and order, and its quoted phrases, all decided by the engine from the positions.
+        /// A query that is one quoted phrase stays inside one line, as FtsLib's phrase check on the line's text:
+        /// sent as the same words adjacent, in order (Otzaria's proximity with no gaps), not as the engine's
+        /// literal phrase.
+        /// </summary>
+        static SearchOptions PositionsRequest(string query, int maxWordDistance, bool requireOrdered, int contextWords)
+        {
+            var request = ToRequest(query);
+            var words = request.Terms;
+            if (words.Count > 1 && words[0].Options.Phrase is int id && words.TrueForAll(w => w.Options.Phrase == id && w.Options.Exclude != true))
+            {
+                foreach (var w in words) w.Options.Phrase = null;
+                request.Proximity = Proximity.Ordered(new int[words.Count - 1]);
+            }
+            if (maxWordDistance != int.MaxValue) request.MaxWordDistance = maxWordDistance;
+            request.RequireOrdered = requireOrdered;
+            request.ContextWords = contextWords;
+            request.WordWindows = true;
             return request;
         }
 
@@ -562,14 +613,17 @@ namespace FtsLib.Index
                                                 IEnumerable<long> filterIds = null, CancellationToken ct = default,
                                                 Action<string> onStage = null, Func<int, int> batchSizeAt = null,
                                                 bool withPlacement = true, long afterPosition = 0, FtsScope scope = null,
-                                                FtsPositionSet skipPositions = null)
+                                                FtsPositionSet skipPositions = null,
+                                                int maxWordDistance = int.MaxValue, bool requireOrdered = false)
         {
             if (!IsBuilt) yield break;
-            var plan = Plan(query, filterIds, ct, onStage, scope, afterPosition, noHits: false);
+            var plan = Plan(query, filterIds, ct, onStage, scope, afterPosition, noHits: false, maxWordDistance, requireOrdered);
             if (plan == null) yield break;
             using var session = plan.Session;
             onStage?.Invoke("lookup");
             var prepared = PreparedQueryGroups.FromGroups(plan.MatchedGroups);
+            bool fromPositions;
+            lock (_lock) fromPositions = _positions;
 
             IFtsCorpus corpus = null;   // opened on the first hit
             try
@@ -590,6 +644,14 @@ namespace FtsLib.Index
                         long position = hit.Position + 1;
                         if (plan.Filter != null && !plan.Filter.Contains(hit.LineId)) continue;
                         if (skipPositions != null && skipPositions.Contains(position)) continue;
+                        if (fromPositions)
+                        {
+                            // decided by the engine from the positions: no text read, the book from the index
+                            yield return new SearchResult(hit.LineId, "", "", plan.MatchedGroups, plan.OriginalGroupCount, prepared,
+                                new FtsDocumentPlacement(hit.BookId, 0)) { IndexPosition = position };
+                            if (cap > 0 && ++taken >= cap) yield break;
+                            continue;
+                        }
                         batch.Add(hit.LineId);
                         positions.Add(position);
                         bool capReached = cap > 0 && ++taken >= cap;
@@ -631,6 +693,57 @@ namespace FtsLib.Index
             using var corpus = _openCorpus();
             foreach (var result in Fetch(corpus, new List<long>(lineIds), null, plan, prepared, false, ct))
                 yield return result;
+        }
+
+        /// <summary>
+        /// On an index with positions (<see cref="HasPositions"/>): the snippet windows of the given lines under a
+        /// search's settings, from their index positions - the engine reads each line's matched words from the
+        /// postings of a search confined to these positions (<see cref="SearchSession.LocateLines"/>), the text
+        /// (read for exactly these lines) only to give the window its offsets. <paramref name="positions"/>: each
+        /// line's 1-based index position (0 = unknown: that line is located on its text). A line that is gone, or
+        /// no longer passes, is absent. Each result's snippet marks index <c>Terms</c>.
+        /// </summary>
+        public List<(long LineId, long BookId, string Text, Snippet Snippet)> WindowsFromPositions(
+            string query, IReadOnlyList<long> lineIds, IReadOnlyList<long> positions, int maxWordDistance, bool requireOrdered,
+            int contextWords, out List<string> terms, CancellationToken ct = default)
+        {
+            terms = new List<string>();
+            var found = new List<(long, long, string, Snippet)>();
+            if (!IsBuilt || lineIds.Count == 0) return found;
+            var ranges = new List<(long First, long Last)>(lineIds.Count);
+            for (int i = 0; i < lineIds.Count; i++)
+            {
+                long p = positions != null && i < positions.Count ? positions[i] : 0;
+                if (p > 0) ranges.Add((p - 1, p - 1));
+            }
+            var plan = Plan(query, null, ct, null, null, 0, noHits: false, maxWordDistance, requireOrdered, contextWords, ranges);
+            if (plan == null) return found;
+            using var session = plan.Session;
+            var hitOf = new Dictionary<long, (long Index, long BookId)>();
+            long n = session.HitCount;
+            for (long offset = 0; offset < n; offset += 4096)
+            {
+                var hits = session.GetHits(offset, (int)Math.Min(4096, n - offset));
+                for (int k = 0; k < hits.Length; k++) hitOf[hits[k].LineId] = (offset + k, hits[k].BookId);
+            }
+            var texts = new Dictionary<long, string>(lineIds.Count);
+            using (var corpus = _openCorpus())
+                foreach (var (id, text, _) in corpus.FetchDocuments(lineIds.Distinct().OrderBy(id => id)))
+                    texts[id] = text;
+            var asked = new List<HitLines>(lineIds.Count);
+            var lines = new List<(long LineId, long BookId, string Text)>(lineIds.Count);
+            foreach (long id in lineIds)
+            {
+                if (!texts.TryGetValue(id, out string text)) continue;
+                var at = hitOf.TryGetValue(id, out var h) ? h : (-1, 0);
+                asked.Add(new HitLines(at.Item1, new[] { (id, text) }));
+                lines.Add((id, at.Item2, text));
+            }
+            var snippets = session.LocateLines(asked);
+            terms.AddRange(session.TakeNewTerms());
+            for (int i = 0; i < lines.Count; i++)
+                if (snippets[i] != null) found.Add((lines[i].LineId, lines[i].BookId, lines[i].Text, snippets[i]));
+            return found;
         }
 
         public IEnumerable<long> SearchIds(string query, IEnumerable<long> filterIds = null, CancellationToken ct = default)
@@ -691,8 +804,8 @@ namespace FtsLib.Index
             long maxHits = long.MaxValue)
         {
             if (!IsBuilt) return null;
-            var state = ReadBuildState();
-            if (state == null || !state.Complete) return null;
+            var state = ExternalFormat ? null : ReadBuildState();
+            if (!ExternalFormat && (state == null || !state.Complete)) return null;
             var engineRanges = new List<(long First, long Last)>(ranges.Count);
             foreach (var (first, last) in ranges)
                 if (last >= 1 && last >= first) engineRanges.Add((Math.Max(first, 1) - 1, last - 1));

@@ -58,6 +58,11 @@ VS Code-grade performance.
     and read again; the service tells exactly which blocks a change reaches (list, note and field numbers, the neighbour).
     A breach found in existing code is fixed, never copied. Rules and proof: root CLAUDE.md, "A small change costs a small
     change".
+14. CANON (user, 2026-12-23): "BUG" IS A CLAIM. Before anyone, the coordinator included, calls editor behaviour a bug, gives
+    someone the fix or accepts one, they read the source that decides it: LibreOffice for what a command does to the document
+    and for layout, VS Code for editing, rendering and speed, real Word for what is saved. If that source does the same, it is
+    not a bug and stays. The line every task, report and QA review needs, and what is not covered: root CLAUDE.md, "Two sources
+    of truth".
 
 ## Standing rules
 
