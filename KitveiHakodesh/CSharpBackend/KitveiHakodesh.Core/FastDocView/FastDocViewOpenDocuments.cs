@@ -571,6 +571,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     public void Dispose()
     {
         WordDocumentBlockRenderGuard.BlockRenderFailed -= OnBlockRenderFailed;
+        WaitForOriginals();
         _documents.Dispose();
     }
 }

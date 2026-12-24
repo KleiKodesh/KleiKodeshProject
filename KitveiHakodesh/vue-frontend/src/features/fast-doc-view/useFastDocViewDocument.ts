@@ -486,6 +486,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       }
     } catch (caught) {
       // The outline is a convenience: the text reads without it. A changed file reopens (which loads it again).
+      // the change it was read for is still not in it: the next one, whatever it is, has it read again
+      if (token === outlineToken && generation === openGeneration) isOutlineDue = true
       void reopenIfSourceChanged(caught, documentId)
     }
   }

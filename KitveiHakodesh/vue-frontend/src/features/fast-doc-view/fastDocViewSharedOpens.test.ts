@@ -170,6 +170,13 @@ describe('fastDocViewSharedOpens', () => {
     expect(asked()).toEqual([first! + 1, first! + 1])
     await vi.advanceTimersByTimeAsync(300)
     expect(asked()).toEqual([first! + 2, first! + 2])
+    // a read that failed is still due: the next letter asks again
+    headings.mockRejectedValueOnce(new Error('the service did not answer'))
+    editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 4 })
+    await vi.advanceTimersByTimeAsync(1000)
+    letter(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(asked()).toEqual([first! + 4, first! + 4])
   })
 
   it('a block fetch pending across a content change is stale: never stored, the blocks after move with the edit', async () => {
