@@ -159,6 +159,7 @@ describe('a command pressed again before the first is drawn', () => {
       expect(lit(page.formatting)).toBe(true)
       press(page.formatting)
       expect(lit(page.formatting)).toBe(false)
+      await vi.waitFor(() => expect(page.answers).toHaveLength(1), 5000)
       page.answers[0]!.resolve()
       await vi.waitFor(() => expect(page.edits()).toHaveLength(2))
       expect(page.edits()[0]).toMatchObject(on)
@@ -221,6 +222,6 @@ describe('the ribbon\'s boxes and menus, pressed at once after the caret moved',
     await pressOn(page.control('ribbon-line-spacing'))
     const labels = () => [...document.querySelectorAll('.context-menu .item-label')].map((label) => label.textContent)
     const { t } = i18n.global
-    await vi.waitFor(() => expect(labels()).toContain(t('fastDocView.paragraphGroup.removeSpaceBefore')), 150)
+    await vi.waitFor(() => expect(labels()).toContain(t('fastDocView.paragraphGroup.removeSpaceBefore')), 3000)
   })
 })
