@@ -11,6 +11,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { BREAK_NOTEBOOK, checkBreakKeys } from './break-checks.mjs'
 
 const BOOK_ID = 990001
 const TITLE = 'מחברת בדיקה'
@@ -3096,6 +3097,73 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     return `matches (service, page): ${JSON.stringify(counted)}; Replace All of part of the mark ${disabled ? 'disabled' : 'changed nothing'}; of the whole mark: "אבשהו", the reference gone`
   })
 
+  await check('notebook: a note holding fields: typed beside, deleted, undone, a field\'s text split by Enter (page and docx)', async () => {
+    const title = 'מחברת שדות'
+    const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    const main = 'application/vnd.openxmlformats-officedocument.wordprocessingml'
+    const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    const run = (text) => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`
+    const begin = (code, attributes = '') => `<w:r><w:fldChar w:fldCharType="begin"${attributes}/></w:r><w:r><w:instrText xml:space="preserve"> ${code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>`
+    const end = '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+    const page1 = begin('PAGE', ' w:fldLock="1"') + run('7') + end, cited = begin('ADDIN Cited 1')
+    await openWrittenNotebook(BOOK_ID + 4, title, {
+      '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${main}.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="${main}.footnotes+xml"/></Types>`,
+      '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relationships}/officeDocument" Target="word/document.xml"/></Relationships>`,
+      'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relationships}/footnotes" Target="footnotes.xml"/></Relationships>`,
+      'word/document.xml': `${head}<w:document ${W}><w:body><w:p><w:r><w:t>text with a note</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p><w:sectPr/></w:body></w:document>`,
+      'word/footnotes.xml': `${head}<w:footnotes ${W}><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote><w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r>${run(' aa ')}${page1}</w:p><w:p>${run('aa ')}${cited}${run('cdef')}${end}${run(' bb')}</w:p></w:footnote></w:footnotes>`,
+    })
+    await waitFor('the notebook with the note drawn', async () => (await pageParagraphs(page)).includes('text with a note'), 30_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await waitFor('the continuous view drawn', async () => !(await page.evaluate(() => !!document.querySelector('.paged-block[data-block]'))) && (await pageParagraphs(page)).includes('text with a note'), 15_000)
+    await page.locator('[data-fast-doc-view-text-root]:visible .note-reference').last().click()
+    await page.locator(NOTE_FIELD).waitFor({ timeout: 10_000 })
+    await page.waitForFunction((field) => document.activeElement?.matches(field), NOTE_FIELD, { timeout: 10_000 })
+    /** The note's paragraphs, a field as [field], the note's number left out. */
+    const noteText = () => page.evaluate((field) => [...document.querySelector(field)?.children ?? []].map((paragraph) => {
+      const copy = paragraph.cloneNode(true)
+      for (const mark of copy.querySelectorAll('.note-mark')) mark.remove()
+      for (const one of copy.querySelectorAll('.field-object')) one.replaceWith('[field]')
+      return copy.textContent.replace(/\u200b/g, '').replace(/\u00a0/g, ' ').trim()
+    }).join('|'), NOTE_FIELD)
+    const reads = (what, want) => waitFor(what, async () => (await noteText()) === want, 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: "${await noteText()}", want "${want}"; ${await page.evaluate((field) => document.querySelector(field)?.innerHTML, NOTE_FIELD)}`) })
+    await reads('the note with its fields', 'aa [field]|aa cdef bb')
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('End')
+    await page.keyboard.type('XY', { delay: 15 })
+    await reads('typed right after the field', 'aa [field]XY|aa cdef bb')
+    const sent = () => waitFor('the note\'s typing in the document', async () => (await fdv())?.noteEditorSettled === true && (await fdv())?.editorIdle === true, 10_000)
+    await sent()                                            // the deletes are steps of their own
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace')
+    await reads('the letters, then the field whole, deleted', 'aa|aa cdef bb')
+    for (let i = 0; i < 4 && (await noteText()) !== 'aa [field]XY|aa cdef bb'; i++) { await page.keyboard.press('Control+z'); await sent() }
+    await reads('undone: the field and the letters again', 'aa [field]XY|aa cdef bb')
+    await page.keyboard.press('Control+End')
+    await page.keyboard.press('Home')
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('Z', { delay: 15 })
+    await reads('Enter in a field\'s text, a key right after it', 'aa [field]XY|aa cd|Zef bb')
+    await shot('30-note-fields')
+    await sent()
+    await page.keyboard.press('Escape')
+    await page.locator(NOTE_FIELD).waitFor({ state: 'detached', timeout: 10_000 })
+    await page.keyboard.press('Control+s')
+    let saved = ''
+    await waitFor('saved', async () => {
+      try { saved = readDocx(path.join(folder, `${title}.docx`), scratch).footnotesXml.replace(/ \/>/g, '/>') } catch { return false }
+      return saved.includes('Zef')
+    }, 20_000, 500).catch(() => { throw new Error(`saved: ${saved}`) })
+    const note = saved.slice(saved.indexOf('w:id="1"')), paragraphs = note.split('</w:p>')
+    if (!paragraphs[0].includes(page1) || !/XY<\/w:t><\/w:r>$/.test(paragraphs[0])) throw new Error(`the PAGE field is not as it was, or the letters not after it: ${note}`)
+    if (!paragraphs[1].endsWith(cited + run('cd')) || !paragraphs[2].includes(`Zef</w:t></w:r>${end}`) || (note.match(/"begin"/g) ?? []).length !== 2 || (note.match(/"end"/g) ?? []).length !== 2)
+      throw new Error(`the split field is not one field over two paragraphs: ${note}`)
+    return 'PAGE (locked) kept byte for byte, deleted whole and undone; an ADDIN field split by Enter is one field over two paragraphs'
+  })
+
   await check('notebook: Enter on an empty list item that ends a section: out of the list, the section break stays in it (page, undo, docx)', async () => {
     const title = 'מחברת מקטע'
     const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
@@ -3167,6 +3235,13 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     const paragraphs = saved.split('</w:p>')
     if (paragraphs.length !== 4 || !paragraphs[1].includes(section) || paragraphs[0].includes('sectPr') || paragraphs[2].includes('sectPr')) throw new Error(`the section break is not where it was: ${saved}`)
     return 'the item left the list in place; its section break stayed in page, undo, redo and docx'
+  })
+
+  await check('notebook: keys beside a page or column break inside a paragraph, and at a page\'s first line (both views)', async () => {
+    await openWrittenNotebook(BOOK_ID + 3, 'מחברת מעבר עמוד', BREAK_NOTEBOOK)
+    await waitFor('the notebook with breaks drawn', async () => (await pageParagraphs(page)).includes('abcdefgh'), 30_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
+    return checkBreakKeys(page, waitFor)
   })
 
   await check('notebook: no console errors', async () => {

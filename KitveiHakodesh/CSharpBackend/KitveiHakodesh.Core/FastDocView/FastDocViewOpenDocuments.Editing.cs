@@ -11,7 +11,7 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// characters from <see cref="Offset"/> of paragraph <see cref="Block"/> with <see cref="Text"/>), "split" (Enter at
 /// <see cref="Offset"/>), "join" (the paragraph and the next become one), "replace" (paste / typing over a selection: from
 /// <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/> becomes <see cref="Lines"/>,
-/// one paragraph per line, as one undo step), "revert" (the unsaved edits are dropped and the document closed: the user
+/// one paragraph per line, as one undo step; both offsets may be <see cref="DocxParagraphReplaceRange.DocumentEdge"/>), "revert" (the unsaved edits are dropped and the document closed: the user
 /// took the file's version after it changed outside; the page opens it again), "undo", "redo", "flush" (the crash journal
 /// forced to the disk: the page asks a moment after the last edit, as VS Code writes its backups 1 s after a change),
 /// "format" (run formatting over <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/>:
@@ -83,6 +83,8 @@ public sealed class FastDocViewEditArgs
     public bool ClearFormat { get; set; }
     /// <summary>"format": Word's "Clear All Formatting" - every paragraph the range touches reset to Normal too (<see cref="DocxParagraphFormatRange.ResetParagraphs"/>).</summary>
     public bool ResetParagraphs { get; set; }
+    /// <summary>"format" and the edits of whole paragraphs ("style", "createStyle", "updateStyle", "paragraph"): the selection goes on to the document's end (Ctrl+A, Ctrl+Shift+End), its last paragraph mark included (<see cref="DocxParagraphFormatRange.ToDocumentEnd"/>).</summary>
+    public bool ToDocumentEnd { get; set; }
     /// <summary>"style": "Normal" or "Heading1".."Heading6" (the notebook's styles, found in the document by their Word names, added when missing), or a document style's Word name (Home > Styles' gallery); null = Normal.</summary>
     public string? StyleId { get; set; }
     /// <summary>
@@ -510,6 +512,13 @@ public sealed class FastDocViewSelectionTextArgs
     public int Offset { get; set; }
     public int EndBlock { get; set; }
     public int EndOffset { get; set; }
+    /// <summary>The selection starts after the content standing at <see cref="Offset"/> that offsets do not count (a link holding a field's code).</summary>
+    public bool StartsPastNested { get; set; }
+    /// <summary>The selection takes such content at <see cref="EndOffset"/>; null: not told, taken at the paragraph's end only.</summary>
+    public bool? EndsPastNested { get; set; }
+    /// <summary>The text is for a cut, whose "replace" will have these offsets: refused where that edit would be. Null: a copy.</summary>
+    public int? CutOffset { get; set; }
+    public int? CutEndOffset { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -640,7 +649,10 @@ public sealed partial class FastDocViewOpenDocuments
             UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
             ChangeCase = args.ChangeCase, GrowSteps = args.GrowSteps, GrowBaseHalfPoints = args.GrowBaseHalfPoints,
         },
-        args.ResetParagraphs);
+        args.ResetParagraphs, args.ToDocumentEnd);
+
+    /// <summary>The end of an edit of whole paragraphs: int.MaxValue takes the last one whole, though the selection only comes to its start (an empty last line and Ctrl+A).</summary>
+    private static int WholeEndOf(FastDocViewEditArgs args) => args.ToDocumentEnd ? int.MaxValue : args.EndOffset;
 
     /// <summary>The "paragraph" edit of <paramref name="args"/> (the body's blocks, or a note's paragraphs).</summary>
     private static DocxParagraphSetFormat ParagraphEditOf(FastDocViewEditArgs args) => new(args.EndBlock, new DocxParagraphFormat
@@ -649,7 +661,7 @@ public sealed partial class FastDocViewOpenDocuments
         FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, ListItemsOnly = args.ListItemsOnly, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
         Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
         DeleteTextStart = args.DeleteTextStart,
-    }, args.Offset, args.EndOffset);
+    }, args.Offset, WholeEndOf(args));
 
     /// <summary>The live test's timing log (notebook-live.yml sets it): each edit's stages in the service, on the service's stderr.</summary>
     private static readonly bool LogsEditTimings = Environment.GetEnvironmentVariable("KH_EDIT_TIMINGS") == "1";
@@ -730,16 +742,16 @@ public sealed partial class FastDocViewOpenDocuments
                     // template had the heading styles gets them with the edit (the save writes them)
                     string? styleName = Notebooks.NotebookTemplate.StyleName(args.StyleId);
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName,
-                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), args.Offset, args.EndOffset)));
+                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), args.Offset, WholeEndOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "createStyle":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphCreateStyle(args.EndBlock, NewStyleNameOf(args), args.Offset, args.EndOffset,
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphCreateStyle(args.EndBlock, NewStyleNameOf(args), args.Offset, WholeEndOf(args),
                         PendingLookOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "updateStyle":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphUpdateStyle(args.EndBlock, Notebooks.NotebookTemplate.StyleName(args.StyleId)!, args.Offset, args.EndOffset,
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphUpdateStyle(args.EndBlock, Notebooks.NotebookTemplate.StyleName(args.StyleId)!, args.Offset, WholeEndOf(args),
                         Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), PendingLookOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
@@ -1251,14 +1263,19 @@ public sealed partial class FastDocViewOpenDocuments
 
     /// <summary>The plain text of a selection (copy / cut, select-all included): paragraphs joined by '\n', as edit offsets count it.</summary>
     public string SelectionText(FastDocViewSelectionTextArgs args) =>
-        Use(args.DocumentId, document => Editable(document).SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset));
+        Use(args.DocumentId, document =>
+        {
+            DocxWindowedDocument docx = Editable(document);
+            if (args is { CutOffset: { } from, CutEndOffset: { } to }) docx.CheckDelete(args.Block, from, args.EndBlock, to);
+            return docx.SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.StartsPastNested, args.EndsPastNested);
+        });
 
     /// <summary>
     /// The selection as clipboard HTML (copy / cut over paragraphs): Word-like paragraphs, headings and lists with each run's
     /// formatting inline (<see cref="DocxWindowedDocument.SelectionHtml"/>), read in windows of blocks.
     /// </summary>
     public string SelectionHtml(FastDocViewSelectionTextArgs args) =>
-        Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset));
+        Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.StartsPastNested, args.EndsPastNested));
 
     private static DocxWindowedDocument Editable(IWordWindowedDocument document) =>
         document as DocxWindowedDocument ?? throw new DocxEditRefusedException("Only .docx documents are edited.");

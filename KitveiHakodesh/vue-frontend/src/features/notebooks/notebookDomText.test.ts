@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph } from './notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -130,7 +130,15 @@ describe('alignDrawing: a drawing whose fields and links read otherwise in the f
     expect(alignDrawing(drawn('<p>old text</p>'), 'new text').placeAt(3, 0)).toBeNull()
     expect(alignDrawing(drawn(`<p>ab${FIELD}bc</p>`), 'abc').placeAt(2, 0)).toBeNull()
   })
-  it('a link: its ends, never inside, and told as left', () => {
+  it('a link whose text the file counts is plain text, beside a field too', () => {
+    const at = alignDrawing(drawn(`<p>see <a href="#x">the link</a> on ${FIELD}, <a href="#y">two</a><a href="#z">three</a></p>`), 'see the link on 12, twothree')
+    expect([at.placeAt(0, 0), at.placeAt(6, 0), at.placeAt(12, 0), at.placeAt(16, 0), at.placeAt(16, 1), at.placeAt(20, 1), at.placeAt(26, 1)]).toEqual([0, 6, 12, 16, 18, 22, 28])
+    expect(at.hasLinkIn(0, Infinity)).toBe(false)
+    // a link alone in a cell, beside a field in another
+    const cells = alignDrawing(drawn(`<table><tr><td><p><a href="#x">link</a></p></td><td><p>a ${FIELD}</p></td></tr></table>`), 'link\x07a 12')
+    expect([cells.placeAt(1, 0), cells.placeAt(4, 0), cells.hasLinkIn(0, Infinity)]).toEqual([1, 4, false])
+  })
+  it('a link whose text the file does not count: its ends, never inside, and told as left', () => {
     const at = alignDrawing(drawn('<p>see <a href="#x">link</a> now</p>'), 'see  now')
     expect([at.placeAt(4), at.placeAt(6), at.placeAt(8), at.placeAt(12)]).toEqual([4, null, 4, 8])
     expect([at.hasLinkIn(0, 8), at.hasLinkIn(0, 4), at.hasLinkIn(8, 12)]).toEqual([true, false, false])
@@ -155,10 +163,115 @@ describe('alignDrawing: a drawing whose fields and links read otherwise in the f
     const at = alignDrawing(root, domText(root).replace('ab', 'ab7'))
     expect([at.placeAt(2, 0), at.placeAt(2, 1), at.placeAt(3, 1), at.placeAt(5, 1)]).toEqual([2, 3, 4, 6])
   })
+  it('knows the text typed at a link\'s edge from the text typed inside it', () => {
+    const root = drawn('<p>see <a href="#x">link</a> now</p>')
+    const [before, link, after] = [...root.firstChild!.childNodes]
+    const text = link!.firstChild!
+    expect([meetsLinkEdge(root, before!, 4, 4, 4), meetsLinkEdge(root, text, 0, 4, 4), meetsLinkEdge(root, text, 2, 6, 6), meetsLinkEdge(root, text, 4, 8, 8), meetsLinkEdge(root, after!, 0, 8, 8), meetsLinkEdge(root, after!, 1, 9, 9)])
+      .toEqual([false, true, false, true, true, false])
+    expect([meetsLinkEdge(root, text, 1, 5, 7), meetsLinkEdge(root, text, 0, 4, 6), meetsLinkEdge(root, before!, 1, 1, 3), meetsLinkEdge(root, before!, 2, 2, 10)]).toEqual([false, true, false, true])
+    // formatted parts, an empty wrapper, a mark between; a link in another cell paragraph
+    const parts = drawn('<p><a href="#x"><b>li</b><i>nk</i></a><span></span><sup class="note-mark" contenteditable="false"></sup><b>x</b></p>')
+    const [bold, italic] = [...parts.querySelector('a')!.children].map((one) => one.firstChild!), x = parts.querySelector('p > b')!.firstChild!
+    expect([meetsLinkEdge(parts, bold!, 0, 0, 0), meetsLinkEdge(parts, bold!, 2, 2, 2), meetsLinkEdge(parts, italic!, 0, 2, 2), meetsLinkEdge(parts, italic!, 2, 4, 4),
+      meetsLinkEdge(parts, x, 0, 4, 4), meetsLinkEdge(parts, x, 1, 5, 5), meetsLinkEdge(parts, parts.firstChild!, 1, 4, 4)]).toEqual([true, false, false, true, true, false, true])
+    const cells = drawn('<table><tbody><tr><td><p><a href="#x">link</a></p></td><td><p>next</p></td></tr></tbody></table>')
+    const next = cells.querySelectorAll('p')[1]!.firstChild!
+    expect([meetsLinkEdge(cells, next, 0, 5, 5), meetsLinkEdge(cells, next, 0, 5, 7), meetsLinkEdge(cells, cells.querySelector('a')!.firstChild!, 4, 4, 4)]).toEqual([false, false, true])
+  })
   it('counts the fields before a drawn place, inside one past its start', () => {
     const root = drawn(`<p>Page ${FIELD} of</p>`)
     const [before, field, after] = [...root.firstChild!.childNodes]
     const counts = [[before!, 5], [field!.firstChild!, 0], [field!.firstChild!, 1], [after!, 0], [root.firstChild!, 1], [root.firstChild!, 2]] as const
     expect(counts.map(([node, offset]) => fieldPartsBefore(root, node, offset))).toEqual([0, 0, 1, 1, 0, 1])
+  })
+})
+
+describe('a page or column break (one character of the text, as the service counts it)', () => {
+  const draw = (html: string) => { const root = document.createElement('div'); root.innerHTML = html; document.body.append(root); return root }
+  for (const kind of ['page-break', 'column-break']) {
+    const mark = `<span class="${kind}" contenteditable="false"></span>`
+
+    it(`${kind}: text, offsets and places before, at and after it`, () => {
+      const root = draw(`<p><span>abcd${mark}efgh</span></p>`)
+      const [before, , after] = root.querySelector('p > span')!.childNodes
+      expect(domText(root)).toBe('abcd\nefgh')
+      expect([domOffset(root, before!, 4), domOffset(root, after!, 0), domOffset(root, after!, 2)]).toEqual([4, 5, 7])
+      expect(domPosition(root, 4)).toEqual({ node: before, offset: 4 })
+      expect(domPosition(root, 5)).toEqual({ node: after, offset: 0 })
+      expect(domPosition(root, 7)).toEqual({ node: after, offset: 2 })
+    })
+
+    it(`${kind}: counted without its lock too, and in a table cell`, () => {
+      expect(domText(draw(`<p>ab<span class="${kind}"></span>cd</p>`))).toBe('ab\ncd')
+      expect(domText(draw(`<table><tr><td><p>a${mark}b</p></td><td><p>c</p></td></tr></table>`))).toBe('a\nb\x07c')
+    })
+
+    it(`${kind}: beside the caret only with nothing between`, () => {
+      const root = draw(`<p><b>ab</b>${mark}<i>cd</i><img>${mark}</p>`)
+      const [ab, cd] = [root.querySelector('b')!.firstChild!, root.querySelector('i')!.firstChild!]
+      expect(breakBeside(root, ab, 2, true)).toBe(true)
+      expect(breakBeside(root, cd, 0, false)).toBe(true)
+      expect(breakBeside(root, root.firstChild!, 1, true)).toBe(true)
+      expect(breakBeside(root, ab, 1, true)).toBe(false)
+      expect(breakBeside(root, ab, 0, false)).toBe(false)
+      expect(breakBeside(root, cd, 2, true)).toBe(false)      // a picture between
+    })
+  }
+
+  it('the line a page draws for the mark after a break is not text', () => {
+    const root = draw('<p>ab<span class="page-break"></span><span class="paged-mark-line">\u200B</span></p>')
+    expect(domText(root)).toBe('ab\n')
+    expect(splitDrawnParagraph(root, 1)).toEqual(['<p>a</p>', '<p>b<span class="page-break"></span></p>'])
+  })
+
+  it('a break a page before had is one that breaks again in a new drawing', () => {
+    const root = draw('<p>ab<span class="page-break paged-break-done"></span>cd</p>')
+    expect(splitDrawnParagraph(root, 4)).toEqual(['<p>ab<span class="page-break"></span>c</p>', '<p>d</p>'])
+  })
+
+  it('a caret after a break that ends the paragraph has a line of its own, counted as nothing', () => {
+    const root = draw('<p>ab<span class="page-break" contenteditable="false"></span></p>')
+    placeCaret(root, 3)
+    placeCaret(root, 3)
+    const { focusNode, focusOffset } = getSelection()!
+    expect(domOffset(root, focusNode!, focusOffset)).toBe(3)
+    expect(root.querySelectorAll('.paged-mark-line').length).toBe(1)
+    expect(domText(root)).toBe('ab\n')
+    expect(breakBeside(root, focusNode!, focusOffset, false)).toBe(true)
+  })
+})
+
+describe('a link the file does not count, its page number drawn as a field', () => {
+  const drawn = (html: string) => { const root = document.createElement('div'); root.innerHTML = html; return root }
+  const CODED = '<a href="#x">Title <span data-field="PAGEREF" contenteditable="false">#</span></a>'
+  it('is one piece with its field', () => {
+    const at = alignDrawing(drawn(`<p>see ${CODED} now</p>`), 'see  now')
+    expect([at.hasLinkIn(0, 14), at.hasLinkIn(4, 10), at.hasLinkIn(0, 9), at.hasLinkIn(5, 14), at.hasLinkIn(10, 14)]).toEqual([true, true, false, false, false])
+    expect([at.placeAt(4, 0), at.placeAt(7, 0), at.placeAt(10, 1), at.placeAt(14, 1)]).toEqual([4, null, 4, 8])
+  })
+  it('a copy\'s ends know its two sides, and take it whole from inside', () => {
+    const at = alignDrawing(drawn(`<p>see ${CODED} now</p>`), 'see  now')
+    expect([at.copyEnd(4, 0, false), at.copyEnd(10, 1, false), at.copyEnd(6, 0, false), at.copyEnd(6, 0, true), at.copyEnd(12, 1, true)]).toEqual([
+      { offset: 4, isPastNested: false }, { offset: 4, isPastNested: true }, { offset: 4, isPastNested: false }, { offset: 4, isPastNested: true }, { offset: 6, isPastNested: false }])
+    const number = alignDrawing(drawn('<p>see <a href="#x"><span data-field="PAGEREF" contenteditable="false">#</span></a> now</p>'), 'see  now')
+    expect([number.copyEnd(4, 0, true), number.copyEnd(4, 1, true)]).toEqual([{ offset: 4, isPastNested: false }, { offset: 4, isPastNested: true }])
+    expect(alignDrawing(drawn('<p>old text</p>'), 'new text').copyEnd(3, 0, false)).toBeNull()
+  })
+  it('is one piece with a page break in it, which the page draws between two halves of it', () => {
+    const cut = (inside: string) => alignDrawing(drawn(`<p>see ${inside} now</p>`), 'see  now')
+    const BREAK = '<span class="page-break" contenteditable="false" data-paged-in-link=""></span>', ON = 'data-paged-link-goes-on=""'
+    for (const inside of [`<a href="#x">ab</a>${BREAK}<span class="paged-mark-line">\u200B</span><a href="#x" ${ON}>cd</a>`, `<a href="#x">abcd</a>${BREAK}`, `${BREAK}<a href="#x" ${ON}>abcd</a>`]) {
+      const at = cut(inside)
+      expect([at.placeAt(4, 0), at.placeAt(6, 0), at.placeAt(9, 0), at.placeAt(13, 0), at.hasLinkIn(4, 9), at.hasLinkIn(4, 6)]).toEqual([4, null, 4, 8, true, false])
+    }
+    // the text of a link the file counts is lined up as plain text, the break too
+    expect(alignDrawing(drawn(`<p>see <a href="#x">ab</a>${BREAK}<a href="#x" ${ON}>cd</a> now</p>`), 'see ab\ncd now').placeAt(8, 0)).toBe(8)
+  })
+  it('reads as the file\'s text only without it, cell by cell', () => {
+    expect([readsAs(readDrawing(drawn(`<p>see ${CODED} now</p>`)), 'see  now'), readsAs(readDrawing(drawn('<p>see <a href="#x">it</a></p>')), 'see it'), readsAs(readDrawing(drawn('<p></p>')), '')]).toEqual([false, true, true])
+    const table = drawn('<table><tbody><tr><td><p>ab</p><p>c</p></td><td><p></p></td></tr></tbody></table>')
+    expect([readsAs(readDrawing(table), 'ab\rc\x07'), readsAs(readDrawing(table), 'ab\rc'), readsAs(readDrawing(table), 'a\rbc\x07')]).toEqual([true, false, false])
+    expect(drawnTextBeside(readDrawing(table), 'x\ry\x07z')).toBe('ab\rc\x07')
   })
 })

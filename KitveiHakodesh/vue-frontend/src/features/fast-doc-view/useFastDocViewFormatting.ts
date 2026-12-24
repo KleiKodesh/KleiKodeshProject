@@ -12,6 +12,7 @@ import type { FastDocViewCaseChange, FastDocViewHighlight, FastDocViewParagraphS
 import type { FastDocViewHeading } from '@/webview-host/fastDocViewApi'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 import { grownFontSize } from './fastDocViewFontChoices'
+import { selectedText } from './fastDocViewSelectedDrawing'
 
 export type FastDocViewFormatEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
   'captureFormatTarget' | 'caretFormatHere' | 'caretFormatVersion' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
@@ -62,7 +63,7 @@ export function useFastDocViewFormatting(options: {
       return
     }
     looks.value = editor.selectionLooks()
-    selectionBlock.value = editor.captureFormatTarget()?.places?.[0].block ?? editor.caretBlock.value
+    selectionBlock.value = editor.captureFormatTarget(false)?.places?.[0].block ?? editor.caretBlock.value
     const drawn = readRunLooks(selection!)
     // a caret format (a size or colour set with nothing selected): shown as the text typed next will look
     const pending = editor.caretFormatHere()?.format
@@ -205,9 +206,9 @@ export function useFastDocViewFormatting(options: {
     editor.applyRunFormat(target, { fontName: name })
     refreshLooks()
   }
-  /** Word's Grow / Shrink Font (Ctrl+Shift+> / <): each run a step on Word's size list; runs without their own size from the size shown. */
+  /** Grow / Shrink Font (Ctrl+Shift+> / <): each run 2 pt from its own size, as LibreOffice; runs without one from the size shown. */
   function growFont(steps: number) {
-    // a caret: the size the text typed next gets (Word's step from the size shown, a pending one included)
+    // a caret: the size the text typed next gets (the step from the size shown, a pending one included)
     if (hostWindow.getSelection()?.isCollapsed) { applyFontSize(grownFontSize(runLooks.value.sizePt ?? 11, steps)); return }
     format({ growSteps: steps, growBaseHalfPoints: Math.round((runLooks.value.sizePt ?? 11) * 2) })
   }
@@ -224,7 +225,8 @@ export function useFastDocViewFormatting(options: {
   function cycleCase() {
     const selection = hostWindow.getSelection()
     if (selection?.isCollapsed) selectWordAtCaret(selection)
-    const text = (selection?.toString() ?? '').slice(0, 4000)
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null
+    const text = (range ? selectedText(range) : '').slice(0, 4000)
     const letters = text.replace(/[^\p{L}]/gu, '')
     // all lowercase (or no cased letters) -> upper; all uppercase -> Capitalize Each Word, or lower when that changes
     // nothing ("A B": the cycle never sticks); anything else -> lower

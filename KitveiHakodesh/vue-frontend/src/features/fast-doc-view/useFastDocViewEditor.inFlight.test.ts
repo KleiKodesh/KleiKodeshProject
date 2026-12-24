@@ -1,8 +1,15 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
 vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
+const domText = vi.hoisted(() => vi.fn())
+vi.mock('@/features/notebooks/notebookDomText', async (original) => {
+  const real = await original<typeof import('@/features/notebooks/notebookDomText')>()
+  return { ...real, domText: domText.mockImplementation(real.domText) }
+})
+// a failed test's editor does not stay in the document of the next one
+afterEach(() => { document.body.innerHTML = '' })
 
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import type { FastDocViewEditorHooks } from './fastDocViewEditing'
@@ -138,15 +145,14 @@ describe('typing in flight, wired into the editor', () => {
     t.editor.forTests.sentInFlight.send(1, long)
     t.editor.forTests.setTypedCaret({ block: 1, offset: long.length })
     expect(t.editor.forTests.lostTypingCaret()).toBeNull()       // the first check reads it once and settles
-    const t0 = performance.now()
+    domText.mockClear()      // counted, not timed: a clock says how busy the machine is
     for (let i = 0; i < 1000; i++) t.editor.forTests.lostTypingCaret()
-    const perKey = (performance.now() - t0) / 1000
-    console.log(`lostTypingCaret on a 200k-character paragraph: ${perKey.toFixed(4)} ms per key`)
-    expect(perKey).toBeLessThan(0.5)   // jsdom; a full read of 200k characters costs far more
+    expect(domText).not.toHaveBeenCalled()
     // a redraw of that row is seen: read again (lost now)
     root.textContent = 'x'
     await Promise.resolve()
     expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: long.length })
+    expect(domText).toHaveBeenCalled()
     t.stop()
   })
 

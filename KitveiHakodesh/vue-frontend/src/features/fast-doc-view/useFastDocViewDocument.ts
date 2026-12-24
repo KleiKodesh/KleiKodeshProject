@@ -298,7 +298,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   /** Told when another holder's change renumbered the blocks (the editor moves its places with them). */
   const spliceListeners = new Set<(first: number, oldLast: number, newLast: number, own: boolean) => void>()
   /** Told when the whole content changed (the 'all' change: reopened, replaced) - not a splice. */
-  const wholeChangeListeners = new Set<() => void>()
+  const wholeChangeListeners = new Set<(own: boolean) => void>()
   /** Told when another holder's edit changed the notes (FastDocViewContentChange.notesChanged): the notes are listed again. */
   const notesChangedListeners = new Set<(kind: 'list' | 'text') => void>()
   /**
@@ -333,7 +333,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const countBefore = blockCount.value
     if (change.kind === 'all') {
       cache.markStaleWhere(() => true)
-      for (const listener of [...wholeChangeListeners]) listener()
+      for (const listener of [...wholeChangeListeners]) listener(change.madeBy === origin)
       // this view's own drawn edit came back as the whole content: that one draw is acknowledged (as in the 'blocks'
       // branch below), so it is counted once - followSavedCopy and the summary check below would add it again. Draws
       // still queued after it stay counted (the notebook marks the view stale and draws it whole once they are in).
@@ -998,7 +998,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       return () => spliceListeners.delete(listener)
     },
     /** Told when the whole content changed (the 'all' change: the copy reopened or replaced) - not a splice. Returns the unsubscribe. */
-    onWholeChange: (listener: () => void) => {
+    onWholeChange: (listener: (own: boolean) => void) => {
       wholeChangeListeners.add(listener)
       return () => { wholeChangeListeners.delete(listener) }
     },
