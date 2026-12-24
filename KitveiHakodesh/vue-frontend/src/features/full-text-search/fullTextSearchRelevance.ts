@@ -56,10 +56,14 @@ export function relevanceKeyFactory(
   }
 
   return (hit) => {
-    const marks = hit.snippetMarks ?? []
+    // an index with positions: the marks' term ids read from the positions (every hit alike); else the snippet's
+    const fromPositions = hit.relevanceTerms !== undefined
+    const marks: ArrayLike<number> = hit.relevanceTerms ?? hit.snippetMarks ?? []
+    const first = fromPositions ? 0 : SNIPPET_MARK_STRIDE - 1
+    const stride = fromPositions ? 1 : SNIPPET_MARK_STRIDE
     let inexact = 0
     let present = 0   // bit i = typed word i (i < 31) has a mark; no allocation per hit
-    for (let i = SNIPPET_MARK_STRIDE - 1; i < marks.length; i += SNIPPET_MARK_STRIDE) {
+    for (let i = first; i < marks.length; i += stride) {
       const index = wordIndexOfTerm(marks[i] as number)
       if (index < 0) inexact = 1
       else if (index < 31) present |= 1 << index
@@ -70,7 +74,7 @@ export function relevanceKeyFactory(
     if ((present & (present - 1)) !== 0) {   // two or more words
       let next = 31 - Math.clz32(present & -present)   // lowest present word
       let left = present & (present - 1)
-      for (let i = SNIPPET_MARK_STRIDE - 1; i < marks.length && next >= 0; i += SNIPPET_MARK_STRIDE) {
+      for (let i = first; i < marks.length && next >= 0; i += stride) {
         if (wordIndexOfTerm(marks[i] as number) !== next) continue
         next = left === 0 ? -1 : 31 - Math.clz32(left & -left)
         left &= left - 1
@@ -79,7 +83,7 @@ export function relevanceKeyFactory(
     }
 
     const notBase = (hit.bookFlags ?? 0) & BOOK_FLAG_NON_BASE ? 1 : 0
-    return (hit.wordDistance ?? 0)
+    return ((fromPositions ? hit.relevanceDistance : hit.wordDistance) ?? 0)
       + outOfOrder * PENALTY_OUT_OF_ORDER
       + inexact * PENALTY_INEXACT
       + notBase * PENALTY_NOT_BASE_BOOK

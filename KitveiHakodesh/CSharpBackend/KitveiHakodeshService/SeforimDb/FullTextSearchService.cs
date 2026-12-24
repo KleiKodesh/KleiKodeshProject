@@ -95,8 +95,8 @@ public sealed class FullTextSearchService
             selection: selection, atBookIds: atBookIds, searchedScopes: searchedScopes, skipPositions: skipPositions);
 
     public FtsEvaluateResult EvaluateLines(string query, IReadOnlyList<long> lineIds, int maxWordDistance, bool requireOrdered, int contextWords,
-                                           IReadOnlyList<long>? positions = null) =>
-        _coordinator.EvaluateLines(query, lineIds, maxWordDistance, requireOrdered, contextWords, positions);
+                                           IReadOnlyList<long>? positions = null, bool relevanceOnly = false) =>
+        _coordinator.EvaluateLines(query, lineIds, maxWordDistance, requireOrdered, contextWords, positions, relevanceOnly);
 
     public Task StreamIndexingProgress(Func<FtsIndexStatus, Task> emit, CancellationToken ct) =>
         _coordinator.StreamIndexingProgress(emit, ct);

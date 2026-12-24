@@ -73,6 +73,12 @@ namespace FtsLib.Index
         /// FtsLib's build state, and a finished build is taken as given (the host checks it before searching).</summary>
         public bool ExternalFormat { get; set; }
 
+        /// <summary>Indexes searched with this one as ONE index (the engine's peers, <c>SeforimIndex.AttachPeers</c>):
+        /// opened read-only with it, closed after it. Each has this index's options and fields, and ids and
+        /// positions of its own. Set before the first use.</summary>
+        public IReadOnlyList<string> PeerFolders { get; set; }
+        List<SharedSeforimIndex> _peers;
+
         bool _positions;   // the open engine's index stores word positions
 
         /// <summary>The index stores word positions (Otzaria's format). Then the engine decides each hit's word
@@ -117,6 +123,13 @@ namespace FtsLib.Index
                 {
                     _engine = _readOnly ? SeforimIndex.OpenReadOnly(_indexPath) : SeforimIndex.Open(_indexPath);
                     _positions = _engine.GetInfo().Positions;
+                    if (PeerFolders != null && PeerFolders.Count > 0)
+                    {
+                        // one search over the index and its peers (one union of segments)
+                        _peers = new List<SharedSeforimIndex>(PeerFolders.Count);
+                        foreach (string folder in PeerFolders) _peers.Add(SharedSeforimIndex.OpenReadOnly(folder));
+                        _engine.AttachPeers(_peers);
+                    }
                     _engineMeta = stamp;
                     _sinceChangeCheck.Restart();
                     _generation++;
@@ -151,7 +164,15 @@ namespace FtsLib.Index
 
         void CloseEngine()
         {
-            lock (_lock) { _engine?.Dispose(); _engine = null; _engineMeta = null; }
+            lock (_lock)
+            {
+                _engine?.Dispose();
+                _engine = null;
+                _engineMeta = null;
+                // after the index they are attached to
+                if (_peers != null) foreach (var peer in _peers) peer.Dispose();
+                _peers = null;
+            }
         }
 
         /// <summary>Closes the engine (its files and the engine's shared open lock). Call it once
@@ -743,6 +764,54 @@ namespace FtsLib.Index
             terms.AddRange(session.TakeNewTerms());
             for (int i = 0; i < lines.Count; i++)
                 if (snippets[i] != null) found.Add((lines[i].LineId, lines[i].BookId, lines[i].Text, snippets[i]));
+            return found;
+        }
+
+        /// <summary>
+        /// An index with positions: what a relevance key reads of each hit (the word distance of its best window and
+        /// the term ids of its snippet marks in document order, <c>SearchSession.WindowTerms</c>), from the index
+        /// positions with no text - for hits whose rows are not shown. <paramref name="positions"/>: each line's hit
+        /// index position (1-based, <see cref="SearchResult.IndexPosition"/>), aligned with <paramref name="lineIds"/>.
+        /// <paramref name="terms"/>: the term table the ids index. A line that is gone or no longer passes is absent.
+        /// </summary>
+        public List<(long LineId, int WordDistance, int[] TermIds)> RelevanceInputs(
+            string query, IReadOnlyList<long> lineIds, IReadOnlyList<long> positions, int maxWordDistance, bool requireOrdered,
+            int contextWords, out List<string> terms, CancellationToken ct = default)
+        {
+            terms = new List<string>();
+            var found = new List<(long, int, int[])>();
+            if (!IsBuilt || lineIds.Count == 0) return found;
+            var ranges = new List<(long First, long Last)>(lineIds.Count);
+            for (int i = 0; i < lineIds.Count; i++)
+            {
+                long p = positions != null && i < positions.Count ? positions[i] : 0;
+                if (p > 0) ranges.Add((p - 1, p - 1));
+            }
+            if (ranges.Count == 0) return found;
+            var plan = Plan(query, null, ct, null, null, 0, noHits: false, maxWordDistance, requireOrdered, contextWords, ranges);
+            if (plan == null) return found;
+            using var session = plan.Session;
+            // the engine's word distance: the window's span in words less the slots it holds (snippets.rs word_dist)
+            int slots = Math.Max(1, plan.OriginalGroupCount);
+            var distanceOf = new Dictionary<long, int>();
+            long n = session.HitCount;
+            for (long offset = 0; offset < n; offset += 4096)
+            {
+                int count = (int)Math.Min(4096, n - offset);
+                var hits = session.GetHits(offset, count);
+                var windows = session.GetWordWindows(offset, count);
+                for (int k = 0; k < hits.Length; k++)
+                {
+                    var w = k < windows.Length ? windows[k] : WordWindow.None;
+                    distanceOf[hits[k].LineId] = w.IsNone ? 0 : (int)Math.Max(0L, (long)w.Right - w.Left - (slots - 1));
+                }
+            }
+            var asked = new List<long>(lineIds.Count);
+            foreach (long id in lineIds) if (distanceOf.ContainsKey(id)) asked.Add(id);
+            var marks = session.WindowTerms(asked);
+            terms.AddRange(session.TakeNewTerms());
+            for (int i = 0; i < asked.Count; i++)
+                if (marks[i] != null) found.Add((asked[i], distanceOf[asked[i]], marks[i]));
             return found;
         }
 

@@ -50,6 +50,8 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// (<see cref="SeforimDbFtsLibrarySet.Current"/>), read at start and again by
     /// <see cref="RebuildIfDbChanged"/>. Empty = the main library alone, as before extra libraries.</summary>
     private IReadOnlyList<KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary> _libraries;
+    /// <summary>Where the extra libraries are read from (the configured ones; a check passes its own).</summary>
+    private readonly Func<IReadOnlyList<KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary>> _currentLibraries;
 
     /// <summary>Never fails a search: a provider that throws hides nothing for this search.</summary>
     private IReadOnlySet<int>? HiddenBookIds()
@@ -77,14 +79,28 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         Func<IReadOnlySet<int>>? hiddenBookIds = null,
         Task? indexMove = null,
         bool useOtzariaIndex = true)
+        : this(databasePath, indexPath, indexIsExternal, log, relatedFormExpander, hiddenBookIds, indexMove, useOtzariaIndex, null)
     {
+    }
+
+    /// <param name="libraries">The extra libraries' source (null: the configured ones, <see cref="SeforimDbFtsLibrarySet.Current"/>).</param>
+    internal SeforimDbFtsIndexCoordinator(
+        string? databasePath, string indexPath, bool indexIsExternal,
+        Action<FtsIndexLogLevel, string, Exception?> log,
+        SeforimDbFtsRelatedFormExpander? relatedFormExpander,
+        Func<IReadOnlySet<int>>? hiddenBookIds,
+        Task? indexMove,
+        bool useOtzariaIndex,
+        Func<IReadOnlyList<KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary>>? libraries)
+    {
+        _currentLibraries = libraries ?? SeforimDbFtsLibrarySet.Current;
         _expander = relatedFormExpander;
         _hiddenBookIds = hiddenBookIds;
         _dbPath = databasePath;
         _indexPath = indexPath;
         _external = indexIsExternal;
         _log = log;
-        _libraries = SeforimDbFtsLibrarySet.Current();
+        _libraries = _currentLibraries();
         _otzaria = useOtzariaIndex && !indexIsExternal ? OtzariaFor(databasePath) : null;
         if (indexMove is null || indexMove.IsCompleted)
         {
@@ -390,8 +406,10 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             {
                 // An index handed to the host (FTS_INDEX_PATH) is not ours: opened read-only.
                 // Otzaria's index: its folder, searched read-only through the same code (built by Otzaria's feed).
+                // with extra libraries, their own index in Otzaria's format is attached to it (OtzariaExtrasIndex)
                 var engine = new SeforimDbFtsEngine(_otzaria?.Folder ?? _indexPath, _dbPath!, _bookOrder, _libraries, readOnly: _external,
-                                                    otzariaFormat: _otzaria != null);
+                                                    otzariaFormat: _otzaria != null,
+                                                    otzariaExtrasFolder: _otzaria != null && _libraries.Count > 0 ? _otzaria.ExtrasFolder : null);
                 engine.CommittedElsewhere += record => OnCommittedElsewhere(engine, record);
                 _engine = engine;
             }
@@ -420,7 +438,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 lock (_lock) { if (!ReferenceEquals(engine, _engine) || _buildTask is { IsCompleted: false } || _resetInFlight) return; }
 
                 // An extra library added or removed meanwhile changes this app's stamp (as in RebuildIfDbChanged).
-                var libraries = SeforimDbFtsLibrarySet.Current();
+                var libraries = _currentLibraries();
                 lock (_lock)
                 {
                     if (!SeforimDbFtsLibrarySet.SameLibraries(libraries, _libraries))
@@ -844,7 +862,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
 
         // An extra library added or removed: the stamp of the new set no longer matches the
         // index's, so the check below rebuilds it.
-        var libraries = SeforimDbFtsLibrarySet.Current();
+        var libraries = _currentLibraries();
         lock (_lock)
         {
             if (!SeforimDbFtsLibrarySet.SameLibraries(libraries, _libraries))
@@ -1300,7 +1318,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// </summary>
     public FtsEvaluateResult EvaluateLines(string query, IReadOnlyList<long> lineIds,
                                            int maxWordDistance, bool requireOrdered, int contextWords,
-                                           IReadOnlyList<long>? positions = null)
+                                           IReadOnlyList<long>? positions = null, bool relevanceOnly = false)
     {
         if (!HasDb || !Ready || lineIds.Count == 0 || string.IsNullOrWhiteSpace(query)) return new FtsEvaluateResult();
         if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query)) query = RewriteRelated(query);
@@ -1308,7 +1326,8 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         try
         {
             var terms = new FtsTermTable();
-            var hits = Searcher.EvaluateLines(GetEngine(), query, lineIds, maxWordDistance, requireOrdered, contextWords, terms, positions: positions);
+            var hits = Searcher.EvaluateLines(GetEngine(), query, lineIds, maxWordDistance, requireOrdered, contextWords, terms,
+                                              positions: positions, relevanceOnly: relevanceOnly);
             return new FtsEvaluateResult { Hits = hits, Terms = terms.TakeNewTerms() };
         }
         catch (Exception ex)

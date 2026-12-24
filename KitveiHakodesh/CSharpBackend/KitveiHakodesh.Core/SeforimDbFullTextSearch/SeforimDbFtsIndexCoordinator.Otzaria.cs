@@ -9,8 +9,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch;
 /// lifecycle - where it is, building and updating it with Otzaria's feed under the folder's update lock, its status -
 /// goes here instead of to this app's own index, which is then never opened, built or wiped. Searching is the same
 /// code for both (GetEngine opens Otzaria's folder read-only; the one difference, the positions it stores, is
-/// FtsSeforimIndex.HasPositions). Not used with extra libraries (Otzaria's index holds Otzaria's library only: this
-/// app's own index then covers them all, as before) or an index handed to the app (FTS_INDEX_PATH).
+/// FtsSeforimIndex.HasPositions). With extra libraries, this app's own index of the extra libraries only, in
+/// Otzaria's format, is searched with it as its peer (<see cref="OtzariaExtrasIndex"/>). Not used for an index handed
+/// to the app (FTS_INDEX_PATH).
 /// </summary>
 public sealed partial class SeforimDbFtsIndexCoordinator
 {
@@ -32,7 +33,6 @@ public sealed partial class SeforimDbFtsIndexCoordinator
 
     private OtzariaSharedIndex? OtzariaFor(string? databasePath)
     {
-        if (_libraries.Count > 0) return null;
         string? folder;
         try { folder = OtzariaSharedIndex.FolderFor(databasePath); }
         catch (Exception ex)
@@ -42,7 +42,9 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         }
         if (folder == null) return null;
         _log(FtsIndexLogLevel.Information, "FTS: the library is Otzaria's; searching Otzaria's index at " + folder, null);
-        return new OtzariaSharedIndex(databasePath!, folder, _log, NotifyProgress, ReleaseOtzariaEngine);
+        // extra libraries: their own index beside the app, in Otzaria's format, searched with Otzaria's as its peer
+        return new OtzariaSharedIndex(databasePath!, folder, _log, NotifyProgress, ReleaseOtzariaEngine,
+            OtzariaExtrasIndex.FolderFor(_indexPath), () => { lock (_lock) return _libraries; });
     }
 
     private FtsIndexStatus OtzariaSnapshot()
@@ -81,6 +83,17 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     private bool OtzariaDbChanged()
     {
         if (!HasDb) return false;
+        // an extra library added, removed or changed: the engine reads the new set; the step rebuilds their index
+        var libraries = _currentLibraries();
+        lock (_lock)
+        {
+            if (!SeforimDbFtsLibrarySet.SameLibraries(libraries, _libraries))
+            {
+                _libraries = libraries;
+                _engine?.Invalidate(close: true);
+                _engine = null;
+            }
+        }
         _otzaria!.Refresh();
         NotifyProgress();
         return true;
