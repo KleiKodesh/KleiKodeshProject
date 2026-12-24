@@ -158,6 +158,7 @@ export function useFastDocViewEditor(options: {
     if (!selection || selection.rangeCount === 0) return null
     const range = selection.getRangeAt(0)
     const start = placeOf(range.startContainer, range.startOffset)
+    if (range.collapsed) return start ? [start, { ...start }] : null      // one place, read once
     const end = placeOf(range.endContainer, range.endOffset) ?? (start ? bodyEndBefore(range.endContainer) : null)
     return start && end ? [start, end] : null
   }
@@ -1253,16 +1254,18 @@ export function useFastDocViewEditor(options: {
     if (kindAt(rowBlock(row)) === 'paragraph' && showsOnlyItsLabel(root)) placeCaret(paragraph, 0)
   }
 
+  // The selection's place is read once for each change and handed to all it concerns (VS Code cursor.ts
+  // _emitStateChangedIfNecessary: one state, one event; LibreOffice crsrsh.cxx UpdateCursor: one call of m_aChgLnk).
   useEventListener(hostWindow.document, 'selectionchange', () => {
     if (caretOutOfLabel() || caretBeforeMark()) return       // the selection moved: this runs again for the new place
+    const places = selectionPlaces()
     // a click or an arrow into the section mark: the caret goes to the text before it (this runs again for the new place)
-    const caret = hostWindow.getSelection()?.isCollapsed ? selectionPlaces() : null
-    if (caret && caretOutOfBodyMarkup(caret[0])) return
+    if (places && hostWindow.getSelection()?.isCollapsed && caretOutOfBodyMarkup(places[0])) return
+    dropCaretFormatAwayFrom(places)
     // the selection moved while no input waits and no caret is landing: the user's (Ctrl+A, a find landing, a note jump,
     // a touch) - the next key goes there, not where the last queued edit left the model's caret
     if (pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) modelCaret = null
     if (virtual && !virtualShown()) virtual = null
-    const places = selectionPlaces()
     caretPlace.value = places && places[0].block === places[1].block && places[0].offset === places[1].offset ? places[0] : null
     if (caretPlace.value) lastCaret = caretPlace.value
     // (the selection gone to a field of the ribbon leaves it as it was)
@@ -2997,13 +3000,13 @@ export function useFastDocViewEditor(options: {
   const samePlace = (a: Place, b: Place) => a.block === b.block && a.offset === b.offset && (a.fields === undefined || b.fields === undefined || a.fields === b.fields)
   /** The caret format for a caret at `at` (null: none, or it was set at another place). */
   const caretFormatAt = (at: Place | null | undefined) => (at && caretFormat && samePlace(caretFormat.at, at) ? caretFormat : null)
-  useEventListener(hostWindow.document, 'selectionchange', () => {
+  /** The selection is at `places` now (null: not in the text). */
+  function dropCaretFormatAwayFrom(places: [Place, Place] | null): void {
     if (!caretFormat) return
     // keys still queued before it (no user move since): their redraws move the drawn caret on to the format's place
     if (pendingInputs > 0 && caretFormat.moves === caretMoves) return
-    const places = selectionPlaces()
     if (places && (!samePlace(places[0], caretFormat.at) || !samePlace(places[1], caretFormat.at))) caretFormat = null
-  })
+  }
   /** Bumped when a caret format is set after the keys queued before it: the ribbon reads its looks again. */
   const caretFormatVersion = ref(0)
   /** A run format set at a collapsed caret: kept for the next typed text (true), or the target is not a caret (false). */

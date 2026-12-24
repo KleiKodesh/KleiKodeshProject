@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
-// What one caret move costs: the page measured only for a block drawn more than once.
+// What one caret move costs: the selection read once, and the page measured only for a block drawn more than once.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref, type EffectScope } from 'vue'
 
+vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
+vi.mock('@/shortcuts/shortcutsStore', () => ({ useShortcutsStore: () => ({ which: () => null, textFor: () => '' }) }))
+
+import { useFastDocViewEditor } from './useFastDocViewEditor'
 import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
 
 let scope: EffectScope | null = null
@@ -50,4 +54,36 @@ describe('a caret move in the Pages view', () => {
     expect(getSelection()!.anchorNode).toBe(text(host, 1, 1))
     expect(getSelection()!.anchorOffset).toBe(2)
   })
+})
+
+it('the editor reads the selection once for a caret move, a caret format waiting or not', async () => {
+  const host = pages([0], [0])
+  const session = {
+    filePath: 'x.docx', edit: vi.fn(() => new Promise(() => {})), drawLocally: vi.fn(), paragraphText: vi.fn(async () => 'אבג'), knownText: () => 'אבג',
+    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(), settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
+  }
+  const fastDocument = {
+    blockAt: () => ({ kind: 'paragraph', html: '<p></p>' }), isBlockFresh: () => true, blockCount: ref(2), drawLocally: vi.fn(), redrawFromFile: vi.fn(),
+    refetchBlocks: vi.fn(), refetchRange: vi.fn(), onSpliced: () => () => {}, onWholeChange: () => () => {}, readBlocks: vi.fn(), origin: {}, summary: ref(null),
+  }
+  scope = effectScope()
+  const editor = scope.run(() => useFastDocViewEditor({
+    session: session as never, fastDocument: fastDocument as never, host: ref(host),
+    blockElement: (index) => host.querySelector<HTMLElement>(`[data-block="${index}"]`), revealIndex: () => {}, scrollToIndex: () => {},
+  }))!
+  const reads = vi.spyOn(getSelection()!, 'getRangeAt')
+  getSelection()!.collapse(text(host, 0), 1)
+  await told()
+  expect(reads).toHaveBeenCalledTimes(1)
+  editor.applyRunFormat(editor.captureFormatTarget(), { bold: true })
+  expect(editor.caretFormatHere()).not.toBeNull()
+  await new Promise((resolve) => setTimeout(resolve, 200))      // the focus put back in the text
+  reads.mockClear()
+  getSelection()!.collapse(text(host, 1), 1)
+  await told()
+  expect(reads).toHaveBeenCalledTimes(1)
+  expect(editor.caretBlock.value).toBe(1)
+  getSelection()!.collapse(text(host, 0), 1)
+  await told()
+  expect(editor.caretFormatHere()).toBeNull()      // dropped by the move
 })
