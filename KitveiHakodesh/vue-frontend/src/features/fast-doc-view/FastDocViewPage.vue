@@ -137,7 +137,7 @@ const fastDocument = useFastDocViewDocument({
   api: fastDocViewApi,
   // editing mode: the copy's owner brings a lost copy back; a block with typing not sent keeps its drawing
   recoverCopy: props.editing ? (documentId) => props.editing!.recoverCopy(documentId) : undefined,
-  inEditOrder: props.editing ? (read) => props.editing!.inEditOrder(read) : undefined,
+  hostWindow: () => hostWindow,
   isBlockHeld: (index) => editor?.isBlockHeld(index) ?? false,
   retainedRanges: () => {
     const ranges: (readonly [number, number])[] = [[renderedRange.value.start, renderedRange.value.end]]
@@ -1502,11 +1502,11 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     reopen: () => fastDocument.reopen(),
     /** Editing: blocks [first, last] read again from the file, the count unchanged (the place-error fallback's refetch). */
     refetchRange: (first: number, last: number) => fastDocument.refetchRange(first, last),
-    /** Editing: one edit made in the file behind the page's back (the page is not told): a redraw test changes the file. */
+    /** Editing: one edit made in the file behind the page's back (it is told only that there is one): a redraw test changes the file. */
     serviceEdit: async (edit: FastDocViewEditAction) => {
       const documentId = fastDocument.summary.value?.documentId
       if (!documentId) return { error: 'no document' }
-      try { await fastDocViewEdit(documentId, edit); return {} } catch (error) { return { error: String(error) } }
+      try { fastDocument.noteUntoldChange((await fastDocViewEdit(documentId, edit)).version); return {} } catch (error) { return { error: String(error) } }
     },
     /** Editing: every view drawn again from the file (the session's reloadAll), windowed. */
     reloadAll: () => props.editing?.reloadAll(),

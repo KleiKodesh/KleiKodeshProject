@@ -190,7 +190,6 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     paragraphLooks: (block, offset, noteOrdinal) => notebook.paragraphLooks(block, offset, noteOrdinal),
     quickStyles: () => notebook.quickStyles(),
     editHistory: () => notebook.editHistory(),
-    inEditOrder: (read) => notebook.inEditOrder(read),
     settled: () => notebook.settled(),
     find: (options, fromBlock, maxBlocks) => notebook.find(options, fromBlock, maxBlocks),
     findPlaces: (options, blocks) => notebook.findPlaces(options, blocks),

@@ -9,7 +9,7 @@ import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 function summaryOf(documentId: string, overrides: Partial<FastDocViewSummary> = {}): FastDocViewSummary {
   return {
     documentId, blockCount: 10, knownBlockCount: 10, isIndexComplete: false, isRightToLeft: false, stylesheet: '',
-    headingCount: 0, footnoteCount: 0, endnoteCount: 0, sections: [], sectionsVersion: 1, ...overrides,
+    headingCount: 0, footnoteCount: 0, endnoteCount: 0, sections: [], sectionsVersion: 1, version: 0, ...overrides,
   }
 }
 
@@ -69,10 +69,10 @@ describe('fastDocViewSharedOpens', () => {
     reader.onContentChanged((change) => changes.push(change))
     reader.onRetired(() => retired++)
     editor.onRetired(() => { throw new Error('the retiring holder is not told') })
-    editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 4 })
+    editor.noteContentChanged({ kind: 'blocks', version: 1, first: 3, oldLast: 3, newLast: 4 })
     expect(reader.summary.blockCount).toBe(11)
-    editor.noteContentChanged({ kind: 'all', blockCount: 5 })
-    expect(changes).toEqual([{ kind: 'blocks', first: 3, oldLast: 3, newLast: 4 }, { kind: 'all', blockCount: 5 }])
+    editor.noteContentChanged({ kind: 'all', version: 2, blockCount: 5 })
+    expect(changes).toEqual([{ kind: 'blocks', version: 1, first: 3, oldLast: 3, newLast: 4 }, { kind: 'all', version: 2, blockCount: 5 }])
     expect(reader.summary).toMatchObject({ blockCount: 5, knownBlockCount: 5 })
     editor.retire()
     editor.retire()
@@ -154,7 +154,8 @@ describe('fastDocViewSharedOpens', () => {
     await vi.advanceTimersByTimeAsync(1000)
     const asked = () => [headings.mock.calls.length, weights.mock.calls.length]
     const [first] = asked()
-    const letter = (outlineKept: boolean) => editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 3, outlineKept })
+    let version = 0
+    const letter = (outlineKept: boolean) => editor.noteContentChanged({ kind: 'blocks', version: ++version, first: 3, oldLast: 3, newLast: 3, outlineKept })
     letter(true)
     await vi.advanceTimersByTimeAsync(1000)
     expect(asked()).toEqual([first, first])
@@ -163,7 +164,7 @@ describe('fastDocViewSharedOpens', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(asked()).toEqual([first! + 1, first! + 1])
     // an Enter's request is due: typing right after it still puts it off until the keys stop
-    editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 4 })
+    editor.noteContentChanged({ kind: 'blocks', version: ++version, first: 3, oldLast: 3, newLast: 4 })
     await vi.advanceTimersByTimeAsync(300)
     letter(true)
     await vi.advanceTimersByTimeAsync(300)
@@ -172,7 +173,7 @@ describe('fastDocViewSharedOpens', () => {
     expect(asked()).toEqual([first! + 2, first! + 2])
     // a read that failed is asked again by itself, and that is all
     headings.mockRejectedValueOnce(new Error('the service did not answer'))
-    editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 4 })
+    editor.noteContentChanged({ kind: 'blocks', version: ++version, first: 3, oldLast: 3, newLast: 4 })
     await vi.advanceTimersByTimeAsync(1000)
     letter(true)
     await vi.advanceTimersByTimeAsync(1000)
@@ -191,11 +192,12 @@ describe('fastDocViewSharedOpens', () => {
     await view.open('C:/x.docx')
     const editor = await acquireSharedOpen(fullApi, 'C:/x.docx', 'editor')
     await vi.advanceTimersByTimeAsync(1000)
+    let version = 0
     const typedAndSaved = async (outlineKept: boolean, id: string) => {
       headings.mockClear()
       weights.mockClear()
-      editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 3, outlineKept })
-      editor.replace(summaryOf(id, { isIndexComplete: true }))
+      editor.noteContentChanged({ kind: 'blocks', version: ++version, first: 3, oldLast: 3, newLast: 3, outlineKept })
+      editor.replace(summaryOf(id, { isIndexComplete: true, version }))
       await vi.advanceTimersByTimeAsync(0)
       return [headings.mock.calls.length, weights.mock.calls.length]
     }
@@ -203,16 +205,16 @@ describe('fastDocViewSharedOpens', () => {
     expect(await typedAndSaved(false, 'saved-2')).toEqual([1, 1])
   })
 
-  it('a block fetch pending across an Enter: the blocks before it are kept, those it may have renumbered are never stored', async () => {
+  it('a block fetch pending across an Enter: the blocks before it are kept, those after are moved with it and read again', async () => {
     const { api, opened } = fakeApi()
-    const pending: ((blocks: unknown[]) => void)[] = []
+    const pending: ((version: number) => void)[] = []
     const fullApi = {
       ...api,
       open: async (path: string) => { opened.push(path); return summaryOf(`doc-${opened.length}`, { isIndexComplete: true }) },
       headings: async () => [],
       weights: async () => new Int32Array(10),
-      blocks: (_id: string, first: number, count: number) => new Promise((resolve) => pending.push(() =>
-        resolve(Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `old ${first + i}`, notes: [] }))))),
+      blocks: (_id: string, first: number, count: number) => new Promise((resolve) => pending.push((version) =>
+        resolve({ version, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `v${version} ${first + i}`, notes: [] })) }))),
     } as unknown as FastDocViewApi
     const scope = effectScope()
     const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
@@ -220,14 +222,15 @@ describe('fastDocViewSharedOpens', () => {
     const editor = await acquireSharedOpen(fullApi, 'C:/x.docx', 'editor')
     const read = view.ensureBlocks(0, 4).catch((error: unknown) => error)
     await flush()
-    editor.noteContentChanged({ kind: 'blocks', first: 1, oldLast: 1, newLast: 2 })    // an Enter in block 1
-    pending.shift()!([])
+    editor.noteContentChanged({ kind: 'blocks', version: 1, first: 1, oldLast: 1, newLast: 2 })    // an Enter in block 1
+    pending.shift()!(0)          // read before it
     await flush()
-    expect(view.blockAt(0)?.html).toBe('old 0')
-    for (const index of [1, 2, 3, 4]) expect(view.blockAt(index)).toBeUndefined()            // the old-numbered answer was not stored
+    expect([0, 1, 2, 3, 4].map((index) => view.blockAt(index)?.html)).toEqual(['v0 0', undefined, undefined, 'v0 2', 'v0 3'])
+    expect([0, 3, 4].map((index) => view.isBlockFresh(index))).toEqual([true, false, false])          // a list number may have changed
     expect(view.blockCount.value).toBe(11)
-    pending.splice(0).forEach((resolve) => resolve([]))
+    pending.splice(0).forEach((resolve) => resolve(1))
     await read
+    expect([1, 2, 3].map((index) => view.blockAt(index)?.html)).toEqual(['v1 1', 'v1 2', 'v1 3'])
     scope.stop()
     await editor.release()
   })
@@ -241,7 +244,7 @@ describe('fastDocViewSharedOpens', () => {
       headings: async () => [],
       weights: async () => new Int32Array(10),
       blocks: async (_id: string, first: number, count: number) =>
-        Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `${version} ${first + i}`, notes: [] })),
+        ({ version: 0, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `${version} ${first + i}`, notes: [] })) }),
     } as unknown as FastDocViewApi
     let held = -1
     const scope = effectScope()
@@ -260,7 +263,7 @@ describe('fastDocViewSharedOpens', () => {
     // the view draws an Enter in block 4 (not in the file yet); another holder joins blocks 7 and 8 meanwhile
     view.drawLocally(4, 4, [{ kind: 'paragraph', html: 'a' }, { kind: 'paragraph', html: 'b' }])
     expect(view.blockCount.value).toBe(11)
-    editor.noteContentChanged({ kind: 'blocks', first: 7, oldLast: 8, newLast: 7 })
+    editor.noteContentChanged({ kind: 'blocks', version: 1, first: 7, oldLast: 8, newLast: 7 })
     expect(view.blockCount.value).toBe(10)          // 10 - 1 (the join) + 1 (the view's own Enter)
     expect(view.blockAt(5)?.html).toBe('b')          // the view's own drawing kept
     scope.stop()
@@ -276,7 +279,7 @@ describe('fastDocViewSharedOpens', () => {
         headings: async () => [],
         weights: async () => new Int32Array(10),
         blocks: async (_id: string, first: number, count: number) =>
-          Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `b ${first + i}`, notes: [] })),
+          ({ version: 0, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `b ${first + i}`, notes: [] })) }),
       } as unknown as FastDocViewApi
       const scope = effectScope()
       const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
@@ -292,7 +295,7 @@ describe('fastDocViewSharedOpens', () => {
       const { view, notebook, enter, done } = await drawingView()
       enter(4)
       expect(view.blockCount.value).toBe(11)
-      notebook.noteContentChanged({ kind: 'all', blockCount: 11, origin: view.origin, drawnShift: 1 })
+      notebook.noteContentChanged({ kind: 'all', version: 1, blockCount: 11, origin: view.origin, drawnShift: 1 })
       expect(view.blockCount.value).toBe(11)
       expect(view.ownEditsCameBackWhole()).toBe(1)
       await done()
@@ -303,9 +306,9 @@ describe('fastDocViewSharedOpens', () => {
       enter(4)
       enter(6)
       expect(view.blockCount.value).toBe(12)
-      notebook.noteContentChanged({ kind: 'all', blockCount: 11, origin: view.origin, drawnShift: 1 })
+      notebook.noteContentChanged({ kind: 'all', version: 1, blockCount: 11, origin: view.origin, drawnShift: 1 })
       expect(view.blockCount.value).toBe(12)          // 11 in the file + the Enter still queued
-      notebook.noteContentChanged({ kind: 'blocks', first: 6, oldLast: 6, newLast: 7, origin: view.origin })
+      notebook.noteContentChanged({ kind: 'blocks', version: 2, first: 6, oldLast: 6, newLast: 7, origin: view.origin })
       expect(view.blockCount.value).toBe(12)
       await done()
     })
@@ -313,7 +316,7 @@ describe('fastDocViewSharedOpens', () => {
     it('an origin with no drawnShift (the last draw): the draws are acknowledged', async () => {
       const { view, notebook, enter, done } = await drawingView()
       enter(4)
-      notebook.noteContentChanged({ kind: 'all', blockCount: 11, origin: view.origin })
+      notebook.noteContentChanged({ kind: 'all', version: 1, blockCount: 11, origin: view.origin })
       expect(view.blockCount.value).toBe(11)
       await done()
     })
@@ -321,7 +324,7 @@ describe('fastDocViewSharedOpens', () => {
     it('another holder\'s whole change keeps the view\'s own draws', async () => {
       const { view, notebook, enter, done } = await drawingView()
       enter(4)
-      notebook.noteContentChanged({ kind: 'all', blockCount: 10 })
+      notebook.noteContentChanged({ kind: 'all', version: 1, blockCount: 10 })
       expect(view.blockCount.value).toBe(11)
       await done()
     })
@@ -378,7 +381,7 @@ describe('fastDocViewSharedOpens', () => {
       weights: async () => new Int32Array(10),
       blocks: (id: string, first: number, count: number) => id === 'doc-1'
         ? new Promise((_, reject) => { rejectOld = reject })
-        : (askedNew++, Promise.resolve(Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'p', html: '', notes: [] })))),
+        : (askedNew++, Promise.resolve({ version: 0, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'p', html: '', notes: [] })) })),
     } as unknown as FastDocViewApi
     const scope = effectScope()
     const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!

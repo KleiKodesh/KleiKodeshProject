@@ -40,6 +40,7 @@ interface SharedOpen {
  * moved by newLast - oldLast), or the whole content (`blockCount` blocks now).
  */
 export type FastDocViewContentChange =
+  /** `version`: the copy's version with this change in it (FastDocViewBlocks.version); the steps of one undo have the same */
   /** `origin`: the view that drew the edit itself (it knows the change already) */
   /** `notesChanged`: the notes changed too (made, deleted, renumbered): the notes are listed again; 'text': only what a note says, the list is the same */
   /** `madeBy`: the view whose editor made the edit, drawn or not (its own splices move its editor's places) */
@@ -47,9 +48,9 @@ export type FastDocViewContentChange =
   /** `outlineKept`: typing in a paragraph that is no heading and was none: the headings hold, and the lengths but for its own */
   /** `renumbersFrom`: the same, from this block on (an undo tells where) */
   /** `changedBlocks`: an edit in place (the count kept) - the blocks it really changed, [first, last] pairs ascending (bounded). */
-  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number; changedBlocks?: readonly number[]; outlineKept?: boolean }
+  | { kind: 'blocks'; version: number; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number; changedBlocks?: readonly number[]; outlineKept?: boolean }
   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
-  | { kind: 'all'; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; drawnShift?: number }
+  | { kind: 'all'; version: number; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; drawnShift?: number }
 
 /** One holder's hold on a shared copy. */
 export interface SharedOpenHandle {
@@ -166,7 +167,7 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
     if (this.released) return
     const current = this.entry.summary!
     const count = change.kind === 'all' ? change.blockCount : current.blockCount + change.newLast - change.oldLast
-    if (count !== current.blockCount) this.entry.summary = { ...current, blockCount: count, knownBlockCount: count }
+    this.entry.summary = { ...current, version: change.version, ...(count !== current.blockCount ? { blockCount: count, knownBlockCount: count } : {}) }
     for (const other of [...this.entry.handles]) if (other !== this) other.tellContentChanged(change)
   }
 

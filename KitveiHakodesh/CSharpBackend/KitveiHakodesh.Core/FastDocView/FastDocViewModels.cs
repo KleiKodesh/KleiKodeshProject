@@ -73,6 +73,8 @@ public sealed class FastDocViewSummary
     public List<FastDocViewSection> Sections { get; set; } = [];
     /// <summary>The version of <see cref="Sections"/> (1 at the open); a scan takes it back to send only newer sections.</summary>
     public int SectionsVersion { get; set; }
+    /// <summary>The copy's <see cref="FastDocViewBlocks.Version"/> now: 0 at an open, carried on by a save (the saved file's copy holds the same blocks).</summary>
+    public int Version { get; set; }
     /// <summary>The page cancelled this open (<c>fastDocViewCancelOpen</c>) before it finished: nothing opened, and
     /// nothing else here is set. An answer the page asked for, not a failure.</summary>
     public bool Cancelled { get; set; }
@@ -100,6 +102,16 @@ public sealed class FastDocViewBlock
     public List<FastDocViewNote> Notes { get; set; } = [];
     /// <summary>Drawn before the index was final with something only the final index knows - fetch it again once the index is complete.</summary>
     public bool Provisional { get; set; }
+}
+
+/// <summary>What <c>fastDocViewBlocks</c> returns.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewBlocks
+{
+    /// <summary>How many changes this open copy had when the blocks were read (VS Code: ITextModel.getVersionId): the blocks hold exactly
+    /// the edits whose <see cref="FastDocViewEditResult.Version"/> is no higher.</summary>
+    public int Version { get; set; }
+    public List<FastDocViewBlock> Blocks { get; set; } = [];
 }
 
 [MessagePackObject(keyAsPropertyName: true)]

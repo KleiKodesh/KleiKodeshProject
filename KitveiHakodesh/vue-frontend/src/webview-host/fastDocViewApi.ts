@@ -29,6 +29,8 @@ export interface FastDocViewSummary {
   sections?: FastDocViewSection[]
   /** The version of `sections` (1 at the open, +1 per change); a scan takes it back so it sends only newer sections. */
   sectionsVersion?: number
+  /** The copy's version (FastDocViewBlocks) now: 0 at an open; a save's copy goes on with the count (the same blocks). */
+  version: number
   /** The page cancelled the open before it finished: nothing opened (the service's quiet answer to a cancel). */
   cancelled?: boolean
 }
@@ -152,6 +154,16 @@ export interface FastDocViewSection {
 }
 
 /** Everything the page needs from the service - injectable so the composable is testable. */
+/** What `fastDocViewBlocks` returns. */
+export interface FastDocViewBlocks {
+  /**
+   * How many changes the service's open copy had when the blocks were read (VS Code: ITextModel.getVersionId): they hold exactly the
+   * edits whose version (FastDocViewEditResult.version) is no higher. Each open copy counts its own.
+   */
+  version: number
+  blocks: FastDocViewBlock[]
+}
+
 export interface FastDocViewApi {
   /** `openId`: the page's id for this open, so `cancelOpen` can stop it while it runs. */
   open(path: string, openId?: string): Promise<FastDocViewSummary>
@@ -160,7 +172,7 @@ export interface FastDocViewApi {
    * the open then fails with FastDocViewOpenCancelledError (no console error) and nothing stays open. Optional: a host without it lets the open finish.
    */
   cancelOpen?(openId: string): Promise<void>
-  blocks(documentId: string, first: number, count: number): Promise<FastDocViewBlock[]>
+  blocks(documentId: string, first: number, count: number): Promise<FastDocViewBlocks>
   headings(documentId: string): Promise<FastDocViewHeading[]>
   /** Notes [first, first + count) in body order (the notes pane's own windows over every note); at most 100. */
   notes(documentId: string, first: number, count: number): Promise<FastDocViewNote[]>
@@ -341,7 +353,7 @@ const serviceFastDocViewApi: FastDocViewApi = {
     await serviceCall('fastDocViewCancelOpen', { openId })
   },
   blocks: async (documentId, first, count) =>
-    (await serviceCall<FastDocViewBlock[]>('fastDocViewBlocks', { documentId, first, count })) ?? [],
+    await serviceCall<FastDocViewBlocks>('fastDocViewBlocks', { documentId, first, count }),
   notes: async (documentId, first, count) =>
     (await serviceCall<FastDocViewNote[]>('fastDocViewNotes', { documentId, first, count })) ?? [],
   noteBlocks: async (documentId, first = 0) =>

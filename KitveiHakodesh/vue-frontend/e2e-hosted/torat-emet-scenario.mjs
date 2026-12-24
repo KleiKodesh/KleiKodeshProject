@@ -96,9 +96,9 @@ export async function runToratEmetChecks({ page, check, fx, backendDir, waitFor 
     must(s?.documentId, 'no documentId')
     const done = s.isIndexComplete ? s : await waitFor('index', async () => { const x = await call('fastDocViewScan', { documentId: s.documentId, blocks: 500 }); return x?.isIndexComplete ? x : false }, 20_000)
     const count = done.knownBlockCount ?? s.blockCount
-    const blocks = await call('fastDocViewBlocks', { documentId: s.documentId, first: 0, count: Math.max(count, 1) })
+    const reply = await call('fastDocViewBlocks', { documentId: s.documentId, first: 0, count: Math.max(count, 1) })
     const headings = await call('fastDocViewHeadings', { documentId: s.documentId })
-    return { s, blocks: blocks ?? [], headings: headings ?? [] }
+    return { s, blocks: reply?.blocks ?? [], headings: headings ?? [] }
   }
   const text = (b) => String(b.html).replace(/<[^>]*>/g, '')
 

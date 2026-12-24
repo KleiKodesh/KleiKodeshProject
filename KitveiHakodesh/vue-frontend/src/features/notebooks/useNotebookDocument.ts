@@ -366,7 +366,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (started.rescuedPath) rescuedPaths.set(filePath, started.rescuedPath)
     tellRescued(firstView())
     // the journal replayed edits: views of the copy that opened before draw them
-    if (started.hasEdits) opened.noteContentChanged({ kind: 'all', blockCount: started.blockCount })
+    if (started.version !== opened.summary.version) opened.noteContentChanged({ kind: 'all', version: started.version, blockCount: started.blockCount })
     hasUnsavedEdits.value = started.hasEdits
     if (started.hasEdits) scheduleSave()
     await reloadBlocks(started.blockCount)
@@ -540,6 +540,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
           view.failed = true
           paragraphTexts.clear()
         }
+        if (!(error instanceof NotebookTypingSkipped)) await tellIfChanged()      // skipped: never sent
         throw error
       } finally {
         if (drawn) view.ahead--
@@ -548,6 +549,17 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
           await reloadBlocks(await blockCount(), [view]).catch((error) => console.error('[notebooks] drawing the notebook again failed', error))
       }
     })
+  }
+
+  /** An edit failed: the service may have changed the copy before it did, and says so by its version. */
+  async function tellIfChanged(): Promise<void> {
+    if (!copy) return
+    try {
+      const { version, blockCount: count } = await fastDocViewEdit(copy.documentId, { action: 'flush' })
+      if (version !== copy.summary.version) copy.noteContentChanged({ kind: 'all', version, blockCount: count })
+    } catch (error) {
+      console.error('[notebooks] what a failed edit left in the file is not known', error)
+    }
   }
 
   /**
@@ -566,11 +578,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     }
     if (!summary.value && (action.action === 'undo' || action.action === 'redo' || action.action === 'flush')) {
       // nothing to take back in a notebook not made yet: no file is made for it
-      return { blockCount: view.blocks.value.length, caretBlock: -1, hasEdits: false, canUndo: false, canRedo: false,
+      return { blockCount: view.blocks.value.length, version: 0, caretBlock: -1, hasEdits: false, canUndo: false, canRedo: false,
                recovered: false, droppedEdits: false, unformattedRuns: 0, skippedTables: 0 }
     }
     if (discarded) {
-      return { blockCount: before, caretBlock: -1, hasEdits: false, canUndo: false, canRedo: false,
+      return { blockCount: before, version: 0, caretBlock: -1, hasEdits: false, canUndo: false, canRedo: false,
                recovered: false, droppedEdits: false, unformattedRuns: 0, skippedTables: 0 }
     }
     if (deleted) throw new NotebookTypingSkipped('The notebook was deleted.')
@@ -630,15 +642,15 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     typedSinceOutline += action.action === 'text' ? action.text.length + action.length : 0
     const outlineKept = action.action === 'text' && result.outlineKept === true && typedSinceOutline < TYPED_BEFORE_OUTLINE
     if (!outlineKept) typedSinceOutline = 0
-    undone?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', first: one.first, oldLast: one.oldLast, newLast: one.newLast,
+    undone?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', version: result.version, first: one.first, oldLast: one.oldLast, newLast: one.newLast,
       madeBy, notesChanged: step === 0 && notesChanged, renumbersFrom: one.renumbersFrom ?? undefined, changedBlocks: one.changedBlocks ?? undefined }))
     if (!undone) copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
-      ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
+      ? { kind: 'blocks', version: result.version, first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
           outlineKept,
           // a list item's place, a note more or less: the numbers in the blocks after follow
           renumbersLists: (action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps)) || action.action === 'insertNote' || action.action === 'deleteNote',
           changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }
-      : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
+      : { kind: 'all', version: result.version, blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
     const others = [...views].filter((one) => one !== view)
     const unexpected = !whole && last >= 0 && drawn && result.blockCount !== before
     // an undo / redo has no block of its own (last < 0): told by its changed blocks it is redrawn as the range edit it takes back
@@ -882,11 +894,6 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     return enqueue(async () => summary.value ? (await onOpenCopy((id) => fastDocViewFindPlain(id, find, ...range))).value : { places: [], nextBlock: -1 })
   }
 
-  /** Runs `read` after the edits queued before, none made while it runs: the copy holds exactly the edits told by then. */
-  function inEditOrder<T>(read: () => Promise<T>): Promise<T> {
-    return enqueue(read)
-  }
-
   /** Resolves once every edit queued before has been made (and told to the copy's holders). */
   function settled(): Promise<void> {
     return enqueue(async () => {})
@@ -905,7 +912,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     isUserFile: !!location.filePath, savesByItself, hasUnsaved, noteTyped, keepRecovered,
     /** The user was told where the rescued edits are. */
     rescuedTold: () => { if (path) rescuedPaths.delete(path) },
-    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, inEditOrder, settled,
+    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
     filePath: () => path,
   }
 }
@@ -1009,7 +1016,6 @@ export function useNotebookDocument() {
     paragraphLooks: (block: number, offset?: number, noteOrdinal?: number) => shared.value?.paragraphLooks(block, offset, noteOrdinal) ?? Promise.resolve(null),
     quickStyles: () => shared.value?.quickStyles() ?? Promise.resolve(null),
     editHistory: () => shared.value?.editHistory() ?? Promise.resolve(NO_EDIT_HISTORY),
-    inEditOrder: <T>(read: () => Promise<T>): Promise<T> => shared.value?.inEditOrder(read) ?? read(),
     settled: () => shared.value?.settled() ?? Promise.resolve(),
     find: (options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number) =>
       shared.value?.find(options, fromBlock, maxBlocks) ?? Promise.resolve({ hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true }),

@@ -15,6 +15,13 @@ const IN_FILE_WITHIN_MS = 1_000
 const SHOWN_WITHIN_MS = 1_000
 /** The asks have ended once none ran for this long (the rows beyond the window are read once the edits rest: useFastDocViewDocument.ts READ_AHEAD_AFTER_EDIT_MS). */
 const QUIET_MS = 500
+/**
+ * The most requests for blocks a window may make for the held key: its rows once for each Enter that got into the file and once after the last
+ * (one ask of a place runs at a time, and fits one request), and the rows beyond them, one request a side, once the edits rest.
+ */
+const MOST_REQUESTS = HELD_PRESSES + 1 + 2
+/** Every page of the document laid out (as command-speed-scenario.mjs waits). */
+const LAID_OUT_WITHIN_MS = 240_000
 /** A frame: how much slower than Monaco's a time may be and still be the same to the eye. */
 const FRAME_MS = 17
 
@@ -65,7 +72,7 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
         const title = p.split(/[\\/]/).pop()
         return window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p, windowKey: '' }).id
       }, file)
-      let editorTab = null
+      let editorTab = null, failure = null
       try {
         editorTab = await openTab()
         await waitFor('the text', async () => ((await state())?.blockCount ?? 0) > 0, 90_000)
@@ -77,6 +84,7 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
         }, 60_000)
         await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), inPages)
         await waitFor(inPages ? 'the pages' : 'the continuous view', () => page.evaluate((on) => !!document.querySelector('.paged-block[data-block][data-fast-doc-view-text-root]') === on, inPages), 60_000)
+        if (inPages) await waitFor('the pages laid out', () => page.evaluate(() => { const pages = window.__fastDocViewTest.pagesState(); return !!pages && pages.dirtyBlocks === 0 && !pages.hasLayoutWork }), LAID_OUT_WITHIN_MS)
         if (windows === 2) {
           // a second tab of the file, moved to a window of its own, at the end; the test hook is the last mounted view's, so the first is kept
           await page.evaluate(() => { window.__firstHook = window.__fastDocViewTest; window.__windowsBefore = new Set(window.__khTest.allHostWindows()) })
@@ -147,24 +155,34 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
         if (written > IN_FILE_WITHIN_MS) problems.push(`the last press in the file only after ${written} ms`)
         // a block is old again only when an Enter gets into the file, and one ask of a place runs: never asked for more often than the key was pressed
         held.forEach(({ mostOfOneBlock }, at) => { if (mostOfOneBlock > HELD_PRESSES) problems.push(`a block asked for ${mostOfOneBlock} times by window ${at + 1}`) })
+        held.forEach(({ requests }, at) => { if (requests > MOST_REQUESTS) problems.push(`${requests} requests by window ${at + 1}, at most ${MOST_REQUESTS} meant`) })
         // and once more at least, after the last one: what is shown is the file's
         if (held.some(({ requests }) => requests === 0)) problems.push('a window read nothing after the edits')
         if (shown > SHOWN_WITHIN_MS) problems.push(`the middle only after ${shown} ms`)
         if (problems.length) throw new Error(`${problems.join('; ')} (${notes})`)
         return notes
+      } catch (error) {
+        failure = error
+        throw error
       } finally {
         // the file's last tab asks what to do with the edits not saved (AutoSave is off for a user's own file): given up
-        const tabs = await page.evaluate((p) => window.__khTest.tabStore.tabs.filter((one) => one.localFilePath === p).map((one) => one.id), file)
-        const isOpen = (id) => page.evaluate((one) => window.__khTest.tabStore.tabs.some((tab) => tab.id === one), id)
-        for (const id of tabs.sort((first, second) => (first === editorTab) - (second === editorTab))) {
-          await page.evaluate((one) => window.__khTest.tabStore.closeTab(one, false, true), id)
-          const giveUp = page.locator('.dlg-btn[data-answer="confirm"]:visible')
-          await waitFor('the tab closed, or its question', async () => !(await isOpen(id)) || await giveUp.count() > 0, 15_000)
-          if (await isOpen(id)) await giveUp.click({ timeout: 15_000 })
-          await waitFor('the tab closed', async () => !(await isOpen(id)), 15_000)
+        try {
+          const tabs = await page.evaluate((p) => window.__khTest.tabStore.tabs.filter((one) => one.localFilePath === p).map((one) => one.id), file)
+          const isOpen = (id) => page.evaluate((one) => window.__khTest.tabStore.tabs.some((tab) => tab.id === one), id)
+          for (const id of tabs.sort((first, second) => (first === editorTab) - (second === editorTab))) {
+            await page.evaluate((one) => window.__khTest.tabStore.closeTab(one, false, true), id)
+            // the question about this file (WindowOverlays.vue names each file in it), no other dialog
+            const question = page.locator('.dlg-card:visible', { has: page.locator('.confirm-desc', { hasText: `held-enter-${leg}` }) })
+            await waitFor('the tab closed, or its question', async () => !(await isOpen(id)) || await question.count() > 0, 15_000)
+            if (await isOpen(id)) await question.locator('.dlg-btn[data-answer="confirm"]').click({ timeout: 15_000 })
+            await waitFor('the tab closed', async () => !(await isOpen(id)), 15_000)
+          }
+        } catch (error) {
+          if (!failure) throw error
+          log(`the file was not closed after the failure: ${error.message}`)          // the failure itself is what is reported
         }
       }
-    }, 300_000)
+    }, inPages ? 300_000 + LAID_OUT_WITHIN_MS : 300_000)
     await check(`${name}: key to paint as Monaco's`, async () => {
       if (!seen) throw new Error('not measured')
       const notes = `median ${seen.median} / ${theirs.median}, p95 ${seen.p95} / ${theirs.p95}, worst ${seen.worst} / ${theirs.worst}, longest frame ${seen.longestFrame} / ${theirs.longestFrame} ms (ours / Monaco's)`

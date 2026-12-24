@@ -6,6 +6,7 @@ import {
   isFastDocViewSourceChangedError,
   type FastDocViewApi,
   type FastDocViewBlock,
+  type FastDocViewBlocks,
   type FastDocViewHeading,
   type FastDocViewNote,
   type FastDocViewSection,
@@ -38,6 +39,13 @@ export class FastDocViewStaleFetchError extends Error {
   readonly staleFetch = true
 }
 
+/** A promise with what resolves it. */
+function signal() {
+  let resolve = () => {}
+  const promise = new Promise<void>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
 /** A note with the block whose text references it - for jumping between reference and note. */
 export type FastDocViewPlacedNote = FastDocViewNote & { blockIndex: number }
 
@@ -54,11 +62,8 @@ export interface FastDocViewDocumentOptions {
   recoverCopy?: (documentId: string) => Promise<void>
   /** Editing mode: a block the editor holds (typing drawn and not sent yet) keeps its drawing when fetched again. */
   isBlockHeld?: (index: number) => boolean
-  /**
-   * Editing mode: runs a read in the owner's edit queue, after the edits queued before it; none is made while it runs. The
-   * only way to know which of this view's own drawn edits (drawLocally) the file holds when it is read.
-   */
-  inEditOrder?: <T>(read: () => Promise<T>) => Promise<T>
+  /** The window the view is in (its timers run on that window's clock). */
+  hostWindow?: () => Window
 }
 
 /**
@@ -148,54 +153,57 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (cache.markStaleWhere((block) => block.provisional === true) > 0) refetchVersion.value++
   }
   /**
-   * What changed while a fetch runs (VS Code: documentSemanticTokens.ts _fetchDocumentSemanticTokensNow, `pendingChanges`):
-   * the blocks from `renumberedFrom` on may be numbered the old way in its reply, the `touched` ones may have the old text.
-   * The reply does not say whether the service read it before or after an edit, so those are not taken; every other block is.
+   * The version the file was last told to be of (VS Code: ITextModel.getVersionId): the service counts the changes made to its open
+   * copy, a blocks reply says how many it holds, and every content change says which one it is.
    */
-  type ChangesMeanwhile = { renumberedFrom: number; touched: [first: number, last: number][] }
-  const watchedChanges = new Set<ChangesMeanwhile>()
-  /** Counts the changes, so an ask knows whether anything happened while its fetch ran. */
-  let changeCount = 0
+  let toldVersion = 0
+  let versionTold = signal()
+  function tellVersion(version: number) {
+    toldVersion = version
+    versionTold.resolve()
+    versionTold = signal()
+  }
+  /** Block fetches under way, by the file's numbers as last told: an ask for blocks one of them covers waits for it instead of asking again. */
+  type InFlightSpan = { start: number; end: number; reply: Promise<void> }
+  const inFlight = new Set<InFlightSpan>()
+  /**
+   * The changes told while fetches run (VS Code: documentSemanticTokens.ts _fetchDocumentSemanticTokensNow, `pendingChanges`), by the
+   * file's numbers: blocks [first, oldLast] became [first, newLast], those from `oldFrom` on may look otherwise.
+   */
+  type FileChange = { version: number; first: number; oldLast: number; newLast: number; oldFrom: number }
+  let fileChanges: FileChange[] = []
+  function fileChanged(change: FileChange) {
+    const { oldLast, newLast } = change
+    if (inFlight.size > 0) fileChanges.push(change)
+    if (newLast !== oldLast) for (const span of inFlight) {
+      if (span.start > oldLast) span.start += newLast - oldLast
+      if (span.end > oldLast) span.end += newLast - oldLast
+    }
+    tellVersion(change.version)
+  }
+  /** The file holds no block from `count` on, as of `version`: a reply had fewer than asked for. */
+  let fileEnd: { version: number; count: number } | null = null
   /** Another reader's ask (readBlocks) under way: the blocks it has, and how it is told that its place changed. */
   type Reader = { start: number; end: number; found: Map<number, FastDocViewBlock>; isOvertaken: boolean; overtaken: Promise<void>; overtake: () => void }
   const readers = new Set<Reader>()
-  /** Blocks [first, last] have other content; `renumbered`: and every block from `first` on may have another number. */
+  /** Blocks [first, last] have other content; `renumbered`: and every block from `first` on may have another number: who reads them is told. */
   function noteChanged(first: number, last: number, renumbered: boolean) {
-    noteFetchesOvertaken(first, last, renumbered)
     for (const reader of readers) if (first < reader.end && (renumbered || last >= reader.start)) {
       reader.isOvertaken = true
       reader.overtake()
     }
   }
-  function noteFetchesOvertaken(first: number, last: number, renumbered: boolean) {
-    changeCount++
-    for (const changes of watchedChanges) {
-      if (renumbered) changes.renumberedFrom = Math.min(changes.renumberedFrom, first)
-      else if (!changes.touched.some((one) => first >= one[0] && last <= one[1])) changes.touched.push([first, last])
-    }
-  }
-  /**
-   * An edit this view drew is in the file: the view's numbers stay (its readers were told when it was drawn), the file's move,
-   * and the blocks from `first` on may look otherwise (list numbers): a reader reads those again.
-   */
-  function noteDrawInFile(first: number) {
-    noteFetchesOvertaken(first, Infinity, true)
-    for (const reader of readers) for (const index of [...reader.found.keys()]) if (index >= first) reader.found.delete(index)
-  }
-  const hasChanged = (changes: ChangesMeanwhile, first: number, last: number) =>
-    last >= changes.renumberedFrom || changes.touched.some((one) => one[0] <= last && one[1] >= first)
 
-  /** Block fetches under way: an ask for blocks one of them covers waits for it instead of asking again. */
-  type InFlightSpan = { start: number; end: number; documentId: string; reply: Promise<FastDocViewBlock[]> }
   /** This view's own edits, as their content changes name them: already drawn here, never fetched again for that. */
   const origin = Symbol('fastDocViewDocument')
-  const inFlight = new Set<InFlightSpan>()
 
   let openedPath: string | null = null
   /** This view's hold on the shared service copy shown (fastDocViewSharedOpens); null while none is shown. */
   let copy: SharedOpenHandle | null = null
   let stopFollowingCopy: (() => void) | null = null
   let openGeneration = 0
+  /** Counts the copies shown; a save the view follows is not one (the same blocks under a new id). */
+  let copiesShown = 0
   /** Counts the documents opened or reopened; a save the view follows (a new id for the same blocks) is not one: what is drawn stays. */
   const openedTimes = ref(0)
   let followedId: string | undefined
@@ -321,13 +329,13 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
 
   /**
    * Another holder saved the shared copy: the saved file is the copy now, under a new id. This view goes on with it -
-   * the same blocks, nothing redrawn, no reopen; fetches still out under the old id are asked again.
+   * the same blocks at the same version, nothing redrawn, no reopen; a fetch still out under the old id is as good as before.
    */
   function followSavedCopy(held: SharedOpenHandle, saved: FastDocViewSummary) {
     if (copy !== held) return
     // a read that failed under the old id is no news about the saved copy
     clearReadError()
-    changeCount++
+    tellVersion(saved.version)
     const generation = openGeneration
     // the save ran in the edit queue: the blocks this view drew since and the file has not acknowledged yet (an Enter
     // drawn while the save was out) are not in its count - kept, not dropped (a lost row otherwise)
@@ -379,8 +387,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   /** The first block the draws renumbered: from it on, the file's numbers are not the view's. */
   let drawnFrom = Infinity
   /** Resolves once the file holds them all (or they were dropped); null while there are none. */
-  let drawsInFile: Promise<void> | null = null
-  let resolveDrawsInFile: (() => void) | null = null
+  let drawsInFile: ReturnType<typeof signal> | null = null
   const findDrawnFrom = () => { drawnFrom = draws.reduce((least, draw) => Math.min(least, draw.first), unmappedFrom) }
   /** The oldest of those edits is in the file (edits go one at a time, in their order); it had drawn `shift` blocks more. */
   function drawIsInFile(shift: number) {
@@ -391,13 +398,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   }
   /** None is left: all in the file, or dropped (the view drawn from the file, another document). */
   function allDrawsSettled() {
-    changeCount++
     localDelta = 0
     draws = []
     unmappedFrom = drawnFrom = Infinity
+    drawsInFile?.resolve()
     drawsInFile = null
-    resolveDrawsInFile?.()
-    resolveDrawsInFile = null
   }
   /** Another holder's change moved blocks from `first` on (the file's number), told while draws are outstanding. */
   function drawsUnmapped(first: number) {
@@ -447,8 +452,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   }
 
   /**
-   * Another holder (a notebook's editing) changed the copy under the same id. A fetch out keeps what the change did not
-   * reach (noteChanged); the rest is asked for again once it is back.
+   * Another holder (a notebook's editing) changed the copy under the same id. What a fetch out brings is moved through the
+   * change (whereNow); what the change reached is asked for again once it is back.
    * The changed blocks still numbered are marked stale (fetched again on screen; their drawing stays meanwhile), the
    * blocks after move by what was added or removed - the cache is never emptied, the window never blanks - and are
    * marked stale too when the count or a list item changed (list numbers). This view's own drawn edits (`origin`) are drawn here
@@ -466,6 +471,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (change.notesChanged) for (const listener of [...notesChangedListeners]) listener(change.notesChanged === 'text' ? 'text' : 'list')
     const countBefore = blockCount.value
     if (change.kind === 'all') {
+      fileChanged({ version: change.version, first: 0, oldLast: Infinity, newLast: -1, oldFrom: 0 })
       noteChanged(0, Infinity, true)
       cache.markStaleWhere(() => true)
       for (const listener of [...wholeChangeListeners]) listener()
@@ -487,13 +493,15 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       // only an edit drawn since the last redraw from the file is counted back (a redraw already dropped the others)
       const structural = !(change.newLast === change.oldLast && change.first === change.oldLast)
       if (structural && draws.length > 0) drawIsInFile(change.newLast - change.oldLast)
-      if (structural) noteDrawInFile(change.first)
-      else noteChanged(change.first, change.oldLast, false)
+      fileChanged({ ...change, oldFrom: structural ? change.first : Infinity })
       if (!structural) {
+        noteChanged(change.first, change.first, false)
         cache.markStale([change.first])
         blocksChanged(change.first, change.first, change.first, true)
       } else {
         markStaleFrom(change.first)
+        // the view's numbers stay (its readers were told when it was drawn); the blocks after may look otherwise: read again
+        for (const reader of readers) for (const index of [...reader.found.keys()]) if (index >= change.first) reader.found.delete(index)
         refetchVersion.value++
         // drawn here already (drawLocally told its splice): the blocks as the file has them now
         blocksChanged(change.first, change.newLast, change.newLast, false, false, change.oldLast === change.newLast ? change.changedBlocks : undefined)
@@ -503,6 +511,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       // a changed count has every later block drawn again anyway
       const renumbersFrom = change.newLast !== change.oldLast ? undefined : change.renumbersFrom ?? (change.renumbersLists ? change.newLast + 1 : undefined)
       if (change.newLast !== change.oldLast || renumbersFrom !== undefined) markStaleFrom(renumbersFrom ?? change.newLast + 1)
+      fileChanged({ ...change, oldFrom: change.newLast !== change.oldLast ? change.first : renumbersFrom ?? Infinity })
       noteChanged(change.first, change.oldLast, change.newLast !== change.oldLast)
       if (renumbersFrom !== undefined) noteChanged(renumbersFrom, Infinity, true)
       if (change.newLast !== change.oldLast) drawsUnmapped(change.first)
@@ -598,7 +607,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     cache.store(drawn.map((one, i) => ({ index: first + i, kind: one.kind, html: one.html, notes: [] })), [first, newLast + 1], retainedRanges())
     blockCount.value += newLast - oldLast
     localDelta += newLast - oldLast
-    if (draws.length === 0) drawsInFile = new Promise((resolve) => (resolveDrawsInFile = resolve))
+    if (draws.length === 0) drawsInFile = signal()
     draws.push({ first, oldLast, newLast })
     findDrawnFrom()
     summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
@@ -607,7 +616,17 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     blocksChanged(first, oldLast, newLast)
   }
 
+  /** What was read of the copy shown before is nobody's any more: its fetches still out, their waiting included. */
+  function forgetReplies(version: number) {
+    copiesShown++
+    inFlight.clear()
+    fileChanges = []
+    fileEnd = null
+    tellVersion(version)
+  }
+
   function applySummary(opened: FastDocViewSummary) {
+    forgetReplies(opened.version)
     allDrawsSettled()
     isOutlineWhole = false
     outlineFailures = 0
@@ -698,6 +717,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         continue
       }
       if (!isCurrent()) return
+      fileEnd = null
       // The count only grows: never move it back for a stale answer. Note counts grow too.
       if (state.knownBlockCount > blockCount.value) blockCount.value = state.knownBlockCount
       // kept in the shared copy's summary too, so a view attaching later starts from these facts
@@ -799,185 +819,145 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     return true
   }
 
-  /** Runs `fetch` over [first, end) in requests of at most 100 blocks, all asked at once (a long span - the Pages view's - does not wait a round trip per piece). */
-  async function inPieces(first: number, end: number, fetch: (start: number, count: number) => Promise<FastDocViewBlock[]>): Promise<FastDocViewBlock[]> {
-    const pieces: Promise<FastDocViewBlock[]>[] = []
-    for (let start = first; start < end; start += FAST_DOC_VIEW_MAX_BLOCKS_PER_REQUEST) pieces.push(fetch(start, Math.min(FAST_DOC_VIEW_MAX_BLOCKS_PER_REQUEST, end - start)))
-    return (await Promise.all(pieces)).flat()
+  /**
+   * Block `index` of a reply of `version` as the view numbers it now, and whether its drawing is old: moved through the changes made
+   * after it was read (VS Code: _setDocumentSemanticTokens moves the tokens through `pendingChanges`), then through the edits drawn
+   * here that the file does not hold. -1: replaced since.
+   */
+  function whereNow(index: number, version: number): { index: number; isOld: boolean } {
+    let isOld = false
+    for (const change of fileChanges) {
+      if (change.version <= version) continue
+      const isChanged = index >= change.first && index <= change.oldLast
+      if (isChanged && change.newLast !== change.oldLast) return { index: -1, isOld }
+      if (index > change.oldLast) index += change.newLast - change.oldLast
+      isOld ||= isChanged || index >= change.oldFrom
+    }
+    return { index: index < unmappedFrom ? inView(index) : -1, isOld }
   }
 
-  /** `span` is in flight until its reply lands. */
-  function whileInFlight(span: InFlightSpan): Promise<FastDocViewBlock[]> {
-    inFlight.add(span)
-    void span.reply.then(() => inFlight.delete(span), () => inFlight.delete(span))
-    return span.reply
-  }
-
-  const fetchSpan = (documentId: string, first: number, end: number, focus: readonly [number, number]) =>
-    inPieces(first, end, (start, count) => whileInFlight({ start, end: start + count, documentId, reply: fetchRequest(documentId, start, count, focus) }))
-
-  /** Blocks [start, start + count) by the file's numbers; none when the view shows another document (id) by then. */
-  async function blocksOf(documentId: string, start: number, count: number): Promise<FastDocViewBlock[]> {
+  /**
+   * One request, by the file's numbers. Every block it brings that is still there is kept: one a change reached meanwhile only where
+   * nothing is drawn, to be read again. A reply that holds an edit not told yet waits for its notice: until then nobody knows where
+   * that edit put the blocks (`_requestRange` drops such a reply; here the edit is already made, so its notice is on the way).
+   */
+  async function fetchBlocks(start: number, count: number, focus: readonly [number, number]): Promise<void> {
+    const { documentId } = summary.value!, shown = copiesShown, wasIndexComplete = isIndexComplete.value
+    let reply: FastDocViewBlocks
     beginFetch()
     try {
-      const blocks = await api.blocks(documentId, start, count)
-      return summary.value?.documentId === documentId ? blocks : []      // reopened or closed meanwhile: they belong to the old document
+      reply = await api.blocks(documentId, start, count)
     } catch (caught) {
       // asked under an id no longer shown (a save gave the copy a new one, a reopen, a close): its "source changed" is
       // not news about the copy shown - never a reopen
-      if (summary.value?.documentId !== documentId) return []
+      if (summary.value?.documentId !== documentId) return
       throw caught
     } finally {
       endFetch()
     }
-  }
-
-  /**
-   * One request. The blocks no change reached while it was out are stored and returned; the others stay stale or missing.
-   * Nobody is told to ask again: the ask that wants them goes on by itself, once however many edits came meanwhile.
-   */
-  async function fetchRequest(documentId: string, start: number, count: number, focus: readonly [number, number]): Promise<FastDocViewBlock[]> {
-    const changes: ChangesMeanwhile = { renumberedFrom: Infinity, touched: [] }
-    watchedChanges.add(changes)
-    try {
-      const blocks = (await blocksOf(documentId, start, count)).filter((block) => !hasChanged(changes, block.index, block.index))
-      storeFetched(blocks, focus)
-      return blocks
-    } finally {
-      watchedChanges.delete(changes)
+    while (shown === copiesShown && toldVersion < reply.version) await versionTold.promise
+    if (shown !== copiesShown) return
+    if (reply.blocks.length < count) fileEnd = { version: reply.version, count: start + reply.blocks.length }
+    const kept: FastDocViewBlock[] = [], old: number[] = []
+    for (const block of reply.blocks) {
+      const { index, isOld } = whereNow(block.index, reply.version)
+      if (index < 0 || index >= blockCount.value) continue
+      // read before the index was complete, with something only the final index knows: read again
+      if (isOld || (block.provisional && !wasIndexComplete && isIndexComplete.value)) {
+        if (cache.has(index)) continue
+        old.push(index)
+      } else for (const reader of readers) if (!reader.isOvertaken && index >= reader.start && index < reader.end) reader.found.set(index, withIndex(block, index))
+      // a block the editor holds keeps its drawing (typing drawn ahead of the file): it stays stale, fetched once let go
+      if (!isDrawingHeld(index)) kept.push(withIndex(block, index))
     }
+    cache.store(kept, focus, retainedRanges())
+    cache.markStale(old)
   }
 
-  function storeFetched(blocks: FastDocViewBlock[], focus: readonly [number, number]) {
-    // a block the editor holds keeps its drawing (typing drawn ahead of the file): it stays stale, fetched once let go
-    cache.store(blocks.filter((block) => !isDrawingHeld(block.index)), focus, retainedRanges())
-    // a fetch begun before the index completed may still bring provisional blocks: those (only) are fetched again
-    if (isIndexComplete.value) {
-      const provisional = blocks.filter((block) => block.provisional === true).map((block) => block.index)
-      if (provisional.length && cache.markStale(provisional) > 0) refetchVersion.value++
+  /** Blocks [start, end) of the file, in requests of at most 100, all asked at once (a long span - the Pages view's - does not wait a round trip per piece). */
+  function fetchSpan(start: number, end: number, focus: readonly [number, number]): Promise<void>[] {
+    const replies: Promise<void>[] = []
+    for (let first = start; first < end; first += FAST_DOC_VIEW_MAX_BLOCKS_PER_REQUEST) {
+      const count = Math.min(FAST_DOC_VIEW_MAX_BLOCKS_PER_REQUEST, end - first)
+      const span: InFlightSpan = { start: first, end: first + count, reply: null! }
+      span.reply = fetchBlocks(first, count, focus).finally(() => {
+        if (inFlight.delete(span) && inFlight.size === 0) fileChanges = []
+      })
+      inFlight.add(span)
+      replies.push(span.reply)
     }
-  }
-
-  /**
-   * Blocks [first, end) after an edit this view drew and the file does not hold yet: read in the owner's edit queue. The draws
-   * the file holds then are exactly those told by then, and none gets to it while the read runs: the others, and those drawn
-   * meanwhile, give each block's number there and here (inFile, inView). It waits for the edits queued before it, never for
-   * those a held key goes on making. The place is looked up only then, as the view is by then: its rows moved on while it waited. As
-   * many rows are read beside it as those edits move them (the service is that far behind, so about as many come while it
-   * reads), or each read would end a few rows short of the place.
-   */
-  function fetchInOrder(first: number, end: number, focus: readonly [number, number]): Promise<FastDocViewBlock[]> {
-    const span: InFlightSpan = { start: first, end, documentId: summary.value!.documentId, reply: null! }
-    span.reply = options.inEditOrder!(async () => {
-      const documentId = summary.value?.documentId      // (a save queued before gave the copy a new id)
-      if (!documentId || unmappedFrom !== Infinity) return []
-      const inFileSpans: [number, number][] = []
-      const beside = Math.min(FAST_DOC_VIEW_READ_AHEAD_BLOCKS, Math.abs(localDelta))
-      const from = Math.max(drawnFrom, span.start - (localDelta > 0 ? beside : 0)), to = span.end + (localDelta < 0 ? beside : 0)
-      for (let index = from; index < Math.min(to, blockCount.value); index++) {
-        const at = cache.has(index) ? -1 : inFile(index), last = inFileSpans.at(-1)
-        if (at < 0) continue
-        if (last && last[1] === at) last[1]++
-        else inFileSpans.push([at, at + 1])
-      }
-      const fetched = (await Promise.all(inFileSpans.map(([start, spanEnd]) => inPieces(start, spanEnd, (from, count) => blocksOf(documentId, from, count))))).flat()
-      if (summary.value?.documentId !== documentId) return []
-      const blocks = fetched.map((block) => withIndex(block, inView(block.index))).filter((block) => block.index >= 0)
-      storeFetched(blocks, focus)
-      return blocks
-    })
-    return whileInFlight(span)
+    return replies
   }
 
   const isDrawingHeld = (index: number) => cache.has(index) && (options.isBlockHeld?.(index) ?? false)
 
-  /** The indexes of [start, end) `isWanted`, as spans [first, end). */
-  function spansOf(start: number, end: number, isWanted: (index: number) => boolean): [number, number][] {
-    const spans: [number, number][] = []
-    for (let index = start; index < end; index++) {
-      if (!isWanted(index)) continue
-      const last = spans.at(-1)
-      if (last && last[1] === index) last[1]++
-      else spans.push([index, index + 1])
+  /**
+   * Block `index` by the file's numbers, -1 when it is not to be read now: the file has no such block, or an edit drawn here is not in
+   * it. While such edits are on their way a block with nothing to show (a jump, a scroll) is read all the same; one still shown waits
+   * for them (`drawsInFile`), since each makes it old again.
+   */
+  function numberToRead(index: number): number {
+    let number = index
+    if (index >= drawnFrom) {
+      if (cache.has(index) || unmappedFrom !== Infinity) return -1
+      number = inFile(index)
     }
-    return spans
+    return fileEnd?.version === toldVersion && number >= fileEnd.count ? -1 : number
   }
 
-  /** The blocks of [start, end) not had (`spans`): the fetches under way that cover some of them, and the gaps nobody has asked for. */
-  function whatIsMissing(documentId: string, spans: readonly [number, number][]) {
-    const underWay = new Set<InFlightSpan>()
-    const gaps: [number, number][] = []
-    for (const [spanStart, spanEnd] of spans) {
-      let at = spanStart
-      const covering = [...inFlight].filter((span) => span.documentId === documentId && span.start < spanEnd && span.end > spanStart)
-        .sort((first, second) => first.start - second.start)
-      for (const span of covering) {
-        if (span.start > at) gaps.push([at, span.start])
-        underWay.add(span)
+  /**
+   * One round of an ask for the blocks of [start, end) not had: the fetches already under way for some of them (waited for, never
+   * asked again - "there is already a request running, let it finish", documentSemanticTokens.ts) and new ones for the rest.
+   */
+  function askFor(start: number, end: number, isHad: (index: number) => boolean, focus: readonly [number, number]): Promise<void>[] {
+    const spans: [number, number][] = []
+    for (let index = start; index < end; index++) {
+      const number = isHad(index) ? -1 : numberToRead(index), last = spans.at(-1)
+      if (number < 0) continue
+      if (last?.[1] === number) last[1]++
+      else spans.push([number, number + 1])
+    }
+    const asks: Promise<void>[] = []
+    for (const [first, spanEnd] of spans) {
+      let at = first
+      for (const span of [...inFlight].filter((one) => one.start < spanEnd && one.end > first).sort((one, other) => one.start - other.start)) {
+        if (span.start > at) asks.push(...fetchSpan(at, span.start, focus))
+        asks.push(span.reply.catch(() => {}))      // failed: that ask's error; fetched here in the next round
         at = Math.max(at, span.end)
       }
-      if (at < spanEnd) gaps.push([at, spanEnd])
+      if (at < spanEnd) asks.push(...fetchSpan(at, spanEnd, focus))
     }
-    return { underWay, gaps }
+    return asks
   }
 
   const staleFetch = () => new FastDocViewStaleFetchError('FastDocView: document replaced or edited')
 
-  /**
-   * One round of an ask for the blocks `spans`: the fetches already under way for some of them (waited for, never asked again
-   * - one that an edit overtook too: "there is already a request running, let it finish", documentSemanticTokens.ts) and new
-   * ones for the rest. From `drawnFrom` on the file numbers blocks otherwise than the view until it has the edits drawn here:
-   * a block with nothing to show is read in the edit queue (fetchInOrder); one still shown waits for those edits (`waitsForFile`),
-   * since each of them makes it stale again.
-   */
-  function askFor(documentId: string, spans: readonly [number, number][], focus: readonly [number, number]) {
-    const { underWay, gaps } = whatIsMissing(documentId, spans)
-    const asks: Promise<FastDocViewBlock[]>[] = []
-    let waitsForFile = false
-    for (const [first, end] of gaps) {
-      if (first < drawnFrom) asks.push(fetchSpan(documentId, first, Math.min(end, drawnFrom), focus))
-      if (end <= drawnFrom) continue
-      const missing = unmappedFrom === Infinity ? spansOf(Math.max(first, drawnFrom), end, (index) => !cache.has(index) && inFile(index) >= 0) : []
-      for (const [from, to] of missing) asks.push(fetchInOrder(from, to, focus))
-      if (missing.length === 0) waitsForFile = true
-    }
-    return { underWay: [...underWay], asks, waitsForFile }
+  const isEach = (start: number, end: number, is: (index: number) => boolean) => {
+    for (let index = start; index < end; index++) if (!is(index)) return false
+    return true
   }
-
-  /** The last round's fetches came and nothing changed meanwhile: what came is all there is (the service clamps to the blocks it knows). */
-  const NOTHING_ASKED: ReturnType<typeof askFor> = { underWay: [], asks: [], waitsForFile: true }
-
-  const isAnyMissing = (start: number, end: number) => {
-    for (let index = start; index < end; index++) if (!cache.has(index)) return true
-    return false
-  }
+  /** Whether a row of [start, end) has no drawing at all, not even an old one. */
+  const isAnyMissing = (start: number, end: number) => !isEach(start, end, (index) => cache.has(index))
 
   /**
    * The scroller's ask: goes on until its blocks are had as they are now, whatever is edited or saved meanwhile; what an edit
    * overtook is asked for again once its fetch is back. Tells `drawn` as soon as every row has a drawing, an old one too.
    */
   async function bringWindow(ask: WindowAsk) {
-    let exhaustedAt = -1
+    // a block the editor holds would not be stored: read once let go (the editor tells: refetchBlocks)
+    const isHad = (index: number) => cache.isFresh(index) || isDrawingHeld(index)
     while (true) {
-      const documentId = summary.value?.documentId
-      if (!documentId || ask.generation !== openGeneration) throw staleFetch()
+      if (!summary.value || ask.generation !== openGeneration) throw staleFetch()
       const { start } = ask, end = Math.min(ask.end, blockCount.value)
       if (!ask.isDrawn && !isAnyMissing(start, end)) {
         ask.isDrawn = true
         ask.tellDrawn()
       }
       if (ask.isDrawn && ask.isSuperseded) return
-      // a block the editor holds would not be stored: read once let go (the editor tells: refetchBlocks)
-      const wanted = spansOf(start, end, (index) => !cache.isFresh(index) && !isDrawingHeld(index))
-      const { underWay, asks, waitsForFile } = exhaustedAt === changeCount ? NOTHING_ASKED : askFor(documentId, wanted, [start, end])
-      if (underWay.length + asks.length === 0) {
-        if (!waitsForFile || !drawsInFile) return
-        await drawsInFile
-        continue
-      }
-      const before = changeCount
-      await Promise.all([...asks, ...underWay.map((span) => span.reply.catch(() => {}))])      // failed: that ask's error; fetched here in the next round
-      if (underWay.length === 0 && before === changeCount) exhaustedAt = before
+      const asks = askFor(start, end, isHad, [start, end])
+      if (asks.length > 0) await Promise.all(asks)
+      else if (drawsInFile && !isEach(start, end, isHad)) await drawsInFile.promise
+      else return
     }
   }
 
@@ -987,31 +967,18 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    * the editor holds is the file's (the typing not sent yet is not in it); an old drawing is never returned.
    */
   async function readFresh(start: number, end: number): Promise<Map<number, FastDocViewBlock>> {
-    const askedId = summary.value?.documentId
-    const found = new Map<number, FastDocViewBlock>()
-    let overtake = () => {}
-    const overtaken = new Promise<void>((resolve) => { overtake = resolve })
+    const shown = copiesShown, found = new Map<number, FastDocViewBlock>()
+    const { promise: overtaken, resolve: overtake } = signal()
     const reader: Reader = { start, end, found, isOvertaken: false, overtaken, overtake }
-    const take = (blocks: FastDocViewBlock[]) => {
-      if (!reader.isOvertaken) for (const block of blocks) if (block.index >= start && block.index < end) found.set(block.index, block)
-    }
     readers.add(reader)
     try {
-      let exhaustedAt = -1
       while (true) {
-        if (!askedId || reader.isOvertaken || summary.value?.documentId !== askedId) throw staleFetch()
+        if (reader.isOvertaken || shown !== copiesShown) throw staleFetch()
         for (let index = start; index < end; index++) if (!found.has(index) && cache.isFresh(index)) found.set(index, cache.get(index)!)
         if (found.size === end - start) return found
-        const { underWay, asks, waitsForFile } = exhaustedAt === changeCount ? NOTHING_ASKED : askFor(askedId, spansOf(start, end, (index) => !found.has(index)), [start, end])
-        if (underWay.length + asks.length === 0) {
-          if (!waitsForFile || !drawsInFile) return found
-          await Promise.race([drawsInFile, overtaken])
-          continue
-        }
-        const before = changeCount
-        const answered = Promise.all([...asks.map((ask) => ask.then(take)), ...underWay.map((span) => span.reply.then(take, () => {}))])
-        await Promise.race([answered, overtaken])
-        if (underWay.length === 0 && before === changeCount) exhaustedAt = before
+        const asks = askFor(start, end, (index) => found.has(index), [start, end])
+        if (asks.length === 0 && !drawsInFile) return found
+        await Promise.race([asks.length > 0 ? Promise.all(asks) : drawsInFile!.promise, overtaken])
       }
     } finally {
       readers.delete(reader)
@@ -1044,10 +1011,9 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
 
   /** Fetches the blocks of [start, end) not had, without waiting. Best effort - a failure is logged and the scroller's own ask retries. */
   function readAheadOver(start: number, end: number, focus: readonly [number, number]) {
-    const documentId = summary.value?.documentId
-    if (!documentId) return
-    for (const [first, gapEnd] of whatIsMissing(documentId, cache.missingSpans(Math.max(0, start), Math.min(end, blockCount.value, drawnFrom))).gaps)
-      fetchSpan(documentId, first, gapEnd, focus).catch((error: unknown) => {
+    if (!summary.value) return
+    for (const ask of askFor(Math.max(0, start), Math.min(end, blockCount.value), (index) => cache.isFresh(index), focus))
+      ask.catch((error: unknown) => {
         // best effort: a file changed on disk is no failure here - the scroller's own ask reopens it
         if (isFastDocViewSourceChangedError(error)) console.warn(`[useFastDocViewDocument: read-ahead] ${error instanceof Error ? error.message : String(error)}`)
         else logged('useFastDocViewDocument: read-ahead')(error)
@@ -1061,17 +1027,31 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    * asks for getVisibleRangesPlusViewportAboveBelow.
    */
   function readAhead(ask: WindowAsk) {
-    if (ask.isAfterChange) void readAheadAfterEdits(ensuredVersion).catch(logged('useFastDocViewDocument: read-ahead'))
+    if (ask.isAfterChange) readAheadOnceEditsRest()
     else if (ask.isGoingBack) readAheadOver(ask.start - FAST_DOC_VIEW_READ_AHEAD_BLOCKS, ask.start, [ask.start, ask.end])
     else readAheadOver(ask.end, ask.end + FAST_DOC_VIEW_READ_AHEAD_BLOCKS, [ask.start, ask.end])
   }
-  const readAheadAfterEdits = useDebounceFn((version: number) => {
-    // changed again: the ask that change made comes here once it ended
-    if (version !== contentVersion.value + refetchVersion.value) return
+  function readAheadBothSides() {
     const start = lastEnsureStart, end = lastEnsureEnd
     readAheadOver(start - FAST_DOC_VIEW_READ_AHEAD_BLOCKS, start, [start, end])
     readAheadOver(end, end + FAST_DOC_VIEW_READ_AHEAD_BLOCKS, [start, end])
-  }, READ_AHEAD_AFTER_EDIT_MS)
+  }
+  let stopRestTimer = () => {}
+  function readAheadOnceEditsRest() {
+    stopRestTimer()
+    const clock = options.hostWindow?.() ?? window, version = ensuredVersion
+    // changed again by then: the ask that change made comes here once it ended
+    const timer = clock.setTimeout(() => { if (version === contentVersion.value + refetchVersion.value) readAheadBothSides() }, READ_AHEAD_AFTER_EDIT_MS)
+    stopRestTimer = () => clock.clearTimeout(timer)
+  }
+  /**
+   * While edits go on (a held key) that rest does not come, and each one brings a row into the window: once fewer than half of the
+   * rows beyond it have a drawing they are read, before the window reaches them.
+   */
+  function keepRowsBeyondDrawn(start: number, end: number) {
+    const half = FAST_DOC_VIEW_READ_AHEAD_BLOCKS / 2
+    if (isAnyMissing(Math.max(0, start - half), start) || isAnyMissing(end, Math.min(end + half, blockCount.value))) readAheadBothSides()
+  }
 
   /**
    * The scroller's row source: resolves once every row of [start, end) has a drawing, rejects when it cannot be had. A row
@@ -1104,6 +1084,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     ask.start = start
     ask.end = end
     ask.isAfterChange ||= isAfterChange
+    if (draws.length > 0 || (isAfterChange && hasDrawings)) keepRowsBeyondDrawn(start, end)
     return ask.drawn
   }
 
@@ -1147,6 +1128,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       return
     }
     if (!needsReopen) {
+      fileEnd = null
       refetchVersion.value++
       return
     }
@@ -1240,6 +1222,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     stopFollowingCopy?.()
     stopFollowingCopy = null
     summary.value = null
+    stopRestTimer()
+    forgetReplies(0)
     allDrawsSettled()      // an ask waiting for them ends
     headings.value = []
     weights.value = null
@@ -1292,6 +1276,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     ownEditsCameBackWhole: () => ownEditsCameBackWhole,
     /** Enters / joins drawn here whose change has not come back (the live test reads it). */
     unacknowledgedDraws: () => draws.length,
+    /** Test builds: the file is of `version` now, changed behind the page's back - told that it changed, not what. */
+    noteUntoldChange: (version: number) => fileChanged({ version, first: 0, oldLast: -1, newLast: -1, oldFrom: 0 }),
     /** For tests and diagnostics: the asks not ended and the fetches under way. */
     asksUnderWay: () => windowAsks.filter((ask) => ask.isRunning).length + readers.size + inFlight.size,
     refetchBlocks,

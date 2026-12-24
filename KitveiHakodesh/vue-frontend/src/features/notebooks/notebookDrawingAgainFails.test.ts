@@ -2,10 +2,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
-/** The service: 300 paragraphs; `failing`: the actions it refuses now. */
+/** The service: 300 paragraphs; `failing`: the actions it refuses now; `breaks`: a split is made, then fails; blocks from `hangsFrom` on are never answered. */
 const service = vi.hoisted(() => ({
-  texts: [] as string[], failing: new Set<string>(), asked: [] as [number, number][],
-  counted() { return { documentId: 'one', blockCount: this.texts.length, knownBlockCount: this.texts.length, isIndexComplete: true, isRightToLeft: true, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0 } },
+  texts: [] as string[], version: 0, failing: new Set<string>(), breaks: false, hangsFrom: Infinity, saves: 0, asked: [] as [number, number][],
+  counted() { return { documentId: 'one', blockCount: this.texts.length, knownBlockCount: this.texts.length, isIndexComplete: true, isRightToLeft: true, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0, version: this.version } },
 }))
 vi.mock('@/webview-host/fastDocViewApi', async (original) => ({
   ...await original<object>(),
@@ -15,7 +15,8 @@ vi.mock('@/webview-host/fastDocViewApi', async (original) => ({
     weights: async () => new Int32Array(service.texts.length),
     blocks: async (_id: string, first: number, count: number) => {
       service.asked.push([first, count])
-      return service.texts.slice(first, first + count).map((text, i) => ({ index: first + i, kind: 'paragraph', html: `<p>${text}</p>`, notes: [] }))
+      if (first >= service.hangsFrom) return new Promise(() => {})
+      return { version: service.version, blocks: service.texts.slice(first, first + count).map((text, i) => ({ index: first + i, kind: 'paragraph', html: `<p>${text}</p>`, notes: [] })) }
     },
   },
 }))
@@ -25,8 +26,16 @@ vi.mock('@/webview-host/notebooksApi', async (original) => ({
   fastDocViewParagraphLooks: async () => null, fastDocViewQuickStyles: async () => null,
   fastDocViewEdit: async (_id: string, action: { action: string; block: number; offset: number }) => {
     if (service.failing.has(action.action)) throw new Error(`${action.action} failed`)
-    if (action.action === 'split') service.texts.splice(action.block, 1, service.texts[action.block]!.slice(0, action.offset), service.texts[action.block]!.slice(action.offset))
-    return { blockCount: service.texts.length, caretBlock: -1, hasEdits: false, canUndo: false, canRedo: false, recovered: false, droppedEdits: false, unformattedRuns: 0, skippedTables: 0 }
+    if (action.action === 'split') {
+      service.version++
+      service.texts.splice(action.block, 1, service.texts[action.block]!.slice(0, action.offset), service.texts[action.block]!.slice(action.offset))
+      if (service.breaks) throw new Error('split broke')
+    }
+    return { blockCount: service.texts.length, version: service.version, caretBlock: -1, hasEdits: action.action === 'split', canUndo: false, canRedo: false, recovered: false, droppedEdits: false, unformattedRuns: 0, skippedTables: 0 }
+  },
+  fastDocViewSaveEdits: async () => {
+    service.saves++
+    return { summary: { ...service.counted(), documentId: `saved-${service.saves}` }, changedOutside: false, cannotOverwrite: false, historyKept: true }
   },
 }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: false }) }))
@@ -44,21 +53,25 @@ beforeEach(() => {
   scope = effectScope()
   service.texts = Array.from({ length: 300 }, (_, i) => `p${i}`)
   service.failing.clear()
-  service.asked.length = 0
+  service.breaks = false
+  service.hangsFrom = Infinity
+  service.asked.length = service.version = service.saves = 0
 })
 afterEach(() => { scope.stop(); document.body.innerHTML = '' })
 
-it('an Enter the service fails and the drawing again after it fails too: the reader sees the error, no ask waits for ever, "try again" draws the file', async () => {
-  const wait = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms))
+const wait = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** The notebook open in an editor, the caret in block 4. `pressEnter(drawn)`: an Enter there; `drawn` runs once it is drawn, before the file has it. */
+async function openedEditor() {
   const notebook = scope.run(() => useNotebookDocument())!
   await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath: 'C:/again.docx' })
   const session = {
     filePath: 'C:/again.docx', edit: notebook.edit, drawLocally: notebook.drawLocally, paragraphText: notebook.paragraphText, knownText: notebook.knownText,
     save: notebook.save, noteTyped: notebook.noteTyped, isLocked: () => false, reloadAll: notebook.reloadAll, recoverCopy: notebook.recover, selectionText: notebook.selectionText,
-    paragraphLooks: notebook.paragraphLooks, quickStyles: notebook.quickStyles, editHistory: notebook.editHistory, settled: notebook.settled, inEditOrder: notebook.inEditOrder,
+    paragraphLooks: notebook.paragraphLooks, quickStyles: notebook.quickStyles, editHistory: notebook.editHistory, settled: notebook.settled,
     attachEditor: notebook.attachDrawer,
   } as unknown as FastDocViewEditingSession
-  const view = scope.run(() => useFastDocViewDocument({ api: fastDocViewApi, inEditOrder: session.inEditOrder, recoverCopy: session.recoverCopy }))!
+  const view = scope.run(() => useFastDocViewDocument({ api: fastDocViewApi, recoverCopy: session.recoverCopy }))!
   await view.open('C:/again.docx')
   await view.ensureBlocks(0, 20)
   const host = document.createElement('div')
@@ -78,24 +91,33 @@ it('an Enter the service fails and the drawing again after it fails too: the rea
   getSelection()!.collapse(text, 1)
   document.dispatchEvent(new Event('selectionchange'))
   await notebook.paragraphText(4)
+  const pressEnter = (drawn: () => void) => {
+    const event = new InputEvent('beforeinput', { inputType: 'insertParagraph', bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'getTargetRanges', { value: () => [{ startContainer: text, startOffset: 1, endContainer: text, endOffset: 1, collapsed: true }] })
+    const stop = view.onSpliced(() => { stop(); queueMicrotask(drawn) })
+    host.dispatchEvent(event)
+  }
+  return { notebook, view, pressEnter }
+}
 
+it('an Enter the service fails and the drawing again after it fails too: the reader sees the error, no ask waits for ever, "try again" draws the file', async () => {
+  const { notebook, view, pressEnter } = await openedEditor()
   service.failing.add('split').add('flush')
   service.asked.length = 0
-  const event = new InputEvent('beforeinput', { inputType: 'insertParagraph', bubbles: true, cancelable: true })
-  Object.defineProperty(event, 'getTargetRanges', { value: () => [{ startContainer: text, startOffset: 1, endContainer: text, endOffset: 1, collapsed: true }] })
   let there = 'not drawn'
-  const stop = view.onSpliced((first, oldLast, newLast) => {
-    stop()
-    there = `${first} ${oldLast} ${newLast}: waits`          // the Enter drawn at once: asked for right then
-    queueMicrotask(() => { void view.ensureBlocks(200, 220).then(() => { there = 'had' }, () => { there = 'failed' }) })
+  pressEnter(() => {
+    there = 'waits'          // the Enter drawn at once: asked for right then
+    void view.ensureBlocks(200, 220).then(() => { there = 'had' }, () => { there = 'failed' })
   })
-  host.dispatchEvent(event)
   await wait(100)
   expect(there).toBe('had')
   expect(view.unacknowledgedDraws()).toBe(0)
   expect(view.asksUnderWay()).toBe(0)
   expect(String(view.readError.value)).toContain('flush failed')
   expect(view.blockCount.value).toBe(300)          // the file has no such paragraph
+  expect(view.isBlockFresh(200)).toBe(false)          // drawn one row down: the scroller asks for its window again (refetchVersion)
+  await view.ensureBlocks(200, 220)
+  await wait()
   expect(view.blockAt(200)?.html).toBe('<p>p200</p>')
 
   await view.retryRead()          // still failing: still told
@@ -110,5 +132,32 @@ it('an Enter the service fails and the drawing again after it fails too: the rea
   await wait()
   expect(view.asksUnderWay()).toBe(0)
   expect(view.blockAt(4)?.html).toBe('<p>p4</p>')
+  await notebook.close()
+})
+
+it('a read of blocks that is never answered holds back neither the next edit nor the save', async () => {
+  const { notebook, view, pressEnter } = await openedEditor()
+  service.hangsFrom = 150
+  pressEnter(() => { void view.ensureBlocks(200, 220).catch(() => {}) })          // a jump while the Enter is on its way
+  await wait(50)
+  expect(service.asked.some(([first]) => first >= 150)).toBe(true)
+  const inTime = <T>(work: Promise<T>) => Promise.race([work, wait(1000).then(() => { throw new Error('held back') })])
+  await inTime(notebook.edit({ action: 'split', block: 10, offset: 1 }))
+  expect(service.texts).toHaveLength(302)
+  await inTime(notebook.save())
+  expect(service.saves).toBe(1)
+  await notebook.close()
+})
+
+it('an edit that fails after the service made it: the view is told, and shows what the file holds', async () => {
+  const { notebook, view } = await openedEditor()
+  service.breaks = true
+  await expect(notebook.edit({ action: 'split', block: 30, offset: 1 })).rejects.toThrow('split broke')
+  expect(view.blockCount.value).toBe(301)
+  await view.ensureBlocks(20, 40)
+  await wait()
+  expect(view.blockAt(31)?.html).toBe('<p>30</p>')
+  expect(view.asksUnderWay()).toBe(0)
+  service.breaks = false
   await notebook.close()
 })
