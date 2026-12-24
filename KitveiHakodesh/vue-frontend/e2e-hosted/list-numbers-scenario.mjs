@@ -76,12 +76,23 @@ export async function runListNumbers({ page, check, waitFor, root, log }) {
           window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p })
         }, file)
         await waitFor('the text', async () => ((await state())?.blockCount ?? 0) > 0, 90_000)
-        await waitFor('the index', async () => (await state()).isIndexComplete, 120_000)
+        await waitFor('the index', async () => (await state())?.isIndexComplete, 120_000)
+        await inView()
+      }
+      const inView = async () => {
         await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), view === 'pages')
         if (view === 'pages') await waitFor('pages', () => page.evaluate(() => !!document.querySelector('.paged-page')), 60_000)
       }
       await open()
       await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+      // the file is closed and opened again for editing: no state meanwhile
+      await waitFor('the document open for editing', async () => {
+        const now = await state()
+        return now?.isIndexComplete && now.blockCount > ITEMS && now.editorIdle === true
+      }, 60_000)
+      await page.locator('[contenteditable="true"] [data-fast-doc-view-text-root]:visible').first().waitFor({ timeout: 60_000 })
+      await inView()
+      // the items and the block of the section's properties after them
       const count = (await state()).blockCount
       if (before === 'the end seen before') { await jump(ITEMS - 1); await settled() }
       await jump(0)
@@ -90,7 +101,7 @@ export async function runListNumbers({ page, check, waitFor, root, log }) {
       await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
       await page.keyboard.press('End')
       await page.keyboard.press('Enter')
-      await waitFor('the new item', async () => (await state()).blockCount === count + 1, 15_000)
+      await waitFor('the new item', async () => (await state())?.blockCount === count + 1, 15_000)
       const notes = []
       await jump(ITEMS)
       notes.push(`at once ${words(await items())}`)
