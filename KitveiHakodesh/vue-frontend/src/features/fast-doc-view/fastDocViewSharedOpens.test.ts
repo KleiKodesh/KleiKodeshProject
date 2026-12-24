@@ -170,7 +170,7 @@ describe('fastDocViewSharedOpens', () => {
     expect(asked()).toEqual([first! + 1, first! + 1])
     await vi.advanceTimersByTimeAsync(300)
     expect(asked()).toEqual([first! + 2, first! + 2])
-    // a read that failed is still due: the next letter asks again
+    // a read that failed is asked again by itself, and that is all
     headings.mockRejectedValueOnce(new Error('the service did not answer'))
     editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 4 })
     await vi.advanceTimersByTimeAsync(1000)
@@ -397,6 +397,32 @@ describe('fastDocViewSharedOpens', () => {
     expect(sharedOpenHolders(fullApi, 'saved-1')).toBe(2)
     scope.stop()
     await editor.release()
+  })
+
+  it('an outline that failed to the end is tried as often again in the next document', async () => {
+    vi.useFakeTimers()
+    try {
+      const { api, opened } = fakeApi()
+      let asked = 0
+      const fullApi = {
+        ...api,
+        open: async (path: string) => { opened.push(path); return summaryOf(`doc-${opened.length}`, { isIndexComplete: true }) },
+        headings: async () => { asked++; throw new Error('not now') },
+        weights: async () => new Int32Array(10),
+      } as unknown as FastDocViewApi
+      const scope = effectScope()
+      const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
+      await view.open('C:/x.docx')
+      await vi.runAllTimersAsync()
+      const tries = asked
+      expect(tries).toBeGreaterThan(1)
+      await view.open('C:/y.docx')
+      await vi.runAllTimersAsync()
+      expect(asked).toBe(tries * 2)
+      scope.stop()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a save during the scan before the open is shown is followed: the new id is scanned and shown', async () => {

@@ -11,7 +11,11 @@ import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
 
 let scope: EffectScope | null = null
 afterEach(() => { scope?.stop(); scope = null; document.body.innerHTML = ''; vi.restoreAllMocks() })
-const told = () => new Promise((resolve) => setTimeout(resolve, 20))
+/** The caret move just made is told (after the listeners there are now), and what follows it has had its time. */
+const told = async () => {
+  await new Promise<void>((resolve) => document.addEventListener('selectionchange', () => resolve(), { once: true }))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+}
 
 /** Two pages; each block drawn on the pages named, its text shown on the last of them only. */
 function pages(...blocks: number[][]): HTMLElement {
@@ -49,8 +53,17 @@ describe('a caret move in the Pages view', () => {
   it('in the hidden part of a block cut over two pages: goes to the copy that shows it', async () => {
     const host = pages([0], [0, 1])
     opened(host)
+    // The page's own move of the caret is told by an event of its own: waited for, else the next test hears it. (On the window in
+    // capture: it sees where the caret is before the page moves it.)
+    const landed = new Promise<void>((resolve) => {
+      window.addEventListener('selectionchange', function heard() {
+        if (getSelection()!.anchorNode !== text(host, 1, 1)) return
+        window.removeEventListener('selectionchange', heard, { capture: true })
+        resolve()
+      }, { capture: true })
+    })
     getSelection()!.collapse(text(host, 1), 2)
-    await told()
+    await landed
     expect(getSelection()!.anchorNode).toBe(text(host, 1, 1))
     expect(getSelection()!.anchorOffset).toBe(2)
   })

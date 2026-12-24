@@ -453,7 +453,7 @@ function toggleCheckbox(item: ContextMenuCheckboxItem) {
 }
 
 // Esc closes what is open, the submenu first. On the document in capture: before the page's own Esc (close the search,
-// the panel). The ribbon's menus take the key earlier, on the window (useRibbonMenu). Pressed inside the menu (a row's field,
+// the panel). The ribbon's menus hand it over earlier, from the window (useRibbonMenu). Pressed inside the menu (a row's field,
 // a form's list): the row has it first, the menu when it comes up unhandled. An IME's own Esc is the IME's.
 const isInMenu = (event: KeyboardEvent) => !!menuRef.value?.contains(event.target as Node | null)
 useEventListener(hostWindow.document, 'keydown', (event: KeyboardEvent) => { if (!isInMenu(event)) onEscape(event) }, { capture: true })
@@ -467,7 +467,7 @@ function onEscape(event: KeyboardEvent): void {
   else hide()
 }
 
-defineExpose({ show, showAtPosition, hide, isOpen: () => visible.value })
+defineExpose({ show, showAtPosition, hide, onEscape, isOpen: () => visible.value })
 </script>
 
 <template>
