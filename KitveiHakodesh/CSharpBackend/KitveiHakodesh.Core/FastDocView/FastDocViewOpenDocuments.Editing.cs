@@ -658,18 +658,18 @@ public sealed partial class FastDocViewOpenDocuments
 
     /// <summary>
     /// Runs one edit action under the copy's lock and counts it in the copy's version when it changed the copy: every action does but a
-    /// flush, a start that brought nothing back, an undo or redo with nothing to take, and an edit refused (nothing is made then). One
+    /// flush, a revert (it drops the journal, then closes the copy: the blocks stay as they are), a start that brought nothing back, an undo or redo with nothing to take, and an edit refused (nothing is made then). One
     /// that failed otherwise may have changed the copy before it did, so it counts: the page asks what the file holds now.
     /// </summary>
     private FastDocViewEditResult UseCounted(FastDocViewEditArgs args, Func<IWordWindowedDocument, FastDocViewEditResult> edit) =>
         Use(args.DocumentId, document =>
         {
             int version = _versions.GetValueOrDefault(args.DocumentId);
-            bool isChanged = args.Action != "flush";
+            bool isChanged = args.Action is not ("flush" or "revert");
             try
             {
                 FastDocViewEditResult edited = edit(document);
-                isChanged = args.Action switch { "flush" => false, "start" => edited.Recovered, "undo" or "redo" => edited.BlocksChanged is { Length: > 0 }, _ => true };
+                isChanged = args.Action switch { "flush" or "revert" => false, "start" => edited.Recovered, "undo" or "redo" => edited.BlocksChanged is { Length: > 0 }, _ => true };
                 edited.Version = isChanged ? version + 1 : version;
                 return edited;
             }

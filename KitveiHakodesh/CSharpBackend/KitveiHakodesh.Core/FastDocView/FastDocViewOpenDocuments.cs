@@ -157,7 +157,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
                     notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Provisional = note.IsProvisional });
                 blocks.Add(new FastDocViewBlock { Index = block.BlockIndex, Kind = BlockKindName(block.Kind), Html = block.Html, Notes = notes, Provisional = block.IsProvisional });
             }
-            return new FastDocViewBlocks { Version = _versions.GetValueOrDefault(documentId), Blocks = blocks };
+            return new FastDocViewBlocks { Version = _versions.GetValueOrDefault(documentId), BlockCount = document.BlockCount, Blocks = blocks };
         });
 
     /// <summary>Notes [first, first + count) of the document's note references (body order) - the notes pane's own

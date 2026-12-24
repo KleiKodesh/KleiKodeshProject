@@ -111,6 +111,8 @@ public sealed class FastDocViewBlocks
     /// <summary>How many changes this open copy had when the blocks were read (VS Code: ITextModel.getVersionId): the blocks hold exactly
     /// the edits whose <see cref="FastDocViewEditResult.Version"/> is no higher.</summary>
     public int Version { get; set; }
+    /// <summary>How many blocks the document had then (the ones known so far while its index builds).</summary>
+    public int BlockCount { get; set; }
     public List<FastDocViewBlock> Blocks { get; set; } = [];
 }
 

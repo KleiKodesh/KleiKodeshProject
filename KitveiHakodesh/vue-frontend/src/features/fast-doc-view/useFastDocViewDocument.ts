@@ -93,7 +93,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    */
   type WindowAsk = {
     start: number; end: number; isRunning: boolean; generation: number; isGoingBack: boolean
-    /** Asked because blocks changed, not because the reader moved. */
+    /** Asked because blocks changed, or with edits drawn here on their way to the file: the rows beyond it are keepRowsBeyondDrawn's, then the rest timer's. */
     isAfterChange: boolean
     /** A later ask has its rows too: it stops at its next step. */
     isSuperseded: boolean
@@ -837,9 +837,26 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   }
 
   /**
+   * Resolves once the file was told to be of the reply's version. Its notice is on the way, unless the edit failed after it was made and
+   * its owner could not learn what it left, or somebody else made it. So once the owner has told all it will tell, the reply is the
+   * notice: the file is another one from here on, as many blocks long as it says, for every view of the copy.
+   */
+  async function whenTold({ version, blockCount }: FastDocViewBlocks): Promise<void> {
+    const held = copy, shown = copiesShown
+    if (!held || toldVersion >= version) return
+    let isAllTold = false
+    const allTold = held.changesTold().then(() => { isAllTold = true })
+    while (shown === copiesShown && toldVersion < version && !isAllTold) await Promise.race([versionTold.promise, allTold])
+    if (shown !== copiesShown || toldVersion >= version) return
+    const change = { kind: 'all', version, blockCount } as const
+    held.noteContentChanged(change)
+    followContentChange(held, change)
+  }
+
+  /**
    * One request, by the file's numbers. Every block it brings that is still there is kept: one a change reached meanwhile only where
-   * nothing is drawn, to be read again. A reply that holds an edit not told yet waits for its notice: until then nobody knows where
-   * that edit put the blocks (`_requestRange` drops such a reply; here the edit is already made, so its notice is on the way).
+   * nothing is drawn, to be read again. A reply that holds an edit not told yet waits for it (whenTold): until then nobody knows where
+   * that edit put the blocks (`_requestRange` drops such a reply; here the edit is already made).
    */
   async function fetchBlocks(start: number, count: number, focus: readonly [number, number]): Promise<void> {
     const { documentId } = summary.value!, shown = copiesShown, wasIndexComplete = isIndexComplete.value
@@ -855,7 +872,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     } finally {
       endFetch()
     }
-    while (shown === copiesShown && toldVersion < reply.version) await versionTold.promise
+    if (shown === copiesShown) await whenTold(reply)
     if (shown !== copiesShown) return
     if (reply.blocks.length < count) fileEnd = { version: reply.version, count: start + reply.blocks.length }
     const kept: FastDocViewBlock[] = [], old: number[] = []
@@ -1022,7 +1039,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
 
   /**
    * An ask ended: the blocks beyond it, in the reader's direction, so the next extension of the window finds them cached and a
-   * fast scroll never waits on a round trip. After an edit both sides of the last window (it made blocks there old too), once
+   * fast scroll never waits on a round trip. After an edit, or with one drawn here not in the file yet, both sides of the last window (it made blocks there old too), once
    * the edits rest, not on each: viewportSemanticTokens.ts, onDidChangeModelContent schedules `_tokenizeViewportNow`, which
    * asks for getVisibleRangesPlusViewportAboveBelow.
    */
@@ -1078,7 +1095,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       for (const one of windowAsks) if (one !== ask && one.isDrawn) one.isSuperseded = true
     }
     if (!ask) {
-      ask = beginWindowAsk(start, end, isGoingBack, isAfterChange)
+      ask = beginWindowAsk(start, end, isGoingBack, isAfterChange || draws.length > 0)
       void runWindowAsk(ask)
     }
     ask.start = start
@@ -1276,8 +1293,14 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     ownEditsCameBackWhole: () => ownEditsCameBackWhole,
     /** Enters / joins drawn here whose change has not come back (the live test reads it). */
     unacknowledgedDraws: () => draws.length,
-    /** Test builds: the file is of `version` now, changed behind the page's back - told that it changed, not what. */
-    noteUntoldChange: (version: number) => fileChanged({ version, first: 0, oldLast: -1, newLast: -1, oldFrom: 0 }),
+    /**
+     * Test builds: the file is of `version` now, changed behind the page's back. Told that it changed, not what: untold, the next read
+     * (whenTold) or edit (useNotebookDocument.ts applyEdit) would find a change missed and draw everything again.
+     */
+    noteUntoldChange: (version: number) => {
+      copy?.noteContentChanged({ kind: 'blocks', version, first: 0, oldLast: -1, newLast: -1 })
+      fileChanged({ version, first: 0, oldLast: -1, newLast: -1, oldFrom: 0 })
+    },
     /** For tests and diagnostics: the asks not ended and the fetches under way. */
     asksUnderWay: () => windowAsks.filter((ask) => ask.isRunning).length + readers.size + inFlight.size,
     refetchBlocks,

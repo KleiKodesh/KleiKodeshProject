@@ -192,7 +192,7 @@ public static class FastDocViewNotebookStartCheck
         {
             FastDocViewBlocks read = documents.Blocks(opened.DocumentId, startCount - 10, 100);
             replies++;
-            if (read.Blocks.Count != 10 + read.Version - start) wrongReplies++;
+            if (read.Blocks.Count != 10 + read.Version - start || read.BlockCount != startCount + read.Version - start) wrongReplies++;
         }
         editing.Wait();
         Expect(wrongReplies == 0 && Version() == start + 50, $"{replies} reads beside 50 Enters: each holds the edits of its version ({wrongReplies} do not)");
@@ -217,6 +217,7 @@ public static class FastDocViewNotebookStartCheck
             // closed with an edit only in the journal: opened again it is version 0, and what "start" brings back is one change
             if (saved?.Summary is { } unclosed)
             {
+                documents.Edit(new FastDocViewEditArgs { DocumentId = unclosed.DocumentId, Action = "start" });      // as the notebook does after a save: the journal goes on
                 documents.Edit(new FastDocViewEditArgs { DocumentId = unclosed.DocumentId, Action = "split", Block = 1, Offset = 1 });
                 documents.Edit(new FastDocViewEditArgs { DocumentId = unclosed.DocumentId, Action = "flush" });
                 documents.Close(unclosed.DocumentId);

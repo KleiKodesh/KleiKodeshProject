@@ -33,6 +33,8 @@ interface SharedOpen {
   /** The openId the service's open runs under (the one `cancelOpen` must name). */
   creatorOpenId: string
   retired: boolean
+  /** What the holder that edits the copy said by `tellsChanges`; none edits it: nothing to wait for. */
+  changesTold: () => Promise<void>
 }
 
 /**
@@ -66,6 +68,10 @@ export interface SharedOpenHandle {
   onRetired(listener: () => void): () => void
   /** This holder changed the copy's content: kept in its summary (the block count) and told to every other holder. */
   noteContentChanged(change: FastDocViewContentChange): void
+  /** This holder edits the copy: `changesTold` resolves once every change asked for by then was made and told, or has failed. */
+  tellsChanges(changesTold: () => Promise<void>): void
+  /** Resolves once whoever edits the copy has told every change made by now that it will tell. */
+  changesTold(): Promise<void>
   /** A scan step's state: kept in the copy's summary (counts only grow, newer sections win). Returns the merged summary. */
   noteScanState(state: FastDocViewScanState): FastDocViewSummary
   /** The heading count the complete index knows (the open reply's may be partial). */
@@ -171,6 +177,14 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
     for (const other of [...this.entry.handles]) if (other !== this) other.tellContentChanged(change)
   }
 
+  tellsChanges(changesTold: () => Promise<void>): void {
+    if (!this.released) this.entry.changesTold = changesTold
+  }
+
+  changesTold(): Promise<void> {
+    return this.entry.changesTold()
+  }
+
   noteScanState(state: FastDocViewScanState): FastDocViewSummary {
     if (!this.released) this.entry.summary = summaryWithScanState(this.entry.summary!, state)
     return this.entry.summary!
@@ -223,6 +237,7 @@ export function acquireSharedOpen(api: FastDocViewApi, path: string, openId: str
   if (!entry) {
     const created: SharedOpen = {
       key, opened: null!, summary: null, holders: 0, handles: new Set(), openIds: new Set(), creatorOpenId: openId, retired: false,
+      changesTold: () => Promise.resolve(),
     }
     created.opened = api.open(path, openId).then(
       (summary) => {

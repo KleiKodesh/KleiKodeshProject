@@ -44,7 +44,7 @@ function fakeApi(total: number) {
       }
       const result: FastDocViewBlock[] = []
       for (let index = first; index < Math.min(first + count, total); index++) result.push(block(index))
-      return { version: 0, blocks: result }
+      return { version: 0, blockCount: total, blocks: result }
     },
     headings: async () => [
       { blockIndex: 0, level: 1, text: 'a' },
@@ -471,7 +471,7 @@ describe('a landing while another reader reads far away', () => {
     const { api } = fakeApi(total)
     api.blocks = async (_documentId, first, count) => {
       await new Promise((resolve) => setTimeout(resolve, 5))
-      return { version: 0, blocks: Array.from({ length: count }, (_, i) => block(first + i)) }
+      return { version: 0, blockCount: 50_000, blocks: Array.from({ length: count }, (_, i) => block(first + i)) }
     }
     let mounted: [number, number] = [0, 0]
     const scope = effectScope()
@@ -508,7 +508,7 @@ describe('a landing while another reader reads far away', () => {
       if (how === 'never') return new Promise(() => {})
       await new Promise((resolve) => setTimeout(resolve, 5))
       if (how === 'fails') throw new Error('transient')
-      return { version: 0, blocks: Array.from({ length: count }, (_, i) => block(first + i)) }
+      return { version: 0, blockCount: 50_000, blocks: Array.from({ length: count }, (_, i) => block(first + i)) }
     }
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const scope = effectScope()

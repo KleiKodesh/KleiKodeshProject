@@ -16,7 +16,7 @@ vi.mock('@/webview-host/fastDocViewApi', async (original) => ({
     blocks: async (_id: string, first: number, count: number) => {
       service.asked.push([first, count])
       if (first >= service.hangsFrom) return new Promise(() => {})
-      return { version: service.version, blocks: service.texts.slice(first, first + count).map((text, i) => ({ index: first + i, kind: 'paragraph', html: `<p>${text}</p>`, notes: [] })) }
+      return { version: service.version, blockCount: service.texts.length, blocks: service.texts.slice(first, first + count).map((text, i) => ({ index: first + i, kind: 'paragraph', html: `<p>${text}</p>`, notes: [] })) }
     },
   },
 }))
@@ -149,15 +149,37 @@ it('a read of blocks that is never answered holds back neither the next edit nor
   await notebook.close()
 })
 
-it('an edit that fails after the service made it: the view is told, and shows what the file holds', async () => {
+for (const isKnown of [true, false])
+  it(`an edit that fails after the service made it${isKnown ? '' : ', and asking what it left fails too'}: the view shows what the file holds`, async () => {
+    const { notebook, view } = await openedEditor()
+    service.breaks = true
+    if (!isKnown) service.failing.add('flush')
+    await expect(notebook.edit({ action: 'split', block: 30, offset: 1 })).rejects.toThrow('split broke')
+    await view.ensureBlocks(20, 40)          // the scroller's, as refetchVersion tells it
+    await wait()
+    expect(view.blockCount.value).toBe(301)
+    await view.ensureBlocks(20, 40)
+    await wait()
+    expect(view.blockAt(31)?.html).toBe('<p>30</p>')
+    expect(view.asksUnderWay()).toBe(0)
+    service.breaks = false
+    service.failing.clear()
+    await notebook.close()
+  })
+
+it('an edit that failed after the service made it and was never told: the next edit draws the view whole, not by its own blocks', async () => {
   const { notebook, view } = await openedEditor()
+  await view.ensureBlocks(20, 40)
   service.breaks = true
+  service.failing.add('flush')
   await expect(notebook.edit({ action: 'split', block: 30, offset: 1 })).rejects.toThrow('split broke')
-  expect(view.blockCount.value).toBe(301)
+  service.breaks = false
+  service.failing.clear()
+  await notebook.edit({ action: 'split', block: 100, offset: 1 })
+  expect(view.blockCount.value).toBe(302)
   await view.ensureBlocks(20, 40)
   await wait()
   expect(view.blockAt(31)?.html).toBe('<p>30</p>')
-  expect(view.asksUnderWay()).toBe(0)
-  service.breaks = false
+  expect(view.blockAt(35)?.html).toBe('<p>p34</p>')
   await notebook.close()
 })

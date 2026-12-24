@@ -16,10 +16,12 @@ const SHOWN_WITHIN_MS = 1_000
 /** The asks have ended once none ran for this long (the rows beyond the window are read once the edits rest: useFastDocViewDocument.ts READ_AHEAD_AFTER_EDIT_MS). */
 const QUIET_MS = 500
 /**
- * The most requests for blocks a window may make for the held key: its rows once for each Enter that got into the file and once after the last
- * (one ask of a place runs at a time, and fits one request), and the rows beyond them, one request a side, once the edits rest.
+ * The most requests for blocks a window may make for the held key. Its rows once for each Enter that got into the file and once after the last
+ * (one ask of a place runs at a time, and fits one request); the rows beyond them, one request a side, once the edits rest; and each time
+ * the view, following the caret down by a row of `rowPx` a press, mounts more rows (at least 1,200 px of them at once, or 40 rows:
+ * useWindowedScrollerWindow.ts MIN_EDGE_PX, EXTEND_ROWS), those rows and the ones after them.
  */
-const MOST_REQUESTS = HELD_PRESSES + 1 + 2
+const mostRequests = (rowPx) => HELD_PRESSES + 1 + 2 + 2 * Math.ceil(HELD_PRESSES / Math.min(40, Math.ceil(1200 / rowPx)))
 /** Every page of the document laid out (as command-speed-scenario.mjs waits). */
 const LAID_OUT_WITHIN_MS = 240_000
 /** A frame: how much slower than Monaco's a time may be and still be the same to the eye. */
@@ -108,6 +110,7 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
         const hook = await page.evaluateHandle((n) => (n === 2 ? window.__firstHook : window.__fastDocViewTest), windows)
         const now = () => hook.evaluate((one) => one.state())
         const { blockCount } = await now()
+        const rowPx = await text.evaluate((row) => (row.closest('[data-index], .paged-block[data-block]') ?? row).getBoundingClientRect().height)
         await text.click()
         await page.keyboard.press('Control+Home')
         await page.keyboard.press('End')
@@ -155,7 +158,8 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
         if (written > IN_FILE_WITHIN_MS) problems.push(`the last press in the file only after ${written} ms`)
         // a block is old again only when an Enter gets into the file, and one ask of a place runs: never asked for more often than the key was pressed
         held.forEach(({ mostOfOneBlock }, at) => { if (mostOfOneBlock > HELD_PRESSES) problems.push(`a block asked for ${mostOfOneBlock} times by window ${at + 1}`) })
-        held.forEach(({ requests }, at) => { if (requests > MOST_REQUESTS) problems.push(`${requests} requests by window ${at + 1}, at most ${MOST_REQUESTS} meant`) })
+        const most = mostRequests(rowPx)
+        held.forEach(({ requests }, at) => { if (requests > most) problems.push(`${requests} requests by window ${at + 1}, at most ${most} meant (rows of ${Math.round(rowPx)} px)`) })
         // and once more at least, after the last one: what is shown is the file's
         if (held.some(({ requests }) => requests === 0)) problems.push('a window read nothing after the edits')
         if (shown > SHOWN_WITHIN_MS) problems.push(`the middle only after ${shown} ms`)

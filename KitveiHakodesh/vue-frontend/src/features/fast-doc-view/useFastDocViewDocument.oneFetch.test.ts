@@ -34,7 +34,7 @@ function fileOf(paragraphs: number, ms: { blocks: number; edit: number }) {
     blocks: async (id: string, first: number, count: number) => {
       asked.push({ id, first, count })
       most = Math.max(most, ++running)
-      const reply = await inTurn(ms.blocks, () => id !== `doc-${opens}` ? null : { version, blocks: texts.slice(first, first + count).map((html, i) => ({ index: first + i, kind: 'paragraph', html, notes: [] })) })
+      const reply = await inTurn(ms.blocks, () => id !== `doc-${opens}` ? null : { version, blockCount: texts.length, blocks: texts.slice(first, first + count).map((html, i) => ({ index: first + i, kind: 'paragraph', html, notes: [] })) })
       running--
       if (!reply) throw new Error(`[${FAST_DOC_VIEW_SOURCE_CHANGED}] no such document`)          // a save gave it a new id
       return reply
@@ -52,6 +52,8 @@ const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
   queue = run.catch(() => {})
   return run
 }
+/** useNotebookDocument `settled`: the edits queued by now are made and told. */
+const settledEdits = () => enqueue(async () => {})
 
 /** A view of the file with a scroller's window: asked for again whenever the view says so (WindowedScroller refreshRows). */
 async function viewOf(api: FastDocViewApi, window: { start: number; end: number }, isBlockHeld?: (index: number) => boolean) {
@@ -106,6 +108,7 @@ describe('one fetch of a place at a time', () => {
       const file = fileOf(paragraphs, { blocks, edit: 3 })
       const { view, scope, failed, settled } = await viewOf(file.api, { start: 0, end: 87 })
       const editor = await acquireSharedOpen(file.api, 'C:/x.docx', 'editor')
+      editor.tellsChanges(settledEdits)
       await settled()
       await vi.advanceTimersByTimeAsync(500)
       file.forget()
@@ -137,17 +140,17 @@ describe('one fetch of a place at a time', () => {
   type Edit = FastDocViewContentChange extends infer Change ? Change extends unknown ? Omit<Change, 'version'> : never : never
   /**
    * A view whose fetches the test answers itself: `asked[k]` = [first, count], `answer(k, error?, version?)`: as read when asked, or at
-   * `version`. `tell(edit)`: an edit made and told at once.
+   * `version` with `blockCount` blocks. `tell(edit)`: an edit made and told at once; `allTold()`: whoever edits has told all it will tell.
    */
   async function answeredByHand(isBlockHeld?: (index: number) => boolean, hostWindow?: () => Window) {
-    const asked: [number, number][] = [], replies: ((error?: Error, version?: number) => void)[] = []
+    const asked: [number, number][] = [], replies: ((error?: Error, version?: number, blockCount?: number) => void)[] = []
     let opens = 0, version = 0
     const api = {
       ...fileOf(1000, { blocks: 0, edit: 0 }).api,
       open: async () => ({ documentId: `doc-${++opens}`, blockCount: 1000, knownBlockCount: 1000, isIndexComplete: true, isRightToLeft: true, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0, version }),
       blocks: (_id: string, first: number, count: number) => new Promise((resolve, reject) => {
         const turn = asked.push([first, count]), readAt = version
-        replies.push((error, version = readAt) => error ? reject(error) : resolve({ version, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `ask ${turn}: ${first + i}`, notes: [] })) }))
+        replies.push((error, version = readAt, blockCount = 1000) => error ? reject(error) : resolve({ version, blockCount, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `ask ${turn}: ${first + i}`, notes: [] })) }))
       }),
     } as unknown as FastDocViewApi
     const scope = effectScope()
@@ -155,8 +158,10 @@ describe('one fetch of a place at a time', () => {
     await view.open('C:/x.docx')
     const editor = await acquireSharedOpen(api, 'C:/x.docx', 'editor')
     const turn = () => vi.advanceTimersByTimeAsync(1)
+    let allTold = () => {}
+    editor.tellsChanges(() => new Promise<void>((resolve) => { allTold = resolve }))
     const tell = (edit: Edit) => editor.noteContentChanged({ ...edit, version: ++version } as FastDocViewContentChange)
-    return { view, editor, tell, asked, opens: () => opens, answer: async (k: number, error?: Error, version?: number) => { replies[k]!(error, version); await turn() }, turn, done: async () => { scope.stop(); await editor.release() } }
+    return { view, editor, tell, allTold: () => allTold(), asked, opens: () => opens, answer: async (k: number, error?: Error, version?: number, blockCount?: number) => { replies[k]!(error, version, blockCount); await turn() }, turn, done: async () => { scope.stop(); await editor.release() } }
   }
   const SPLIT = [{ kind: 'paragraph', html: 'a' }, { kind: 'paragraph', html: 'b' }]
   const inPlace = (block: number): Edit => ({ kind: 'blocks', first: block, oldLast: block, newLast: block })
@@ -214,6 +219,22 @@ describe('one fetch of a place at a time', () => {
       expect(view.blockAt(579)?.html).toMatch(/: 579$/)
       await done()
     })
+
+  it('a reply that holds an edit nobody tells: once its owner has told all it will tell, the reply tells it, to every view', async () => {
+    const { view, editor, allTold, asked, answer, turn, done } = await answeredByHand()
+    const ask = view.ensureBlocks(0, 80)
+    await turn()
+    await answer(0, undefined, 1, 990)
+    expect(view.blockAt(0)).toBeUndefined()          // its notice may still come
+    allTold()
+    await turn()
+    await ask
+    expect(view.blockCount.value).toBe(990)
+    expect(editor.summary).toMatchObject({ version: 1, blockCount: 990 })
+    expect(shown(view, 0, 80)).toEqual(Array.from({ length: 80 }, (_, i) => `ask 1: ${i}`))
+    expect(asked.filter(([first]) => first < 80)).toEqual([[0, 80]])
+    await done()
+  })
 
   it('a reply read before another holder\'s change that was told since: moved with it, what it changed asked for again', async () => {
     const { view, tell, asked, answer, turn, done } = await answeredByHand()
@@ -275,6 +296,7 @@ describe('one fetch of a place at a time', () => {
       file.api.blocks = (...asked) => isDown ? Promise.reject(new Error('the disk')) : blocks(...asked)
       const { view, scope, settled } = await viewOf(file.api, { start: 80, end: 100 })
       const editor = await acquireSharedOpen(file.api, 'C:/x.docx', 'editor')
+      editor.tellsChanges(settledEdits)
       const end = file.texts.splice(90)
       await settled()
       await vi.advanceTimersByTimeAsync(500)
@@ -312,7 +334,7 @@ describe('one fetch of a place at a time', () => {
       file.api.blocks = (_id, first, count) => {
         asked.push([first, count])
         const provisional = !isComplete
-        return after(20, { version: 0, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `${provisional ? 'early' : 'final'} ${first + i}`, notes: [], provisional })) })
+        return after(20, { version: 0, blockCount: 1000, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `${provisional ? 'early' : 'final'} ${first + i}`, notes: [], provisional })) })
       }
       const window = { start: 0, end: 80 }
       const { view, scope, ask, settled } = await viewOf(file.api, window)
@@ -353,6 +375,7 @@ describe('one fetch of a place at a time', () => {
       const window = { start: 1000, end: 1087 }
       const { view, scope, ask, failed, settled } = await viewOf(file.api, window)
       const editor = await acquireSharedOpen(file.api, 'C:/x.docx', 'editor')
+      editor.tellsChanges(settledEdits)
       await settled()
       await vi.advanceTimersByTimeAsync(500)
       file.forget()
@@ -372,9 +395,9 @@ describe('one fetch of a place at a time', () => {
         mostBlank = Math.max(mostBlank, blank)
         if (blank > 0) blankTime += 33
       }
+      expect(`${mostBlank} blank rows at most, for ${blankTime} ms`, `${file.asked.length} asks by the last press`).toBe('0 blank rows at most, for 0 ms')
       await until(queue)
       await settled()
-      expect({ mostBlank, blankTime }).toEqual({ mostBlank: 0, blankTime: 0 })
       // the window once a press and once after the last; the rows beyond it, both sides, once per half read-ahead (50 rows) and at rest
       expect(file.asked.length).toBeLessThanOrEqual(241 + 2 * (Math.ceil(240 / 50) + 1))
       expect(failed()).toBe(0)
@@ -568,6 +591,7 @@ describe('one fetch of a place at a time', () => {
       const window = { start: 0, end: 80 }
       const { view, scope, settled } = await viewOf(file.api, window)
       const editor = await acquireSharedOpen(file.api, 'C:/x.docx', 'editor')
+      editor.tellsChanges(settledEdits)
       await settled()
       for (let press = 0; press < presses; press++) {
         void enter(file, editor, view, press, `n${press}`)
@@ -595,6 +619,7 @@ describe('one fetch of a place at a time', () => {
     const file = fileOf(50_000, { blocks: 40, edit: 45 })          // an edit takes longer than a key repeats: some are always on the way
     const { view, scope, settled } = await viewOf(file.api, { start: 0, end: 80 })
     const editor = await acquireSharedOpen(file.api, 'C:/x.docx', 'editor')
+    editor.tellsChanges(settledEdits)
     await settled()
     file.forget()
     let hadAt = -1, jumpedAt = 0, waiting = 0
@@ -657,6 +682,7 @@ describe('one fetch of a place at a time', () => {
       const file = fileOf(50_000, { blocks, edit: 3 })
       const { view, scope } = await viewOf(file.api, { start: 0, end: 0 })
       const editor = await acquireSharedOpen(file.api, 'C:/x.docx', 'editor')
+      editor.tellsChanges(settledEdits)
       // as pagedView.ts layOutBlocks and pagedLayout.ts planBlocksChanged read: one edit after another, up to 25 tries 40 ms apart, given up once the count changed again
       let numbering = 0, plans: Promise<unknown> = Promise.resolve(), laidOut: string[] = [], failed = 0
       const plan = (isRenumbered: boolean) => {
@@ -701,6 +727,7 @@ describe('one fetch of a place at a time', () => {
       const window = { start: 40, end: 100 }
       const { view, scope, ask, failed, settled } = await viewOf(file.api, window, (index) => index === held)
       const editor = await acquireSharedOpen(file.api, 'C:/x.docx', 'editor')
+      editor.tellsChanges(settledEdits)
       await vi.advanceTimersByTimeAsync(random(30))
       view.onSpliced((first, oldLast, newLast) => { if (held > oldLast) held += newLast - oldLast; else if (held >= first) held = -1 })
       let told = [...file.texts]                                  // the file as last told to the views

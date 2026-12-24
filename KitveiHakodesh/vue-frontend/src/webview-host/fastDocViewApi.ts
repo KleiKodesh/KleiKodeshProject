@@ -161,6 +161,8 @@ export interface FastDocViewBlocks {
    * edits whose version (FastDocViewEditResult.version) is no higher. Each open copy counts its own.
    */
   version: number
+  /** How many blocks the document had then (the ones known so far while its index builds). */
+  blockCount: number
   blocks: FastDocViewBlock[]
 }
 

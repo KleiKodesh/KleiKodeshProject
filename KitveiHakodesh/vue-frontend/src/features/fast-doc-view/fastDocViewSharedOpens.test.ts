@@ -214,7 +214,7 @@ describe('fastDocViewSharedOpens', () => {
       headings: async () => [],
       weights: async () => new Int32Array(10),
       blocks: (_id: string, first: number, count: number) => new Promise((resolve) => pending.push((version) =>
-        resolve({ version, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `v${version} ${first + i}`, notes: [] })) }))),
+        resolve({ version, blockCount: 10 + version, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `v${version} ${first + i}`, notes: [] })) }))),
     } as unknown as FastDocViewApi
     const scope = effectScope()
     const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
@@ -244,7 +244,7 @@ describe('fastDocViewSharedOpens', () => {
       headings: async () => [],
       weights: async () => new Int32Array(10),
       blocks: async (_id: string, first: number, count: number) =>
-        ({ version: 0, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `${version} ${first + i}`, notes: [] })) }),
+        ({ version: 0, blockCount: 10, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `${version} ${first + i}`, notes: [] })) }),
     } as unknown as FastDocViewApi
     let held = -1
     const scope = effectScope()
@@ -279,7 +279,7 @@ describe('fastDocViewSharedOpens', () => {
         headings: async () => [],
         weights: async () => new Int32Array(10),
         blocks: async (_id: string, first: number, count: number) =>
-          ({ version: 0, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `b ${first + i}`, notes: [] })) }),
+          ({ version: 0, blockCount: 10, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `b ${first + i}`, notes: [] })) }),
       } as unknown as FastDocViewApi
       const scope = effectScope()
       const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
@@ -381,7 +381,7 @@ describe('fastDocViewSharedOpens', () => {
       weights: async () => new Int32Array(10),
       blocks: (id: string, first: number, count: number) => id === 'doc-1'
         ? new Promise((_, reject) => { rejectOld = reject })
-        : (askedNew++, Promise.resolve({ version: 0, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'p', html: '', notes: [] })) })),
+        : (askedNew++, Promise.resolve({ version: 0, blockCount: 10, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'p', html: '', notes: [] })) })),
     } as unknown as FastDocViewApi
     const scope = effectScope()
     const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
