@@ -269,9 +269,19 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
       return 'ok'
     }, 60_000)
 
-    // wip/undo-caret turns it on: LibreOffice (unspnd.cxx SwUndoSplitNode::UndoImpl) and VS Code (cursor.ts, beforeCursorState) leave the caret
-    // where the Enter was, ours goes to the paragraph's end
-    await check(`undo redraw: ${view}, an IME right after an Enter was undone`, async () => ({ notChecked: "the caret an undone Enter leaves is wrong yet: the undo step does not hold it" }))
+    // the caret goes where the Enter was: LibreOffice unspnd.cxx SwUndoSplitNode::UndoImpl, VS Code cursor.ts (beforeCursorState)
+    await check(`undo redraw: ${view}, an IME right after an Enter was undone`, async () => {
+      const before = lineText(split)
+      await caretInWord(split)
+      await page.keyboard.press('Enter')
+      await settled()
+      await page.keyboard.press('Control+z')
+      await compose(async (draws, commits) => { await draws('נ'); await page.waitForTimeout(100); await draws('נס'); await commits('נס') })
+      const shown = `${before.slice(0, 4)}נס${before.slice(4)}`
+      await holds(split, shown, 6)
+      must(await textOf(split + 1) === lineText(split + 1), 'the paragraph after changed')
+      return 'ok'
+    }, 60_000)
   }
 
   await check('undo redraw: the file holds what was drawn', async () => {

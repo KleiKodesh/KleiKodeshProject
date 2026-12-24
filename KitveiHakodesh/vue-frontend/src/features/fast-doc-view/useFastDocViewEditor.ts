@@ -1729,25 +1729,13 @@ export function useFastDocViewEditor(options: {
     }
   }
 
-  /** The texts of the mounted rows (as the file has them when known here, else as drawn), to put the caret after what an undo changes. */
-  function mountedTexts(): Map<number, string> {
-    const before = new Map<number, string>()
-    for (const row of host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []) {
-      const element = rowTextRoot(row)
-      if (element) before.set(rowBlock(row), textKnownHere(rowBlock(row)) ?? domText(element))
-    }
-    return before
-  }
-
   function undoOrRedo(redo: boolean, steps = 1): void {
     sentFormats.forget()
     virtual = null
     run(async () => {
-      const before = mountedTexts()      // in its turn: an undo pressed right before this one has changed them since the key press
       const result = await editHere({ action: redo ? 'redo' : 'undo', steps })
-      if (result.caretBlock < 0) return null
-      const text = await textOfCaretBlock(result.caretBlock)
-      return { block: result.caretBlock, offset: text === undefined ? 0 : changeEnd(before.get(result.caretBlock) ?? '', text) }
+      // where the undo step itself keeps it (VS Code editStack.ts SingleModelEditStackElement.undo: beforeCursorState)
+      return result.caretBlock < 0 ? null : { block: result.caretBlock, offset: result.caretOffset ?? 0 }
     })
   }
 
@@ -3809,14 +3797,4 @@ export function useFastDocViewEditor(options: {
         })
       }),
   }
-}
-
-/** Where `after` stops differing from `before`: the end of the text that changed, in `after`. */
-function changeEnd(before: string, after: string): number {
-  let prefix = 0
-  while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix++
-  let suffix = 0
-  while (suffix < before.length - prefix && suffix < after.length - prefix
-         && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++
-  return after.length - suffix
 }

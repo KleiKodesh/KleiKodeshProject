@@ -172,6 +172,10 @@ public static class FastDocViewNotebookStartCheck
         FastDocViewEditResult enters = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo", Steps = 2 });
         Expect(enters.BlockCount == 301 && enters.BlocksChanged is [{ First: 200, OldLast: 201, NewLast: 200 }, { First: 20, OldLast: 21, NewLast: 20 }],
                $"two Enters undone at once: two ranges ({string.Join(" ", enters.BlocksChanged?.Select(one => $"{one.First}-{one.OldLast}>{one.NewLast}") ?? [])})");
+        Expect(enters is { CaretBlock: 20, CaretOffset: 2 }, $"the caret is where the last one undone was ({enters.CaretBlock}, {enters.CaretOffset})");
+        FastDocViewEditResult enterAgain = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "redo" });
+        Expect(enterAgain is { CaretBlock: 21, CaretOffset: 0 }, $"redone, it is at the new paragraph's start ({enterAgain.CaretBlock}, {enterAgain.CaretOffset})");
+        documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
         // the original copied beside the journal takes its time (a slow disk): neither the flush that asked for it nor the save after it waits
         using (var go = new System.Threading.ManualResetEventSlim())
         {

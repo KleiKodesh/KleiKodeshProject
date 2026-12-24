@@ -14,7 +14,7 @@ export interface NotebookFile {
 export interface FastDocViewEditResult {
   blockCount: number
   caretBlock: number
-  /** 'insertTable' / 'table' / 'splitCell': the caret's place in `caretBlock` */
+  /** 'insertTable' / 'table' / 'splitCell' / 'undo' / 'redo': the caret's place in `caretBlock` */
   caretOffset?: number
   hasEdits: boolean
   canUndo: boolean

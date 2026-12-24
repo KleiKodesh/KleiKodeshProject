@@ -19,9 +19,9 @@ afterEach(() => { for (const stop of running.splice(0)) stop() })
 
 /**
  * An editor over a small document whose edits are really made in `file`, its rows drawn from it (never a held one). `undos`: the
- * paragraphs each undo leaves; an undo is answered when the test calls `answer()`. `mountsRows` false: a new row is drawn by `draw()`.
+ * paragraphs each undo leaves and its caret; an undo is answered when the test calls `answer()`. `mountsRows` false: a new row is drawn by `draw()`.
  */
-function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] = []) {
+function setUp(texts: string[], undos: { file: string[]; caretBlock: number; caretOffset: number }[] = []) {
   let file = [...texts]
   const host = document.createElement('div')
   host.contentEditable = 'true'
@@ -66,7 +66,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] 
       count.value = file.length
       splice(undo.caretBlock, undo.caretBlock + Math.max(0, before - file.length), undo.caretBlock + Math.max(0, file.length - before), true)
       draw()
-      return { caretBlock: undo.caretBlock }
+      return { caretBlock: undo.caretBlock, caretOffset: undo.caretOffset }
     }
     if (action.action === 'text') {
       const text = file[action.block]!
@@ -249,7 +249,7 @@ describe('an IME begun before the caret an edit left is drawn', () => {
 
 describe("another view's edit while an IME composes behind an undo", () => {
   it('in the paragraph the word goes in: refused and told, not put at an old offset', async () => {
-    const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1 }])
+    const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1, caretOffset: 2 }])
     t.caretAt(1, 3)
     t.editor.undo()
     t.ime.start()
@@ -264,7 +264,7 @@ describe("another view's edit while an IME composes behind an undo", () => {
   })
 
   it('in another paragraph: the word goes in', async () => {
-    const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1 }])
+    const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1, caretOffset: 2 }])
     t.caretAt(1, 3)
     t.editor.undo()
     t.ime.start()
@@ -280,7 +280,7 @@ describe("another view's edit while an IME composes behind an undo", () => {
 describe('a composition whose node was taken out of the document', () => {
   // as tried in Chromium (2026-12-25): no compositionend; nothing else is told
   const composing = (isInModel: boolean) => {
-    const t = setUp(['אב', isInModel ? 'גדx' : 'גד'], [{ file: ['אב', 'גד'], caretBlock: 1 }])
+    const t = setUp(['אב', isInModel ? 'גדx' : 'גד'], [{ file: ['אב', 'גד'], caretBlock: 1, caretOffset: 2 }])
     t.caretAt(1, isInModel ? 3 : 2)
     if (isInModel) t.editor.undo()
     t.ime.start()
@@ -402,7 +402,7 @@ describe('a composition whose node was taken out of the document', () => {
 
 describe('an edit made at once after an undo', () => {
   it('a paste goes where the undo left the caret', async () => {
-    const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1 }])
+    const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1, caretOffset: 2 }])
     t.caretAt(1, 3)
     t.editor.undo()
     const pasted = t.editor.pasteContent(['קר'])
@@ -414,7 +414,7 @@ describe('an edit made at once after an undo', () => {
   })
 
   it('a note goes where the undo left the caret', async () => {
-    const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1 }])
+    const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1, caretOffset: 2 }])
     t.caretAt(1, 3)
     t.editor.undo()
     const inserted = vi.fn()
@@ -444,8 +444,17 @@ describe('an edit made at once after an undo', () => {
     expect(showToast).toHaveBeenCalledTimes(1)
   })
 
+  it('an undone Enter leaves the caret where it was pressed', async () => {
+    const t = setUp(['אב', 'גד'], [{ file: ['אבגד'], caretBlock: 0, caretOffset: 2 }])
+    t.caretAt(1, 0)
+    t.editor.undo()
+    await t.answer()
+    await t.idle()
+    expect(t.caret()).toEqual({ block: 0, offset: 2 })
+  })
+
   it('a second undo leaves the caret where it changed the text, not where both did', async () => {
-    const t = setUp(['אב', '1x2y3'], [{ file: ['אב', '1x23'], caretBlock: 1 }, { file: ['אב', '123'], caretBlock: 1 }])
+    const t = setUp(['אב', '1x2y3'], [{ file: ['אב', '1x23'], caretBlock: 1, caretOffset: 3 }, { file: ['אב', '123'], caretBlock: 1, caretOffset: 1 }])
     t.caretAt(1, 5)
     t.editor.undo()
     t.editor.undo()
@@ -583,7 +592,7 @@ describe("another view's edit in the paragraph typed in here", () => {
   })
 
   it('while an IME composes behind an undo: the word goes where the undo left the caret', async () => {
-    const t = setUp(['אב', '1234x'], [{ file: ['אב', '1234'], caretBlock: 1 }])
+    const t = setUp(['אב', '1234x'], [{ file: ['אב', '1234'], caretBlock: 1, caretOffset: 4 }])
     t.caretAt(1, 5)
     t.editor.undo()
     t.ime.start()

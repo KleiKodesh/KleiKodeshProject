@@ -874,7 +874,7 @@ public sealed partial class FastDocViewOpenDocuments
                 Console.Error.WriteLine($"[edit-timing] service {args.Action}: no changed blocks told ({(docx.BlockCount != countBefore ? $"paragraphs added or removed: {countBefore} -> {docx.BlockCount}" : args.Action is "undo" or "redo" ? $"the step holds no block list (it changed more than {DocxEditOutcome.MaxChangedBlockRanges} block ranges)" : $"more than {DocxEditOutcome.MaxChangedBlockRanges} changed block ranges")}): the page lays out the whole range");
             return new FastDocViewEditResult
             {
-                BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
+                BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = undone?.Caret.Offset ?? outcome.CaretOffset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
                 ChangedBlocks = told, BlocksChanged = args.Action is "undo" or "redo" ? (undone?.Blocks ?? []).Select(change => new FastDocViewBlocksChange
@@ -947,36 +947,33 @@ public sealed partial class FastDocViewOpenDocuments
 
     private delegate int? UndoStep(out DocxUndoneChange? change);
 
-    /// <summary>Undoes or redoes <paramref name="steps"/> steps, what they changed in <paramref name="undone"/> (null: nothing); the last one's block, -1 when there was none.</summary>
+    /// <summary>Undoes or redoes <paramref name="steps"/> steps, what they changed in <paramref name="undone"/> (null: nothing); the block the last one leaves the caret in, -1 when there was none.</summary>
     private static int StepThrough(DocxWindowedDocument docx, int steps, UndoStep step, out DocxUndoneChange? undone)
     {
         DocxUndoneChange? all = null;
-        int caret = Made() ?? -1;
-        for (int done = 1; done < steps && caret >= 0; done++)
+        bool isMade = Made();
+        for (int done = 1; done < steps && isMade; done++)
         {
-            int? next;
             int countBefore = docx.BlockCount;
             // the steps before are made: the page is told of them, the failure is logged. The step that failed may have changed the body
             // before it did (the index after it could not be made), so the whole document is drawn again
-            try { next = Made(); }
+            try { isMade = Made(); }
             catch (Exception exception)
             {
                 HandledErrorLog.Report("Undoing several steps", exception);
-                var whole = new DocxUndoneChange([new DocxBlocksChange(0, Math.Max(0, countBefore - 1), Math.Max(0, docx.BlockCount - 1)) { IsWhole = true }], []);
-                all = all?.Then(whole) ?? whole;
+                var whole = new DocxUndoneChange([new DocxBlocksChange(0, Math.Max(0, countBefore - 1), Math.Max(0, docx.BlockCount - 1)) { IsWhole = true }], []) { Caret = all!.Caret };      // the caret where the last step made left it
+                all = all.Then(whole);
                 break;
             }
-            if (next is null) break;
-            caret = next.Value;
         }
         undone = all;
-        return caret;
+        return all?.Caret.Block ?? -1;
 
-        int? Made()
+        bool Made()
         {
-            int? block = step(out DocxUndoneChange? change);
+            step(out DocxUndoneChange? change);
             if (change is not null) all = all?.Then(change) ?? change;
-            return block;
+            return change is not null;
         }
     }
 
