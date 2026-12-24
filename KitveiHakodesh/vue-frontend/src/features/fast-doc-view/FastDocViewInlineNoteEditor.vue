@@ -113,6 +113,9 @@ function readLook(note: HTMLElement): void {
   syncMark()
 }
 
+/** The row of a note that runs on beside its label in the pane (an inline box: no ResizeObserver tells of it), else null. */
+const rowOf = (note: HTMLElement) => note.matches('.note-body') && hostWindow.getComputedStyle(note).display === 'inline' ? note.parentElement : null
+
 /** The drawn note's box: of one cut between pages its first part, of one beside its label in the pane the whole row's text. */
 function boxOf(note: HTMLElement): { rect: DOMRect; scale: number } {
   const page = note.closest<HTMLElement>('.paged-page')
@@ -121,7 +124,7 @@ function boxOf(note: HTMLElement): { rect: DOMRect; scale: number } {
     const own = note.getBoundingClientRect(), shown = (note.closest<HTMLElement>('.paged-note-part') ?? note).getBoundingClientRect()
     return { rect: new DOMRect(own.left, shown.top, own.width, shown.height), scale }
   }
-  const row = note.matches('.note-body') && hostWindow.getComputedStyle(note).display === 'inline' ? note.parentElement : null
+  const row = rowOf(note)
   if (row) {
     const rect = row.getBoundingClientRect(), style = hostWindow.getComputedStyle(row)
     const left = Number.parseFloat(style.paddingLeft), top = Number.parseFloat(style.paddingTop)
@@ -140,7 +143,7 @@ function follow(): boolean {
   const drawn = props.drawn()
   const box = drawn && boxOf(drawn.note)
   if (!drawn || !box || box.rect.width === 0) {
-    places.watchForDrawing(drawn?.note)
+    places.watchForDrawing(drawn && (rowOf(drawn.note) ?? drawn.note))
     const now = Date.now()
     missingSince ||= now
     if (now - missingSince > HIDE_AFTER_MS && isDrawn.value) {
@@ -160,7 +163,7 @@ function follow(): boolean {
   isDrawn.value = true
   const { note } = drawn, { rect, scale } = box
   // the note, its view, and what the view scrolls (a picture above it loaded makes that longer)
-  places.watchThese([note, drawn.view, ...drawn.view.children], drawn.view)
+  places.watchThese([rowOf(note) ?? note, drawn.view, ...drawn.view.children], drawn.view)
   // drawn anew, or its size or colours changed in place (the pane's zoom, the theme)
   const style = hostWindow.getComputedStyle(note)
   const looks = `${style.fontSize} ${style.color} ${style.fontFamily} ${hostWindow.getComputedStyle(drawn.view).backgroundColor}`
