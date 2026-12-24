@@ -1,6 +1,6 @@
-# Notebook editor: continue here (paused 2026-12-24, 20:30 Jerusalem)
+# Notebook editor: continue here (state of 2026-12-25, 01:40 Jerusalem)
 
-The user paused all work. Nothing is running: no agent, no GitHub run. Everything is pushed. This file replaces the
+Work goes on in one cloud session. This file replaces the
 "State" and task 1-2 parts of docs/NOTEBOOK-CLOUD-HANDOFF.md; the rules there, in the root CLAUDE.md and in
 KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md (dogma 10-14) stand.
 
@@ -32,25 +32,20 @@ KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md (dogma 10-14) stand.
 - Replies: English, short, plain words, answer first.
 
 ## On master
-App e7ca63049 (interface round, 2026-12-24; branch check 51558786233 green), FastDocView 95d1ec8f, scroller 83f4591.
+App 8a8fc1911 (fonts, 2026-12-25), FastDocView c08470fe, scroller 83f4591.
 Issue #385 is closed and answered.
 
 ## Next steps, in landing order
 Repo of a branch: FDV = FastDocView, app = this repo. "Snapshot" = unfinished work saved at the pause (next section).
-1. FONTS: FDV wip/font-lookup 27ba4e39, app fcedc8ef. READY: QA passed. Golden 51537041945 (ran on 4a8a268f, red only by these): all 849 files compared, 4
-   differ: 403, 429, 474 only stop earlier at the time limit (same starts up to there); 176 (bug59058.docx) also flips
-   between copies of the OLD code (run 51557389082), so not the fonts. Merge newest master, land FDV, then app pin,
-   branch check. PAGED_LAYOUT_VERSION 41.
-2. UNDONE LETTER (text lost, real on master: 51556336948 red): app wip/undo-redraw 7c2980ec redraws right 8 of 8
-   (51556341564, the run itself red for what is left). Left: the next letter lands one place off in Pages view; an IME word composed 10-20 ms after an undo
-   is lost in the continuous view; FastDocViewBlock.test.ts "first is not iterable" (branch check 51556345005); newer
-   unsent letters must not be wiped (unit test). Snapshot app-undo-redraw has work on it.
-3. ONE FETCH: while Enter is held, each stale fetch asks twice; 13,293 asks for one window, the file 70 s behind.
-   Fix after VS Code documentSemanticTokens.ts _fetchDocumentSemanticTokensNow. Branch wip/paused-1224-local-one-fetch
-   (app) plus snapshot oneapp. Not to delay a jump behind an old fetch. Needs: held-Enter live check (plain case), red on master.
-4. SECTION MARK NUMBER: FDV wip/section-mark-number 23f30c3f (a list paragraph that only ends a section has no number).
-   Harness 51558852403 green, read by the coordinator; QA was cut off by the usage limit: do it, then land alone.
-5. JOINED LANDING: FDV wip/land-fidelity-master 5ffcc851, app 13075454 (docx fidelity, notes, page-top fix; layout version
+1. FONTS: DONE, landed 2026-12-25 (FDV c08470fe, app 8a8fc1911; the check of the next master commit, 51686357591, is green).
+2. UNDONE LETTER: app wip/undo-redraw-2 41f9f8499, NOT ready. Live 51685044387 red: Ctrl+Z together with the start of an IME takes
+   back the step before; the review: an idle caret, an Enter, a paste, a queued cut do not follow another view's edit, and a save in the
+   middle of a composed word loses its end. One rule for all of them in the turn of the edit. On top of it, local only until
+   pushed: undo-caret (the undo step keeps the caret; an undone deleted selection is selected again).
+3. ONE FETCH: app wip/one-fetch-2; round 3 (a version in the blocks reply, no read in the edit queue) not pushed yet, two checks red.
+4. SECTION MARK NUMBER: FDV wip/section-mark-number-2 4fe84d72, app 422b1c573: Word's full rule (runs 51682135614, 51682902882,
+   51683550771, 51683317755); second review running, then harness, package save, branch check, live.
+5. JOINED LANDING: FDV wip/land-fidelity-master 5ffcc851 (with the fonts merged: dbe124cc, local), app 13075454 (docx fidelity, notes, page-top fix; layout version
    42, journal version 5). Golden 51555547052 finished red; head / verify / tiny and lost letters NOT yet compared (some files
    still report lost or doubled letters: compare each with base). Then merge fonts, harness, package save, live, branch
    check, QA, record golden, land. Then "top of a page" (snapshot fdv-top) and the line of a section-ending paragraph
@@ -96,6 +91,8 @@ Repo of a branch: FDV = FastDocView, app = this repo. "Snapshot" = unfinished wo
    wip/same-style-land, app wip/home-app), note settings (wip/note-sections), regex replace (wip/regex-replace),
    paste (app wip/paste-fixes), drag (app wip/drag-model), IME (app wip/ime-start), work count (app
    wip/small-change-page), autosave, large pastes, large formatting, pictures, unequal columns,
+   white space of a w:t without xml:space="preserve" (Word drops it, we draw it), a list item whose paragraph mark is deleted (Word
+   gives it no number: 51683317755), an IME over two paragraphs takes out the next row (Chromium; seen in a test page),
    and the rest of Word's Layout and Insert tabs (line numbers, hyphenation, blank page, page numbers, date and time).
 
 Read of all this: a run named green or red was read; anything else is NOT checked.
@@ -112,7 +109,7 @@ Read the diff against its parent before use; never merge one into master.
   local-undo-redraw, local-field-counters and local-format-service are current; the others older, probably superseded.
 
 ## Versions (each landing takes master + 1)
-- DocxEditJournal.FormatVersion: master 3, joined 5. PAGED_LAYOUT_VERSION: master 40, fonts 41, joined 42, Layout 43, top
+- DocxEditJournal.FormatVersion: master 3, joined 5. PAGED_LAYOUT_VERSION: master 41 (fonts), joined 42, Layout 43, top
   of a page 44, section-ending line 45. Index: .docx 33, .doc 18, .rtf 35 on master; section mark number raises all three.
 - Journal bytes and kinds given out: docs/notebook-designs/RULINGS.md.
 
@@ -124,9 +121,7 @@ Read the diff against its parent before use; never merge one into master.
   (page-checks and random-pages only on the Layout and random-check branches: dispatch with that ref). App: branch-check.yml, notebook-live.yml, speed-audit.yml.
 - Speed is compared only inside one run. LibreOffice's install fails now and then: re-run the failed job.
 
-## Open questions to the user (nothing waits on them, except 1)
-1. May the session create a scheduled task that wakes it every 5 hours to restart agents stopped by the usage limit?
-   The permission check refused it once; only the user can allow it.
+## Open questions to the user (nothing waits on them)
 2. A Word file whose table of contents was never filled in: keep showing our own list of headings? (suggested: yes)
 3. May people type inside a table of contents? LibreOffice locks it, Word allows it. (suggested: as Word)
 4. A numbered paragraph at a section's end holding only a line or page break: Word counts it, LibreOffice does not.
