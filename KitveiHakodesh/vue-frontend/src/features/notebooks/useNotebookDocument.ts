@@ -79,7 +79,8 @@ const isFileBusy = (error: unknown) => messageOf(error).includes(FAST_DOC_VIEW_F
 /** 'recovered': a file of the user's own opened with edits an earlier session did not save. */
 /** 'fileBusyNotSaved': a save the user asked for was refused, and none is tried again by itself (AutoSave off). */
 /** 'rescuedEdits': unsaved edits of an earlier session, saved as a separate file (its path told): this file was changed outside since. */
-export type NotebookNotice = 'droppedEdits' | 'rescuedEdits' | 'fileBusy' | 'fileBusyNotSaved' | 'recovered' | 'undoDropped'
+/** 'keptVersion': another version was kept beside the file (its path told): a save cut short, or another program saving just then. */
+export type NotebookNotice = 'droppedEdits' | 'keptVersion' | 'rescuedEdits' | 'fileBusy' | 'fileBusyNotSaved' | 'recovered' | 'undoDropped'
 const JOURNAL_TO_DISK_AFTER_MS = 1000
 /** Typing that never pauses is forced to the disk all the same. */
 const JOURNAL_TO_DISK_AT_MOST_MS = 5000
@@ -116,6 +117,8 @@ interface NotebookView {
 const rescuedPaths = new Map<string, string>()
 /** Files whose unsaved edits could not be made again and were dropped, not told yet: told to the next view when none was left. */
 const droppedEditsPaths = new Set<string>()
+/** Files another version was kept beside (its path), not told yet. */
+const keptVersionPaths = new Map<string, string>()
 
 let nextKey = 0
 const block = (kind: string, html: string): NotebookBlock => ({ kind, html, key: nextKey++ })
@@ -350,7 +353,12 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   /** Told again to a view that comes after, until a user answers; dropped edits once, to a view still there (their journal is gone: never told again). */
   function tellRescued(view: NotebookView | undefined): void {
-    if (path && view && views.has(view) && droppedEditsPaths.delete(path)) view.notify('droppedEdits')
+    if (path && view && views.has(view)) {
+      const kept = keptVersionPaths.get(path)
+      if (droppedEditsPaths.delete(path)) view.notify('droppedEdits')
+      // one banner at a time: beside the dropped edits' it waits for the next view
+      else if (kept) { keptVersionPaths.delete(path); view.notify('keptVersion', kept) }
+    }
     const rescued = path ? rescuedPaths.get(path) : undefined
     if (rescued) view?.notify('rescuedEdits', rescued)
   }
@@ -376,6 +384,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     summary.value = opened.summary
     const started = await fastDocViewEdit(opened.documentId, { action: 'start' })
     if (started.droppedEdits) droppedEditsPaths.add(filePath)
+    if (started.keptVersionPath) keptVersionPaths.set(filePath, started.keptVersionPath)
     if (started.rescuedPath) rescuedPaths.set(filePath, started.rescuedPath)
     tellRescued(firstView())
     // the journal replayed edits: views of the copy that opened before draw them

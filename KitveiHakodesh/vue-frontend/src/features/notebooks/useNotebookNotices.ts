@@ -1,6 +1,7 @@
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
+import { revealFileInFolder } from '@/webview-host/bridge'
 import type { useNotebookDocument } from './useNotebookDocument'
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -26,6 +27,7 @@ export function useNotebookNotices(notebook: ReturnType<typeof useNotebookDocume
   )
   notebook.onNotice((notice, path) => {
     if (notice === 'droppedEdits') showToast(t('notebooks.droppedEdits'), { variant: 'error', duration: 8000 })
+    else if (notice === 'keptVersion') showToast(t('notebooks.keptVersion'), { duration: 10000, onClick: () => { void revealFileInFolder(path!) } })
     else if (notice === 'undoDropped') showToast(t('notebooks.undoDropped'), { variant: 'error', duration: 8000 })
     else if (notice === 'recovered') onRecovered()
     else if (notice === 'rescuedEdits') onRescued(path!)

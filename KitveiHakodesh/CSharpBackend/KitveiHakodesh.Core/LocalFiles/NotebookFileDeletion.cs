@@ -46,9 +46,14 @@ public static class NotebookFileDeletion
                 int error = MoveToRecycleBin(path, out bool aborted);
                 if (File.Exists(path)) return (aborted || error is 1223 or 0x75) ? Cancelled : "The file was not moved to the Recycle Bin (" + error + ").";
             }
-            // what its saves left beside it: nothing of a deleted notebook comes back, and its folder can go
+            // what its saves left beside it: nothing of a deleted notebook comes back, and its folder can go. A version kept for the user goes
+            // where the notebook went; so does an original a save could not delete, for who knows whether it was a good save
             foreach (string left in DocxSetAside.FilesOf(path))
-                try { File.Delete(left); }
+                try
+                {
+                    if (permanent || left.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) File.Delete(left);
+                    else if (MoveToRecycleBin(left, out _) is var error && File.Exists(left)) throw new IOException("not moved to the Recycle Bin (" + error + ")");
+                }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { Console.Error.WriteLine("[Notebooks] left beside a deleted notebook: " + left + ": " + ex.Message); }
             RemoveEmptyFolders(Path.GetDirectoryName(path), folder);
             return null;

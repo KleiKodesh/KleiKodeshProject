@@ -31,24 +31,34 @@ public static class NotebookSetAsideCheck
             File.WriteAllText(path, "the words of " + title);
             return path;
         }
-        static void CutShort(string path) => File.Move(path, DocxSetAside.OriginalPathFor(path));
+        // between the two moves of a save: the original aside, the new version not in yet
+        static void CutShort(string path)
+        {
+            File.Move(path, DocxSetAside.OriginalPathFor(path));
+            File.WriteAllText(Path.ChangeExtension(DocxSetAside.OriginalPathFor(path), ".test.tmp"), "new");
+        }
         bool Holds(string path, string title) => File.Exists(path) && File.ReadAllText(path) == "the words of " + title;
 
-        string one = Make("one"), two = Make("two"), three = Make("three"), kept = Make("kept");
+        string one = Make("one"), two = Make("two"), three = Make("three"), four = Make("four"), kept = Make("kept");
 
         var target = new CountingTarget();
         var backup = new NotebookBackupRun(target, Path.Combine(root, "state.json"));
         NotebookBackupRunResult Pass() => backup.RunAsync(from, "pc", CancellationToken.None).GetAwaiter().GetResult();
-        Expect(Pass().Uploaded == 4, "four notebooks backed up");
+        Expect(Pass().Uploaded == 5, "five notebooks backed up");
         CutShort(one);
         File.Move(two, DocxSetAside.NewPathFor(two));
         File.Delete(three);
+        File.Move(four, DocxSetAside.OriginalPathFor(four));       // a save that finished, its original still beside; then the user deleted the notebook
         NotebookBackupRunResult pass = Pass();
-        Expect(pass.MovedToDeleted == 1 && target.Moved.SequenceEqual(["three.docx"]), "of three missing ones only the deleted one is taken for deleted: " + string.Join(", ", target.Moved));
+        Expect(pass.MovedToDeleted == 2 && target.Moved.Order(StringComparer.Ordinal).SequenceEqual(["four.docx", "three.docx"]), "of four missing ones only the two deleted are taken for deleted: " + string.Join(", ", target.Moved));
 
         NotebookFileResult found = Locate(from, "one", create: true);
         Expect(found.Exists && Holds(one, "one"), "the missing notebook is found with its words, no empty one made");
         Expect(Pass() is { MovedToDeleted: 0, Uploaded: 0 }, "and its backup is still its own");
+
+        Expect(!Locate(from, "four", create: false).Exists && DocxSetAside.KeptOf(four) is { } older && Holds(older, "four"), "deleted after a save that finished: it does not come back, its older version is kept");
+        DocxSetAside.FilesOf(four).ToList().ForEach(File.Delete);
+        File.Delete(DocxSetAside.OriginalPathFor(one).Replace(".fdvold", ".test.tmp"));
 
         CutShort(one);
         NotebooksMoveResult moved = NotebookFiles.MoveTo(new NotebooksMoveArgs { From = from, To = to });
@@ -60,10 +70,25 @@ public static class NotebookSetAsideCheck
             foreach (bool missing in new[] { false, true })
             {
                 string gone = Path.Combine(to, "shelf", (missing ? "one" : "two") + ".docx"), aside = DocxSetAside.OriginalPathFor(gone);
-                if (missing) File.Move(gone, aside); else File.Copy(gone, aside);
+                if (missing) CutShort(gone); else File.Copy(gone, aside);
                 Expect(NotebookFileDeletion.Delete(to, gone, permanent: true) is null && !Locate(to, Path.GetFileNameWithoutExtension(gone), create: false).Exists && !File.Exists(aside),
                        $"deleted (missing under its name: {missing}): does not come back, nothing beside");
             }
+        if (OperatingSystem.IsWindows())
+        {
+            string binned = Locate(to, "binned", create: true).Path, words = "the version kept of it " + Guid.NewGuid();
+            File.WriteAllText(DocxSetAside.OriginalPathFor(binned), words);
+            DocxSetAside.PutBack(binned);
+            string? answer = NotebookFileDeletion.Delete(to, binned, permanent: false);
+            if (answer == NotebookFileDeletion.NoRecycleBin) Console.WriteLine("  not checked: this drive has no Recycle Bin");
+            else
+            {
+                string bin = Path.Combine(Path.GetPathRoot(binned)!, "$Recycle.Bin");
+                bool inBin = Directory.EnumerateFiles(bin, "$R*.fdvkept", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 })
+                                      .Any(file => File.ReadAllText(file) == words);
+                Expect(answer is null && DocxSetAside.FilesOf(binned).Length == 0 && inBin, $"to the Recycle Bin: the version kept beside the notebook is there too ({answer ?? "deleted"}, in the bin: {inBin})");
+            }
+        }
         Expect(Holds(Path.Combine(to, "shelf", "kept.docx"), "kept"), "the other notebook untouched");
         Console.WriteLine(failures == 0 ? "ALL PASSED" : $"{failures} FAILURE(S)");
         return failures == 0 ? 0 : 1;

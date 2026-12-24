@@ -429,6 +429,8 @@ public sealed class FastDocViewEditResult
     public bool DroppedEdits { get; set; }
     /// <summary>"start": unsaved edits of an earlier session whose file was changed outside since were saved as this separate file.</summary>
     public string? RescuedPath { get; set; }
+    /// <summary>"start": the newest other version of the document kept beside it (DocxSetAside's .fdvkept: a save cut short, or another program saving just then); each is told once a run.</summary>
+    public string? KeptVersionPath { get; set; }
     /// <summary>"format": runs left unformatted (inside links, content controls, ...: not formatted yet); the page tells the user.</summary>
     public int UnformattedRuns { get; set; }
     /// <summary>"format": tables in the range, left unformatted (not formatted yet); the page tells the user.</summary>
@@ -568,6 +570,9 @@ public sealed partial class FastDocViewOpenDocuments
     /// </summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> _startGates = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The kept versions the user was told of in this run of the service.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _keptVersionsTold = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Blocks one index step scans under the document's lock: a reader's fetches on a shared copy go between steps.</summary>
     private const int StartScanStepBlocks = 2000;
 
@@ -595,6 +600,7 @@ public sealed partial class FastDocViewOpenDocuments
             FastDocViewEditResult started = ApplyEditAction(args);
             started.RescuedPath = rescued;
             started.DroppedEdits |= unreadable;
+            if (DocxSetAside.KeptOf(path) is { } kept && _keptVersionsTold.TryAdd(kept, true)) started.KeptVersionPath = kept;
             return started;
         }
     }
@@ -695,7 +701,7 @@ public sealed partial class FastDocViewOpenDocuments
                     // the journal may hold only notes kept for an undo, no edit: nothing to tell
                     recovered = state == DocxEditJournalState.Recoverable && docx.HasEdits;
                     // those of another app version are not shown either, but stay beside for the version that reads them
-                    dropped = state is DocxEditJournalState.ChangedOutside or DocxEditJournalState.OtherVersionKept;
+                    dropped = state is DocxEditJournalState.ChangedOutside || docx.KeptOtherVersionsEdits;
                     break;
                 case "revert":
                     docx.DiscardJournal();

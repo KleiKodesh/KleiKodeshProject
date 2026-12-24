@@ -108,12 +108,11 @@ public sealed class NotebookBackupRun(INotebookBackupTarget target, string state
             }
         }
         // missing under its name while a save swaps it, or because one was cut short (it comes back at its next opening): not deleted.
-        // The name itself is asked last: a save may end meanwhile
         var found = files.Select(f => f.RelativePath).Concat(result.Skipped).ToHashSet(StringComparer.Ordinal);
         foreach (string relative in state.Files.Keys.Where(key => !found.Contains(key)))
         {
             string fullPath = Path.Combine(folder, relative);
-            if (File.Exists(DocxSetAside.OriginalPathFor(fullPath)) || File.Exists(DocxSetAside.NewPathFor(fullPath)) || File.Exists(fullPath)) result.Skipped.Add(relative);
+            if (DocxSetAside.IsThereOrComesBack(fullPath)) result.Skipped.Add(relative);
         }
         return files;
     }

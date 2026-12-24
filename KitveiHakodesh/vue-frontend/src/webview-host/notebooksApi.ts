@@ -25,6 +25,8 @@ export interface FastDocViewEditResult {
   droppedEdits: boolean
   /** `start`: unsaved edits of an earlier session were saved as this separate file (the file was changed outside since). */
   rescuedPath?: string | null
+  /** `start`: another version of the document kept beside it (a save cut short, or another program saving just then); told once a run of the service. */
+  keptVersionPath?: string | null
   /** 'format': runs left unformatted (inside links, content controls, ...: not formatted yet); tell the user when > 0 */
   unformattedRuns: number
   /** 'format': tables in the range, left unformatted (not formatted yet); tell the user when > 0 */
