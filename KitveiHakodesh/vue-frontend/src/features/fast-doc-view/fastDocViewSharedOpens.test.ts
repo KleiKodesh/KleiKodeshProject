@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { effectScope } from 'vue'
+import { effectScope, watch } from 'vue'
 import { FAST_DOC_VIEW_SOURCE_CHANGED, type FastDocViewApi, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { acquireSharedOpen, sharedOpenHolders } from './fastDocViewSharedOpens'
 import { useFastDocViewDocument } from './useFastDocViewDocument'
@@ -297,6 +297,82 @@ describe('fastDocViewSharedOpens', () => {
     editor.noteContentChanged({ kind: 'numbers', pairs: [700, 799] })
     expect(laidOut).toEqual([[699, 800, 800, false, true, undefined]])
     scope.stop()
+    await editor.release()
+  })
+
+  it('Enter held while the service answers slowly: one fetch of the window at a time, and in the end the window as the file has it', async () => {
+    const { api, opened } = fakeApi()
+    let asked = 0, running = 0, most = 0, edits = 0
+    const fullApi = {
+      ...api,
+      open: async (path: string) => { opened.push(path); return summaryOf(`doc-${opened.length}`, { isIndexComplete: true, blockCount: 1000, knownBlockCount: 1000 }) },
+      headings: async () => [],
+      weights: async () => new Int32Array(1000),
+      blocks: async (_id: string, first: number, count: number) => {
+        asked++
+        most = Math.max(most, ++running)
+        const drawn = Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `${edits} ${first + i}`, notes: [] }))
+        await new Promise((resolve) => setTimeout(resolve, 12))
+        running--
+        return drawn
+      },
+    } as unknown as FastDocViewApi
+    const scope = effectScope()
+    const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
+    await view.open('C:/x.docx')
+    const editor = await acquireSharedOpen(fullApi, 'C:/x.docx', 'editor')
+    await view.ensureBlocks(0, 87)
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    // the scroller: its window asked for again whenever it is told
+    const asks: Promise<unknown>[] = []
+    let failed = 0
+    const stop = watch(view.refetchVersion, () => { asks.push(view.ensureBlocks(0, 87).catch(() => { failed++ })) })
+    asked = most = 0
+    for (let press = 0; press < 60; press++) {
+      view.drawLocally(press, press, [{ kind: 'paragraph', html: 'a' }, { kind: 'paragraph', html: 'b' }])
+      await new Promise((resolve) => setTimeout(resolve, 3))
+      edits++
+      editor.noteContentChanged({ kind: 'blocks', first: press, oldLast: press, newLast: press + 1, origin: view.origin })
+      await new Promise((resolve) => setTimeout(resolve, 1))
+    }
+    for (let seen = -1; seen !== asks.length;) { seen = asks.length; await Promise.all(asks) }
+    console.log(`60 Enters: ${asks.length} asks of the scroller, ${asked} fetches, at most ${most} at a time`)
+    expect(asked).toBeLessThan(60)
+    expect(most).toBeLessThanOrEqual(2)          // the window's, and one read ahead of it
+    expect(failed).toBe(0)
+    expect(view.blockAt(0)?.html).toBe('60 0')
+    expect(view.blockAt(86)?.html).toBe('60 86')
+    stop()
+    scope.stop()
+    await editor.release()
+  })
+
+  it('blocks asked for while an Enter is not in the file yet: had once it is, not refused (a jump then)', async () => {
+    const { api, opened } = fakeApi()
+    const fullApi = {
+      ...api,
+      open: async (path: string) => { opened.push(path); return summaryOf(`doc-${opened.length}`, { isIndexComplete: true, blockCount: 1000, knownBlockCount: 1000 }) },
+      headings: async () => [],
+      weights: async () => new Int32Array(1000),
+      blocks: async (_id: string, first: number, count: number) => Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `b ${first + i}`, notes: [] })),
+    } as unknown as FastDocViewApi
+    const scope = effectScope()
+    const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
+    await view.open('C:/x.docx')
+    const editor = await acquireSharedOpen(fullApi, 'C:/x.docx', 'editor')
+    await view.ensureBlocks(0, 20)
+    view.drawLocally(4, 4, [{ kind: 'paragraph', html: 'a' }, { kind: 'paragraph', html: 'b' }])
+    const jump = view.ensureBlocks(500, 520)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(view.blockAt(510)).toBeUndefined()
+    editor.noteContentChanged({ kind: 'blocks', first: 4, oldLast: 4, newLast: 5, origin: view.origin })
+    await jump
+    expect(view.blockAt(510)?.html).toBe('b 510')
+    // closed while such an ask waits: it ends
+    view.drawLocally(4, 4, [{ kind: 'paragraph', html: 'a' }, { kind: 'paragraph', html: 'b' }])
+    const waiting = view.ensureBlocks(700, 720)
+    scope.stop()
+    await expect(waiting).rejects.toThrow()
     await editor.release()
   })
 

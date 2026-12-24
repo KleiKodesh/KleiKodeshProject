@@ -534,10 +534,25 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
 
     private T Use<T>(string documentId, Func<IWordWindowedDocument, T> action, [System.Runtime.CompilerServices.CallerMemberName] string asked = "")
     {
-        try { return LogsEditTimings ? _documents.Use(documentId, Timed(action, asked)) : _documents.Use(documentId, action); }
+        bool waits = true;
+        Interlocked.Increment(ref _waitingCalls);
+        void Got()
+        {
+            if (waits) Interlocked.Decrement(ref _waitingCalls);
+            waits = false;
+        }
+        T Run(IWordWindowedDocument document) { Got(); return action(document); }
+        try { return _documents.Use(documentId, LogsEditTimings ? Timed(Run, asked) : Run); }
         catch (WordDocumentClosedException exception) { throw new FastDocViewSourceChangedException(exception.Message); }
         catch (WordDocumentChangedOutsideException exception) { throw new FastDocViewChangedOutsideException(exception.Message); }
+        finally { Got(); }
     }
+
+    // calls that asked for a document and do not have it yet
+    private int _waitingCalls;
+
+    /// <summary>Another call waits for a document: work that can go on later lets it through (the list numbers' counting).</summary>
+    private bool IsDocumentWaitedFor => Volatile.Read(ref _waitingCalls) > 0;
 
     /// <summary>With the timing log on: a request that waited long for the document, or held it long, is told with its name, so a wait has its cause beside it.</summary>
     private static Func<IWordWindowedDocument, T> Timed<T>(Func<IWordWindowedDocument, T> action, string asked)

@@ -139,25 +139,64 @@ describe('the list numbers after an edit are counted on in steps', () => {
     expect(count).not.toHaveBeenCalled()
   })
 
-  it('steps are short right after an edit, longer once no edit came for a moment', async () => {
+  it('an edit does not wait for a step under way; what the step tells is widened by the blocks the edit moved', async () => {
     const notebook = await opened()
-    const quiet: boolean[] = []
-    count.mockImplementation(async (_id: string, isQuiet: boolean) => { quiet.push(isQuiet); await new Promise((resolve) => setTimeout(resolve, 60)); return { changed: [], hasMore: quiet.length < 6 } })
+    let answer = (_: unknown) => {}
+    count.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    count.mockResolvedValue({ changed: [], hasMore: false })
     await notebook.edit({ action: 'undo' })
-    await vi.waitFor(() => expect(quiet).toHaveLength(6), 3000)
-    expect(quiet[0]).toBe(false)
-    expect(quiet.at(-1)).toBe(true)
+    await vi.waitFor(() => expect(count).toHaveBeenCalledTimes(1))
+    edit.mockImplementation(async () => ({ blockCount: 101, hasEdits: true, blocksChanged: [{ first: 5, oldLast: 5, newLast: 6, isWhole: false }], hasNumbersToCount: true }))
+    await notebook.edit({ action: 'redo' })          // answered while the step still runs
+    expect(numbers()).toEqual([])
+    answer({ changed: [20, 29], hasMore: false })
+    await vi.waitFor(() => expect(numbers()).toEqual([[19, 30]]))
+    await vi.waitFor(() => expect(count).toHaveBeenCalledTimes(2))          // the redo's own numbers are still to be counted
     await notebook.close()
   })
 
-  it('a step that fails ends the counting', async () => {
+  it('a save between a step\'s answer and its telling: the blocks are read again all the same', async () => {
+    const notebook = await opened()
+    let answer = (_: unknown) => {}
+    count.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    saveEdits.mockImplementation(async () => { answer({ changed: [50, 99], hasMore: false }); return { summary: { documentId: 'two', blockCount: 100 }, historyKept: true } })
+    edit.mockImplementation(async () => ({ blockCount: 100, hasEdits: true, blocksChanged: [{ first: 40, oldLast: 40, newLast: 40, isWhole: false }], hasNumbersToCount: true }))
+    await notebook.edit({ action: 'undo' })
+    await vi.waitFor(() => expect(count).toHaveBeenCalledTimes(1))
+    await notebook.save()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(numbers()).toEqual([[40, 99]])
+    await notebook.close()
+  })
+
+  it('a view whose drawing fails after the edit: the numbers are counted all the same', async () => {
+    const notebook = await opened()
+    count.mockResolvedValue({ changed: [7, 9], hasMore: false })
+    edit.mockImplementation(async () => ({ blockCount: 100, hasEdits: true, blocksChanged: [{ first: 40, oldLast: 40, newLast: 40, isWhole: false }], hasNumbersToCount: true }))
+    noted.mockImplementationOnce(() => { throw new Error('a view failed') })
+    await expect(notebook.edit({ action: 'undo' })).rejects.toThrow('a view failed')
+    await vi.waitFor(() => expect(numbers()).toEqual([[7, 9]]))
+    await notebook.close()
+  })
+
+  it('a step that fails is asked for once more', async () => {
+    const notebook = await opened()
+    count.mockRejectedValueOnce(new Error('busy'))
+    count.mockResolvedValue({ changed: [7, 9], hasMore: false })
+    await notebook.edit({ action: 'undo' })
+    await vi.waitFor(() => expect(numbers()).toEqual([[7, 9]]), 3000)
+    await notebook.close()
+  })
+
+  it('a step that fails twice ends the counting; the blocks from the edit on are read again', async () => {
     const notebook = await opened()
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     count.mockRejectedValue(new Error('gone'))
     await notebook.edit({ action: 'undo' })
-    await vi.waitFor(() => expect(said).toHaveBeenCalled())
+    await vi.waitFor(() => expect(said).toHaveBeenCalled(), 3000)
     await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(count).toHaveBeenCalledTimes(1)
+    expect(count).toHaveBeenCalledTimes(2)
+    expect(numbers()).toEqual([[0, 99]])
     said.mockRestore()
     await notebook.close()
   })

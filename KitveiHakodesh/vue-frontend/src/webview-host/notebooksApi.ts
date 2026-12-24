@@ -342,11 +342,10 @@ export type FastDocViewEditStepKind = 'Other' | 'Typing' | 'Delete' | 'NewParagr
 /** One undo step: what it did, and for typing the text typed (its start). */
 export interface FastDocViewEditStep { kind: FastDocViewEditStepKind; text: string }
 /**
- * One short step of counting the list numbers on after an edit (`isQuiet`: no edit for a moment, a longer one). `changed`: the blocks whose number changed since the last
- * step, [first, last] pairs ascending; `hasMore`: ask again.
+ * One step of counting the list numbers on after an edit. `changed`: the blocks whose number changed since the last step, [first, last] pairs ascending; `hasMore`: ask again.
  */
-export function fastDocViewCountNumbers(documentId: string, isQuiet: boolean): Promise<{ changed: number[]; hasMore: boolean }> {
-  return serviceCall<{ changed: number[]; hasMore: boolean }>('fastDocViewCountNumbers', { documentId, isQuiet })
+export function fastDocViewCountNumbers(documentId: string): Promise<{ changed: number[]; hasMore: boolean }> {
+  return serviceCall<{ changed: number[]; hasMore: boolean }>('fastDocViewCountNumbers', { documentId })
 }
 
 /** The undo and redo lists, the next step first. */

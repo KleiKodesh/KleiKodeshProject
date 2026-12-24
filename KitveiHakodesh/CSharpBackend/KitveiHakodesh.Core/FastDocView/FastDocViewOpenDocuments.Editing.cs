@@ -273,8 +273,6 @@ public sealed class FastDocViewParagraphLooks
 public sealed class FastDocViewCountNumbersArgs
 {
     public string DocumentId { get; set; } = "";
-    /// <summary>No key was pressed for a moment: a longer step.</summary>
-    public bool IsQuiet { get; set; }
 }
 
 /// <summary>fastDocViewCountNumbers: one step of counting the list numbers on after an edit.</summary>
@@ -1004,33 +1002,36 @@ public sealed partial class FastDocViewOpenDocuments
     private const double CountNumbersMs = 4;
 
     /// <summary>
-    /// The same while no key is pressed. Every step is a call from the page, tens of ms there and back while pages are laid out: 50,000 items (about
-    /// 200 ms of counting) took 50 calls and 3.1 s in steps of 4 ms (run 51540014011).
+    /// How long one call counts on, step after step, while no other call waits. Every call is one from the page, tens of ms there and back while pages
+    /// are laid out: 50,000 items (about 200 ms of counting) took 50 calls and 3.1 s with one step each (run 51540014011).
     /// </summary>
-    private const double CountNumbersQuietMs = 24;
+    private const double CountNumbersCallMs = 24;
 
     /// <summary>
     /// Counts the list numbers on after an edit, for a few ms, and tells the blocks whose number changed. The page asks again until none is left, after
     /// the edits that came meanwhile. VS Code: textModelTokens.ts DefaultBackgroundTokenizer._backgroundTokenizeWithDeadline (short steps when idle, the
     /// changed lines told: onDidChangeTokens). LibreOffice: SwNumberTree.cxx Validate, a number counted when it is asked for; the later items' frames
-    /// told by NotifyInvalidChildren and laid out when idle (SwLayIdle).
+    /// told by NotifyInvalidChildren and laid out when idle (SwLayIdle). The document is let go between two steps. An edit made there moves the blocks
+    /// told before it: the page, which sent it, allows for that (useNotebookDocument.ts countNumbers).
     /// </summary>
-    public FastDocViewCountNumbersResult CountNumbers(FastDocViewCountNumbersArgs args) =>
-        Use(args.DocumentId, document =>
+    public FastDocViewCountNumbersResult CountNumbers(FastDocViewCountNumbersArgs args)
+    {
+        var changed = new List<(int FirstBlock, int BlockCount)>();
+        long began = System.Diagnostics.Stopwatch.GetTimestamp();
+        bool more;
+        do more = Use(args.DocumentId, document => document is DocxWindowedDocument docx && docx.FoldListNumbering(CountNumbersMs, changed));
+        while (more && !IsDocumentWaitedFor && System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds < CountNumbersCallMs);
+        changed.Sort((one, other) => one.FirstBlock.CompareTo(other.FirstBlock));
+        // touching and overlapping ranges are one: the page is told ascending pairs
+        var pairs = new List<int>();
+        foreach (var (first, count) in changed)
         {
-            var changed = new List<(int FirstBlock, int BlockCount)>();
-            bool more = document is DocxWindowedDocument docx && docx.FoldListNumbering(args.IsQuiet ? CountNumbersQuietMs : CountNumbersMs, changed);
-            changed.Sort((one, other) => one.FirstBlock.CompareTo(other.FirstBlock));
-            // touching and overlapping ranges are one: the page is told ascending pairs
-            var pairs = new List<int>();
-            foreach (var (first, count) in changed)
-            {
-                int last = first + count - 1;
-                if (pairs.Count > 0 && first <= pairs[pairs.Count - 1] + 1) pairs[pairs.Count - 1] = Math.Max(pairs[pairs.Count - 1], last);
-                else { pairs.Add(first); pairs.Add(last); }
-            }
-            return new FastDocViewCountNumbersResult { Changed = pairs.ToArray(), HasMore = more };
-        });
+            int last = first + count - 1;
+            if (pairs.Count > 0 && first <= pairs[pairs.Count - 1] + 1) pairs[pairs.Count - 1] = Math.Max(pairs[pairs.Count - 1], last);
+            else { pairs.Add(first); pairs.Add(last); }
+        }
+        return new FastDocViewCountNumbersResult { Changed = pairs.ToArray(), HasMore = more };
+    }
 
     /// <summary>Steps the undo list shows at most, as Word's.</summary>
     private const int MaxListedSteps = 100;
