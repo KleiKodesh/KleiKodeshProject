@@ -358,6 +358,11 @@ defineExpose({
   blocksRefetched: (first: number, last: number) => host.value?.blocksRefetched(first, last) ?? Promise.resolve(),
   /** Blocks changed in place, the count kept ([first, last] pairs): only those laid out again, the shown pages now, the rest when idle. */
   blocksChangedInPlace: (pairs: readonly number[]) => host.value?.blocksChangedInPlace(pairs) ?? Promise.resolve(),
+  /** An edit drawn here is in the file now: the blocks from `first` on that read otherwise there are laid out again. */
+  blocksReadAgain: (first: number, isHeld: (block: number) => boolean) => {
+    refreshSoon()                                                  // counted from here: a refresh before this read the file without the edit
+    return host.value?.blocksReadAgain(first, isHeld) ?? Promise.resolve(null)
+  },
   /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. */
   blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string) => {
     if (source && first === 0 && oldLast > 0 && oldLast >= source.knownBlockCount() - 1) isReplacedWhole = true

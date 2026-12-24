@@ -566,6 +566,14 @@ defineExpose({
     shown.onDirtyMeasured ??= dirtyMeasured
     await shown.blocksChangedInPlace(pairs)
   },
+  /** The host's own drawn edit is in the file: the blocks from `first` on that read otherwise there are laid out again (PagedView.blocksReadAgain). */
+  blocksReadAgain: async (first: number, isHeld: (block: number) => boolean) => {
+    const shown = view.value
+    if (!shown) return null
+    layoutSaved = false
+    shown.onDirtyMeasured ??= dirtyMeasured
+    return shown.blocksReadAgain(first, isHeld)
+  },
   /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */
   hostElement: () => host.value,
   state: () => view.value && { ...view.value.state(), idleSteps: view.value.idleSteps },

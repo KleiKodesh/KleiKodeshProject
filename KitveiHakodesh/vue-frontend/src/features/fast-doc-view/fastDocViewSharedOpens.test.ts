@@ -251,6 +251,26 @@ describe('fastDocViewSharedOpens', () => {
       await done()
     })
 
+    it('own draws come back: the views are told where to read again, once the file holds them all', async () => {
+      const { view, notebook, enter, done } = await drawingView()
+      const told: (number | null | undefined)[] = []
+      view.onBlocksChanged((_first, _oldLast, _newLast, _typedHere, _refetchOnly, _changedBlocks, drawnFrom) => told.push(drawnFrom))
+      enter(6)
+      enter(4)
+      expect(told).toEqual([undefined, undefined])      // drawn: laid out now
+      notebook.noteContentChanged({ kind: 'blocks', first: 6, oldLast: 6, newLast: 7, origin: view.origin })
+      expect(told[2]).toBe(null)                        // the file numbers blocks without the second Enter still
+      notebook.noteContentChanged({ kind: 'blocks', first: 4, oldLast: 4, newLast: 5, origin: view.origin })
+      expect(told[3]).toBe(4)                           // the lowest of both
+      enter(8)
+      notebook.noteContentChanged({ kind: 'blocks', first: 8, oldLast: 8, newLast: 9, origin: view.origin })
+      expect(told.slice(4)).toEqual([undefined, 8])     // and none of it carried on
+      // another holder's change is laid out as any, and what comes after it read again
+      notebook.noteContentChanged({ kind: 'blocks', first: 2, oldLast: 2, newLast: 3 })
+      expect(told.slice(6)).toEqual([undefined, 2])
+      await done()
+    })
+
     it('another holder\'s whole change keeps the view\'s own draws', async () => {
       const { view, notebook, enter, done } = await drawingView()
       enter(4)
