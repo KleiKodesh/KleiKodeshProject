@@ -51,7 +51,7 @@ async function setUp(html, pages, mode) {
     }
     const nothing = () => {}
     const session = { filePath: 'x.docx', edit, drawLocally: nothing, paragraphText: async (block) => texts[block], knownText: (block) => texts[block], save: nothing, reloadAll: async () => {}, selectionText: async (block, offset, endBlock, endOffset) => (window.changeAfterEdit && edits.length ? 'changed ' : '') + texts.slice(block, endBlock + 1).map((text, i) => text.slice(i === 0 ? offset : 0, block + i === endBlock ? endOffset : undefined)).join('\n'), noteText: nothing, settled: async () => {}, recoverCopy: nothing, attachEditor: nothing }
-    const fastDocument = { blockAt: (block) => block < html.length ? { kind: 'paragraph', html: html[block] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length), drawLocally: nothing, redrawFromFile: nothing, refetchBlocks: nothing, refetchRange: nothing, onSpliced: () => nothing, onWholeChange: () => nothing, readBlocks: nothing, origin: {}, summary: ref(null) }
+    const fastDocument = { blockAt: (block) => block < html.length ? { kind: 'paragraph', html: html[block] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length), drawLocally: nothing, redrawFromFile: nothing, refetchBlocks: (blocks) => { for (const block of blocks) for (const copy of copies(block)) copy.querySelector('p').textContent = texts[block] }, refetchRange: nothing, onSpliced: () => nothing, onWholeChange: () => nothing, readBlocks: nothing, origin: {}, summary: ref(null) }
     const shows = (copy, offset) => { const at = dom.domPosition(copy, offset); if (!at) return false; const range = document.createRange(); range.setStart(at.node, at.offset); const box = range.getClientRects()[0], area = copy.closest('.paged-page-body').getBoundingClientRect(); return !!box && box.left >= area.left - 2 && box.left <= area.right + 2 && box.top >= area.top - 2 && box.bottom <= area.bottom + 2 }
     effectScope().run(() => useFastDocViewEditor({ session, fastDocument, host: ref(host), blockElement: (block) => copies(block).find((copy) => copy.contains(getSelection().anchorNode)) ?? copies(block)[0] ?? null, copyShowing: (block, offset) => copies(block).find((copy) => shows(copy, offset)) ?? copies(block)[0] ?? null, revealIndex: nothing, scrollToIndex: nothing }))
   }, [html, pages, mode, app])
@@ -70,6 +70,19 @@ for (const [name, [act, text]] of Object.entries(acts)) for (const back of [fals
   await act(); await page.waitForTimeout(400)
   const edits = (await page.evaluate(() => window.edits)).filter((one) => one.action)
   check(`${name}${back ? ', selected backwards' : ''}`, edits.length === 1 && edits[0].offset === from && edits[0].length === to - from && edits[0].text === text && await feet() === 2, JSON.stringify(edits))
+}
+// an IME over two paragraphs and the edge: what is selected is out of sight from its start, one edit at its end
+await setUp([`<p>${WORDS}</p>`, '<p>next one</p>'], [two[0], { h: 120, items: [0, 1], start: { block: 0, offset: 0, y0: 60 } }], 'edit')
+await page.evaluate((a) => window.select([0, 0, a], [1, 1, 4]), from)
+await ime('x')
+{
+  const shown = await page.evaluate(() => [...document.querySelectorAll('.paged-block')].map((copy) => copy.textContent).join('|'))
+  check('an IME over two paragraphs, composing', /^w0 .*w19\sx\|\| one$/.test(shown) && await feet() === 2, shown)
+}
+await cdp.send('Input.insertText', { text: 'xy' }); await page.waitForTimeout(1500)
+{
+  const edits = (await page.evaluate(() => window.edits)).filter((one) => one.action)
+  check('an IME over two paragraphs, done', edits.length === 1 && edits[0].action === 'replace' && edits[0].offset === from && edits[0].endBlock === 1 && edits[0].endOffset === 4 && edits[0].lines.join() === 'xy' && await feet() === 2, JSON.stringify(edits))
 }
 // dragged elsewhere: what is put in is what was taken out, put in first; with Ctrl nothing is taken out
 const drag = async (grabbed, point) => {
