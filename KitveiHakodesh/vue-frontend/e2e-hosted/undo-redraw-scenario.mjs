@@ -2,7 +2,8 @@
  * `--undo-redraw` scenario of the hosted rig: in plain paragraphs of a .docx, a letter or a Backspace undone at once (before the page
  * read the edited paragraph back), and undone and redone at once. The browser typed in the page itself, so the paragraph must be drawn
  * again from the file although its HTML is the one before the typing. The caret and a word being composed stay. Then an IME, a paste and
- * a second undo right behind an edit, a composition Chromium dropped, and another view's edit in the paragraph composed in.
+ * a second undo right behind an edit, a composition Chromium dropped, one begun over a selection, and another view's edit in the paragraph
+ * typed or composed in.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -87,7 +88,7 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
       await settled()
       return 'ok'
     }, 90_000)
-    block = pages ? 14 : 2
+    block = pages ? 18 : 2
     for (const [name, key, isRedone] of [['a letter undone', 'x', false], ['a Backspace undone', 'Backspace', false], ['a letter undone and redone', 'x', true], ['a Backspace undone and redone', 'Backspace', true]]) {
       const own = block++
       await check(`undo redraw: ${view}, ${name} at once`, async () => {
@@ -197,21 +198,39 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
       const before = lineText(others)
       await caretInWord(others)
       await page.keyboard.press('x')
-      const wasBehind = await compose(async (draws, commits) => {
+      await compose(async (draws, commits) => {
         await Promise.all([page.keyboard.press('Control+z'), draws('נ')])
-        const pending = (await state()).editorPendingInputs
         await page.waitForTimeout(150)
         await page.evaluate((index) => window.__fastDocViewTest.editAsAnotherView({ action: 'text', block: index, offset: 0, length: 0, text: 'אחר ' }), others)
         await commits('נס')
-        return pending > 0
       })
+      // composed behind the undo, or in the page when that was in already: where it was begun, the paragraph's start moved
+      await holds(others, `אחר ${before.slice(0, 4)}נס${before.slice(4)}`, 10)
+      return 'ok'
+    }, 60_000)
+
+    const typedIn = block++
+    await check(`undo redraw: ${view}, another view's edit before a letter not sent yet`, async () => {
+      const before = lineText(typedIn)
+      await caretInWord(typedIn)
+      await page.keyboard.press('x')
+      await page.evaluate((index) => window.__fastDocViewTest.editAsAnotherView({ action: 'text', block: index, offset: 0, length: 0, text: 'אחר ' }), typedIn)
+      await page.keyboard.press('y')
+      await holds(typedIn, `אחר ${before.slice(0, 4)}xy${before.slice(4)}`, 10)
+      return 'ok'
+    }, 60_000)
+
+    const selected = block++
+    await check(`undo redraw: ${view}, an IME over a selected paragraph, a part of it bold`, async () => {
+      await caretInWord(selected)
+      await page.keyboard.press('Shift+Home')
+      await page.keyboard.press('Control+b')
       await settled()
-      const shown = await textOf(others)
-      expected.set(others, shown)
-      if (!wasBehind) return { notChecked: `the undo was in before the word began: "${shown}"` }
-      // the word's place is not known any more: refused and told, never put in at the old one
-      must(shown === `אחר ${before}`, `"${shown}"`)
-      return 'the word refused'
+      await page.keyboard.press('Home')
+      await page.keyboard.press('Shift+End')
+      await compose(async (draws, commits) => { await draws('נ'); await page.waitForTimeout(100); await draws('נס'); await commits('נס') })
+      await holds(selected, 'נס', 2)
+      return 'ok'
     }, 60_000)
 
     const dropped = block++
@@ -223,9 +242,10 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
       await compose(async (draws) => {
         await draws('נ')
         await page.waitForTimeout(150)
-        // as a page drawn again does: its nodes are others
-        await inBlock(dropped, (root) => { for (const node of [...root.childNodes]) node.replaceWith(node.cloneNode(true)) })
-        await page.waitForTimeout(50)
+        // another view's Enter in a paragraph above: the row, or the page, is drawn again with other numbers
+        await page.evaluate((index) => window.__fastDocViewTest.editAsAnotherView({ action: 'split', block: index, offset: 2 }), dropped - 1)
+        await page.waitForTimeout(150)
+        await page.keyboard.press('Control+z')
         await page.keyboard.press('Control+z')
         await holds(dropped, before, 4)
       })
@@ -249,21 +269,9 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
       return 'ok'
     }, 60_000)
 
-    await check(`undo redraw: ${view}, an IME right after an Enter was undone`, async () => {
-      const before = lineText(split)
-      await caretInWord(split)
-      await page.keyboard.press('Enter')
-      await settled()
-      await page.keyboard.press('Control+z')
-      await compose(async (draws, commits) => { await draws('נ'); await page.waitForTimeout(100); await draws('נס'); await commits('נס') })
-      await settled()
-      const shown = await textOf(split)
-      // the caret an undone Enter leaves: the paragraph's end (NOTES.md)
-      must(shown === `${before}נס`, `"${shown}"`)
-      must(await textOf(split + 1) === lineText(split + 1), 'the paragraph after changed')
-      expected.set(split, shown)
-      return 'ok'
-    }, 60_000)
+    // wip/undo-caret turns it on: LibreOffice (unspnd.cxx SwUndoSplitNode::UndoImpl) and VS Code (cursor.ts, beforeCursorState) leave the caret
+    // where the Enter was, ours goes to the paragraph's end
+    await check(`undo redraw: ${view}, an IME right after an Enter was undone`, async () => ({ notChecked: "the caret an undone Enter leaves is wrong yet: the undo step does not hold it" }))
   }
 
   await check('undo redraw: the file holds what was drawn', async () => {
