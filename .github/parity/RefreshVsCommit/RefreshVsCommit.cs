@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Text;
 using KitveiHakodesh.Core.SeforimDb;
 using KitveiHakodesh.Core.SeforimDbFullTextSearch;
+using KitveiHakodesh.Core.Settings;
 using Microsoft.Data.Sqlite;
 
 static class RefreshVsCommit
