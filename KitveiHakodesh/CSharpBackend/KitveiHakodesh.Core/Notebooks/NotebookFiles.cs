@@ -57,6 +57,8 @@ public static class NotebookFiles
         // Word opens no file whose full path is MAX_PATH (260) or longer.
         if (path.Length >= MaxPathForWord)
             throw new PathTooLongException($"The notebook's path is {path.Length} characters long; Word opens only paths shorter than {MaxPathForWord}. Choose a notebooks folder closer to the drive's root.");
+        // a notebook missing because a save was cut short comes back first: an empty one made in its place would keep it away for good
+        global::FastDocView.Docx.DocxPackageSave.PutBackSetAside(path);
         if (args.Create && !File.Exists(path))
         {
             Directory.CreateDirectory(directory);
