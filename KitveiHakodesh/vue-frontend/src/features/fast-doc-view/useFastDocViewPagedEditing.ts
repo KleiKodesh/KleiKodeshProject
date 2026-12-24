@@ -93,11 +93,13 @@ export function useFastDocViewPagedEditing(options: {
     if (moving || !root || !selection?.rangeCount || !selection.isCollapsed || !root.contains(selection.anchorNode)) return
     const block = elementOf(selection.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
     if (!block) return
-    const index = Number(block.dataset.block)
-    if (isShown(rectOf(selection.getRangeAt(0)), block)) return
+    // Drawn once (not cut by a page's edge, no table over pages): shown whole, or no other copy to go to. Not measured: that lays the
+    // page out at every key and caret move; one cut by this key is asked about after its layout (below). (VS Code reads the caret's place only in its render: viewCursor.ts _prepareRender.)
+    const copies = copiesOf(Number(block.dataset.block))
+    if (copies.length < 2 || isShown(rectOf(selection.getRangeAt(0)), block)) return
     const offset = domOffset(block, selection.anchorNode!, selection.anchorOffset)
     const text = domText(block)
-    for (const copy of copiesOf(index)) {
+    for (const copy of copies) {
       // only a copy showing the same text (typing not laid out yet is in this copy only: the caret waits for the layout)
       if (copy === block || domText(copy) !== text) continue
       const position = domPosition(copy, offset)
