@@ -345,6 +345,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    */
   function followContentChange(held: SharedOpenHandle, change: FastDocViewContentChange) {
     if (copy !== held || !summary.value) return
+    if (change.kind === 'numbers') { numbersChanged(change.pairs); return }
     contentEpoch++
     // first: the note list starts its refresh before the blocks are fetched again (the Pages view waits for it)
     if (change.notesChanged) {
@@ -434,6 +435,27 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (!drawn || pendingDraws.length > 0 || drawn.length !== change.newLast - change.first + 1 || drawn.some((block, i) => block.index !== change.first + i)) return
     const held = options.isBlockHeld
     cache.store(held ? drawn.filter((block) => !(held(block.index) && cache.has(block.index))) : drawn, [change.first, change.newLast + 1], retainedRanges())
+  }
+
+  /**
+   * List items in `pairs` have other numbers (counted on after an edit, in many short steps): the cached ones are fetched again,
+   * and a fetch of them under way is asked again. A step over blocks neither cached nor asked for has the scroller ask nothing.
+   */
+  function numbersChanged(pairs: readonly number[]) {
+    // blocks this view drew and the file does not have yet (an Enter meanwhile) moved the cache against the file's numbering by this at most
+    const slack = pendingDraws.reduce((sum, one) => sum + Math.abs(one.newLast - one.oldLast), 0)
+    let marked = 0, asked = false
+    const ranges: [number, number][] = []
+    for (let k = 0; k < pairs.length; k += 2) {
+      const first = Math.max(0, pairs[k]! - slack), last = Math.min(blockCount.value - 1, pairs[k + 1]! + slack)
+      if (last < first) continue
+      marked += cache.markStaleRange(first, last)
+      asked ||= [...inFlight].some((span) => span.start <= last && span.end > first)
+      ranges.push([first, last])
+    }
+    if (asked) contentEpoch++
+    if (asked || marked) refetchVersion.value++
+    for (const [first, last] of ranges) blocksChanged(first, last, last, false, true)
   }
 
   /** Editing mode: every block shown is fetched from the file again (a drawn edit failed); the rows keep their drawing meanwhile. */

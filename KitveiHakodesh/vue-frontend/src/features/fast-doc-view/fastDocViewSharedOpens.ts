@@ -55,6 +55,8 @@ export type FastDocViewContentChange =
   | { kind: 'blocks'; isOneOfMany?: boolean; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number | null; renumbered?: readonly number[] | null; changedBlocks?: readonly number[]; drawnBlocks?: readonly FastDocViewBlock[] }
   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
   | { kind: 'all'; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; drawnShift?: number }
+  /** Only the numbers of list items, counted on after an edit, in the blocks of `pairs` ([first, last] ascending): nothing moved, no text changed. */
+  | { kind: 'numbers'; pairs: readonly number[] }
 
 /** One holder's hold on a shared copy. */
 export interface SharedOpenHandle {
@@ -180,7 +182,7 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
   noteContentChanged(change: FastDocViewContentChange): void {
     if (this.released) return
     const current = this.entry.summary!
-    const count = change.kind === 'all' ? change.blockCount : current.blockCount + change.newLast - change.oldLast
+    const count = change.kind === 'numbers' ? current.blockCount : change.kind === 'all' ? change.blockCount : current.blockCount + change.newLast - change.oldLast
     if (count !== current.blockCount) this.entry.summary = { ...current, blockCount: count, knownBlockCount: count }
     for (const other of [...this.entry.handles]) if (other !== this) other.tellContentChanged(change)
   }

@@ -64,9 +64,11 @@ portable, dev). Registry settings and file associations are outside this rule; a
   and say in the reply what was verified in CI and what was not.
 - Cloud sessions, when the task is done: end the reply with one line saying whether the session
   can be archived now (all pushed, CI result known if CI ran) or what still blocks it (user, 2026-12-10).
-- Usage / spend limit stops an agent (user, 2026-12-23): set a reminder for the reset time the limit
-  message names and resume every stopped agent then (SendMessage); if the user says it reset earlier,
-  resume them right away.
+- Usage / spend limit (user, 2026-12-24): the limit stops the coordinator too, so a reminder set after the
+  stop may never be set. While agents or long work run, keep a recurring scheduled task that wakes this
+  session every 5 hours (cron at a non-zero minute, e.g. `25 */5 * * *`); each wake resumes every agent a
+  limit stopped (SendMessage) and continues the work; delete it when the work is done. If the user says
+  the limit reset, resume right away.
 - Separate branch/folder (`../KleiKodeshProject-work/<name>`) only when asked or for multi-day work.
   Others' uncommitted edits in the main tree are NEVER a reason to leave it (agents included): work
   beside them. If they touch a file you must edit, first ask the session that owns them (ListAgents /
