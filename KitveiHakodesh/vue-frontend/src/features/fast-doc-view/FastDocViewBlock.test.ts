@@ -5,8 +5,10 @@ import { createApp, defineComponent, h, nextTick, shallowRef } from 'vue'
 // jsdom has none (the tab spans measure with it)
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
 
+// its exported `then` makes the module's import() a promise that calls it; the shapes play no part here
+vi.mock('./fastDocViewShapeText', () => ({ vFastDocViewShapeText: {} }))
+
 import FastDocViewBlock from './FastDocViewBlock.vue'
-import * as notebookDomText from '@/features/notebooks/notebookDomText'
 import { rootTypedInto } from './fastDocViewTypedRoots'
 
 /** The block mounted, its text element, and what the page gives it: `read` is a read from the file, `moved` a block to be read again that an edit above moved. */
@@ -48,11 +50,28 @@ describe('a block drawn again from the file', () => {
     const root = text()
     typed('abc', { value: false })      // a letter typed and taken back
     await read('<p>abc</p>')
-    const reads = vi.spyOn(notebookDomText, 'domText')
+    const compared = vi.spyOn(DocumentFragment.prototype, 'isEqualNode')
     await read('<p>abc</p>')
     expect(text()).toBe(root)
-    expect(reads).not.toHaveBeenCalled()
-    reads.mockRestore()
+    expect(compared).not.toHaveBeenCalled()
+    compared.mockRestore()
+  })
+
+  it("shows the file's formatting when the letters are the same", async () => {
+    const { text, read } = mounted('<p>a<b>b</b>c</p>')
+    rootTypedInto(text(), () => false)
+    text().innerHTML = '<p>abc</p>'      // the bold letter deleted and typed again in the run before it, then both undone
+    await read('<p>a<b>b</b>c</p>')
+    expect(text().innerHTML).toBe('<p>a<b>b</b>c</p>')
+  })
+
+  it('keeps its elements when the browser only cut a text in two', async () => {
+    const { text, read } = mounted('<p>a<b>b</b>cd</p>')
+    const root = text()
+    rootTypedInto(root, () => false)
+    ;(root.querySelector('p')!.lastChild as Text).splitText(1)
+    await read('<p>a<b>b</b>cd</p>')
+    expect(text()).toBe(root)
   })
 
   it('keeps a letter in the file already while its block is still to be read again', async () => {
