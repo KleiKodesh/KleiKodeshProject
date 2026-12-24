@@ -93,6 +93,14 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <summary>The extra libraries' own index folder (<see cref="OtzariaExtrasIndex"/>).</summary>
         public string? ExtrasFolder => _extrasFolder;
 
+        /// <summary>The set of extra libraries changed: not ready until the next step (<see cref="Refresh"/>) has
+        /// checked their index, so no search reads the old index under the new set.</summary>
+        public void ExtrasChanged()
+        {
+            if (_extrasFolder != null && _libraries().Count > 0) _extrasReady = false;
+            Changed();
+        }
+
         /// <param name="databasePath">Otzaria's seforim.db.</param>
         /// <param name="folder">Its library index folder (<see cref="FolderFor"/>).</param>
         /// <param name="log">The coordinator's log sink.</param>
@@ -107,6 +115,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         {
             _extrasFolder = extrasFolder;
             _libraries = libraries ?? (() => Array.Empty<SeforimDbAdditionalLibrary>());
+            // not ready until the step has checked them (a search meanwhile would miss them)
+            _extrasReady = extrasFolder == null || _libraries().Count == 0;
             _releaseReader = releaseReader;
             _db = databasePath ?? throw new ArgumentNullException(nameof(databasePath));
             _dir = folder ?? throw new ArgumentNullException(nameof(folder));
