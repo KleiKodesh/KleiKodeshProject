@@ -1,6 +1,6 @@
 /**
  * `--held-enter` scenario of the hosted rig: Enter held for two seconds at the top of 50,000 paragraphs, the file open in one
- * window and in two. Each press in the file soon after it is made, few asks for blocks, a jump right after shown, and key to
+ * window, in two, and in the Pages view. Each press in the file soon after it is made, few asks for blocks, a jump right after shown, and key to
  * paint beside Monaco's of the same run (monaco-held-enter.mjs, before this).
  */
 import fs from 'node:fs'
@@ -13,6 +13,8 @@ const PARAGRAPHS = 50_000
 const IN_FILE_WITHIN_MS = 1_000
 /** The middle shown at most this long after a jump there. */
 const SHOWN_WITHIN_MS = 1_000
+/** The asks have ended once none ran for this long (the rows beyond the window are read once the edits rest: useFastDocViewDocument.ts READ_AHEAD_AFTER_EDIT_MS). */
+const QUIET_MS = 500
 /** A frame: how much slower than Monaco's a time may be and still be the same to the eye. */
 const FRAME_MS = 17
 
@@ -35,22 +37,37 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
   fs.mkdirSync(scratch, { recursive: true })
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   await page.evaluate(installHeldMeter)
-  let asks = 0
-  page.on('console', (message) => { if (message.text().includes('-> fastDocViewBlocks ')) asks++ })
+  /** The asks for blocks since it was emptied. */
+  let asks = []
+  page.on('console', (message) => {
+    const asked = /-> fastDocViewBlocks .*first: (\d+), count: (\d+)/.exec(message.text())
+    if (asked) asks.push({ first: Number(asked[1]), count: Number(asked[2]) })
+  })
+  /** Of the window at the top, or the one at the end: how many asks, and how often the block asked for most was. */
+  const asksOf = (isAtEnd) => {
+    const times = new Map(), own = asks.filter((one) => (one.first >= PARAGRAPHS / 2) === isAtEnd)
+    for (const { first, count } of own) for (let index = first; index < first + count; index++) times.set(index, (times.get(index) ?? 0) + 1)
+    return { requests: own.length, mostOfOneBlock: Math.max(0, ...times.values()) }
+  }
 
-  for (const windows of [1, 2]) {
-    const name = `Enter held at the top of ${PARAGRAPHS} paragraphs, ${windows === 1 ? 'one window' : 'the end in a second window'}`
+  for (const { leg, windows, inPages, what } of [
+    { leg: '1windows', windows: 1, inPages: false, what: 'one window' },
+    { leg: '2windows', windows: 2, inPages: false, what: 'the end in a second window' },
+    { leg: 'pages', windows: 1, inPages: true, what: 'the Pages view' },
+  ]) {
+    const name = `Enter held at the top of ${PARAGRAPHS} paragraphs, ${what}`
     let seen = null
     await check(`${name}: every press in the file ${IN_FILE_WITHIN_MS} ms after the key is let go, a jump right after shown`, async () => {
-      const file = path.join(root, `held-enter-${windows}.docx`)
+      const file = path.join(root, `held-enter-${leg}.docx`)
       writeParagraphs(file, scratch)
       const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
       const openTab = () => page.evaluate((p) => {
         const title = p.split(/[\\/]/).pop()
         return window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p, windowKey: '' }).id
       }, file)
+      let editorTab = null
       try {
-        const editorTab = await openTab()
+        editorTab = await openTab()
         await waitFor('the text', async () => ((await state())?.blockCount ?? 0) > 0, 90_000)
         await waitFor('the index', async () => (await state())?.isIndexComplete, 120_000)
         await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
@@ -58,7 +75,8 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
           const now = await state()
           return now?.isIndexComplete && now.blockCount > PARAGRAPHS && now.editorIdle === true
         }, 60_000)
-        await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+        await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), inPages)
+        await waitFor(inPages ? 'the pages' : 'the continuous view', () => page.evaluate((on) => !!document.querySelector('.paged-block[data-block][data-fast-doc-view-text-root]') === on, inPages), 60_000)
         if (windows === 2) {
           // a second tab of the file, moved to a window of its own, at the end; the test hook is the last mounted view's, so the first is kept
           await page.evaluate(() => { window.__firstHook = window.__fastDocViewTest; window.__windowsBefore = new Set(window.__khTest.allHostWindows()) })
@@ -89,46 +107,68 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
         await page.evaluate(() => {
           const block = () => {
             const node = document.getSelection()?.anchorNode
-            const row = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('[data-index]')
-            return row ? Number(row.dataset.index) : -1
+            const row = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('[data-index], .paged-block[data-block]')
+            return row ? Number(row.dataset.index ?? row.dataset.block) : -1
           }
           const at = block()
           window.__heldMeter.caret = () => block() - at
         })
-        asks = 0
+        asks = []
         const { released, ...numbers } = await holdEnter(page)
         seen = numbers
         let last = null
         const inFile = async () => { last = await now(); return last.blockCount === blockCount + HELD_PRESSES && last.editorIdle === true && last.unacknowledgedDraws === 0 }
         try { await waitFor('every Enter in the file', inFile, 120_000) }
-        catch (error) { throw new Error(`${error.message}: ${JSON.stringify({ blocks: last?.blockCount - blockCount, idle: last?.editorIdle, unacknowledged: last?.unacknowledgedDraws, pending: last?.editorPendingInputs, asks, ...numbers })}`) }
-        const written = Date.now() - released, held = asks
+        catch (error) { throw new Error(`${error.message}: ${JSON.stringify({ blocks: last?.blockCount - blockCount, idle: last?.editorIdle, unacknowledged: last?.unacknowledgedDraws, pending: last?.editorPendingInputs, asks: asks.length, ...numbers })}`) }
+        const written = Date.now() - released
+        // counted once every ask has ended: those the last edits caused too
+        let quietSince = null
+        await waitFor('the asks to end', async () => {
+          const underWay = await page.evaluate(([one, other]) => [one, other].reduce((sum, view) => sum + (view?.state().asksUnderWay ?? 0), 0), [hook, windows === 2 ? await page.evaluateHandle(() => window.__fastDocViewTest) : null])
+          if (underWay > 0) quietSince = null
+          else quietSince ??= Date.now()
+          return quietSince !== null && Date.now() - quietSince >= QUIET_MS
+        }, 60_000)
+        const held = [asksOf(false), ...(windows === 2 ? [asksOf(true)] : [])]
         // right after more presses: the reader jumps before they are all in the file
         for (let press = 0; press < 5; press++) await page.keyboard.press('Enter')
         const jumped = Date.now()
         const middle = PARAGRAPHS / 2
         await hook.evaluate((one, b) => { void one.scrollToBlock(b) }, middle)
-        await waitFor('the middle shown', () => page.evaluate(([b, moved]) => [...document.querySelectorAll('[data-index]')].some((row) =>
-          row.getClientRects().length > 0 && Math.abs(Number(row.dataset.index) - b) < 40 && row.textContent.includes(`שורה ${Number(row.dataset.index) - moved} `)), [middle, HELD_PRESSES + 5]), 30_000)
+        await waitFor('the middle shown', () => page.evaluate(([b, moved]) => [...document.querySelectorAll('[data-index], .paged-block[data-block]')].some((row) => {
+          const index = Number(row.dataset.index ?? row.dataset.block)
+          return row.getClientRects().length > 0 && Math.abs(index - b) < 40 && row.textContent.includes(`שורה ${index - moved} `)
+        }), [middle, HELD_PRESSES + 5]), 30_000)
         const shown = Date.now() - jumped
-        const notes = `every press in the file ${written} ms after the key was let go; ${held} asks for blocks; the middle shown ${shown} ms after a jump; ${JSON.stringify(numbers)}`
-        log(`RESULT heldEnter.${windows}windows ${notes}`)
+        const notes = `every press in the file ${written} ms after the key was let go; asks for blocks, by window: ${JSON.stringify(held)}; the middle shown ${shown} ms after a jump; ${JSON.stringify(numbers)}`
+        log(`RESULT heldEnter.${leg} ${notes}`)
         const problems = []
         if (numbers.keys !== HELD_PRESSES || numbers.shown !== HELD_PRESSES) problems.push(`${numbers.shown} of ${HELD_PRESSES} presses drawn, ${numbers.keys} came`)
         if (written > IN_FILE_WITHIN_MS) problems.push(`the last press in the file only after ${written} ms`)
-        // one ask a press and window at most (the rows on screen after it, nothing off screen), and the rows the caret's way down brings
-        if (held > HELD_PRESSES * windows + HELD_PRESSES / 2) problems.push(`${held} asks for blocks`)
+        // a block is old again only when an Enter gets into the file, and one ask of a place runs: never asked for more often than the key was pressed
+        held.forEach(({ mostOfOneBlock }, at) => { if (mostOfOneBlock > HELD_PRESSES) problems.push(`a block asked for ${mostOfOneBlock} times by window ${at + 1}`) })
+        // and once more at least, after the last one: what is shown is the file's
+        if (held.some(({ requests }) => requests === 0)) problems.push('a window read nothing after the edits')
         if (shown > SHOWN_WITHIN_MS) problems.push(`the middle only after ${shown} ms`)
         if (problems.length) throw new Error(`${problems.join('; ')} (${notes})`)
         return notes
       } finally {
-        await page.evaluate((p) => { const { tabStore } = window.__khTest; for (const tab of tabStore.tabs.filter((one) => one.localFilePath === p)) tabStore.closeTab(tab.id, false, true) }, file)
+        // the file's last tab asks what to do with the edits not saved (AutoSave is off for a user's own file): given up
+        const tabs = await page.evaluate((p) => window.__khTest.tabStore.tabs.filter((one) => one.localFilePath === p).map((one) => one.id), file)
+        const isOpen = (id) => page.evaluate((one) => window.__khTest.tabStore.tabs.some((tab) => tab.id === one), id)
+        for (const id of tabs.sort((first, second) => (first === editorTab) - (second === editorTab))) {
+          await page.evaluate((one) => window.__khTest.tabStore.closeTab(one, false, true), id)
+          const giveUp = page.locator('.dlg-btn[data-answer="confirm"]:visible')
+          await waitFor('the tab closed, or its question', async () => !(await isOpen(id)) || await giveUp.count() > 0, 15_000)
+          if (await isOpen(id)) await giveUp.click({ timeout: 15_000 })
+          await waitFor('the tab closed', async () => !(await isOpen(id)), 15_000)
+        }
       }
     }, 300_000)
     await check(`${name}: key to paint as Monaco's`, async () => {
       if (!seen) throw new Error('not measured')
       const notes = `median ${seen.median} / ${theirs.median}, p95 ${seen.p95} / ${theirs.p95}, worst ${seen.worst} / ${theirs.worst}, longest frame ${seen.longestFrame} / ${theirs.longestFrame} ms (ours / Monaco's)`
-      log(`RESULT heldEnter.${windows}windows.monaco ${notes}`)
+      log(`RESULT heldEnter.${leg}.monaco ${notes}`)
       if (seen.median > theirs.median + FRAME_MS || seen.p95 > theirs.p95 + FRAME_MS) throw new Error(notes)
       return notes
     }, 10_000)
