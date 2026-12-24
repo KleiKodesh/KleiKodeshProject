@@ -283,7 +283,8 @@ export function useFastDocViewPagedEditing(options: {
     const caretBlock = elementOf(selection?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
     const caretIndex = caretBlock ? Number(caretBlock.dataset.block) : -1
     // an edit made before an IME began (an undo) comes back while it composes: its page stays too, drawn again when the word is in
-    // the file (VS Code's composition is its edit context's, never in the lines it draws: nativeEditContext.ts)
+    // the file. (VS Code draws its lines again while composing: the text is in its model at every update, nativeEditContext.ts
+    // textupdate -> _emitTypeEvent -> _onType, and the edit context is no part of the lines. Ours is composed in the drawing itself.)
     const isComposedIn = newLast === oldLast && caretIndex >= 0 && options.editor()?.composedBlock() === caretIndex
     const keep = caretBlock && ((typedHere && caretIndex === first) || isComposedIn) ? caretBlock.closest<HTMLElement>('.paged-page') : null
     // drawn from the file (not this page's own typing): a throttled typing layout of that block is stale now

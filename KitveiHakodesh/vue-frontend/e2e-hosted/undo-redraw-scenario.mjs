@@ -1,7 +1,8 @@
 /**
  * `--undo-redraw` scenario of the hosted rig: in plain paragraphs of a .docx, a letter or a Backspace undone at once (before the page
  * read the edited paragraph back), and undone and redone at once. The browser typed in the page itself, so the paragraph must be drawn
- * again from the file although its HTML is the one before the typing. The caret and a word being composed stay.
+ * again from the file although its HTML is the one before the typing. The caret and a word being composed stay. Then an IME, a paste and
+ * a second undo right behind an edit, a composition Chromium dropped, and another view's edit in the paragraph composed in.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -53,7 +54,7 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
   }
   /** The caret after the word of paragraph `block`'s text (4 letters in). */
   const caretInWord = async (block) => {
-    const box = await inBlock(block, (root) => { const box = root.getBoundingClientRect(); return { right: box.right, y: box.top + 8 } })
+    const box = await inBlock(block, (root) => { root.scrollIntoView({ block: 'nearest' }); const box = root.getBoundingClientRect(); return { right: box.right, y: box.top + 8 } })
     await page.mouse.click(box.right - 3, box.y)
     await page.keyboard.press('Home')
     for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft')
@@ -86,7 +87,7 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
       await settled()
       return 'ok'
     }, 90_000)
-    block = pages ? 12 : 2
+    block = pages ? 14 : 2
     for (const [name, key, isRedone] of [['a letter undone', 'x', false], ['a Backspace undone', 'Backspace', false], ['a letter undone and redone', 'x', true], ['a Backspace undone and redone', 'Backspace', true]]) {
       const own = block++
       await check(`undo redraw: ${view}, ${name} at once`, async () => {
@@ -146,6 +147,122 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
       expected.set(composed, text)
       if (wrong.length) throw new Error(wrong.join('; '))
       return 'three times'
+    }, 60_000)
+
+    // ---- right behind an edit. The paragraphs added and taken away here stay below the ones above, so `expected` keeps its numbers ----
+    const compose = async (body) => {
+      const session = await page.context().newCDPSession(page)
+      const draws = (text) => session.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+      try { return await body(draws, (text) => session.send('Input.insertText', { text })) } finally { await session.detach() }
+    }
+    const must = (is, what) => { if (!is) throw new Error(what) }
+    /** Paragraph `index` shows `text`, the caret at `at` in it. */
+    const holds = async (index, text, at) => {
+      await settled()
+      const shown = await textOf(index), caret = await caretIn(index)
+      must(shown === text, `paragraph ${index}: "${shown}", not "${text}"`)
+      must(at === undefined || caret === at, `the caret at ${caret} of paragraph ${index}, not ${at}`)
+      expected.set(index, text)
+    }
+
+    const twice = block++
+    await check(`undo redraw: ${view}, two undos at once, the caret where the second one was`, async () => {
+      const before = lineText(twice)
+      await caretInWord(twice)
+      await page.keyboard.press('x')
+      await settled()
+      await page.keyboard.press('End')
+      await page.keyboard.press('y')
+      await settled()
+      await page.keyboard.press('Control+z')
+      await page.keyboard.press('Control+z')
+      await holds(twice, before, 4)
+      return 'ok'
+    }, 60_000)
+
+    const pasted = block++
+    await check(`undo redraw: ${view}, a paste right after an undo`, async () => {
+      const before = lineText(pasted)
+      await caretInWord(pasted)
+      await page.keyboard.press('End')
+      await page.keyboard.press('x')
+      await page.keyboard.press('Control+z')
+      await page.evaluate(() => { window.__fastDocViewTest.pastePlain('קר') })
+      await holds(pasted, `${before}קר`, before.length + 2)
+      return 'ok'
+    }, 60_000)
+
+    const others = block++
+    await check(`undo redraw: ${view}, another view's edit in the paragraph composed in`, async () => {
+      const before = lineText(others)
+      await caretInWord(others)
+      await page.keyboard.press('x')
+      const wasBehind = await compose(async (draws, commits) => {
+        await Promise.all([page.keyboard.press('Control+z'), draws('נ')])
+        const pending = (await state()).editorPendingInputs
+        await page.waitForTimeout(150)
+        await page.evaluate((index) => window.__fastDocViewTest.editAsAnotherView({ action: 'text', block: index, offset: 0, length: 0, text: 'אחר ' }), others)
+        await commits('נס')
+        return pending > 0
+      })
+      await settled()
+      const shown = await textOf(others)
+      expected.set(others, shown)
+      if (!wasBehind) return { notChecked: `the undo was in before the word began: "${shown}"` }
+      // the word's place is not known any more: refused and told, never put in at the old one
+      must(shown === `אחר ${before}`, `"${shown}"`)
+      return 'the word refused'
+    }, 60_000)
+
+    const dropped = block++
+    await check(`undo redraw: ${view}, a composition whose row was replaced, then Ctrl+Z, then a paste`, async () => {
+      const before = lineText(dropped)
+      await caretInWord(dropped)
+      await page.keyboard.press('x')
+      await settled()
+      await compose(async (draws) => {
+        await draws('נ')
+        await page.waitForTimeout(150)
+        // as a page drawn again does: its nodes are others
+        await inBlock(dropped, (root) => { for (const node of [...root.childNodes]) node.replaceWith(node.cloneNode(true)) })
+        await page.waitForTimeout(50)
+        await page.keyboard.press('Control+z')
+        await holds(dropped, before, 4)
+      })
+      await page.evaluate(() => { window.__fastDocViewTest.pastePlain('קר') })
+      await holds(dropped, `${before.slice(0, 4)}קר${before.slice(4)}`, 6)
+      return 'ok'
+    }, 60_000)
+
+    const split = block++
+    await check(`undo redraw: ${view}, an IME right after Enter`, async () => {
+      const before = lineText(split)
+      await caretInWord(split)
+      await page.keyboard.press('Enter')
+      await compose(async (draws, commits) => { await draws('נ'); await page.waitForTimeout(100); await draws('נס'); await commits('נס') })
+      await holds(split, before.slice(0, 4))
+      await holds(split + 1, `נס${before.slice(4)}`, 2)
+      expected.delete(split); expected.delete(split + 1)
+      // the paragraphs back as they were: the word, then the Enter
+      for (let i = 0; i < 2; i++) await page.keyboard.press('Control+z')
+      await holds(split, before)
+      return 'ok'
+    }, 60_000)
+
+    await check(`undo redraw: ${view}, an IME right after an Enter was undone`, async () => {
+      const before = lineText(split)
+      await caretInWord(split)
+      await page.keyboard.press('Enter')
+      await settled()
+      await page.keyboard.press('Control+z')
+      await compose(async (draws, commits) => { await draws('נ'); await page.waitForTimeout(100); await draws('נס'); await commits('נס') })
+      await settled()
+      const shown = await textOf(split)
+      // the caret an undone Enter leaves: the paragraph's end (NOTES.md)
+      must(shown === `${before}נס`, `"${shown}"`)
+      must(await textOf(split + 1) === lineText(split + 1), 'the paragraph after changed')
+      expected.set(split, shown)
+      return 'ok'
     }, 60_000)
   }
 
