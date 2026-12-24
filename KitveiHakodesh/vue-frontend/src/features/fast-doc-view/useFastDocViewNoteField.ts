@@ -14,7 +14,7 @@ import { domOffset, domText, placeCaret } from '@/features/notebooks/notebookDom
 import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR } from './fastDocViewEditableParts'
 import { changeCaret, notePasteEdits, noteTextChange, type NotePlace } from './fastDocViewNoteText'
-import { drawnLooksOf, drawnSizeAt, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
+import { drawnLooksOf, paragraphSizeAt, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { grownFontSize } from './fastDocViewFontChoices'
 import { createSentFormats, withPending } from './sentFormats'
 import { layoutTabs, PARAGRAPH_SELECTOR } from './fastDocViewTabs'
@@ -500,19 +500,17 @@ export function useFastDocViewNoteField(options: {
     if (hostWindow.document.activeElement !== field.value && mayTakeFocus()) focus([at, at])
   }
   function applyRunFormat(range: NoteRange, format: FastDocViewRunFormat): void {
-    const drawn = formatSent(range, format)
+    // what shows meanwhile, and what a caret keeps (useFastDocViewEditor applyRunFormat)
+    const { toggle: _toggle, ...shown } = format
+    const drawn = formatSent(range, shown)
     inTurn(range, (at) => {
-      if (format.growSteps && !format.growBaseHalfPoints) {
-        // over text that was being cleared: it is drawn by its turn
-        const isCaret = samePlace(at[0], at[1])
-        const paragraph = drawnParagraphs()[at[0].paragraph]
-        const size = (isCaret ? caretFormatAt(at[0])?.format.fontSizeHalfPoints : null)
-          ?? (paragraph instanceof HTMLElement ? drawnSizeAt(hostWindow, paragraph, at[0].offset, isCaret) : null)
-        if (!size) { drawn(); return }
-        format = isCaret ? { fontSizeHalfPoints: Math.round(grownFontSize(size / 2, format.growSteps) * 2) } : { ...format, growBaseHalfPoints: size }
-      }
-      if (samePlace(at[0], at[1])) { setCaretFormat(at[0], format, false); drawn() }
-      else edit([formatEdit(at, format)], at, undefined, drawn)
+      if (!samePlace(at[0], at[1])) { edit([formatEdit(at, format)], at, undefined, drawn); return }
+      drawn()
+      if (!format.growSteps) { setCaretFormat(at[0], shown, false); return }
+      // just cleared (it is drawn by its turn): from what its paragraph gives
+      const paragraph = drawnParagraphs()[at[0].paragraph]
+      const size = caretFormatAt(at[0])?.format.fontSizeHalfPoints ?? (paragraph instanceof HTMLElement ? paragraphSizeAt(hostWindow, paragraph, at[0].offset) : null)
+      if (size) setCaretFormat(at[0], { fontSizeHalfPoints: Math.round(grownFontSize(size / 2, format.growSteps) * 2) }, false)
     })
   }
   function clearFormatting(range: NoteRange, resetParagraphs: boolean): void {

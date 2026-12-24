@@ -56,7 +56,7 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
     const paragraph = useFastDocViewParagraph({
       editor, host: ref(host), marksHost: ref(null), looksOf: async (block) => { asked(block); return { ...DEFAULT_LOOKS, ...looks[block] } }, contentVersion: () => version.value, isOneParagraph: () => true,
     })
-    return { formatting, paragraph }
+    return { formatting, paragraph, pending: () => { const at = editor.caretFormatHere(); return at && { format: at.format, clear: at.clear } } }
   })!
   select(0)
   await new Promise((resolve) => setTimeout(resolve, 400))       // the ribbon shows the first paragraph's look
@@ -89,7 +89,7 @@ describe('a command pressed at once after the caret moved to another paragraph',
   const RUN: [string, string, (f: ReturnType<typeof useFastDocViewFormatting>) => void, object][] = [
     ['strikethrough, onto struck text: off', 'background-image: linear-gradient(red, red)', (f) => f.toggleStrike(), { strike: false }],
     ['superscript, onto superscript: off', 'vertical-align: super', (f) => f.toggleVertAlign('superscript'), { vertAlign: 'baseline' }],
-    ['grow font: a step from its own size', 'font-size: 32px', (f) => f.growFont(1), { growSteps: 1, growBaseHalfPoints: 48 }],
+    ['grow font: a step from its own size', 'font-size: 32px', (f) => f.growFont(1), { growSteps: 1 }],
   ]
   for (const [name, style, press, expected] of RUN)
     it(name, async () => {
@@ -146,10 +146,10 @@ describe('the ribbon\'s look while keys and caret moves go on', () => {
 describe('a command pressed again before the first is drawn', () => {
   const HTML: [string, string] = ['אבג', 'דהו']
   const PRESSES: [string, (f: ReturnType<typeof useFastDocViewFormatting>) => void, (f: ReturnType<typeof useFastDocViewFormatting>) => boolean, object, object][] = [
-    ['bold', (f) => f.toggle('bold'), (f) => f.looks.value.bold, { bold: true }, { bold: false }],
-    ['strikethrough', (f) => f.toggleStrike(), (f) => f.runLooks.value.strike, { strike: true }, { strike: false }],
-    ['raised', (f) => f.toggleVertAlign('superscript'), (f) => f.runLooks.value.superscript, { vertAlign: 'superscript' }, { vertAlign: 'baseline' }],
-    ['lowered', (f) => f.toggleVertAlign('subscript'), (f) => f.runLooks.value.subscript, { vertAlign: 'subscript' }, { vertAlign: 'baseline' }],
+    ['bold', (f) => f.toggle('bold'), (f) => f.looks.value.bold, { toggle: 'bold' }, { toggle: 'bold' }],
+    ['strikethrough', (f) => f.toggleStrike(), (f) => f.runLooks.value.strike, { toggle: 'strike' }, { toggle: 'strike' }],
+    ['raised', (f) => f.toggleVertAlign('superscript'), (f) => f.runLooks.value.superscript, { toggle: 'superscript' }, { toggle: 'superscript' }],
+    ['lowered', (f) => f.toggleVertAlign('subscript'), (f) => f.runLooks.value.subscript, { toggle: 'subscript' }, { toggle: 'subscript' }],
   ]
   for (const [name, press, lit, on, off] of PRESSES)
     it(`${name}: on, then off, the button with it however slow the answer`, async () => {
@@ -218,23 +218,21 @@ describe('a command pressed again before the first is drawn', () => {
   }
   const OWN_SIZE: [string, string] = ['<span style="font-size: 32px">אבג</span>', 'דהו']
 
-  it('formatting cleared, then grow font at once: the step waits for the size its style gives', async () => {
+  it('formatting cleared, then grow font at once: the steps go to the service, which knows the size the style gives', async () => {
     const page = await opened(OWN_SIZE, [{}, {}], true)
     page.formatting.clearFormatting(false)
     page.formatting.growFont(1)
-    page.formatting.growFont(1)
-    await vi.waitFor(() => expect(page.answers).toHaveLength(1), 5000)
-    page.fileHtml.value = '<p>new</p>'
-    page.answers[0]!.resolve()
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(page.edits()).toHaveLength(1)
     expect(page.formatting.runLooks.value.sizePt).toBeNull()
-    page.select(1)      // the selection is the one it was pressed on
-    styled(page, 20, 'אבג')
-    await vi.waitFor(() => expect(page.answers).toHaveLength(2), 5000)
-    page.answers[1]!.resolve()
-    await vi.waitFor(() => expect(page.edits()).toHaveLength(3), 5000)
-    for (const edit of page.edits().slice(1)) expect(edit).toMatchObject({ block: 0, offset: 0, endBlock: 0, endOffset: 3, growSteps: 1, growBaseHalfPoints: 40 })
+    await vi.waitFor(() => expect(page.answers).toHaveLength(1), 5000)
+    page.answers[0]!.resolve()
+    await vi.waitFor(() => expect(page.edits()).toHaveLength(2), 5000)
+    expect(page.edits()[1]).toEqual({ action: 'format', block: 0, offset: 0, endBlock: 0, endOffset: 3, growSteps: 1 })
+  })
+
+  it('bold at a caret is kept as bold, not as a toggle for the text typed there', async () => {
+    const page = await opened(HTML, [{}, {}])
+    page.formatting.toggle('bold')
+    expect(page.pending()).toEqual({ format: { bold: true }, clear: false })
   })
 
   it('formatting cleared at a caret, then grow font: a step from the paragraph\'s size', async () => {

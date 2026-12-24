@@ -42,12 +42,10 @@ export function drawnLooksOf(hostWindow: Window, root: HTMLElement | null): { bo
   return { bold: Number(style.fontWeight) >= 600, italic: style.fontStyle === 'italic', underline }
 }
 
-/** The size, in half-points, the character at text offset `offset` of `root` is drawn in; `ofParagraph`: its paragraph's own size. */
-export function drawnSizeAt(hostWindow: Window, root: HTMLElement, offset: number, ofParagraph = false): number | null {
-  // the character's node: at a run's end a place is still in that run
-  const node = (domPosition(root, offset + 1) ?? domPosition(root, offset))?.node
-  const element = (node?.nodeType === Node.TEXT_NODE ? node.parentElement : node as Element | undefined) ?? root
-  const paragraph = element.closest(PARAGRAPH_SELECTOR) ?? root.querySelector(PARAGRAPH_SELECTOR)
-  const px = parseFloat(hostWindow.getComputedStyle(ofParagraph && paragraph ? paragraph : element).fontSize)
+/** The size, in half-points, of the paragraph itself at text offset `offset` of `root` (its style's: a run's own is on the run). */
+export function paragraphSizeAt(hostWindow: Window, root: HTMLElement, offset: number): number | null {
+  const node = domPosition(root, offset)?.node
+  const paragraph = (node?.nodeType === Node.TEXT_NODE ? node.parentElement : node as Element | undefined)?.closest(PARAGRAPH_SELECTOR) ?? root.querySelector(PARAGRAPH_SELECTOR) ?? root
+  const px = parseFloat(hostWindow.getComputedStyle(paragraph).fontSize)
   return px > 0 ? Math.round(px * 0.75 * 2) : null
 }

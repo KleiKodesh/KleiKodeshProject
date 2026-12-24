@@ -73,9 +73,11 @@ public sealed class FastDocViewEditArgs
     public string? FontName { get; set; }
     /// <summary>"format": Word's Change Case - "lower", "upper", "sentence", "title", "toggle" (the text itself changes).</summary>
     public string? ChangeCase { get; set; }
-    /// <summary>"format": Grow (+) / Shrink (-) Font steps; runs without their own size start from <see cref="GrowBaseHalfPoints"/>.</summary>
+    /// <summary>"format": Grow (+) / Shrink (-) Font steps; each run from its own size, else its styles'; <see cref="GrowBaseHalfPoints"/> where none names one.</summary>
     public int? GrowSteps { get; set; }
     public int GrowBaseHalfPoints { get; set; } = 22;
+    /// <summary>"format": <see cref="DocxRunFormat.Toggle"/> - turned over by what the range's first text is when the edit is made.</summary>
+    public string? Toggle { get; set; }
     /// <summary>
     /// "format": Word's "Clear character formatting" (Ctrl+Space) - every direct run property removed first
     /// (<see cref="DocxRunFormat.Clear"/>). "text": the new text has no direct run formatting (typed after Ctrl+Space at a caret).
@@ -638,7 +640,7 @@ public sealed partial class FastDocViewOpenDocuments
         new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints, args.ClearFormat)
         {
             UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
-            ChangeCase = args.ChangeCase, GrowSteps = args.GrowSteps, GrowBaseHalfPoints = args.GrowBaseHalfPoints,
+            ChangeCase = args.ChangeCase, GrowSteps = args.GrowSteps, GrowBaseHalfPoints = args.GrowBaseHalfPoints, Toggle = args.Toggle,
         },
         args.ResetParagraphs);
 

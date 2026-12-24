@@ -373,10 +373,10 @@ export interface FastDocViewRunFormat {
   fontName?: string
   /** Word's Change Case: the text itself changes */
   changeCase?: FastDocViewCaseChange
-  /** Grow (+) / Shrink (-) Font steps on Word's size list; runs without their own size start from growBaseHalfPoints
-   *  (left out: the editor adds it, the size drawn once a clearing on its way is) */
+  /** Grow (+) / Shrink (-) Font steps on Word's size list, each run from its own size, else its styles' */
   growSteps?: number
-  growBaseHalfPoints?: number
+  /** Over text: turned over by what its first character is when the edit is made, whatever the field of it here says (that shows meanwhile) */
+  toggle?: 'bold' | 'italic' | 'underline' | 'strike' | 'superscript' | 'subscript'
 }
 
 /** Word's Home > Font underline menu (ST_Underline values). */

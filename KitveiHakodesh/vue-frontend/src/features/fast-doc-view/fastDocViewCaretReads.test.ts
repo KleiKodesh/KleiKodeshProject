@@ -11,7 +11,11 @@ import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
 
 let scope: EffectScope | null = null
 afterEach(() => { scope?.stop(); scope = null; document.body.innerHTML = ''; vi.restoreAllMocks() })
-const told = () => new Promise((resolve) => setTimeout(resolve, 20))
+/** The caret move just made is told (after the listeners there are now), and what follows it has had its time. */
+const told = async () => {
+  await new Promise<void>((resolve) => document.addEventListener('selectionchange', () => resolve(), { once: true }))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+}
 
 /** Two pages; each block drawn on the pages named, its text shown on the last of them only. */
 function pages(...blocks: number[][]): HTMLElement {

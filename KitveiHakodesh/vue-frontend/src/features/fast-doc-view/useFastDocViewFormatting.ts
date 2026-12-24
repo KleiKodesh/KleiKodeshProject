@@ -198,7 +198,7 @@ export function useFastDocViewFormatting(options: {
 
   function toggle(field: 'bold' | 'italic' | 'underline') {
     const now = editor.selectionLooks()
-    format({ [field]: !now[field] })
+    format({ [field]: !now[field], toggle: field })
   }
   function format(value: FastDocViewRunFormat) {
     editor.applyRunFormat(editor.captureFormatTarget(), value)
@@ -223,11 +223,11 @@ export function useFastDocViewFormatting(options: {
   }
   /** Strikethrough on / off from what the selection is now. */
   function toggleStrike() {
-    format({ strike: !runLooksNow().strike })
+    format({ strike: !runLooksNow().strike, toggle: 'strike' })
   }
   /** Word's Ctrl+Shift+= / Ctrl+=: superscript / subscript, again back to the baseline. */
   function toggleVertAlign(kind: 'superscript' | 'subscript') {
-    format({ vertAlign: runLooksNow()[kind] ? 'baseline' : kind })
+    format({ vertAlign: runLooksNow()[kind] ? 'baseline' : kind, toggle: kind })
   }
   function applyUnderlineStyle(style: FastDocViewUnderlineStyle) {
     format({ underlineStyle: style })
@@ -236,15 +236,12 @@ export function useFastDocViewFormatting(options: {
     editor.applyRunFormat(target, { fontName: name })
     showSent({ fontName: name })
   }
-  /** Word's Grow / Shrink Font (Ctrl+Shift+> / <): each run a step on Word's size list; runs without their own size from the size shown. */
+  /** Word's Grow / Shrink Font (Ctrl+Shift+> / <): each run a step on Word's size list from its own size (the service's). */
   function growFont(steps: number) {
     const { sizePt } = runLooksNow()
-    // being cleared: what its style gives shows once it is drawn, and the editor takes it then
-    if (sizePt === null && editor.pendingFormatHere()?.clear) { format({ growSteps: steps }); return }
-    const size = sizePt ?? 11
-    // a caret: the size the text typed next gets (Word's step from the size now, a pending one included)
-    if (hostWindow.getSelection()?.isCollapsed) { applyFontSize(grownFontSize(size, steps)); return }
-    format({ growSteps: steps, growBaseHalfPoints: Math.round(size * 2) })
+    // a caret: the size the text typed next gets (Word's step from the size now, a pending one included; just cleared: the editor's)
+    if (sizePt !== null && hostWindow.getSelection()?.isCollapsed) applyFontSize(grownFontSize(sizePt, steps))
+    else format({ growSteps: steps })
   }
   /** Word's Change Case (the Aa menu, Shift+F3); at a caret, the word around it. */
   function changeCase(mode: FastDocViewCaseChange) {

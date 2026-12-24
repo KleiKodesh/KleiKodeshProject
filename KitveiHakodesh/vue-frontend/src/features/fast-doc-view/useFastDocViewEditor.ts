@@ -29,7 +29,7 @@ import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
-import { drawnLooksOf, drawnSizeAt, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
+import { drawnLooksOf, paragraphSizeAt, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
 import { typedServiceError } from '@/webview-host/serviceClient'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
@@ -3047,10 +3047,13 @@ export function useFastDocViewEditor(options: {
 
   /** Run formatting over the selection (a caret alone: nothing to format, told so). */
   function applyRunFormat(target: CapturedSelection | null, format: FastDocViewRunFormat): void {
-    if (format.growSteps && !format.growBaseHalfPoints) { growOnceDrawn(target, format.growSteps); return }
-    const sent = formatSent(target, format)
+    const places = !target?.selected ? target?.places : null
+    if (format.growSteps && places && samePlace(places[0], places[1])) { growCaret(target!, places[0], format.growSteps); return }
+    // what shows meanwhile, and what a caret keeps
+    const { toggle: _toggle, ...shown } = format
+    const sent = formatSent(target, shown)
     // a caret: the text typed next gets it (Word); nothing is edited now
-    if (setCaretFormat(target, format, false, sent?.done)) {
+    if (setCaretFormat(target, shown, false, sent?.done)) {
       focusBackSoon(target!)
       return
     }
@@ -3061,44 +3064,26 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * Grow / Shrink Font over text being cleared: its size is known once it is drawn, so the step waits in its turn for that, on the
-   * selection it was pressed on. (LibreOffice: txtattr.cxx SwTextShell::ExecCharAttrArgs, FN_GROW_FONT_SIZE, takes the size from the
-   * item set, the style's too: the clearing is in its model already.) A size that cannot be read: nothing is done, none is made up.
+   * Grow / Shrink Font at a caret whose text was just cleared: a step from what its paragraph gives, once a clearing on its way there is
+   * drawn. A size that cannot be read: nothing is done, none is made up.
    */
-  function growOnceDrawn(target: CapturedSelection | null, growSteps: number): void {
-    const range = formatRange(target)
-    const cleared = range && sentFormats.untilCleared(...range)
-    const caret = range && samePlace(...range) ? range[0] : null
-    if (caret) {
-      const step = () => {
-        const element = blockElement(caret.block)
-        // no text of its own yet: a size pressed before it, else what the paragraph gives
-        const size = caretFormatAt(caret)?.format.fontSizeHalfPoints ?? (element && drawnSizeAt(hostWindow, element, caret.offset, true))
-        if (!size) { console.warn('[FastDocView] the font size step was not made: the text is not drawn', caret); return }
-        placeCaretFormat(caret, { fontSizeHalfPoints: Math.round(grownFontSize(size / 2, growSteps) * 2) }, false)
-        caretFormatVersion.value++
-      }
-      const moves = caretMoves
-      if (!cleared && !pendingInputs && !awaitingCaret && !replay.pending) step()
-      else inTurn(() => run(async () => {
-        await cleared
-        if (caretMoves === moves) step()
-        return null
-      }))
-      focusBackSoon(target!)
-      return
+  function growCaret(target: CapturedSelection, caret: Place, growSteps: number): void {
+    const cleared = sentFormats.untilCleared(caret, caret)
+    const step = () => {
+      const element = blockElement(caret.block)
+      const size = caretFormatAt(caret)?.format.fontSizeHalfPoints ?? (element && paragraphSizeAt(hostWindow, element, caret.offset))
+      if (!size) { console.warn('[FastDocView] the font size step was not made: the text is not drawn', caret); return }
+      placeCaretFormat(caret, { fontSizeHalfPoints: Math.round(grownFontSize(size / 2, growSteps) * 2) }, false)
+      caretFormatVersion.value++
     }
-    const sent = formatSent(target, { growSteps })
-    let growBaseHalfPoints: number | null = null
-    applyFormatEdit(target, (start, end) => growBaseHalfPoints === null || samePlace(start, end) ? null
-      : { action: 'format', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, growSteps, growBaseHalfPoints },
-    async (start) => {
+    const moves = caretMoves
+    if (!cleared && !pendingInputs && !awaitingCaret && !replay.pending) step()
+    else inTurn(() => run(async () => {
       await cleared
-      // a virtual selection's start may be off the screen: one of its rows on it
-      const first = blockElement(start.block), seen = first ?? (sent && blockElement(sent.seen()))
-      growBaseHalfPoints = seen ? drawnSizeAt(hostWindow, seen, first ? start.offset : 0) : null
-      if (growBaseHalfPoints === null) console.warn('[FastDocView] the font size step was not made: the text is not drawn', start)
-    }, sent)
+      if (caretMoves === moves) step()
+      return null
+    }))
+    focusBackSoon(target)
   }
 
   /**
