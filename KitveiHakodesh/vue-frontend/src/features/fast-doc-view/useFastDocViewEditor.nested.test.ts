@@ -46,7 +46,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     }),
     drawLocally: vi.fn(),
     paragraphText: vi.fn(async (block: number) => texts[block] ?? ''),
-    knownText: (block: number) => texts[block],
+    knownText: (block: number): string | undefined => texts[block],
     save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(async (..._range: unknown[]) => 'copied'), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(),
     attachEditor: () => {},
@@ -115,7 +115,9 @@ const COMMANDS: Record<string, (t: Editor) => unknown> = {
   paragraph: (t) => t.editor.applyParagraphFormat(t.editor.captureFormatTarget(), { alignment: 'center' }),
 }
 
-const ON_PARAGRAPHS = ['style', 'new style', 'paragraph']      // on the whole paragraph: no place in its text matters
+const ON_PARAGRAPHS = ['style', 'new style', 'paragraph']      // on the whole paragraph
+/** What the edit must say: a new style has the look of the text at its place; for the others the service takes the block alone. */
+const expected = (command: string, blocks: Record<string, number>, places: Record<string, number>) => [command === 'new style' ? { ...blocks, ...places } : blocks]
 /** The caret and the range as the file's text counts them: an insertion's own text is none of it. */
 const PLACES: Record<string, { offset: number; endOffset: number }[]> = {
   'an insertion before': [{ offset: 4, endOffset: 4 }, { offset: 4, endOffset: 5 }], 'a control before': [{ offset: 4, endOffset: 4 }, { offset: 4, endOffset: 5 }],
@@ -137,7 +139,7 @@ describe('an edit in a paragraph the file counts otherwise than it is drawn', ()
       for (const ranged of [false, true])
         it(`${name}, ${command}${ranged ? ' over a range' : ''}`, async () => {
           const edits = await run([html, '<p>next</p>'], [FILE, 'next'], (t) => t.select(t.at(0, word, 1), t.at(0, word, ranged ? 2 : 1)), command)
-          if (ON_PARAGRAPHS.includes(command)) expect(edits).toMatchObject([{ block: 0, endBlock: 0, ...PLACES[name]![ranged ? 1 : 0] }])
+          if (ON_PARAGRAPHS.includes(command)) expect(edits).toMatchObject(expected(command, { block: 0, endBlock: 0 }, PLACES[name]![ranged ? 1 : 0]!))
           else expect(edits).toEqual([])
         })
   // the same commands where the two agree: sent
@@ -151,7 +153,7 @@ describe('an edit in a paragraph the file counts otherwise than it is drawn', ()
         const words = ['next', 'cd', 'last'], html = ['<p>next</p>', INSERTED, '<p>last</p>'], texts = ['next', FILE, 'last']
         const [a, b] = [first, second]
         const edits = await run(html, texts, (t) => t.select(t.at(a, words[a]!, 1), t.at(b, words[b]!, 1)), command)
-        if (ON_PARAGRAPHS.includes(command)) expect(edits).toMatchObject([{ block: a, endBlock: b, offset: name === 'from' ? 4 : 1, endOffset: name === 'from' ? 1 : 4 }])
+        if (ON_PARAGRAPHS.includes(command)) expect(edits).toMatchObject(expected(command, { block: a, endBlock: b }, { offset: name === 'from' ? 4 : 1, endOffset: name === 'from' ? 1 : 4 }))
         // (put at the selection's end, in the paragraph after it)
         else if (name === 'from' && (command === 'note' || command === 'table')) expect(edits).toMatchObject([{ block: 2, offset: 1 }])
         else expect(edits).toEqual([])
@@ -177,9 +179,25 @@ describe('an edit in a paragraph the file counts otherwise than it is drawn', ()
     for (const command of ON_PARAGRAPHS)
       it(`beside ${name}, ${command}`, async () => {
         const at = (to: number) => run([html, '<p>next</p>'], [file, 'next'], (t) => t.select(t.at(0, 'cd', 1), t.at(0, 'cd', to)), command)
-        expect(await at(1)).toMatchObject([{ block: 0, endBlock: 0, offset: places[0], endOffset: places[0] }])
-        expect(await at(2)).toMatchObject([{ block: 0, endBlock: 0, offset: places[0], endOffset: places[1] }])
+        expect(await at(1)).toMatchObject(expected(command, { block: 0, endBlock: 0 }, { offset: places[0], endOffset: places[0] }))
+        expect(await at(2)).toMatchObject(expected(command, { block: 0, endBlock: 0 }, { offset: places[0], endOffset: places[1] }))
       })
+  // one call for a press: the edit (the paragraph's text not known yet, as right after an edit)
+  for (const command of ['style', 'paragraph'])
+    it(`${command}: the service is asked nothing first`, async () => {
+      for (const html of ['<p>ab cd</p>', INSERTED]) {
+        const t = setUp([html, '<p>next</p>'], [FILE, 'next'])
+        t.select(t.at(0, 'cd', 1), t.at(1, 'next', 1))
+        await t.settled()
+        t.session.knownText = () => undefined
+        t.session.paragraphText.mockClear()
+        COMMANDS[command]!(t)
+        while (!t.edits.length) await t.settled()
+        expect(t.session.paragraphText).not.toHaveBeenCalled()
+        expect(t.session.edit).toHaveBeenCalledTimes(1)
+        stop?.()
+      }
+    })
   it('backspace at the start of the one after it', async () => {
     expect(await run([INSERTED, '<p>next</p>'], [FILE, 'next'], (t) => t.select(t.at(1, 'next'), t.at(1, 'next')), 'backspace')).toEqual([])
   })

@@ -433,10 +433,12 @@ export function useFastDocViewEditor(options: {
   /**
    * A place read from the drawing as the file's text counts it, for what is done to whole paragraphs (a table command, a paragraph's format or
    * style): text the file does not count (a tracked insertion, a content control) does not stop these, and a place after it is not moved by it.
+   * In a plain paragraph the service takes the block alone for these (DocxParagraphSetStyle, DocxParagraphSetFormat), so nothing is asked;
+   * only a new style (`takesLook`) has the look of the text at the place (DocxStyleFromText.Definition).
    */
-  async function placeInFile(place: Place): Promise<Place> {
+  async function placeInFile(place: Place, takesLook = false): Promise<Place> {
     const kind = kindAt(place.block)
-    if (kind !== undefined && !isTextKind(kind) || kind !== 'table' && place.isInFile) return place
+    if (kind !== 'table' && (!takesLook || place.isInFile || kind !== undefined && !isTextKind(kind))) return place
     const text = await session.paragraphText(place.block, true)
     const element = blockElement(place.block)
     if (kind !== 'table') {
@@ -3521,11 +3523,11 @@ export function useFastDocViewEditor(options: {
    * of the range is left as it is (such a table, a link whose text the file does not count). `isLastWhole`: the range went on past `end`'s paragraph, which
    * is then taken whole, an empty one too.
    */
-  async function formatEnds(start: Place, end: Place, isRunFormat: boolean, isEndInFile: boolean): Promise<{ start: Place; end: Place; isPartial: boolean; isLastWhole?: boolean }> {
+  async function formatEnds(start: Place, end: Place, isRunFormat: boolean, isEndInFile: boolean, takesLook: boolean): Promise<{ start: Place; end: Place; isPartial: boolean; isLastWhole?: boolean }> {
     const severalBlocks = start.block !== end.block
     const checked = async (place: Place): Promise<Place | null> => {
       const kind = kindAt(place.block)
-      if (!isRunFormat) return placeInFile(place)
+      if (!isRunFormat) return placeInFile(place, takesLook)
       if (kind === undefined || isTextKind(kind)) {
         try { return await placeToFormat(place) } catch (error) {
           if (!(error instanceof RefusedEdit) || kind !== 'table' || !severalBlocks) throw error
@@ -3583,7 +3585,7 @@ export function useFastDocViewEditor(options: {
           if (!range) return null
           const wanted = makeAction(range[0], range[1])
           if (!wanted) return null
-          const ends = await formatEnds(range[0], range[1], wanted.action === 'format', target.selected?.end === 'documentEnd')
+          const ends = await formatEnds(range[0], range[1], wanted.action === 'format', target.selected?.end === 'documentEnd', wanted.action === 'createStyle')
           const made = makeAction(ends.start, ends.end)
           if (!made) return null
           const action = ends.isLastWhole && 'toDocumentEnd' in made ? { ...made, toDocumentEnd: true } : made

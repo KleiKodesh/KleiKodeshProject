@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { BREAK_NOTEBOOK, checkBreakKeys } from './break-checks.mjs'
+import { NESTED_NOTEBOOK, checkNestedKeys } from './nested-checks.mjs'
 
 const BOOK_ID = 990001
 const TITLE = 'מחברת בדיקה'
@@ -3242,6 +3243,14 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await waitFor('the notebook with breaks drawn', async () => (await pageParagraphs(page)).includes('abcdefgh'), 30_000)
       .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
     return checkBreakKeys(page, waitFor)
+  })
+
+  await check('notebook: keys beside and inside a tracked insertion and a content control (both views)', async () => {
+    const title = 'מחברת הוספה'
+    await openWrittenNotebook(BOOK_ID + 7, title, NESTED_NOTEBOOK)
+    await waitFor('the notebook with an insertion drawn', async () => (await pageParagraphs(page)).includes('ab new cd'), 30_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
+    return checkNestedKeys(page, waitFor, () => readDocx(path.join(folder, `${title}.docx`), scratch).documentXml)
   })
 
   await check('notebook: no console errors', async () => {
