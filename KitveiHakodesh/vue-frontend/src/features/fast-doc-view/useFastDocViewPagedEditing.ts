@@ -259,6 +259,8 @@ export function useFastDocViewPagedEditing(options: {
   let dueAfterTyping: { first: number; last: number } | null = null
   const isTypingHeld = () => typedBlock >= 0 && options.editor()?.isBlockHeld(typedBlock) === true
   function readPagesAgain(first: number, last: number): void {
+    // the typed block drawn from the file with them: a throttled typing layout of it is stale
+    if (typedBlock >= first && typedBlock <= last) { typedRedrawn = true; typedBlock = -1 }
     options.pages()?.blocksRefetched(first, last)
       .catch((error: unknown) => console.error('[FastDocView] laying out the pages after a refetch failed', { first, last, error }))
   }
@@ -292,7 +294,6 @@ export function useFastDocViewPagedEditing(options: {
       // (useFastDocViewDocument: fetched once let go - holdSent refetches it): drawn again now, the page would lose the
       // caret and the keys typed meanwhile would go through the model (run 49455761128: 'pending' after a refetch of the typed row)
       if (first === oldLast && options.editor()?.isBlockHeld(first)) return
-      if (typedBlock >= first && typedBlock <= oldLast) { typedRedrawn = true; typedBlock = -1 }
       if (isTypingHeld()) {
         dueAfterTyping = { first: Math.min(first, dueAfterTyping?.first ?? first), last: Math.max(oldLast, dueAfterTyping?.last ?? oldLast) }
         return

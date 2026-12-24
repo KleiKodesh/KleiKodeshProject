@@ -436,8 +436,8 @@ public sealed class FastDocViewEditResult
     /// <summary>"replaceEach" / "replacePlain" that kept the block count, and one undo / redo of such an edit: the blocks really changed, [first, last] pairs (bounded);
     /// null: the edit's whole range. The Pages view lays out only these again.</summary>
     public int[]? ChangedBlocks { get; set; }
-    /// <summary>"text" / "replace" / "replaceEach" / "replacePlain" / "replaceMatches" that kept the block count: the numbers of the blocks from this one on follow
-    /// (<see cref="DocxEditOutcome.RenumbersFrom"/>); null: no block outside the edit's own changed. An undo tells its own (<see cref="BlocksChanged"/>).</summary>
+    /// <summary>An edit that kept the block count and changed what its own blocks count: the numbers of the blocks from this one on follow
+    /// (<see cref="DocxEditOutcome.RenumbersFrom"/>); null: they do not, or the action's host refreshes them itself. An undo tells its own (<see cref="BlocksChanged"/>).</summary>
     public int? RenumbersFrom { get; set; }
     /// <summary>"undo" / "redo": the block ranges the steps changed, in the order they were made (empty: nothing to undo), told as an edit's own
     /// is (VS Code textModel.ts _applyUndo -> _doApplyEdits); null on any other action.</summary>
