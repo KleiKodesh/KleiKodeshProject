@@ -512,6 +512,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       else await held.lists.load()       // (onRead takes them)
     } catch (caught) {
       // The outline is a convenience: the text reads without it. A changed file reopens (which loads it again).
+      // The lists stay not current: the next change, whatever it is, has them read again.
       void reopenIfSourceChanged(caught, documentId)
     }
   }

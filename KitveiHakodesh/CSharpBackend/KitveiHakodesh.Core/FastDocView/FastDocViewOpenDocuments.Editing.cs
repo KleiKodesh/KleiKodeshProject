@@ -972,21 +972,48 @@ public sealed partial class FastDocViewOpenDocuments
             try { flushed.FlushJournalToDisk(); }
             catch (ObjectDisposedException) { throw new FastDocViewSourceChangedException("the document was closed"); }
             double journalMs = (System.Diagnostics.Stopwatch.GetTimestamp() - flushStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            // outside the document's lock too: the document is asked for its own values only, so a disk or a virus scanner that keeps the
-            // copy waiting keeps no block or edit waiting
-            DocxWindowedDocument.OriginalTimes original = default;
-            try { original = flushed.KeepOriginal(); }
-            // the edits are safe in the journal already (written above): whatever keeps the original from being copied now (the disk) is
-            // logged and tried at the next flush - the flush itself succeeded; any other failure is a bug and surfaces
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            { HandledErrorLog.Report("Keeping the original of an edited document", exception); }
-            if (LogsEditTimings)
-                Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms keepOriginal: look={original.LookMs:0.0}ms copy={original.CopyMs:0.0}ms move={original.MoveMs:0.0}ms"));
+            if (LogsEditTimings) Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms"));
+            KeepOriginalMeanwhile(flushed);
         }
         if (args.Action == "revert") Close(args.DocumentId);
         if (LogsEditTimings && args.Action is "replacePlain" or "replaceEach" or "undo" or "redo")
             Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service {args.Action}: total={total.Elapsed.TotalMilliseconds:0.0}ms lockWait={waited:0.0}ms {LastStagesOf(args.DocumentId)}"));
         return edited;
+    }
+
+    /// <summary>
+    /// The original copied beside the journal, by itself: the flush is answered once the journal is on the disk (the edits are safe then), so a
+    /// save, a close or the next edits wait for no copy. VS Code's edits and saves do not wait for a backup either
+    /// (workingCopyBackupTracker.ts scheduleBackup: on a timer of its own, its error logged).
+    /// </summary>
+    private void KeepOriginalMeanwhile(DocxWindowedDocument document)
+    {
+        var keeping = new Task(() =>
+        {
+            try
+            {
+                BeforeOriginalForTest?.Invoke();
+                DocxWindowedDocument.OriginalTimes original = document.KeepOriginal();
+                if (LogsEditTimings) Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service keepOriginal: look={original.LookMs:0.0}ms copy={original.CopyMs:0.0}ms move={original.MoveMs:0.0}ms"));
+            }
+            // tried again at the next flush; nobody waits for this task, so any failure is told here
+            catch (Exception exception) { HandledErrorLog.Report("Keeping the original of an edited document", exception); }
+        });
+        lock (_originalsUnderWay) _originalsUnderWay.Add(keeping);
+        _ = keeping.ContinueWith(done => { lock (_originalsUnderWay) _originalsUnderWay.Remove(done); }, TaskScheduler.Default);
+        keeping.Start(TaskScheduler.Default);
+    }
+
+    private readonly HashSet<Task> _originalsUnderWay = [];
+    /// <summary>Test hook: runs before an original is copied, and holds it up.</summary>
+    internal Action? BeforeOriginalForTest;
+
+    /// <summary>The service's end: a copy under way is waited for, not for ever (one left half written is deleted by the next).</summary>
+    private void WaitForOriginals()
+    {
+        Task[] underWay;
+        lock (_originalsUnderWay) underWay = [.. _originalsUnderWay];
+        Task.WaitAll(underWay, TimeSpan.FromSeconds(5));
     }
 
     private string LastStagesOf(string documentId)

@@ -168,6 +168,16 @@ describe('fastDocViewSharedOpens', () => {
     editor.noteContentChanged({ kind: 'all', blockCount: 11 })
     await vi.advanceTimersByTimeAsync(1000)
     expect(lists).toHaveBeenCalledTimes(2)
+    // a read that failed is still due: the next change asks again
+    for (let view = 0; view < 2; view++) lists.mockRejectedValueOnce(new Error('the service did not answer'))      // (each view asks)
+    editor.noteListsTold({ listsFrom: 3, listsVersion: 4, blocksChanged: [{ first: 0, oldLast: 10, newLast: 10, isWhole: true }] })
+    editor.noteContentChanged({ kind: 'all', blockCount: 11 })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(lists).toHaveBeenCalledTimes(4)
+    editor.noteListsTold({ listsFrom: 4, listsVersion: 5, blocksChanged: [{ first: 3, oldLast: 3, newLast: 3, lists: made([2]) }] })
+    editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 3, renumbersFrom: null })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(lists).toHaveBeenCalledTimes(5)
   })
 
   it('a block fetch pending across a content change is stale: never stored, the blocks after move with the edit', async () => {

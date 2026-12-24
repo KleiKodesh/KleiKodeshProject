@@ -194,6 +194,22 @@ public static class FastDocViewNotebookStartCheck
         foreach (int block in new[] { 20, 200 }) documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "split", Block = block, Offset = 2 });
         Expect(Drawn("undo", steps: 2).DrawnBlocks is null, "two places undone at once: none in the reply");
         Expect(documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "redo" }).DrawnBlocks is null, "not asked for: not sent");
+        // the original copied beside the journal takes its time (a slow disk): neither the flush that asked for it nor the save after it waits
+        using (var go = new System.Threading.ManualResetEventSlim())
+        {
+            documents.BeforeOriginalForTest = () => go.Wait();
+            documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "split", Block = 1, Offset = 2 });
+            FastDocViewSaveResult? saved = null;
+            Task flushing = Task.Run(() =>
+            {
+                documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "flush" });
+                documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "flush" });
+                saved = documents.SaveEdits(new FastDocViewSaveEditsArgs { DocumentId = opened.DocumentId });
+            });
+            Expect(flushing.Wait(20_000) && saved?.Summary is not null, "two flushes and a save are answered while the original's copy waits");
+            go.Set();
+            flushing.Wait(20_000);
+        }
         Console.WriteLine(failures == 0 ? "Replace All undo / redo selftest: all ok" : $"Replace All undo / redo selftest: {failures} FAILED");
         return failures == 0 ? 0 : 1;
     }
