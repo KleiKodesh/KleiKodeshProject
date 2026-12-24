@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { chromium } from 'playwright'
-import { holdEnter, installHeldMeter } from './held-enter-meter.mjs'
+import { holdEnter, installHeldMeter, keyAfterPause } from './held-enter-meter.mjs'
 
 const vs = path.join(process.argv[2], 'min', 'vs')
 const server = http.createServer((request, response) => {
@@ -42,6 +42,13 @@ try {
     const { released: _, ...numbers } = told = await holdEnter(page)
     console.log(`MONACO RESULT heldEnter round ${round} ${JSON.stringify(numbers)}`)
     await page.waitForTimeout(500)
+  }
+  for (const [name, key] of [['Enter', 'Enter'], ['letter', 'q']]) {
+    const numbers = await keyAfterPause(page, key, () => page.evaluate((letter) => {
+      const editor = window.editor, line = editor.getPosition().lineNumber, length = editor.getModel().getLineLength(line)
+      window.__heldMeter.caret = letter ? () => editor.getModel().getLineLength(line) - length : () => editor.getPosition().lineNumber - line
+    }, key !== 'Enter'))
+    console.log(`MONACO RESULT keyAfterPause ${name} ${JSON.stringify(numbers)}`)
   }
 } finally {
   await browser.close()

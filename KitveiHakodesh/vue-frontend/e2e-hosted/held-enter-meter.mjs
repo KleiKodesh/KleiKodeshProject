@@ -6,10 +6,10 @@ export const HELD_PRESSES = 60
 /** A held key repeats about 30 times a second (Windows' fastest). */
 export const REPEAT_MS = 33
 
-/** In the page. `meter.caret()`: how many lines the drawn caret stands below where it was when the meter was started (set by the caller). */
+/** In the page. `meter.caret()`: how many of the presses the drawn text and caret show (set by the caller; for Enter, the lines the caret went down). */
 export function installHeldMeter() {
   const meter = window.__heldMeter = { caret: () => 0, keys: null, shown: [], longest: 0, longestAt: 0, last: 0, from: 0 }
-  window.addEventListener('keydown', (event) => { if (meter.keys && event.isTrusted && event.key === 'Enter') meter.keys.push(event.timeStamp) }, { capture: true })
+  window.addEventListener('keydown', (event) => { if (meter.keys && event.isTrusted && (event.key === 'Enter' || event.key.length === 1)) meter.keys.push(event.timeStamp) }, { capture: true })
   // a message posted from a frame's animation callback runs right after that frame was drawn
   const channel = new MessageChannel()
   channel.port1.onmessage = () => {
@@ -45,4 +45,24 @@ export async function holdEnter(page, during) {
   const released = Date.now()
   await page.waitForFunction((n) => window.__heldMeter.shown.length >= n, HELD_PRESSES, { timeout: 120_000, polling: 50 }).catch(() => {})
   return { ...await page.evaluate(() => window.__heldMeter.stop()), released }
+}
+
+/**
+ * The first key after a pause in the middle of the background work an Enter left: Enter, 200 ms, then `key`; key to paint of that key,
+ * eight times. `arm`: sets the meter's `caret` for the next press.
+ */
+export async function keyAfterPause(page, key, arm) {
+  const taken = []
+  for (let round = 0; round < 8; round++) {
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(200)
+    await arm()
+    await page.evaluate(() => window.__heldMeter.start())
+    await page.keyboard.press(key)
+    await page.waitForFunction(() => window.__heldMeter.shown.length >= 1, null, { timeout: 30_000, polling: 20 })
+    taken.push(await page.evaluate(() => window.__heldMeter.stop()))
+    await page.waitForTimeout(1500)
+  }
+  const times = taken.map((one) => one.worst).sort((a, b) => a - b)
+  return { median: times[times.length >> 1], worst: times.at(-1), longestFrame: Math.max(...taken.map((one) => one.longestFrame)), all: taken.map((one) => one.worst) }
 }

@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { HELD_PRESSES, holdEnter, installHeldMeter } from './held-enter-meter.mjs'
+import { HELD_PRESSES, holdEnter, installHeldMeter, keyAfterPause } from './held-enter-meter.mjs'
 import { writeDocxParts } from './notebook-scenario.mjs'
 
 const ITEMS = 50_000
@@ -216,7 +216,15 @@ export async function runListNumbers({ page, check, waitFor, root, log }) {
         for (const one of performance.getEntriesByType('resource')) { const op = /op=(\w+)/.exec(one.name)?.[1]; if (op) seen[op] = (seen[op] ?? 0) + 1 }
         return seen
       })
-      const notes = `${JSON.stringify(numbers)}; ${numbered ? `the end in the other window: off by ${most} at most while held, right ${rightAfter} ms after the key was let go; ` : ''}calls ${JSON.stringify(calls)}`
+      // the first key after a pause, the numbers being counted: Enter, 200 ms, then one more key
+      const paused = {}
+      for (const [name, key] of [['Enter', 'Enter'], ['letter', 'q']]) paused[name] = await keyAfterPause(page, key, () => page.evaluate((letter) => {
+        const row = () => { const node = document.getSelection()?.anchorNode; return (node?.nodeType === 1 ? node : node?.parentElement)?.closest('.paged-block[data-block], [data-index]') ?? null }
+        const place = () => { const at = row(); return at ? Number(at.dataset.block ?? at.dataset.index) : -1 }
+        const block = place(), length = row()?.textContent.length ?? 0
+        window.__heldMeter.caret = letter ? () => (place() === block ? row().textContent.length - length : 0) : () => place() - block
+      }, key !== 'Enter'))
+      const notes = `${JSON.stringify(numbers)}; the first key after a pause ${JSON.stringify(paused)}; ${numbered ? `the end in the other window: off by ${most} at most while held, right ${rightAfter} ms after the key was let go; ` : ''}calls ${JSON.stringify(calls)}`
       log(`RESULT heldEnter.${view}.${numbered ? 'list' : 'plain'} ${notes}`)
       await page.evaluate((p) => { const { tabStore } = window.__khTest; for (const tab of tabStore.tabs.filter((one) => one.localFilePath === p)) tabStore.closeTab(tab.id, false, true) }, file)
       if (numbers.shown !== HELD_PRESSES || end.off || !end.shown) throw new Error(notes)
